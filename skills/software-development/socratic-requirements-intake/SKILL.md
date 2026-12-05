@@ -100,6 +100,8 @@ After intake confirmation, produce artifacts in this order:
 2) Ticket draft(s)
 3) Traceability mapping (Epic-Linked or Standalone)
 
+For a POC, record the smallest observable end-to-end outcome, its trust and deployment limits, and the safeguards it cannot waive. Apply the [handoff timing rules](../project-architecture-design/SKILL.md#step-9-link-tickets-to-docs-not-docs-into-tickets-system). Keep agreed POC behavior and its validation on the core ticket. File accepted later hardening as linked tickets in the existing `tickets/` folder (use Tech Debt when appropriate); record the finding, evidence, owner, and trigger for taking it on. Do not make a deferred item a dependency of the POC.
+
 Traceability requirements:
 - Every derived epic/ticket, including any saved draft, must link back to the source intake note (e.g., `Source Intake Note: [[...]]`).
 - Epic-Linked tickets must retain canonical `epic:` frontmatter linkage.

@@ -97,6 +97,8 @@ Before changing ticket state, use [git-workspace-delivery](../git-workspace-deli
 
 If a required capability is missing before start, report the gap and leave the ticket unchanged. If lost after start, use the Blocked Gate and record what evidence is missing. If write access itself is lost, report that `Blocked` could not be persisted and who must record it. Resume a blocked ticket only after the blocker is resolved and preflight passes again.
 
+Use the evidence timing in the [architecture handoff](../project-architecture-design/SKILL.md#step-9-link-tickets-to-docs-not-docs-into-tickets-system). Do not treat a proof that needs the implementation as missing preflight evidence when the contract and safe fallback are clear. Require acceptance evidence before Done for the ticket that owns it. Independently, do not use real credentials, real data or other sensitive capabilities before their required safeguards pass. Accepted production-hardening tickets do not block the POC; do not waive existing review gates or change scope to get a passing result.
+
 ## File Handoff Contract
 
 The dispatch and the assigned author's original outcome are the only inter-agent handoff. The orchestrator owns dispatches, the brief, the ledger index, closure and ticket status; on full it does not implement production code. Workers may write only their own outcome and explicitly authorized work/evidence paths. Reviewers may write **only** their own verdict file, never the artifact, evidence, ticket, ledger or another worker's output. Only non-reviewers fix rejected work; no one approves their own work.
