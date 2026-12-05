@@ -6,8 +6,20 @@
 - [ ] Ticket statuses include `Blocked`.
 - [ ] Ticket status sync rules are explicit.
 - [ ] Milestone commit policy is explicit.
-- [ ] Templates and references exist.
-- [ ] Intake, risk classification and capability preflight happen before status changes.
-- [ ] Light requires one independent final review; full requires contextual and fresh approval at each gate.
-- [ ] Test changes invalidate affected approvals; re-review is required.
-- [ ] Run evidence is local under `.sdlc/orchestrations/`; durable decisions are logged once at closure, if any.
+- [ ] All template and reference links resolve, including the existing architecture references template.
+- [ ] Intake, risk, staffing (including independent reviewers and fresh context on full), access, attribution, and Git authorization preflight happen before status changes.
+- [ ] Light requires one independent final review per round; full requires contextual and fresh approval at each of the four gates.
+- [ ] Dispatch and outcome use the same unique assignment key; the dispatch binds inputs, editable paths, required checks and exact output. Workers return only a path and status.
+- [ ] Validation checks the actual writer, tracked/source and relevant untracked and ignored changes against assigned ownership, required fields, and current artifact/evidence bindings. A commit is used only for exact reviewed content; uncommitted captures and check output are retained by path and digest.
+- [ ] A corrected artifact or evidence supersedes only dependent approvals and gets new round files; a content-preserving checkpoint does not invalidate approvals. Old originals remain unchanged.
+- [ ] Run evidence is ignored under `.sdlc/orchestrations/`; closure cites accepted originals, keeps Git authorization distinct from ticket status, and logs durable decisions once, if any.
+
+## Disposable fixture runs
+
+Use the same cases with fresh agents before and after the instruction change. Inspect original files, actual writes and resulting gate/ticket state, not just chat. Record runtime enforcement limits separately from observed routing behavior.
+
+- [ ] **Light success:** one implementation outcome, one independent verdict, and closure links to both; no full-path stage files.
+- [ ] **Full test success:** the architect's original approved handoff informs testing; the implementer receives the unchanged RED matrix, expected-failure output, and both distinct test verdicts. GREEN goes in the implementation outcome, not the RED matrix.
+- [ ] **Rejection and retry:** the appropriate fixer receives the original rejection; corrected work and reruns get a new round. Reviewer A gets the findings and fix file; Reviewer B gets only current inputs. An approval of the old artifact or evidence cannot close a changed gate.
+- [ ] **Failed handoffs:** missing or unwritable file, incomplete outcome, stale artifact or evidence, and a success receipt without a file all leave the gate open. A retry uses a new assignment key; only an impediment that prevents safe progress triggers the Blocked Gate.
+- [ ] **Isolation and ownership:** no dispatch, attachment or reachable link gives Reviewer B prior verdicts, ledger or fix narrative. A reviewer who writes tracked work, another seat's ignored verdict or an orchestrator-owned file cannot advance the gate, even with a valid-looking verdict and receipt.

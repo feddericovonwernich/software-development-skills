@@ -1,0 +1,36 @@
+# Agent Outcome
+
+Write only the outcome assigned in the dispatch, at `outcomes/<same assignment key>.md`. Use the common header and only the applicable role section. Do not overwrite earlier outcomes.
+
+## Common header
+
+Assignment: `<gate>-<round>-<role>[-<seat>]`
+
+Author: `<assigned writer identity and role>`
+
+Status: `COMPLETE | BLOCKED`
+
+Artifact: `<exact commit SHA and scope, or scoped snapshot/diff paths and digests; if blocked without an artifact, none + reason>`
+
+Evidence: `<immutable paths and hashes, or none + reason>`
+
+Blockers: `<unresolved condition and decision/input needed, or none>`
+
+## Implementer
+
+- Scoped implementation diff: `<path and digest>`.
+- Actual GREEN/check results: `<command, result and captured output path + hash for each; for light behavior changes include targeted RED evidence too>`.
+
+## Fixer
+
+- Original findings addressed: `<verdict path and finding IDs → correction; unresolved items → Blockers>`.
+- Corrected artifact and reruns: `<scoped diff or snapshot path + digest; commands, results, output paths + hashes>`.
+- Test fix only: include the corrected, per-round acceptance mapping and RED result as in the [test matrix](test-matrix.md); do not edit the earlier matrix.
+
+Keep finding and fix references here, not in the corrected artifacts or technical evidence supplied to fresh review.
+
+## Documentation author
+
+- Implementation revision: `<exact commit or scoped snapshot/diff + digest>`.
+- Documentation: `<scoped docs diff path + digest, or reasoned waiver tied to that revision>`.
+- Checks: `<commands, results, output paths + hashes, or none + reason>`.

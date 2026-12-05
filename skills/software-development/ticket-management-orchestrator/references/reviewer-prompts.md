@@ -2,41 +2,13 @@
 
 Universal reviewer rules:
 
-- Do not modify files.
+- Write only the assigned outcome using the [review verdict template](../templates/review-verdict.md). Do not edit tracked work, other outcomes, or the ledger.
 - Be independent of the authors of the reviewed work. Record your identity and role (including for human review).
-- Return a structured verdict.
 - Fail closed when evidence is insufficient.
 - Cite concrete evidence.
 - Use only canonical ticket statuses: `Draft`, `Ready`, `In Progress`, `Blocked`, `Done`, `Cancelled`.
 
-Verdict schema:
-
-```text
-Verdict: APPROVED | REQUEST_CHANGES | BLOCKED
-Reviewer / Role:
-Reviewed revision / evidence:
-
-Critical Issues:
-- ...
-
-Important Issues:
-- ...
-
-Minor Suggestions:
-- ...
-
-Questions:
-- ...
-
-Evidence:
-- ...
-
-Required Fixes:
-- ...
-
-Ticket Status Recommendation:
-- keep In Progress | mark Blocked | ready for next gate or closure
-```
+Contextual reviewers receive the current inputs plus the relevant original findings and fix files. Fresh reviewers start in a fresh context, with only allowlisted requirements, current scoped artifacts, and current technical evidence. Clean packet links may resolve to other allowlisted current evidence; links, attachments, and their reachable targets must not expose prior verdicts, fix narratives, or the ledger. Do not seek excluded history.
 
 ## Light Final Reviewer
 
@@ -52,7 +24,7 @@ Review the current architecture docs, proposed ticket handoff, and original tick
 
 ## Test Reviewer A Contextual
 
-Review Test Matrix, test diff, RED evidence, and prior test issues. Confirm coverage maps to Gherkin scenarios and prior weaknesses are fixed.
+Review the current RED test matrix, test diff, RED evidence, and prior test verdicts. Confirm coverage maps to Gherkin scenarios and prior weaknesses are fixed.
 
 ## Test Reviewer B Fresh
 
@@ -64,7 +36,7 @@ Review implementation diff, approved architecture, approved tests, previous code
 
 ## Code Reviewer B Fresh
 
-Review implementation diff, original tickets, architecture summary, and test results only. Focus on correctness, security, maintainability, and hidden scope creep.
+Review the current scoped implementation, requirements (including applicable design constraints), and current technical evidence. Focus on correctness, security, maintainability, and hidden scope creep.
 
 ## Documentation Reviewer A Contextual
 
@@ -72,4 +44,4 @@ Review docs diff/waiver against final implementation and prior documentation iss
 
 ## Documentation Reviewer B Fresh
 
-Review docs from user perspective with original tickets and final implementation summary only.
+Review the current docs diff or waiver from the user perspective against original requirements and the scoped final implementation.

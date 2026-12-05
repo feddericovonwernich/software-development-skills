@@ -1,11 +1,22 @@
 # Test Matrix
 
-Run ID: `<run id>`
-Project: `<project>`
+Write this RED outcome at the path assigned in the dispatch. Preserve approved RED records; subsequent GREEN evidence belongs in the implementation outcome.
 
-| Requirement ID | Ticket ID | Acceptance Criterion / Scenario | Test File | Test Name | Type | RED Evidence | GREEN Evidence | Approval |
-|---|---|---|---|---|---|---|---|---|
-| `REQ-001` | `<ticket>` | `<scenario>` | `tests/...` | `test_...` | `contract/integration/behavior/regression` | `<command + expected failure>` | `<command + pass>` | `A/B` |
+Assignment: `<gate>-<round>-<role>[-<seat>]`
+
+Author: `<assigned test author identity and role>`
+
+Status: `COMPLETE | BLOCKED`
+
+Artifact: `<exact test commit SHA and scope, or scoped test snapshot/diff paths and digests; if unavailable, none + reason>`
+
+Evidence: `<captured RED output paths and hashes, or none + reason>`
+
+Blockers: `<unresolved condition and required decision/input, or none>`
+
+| Requirement ID | Ticket ID | Acceptance Criterion / Scenario | Test File | Test Name | Type | RED Evidence |
+|---|---|---|---|---|---|---|
+| `REQ-001` | `<ticket>` | `<scenario>` | `tests/...` | `test_...` | `contract/integration/behavior/regression` | `<captured output path + hash>` |
 
 ## RED Evidence
 
@@ -30,4 +41,4 @@ Actual output excerpt:
 ## Test Integrity Guard
 
 - Approved tests must not be modified by production implementers.
-- Suspect tests go through the Test Correction Gate. Replace stale RED/GREEN evidence and obtain new approvals for affected gates.
+- Suspect tests go through the Test Correction Gate. Write new RED/GREEN evidence as applicable and obtain new approvals for affected gates; do not rewrite earlier outcomes.
