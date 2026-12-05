@@ -6,6 +6,8 @@ Path: `<light | full>`
 Review evidence: `<current ledger verdicts and revision>`
 Durable closure decision: `<log entry reference, or none>`
 Final verdict: `APPROVED | BLOCKED | CANCELLED`
+Git handoff: `<repository/branch and verified revision; local-only, pushed, or PR URL>`
+Planning repository handoff, if separate: `<ticket branch/revision, shared-base status, companion PR if applicable>`
 
 ## Ticket Status Updates
 
@@ -21,7 +23,7 @@ Final verdict: `APPROVED | BLOCKED | CANCELLED`
 
 ## Milestone Commits
 
-Record only authorized commits made for this run; write `disabled` if none were authorized.
+Record authorized commits made for this run; note checkpoints kept as evidence only, including RED when published history must stay green.
 
 | Milestone | Commit SHA | Message |
 |---|---|---|

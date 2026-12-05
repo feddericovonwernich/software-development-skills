@@ -1,10 +1,12 @@
 # Software Development Skills
 
-Portable, runtime-agnostic skills for requirements intake, project setup, architecture documentation, ticket delivery, and development-log maintenance.
+Portable, runtime-agnostic skills for requirements intake, project setup, architecture documentation, ticket delivery, Git workspace and PR handoff, and development-log maintenance.
 
 ## Skills
 
 Canonical skill bundles live under `skills/software-development/`. Each bundle may include templates and references that should stay beside its `SKILL.md`.
+
+[Git workspace delivery](skills/software-development/git-workspace-delivery/SKILL.md) governs branches, checkpoint commits, and PR handoff. Intake and ticket delivery use it without assuming push, PR, or merge authorization.
 
 ## Workspace policies and templates
 

@@ -28,4 +28,4 @@ Decision: `Blocked` is a canonical ticket/epic status and should be used for dur
 
 ## Milestone commits
 
-Decision: explicitly authorized milestone commits follow the applicable approvals; without authorization, use local gate evidence and make no commits. Neither path publishes or merges.
+Decision: `git-workspace-delivery` owns branch setup, authorized checkpoints, and push/PR handoff. Reviews and evidence remain mandatory without commit or publication permission. `Done` is independent of PR state; neither skill merges.
