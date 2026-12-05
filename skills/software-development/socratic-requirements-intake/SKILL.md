@@ -122,6 +122,10 @@ Before finalizing artifacts, verify:
 
 Use the constitution and template checklists before setting `Ready`. If a gap remains, keep the artifacts non-ready and ask one targeted follow-up; if ready, finalize without further questions.
 
+### Git handoff
+
+Before saving confirmed artifacts, use [git-workspace-delivery](../git-workspace-delivery/SKILL.md) to choose the planning or delivery branch. After the readiness check, hand off the confirmed intake, derived work items, and any ticket-number update as one scoped checkpoint. Report the commit or why the checkpoint is uncommitted, and whether a separate planning PR must land before development. A Git commit or PR does not substitute for user confirmation.
+
 ## Standard Question Bank
 
 Choose only one prompt per turn for the most important unresolved gap. Stop when enough evidence exists.

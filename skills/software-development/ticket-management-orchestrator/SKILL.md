@@ -9,7 +9,7 @@ license: MIT
 
 ## Overview
 
-Use this skill to implement tickets from `common-app-workspace` after requirements intake is confirmed and tickets are `Ready` under `obsidian-vault/tickets-system/<project>/tickets/`.
+Use this skill to implement tickets after requirements intake is confirmed and tickets are `Ready` under `obsidian-vault/tickets-system/<project>/tickets/`.
 
 This skill owns ticket delivery status, architecture handoff, verification, review, and closure. It must follow:
 
@@ -91,7 +91,7 @@ Before changing ticket state, establish authorized write access to the affected 
 
 If light work reveals higher risk, stop, record the switch to full and repeat preflight. Preserve the in-flight diff. If production changes already exist, use an isolated pre-change revision for architecture and RED verification. Obtain both reviewers' approval at the architecture and test gates before reapplying or revising the preserved implementation, verifying GREEN, and proceeding to code and documentation review. If the baseline or staffing is unavailable after start, use the Blocked Gate.
 
-Record whether milestone commits are explicitly authorized and feasible. If not, run without commits and track gates by local evidence; authorization to implement is not authorization to commit. Never push, publish, or merge as part of this skill.
+Before changing ticket state, use [git-workspace-delivery](../git-workspace-delivery/SKILL.md) to verify versioned intake and any required merged planning PR, prepare the dedicated work branch, and record separate authorization for commits, push, and PR creation. Its checkpoint and publishing rules apply to both paths.
 
 If a required capability is missing before start, report the gap and leave the ticket unchanged. If lost after start, use the Blocked Gate and record what evidence is missing. If write access itself is lost, report that `Blocked` could not be persisted and who must record it. Resume a blocked ticket only after the blocker is resolved and preflight passes again.
 
@@ -127,17 +127,19 @@ Updates user-facing and technical docs or produces an explicit documentation wai
 
 ## Start and Light Path
 
-After intake and preflight pass, create `.sdlc/orchestrations/<run-id>/` and record the selected path, rationale, capabilities, and commit authorization in the run brief. Change `Ready` (or a resolved `Blocked`) to `In Progress`, updating both status fields. Keep run evidence local; keep ticket status, handoffs, living docs and durable decisions in tracked project artifacts.
+After intake and preflight pass, create `.sdlc/orchestrations/<run-id>/` and record the path, capabilities, Git branches, intake revision, and authorizations in the run brief. Change `Ready` (or a resolved `Blocked`) to `In Progress`, updating both status fields. Keep run evidence local; keep ticket status, handoffs, living docs and durable decisions in tracked project artifacts.
 
 On the **light path**, use a short brief and record targeted verification and the final review; do not create separate architecture, test, code, or docs review milestones. Make any affected docs changes with the ticket; link existing design guidance or a short handoff if needed. For behavior changes, observe and record the relevant test failing for the expected reason before production changes (RED), then passing after them (GREEN). For other changes, record the targeted check and why RED/GREEN does not apply.
 
 Have one independent reviewer examine the final diff, acceptance criteria and test evidence. Record the identity, verdict and evidence. A rejection keeps the gate open: have a non-reviewer fix the issue, rerun affected checks and return the updated diff and evidence for review. Route suspect tests through the Test Correction Gate. Close only after approval and targeted verification.
 
+Record the light implementation checkpoint after GREEN and independent approval; then proceed to closure.
+
 ## Full Path
 
 Load `project-architecture-design`. Run architecture, test, code, and documentation gates with contextual reviewer A and fresh reviewer B at every stage, even when the architecture handoff is short or docs have a waiver. If either requests changes, a non-reviewer applies the scoped fix. Rerun affected checks and obtain both approvals on the corrected revision of every affected gate before advancing; previous approvals of changed artifacts or evidence are stale.
 
-When milestone commits are authorized, commit the start after intake/preflight (`chore(orchestration): start implementation for <ticket-group>`) and each full milestone only after its gate passes. Without authorization skip every commit step below; gates are still required.
+Record the start checkpoint after intake/preflight and each full milestone only after its gate passes. Apply the Git workspace skill's authorization and empty-checkpoint rules throughout.
 
 ### Milestone 1: Architecture Approved
 
@@ -146,8 +148,7 @@ When milestone commits are authorized, commit the start after intake/preflight (
 3. Run architecture reviewers A and B on the docs and proposed handoff. An unresolved implementation blocker keeps the handoff not ready; do not advance.
 4. If either requests changes, use the architecture fix loop and re-review. If an implementation blocker prevents further work, record the not-ready handoff through the Blocked Gate.
 5. Update tickets with Architecture References, Implementation Handoff, and architecture-ready checklist only after approval.
-6. Commit after both approve:
-   - `docs(architecture): approve architecture for <ticket-group>`
+6. Record the architecture checkpoint.
 
 ### Milestone 2: Tests Approved / RED Verified
 
@@ -157,10 +158,7 @@ When milestone commits are authorized, commit the start after intake/preflight (
 4. Verify RED with command output evidence.
 5. Run Test Reviewers A and B.
 6. If either requests changes, spawn Test Fix Agent and re-review.
-7. Commit after both approve:
-   - `test: add approved failing tests for <ticket-group>`
-
-This commit may contain intentionally failing tests. That is valid because it is the approved RED milestone before production implementation.
+7. Record the tests checkpoint under the Git workspace skill's RED rules. Preserve approved RED evidence even when the branch must not contain a standalone failing commit.
 
 ### Milestone 3: Implementation Approved / GREEN Verified
 
@@ -170,8 +168,7 @@ This commit may contain intentionally failing tests. That is valid because it is
 4. Run targeted tests and relevant suite.
 5. Run Code Reviewers A and B.
 6. If either requests changes, spawn Code Fix Agent and re-review.
-7. Commit after both approve:
-   - `feat: implement <ticket-group>`
+7. Record the GREEN implementation checkpoint.
 
 ### Milestone 4: Documentation Approved
 
@@ -179,8 +176,7 @@ This commit may contain intentionally failing tests. That is valid because it is
 2. Update user-facing docs, API docs, examples, changelog, migration notes, or produce a waiver.
 3. Run Documentation Reviewers A and B.
 4. If either requests changes, spawn Documentation Fix Agent and re-review.
-5. Commit after both approve:
-   - `docs: update user-facing docs for <ticket-group>`
+5. Record the documentation checkpoint.
 
 ### Closure (Both Paths)
 
@@ -188,7 +184,7 @@ This commit may contain intentionally failing tests. That is valid because it is
 2. Complete the Final Verification Report (brief for light), including actual commands, verdicts, and any blockers.
 3. Move completed tickets `In Progress` -> `Done` only after required evidence and approvals are current. If work cannot safely close, use the Blocked Gate.
 4. At run closure, use `development-log-maintenance` to record durable changes or decisions in one concise `DEVELOPMENT-LOG.md` entry, not one per milestone. Skip read-only exploration that produces neither.
-5. Only if authorized, commit `chore(tickets): close implemented tickets for <ticket-group>`. Never include the local run directory in a commit.
+5. Record the closure checkpoint through `git-workspace-delivery`. Then hand off the verified branch to that skill for authorized push/PR creation or local-only delivery. Record Git delivery separately from `Done`; lack of publication permission alone does not block verified completion. Neither skill merges.
 
 ## Special Gates
 
@@ -225,7 +221,7 @@ Actions:
 2. Synchronize frontmatter and body status.
 3. Add blocker details to Implementation Handoff or Notes.
 4. Record the missing capability or evidence and what would unblock work in the Review Ledger and Final Verification Report.
-5. If this ends the run, log durable changes or decisions at closure as above. Commit durable blocker status only if authorized (`chore(tickets): mark blocked tickets for <ticket-group>`).
+5. If this ends the run, log durable changes or decisions at closure as above. Record any durable blocker status through the Git workspace skill; do not publish blocked work as a verified delivery PR.
 
 ## Context Strategy
 
@@ -273,6 +269,6 @@ Store local run evidence in `.sdlc/orchestrations/<run-id>/`. Use the brief, rev
 - [ ] Architecture, when applicable, used `project-architecture-design`; tickets link to living docs rather than duplicating them.
 - [ ] Light has independent final diff and test-evidence approval; full has contextual and fresh approvals of all four gates.
 - [ ] Behavior changes have RED before production code and GREEN afterward, and applicable approvals were renewed after corrections.
-- [ ] No commit occurred without explicit authorization; nothing was published or merged.
+- [ ] Checkpoints and publication matched their separate Git authorizations; ticket completion and PR status are distinct; nothing was merged.
 - [ ] Tickets ended as `Done` or `Blocked` with evidence.
 - [ ] Durable changes or decisions, if any, were recorded once at run closure.

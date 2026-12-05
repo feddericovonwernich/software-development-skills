@@ -2,12 +2,14 @@
 
 Run ID: `<date>-<project>-<ticket-group>`
 Project slug: `<project>`
-Repository: `<absolute path>`
+Planning repository/base/branch: `<checkout and refs>`
+Implementation repository/base/branch: `<checkout and refs>`
+Versioned intake and planning gate: `<revision; merged planning PR or same-branch intake>`
 Ticket root: `obsidian-vault/tickets-system/<project>/tickets/`
 Docs root: `obsidian-vault/docs/<project>/`
 Path and risk rationale: `<light | full; rationale>`
 Write/test and independent review availability: `<access, test command, reviewer roles>`
-Milestone commits: `<explicit authorization and scope, or disabled>`
+Git authorization: `<commits, push and PR creation, each with target scope or disabled>`
 
 For light, record the ticket, linked confirmed intake, preflight above, and targeted acceptance checks; omit the full-only milestone table.
 
@@ -43,7 +45,7 @@ For light, record the ticket, linked confirmed intake, preflight above, and targ
 
 ## Full Milestone Plan
 
-Commit messages apply only with explicit authorization.
+Checkpoint commits follow `git-workspace-delivery`, including authorization, empty checkpoints, and RED publication rules.
 
 | Milestone | Commit Message | Required Approval |
 |---|---|---|
