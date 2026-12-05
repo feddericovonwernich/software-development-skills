@@ -3,7 +3,7 @@
 Run ID: `<run id>`
 Project: `<project>`
 Path: `<light | full>`
-Review evidence: `<current ledger verdicts and revision>`
+Review evidence: `<accepted original outcome and verdict paths with exact artifact and evidence bindings; ledger index reference if useful>`
 Durable closure decision: `<log entry reference, or none>`
 Final verdict: `APPROVED | BLOCKED | CANCELLED`
 Git handoff: `<repository/branch and verified revision; local-only, pushed, or PR URL>`
@@ -13,7 +13,7 @@ Planning repository handoff, if separate: `<ticket branch/revision, shared-base 
 
 | Ticket ID | File | Initial Status | Final Status | Evidence |
 |---|---|---|---|---|
-| `<ticket>` | `<path>` | `Ready` | `Done/Blocked` | `<tests/reviews/docs>` |
+| `<ticket>` | `<path>` | `Ready` | `Done/Blocked` | `<original outcome and verdict paths>` |
 
 ## Requirement Coverage
 
@@ -38,7 +38,7 @@ Record authorized commits made for this run; note checkpoints kept as evidence o
 
 | Command | Result | Notes |
 |---|---|---|
-| `<command>` | `pass/fail/skipped` | `<notes>` |
+| `<command>` | `pass/fail/skipped` | `<accepted output path + hash, or reason skipped>` |
 
 ## Documentation
 

@@ -5,32 +5,10 @@ Universal fix rules:
 - Fix only listed issues.
 - Do not refactor unrelated code.
 - Do not expand ticket scope.
-- Report files changed and commands run.
+- Use the original rejection verdicts in the dispatch. Record corrections and actual reruns in the assigned [fixer outcome](../templates/agent-outcome.md#fixer).
 - Keep ticket statuses canonical.
 - If changing ticket status, update frontmatter and body status together.
 - Do not approve your own work or commit, publish, or merge. The orchestrator obtains fresh approval for corrected artifacts and evidence.
-
-Output schema:
-
-```text
-Files Changed:
-- ...
-
-Issues Addressed:
-- ...
-
-Issues Not Addressed:
-- ...
-
-Ticket Status Changes:
-- <ticket>: <old> -> <new>
-
-Commands Run:
-- ...
-
-Remaining Risks:
-- ...
-```
 
 ## Architecture Fix Agent
 
@@ -38,7 +16,7 @@ Fix architecture docs and ticket handoff links only. Use `project-architecture-d
 
 ## Test Fix Agent
 
-For initial test review, address listed gaps (including missing acceptance coverage), update the Test Matrix, and reproduce RED before returning for both test approvals. For a test already approved or used to guide production implementation, follow the Test Correction Gate: validate the recorded contradiction, correct the test and its evidence only if warranted, and reproduce RED against pre-change behavior. Never write production code in this role.
+For initial test review, address listed gaps (including missing acceptance coverage), produce a new RED test matrix, and reproduce RED before returning for both test approvals. For a test already approved or used to guide production implementation, follow the Test Correction Gate: validate the recorded contradiction, correct the test and its evidence only if warranted, and reproduce RED against pre-change behavior. Never write production code in this role.
 
 ## Code Fix Agent
 
@@ -54,4 +32,4 @@ Fix only the recorded final-review issues. Do not edit a test already used as ev
 
 ## Blocked Gate Agent
 
-When a durable blocker exists, update affected tickets to `Blocked`, synchronize body/frontmatter status, add blocker details to notes/handoff, and report the decision needed to unblock.
+Record the durable blocker and decision needed to unblock in the assigned outcome. Only edit a ticket if its path is explicitly authorized; a `Blocked` status update must synchronize body and frontmatter and link the blocker details. Otherwise leave the update to the orchestrator.

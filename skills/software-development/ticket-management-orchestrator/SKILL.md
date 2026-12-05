@@ -89,100 +89,83 @@ At initial routing, choose **light** only for a single confirmed, `Ready`, stand
 
 Before changing ticket state, establish authorized write access to the affected checkout and project artifacts, the ability to run required checks, and staffing for the selected path. Authors, fixers, and reviewers can be assigned to capable people or agents; do not assume delegation tools. Full needs an implementer distinct from the orchestrator and two distinct reviewers (contextual and fresh) at each gate, neither an author of the reviewed artifact. Record each reviewer's identity, role, verdict, and evidence. Self-review, an unstaffed role, or a missing verdict never counts as approval.
 
+Confirm workers can read the exact dispatched revisions and write their assigned outcome and work paths, that the run directory is ignored, and that the orchestrator can inspect actual changes (including ignored run files), attribute writes and retain immutable evidence. On full, confirm Reviewer B can start with fresh context. Use runtime file/tool restrictions where available; otherwise the dispatch is an instruction, not a sandbox. If isolation or attribution cannot be established well enough to validate the gate, treat it as a missing capability.
+
 If light work reveals higher risk, stop, record the switch to full and repeat preflight. Preserve the in-flight diff. If production changes already exist, use an isolated pre-change revision for architecture and RED verification. Obtain both reviewers' approval at the architecture and test gates before reapplying or revising the preserved implementation, verifying GREEN, and proceeding to code and documentation review. If the baseline or staffing is unavailable after start, use the Blocked Gate.
 
 Before changing ticket state, use [git-workspace-delivery](../git-workspace-delivery/SKILL.md) to verify versioned intake and any required merged planning PR, prepare the dedicated work branch, and record separate authorization for commits, push, and PR creation. Its checkpoint and publishing rules apply to both paths.
 
 If a required capability is missing before start, report the gap and leave the ticket unchanged. If lost after start, use the Blocked Gate and record what evidence is missing. If write access itself is lost, report that `Blocked` could not be persisted and who must record it. Resume a blocked ticket only after the blocker is resolved and preflight passes again.
 
-## Roles
+## File Handoff Contract
 
-### Orchestrator
+The dispatch and the assigned author's original outcome are the only inter-agent handoff. The orchestrator owns dispatches, the brief, the ledger index, closure and ticket status; on full it does not implement production code. Workers may write only their own outcome and explicitly authorized work/evidence paths. Reviewers may write **only** their own verdict file, never the artifact, evidence, ticket, ledger or another worker's output. Only non-reviewers fix rejected work; no one approves their own work.
 
-Coordinates the run and owns ticket status. The orchestrator may edit tickets and run artifacts and make authorized milestone commits, but does not implement production code directly on the full path.
+### Bind the reviewed content
 
-### Software Architect Agent
+- Bind artifacts and inputs to a full commit SHA only when that commit contains the exact scoped content. Otherwise retain the exact scoped diff against the identified base and immutable file snapshots as needed to reconstruct the reviewed content, including relevant untracked inputs and deletions. Record paths and content digests for those captures and for uncommitted check output. A branch name, live path, or claim that a command passed is not evidence.
+- Bind each verdict to the exact artifact **and** evidence reviewed. When a binding changes, preserve the old originals, mark only dependent approvals superseded in the ledger, and issue a new round for affected gates. A checkpoint that preserves the exact reviewed content and evidence does not itself invalidate approval; link its SHA without replacing the reviewed binding.
 
-Must load `project-architecture-design`. Produces or updates living docs under `obsidian-vault/docs/<project>/`. Tickets may receive concise Architecture References and Implementation Handoff links, but architecture content must not be duplicated inside tickets.
+### Dispatch, receive, validate
 
-### Reviewer A: Contextual
+1. From [agent-dispatch.md](templates/agent-dispatch.md), write `dispatch/<gate>-<round>-<role>[-<seat>].md` relative to the run root. Give each assignment a unique key and named assignee; include ticket/acceptance criteria, objective, allowed input paths and exact versions, editable paths, required checks, stop conditions, and the outcome template and exact path `outcomes/<same-key>.md`. The launch message points to the dispatch; it does not restate the work or earlier results. Parallel seats have separate assignment keys and non-overlapping writable paths.
+2. Before dispatch, record the baseline of source/tracked state and relevant untracked files and assigned ignored paths (including expected outcome/evidence locations and protected run records). Use observed edits or attributable action records and compare actual paths and content to that baseline on receipt; a tracked diff alone misses ignored output. Distinguish pre-existing or concurrent edits by others; serialize assignments or isolate work if writes would otherwise be ambiguous. Do not accept an assignment with unauthorized or unattributable changes; preserve unrelated work.
+3. The assigned author writes the file using the dispatched template and replies with only its path and status. Open the expected file and verify the actual writer, assignment ID, allowed edits, required fields, exact/current artifact and evidence bindings, and the referenced files and check results. Status is `COMPLETE` or `BLOCKED`; review files also say `APPROVED`, `REQUEST_CHANGES`, or `BLOCKED`. `COMPLETE` with `REQUEST_CHANGES` is a valid rejection, not an approval. Advance only with all required independent approvals for the current binding.
+4. Link accepted original files in the orchestrator-owned [review ledger](templates/review-ledger.md) and pass the required originals unchanged as versioned inputs to the next dispatch. Do not paste summaries, rewrite outcomes, or reconstruct a missing output from chat. A missing, unwritable, incomplete, unauthorized or stale file is a failed handoff, not itself a durable blocker. Keep the gate open; re-dispatch under a new round and outcome path, retaining any prior files. Route a valid `BLOCKED` outcome as written, and use the Blocked Gate when a decision, dependency, capability or evidence genuinely prevents safe progress and cannot be recovered within the run.
 
-Receives requirements, current artifact/diff, previous issues, fix logs, and decisions. Preserves continuity and prevents regressions.
+### Review and fix routing
 
-### Reviewer B: Fresh
+On full, Reviewer A receives requirements, the current scoped artifact and technical evidence, plus relevant original prior findings, fix files and decisions. Start Reviewer B in fresh context with **only** requirements, the current scoped artifact and current technical evidence. Do not provide the ledger, prior verdicts, fix narratives, or any attachment or reachable link that exposes them. Inspect links transitively before dispatch: if a current outcome links to review history, provide the bound current artifact and evidence directly, without the outcome wrapper; if those inputs expose history, obtain clean scoped inputs before dispatch. Neither reviewer gets the other's current verdict; each writes a separate file using [review-verdict.md](templates/review-verdict.md).
 
-Receives original requirements and current artifact/diff only. Keeps an unbiased first-principles view.
-
-### Implementer / Fix Agent
-
-Only non-reviewer agents apply requested changes. They fix only scoped issues and must not approve their own work.
-
-### Test Author
-
-Writes contract/integration/behavior/regression tests before production code, proves RED, and updates the Test Matrix.
-
-### Documentation Author
-
-Updates user-facing and technical docs or produces an explicit documentation waiver.
+Route original rejection files, the rejected artifact and current evidence to the appropriate non-reviewer fixer. Use [agent-outcome.md](templates/agent-outcome.md) for fixes: require finding IDs or original verdict references, the scoped fix and actual reruns. For architecture fixes require the corrected architecture handoff; for test fixes require a new RED matrix under the test outcome contract. Keep retry files separate. In the new review round, Reviewer A gets the original findings and fix outcome; Reviewer B gets only the corrected current inputs under the same fresh boundary. Obtain both approvals again on a corrected full gate, or one independent approval on light.
 
 ## Start and Light Path
 
 After intake and preflight pass, create `.sdlc/orchestrations/<run-id>/` and record the path, capabilities, Git branches, intake revision, and authorizations in the run brief. Change `Ready` (or a resolved `Blocked`) to `In Progress`, updating both status fields. Keep run evidence local; keep ticket status, handoffs, living docs and durable decisions in tracked project artifacts.
 
-On the **light path**, use a short brief and record targeted verification and the final review; do not create separate architecture, test, code, or docs review milestones. Make any affected docs changes with the ticket; link existing design guidance or a short handoff if needed. For behavior changes, observe and record the relevant test failing for the expected reason before production changes (RED), then passing after them (GREEN). For other changes, record the targeted check and why RED/GREEN does not apply.
+On resume, recover the existing dispatches, outcomes and ledger. Revalidate the current bindings before using any prior approval; continue under new assignment keys where an outcome is missing or stale, without overwriting originals.
 
-Have one independent reviewer examine the final diff, acceptance criteria and test evidence. Record the identity, verdict and evidence. A rejection keeps the gate open: have a non-reviewer fix the issue, rerun affected checks and return the updated diff and evidence for review. Route suspect tests through the Test Correction Gate. Close only after approval and targeted verification.
+On **light**, dispatch the implementer with the ticket and acceptance criteria, scoped work paths and targeted checks. Use one [agent outcome](templates/agent-outcome.md) per implementation round for the exact final diff and verification evidence, including affected docs. For behavior changes, observe the relevant test failing for the expected reason before production changes (RED), then passing after them (GREEN); otherwise record the targeted check and why RED/GREEN does not apply. Link existing design guidance or a short handoff if needed; add no full-path stage files.
+
+Dispatch one independent reviewer per round with the acceptance criteria, final scoped diff and test evidence, linked from the implementation outcome. Require one [review verdict](templates/review-verdict.md). Route original rejection files through the fix loop and suspect tests through the Test Correction Gate. Close only after current approval and targeted verification.
 
 Record the light implementation checkpoint after GREEN and independent approval; then proceed to closure.
 
 ## Full Path
 
-Load `project-architecture-design`. Run architecture, test, code, and documentation gates with contextual reviewer A and fresh reviewer B at every stage, even when the architecture handoff is short or docs have a waiver. If either requests changes, a non-reviewer applies the scoped fix. Rerun affected checks and obtain both approvals on the corrected revision of every affected gate before advancing; previous approvals of changed artifacts or evidence are stale.
+Load `project-architecture-design`. Run architecture, test, code and documentation gates with contextual reviewer A and fresh reviewer B at each gate, even for a short handoff or docs waiver. Apply the file and review contracts above at each stage.
 
 Record the start checkpoint after intake/preflight and each full milestone only after its gate passes. Apply the Git workspace skill's authorization and empty-checkpoint rules throughout.
 
 ### Milestone 1: Architecture Approved
 
-1. Assign the architect; require `project-architecture-design`.
-2. Create/update docs under `obsidian-vault/docs/<project>/`.
-3. Run architecture reviewers A and B on the docs and proposed handoff. An unresolved implementation blocker keeps the handoff not ready; do not advance.
-4. If either requests changes, use the architecture fix loop and re-review. If an implementation blocker prevents further work, record the not-ready handoff through the Blocked Gate.
-5. Update tickets with Architecture References, Implementation Handoff, and architecture-ready checklist only after approval.
-6. Record the architecture checkpoint.
+1. Dispatch the architect with requirements, relevant decisions and current living docs. Require `project-architecture-design`; authorize only the affected docs under `obsidian-vault/docs/<project>/` and the assigned handoff/evidence. Write the proposed handoff as the outcome (common [outcome fields](templates/agent-outcome.md) plus the [architecture references template](../project-architecture-design/references/templates/ticket-architecture-references.template.md)), linking living docs.
+2. Review the bound living docs and proposed handoff against requirements. Route an unresolved implementation blocker as written, never as approved; use the Blocked Gate when it prevents safe progress.
+3. After both approvals, apply Architecture References, Implementation Handoff and the architecture-ready checklist to the tracked ticket without changing the approved meaning or duplicating living docs. Pass the original handoff and both verdicts to downstream authors through their local dispatches; do not link ignored run files from the tracked ticket. Record the architecture checkpoint.
 
 ### Milestone 2: Tests Approved / RED Verified
 
-1. Assign the test author.
-2. Write contract/integration/behavior tests.
-3. Update Test Matrix.
-4. Verify RED with command output evidence.
-5. Run Test Reviewers A and B.
-6. If either requests changes, spawn Test Fix Agent and re-review.
-7. Record the tests checkpoint under the Git workspace skill's RED rules. Preserve approved RED evidence even when the branch must not contain a standalone failing commit.
+1. Dispatch the test author with the requirements, approved architecture handoff/living-doc bindings and pre-change production revision. Authorize only scoped tests and assigned outcome/evidence files.
+2. Require the per-round [test matrix](templates/test-matrix.md) as the outcome: exact test revision/diff, acceptance mappings and actual command output showing the expected behavior failure against the pre-change implementation. Review the tests, matrix and actual RED evidence. If rejected, route the original verdicts to the Test Fix Agent and retain the new RED matrix and its approvals separately.
+3. Record the tests checkpoint under the Git workspace skill's RED rules, preserving approved RED evidence even if a standalone failing commit is not permitted. Do not edit the matrix to add GREEN.
 
 ### Milestone 3: Implementation Approved / GREEN Verified
 
-1. Assign the implementer.
-2. Implement only what is needed to pass approved tests.
-3. Implementer must not modify approved tests. If a test is suspected wrong, enter Test Correction Gate.
-4. Run targeted tests and relevant suite.
-5. Run Code Reviewers A and B.
-6. If either requests changes, spawn Code Fix Agent and re-review.
-7. Record the GREEN implementation checkpoint.
+1. Dispatch the implementer with requirements, the approved architecture handoff and living docs, and the approved test revision, original RED matrix/evidence and **both original test verdicts**. Authorize scoped production files, not approved tests. For suspect tests, use the Test Correction Gate.
+2. Require an [agent outcome](templates/agent-outcome.md) with the exact scoped implementation diff and actual GREEN/other check results from targeted tests and the relevant suite. Review the implementation diff, approved tests as technical inputs and current check evidence. Route original code rejections to the Code Fix Agent.
+3. Record the GREEN implementation checkpoint only after both code approvals.
 
 ### Milestone 4: Documentation Approved
 
-1. Assign the documentation author.
-2. Update user-facing docs, API docs, examples, changelog, migration notes, or produce a waiver.
-3. Run Documentation Reviewers A and B.
-4. If either requests changes, spawn Documentation Fix Agent and re-review.
-5. Record the documentation checkpoint.
+1. Dispatch the documentation author with requirements and the accepted implementation revision and outcome. Authorize only affected docs and assigned outcome/evidence files.
+2. Require an [agent outcome](templates/agent-outcome.md) with a documentation diff or reasoned waiver tied to the exact implementation revision. Review that diff or waiver against requirements and the bound implementation; route original documentation rejections to the Documentation Fix Agent.
+3. Record the documentation checkpoint only after both approvals.
 
 ### Closure (Both Paths)
 
 1. Use targeted checks for light; on full, run final integration verification (tests, lint, typecheck and build as available).
-2. Complete the Final Verification Report (brief for light), including actual commands, verdicts, and any blockers.
-3. Move completed tickets `In Progress` -> `Done` only after required evidence and approvals are current. If work cannot safely close, use the Blocked Gate.
+2. Recheck the final scoped content and evidence against the ledger. Reopen only affected gates if anything they approved changed. Complete the [Final Verification Report](templates/final-verification-report.md) (brief for light), linking the accepted original outcomes and verdicts, exact final artifact bindings, actual commands/results and any blockers. The ledger and report are indexes and closure records, not substitute handoffs.
+3. Move completed tickets `In Progress` -> `Done` only after final checks and current required approvals. Retry failed handoffs while safe recovery is available; use the Blocked Gate for a durable impediment.
 4. At run closure, use `development-log-maintenance` to record durable changes or decisions in one concise `DEVELOPMENT-LOG.md` entry, not one per milestone. Skip read-only exploration that produces neither.
 5. Record the closure checkpoint through `git-workspace-delivery`. Then hand off the verified branch to that skill for authorized push/PR creation or local-only delivery. Record Git delivery separately from `Done`; lack of publication permission alone does not block verified completion. Neither skill merges.
 
@@ -196,7 +179,7 @@ Rules:
 
 - Implementer must not change the test.
 - Orchestrator records the contradiction.
-- Test Fix Agent evaluates and changes tests only if valid.
+- Dispatch the Test Fix Agent with the recorded contradiction, bound tests, original RED evidence and relevant verdicts. It evaluates the issue and changes tests only if valid, writing a new test matrix on full or a shared fix outcome on light.
 - Re-verify the corrected test's expected RED against the pre-change behavior before resuming implementation. On full, both test reviewers must re-approve with the new RED evidence.
 - Rerun GREEN after implementation and redo all affected approvals, including the final review on light or both code approvals on full.
 
@@ -207,38 +190,32 @@ Enter when implementation reveals approved architecture is invalid.
 Rules:
 
 - Implementer does not improvise design.
-- Architect Revision Agent updates docs through `project-architecture-design`.
-- Architecture reviewers re-approve.
-- Tickets/docs/tests are updated if needed.
+- Dispatch the Architect Revision Agent with the original handoff, bound docs and recorded drift. It writes a new architecture outcome through `project-architecture-design`.
+- Both architecture reviewers re-approve under the normal review routing.
+- Apply the approved handoff and update dependent tickets/docs/tests as needed; renew affected approvals before continuing.
 
 ### Blocked Gate
 
-Enter after work has started when a phase cannot safely continue without a decision, dependency, required capability, or review/test evidence.
+Enter after work has started when a phase cannot safely continue without a decision, dependency, required capability, or review/test evidence that cannot be recovered in the run. A rejection with an actionable fix or an invalid handoff with a viable retry leaves the gate open, not the ticket `Blocked`.
 
 Actions:
 
 1. Set affected ticket status to `Blocked`.
 2. Synchronize frontmatter and body status.
 3. Add blocker details to Implementation Handoff or Notes.
-4. Record the missing capability or evidence and what would unblock work in the Review Ledger and Final Verification Report.
+4. Link any original blocked outcome in the Review Ledger and Final Verification Report; record the missing capability or evidence and what would unblock work. If the worker could not write, record the failed handoff without creating an outcome on their behalf.
 5. If this ends the run, log durable changes or decisions at closure as above. Record any durable blocker status through the Git workspace skill; do not publish blocked work as a verified delivery PR.
-
-## Context Strategy
-
-For each review phase:
-
-- Reviewer A gets continuity context: previous issues, fix logs, decisions, current artifact.
-- Reviewer B gets fresh context: original requirements, current artifact/diff and current gate evidence only.
-
-Keep prior verdicts, fixes and review reasoning out of Reviewer B's context.
 
 ## Output Artifacts
 
-Store local run evidence in `.sdlc/orchestrations/<run-id>/`. Use the brief, review ledger, and final verification report on both paths (short records on light); add `test-matrix.md`, `implementation-report.md`, and `documentation-report.md` on full.
+Keep dispatches, outcomes, immutable artifact/evidence captures, brief, review ledger and final verification report local and ignored under `.sdlc/orchestrations/<run-id>/`; never stage or commit them. Keep only canonical project changes in tracked artifacts. Light uses short records under the same contract, with no separate architecture, test, code or documentation milestone files.
 
 ## Supporting Files
 
 - `templates/orchestration-brief.md`
+- `templates/agent-dispatch.md`
+- `templates/agent-outcome.md`
+- `templates/review-verdict.md`
 - `templates/review-ledger.md`
 - `templates/test-matrix.md`
 - `templates/final-verification-report.md`
@@ -269,6 +246,7 @@ Store local run evidence in `.sdlc/orchestrations/<run-id>/`. Use the brief, rev
 - [ ] Architecture, when applicable, used `project-architecture-design`; tickets link to living docs rather than duplicating them.
 - [ ] Light has independent final diff and test-evidence approval; full has contextual and fresh approvals of all four gates.
 - [ ] Behavior changes have RED before production code and GREEN afterward, and applicable approvals were renewed after corrections.
+- [ ] Every required handoff came from its assigned author and path, had only authorized changes, and bound exact artifacts and check evidence; closure links the original accepted files.
 - [ ] Checkpoints and publication matched their separate Git authorizations; ticket completion and PR status are distinct; nothing was merged.
 - [ ] Tickets ended as `Done` or `Blocked` with evidence.
 - [ ] Durable changes or decisions, if any, were recorded once at run closure.
