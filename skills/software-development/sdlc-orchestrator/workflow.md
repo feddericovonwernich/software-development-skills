@@ -78,6 +78,7 @@ For each ticket, parse and verify:
 - Epic-linked tickets have frontmatter `epic:` and `Parent Epic Note`.
 - The ticket links back to the source intake. Open it and verify it is `Confirmed` with recorded user confirmation evidence for the scope being delivered; a `Ready` label alone is not evidence.
 - Definition of Ready checklist is complete before moving from `Ready` to `In Progress`.
+- Scope and ownership identify a coherent delivery outcome, owned behaviors, exclusions, concrete dependency evidence and verification; compare relevant sibling tickets and the current implementation for duplicate ownership. An integration checklist is not an implementation assignment.
 - Exclude `PI` type-code and `queue: process-improvement` tickets from normal scheduling, even when `Ready`, unless the user explicitly requests process-improvement work and all ordinary intake and readiness gates pass.
 
 If a ticket fails readiness, set it to `Blocked` only if orchestration had already started or the user explicitly wants it tracked as blocked. Otherwise leave it as `Draft`/`Ready` and report the readiness gap.
@@ -101,6 +102,8 @@ Use the evidence timing in the [architecture handoff](../project-architecture-de
 ## File Handoff Contract
 
 The dispatch and the assigned author's original outcome are the only inter-agent work handoff. The orchestrator owns dispatches, the brief, the ledger index, closure and ticket status; on full it does not implement production code. Workers may write only their own outcome, their own assigned feedback file and explicitly authorized work/evidence paths. Reviewers may write only their own verdict and their own assigned feedback file, never the artifact, evidence, ticket, ledger or another participant's output. Feedback is separate from review inputs and is not an approval or work handoff. Only non-reviewers fix rejected work; no one approves their own work.
+If implementation reveals substantial work owned by another ticket or outside the approved scope, preserve existing work and stop only the affected work. Check existing ownership; propose a transfer, dependency or split and continue independent in-scope work. Apply the lifecycle policy to deferrable concerns. Ask the user-facing coordinator when an agreed outcome or boundary would change; retain all existing approval, review, versioning and safety gates.
+
 
 ### Bind the reviewed content
 
