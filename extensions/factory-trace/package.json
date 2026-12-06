@@ -1,0 +1,11 @@
+{
+  "private": true,
+  "dependencies": {
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/context-async-hooks": "3.1.2",
+    "@opentelemetry/core": "3.1.2"
+  },
+  "devDependencies": {
+    "@opentelemetry/sdk-trace": "3.1.2"
+  }
+}

@@ -1,0 +1,51 @@
+#!/bin/bash
+# The Herdr server's environment need not match the orchestrator's environment.
+set +x
+config=${XDG_STATE_HOME:-"$HOME/.local/state"}/software-factory/telemetry.env
+fail() {
+    printf '%s\n' 'software-factory-omp: telemetry configuration unavailable or invalid' >&2
+    exit 1
+}
+
+[ -f "$config" ] && [ ! -L "$config" ] && [ -r "$config" ] || fail
+[ "$(stat -c '%u %a' -- "$config" 2>/dev/null)" = "$(id -u) 600" ] || fail
+unset OTEL_EXPORTER_OTLP_TRACES_ENDPOINT OTEL_EXPORTER_OTLP_TRACES_HEADERS \
+    OTEL_EXPORTER_OTLP_TRACES_PROTOCOL OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT \
+    OTEL_LOGS_EXPORTER OTEL_METRICS_EXPORTER
+set -a
+. "$config" >/dev/null 2>&1 || fail
+set +a
+[ "${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}" = http://localhost:3037/api/public/otel/v1/traces ] &&
+[ -n "${OTEL_EXPORTER_OTLP_TRACES_HEADERS:-}" ] &&
+[ "${OTEL_EXPORTER_OTLP_TRACES_PROTOCOL:-}" = http/protobuf ] &&
+[ "${OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT:-}" = full ] &&
+[ "${OTEL_LOGS_EXPORTER:-}" = none ] &&
+[ "${OTEL_METRICS_EXPORTER:-}" = none ] || fail
+case ",$OTEL_EXPORTER_OTLP_TRACES_HEADERS," in
+    *,Authorization=Basic%20[![:space:],]*,*) ;;
+    *) fail ;;
+esac
+case ",$OTEL_EXPORTER_OTLP_TRACES_HEADERS," in
+    *,x-langfuse-ingestion-version=4,*) ;;
+    *) fail ;;
+esac
+export OTEL_SDK_DISABLED=false OTEL_TRACES_EXPORTER=otlp OTEL_TRACES_SAMPLER=always_on
+[[ ${SOFTWARE_FACTORY_RUN_ID:-} =~ ^[0-9a-f]{32}$ ]] || fail
+export OTEL_RESOURCE_ATTRIBUTES="${OTEL_RESOURCE_ATTRIBUTES:+$OTEL_RESOURCE_ATTRIBUTES,}langfuse.trace.metadata.factory_run_id=$SOFTWARE_FACTORY_RUN_ID"
+if [[ -n ${SOFTWARE_FACTORY_TRACEPARENT:-} && ! $SOFTWARE_FACTORY_TRACEPARENT =~ ^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$ ]]; then fail; fi
+extension="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../extensions/factory-trace" && pwd)"
+[ -r "$extension/index.ts" ] && [ -d "$extension/node_modules/@opentelemetry/api" ] || fail
+
+# Place the mandatory overlay after user overlays, but before an argument terminator.
+overlay="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/software-factory-omp-telemetry.yml"
+[ -r "$overlay" ] || fail
+args=()
+while (($#)); do
+    if [ "$1" = -- ]; then
+        args+=("-e" "$extension/index.ts" "--config=$overlay" "$@")
+        exec omp "${args[@]}"
+    fi
+    args+=("$1")
+    shift
+done
+exec omp "${args[@]}" "-e" "$extension/index.ts" "--config=$overlay"
