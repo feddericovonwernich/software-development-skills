@@ -337,14 +337,68 @@ class FactoryInstallTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.files(), before)
 
-    def test_install_refuses_collision_with_existing_policy_atomically(self):
+    def test_install_preserves_existing_vault_and_updates_other_assets(self):
         existing = self.target / POLICY
         existing.parent.mkdir(parents=True)
         existing.write_text('project policy\n')
+        note = self.target / 'obsidian-vault/my project note.md'
+        note.write_text('user data\n')
+        self.install()
+        self.assertEqual(existing.read_text(), 'project policy\n')
+        self.assertTrue((self.target / 'obsidian-vault/tickets-system/templates/ticket-template.md').is_file())
+        existing.write_text('edited project policy\n')
+        (self.source / POLICY).write_text('new upstream policy\n')
+        (self.source / SKILL).write_text('updated skill\n')
+        result = self.update()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(existing.read_text(), 'edited project policy\n')
+        self.assertEqual(note.read_text(), 'user data\n')
+        self.assertEqual((self.factory / SKILL).read_text(), 'updated skill\n')
+
+    def test_install_preserves_symlinked_existing_vault(self):
+        vault = self.root / 'external vault'
+        vault.mkdir()
+        (vault / 'note.md').write_text('user data\n')
+        (self.target / 'obsidian-vault').symlink_to(vault, target_is_directory=True)
+        self.install()
+        self.assertEqual((vault / 'note.md').read_text(), 'user data\n')
+        self.assertEqual(sorted(p.name for p in vault.iterdir()), ['note.md'])
+        self.assertTrue((self.factory / SKILL).is_file())
+
+    def test_update_preserves_new_conflicting_vault_template(self):
+        self.install()
+        template = Path('obsidian-vault/tickets-system/templates/project-specific.md')
+        (self.target / template).write_text('project template\n')
+        (self.source / template).write_text('upstream template\n')
+        (self.source / SKILL).write_text('updated skill\n')
+        result = self.update()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.target / template).read_text(), 'project template\n')
+        self.assertEqual((self.factory / SKILL).read_text(), 'updated skill\n')
+
+    def test_install_preserves_unmanaged_factory_directory(self):
+        self.factory.mkdir()
+        local = self.factory / 'local-note'
+        local.write_text('user data\n')
+        result = self.command(self.installer, 'install', self.target)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(local.read_text(), 'user data\n')
+
+    def test_reinstall_existing_factory_is_safe_noop(self):
+        self.install()
         before = self.files()
         result = self.command(self.installer, 'install', self.target)
-        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.files(), before)
+
+    def test_reinstall_preserves_modified_managed_vault(self):
+        self.install()
+        existing = self.target / POLICY
+        existing.write_text('edited project policy\n')
+        result = self.command(self.installer, 'install', self.target)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('Reconcile', result.stderr)
+        self.assertEqual(existing.read_text(), 'edited project policy\n')
 
     def test_check_and_noninteractive_startup_do_not_apply_available_update(self):
         self.install()
