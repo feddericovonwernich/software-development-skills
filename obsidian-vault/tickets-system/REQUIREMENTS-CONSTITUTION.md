@@ -8,6 +8,7 @@ Field schema and authoring prompts live only in:
 - `templates/request-intake-template.md`
 - `templates/epic-template.md`
 - `templates/ticket-template.md`
+- `templates/process-improvement-template.md`
 
 This file defines policy, selection rules, quality gates, and lifecycle.
 
@@ -54,6 +55,8 @@ Policy gates:
 - `Confirmed` must not mean "the agent inferred it silently" when behavior-affecting questions existed; use `Unconfirmed` or record the user's explicit acceptance of assumptions.
 - Draft epics/tickets are allowed before confirmation for exploration, but must be marked non-ready.
 - Every derived epic/ticket must include a backlink to its intake note in the body Notes/Traceability section.
+- Feedback-derived process-improvement proposals may be drafted from an unconfirmed Request Intake capturing sanitized feedback evidence and interpreted requirements; feedback is not human confirmation. Before `Ready`, the human must explicitly confirm the intake interpretation and all ordinary quality, traceability, and readiness gates apply. Implementation additionally requires a separate explicit request for process-improvement work; see `TICKETS-CONSTITUTION.md`.
+  In feedback-derived Draft intakes, attribute observations to their agents, not to the user. If the user has not made a relevant statement or confirmed the interpretation, leave those evidence fields and their checklist items unconfirmed; leave the confirmation method blank until it applies. Do not include ignored local paths or secrets in durable notes.
 
 Project creation gate:
 - When the workflow creates a new project area, it must follow `TICKETS-CONSTITUTION.md`: create `obsidian-vault/tickets-system/<project>/project.md`, `epics/`, and `tickets/`; initialize `nextTicketNumber`; and use the shared numbering sequence across epics and tickets.

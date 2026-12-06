@@ -1,6 +1,6 @@
 # Review Verdict
 
-Write only your assigned verdict file, `outcomes/<same assignment key>.md`. Do not edit the reviewed artifact, evidence, ledger, or other outcomes. Light uses this same template with one independent reviewer per round.
+Write your assigned verdict file, `outcomes/<same assignment key>.md`, and your own separate feedback file under the [dispatch contract](agent-dispatch.md#write-scope-and-checks). Do not edit the reviewed artifact, evidence, ledger, or other outcomes or feedback. Light uses this same template with one independent reviewer per round.
 
 Assignment: `<gate>-<round>-<role>[-<seat>]`
 

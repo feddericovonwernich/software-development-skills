@@ -69,6 +69,9 @@ ticketTypes:
   T:
     name: Task
     level: ticket
+  PI:
+    name: Process Improvement
+    level: ticket
 nextTicketNumber: 1
 ---
 ```
@@ -83,6 +86,8 @@ Each project defines its own type codes in `project.md` under `ticketTypes`. Eac
 - **level** — either `epic` (file goes in `epics/`) or `ticket` (file goes in `tickets/`)
 
 You can add custom types (e.g. `BUG`, `SPIKE`, `CHORE`) as needed.
+
+`PI` is reserved for process-improvement proposals, with `name: Process Improvement` and `level: ticket`. New projects register it in `ticketTypes`. For an existing project, only its designated coordinator in the authoritative checkout may add this exact mapping, preserving all other metadata and the counter. If `PI` already has another meaning, do not overwrite or reinterpret it: report the conflict and retain unnumbered proposals pending owner resolution. Existing projects without `PI` otherwise continue to work unchanged.
 
 ---
 
@@ -110,6 +115,14 @@ The coordinator must:
 1. Use a type code with `level: ticket` and follow the allocation policy above.
 2. Use the ticket template at `tickets/<projectKey>-<type>-<paddedNumber>-<name>.md`; set the body `Ticket ID` to `<projectKey>-<type>-<paddedNumber>` to match the filename ID.
 3. Set `epic:` to the parent epic's ID if applicable, or leave it blank for standalone tickets.
+
+### Process-improvement proposals
+
+- Use `templates/process-improvement-template.md` and file numbered proposals as `tickets/<projectKey>-PI-<paddedNumber>-<name>.md`, with `queue: process-improvement` in frontmatter and initial `status: Draft`. `PI` is a filing type and the queue is routing metadata, not a new lifecycle status or Work Type.
+- The designated single-authoritative coordinator aggregates and deduplicates feedback and performs both `PI` registration and shared `nextTicketNumber` allocation under the existing single-writer policy. Other agents submit unnumbered drafts to it; never allocate from a local counter. If coordination or authoritative state is unavailable, preserve the original feedback, leave the counter unchanged, and report unnumbered drafts/pending proposals rather than inventing IDs.
+- Each proposal must contain actual sanitized evidence, not just links: retain useful feedback entry IDs, actor/role, run and ticket context, observation, impact, affected instruction or tool, and any suggestion. Remove secrets and sensitive details before writing to the planning repository. Keep original local feedback files intact; links to them are optional and are not durable evidence.
+- Create or link an unconfirmed Request Intake source for feedback-derived proposals; a Draft may precede confirmation, but moving it to `Ready` requires explicit human confirmation of that intake and every normal readiness gate. Feedback, triage, and a `Ready` status do not authorize implementation.
+- Normal scheduling excludes `queue: process-improvement` even when `Ready`. Schedule it only on a separate explicit user request for process-improvement work and after all existing intake, readiness, architecture, and execution gates pass. Existing commit and pull-request approval rules remain unchanged.
 
 ---
 

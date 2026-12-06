@@ -1,6 +1,6 @@
 # Agent Outcome
 
-Write only the outcome assigned in the dispatch, at `outcomes/<same assignment key>.md`. Use the common header and only the applicable role section. Do not overwrite earlier outcomes.
+Write the outcome assigned in the dispatch at `outcomes/<same assignment key>.md` and your separate assigned feedback file under the [dispatch contract](agent-dispatch.md#write-scope-and-checks). Use the common header and only the applicable role section. Do not overwrite earlier outcomes.
 
 ## Common header
 

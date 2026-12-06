@@ -1,6 +1,6 @@
 # Test Matrix
 
-Write this RED outcome at the path assigned in the dispatch. Preserve approved RED records; subsequent GREEN evidence belongs in the implementation outcome.
+Write this RED outcome at the path assigned in the dispatch and your separate feedback file under the [dispatch contract](agent-dispatch.md#write-scope-and-checks). Preserve approved RED records; subsequent GREEN evidence belongs in the implementation outcome.
 
 Assignment: `<gate>-<round>-<role>[-<seat>]`
 
