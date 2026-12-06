@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""Install and safely update the software factory without third-party packages."""
+
+import argparse
+from contextlib import ExitStack
+import hashlib
+import io
+import json
+import os
+from pathlib import Path, PurePosixPath
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+UPSTREAM = "repos/feddericovonwernich/software-development-skills/zipball/main"
+MANIFEST = ".software-factory/.install-manifest.json"
+RUNTIME = {"bin", "deploy", "extensions", "skills"}
+POLICIES = {
+    "obsidian-vault/docs/PROJECT-DOCS-GUIDE.md",
+    "obsidian-vault/tickets-system/OBSIDIAN-USAGE.md",
+    "obsidian-vault/tickets-system/REQUIREMENTS-CONSTITUTION.md",
+    "obsidian-vault/tickets-system/TICKETS-CONSTITUTION.md",
+}
+
+
+class InstallError(Exception):
+    pass
+
+
+def selected(name):
+    path = PurePosixPath(name)
+    parts = path.parts
+    if not parts or any(p in (".", "..") or p.startswith(".") for p in parts):
+        return False
+    if any(p.lower() in {"node_modules", "__pycache__", "secrets", "credentials"} for p in parts):
+        return False
+    if any(p.lower().endswith((".env", ".pem", ".key")) or p.lower().startswith((".env", "secret", "credential")) for p in parts):
+        return False
+    return (parts[0] in RUNTIME and len(parts) > 1 or name in POLICIES or
+            len(parts) == 4 and parts[:3] == ("obsidian-vault", "tickets-system", "templates") and parts[3].endswith(".md"))
+
+
+def destination(name):
+    return ".software-factory/" + name if name.split("/", 1)[0] in RUNTIME else name
+
+
+def snapshot(source):
+    files = {}
+    if source is not None:
+        source = Path(source).absolute()
+        for base in sorted(RUNTIME | {"obsidian-vault"}):
+            root = source / base
+            if root.is_symlink() or not root.is_dir():
+                raise InstallError(f"Missing or unsafe source directory: {root}")
+            for directory, dirs, names in os.walk(root, followlinks=False):
+                dirs[:] = [d for d in dirs if d != "node_modules" and not d.startswith(".")]
+                for d in dirs:
+                    if (Path(directory) / d).is_symlink():
+                        raise InstallError(f"Source contains a symlink: {Path(directory) / d}")
+                for filename in names:
+                    path = Path(directory) / filename
+                    name = path.relative_to(source).as_posix()
+                    if not selected(name):
+                        continue
+                    if path.is_symlink() or not path.is_file():
+                        raise InstallError(f"Unsafe source file: {path}")
+                    files[destination(name)] = (path.read_bytes(), stat.S_IMODE(path.stat().st_mode) & 0o777)
+    else:
+        try:
+            archive = subprocess.run(
+                ["gh", "api", UPSTREAM], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                check=True, timeout=30,
+            ).stdout
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise InstallError("Could not fetch updates; check GitHub CLI authentication and connectivity") from exc
+        with zipfile.ZipFile(io.BytesIO(archive)) as z:
+            for entry in z.infolist():
+                parts = PurePosixPath(entry.filename).parts
+                if len(parts) < 2 or entry.is_dir():
+                    continue
+                if any(p in (".", "..") for p in parts) or entry.filename.startswith("/") or "\\" in entry.filename:
+                    raise InstallError("Unsafe path in upstream archive")
+                name = "/".join(parts[1:])
+                if not selected(name):
+                    continue
+                mode = entry.external_attr >> 16
+                if stat.S_ISLNK(mode) or (stat.S_IFMT(mode) and not stat.S_ISREG(mode)):
+                    raise InstallError(f"Unsafe upstream file: {name}")
+                dest = destination(name)
+                if dest in files:
+                    raise InstallError(f"Duplicate upstream file: {name}")
+                files[dest] = (z.read(entry), stat.S_IMODE(mode) or 0o644)
+    required = {".software-factory/bin/install-software-factory", ".software-factory/bin/start-software-factory"}
+    if not required.issubset(files) or not all(any(p.startswith(".software-factory/" + part + "/") for p in files) for part in RUNTIME) or not POLICIES.issubset(files):
+        raise InstallError("Source is missing required factory or policy assets")
+    return files
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def safe_path(root, name):
+    path = PurePosixPath(name)
+    if not name or path.is_absolute() or "\\" in name or any(p in (".", "..") for p in name.split("/")):
+        raise InstallError(f"Unsafe managed path: {name}")
+    if name != MANIFEST and not (name.startswith(".software-factory/") and selected(name[len(".software-factory/"):]) or selected(name) and name.startswith("obsidian-vault/")):
+        raise InstallError(f"Unexpected managed path: {name}")
+    current = root
+    for part in path.parts:
+        current = current / part
+        if current.is_symlink():
+            raise InstallError(f"Symlink in target path: {current}")
+    return current
+
+
+def load_manifest(root):
+    path = safe_path(root, MANIFEST)
+    if not path.is_file():
+        raise InstallError("Factory installation manifest is missing")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("files"), dict):
+        raise InstallError("Invalid factory installation manifest")
+    files = data["files"]
+    for name, value in files.items():
+        if not isinstance(name, str) or not isinstance(value, dict) or set(value) != {"sha256", "mode"} or not isinstance(value["sha256"], str) or len(value["sha256"]) != 64 or not isinstance(value["mode"], int) or not 0 <= value["mode"] <= 0o777:
+            raise InstallError("Invalid factory installation manifest entry")
+        safe_path(root, name)
+    return files
+
+
+def verify(root, old):
+    for name, info in old.items():
+        path = safe_path(root, name)
+        if not path.is_file() or digest(path.read_bytes()) != info["sha256"] or stat.S_IMODE(path.stat().st_mode) != info["mode"]:
+            raise InstallError(f"Installed asset has been modified or removed: {name}")
+
+
+def apply(root, files, old):
+    new = {name: {"sha256": digest(data), "mode": mode} for name, (data, mode) in files.items()}
+    verify(root, old)
+    for name in new.keys() - old.keys():
+        path = safe_path(root, name)
+        if path.exists():
+            raise InstallError(f"Target asset already exists: {name}")
+    if old == new:
+        return False
+    manifest = (json.dumps({"version": 1, "files": new}, indent=2, sort_keys=True) + "\n").encode()
+    changes = {name: files[name] for name in new if old.get(name) != new[name]}
+    changes[MANIFEST] = (manifest, 0o644)
+    removed = old.keys() - new.keys()
+    # Stage and keep backups on the same filesystem so replacement is atomic per file.
+    with ExitStack() as cleanup:
+        stage = Path(tempfile.mkdtemp(prefix=".software-factory-stage-", dir=root))
+        cleanup.callback(shutil.rmtree, stage, ignore_errors=True)
+        staged = {}
+        for index, (name, (data, mode)) in enumerate(changes.items()):
+            path = stage / f"new-{index}"
+            path.write_bytes(data)
+            path.chmod(mode)
+            staged[name] = path
+        done = []
+        made_dirs = []
+        try:
+            for index, name in enumerate([n for n in changes if n != MANIFEST] + sorted(removed) + [MANIFEST]):
+                path = safe_path(root, name)
+                missing = []
+                parent = path.parent
+                while parent != root and not parent.exists():
+                    missing.append(parent)
+                    parent = parent.parent
+                if not parent.is_dir():
+                    raise InstallError(f"Target parent is not a directory: {parent}")
+                for directory in reversed(missing):
+                    directory.mkdir()
+                    made_dirs.append(directory)
+                backup = stage / f"old-{index}"
+                existed = path.exists()
+                if name != MANIFEST and name in old:
+                    verify(root, {name: old[name]})
+                elif name != MANIFEST and existed:
+                    raise InstallError(f"Target asset already exists: {name}")
+                if existed:
+                    if not path.is_file():
+                        raise InstallError(f"Target is not a regular file: {path}")
+                    os.replace(path, backup)
+                done.append((path, backup, existed))
+                if name in changes:
+                    os.replace(staged[name], path)
+        except BaseException:
+            try:
+                for path, backup, existed in reversed(done):
+                    if existed:
+                        os.replace(backup, path)
+                    elif path.exists():
+                        path.unlink()
+            except OSError as exc:
+                cleanup.pop_all()
+                raise InstallError(f"Rollback failed; backups retained at {stage}: {exc}") from exc
+            for directory in reversed(made_dirs):
+                try:
+                    directory.rmdir()
+                except OSError:
+                    pass
+            raise
+    return True
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    install = commands.add_parser("install")
+    install.add_argument("target")
+    install.add_argument("--source")
+    update = commands.add_parser("update")
+    group = update.add_mutually_exclusive_group()
+    group.add_argument("--check", action="store_true")
+    group.add_argument("--startup", action="store_true")
+    update.add_argument("--source")
+    args = parser.parse_args()
+    if args.command == "install":
+        root = Path(args.target).absolute()
+        if root.is_symlink():
+            raise InstallError("Target cannot be a symlink")
+        root.mkdir(parents=True, exist_ok=True)
+        if safe_path(root, MANIFEST).exists() or (root / ".software-factory").exists():
+            raise InstallError("Factory installation already exists")
+        source = args.source or str(Path(__file__).absolute().parent.parent)
+        apply(root, snapshot(source), {})
+        print("Software factory installed.")
+        return 0
+    root = Path(__file__).absolute().parent.parent.parent
+    try:
+        old = load_manifest(root)
+        files = snapshot(args.source)
+    except (InstallError, OSError, ValueError, zipfile.BadZipFile) as exc:
+        if args.startup:
+            print(f"Software factory update check unavailable: {exc}", file=sys.stderr)
+            return 0
+        raise
+    new = {name: {"sha256": digest(data), "mode": mode} for name, (data, mode) in files.items()}
+    if new == old:
+        if not args.startup:
+            verify(root, old)
+        print("Software factory is up to date.")
+        return 0
+    if args.startup and (not sys.stdin.isatty() or not sys.stdout.isatty()):
+        print("Software factory update available; run the update command to apply it.")
+        return 0
+    if args.check:
+        print("Software factory update available.")
+        return 0
+    if args.startup:
+        try:
+            answer = input("Software factory update available. Apply it now? [y/N] ")
+        except EOFError:
+            return 0
+        if answer.strip().lower() not in ("y", "yes"):
+            return 0
+    apply(root, files, old)
+    print("Software factory updated.")
+    return 10 if args.startup else 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (InstallError, OSError, ValueError, zipfile.BadZipFile, EOFError) as exc:
+        print(f"software-factory: {exc}", file=sys.stderr)
+        sys.exit(1)

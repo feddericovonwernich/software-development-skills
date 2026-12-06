@@ -48,16 +48,47 @@ if [[ -n ${SOFTWARE_FACTORY_TRACEPARENT:-} && ! $SOFTWARE_FACTORY_TRACEPARENT =~
 extension="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../extensions/factory-trace" && pwd)"
 [ -r "$extension/index.ts" ] && [ -d "$extension/node_modules/@opentelemetry/api" ] || fail
 
+# Installed skills must be discoverable from ticket worktrees as well as the project.
+root="$(cd -- "$extension/../.." && pwd)"
+skills_overlay=
+if [ -f "$root/.install-manifest.json" ]; then
+    skills_overlay="$(python3 - "$root" "$(dirname -- "$config")" <<'PY'
+import hashlib, json, os, subprocess, sys, tempfile
+root, state = sys.argv[1:]
+try:
+    current = json.loads(subprocess.check_output(['omp', 'config', 'get', 'skills.customDirectories', '--json'], text=True))['value']
+    if not isinstance(current, list) or any(not isinstance(item, str) for item in current):
+        raise ValueError('invalid skills.customDirectories')
+    skills = os.path.join(root, 'skills', 'software-development')
+    path = os.path.join(state, 'skills-' + hashlib.sha256(root.encode()).hexdigest() + '.json')
+    fd, temporary = tempfile.mkstemp(prefix='.skills-', dir=state)
+    try:
+        with os.fdopen(fd, 'w') as output:
+            json.dump({'skills': {'customDirectories': [skills] + [item for item in current if item != skills]}}, output)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+    print(path)
+except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
+    sys.exit(1)
+PY
+)" || fail
+fi
+
 # Place the mandatory overlay after user overlays, but before an argument terminator.
 overlay="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/software-factory-omp-telemetry.yml"
 [ -r "$overlay" ] || fail
 args=()
 while (($#)); do
     if [ "$1" = -- ]; then
-        args+=("-e" "$extension/index.ts" "--config=$overlay" "$@")
+        args+=("-e" "$extension/index.ts" "--config=$overlay")
+        [ -z "$skills_overlay" ] || args+=("--config=$skills_overlay")
+        args+=("$@")
         exec omp "${args[@]}"
     fi
     args+=("$1")
     shift
 done
+[ -z "$skills_overlay" ] || args+=("--config=$skills_overlay")
 exec omp "${args[@]}" "-e" "$extension/index.ts" "--config=$overlay"
