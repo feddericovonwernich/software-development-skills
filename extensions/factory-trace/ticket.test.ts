@@ -7,7 +7,11 @@ import factory from './index';
 const saved = { ...process.env };
 afterEach(() => { mock.restore(); context.disable(); trace.disable(); process.env = { ...saved }; });
 
-test.each([false, true])('ticket launch keeps its workspace when prompt fails: %s', async (failPrompt) => {
+test.each([
+  ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra'],
+  ['herdr_ticket_spawn', true, 'openai-codex/gpt-6.1-terra'],
+  ['herdr_spawn', false, 'openai-codex/gpt-6-luna'],
+] as const)('%s launches the selected model (prompt failure: %s)', async (name, failPrompt, model) => {
   process.env.HERDR_ENV = '1';
   process.env.SOFTWARE_FACTORY_RUN_ID = 'a'.repeat(32);
   delete process.env.SOFTWARE_FACTORY_TRACEPARENT;
@@ -17,7 +21,9 @@ test.each([false, true])('ticket launch keeps its workspace when prompt fails: %
   spyOn(Bun, 'spawn').mockImplementation(((args: string[]) => {
     calls.push(args);
     const cmd = args.slice(1, 3).join(' ');
-    const result = cmd === 'worktree create' ? { workspace: { workspace_id: 'w7' }, root_pane: { pane_id: 'w7:p1' }, worktree: { path: '/tree' } } : cmd === 'agent get' ? { agent: { agent_status: 'idle' } } : {};
+    const result = cmd === 'worktree create' ? { workspace: { workspace_id: 'w7' }, root_pane: { pane_id: 'w7:p1' }, worktree: { path: '/tree' } }
+      : cmd === 'pane split' ? { pane: { pane_id: 'w7:p2' } }
+      : cmd === 'agent get' ? { agent: { agent_status: 'idle' } } : {};
     const failed = failPrompt && cmd === 'agent prompt';
     return { stdout: JSON.stringify({ result }), stderr: failed ? 'timeout' : '', exited: Promise.resolve(failed ? 1 : 0) };
   }) as typeof Bun.spawn);
@@ -30,8 +36,8 @@ test.each([false, true])('ticket launch keeps its workspace when prompt fails: %
   const provider = new TracerProvider();
   trace.setGlobalTracerProvider(provider);
   const span = provider.getTracer('test').startSpan('factory');
-  const params = { name: 'ticket_a', ticket: "PAY-1'quoted", repository: '/repo with spaces', branch: 'feature/pay', base: 'main', dispatch: '/dispatch file' };
-  const run = () => tools.get('herdr_ticket_spawn')!.execute('call', params, undefined, undefined, { cwd: '/other' });
+  const params = { name: 'ticket_a', ticket: "PAY-1'quoted", repository: '/repo with spaces', branch: 'feature/pay', base: 'main', dispatch: '/dispatch file', model };
+  const run = () => tools.get(name)!.execute('call', params, undefined, undefined, { cwd: '/other' });
   // Supply the active factory span to the tool.
   context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
   if (failPrompt) {
@@ -39,11 +45,16 @@ test.each([false, true])('ticket launch keeps its workspace when prompt fails: %
     expect(calls.some(call => call[1] === 'workspace' && call[2] === 'close')).toBe(false);
   } else {
     const response = await context.with(trace.setSpan(context.active(), span), run);
-    expect(JSON.parse(response.content[0].text)).toEqual({ name: 'ticket_a', ticket: params.ticket, workspace: 'w7', pane: 'w7:p1', worktree: '/tree' });
-    expect(calls[0]).toEqual(['herdr', 'worktree', 'create', '--cwd', params.repository, '--branch', params.branch, '--base', params.base, '--label', params.name, '--no-focus']);
     const command = calls.find(call => call[1] === 'pane' && call[2] === 'run')![4];
-    expect(command).toContain("PAY-1'\\''quoted");
-    expect(command).toContain('sdlc-herdr-orchestrator/SKILL.md');
+    expect(command).toContain(`'--model=${model}'`);
+    if (name === 'herdr_ticket_spawn') {
+      expect(JSON.parse(response.content[0].text)).toEqual({ name: 'ticket_a', ticket: params.ticket, workspace: 'w7', pane: 'w7:p1', worktree: '/tree' });
+      expect(calls[0]).toEqual(['herdr', 'worktree', 'create', '--cwd', params.repository, '--branch', params.branch, '--base', params.base, '--label', params.name, '--no-focus']);
+      expect(command).toContain("PAY-1'\\''quoted");
+      expect(command).toContain('sdlc-herdr-orchestrator/SKILL.md');
+    } else {
+      expect(JSON.parse(response.content[0].text)).toEqual({ name: 'ticket_a', pane: 'w7:p2' });
+    }
     expect(command).not.toContain('OTEL_EXPORTER_OTLP_TRACES_HEADERS');
     expect(calls.find(call => call[1] === 'agent' && call[2] === 'prompt')![4]).toContain(params.dispatch);
   }
@@ -89,6 +100,7 @@ test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'valid'])('retry veri
     expect(split).toContain('/tree');
     expect(split).toContain('SOFTWARE_FACTORY_TICKET_ID=PAY-1');
     expect(calls.find(call => call[1] === 'pane' && call[2] === 'run')![3]).toBe('w7:p2');
+    expect(calls.find(call => call[1] === 'pane' && call[2] === 'run')![4]).not.toContain('--model=');
     expect(calls.some(call => call[1] === 'worktree' && call[2] === 'create')).toBe(false);
   }
   span.end();
