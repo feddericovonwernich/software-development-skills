@@ -9,6 +9,8 @@ license: MIT
 
 Load and follow the complete [shared SDLC workflow](../sdlc-orchestrator/workflow.md), including its light and full paths, review gates, file handoffs, evidence, retries, status transitions and closure. Resolve its template and reference links relative to the shared workflow. Herdr is the worker transport, not an alternative workflow; never use the runtime's task/subagent tool to dispatch these workers.
 
+When dispatched by `software-factory-orchestrator`, follow the assigned factory dispatch and its absolute handoff paths in addition to this workflow. The factory orchestrator is the only user-facing agent: write each question or blocker to the assigned question file and yield; after the factory prompts you with the matching answer file, read it and resume the same ticket. Write the assigned outcome file when complete or blocked. Never substitute chat for these files or ask the user directly.
+
 ## Herdr prerequisites
 
 Before changing a ticket or controlling Herdr, verify `HERDR_ENV=1` and that `herdr` is available on PATH. If either is missing, report the missing prerequisite and stop without changing ticket state. Never control a session from outside its managed pane.
