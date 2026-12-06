@@ -2,13 +2,9 @@
 
 Date: 2026-05-03
 
-## Skill name
+## Skill names and canonical workflow
 
-Decision: the project-native skill is named `ticket-management-orchestrator`.
-
-## Canonical location
-
-Decision: the canonical skill source lives under `skills/software-development/ticket-management-orchestrator/` inside `common-app-workspace`.
+The runtime-neutral entry point is `sdlc-orchestrator`; the Herdr entry point is `sdlc-herdr-orchestrator`. Both use `skills/software-development/sdlc-orchestrator/workflow.md` and the templates beside it.
 
 ## Architecture dependency
 
