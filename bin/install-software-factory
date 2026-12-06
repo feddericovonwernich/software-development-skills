@@ -161,6 +161,24 @@ def verify(root, old):
             raise InstallError(f"Installed asset has been modified or removed: {name}")
 
 
+def preserve_vault(root, files, old):
+    preserved = []
+    for name in list(files):
+        if not name.startswith("obsidian-vault/") or name in old:
+            continue
+        path = root
+        parts = name.split("/")
+        for index, part in enumerate(parts):
+            path = path / part
+            if path.is_symlink() or (path.exists() and (index == len(parts) - 1 or not path.is_dir())):
+                preserved.append(name)
+                del files[name]
+                break
+    if preserved:
+        print("Preserving existing vault assets (not managed by the factory): " + ", ".join(sorted(preserved)), file=sys.stderr)
+        print("Check that preserved policies and templates are compatible and available before using the factory.", file=sys.stderr)
+
+
 def apply(root, files, old):
     new = entries(files)
     verify(root, old)
@@ -251,10 +269,22 @@ def main():
         if root.is_symlink():
             raise InstallError("Target cannot be a symlink")
         root.mkdir(parents=True, exist_ok=True)
-        if safe_path(root, MANIFEST).exists() or (root / ".software-factory").exists():
-            raise InstallError("Factory installation already exists")
+        manifest = safe_path(root, MANIFEST)
+        if manifest.is_file():
+            installed = load_manifest(root)
+            verify(root, {name: info for name, info in installed.items() if not name.startswith("obsidian-vault/")})
+            try:
+                verify(root, {name: info for name, info in installed.items() if name.startswith("obsidian-vault/")})
+            except InstallError as exc:
+                print(f"Preserving existing vault changes: {exc}. Reconcile them before updating.", file=sys.stderr)
+            print("Software factory is already installed; use the update command to check for updates.")
+            return 0
+        if (root / ".software-factory").exists() or (root / ".software-factory").is_symlink():
+            raise InstallError("Factory directory exists without a valid installation manifest")
         source = args.source or str(Path(__file__).absolute().parent.parent)
-        apply(root, snapshot(source), {})
+        files = snapshot(source)
+        preserve_vault(root, files, {})
+        apply(root, files, {})
         print("Software factory installed.")
         return 0
     root = Path(__file__).absolute().parent.parent.parent
@@ -266,6 +296,7 @@ def main():
             print(f"Software factory update check unavailable: {exc}", file=sys.stderr)
             return 0
         raise
+    preserve_vault(root, files, old)
     new = entries(files)
     if new == old:
         if not args.startup:
