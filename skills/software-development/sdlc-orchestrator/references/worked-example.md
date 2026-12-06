@@ -23,3 +23,7 @@ A single `Ready`, standalone ticket changes empty-state copy on one screen. The 
 7. Both documentation reviewers approve the API docs against the accepted implementation revision. Final integration verification passes; cite accepted originals in the final report, move both ticket status fields to `Done`, and record the durable compatibility decision once at closure.
 
 If an unresolved retention policy blocks implementation, keep the architecture outcome as written and do not advance it as an approved handoff. Set the started ticket to `Blocked` in both fields and cite the blocking outcome in the ledger and final report. Without an independent reviewer before start, leave it `Ready` and report the missing capability.
+
+## Herdr transport for either example
+
+After Herdr and shared preflight pass, create each dispatch exactly as above. Start a named agent in a new sibling pane and prompt it to read its dispatch; record the returned pane and agent identities in the brief. For full reviews, start independent A and fresh B agents with their separate dispatches and outcome paths. Inspect both actual verdict files and their bindings before advancing. If B requests changes, route the original verdict to a non-reviewer fixer and start a new fresh B for the next round. A settled agent state alone is not an approval. If a prompt times out, inspect its agent and pane before deciding whether to retry; do not touch unrelated panes.

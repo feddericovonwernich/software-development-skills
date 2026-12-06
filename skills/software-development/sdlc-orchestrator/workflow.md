@@ -1,11 +1,6 @@
----
-name: ticket-management-orchestrator
-description: Use when one or more confirmed requirements tickets are Ready for implementation, or when resuming In Progress or Blocked ticket delivery.
-version: 1.0.0
-license: MIT
----
+# Shared SDLC Workflow
 
-# Ticket Management Orchestrator
+This is the canonical workflow for `sdlc-orchestrator` and `sdlc-herdr-orchestrator`. Both entry points must follow this document and its linked templates and references without overriding its gates or handoff contract.
 
 ## Overview
 

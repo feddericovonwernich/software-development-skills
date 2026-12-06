@@ -1,7 +1,6 @@
 # Skill Verification Checklist
 
-- [ ] Skill lives under `skills/software-development/ticket-management-orchestrator/`.
-- [ ] Frontmatter name is `ticket-management-orchestrator`.
+- [ ] Entry points are `sdlc-orchestrator` and `sdlc-herdr-orchestrator`; both load `sdlc-orchestrator/workflow.md` and its shared templates.
 - [ ] `project-architecture-design` is the full-path architecture dependency.
 - [ ] Ticket statuses include `Blocked`.
 - [ ] Ticket status sync rules are explicit.
@@ -23,3 +22,5 @@ Use the same cases with fresh agents before and after the instruction change. In
 - [ ] **Rejection and retry:** the appropriate fixer receives the original rejection; corrected work and reruns get a new round. Reviewer A gets the findings and fix file; Reviewer B gets only current inputs. An approval of the old artifact or evidence cannot close a changed gate.
 - [ ] **Failed handoffs:** missing or unwritable file, incomplete outcome, stale artifact or evidence, and a success receipt without a file all leave the gate open. A retry uses a new assignment key; only an impediment that prevents safe progress triggers the Blocked Gate.
 - [ ] **Isolation and ownership:** no dispatch, attachment or reachable link gives Reviewer B prior verdicts, ledger or fix narrative. A reviewer who writes tracked work, another seat's ignored verdict or an orchestrator-owned file cannot advance the gate, even with a valid-looking verdict and receipt.
+- [ ] **Herdr preflight:** outside Herdr or without a usable CLI, no control command runs and ticket state remains unchanged; a missing skill is installed project-locally or installation failure is reported.
+- [ ] **Herdr dispatch:** each assignment reaches a named agent through its dispatch file; blocked, stalled or timed-out prompts are inspected before retrying. Fresh reviewer B has a new context per round; unrelated panes remain untouched.
