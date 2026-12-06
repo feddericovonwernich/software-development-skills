@@ -115,6 +115,11 @@ Additional mandatory checks:
    - platform/device
    - data retention
    - rollout windows
+4. Each delivery ticket has one coherent, reviewable outcome, a clear implementation owner for its behaviors and invariants, exclusions, concrete dependencies and verification evidence. Split independently deliverable outcomes before Ready; do not split a coherent outcome merely by file, component, scenario count or estimate.
+5. Compare acceptance behaviors with relevant sibling tickets and existing implementation. Reuse an existing implementation owner rather than duplicate work. Assign each required behavior or invariant one implementation owner; other tickets may depend on or verify it. Record shared components and serialize conflicting writes.
+6. An integration checklist collects cross-ticket evidence and maps every required behavior to a delivery owner or explicit deferral. It is not a second implementation assignment. Preserve requirements and request approval before changing agreed outcomes or boundaries.
+
+For existing Ready or In Progress tickets, do not silently rewrite scope or status: assess these boundaries before dispatch or further affected work, preserve existing work, and resolve gaps under the existing intake, authorization and versioning rules.
 
 ---
 

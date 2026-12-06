@@ -85,6 +85,8 @@ Normalize language:
 ### Phase 3: Scope Decision (Epic vs Ticket)
 
 Read **Choosing Epic vs Ticket** and **Traceability Modes (Tickets)** in `REQUIREMENTS-CONSTITUTION.md`. Apply its Epic and Epic-Linked rules and current small-change threshold; record the rationale for the selected decomposition and traceability mode.
+Compare proposed acceptance behaviors with relevant sibling tickets and existing implementation. Map each required behavior or invariant to one implementation owner; identify shared components and concrete dependencies. Split independently deliverable outcomes, not merely files or layers. Use a separate integration checklist to collect cross-ticket evidence without another implementation assignment; retain every accepted requirement with an owner or an explicit deferral.
+
 
 ### Phase 4: Draft and Confirm Request Intake
 
@@ -124,6 +126,7 @@ Before finalizing artifacts, verify:
 - Measurability: baseline/target/time-window where applicable
 - Testability: Gherkin steps are observable and unambiguous
 - Scope boundaries: out-of-scope and constraints are explicit
+- Scope and ownership: challenge whether each delivery ticket has one coherent outcome, clear exclusions and independently reviewable evidence, and whether any sibling duplicates its implementation ownership.
 
 Use the constitution and template checklists before setting `Ready`. If a gap remains, keep the artifacts non-ready and ask one targeted follow-up; if ready, finalize without further questions.
 

@@ -34,6 +34,13 @@ As a [ACTOR], I want [WHAT THE SYSTEM DOES], so that [OUTCOME].
 
 Constraints/Assumptions:
 - ...
+Scope and ownership:
+- Role: Delivery | Integration checklist
+- Outcome and implementation ownership:
+- Excludes / other owners:
+- Dependencies: capability and required evidence or integrated revision; or none
+- Verification: observable evidence; distinguish controlled from real integration proof
+
 
 Acceptance Criteria (Gherkin):
 Feature: [Feature name]
@@ -87,6 +94,7 @@ Architecture-ready condition (optional, not a formal status): relevant architect
 - [ ] At least one edge/failure/constraint scenario exists.
 - [ ] Traceability mode and its required fields are complete.
 - [ ] `epic` frontmatter is set for Epic-Linked tickets and blank for Standalone tickets.
+- [ ] Scope, ownership, exclusions, dependencies and verification are explicit; relevant sibling work and implementation were compared for overlap.
 - [ ] Evidence is substantive and sanitized, with original feedback preserved locally.
 
 `Ready` does not authorize implementation: a separate explicit user request for process-improvement work and all existing execution gates are required.

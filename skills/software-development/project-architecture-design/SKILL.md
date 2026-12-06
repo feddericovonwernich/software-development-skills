@@ -122,6 +122,8 @@ From the related requirements artifacts, extract:
 - explicit non-goals.
 
 Keep requirement language traceable to the source artifacts. Do not invent constraints without labeling them as assumptions.
+Compare related ticket scenarios and the existing implementation. Identify the single implementation owner of each shared behavior or invariant, the contract and evidence needed by dependent tickets, and conflicting writes that must be serialized. Leave cross-ticket verification to an integration checklist; do not expand a ticket merely because another feature shares a component.
+
 
 ### Step 3: Inspect existing implementation and platform context
 
