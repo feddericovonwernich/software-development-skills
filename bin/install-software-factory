@@ -96,6 +96,10 @@ def snapshot(source):
     required = {".software-factory/bin/install-software-factory", ".software-factory/bin/start-software-factory"}
     if not required.issubset(files) or not all(any(p.startswith(".software-factory/" + part + "/") for p in files) for part in RUNTIME) or not POLICIES.issubset(files):
         raise InstallError("Source is missing required factory or policy assets")
+    for name in list(files):
+        parts = name.split("/")
+        if len(parts) == 5 and parts[:3] == [".software-factory", "skills", "software-development"] and parts[4] == "SKILL.md":
+            files[".omp/skills/" + parts[3]] = ("../../.software-factory/skills/software-development/" + parts[3], None)
     return files
 
 
@@ -103,16 +107,24 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def entries(files):
+    return {
+        name: {"target": data} if mode is None else {"sha256": digest(data), "mode": mode}
+        for name, (data, mode) in files.items()
+    }
+
+
 def safe_path(root, name):
     path = PurePosixPath(name)
-    if not name or path.is_absolute() or "\\" in name or any(p in (".", "..") for p in name.split("/")):
+    if not name or path.is_absolute() or "\\" in name or any(p in ("", ".", "..") for p in name.split("/")):
         raise InstallError(f"Unsafe managed path: {name}")
-    if name != MANIFEST and not (name.startswith(".software-factory/") and selected(name[len(".software-factory/"):]) or selected(name) and name.startswith("obsidian-vault/")):
+    link = len(path.parts) == 3 and path.parts[:2] == (".omp", "skills") and selected("skills/software-development/" + path.parts[2] + "/SKILL.md")
+    if name != MANIFEST and not (link or name.startswith(".software-factory/") and selected(name[len(".software-factory/"):]) or selected(name) and name.startswith("obsidian-vault/")):
         raise InstallError(f"Unexpected managed path: {name}")
     current = root
-    for part in path.parts:
+    for index, part in enumerate(path.parts):
         current = current / part
-        if current.is_symlink():
+        if current.is_symlink() and not (link and index == len(path.parts) - 1):
             raise InstallError(f"Symlink in target path: {current}")
     return current
 
@@ -126,25 +138,35 @@ def load_manifest(root):
         raise InstallError("Invalid factory installation manifest")
     files = data["files"]
     for name, value in files.items():
-        if not isinstance(name, str) or not isinstance(value, dict) or set(value) != {"sha256", "mode"} or not isinstance(value["sha256"], str) or len(value["sha256"]) != 64 or not isinstance(value["mode"], int) or not 0 <= value["mode"] <= 0o777:
+        if not isinstance(name, str) or not isinstance(value, dict):
             raise InstallError("Invalid factory installation manifest entry")
         safe_path(root, name)
+        parts = name.split("/")
+        if len(parts) == 3 and parts[:2] == [".omp", "skills"]:
+            if value != {"target": "../../.software-factory/skills/software-development/" + parts[2]}:
+                raise InstallError("Invalid factory installation manifest entry")
+        elif set(value) != {"sha256", "mode"} or not isinstance(value["sha256"], str) or len(value["sha256"]) != 64 or not isinstance(value["mode"], int) or not 0 <= value["mode"] <= 0o777:
+            raise InstallError("Invalid factory installation manifest entry")
     return files
 
 
 def verify(root, old):
     for name, info in old.items():
         path = safe_path(root, name)
-        if not path.is_file() or digest(path.read_bytes()) != info["sha256"] or stat.S_IMODE(path.stat().st_mode) != info["mode"]:
+        if "target" in info:
+            valid = path.is_symlink() and os.readlink(path) == info["target"]
+        else:
+            valid = path.is_file() and digest(path.read_bytes()) == info["sha256"] and stat.S_IMODE(path.stat().st_mode) == info["mode"]
+        if not valid:
             raise InstallError(f"Installed asset has been modified or removed: {name}")
 
 
 def apply(root, files, old):
-    new = {name: {"sha256": digest(data), "mode": mode} for name, (data, mode) in files.items()}
+    new = entries(files)
     verify(root, old)
     for name in new.keys() - old.keys():
         path = safe_path(root, name)
-        if path.exists():
+        if path.exists() or path.is_symlink():
             raise InstallError(f"Target asset already exists: {name}")
     if old == new:
         return False
@@ -159,8 +181,11 @@ def apply(root, files, old):
         staged = {}
         for index, (name, (data, mode)) in enumerate(changes.items()):
             path = stage / f"new-{index}"
-            path.write_bytes(data)
-            path.chmod(mode)
+            if mode is None:
+                path.symlink_to(data)
+            else:
+                path.write_bytes(data)
+                path.chmod(mode)
             staged[name] = path
         done = []
         made_dirs = []
@@ -178,13 +203,13 @@ def apply(root, files, old):
                     directory.mkdir()
                     made_dirs.append(directory)
                 backup = stage / f"old-{index}"
-                existed = path.exists()
+                existed = path.exists() or path.is_symlink()
                 if name != MANIFEST and name in old:
                     verify(root, {name: old[name]})
                 elif name != MANIFEST and existed:
                     raise InstallError(f"Target asset already exists: {name}")
                 if existed:
-                    if not path.is_file():
+                    if not path.is_file() and not (name in old and "target" in old[name] and path.is_symlink()):
                         raise InstallError(f"Target is not a regular file: {path}")
                     os.replace(path, backup)
                 done.append((path, backup, existed))
@@ -195,7 +220,7 @@ def apply(root, files, old):
                 for path, backup, existed in reversed(done):
                     if existed:
                         os.replace(backup, path)
-                    elif path.exists():
+                    elif path.exists() or path.is_symlink():
                         path.unlink()
             except OSError as exc:
                 cleanup.pop_all()
@@ -241,7 +266,7 @@ def main():
             print(f"Software factory update check unavailable: {exc}", file=sys.stderr)
             return 0
         raise
-    new = {name: {"sha256": digest(data), "mode": mode} for name, (data, mode) in files.items()}
+    new = entries(files)
     if new == old:
         if not args.startup:
             verify(root, old)
