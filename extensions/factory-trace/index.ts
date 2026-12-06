@@ -12,6 +12,7 @@ const quote = (value: string) => {
   if (/[\x00-\x1f\x7f]/.test(value)) throw new Error('Control characters cannot be sent to a Herdr pane');
   return `'${value.replaceAll("'", "'\\''")}'`;
 };
+const modelArg = (model?: string) => model === undefined ? '' : ` ${quote(`--model=${model}`)}`;
 
 function parentTrace(): string {
   if (process.env.HERDR_ENV !== '1' || !process.env.SOFTWARE_FACTORY_RUN_ID) throw new Error('Factory Herdr session and run ID are required');
@@ -94,9 +95,14 @@ export default function (pi: ExtensionAPI) {
     name: 'herdr_spawn',
     label: 'Start traced Herdr worker',
     description: 'Start a fresh traced OMP worker in a sibling Herdr pane and prompt it to follow an existing dispatch file. Returns the worker name and pane ID.',
-    parameters: pi.zod.object({ name: pi.zod.string().regex(/^[a-z][a-z0-9_-]{0,31}$/), dispatch: pi.zod.string().min(1) }),
+    parameters: pi.zod.object({
+      name: pi.zod.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),
+      dispatch: pi.zod.string().min(1),
+      model: pi.zod.string().regex(/^[\w.-]+\/[^\s\x00-\x1f\x7f]+$/).optional(),
+    }),
     async execute(_toolCallId, params, _signal, _update, ctx) {
       const traceparent = parentTrace();
+      const command = `exec ${quote(wrapper)}${modelArg(params.model)}`;
       const state = process.env.XDG_STATE_HOME || `${process.env.HOME}/.local/state`;
       const args = ['pane', 'split', '--current', '--direction', 'right', '--cwd', ctx.cwd, '--env', `XDG_STATE_HOME=${state}`, '--env', `SOFTWARE_FACTORY_RUN_ID=${process.env.SOFTWARE_FACTORY_RUN_ID}`, '--env', `SOFTWARE_FACTORY_TRACEPARENT=${traceparent}`, '--env', `SOFTWARE_FACTORY_WORKER_NAME=${params.name}`];
       if (process.env.SOFTWARE_FACTORY_TICKET_ID) args.push('--env', `SOFTWARE_FACTORY_TICKET_ID=${process.env.SOFTWARE_FACTORY_TICKET_ID}`);
@@ -104,7 +110,7 @@ export default function (pi: ExtensionAPI) {
       const pane = split.result.pane.pane_id;
       let promptAttempted = false;
       try {
-        await startAgent(pane, params.name, `exec ${quote(wrapper)}`);
+        await startAgent(pane, params.name, command);
         promptAttempted = true;
         await herdr(['agent', 'prompt', params.name, prompt(params.dispatch)]);
         return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, pane }) }] };
@@ -128,6 +134,7 @@ export default function (pi: ExtensionAPI) {
       branch: pi.zod.string().min(1),
       base: pi.zod.string().min(1),
       dispatch: pi.zod.string().min(1),
+      model: pi.zod.string().regex(/^[\w.-]+\/[^\s\x00-\x1f\x7f]+$/).optional(),
       workspace: pi.zod.string().min(1).optional(),
       pane: pi.zod.string().min(1).optional(),
       worktree: pi.zod.string().min(1).optional(),
@@ -136,6 +143,7 @@ export default function (pi: ExtensionAPI) {
       const identifiers = [params.workspace, params.pane, params.worktree];
       if (identifiers.some(value => value !== undefined) && identifiers.some(value => !value)) throw new Error('Retry requires workspace, pane and worktree together');
       const traceparent = parentTrace();
+      const model = modelArg(params.model);
       const state = process.env.XDG_STATE_HOME || `${process.env.HOME}/.local/state`;
       const env = [
         `XDG_STATE_HOME=${state}`,
@@ -174,7 +182,7 @@ export default function (pi: ExtensionAPI) {
       let promptAttempted = false;
       try {
         const instructions = `Use the sdlc-herdr-orchestrator skill. Read its instructions at ${skill} and follow them for this session.`;
-        await startAgent(pane, params.name, `exec env ${env.map(quote).join(' ')} ${quote(wrapper)} --append-system-prompt ${quote(instructions)}`);
+        await startAgent(pane, params.name, `exec env ${env.map(quote).join(' ')} ${quote(wrapper)}${model} --append-system-prompt ${quote(instructions)}`);
         promptAttempted = true;
         await herdr(['agent', 'prompt', params.name, prompt(params.dispatch)]);
         return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, ticket: params.ticket, workspace, pane, worktree }) }] };
