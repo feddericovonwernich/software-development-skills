@@ -47,6 +47,170 @@ class FactoryInstallTest(unittest.TestCase):
         return {p.relative_to(self.target): p.read_bytes()
                 for p in self.target.rglob('*') if p.is_file()}
 
+    def assert_skill_link(self, name):
+        link = self.target / '.omp/skills' / name
+        self.assertTrue(link.is_symlink(), str(link))
+        self.assertFalse(os.path.isabs(os.readlink(link)))
+        self.assertEqual(link.resolve(),
+                         (self.factory / 'skills/software-development' / name).resolve())
+
+    def omp_skill_list(self):
+        omp = shutil.which('omp')
+        if not omp:
+            self.skipTest('omp executable is unavailable')
+        result = subprocess.run(
+            [omp, 'skill', 'list', '--json'], cwd=self.target,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, timeout=30,
+            env={**os.environ, 'HOME': str(self.root),
+                 'XDG_CONFIG_HOME': str(self.root / 'config'),
+                 'XDG_DATA_HOME': str(self.root / 'data')},
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return json.loads(result.stdout)
+
+    def test_install_creates_relative_links_for_all_factory_skills(self):
+        self.install()
+        skills = self.source / 'skills/software-development'
+        names = {p.parent.name for p in skills.glob('*/SKILL.md')}
+        self.assertTrue(names)
+        for name in names:
+            with self.subTest(name=name):
+                self.assert_skill_link(name)
+
+    def test_update_adds_and_removes_skill_links(self):
+        self.install()
+        removed = REMOVED_SKILL.parent
+        added = Path('skills/software-development/new-factory-skill')
+        shutil.rmtree(self.source / removed)
+        (self.source / added).mkdir()
+        (self.source / added / 'SKILL.md').write_text(
+            '---\nname: new-factory-skill\ndescription: A new skill\n---\n\nNew skill.\n')
+        result = self.update()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_skill_link(added.name)
+        self.assertFalse((self.target / '.omp/skills' / removed.name).is_symlink())
+        self.assertFalse((self.target / '.omp/skills' / removed.name).exists())
+        self.assert_skill_link(SKILL.parent.name)
+
+    def test_plain_omp_discovers_installed_and_updated_skills(self):
+        self.install()
+        before = {skill['name']: skill for skill in self.omp_skill_list()['skills']}
+        self.assertIn(SKILL.parent.name, before)
+        self.assertEqual(Path(before[SKILL.parent.name]['filePath']).resolve(),
+                         (self.factory / SKILL).resolve())
+        self.assertIn(REMOVED_SKILL.parent.name, before)
+        added = self.source / 'skills/software-development/new-factory-skill'
+        added.mkdir()
+        (added / 'SKILL.md').write_text(
+            '---\nname: new-factory-skill\ndescription: A new skill\n---\n\nNew skill.\n')
+        shutil.rmtree(self.source / REMOVED_SKILL.parent)
+        result = self.update()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        after = {skill['name']: skill for skill in self.omp_skill_list()['skills']}
+        self.assertIn('new-factory-skill', after)
+        self.assertEqual(Path(after['new-factory-skill']['filePath']).resolve(),
+                         (self.factory / 'skills/software-development/new-factory-skill/SKILL.md').resolve())
+        self.assertNotIn(REMOVED_SKILL.parent.name, after)
+
+    def test_install_refuses_existing_skill_directory_or_symlink(self):
+        for kind in ('directory', 'symlink'):
+            with self.subTest(kind=kind):
+                if self.target.exists():
+                    shutil.rmtree(self.target)
+                self.target.mkdir()
+                existing = self.target / '.omp/skills' / SKILL.parent.name
+                existing.parent.mkdir(parents=True)
+                if kind == 'directory':
+                    existing.mkdir()
+                    (existing / 'SKILL.md').write_text('user skill\n')
+                else:
+                    existing.symlink_to(self.root / 'missing-user-skill')
+                before = self.files()
+                result = self.command(self.installer, 'install', self.target)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.files(), before)
+                if kind == 'symlink':
+                    self.assertTrue(existing.is_symlink())
+                    self.assertEqual(os.readlink(existing), str(self.root / 'missing-user-skill'))
+                else:
+                    self.assertEqual((existing / 'SKILL.md').read_text(), 'user skill\n')
+
+    def test_update_refuses_new_skill_link_collisions_atomically(self):
+        self.install()
+        added = self.source / 'skills/software-development/new-factory-skill'
+        added.mkdir()
+        (added / 'SKILL.md').write_text('new skill\n')
+        (self.source / SKILL).write_text('upstream change\n')
+        link = self.target / '.omp/skills/new-factory-skill'
+        for kind in ('directory', 'symlink'):
+            with self.subTest(kind=kind):
+                if kind == 'directory':
+                    link.mkdir()
+                    (link / 'SKILL.md').write_text('user skill\n')
+                else:
+                    link.symlink_to(self.root / 'missing-user-skill')
+                before = self.files()
+                result = self.update()
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.files(), before)
+                if kind == 'directory':
+                    self.assertEqual((link / 'SKILL.md').read_text(), 'user skill\n')
+                    shutil.rmtree(link)
+                else:
+                    self.assertTrue(link.is_symlink())
+                    self.assertEqual(os.readlink(link), str(self.root / 'missing-user-skill'))
+                    link.unlink()
+
+    def test_update_refuses_changed_or_deleted_managed_links_atomically(self):
+        for modification in ('redirected', 'deleted', 'directory'):
+            with self.subTest(modification=modification):
+                if self.target.exists():
+                    shutil.rmtree(self.target)
+                self.target.mkdir()
+                self.install()
+                link = self.target / '.omp/skills' / SKILL.parent.name
+                link.unlink()
+                if modification == 'redirected':
+                    link.symlink_to(self.root / 'missing-user-skill')
+                elif modification == 'directory':
+                    link.mkdir()
+                    (link / 'SKILL.md').write_text('user skill\n')
+                note = self.target / 'user-note.txt'
+                note.write_text('user data\n')
+                (self.source / SKILL).write_text('upstream change\n')
+                before = self.files()
+                result = self.update()
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.files(), before)
+                if modification == 'redirected':
+                    self.assertTrue(link.is_symlink())
+                    self.assertEqual(os.readlink(link), str(self.root / 'missing-user-skill'))
+                elif modification == 'directory':
+                    self.assertEqual((link / 'SKILL.md').read_text(), 'user skill\n')
+                else:
+                    self.assertFalse(link.is_symlink())
+                    self.assertFalse(link.exists())
+
+    def test_update_migrates_old_manifest_without_links(self):
+        self.install()
+        links = self.target / '.omp/skills'
+        for link in links.iterdir():
+            if link.is_symlink():
+                link.unlink()
+        manifest = self.factory / '.install-manifest.json'
+        data = json.loads(manifest.read_text())
+        manifest.write_text(json.dumps({'version': 1, 'files': {
+            name: value for name, value in data['files'].items() if not name.startswith('.omp/skills/')
+        }}) + '\n')
+        note = self.target / 'user-note.txt'
+        note.write_text('user data\n')
+        result = self.update()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_skill_link(SKILL.parent.name)
+        self.assertEqual(note.read_text(), 'user data\n')
+        self.assertEqual(json.loads(manifest.read_text())['version'], 1)
+
     def test_install_copies_required_assets_and_rerun_preserves_changes(self):
         self.install()
         for path in (Path('bin/start-software-factory'),

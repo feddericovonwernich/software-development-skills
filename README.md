@@ -27,7 +27,7 @@ cd /absolute/path/to/project
 ./.software-factory/bin/start-software-factory
 ```
 
-The installer copies the runtime and skills to `.software-factory/` and the required policy and template files to `obsidian-vault/`. It does not overwrite existing files. The installed factory no longer depends on the source checkout. First startup downloads Langfuse images and tracing dependencies and may take several minutes. Select the **Software Factory** Herdr workspace if needed, and describe the work to the factory orchestrator. It handles intake and coordinates independent tickets in separate worktree-backed workspaces, with two concurrent tickets by default; tell it if you need a different limit.
+The installer copies the runtime and skills to `.software-factory/` and the required policy and template files to `obsidian-vault/`. It adds relative links under `.omp/skills/` so plain OMP sessions in the project discover the copied skills. It does not overwrite existing files or links. The installed factory no longer depends on the source checkout. First startup downloads Langfuse images and tracing dependencies and may take several minutes. Select the **Software Factory** Herdr workspace if needed, and describe the work to the factory orchestrator. It handles intake and coordinates independent tickets in separate worktree-backed workspaces, with two concurrent tickets by default; tell it if you need a different limit.
 
 The launcher checks for updates on startup. When an update is available in an interactive terminal, it asks before installing it; offline and non-interactive starts continue with the installed version. To check or apply updates manually:
 
@@ -36,7 +36,9 @@ The launcher checks for updates on startup. When an update is available in an in
 ./.software-factory/bin/install-software-factory update
 ```
 
-Updates come from this repository's `main` branch using the authenticated GitHub CLI (`gh auth login`). Locally modified installed files and collisions stop the update rather than being overwritten; project notes and tickets are not update assets. Resolve reported conflicts before trying again.
+Updates come from this repository's `main` branch using the authenticated GitHub CLI (`gh auth login`). Locally modified installed files or links and collisions stop the update rather than being overwritten; project notes and tickets are not update assets. Resolve reported conflicts before trying again.
+
+If the factory was installed before native OMP skill links were added, run `update` twice: the first update installs the newer updater, and the second creates the links.
 
 ## Langfuse and troubleshooting
 
