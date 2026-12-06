@@ -32,6 +32,18 @@ esac
 export OTEL_SDK_DISABLED=false OTEL_TRACES_EXPORTER=otlp OTEL_TRACES_SAMPLER=always_on
 [[ ${SOFTWARE_FACTORY_RUN_ID:-} =~ ^[0-9a-f]{32}$ ]] || fail
 export OTEL_RESOURCE_ATTRIBUTES="${OTEL_RESOURCE_ATTRIBUTES:+$OTEL_RESOURCE_ATTRIBUTES,}langfuse.trace.metadata.factory_run_id=$SOFTWARE_FACTORY_RUN_ID"
+if [[ -n ${SOFTWARE_FACTORY_TICKET_ID:-} ]]; then
+    ticket_encoded=
+    LC_ALL=C
+    for ((i=0; i<${#SOFTWARE_FACTORY_TICKET_ID}; i++)); do
+        char=${SOFTWARE_FACTORY_TICKET_ID:i:1}
+        case "$char" in
+            [a-zA-Z0-9._~-]) ticket_encoded+="$char" ;;
+            *) printf -v encoded '%%%02X' "'$char"; ticket_encoded+="$encoded" ;;
+        esac
+    done
+    export OTEL_RESOURCE_ATTRIBUTES="$OTEL_RESOURCE_ATTRIBUTES,langfuse.trace.metadata.ticket_id=$ticket_encoded"
+fi
 if [[ -n ${SOFTWARE_FACTORY_TRACEPARENT:-} && ! $SOFTWARE_FACTORY_TRACEPARENT =~ ^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$ ]]; then fail; fi
 extension="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../extensions/factory-trace" && pwd)"
 [ -r "$extension/index.ts" ] && [ -d "$extension/node_modules/@opentelemetry/api" ] || fail

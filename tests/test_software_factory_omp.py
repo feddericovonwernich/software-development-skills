@@ -33,6 +33,8 @@ class WrapperTest(unittest.TestCase):
         omp.chmod(0o755)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith('OTEL_')}
         self.env.update(HOME=str(root), XDG_STATE_HOME=str(root / 'state'), PATH=f"{bin_dir}:{os.environ['PATH']}", OTEL_SDK_DISABLED='true', OTEL_TRACES_EXPORTER='none', SOFTWARE_FACTORY_RUN_ID='a'*32)
+        self.env.pop('SOFTWARE_FACTORY_TICKET_ID', None)
+        self.env.pop('SOFTWARE_FACTORY_TRACEPARENT', None)
 
     def configure(self, content):
         self.config.write_text(content)
@@ -62,6 +64,14 @@ class WrapperTest(unittest.TestCase):
         self.env['SOFTWARE_FACTORY_RUN_ID'] = 'a'*32
         self.env['SOFTWARE_FACTORY_TRACEPARENT'] = 'invalid'
         self.assertNotEqual(self.run_wrapper().returncode, 0)
+
+    def test_ticket_identity_is_encoded_in_resource_attributes(self):
+        self.configure(VALID)
+        self.env['SOFTWARE_FACTORY_TICKET_ID'] = 'PAY,= 42'
+        result = self.run_wrapper()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        _, env = json.loads(result.stdout)
+        self.assertIn('langfuse.trace.metadata.ticket_id=PAY%2C%3D%2042', env['OTEL_RESOURCE_ATTRIBUTES'])
 
     def test_config_and_arguments_reach_omp(self):
         self.configure(VALID)
