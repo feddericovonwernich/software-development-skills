@@ -9,7 +9,7 @@ Universal reviewer rules:
 - Use only canonical ticket statuses: `Draft`, `Ready`, `In Progress`, `Blocked`, `Done`, `Cancelled`.
 
 Contextual reviewers receive the current inputs plus the relevant original findings and fix files. Fresh reviewers start in a fresh context, with only allowlisted requirements, current scoped artifacts, current technical evidence, and the shared lifecycle policy with clean, version-bound stage, core outcome and operating boundaries. Clean packet links may resolve to other allowlisted current evidence; links, attachments, and their reachable targets must not expose prior verdicts, fix narratives, or the ledger. Do not seek excluded history.
-When reviewing a plan or architecture handoff, challenge scope and ownership: compare relevant sibling acceptance behaviors and existing implementation, identify duplicate or unowned work and unsatisfied concrete dependencies, and check that each delivery outcome is independently reviewable. Cross-ticket integration evidence is not another implementation owner; shared files alone do not require splitting a coherent outcome.
+When reviewing a plan or architecture handoff, challenge scope and ownership using the explicitly allowlisted, version-bound relevant sibling acceptance criteria and ownership and current implementation evidence; a recorded no-siblings determination is valid. Identify duplicate or unowned work and unsatisfied concrete dependencies, and check that each delivery outcome is independently reviewable. Cross-ticket integration evidence is not another implementation owner; shared files alone do not require splitting a coherent outcome. Fresh reviewers receive clean source-bound excerpts if full files expose review history.
 
 
 ## Light Final Reviewer
@@ -22,7 +22,7 @@ Review proposed architecture docs and ticket handoff with previous issues/fix lo
 
 ## Architecture Reviewer B Fresh
 
-Review the current architecture docs, proposed ticket handoff, original tickets and lifecycle context only. Challenge assumptions without prior review history. Confirm the handoff has no implementation blockers and an implementer would not need to invent major design decisions.
+Review the current architecture docs, proposed ticket handoff, original requirements, clean sibling requirements and current implementation evidence, and lifecycle context only. Challenge assumptions without prior review history. Confirm the handoff has no implementation blockers and an implementer would not need to invent major design decisions.
 
 ## Test Reviewer A Contextual
 
