@@ -8,21 +8,32 @@ const saved = { ...process.env };
 afterEach(() => { mock.restore(); context.disable(); trace.disable(); process.env = { ...saved }; });
 
 test.each([
-  ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra'],
-  ['herdr_ticket_spawn', true, 'openai-codex/gpt-6.1-terra'],
-  ['herdr_spawn', false, 'openai-codex/gpt-6-luna'],
-] as const)('%s launches the selected model (prompt failure: %s)', async (name, failPrompt, model) => {
+  ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined],
+  ['herdr_ticket_spawn', true, 'openai-codex/gpt-6.1-terra', undefined],
+  ['herdr_spawn', false, 'openai-codex/gpt-6-luna', undefined],
+  ['herdr_spawn', false, 'openai-codex/gpt-6-luna', 'review'],
+] as const)('%s launches the selected model (prompt failure: %s)', async (name, failPrompt, model, role) => {
   process.env.HERDR_ENV = '1';
   process.env.SOFTWARE_FACTORY_RUN_ID = 'a'.repeat(32);
   delete process.env.SOFTWARE_FACTORY_TRACEPARENT;
   delete process.env.SOFTWARE_FACTORY_WORKER_NAME;
   process.env.XDG_STATE_HOME = "/state with 'quote";
+  process.env.HERDR_WORKSPACE_ID = 'w7';
   const calls: string[][] = [];
+  let reviewPanes = 3;
   spyOn(Bun, 'spawn').mockImplementation(((args: string[]) => {
     calls.push(args);
     const cmd = args.slice(1, 3).join(' ');
     const result = cmd === 'worktree create' ? { workspace: { workspace_id: 'w7' }, root_pane: { pane_id: 'w7:p1' }, worktree: { path: '/tree' } }
-      : cmd === 'pane split' ? { pane: { pane_id: 'w7:p2' } }
+      : cmd === 'tab list' ? { tabs: role ? [{ label: 'Review', tab_id: 'w7:t1', pane_count: reviewPanes, workspace_id: 'w7' }] : [] }
+      : cmd === 'tab create' ? { root_pane: { pane_id: 'w7:p2' } }
+      : cmd === 'pane list' ? { panes: [{ tab_id: 'w7:t1', pane_id: 'w7:p10' }] }
+      : cmd === 'pane layout' ? { layout: { panes: [
+        { pane_id: 'w7:p10', rect: { x: 0, y: 0 } },
+        { pane_id: 'w7:p11', rect: { x: 50, y: 0 } },
+        { pane_id: 'w7:p12', rect: { x: 0, y: 30 } },
+      ] } }
+      : cmd === 'pane split' ? { pane: { pane_id: `w7:p${10 + reviewPanes++}` } }
       : cmd === 'agent get' ? { agent: { agent_status: 'idle' } } : {};
     const failed = failPrompt && cmd === 'agent prompt';
     return { stdout: JSON.stringify({ result }), stderr: failed ? 'timeout' : '', exited: Promise.resolve(failed ? 1 : 0) };
@@ -36,15 +47,15 @@ test.each([
   const provider = new TracerProvider();
   trace.setGlobalTracerProvider(provider);
   const span = provider.getTracer('test').startSpan('factory');
-  const params = { name: 'ticket_a', ticket: "PAY-1'quoted", repository: '/repo with spaces', branch: 'feature/pay', base: 'main', dispatch: '/dispatch file', model };
-  const run = () => tools.get(name)!.execute('call', params, undefined, undefined, { cwd: '/other' });
+  const params = { name: 'ticket_a', ticket: "PAY-1'quoted", repository: '/repo with spaces', branch: 'feature/pay', base: 'main', dispatch: '/dispatch file', model, ...(role ? { role } : {}) };
+  const run = (workerName = params.name) => tools.get(name)!.execute('call', { ...params, name: workerName }, undefined, undefined, { cwd: '/other' });
   // Supply the active factory span to the tool.
   context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
   if (failPrompt) {
-    await expect(context.with(trace.setSpan(context.active(), span), run)).rejects.toThrow('inspect before retrying');
+    await expect(context.with(trace.setSpan(context.active(), span), () => run())).rejects.toThrow('inspect before retrying');
     expect(calls.some(call => call[1] === 'workspace' && call[2] === 'close')).toBe(false);
   } else {
-    const response = await context.with(trace.setSpan(context.active(), span), run);
+    const [response, overflow] = await context.with(trace.setSpan(context.active(), span), () => Promise.all(role ? [run(), run('ticket_b')] : [run()]));
     const command = calls.find(call => call[1] === 'pane' && call[2] === 'run')![4];
     expect(command).toContain(`'--model=${model}'`);
     if (name === 'herdr_ticket_spawn') {
@@ -52,8 +63,18 @@ test.each([
       expect(calls[0]).toEqual(['herdr', 'worktree', 'create', '--cwd', params.repository, '--branch', params.branch, '--base', params.base, '--label', params.name, '--no-focus']);
       expect(command).toContain("PAY-1'\\''quoted");
       expect(command).toContain('sdlc-herdr-orchestrator/SKILL.md');
+    } else if (role) {
+      expect(JSON.parse(response.content[0].text)).toEqual({ name: 'ticket_a', pane: 'w7:p13' });
+      expect(JSON.parse(overflow!.content[0].text)).toEqual({ name: 'ticket_b', pane: 'w7:p2' });
+      const split = calls.filter(call => call[1] === 'pane' && call[2] === 'split');
+      expect(split).toHaveLength(1);
+      expect(split[0].slice(3, 6)).toEqual(['w7:p11', '--direction', 'down']);
+      expect(calls.find(call => call[1] === 'tab' && call[2] === 'create')).toContain('Review 2');
     } else {
       expect(JSON.parse(response.content[0].text)).toEqual({ name: 'ticket_a', pane: 'w7:p2' });
+      const create = calls.find(call => call[1] === 'tab' && call[2] === 'create');
+      expect(create).toContain('Implementation');
+      expect(create).toContain('--no-focus');
     }
     expect(command).not.toContain('OTEL_EXPORTER_OTLP_TRACES_HEADERS');
     expect(calls.find(call => call[1] === 'agent' && call[2] === 'prompt')![4]).toContain(params.dispatch);
