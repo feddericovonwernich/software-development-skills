@@ -75,6 +75,7 @@ For each ticket, parse and verify:
 - Epic-linked tickets have frontmatter `epic:` and `Parent Epic Note`.
 - The ticket links back to the source intake. Open it and verify it is `Confirmed` with recorded user confirmation evidence for the scope being delivered; a `Ready` label alone is not evidence.
 - Definition of Ready checklist is complete before moving from `Ready` to `In Progress`.
+- Exclude `PI` type-code and `queue: process-improvement` tickets from normal scheduling, even when `Ready`, unless the user explicitly requests process-improvement work and all ordinary intake and readiness gates pass.
 
 If a ticket fails readiness, set it to `Blocked` only if orchestration had already started or the user explicitly wants it tracked as blocked. Otherwise leave it as `Draft`/`Ready` and report the readiness gap.
 
@@ -96,7 +97,7 @@ Use the evidence timing in the [architecture handoff](../project-architecture-de
 
 ## File Handoff Contract
 
-The dispatch and the assigned author's original outcome are the only inter-agent handoff. The orchestrator owns dispatches, the brief, the ledger index, closure and ticket status; on full it does not implement production code. Workers may write only their own outcome and explicitly authorized work/evidence paths. Reviewers may write **only** their own verdict file, never the artifact, evidence, ticket, ledger or another worker's output. Only non-reviewers fix rejected work; no one approves their own work.
+The dispatch and the assigned author's original outcome are the only inter-agent work handoff. The orchestrator owns dispatches, the brief, the ledger index, closure and ticket status; on full it does not implement production code. Workers may write only their own outcome, their own assigned feedback file and explicitly authorized work/evidence paths. Reviewers may write only their own verdict and their own assigned feedback file, never the artifact, evidence, ticket, ledger or another participant's output. Feedback is separate from review inputs and is not an approval or work handoff. Only non-reviewers fix rejected work; no one approves their own work.
 
 ### Bind the reviewed content
 
@@ -109,6 +110,16 @@ The dispatch and the assigned author's original outcome are the only inter-agent
 2. Before dispatch, record the baseline of source/tracked state and relevant untracked files and assigned ignored paths (including expected outcome/evidence locations and protected run records). Use observed edits or attributable action records and compare actual paths and content to that baseline on receipt; a tracked diff alone misses ignored output. Distinguish pre-existing or concurrent edits by others; serialize assignments or isolate work if writes would otherwise be ambiguous. Do not accept an assignment with unauthorized or unattributable changes; preserve unrelated work.
 3. The assigned author writes the file using the dispatched template and replies with only its path and status. Open the expected file and verify the actual writer, assignment ID, allowed edits, required fields, exact/current artifact and evidence bindings, and the referenced files and check results. Status is `COMPLETE` or `BLOCKED`; review files also say `APPROVED`, `REQUEST_CHANGES`, or `BLOCKED`. `COMPLETE` with `REQUEST_CHANGES` is a valid rejection, not an approval. Advance only with all required independent approvals for the current binding.
 4. Link accepted original files in the orchestrator-owned [review ledger](templates/review-ledger.md) and pass the required originals unchanged as versioned inputs to the next dispatch. Do not paste summaries, rewrite outcomes, or reconstruct a missing output from chat. A missing, unwritable, incomplete, unauthorized or stale file is a failed handoff, not itself a durable blocker. Keep the gate open; re-dispatch under a new round and outcome path, retaining any prior files. Route a valid `BLOCKED` outcome as written, and use the Blocked Gate when a decision, dependency, capability or evidence genuinely prevents safe progress and cannot be recovered within the run.
+
+### Process feedback
+
+Every participant, including the orchestrator, architects, authors, fixers and reviewers, has a unique ticket-scoped assignment ID and single-writer feedback file `<feedback-root>/<assignment-id>.md`. The ID includes the ticket ID and the dispatch assignment key, so parallel tickets cannot collide. A factory parent passes the shared absolute feedback root `<planning-checkout>/.sdlc/orchestrations/<run-id>/feedback/` to each child; a standalone orchestrator uses its own absolute run-root `feedback/` directory. Each dispatch authorizes the exact absolute assigned file in addition to the original outcome. The orchestrator records its own observations in its own assignment file. Participants append observations as friction occurs, at each iteration checkpoint and before compaction, then finish the file at completion or blockage. Each entry has a stable `<assignment-id>:<sequence>` ID, actor/role, ticket and run, observation, impact, affected instruction or tool, and an optional suggestion. A participant who actually observed no friction may explicitly record `none`; silence, missing files, crashes and unwritable files are not `none`.
+
+Feedback is local, ignored, retained in its original files, and never substitutes for the original handoff or review evidence. Do not put secrets in feedback; sanitize evidence before any durable proposal. Dispatched participants do not create, number, or implement proposals. A reviewer may write only their own feedback file as the exception above; never give a fresh reviewer access to other feedback or feedback links, review history, or proposal triage. Do not include feedback in the reviewed artifact or evidence binding.
+
+At each iteration checkpoint and at completion or blockage, collect available feedback without modifying participant files. On crash or missing/unwritable feedback, preserve whatever exists, record the missing assignment and recovery state in the run record, and recover from the original file if it later becomes available; never invent entries or `none`. Missing feedback alone does not block delivery or invalidate an otherwise valid handoff or approval.
+
+The ticket orchestrator hands the run ID and exact absolute available feedback paths, plus missing assignments, to its factory parent for aggregation and triage. Without a factory parent, it independently performs the same triage under the [tickets constitution](../../../obsidian-vault/tickets-system/TICKETS-CONSTITUTION.md): group equivalent observations, deduplicate stable entry IDs against existing proposals, and create an unconfirmed Draft intake and a distinct, sanitized `PI` Draft ticket using the [process-improvement template](../../../obsidian-vault/tickets-system/templates/process-improvement-template.md) under the project's existing tickets directory. Record source entry IDs in the proposal for idempotent recovery. Use only the project's single authoritative coordinator and shared `nextTicketNumber` for numbered ticket creation; never allocate in a worker or another checkout. If the coordinator is unavailable, retain the originals and report unnumbered drafts/pending proposals without inventing IDs. Proposals are not implementation authorization: confirmed human intake, normal Ready gates, and a separate explicit request for process-improvement work are required before scheduling.
 
 ### Review and fix routing
 
@@ -205,7 +216,7 @@ Actions:
 
 ## Output Artifacts
 
-Keep dispatches, outcomes, immutable artifact/evidence captures, brief, review ledger and final verification report local and ignored under `.sdlc/orchestrations/<run-id>/`; never stage or commit them. Keep only canonical project changes in tracked artifacts. Light uses short records under the same contract, with no separate architecture, test, code or documentation milestone files.
+Keep dispatches, outcomes, immutable artifact/evidence captures, brief, review ledger and final verification report local and ignored under `.sdlc/orchestrations/<run-id>/`; never stage or commit them. Keep feedback local and ignored at the assigned shared or standalone feedback root. Keep only canonical project changes in tracked artifacts. Light uses short records under the same contract, with no separate architecture, test, code or documentation milestone files.
 
 ## Supporting Files
 

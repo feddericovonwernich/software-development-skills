@@ -40,6 +40,7 @@ Do NOT use when:
 Minimum ticket types recommended:
 - `E` with `level: epic`
 - `T` with `level: ticket`
+- `PI` with `name: Process Improvement` and `level: ticket` (required; reserved for process-improvement proposals)
 
 ## Bootstrap Workflow
 
@@ -61,6 +62,7 @@ Before creating anything:
 3. The tickets-system project destination must be new. Reuse an existing implementation folder only with explicit user approval for that exact directory. Reject symlink destinations (including broken links) and non-directory entries; never modify an approved reused directory during scaffold creation.
 4. Require an uppercase alphanumeric `project_key` (recommended 2–6 characters), and verify no existing `project.md` uses it.
 5. Require at least one `level: epic` and one `level: ticket`; every level must be exactly `epic` or `ticket`.
+6. Add the reserved `PI: {name: Process Improvement, level: ticket}` mapping if absent. Reject a conflicting requested `PI` mapping rather than overwriting it.
 
 If any check fails, stop without creating either location and report what needs correction or approval.
 
@@ -84,6 +86,9 @@ ticketTypes:
   T:
     name: Task
     level: ticket
+  PI:
+    name: Process Improvement
+    level: ticket
 nextTicketNumber: 1
 ---
 ```
@@ -95,10 +100,11 @@ Confirm:
 - Workspace root folder exists (`<workspace_projects_root>/<workspace_project_slug>`)
 - Tickets folder tree exists (`project`, `epics`, `tickets`)
 - `project.md` parses and contains required keys
-- `projectKey` and `ticketTypes` match requested values
+- `projectKey` and `ticketTypes` match requested values plus the required `PI` mapping
 - `nextTicketNumber` is numeric and set to `1`
 
 ### Step 6: Optional first artifacts
+For an existing project that lacks `PI`, do not rerun bootstrap or alter its scaffold. The designated coordinator alone registers the reserved mapping in the authoritative checkout as specified in `TICKETS-CONSTITUTION.md`; preserve all existing metadata and numbering. On a conflict or unavailable coordinator, retain unnumbered pending proposals and report the blocker. Existing tickets and projects without `PI` remain usable.
 After successful bootstrap, use `socratic-requirements-intake` for any requested first intake or derived drafts. Follow `TICKETS-CONSTITUTION.md` before allocating a number.
 
 ## Execution Template (agent output)
@@ -136,6 +142,6 @@ Fix: Follow the confirmed intake gate in `REQUIREMENTS-CONSTITUTION.md`.
 - [ ] Workspace root folder created or approved for reuse
 - [ ] `epics/` and `tickets/` directories created
 - [ ] `project.md` written with valid frontmatter
-- [ ] `ticketTypes` includes at least one `epic` and one `ticket` level
+- [ ] `ticketTypes` includes at least one `epic` and one `ticket` level and the reserved `PI` mapping
 - [ ] `nextTicketNumber` initialized to `1`
 - [ ] Follow-up path is intake-first (Request Intake before Ready epics/tickets)

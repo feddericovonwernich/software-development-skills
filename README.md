@@ -40,6 +40,10 @@ Updates come from this repository's `main` branch using the authenticated GitHub
 
 If the factory was installed before native OMP skill links were added, run `update` twice: the first update installs the newer updater, and the second creates the links.
 
+## Process feedback
+
+Agents record process friction in their own local `.sdlc/orchestrations/<run-id>/feedback/` files as they work. The orchestrator turns actionable observations into `PI` process-improvement proposals in the planning project's ticket system. Proposals start as `Draft` and are excluded from the normal development queue; a human must confirm the requirements and explicitly request implementation before work can begin. Feedback files remain local, and proposals contain sanitized summaries rather than secrets.
+
 ## Langfuse and troubleshooting
 
 Langfuse is available at `http://localhost:3037`. The initial login is `factory@localhost.invalid`. To print its generated password on the local machine:

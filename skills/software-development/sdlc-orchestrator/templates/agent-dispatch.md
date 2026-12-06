@@ -30,6 +30,12 @@ Outcome: `outcomes/<same assignment key>.md`
 
 Outcome template: `<choose the applicable template below>`
 
+Feedback assignment ID: `<ticket ID>-<gate>-<round>-<role>[-<seat>]` (unique across all tickets and seats in the run).
+
+Feedback: `<exact absolute feedback root>/<feedback assignment ID>.md` (your single-writer file). The factory supplies its shared planning-checkout feedback root to child orchestrators; standalone orchestration uses its own run-root `feedback/` directory. This path may be outside the worker's checkout.
+
+Append process friction as it occurs, at each iteration checkpoint, and before compaction; finish on completion or blockage. Each entry uses `<assignment-id>:<sequence>` and records your identity/role, ticket and run, observation, impact, affected instruction or tool, and optional suggestion. Record `none` only if you actually observed no friction. Do not include secrets, write another participant's feedback, create or implement proposals, or change the original outcome contract. If feedback cannot be written, report that in your outcome when possible; missing feedback alone does not block delivery. Reviewers may write this one feedback file as well as their verdict, but must not access other feedback.
+
 Stop conditions: `<completion criteria, missing inputs, failed checks or boundary conflicts; record blockers in the assigned outcome>`
 
 ## Choosing an outcome template
