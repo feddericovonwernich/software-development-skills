@@ -29,6 +29,9 @@ Before asking discovery questions or drafting artifacts, read these files from t
 - `obsidian-vault/tickets-system/templates/request-intake-template.md`
 - `obsidian-vault/tickets-system/templates/epic-template.md`
 - `obsidian-vault/tickets-system/templates/ticket-template.md`
+- Target project `obsidian-vault/tickets-system/<project>/project.md` and the [application lifecycle policy](references/application-lifecycle-policy.md)
+
+Before planning, establish the recorded stage, core outcome and operating boundaries. If the stage is absent, ask the user rather than assuming POC. Record agreed context in the project note and confirmed intake; review applicable deferrals when the stage changes.
 
 Purpose:
 - Use constitutions for governance/policy and traceability rules.
@@ -100,7 +103,7 @@ After intake confirmation, produce artifacts in this order:
 2) Ticket draft(s)
 3) Traceability mapping (Epic-Linked or Standalone)
 
-For a POC, record the smallest observable end-to-end outcome, its trust and deployment limits, and the safeguards it cannot waive. Apply the [handoff timing rules](../project-architecture-design/SKILL.md#step-9-link-tickets-to-docs-not-docs-into-tickets-system). Keep agreed POC behavior and its validation on the core ticket. File accepted later hardening as linked tickets in the existing `tickets/` folder (use Tech Debt when appropriate); record the finding, evidence, owner, and trigger for taking it on. Do not make a deferred item a dependency of the POC.
+Apply the [application lifecycle policy](references/application-lifecycle-policy.md) before elaborating edge cases. Keep agreed behavior and validation on the core ticket; automatically defer eligible work within agreed boundaries using the existing ticket template and allocation rules. Record limitation, risk, evidence, owner and revisit trigger, and do not make the deferred ticket a dependency of current work.
 
 Traceability requirements:
 - Every derived epic/ticket, including any saved draft, must link back to the source intake note (e.g., `Source Intake Note: [[...]]`).

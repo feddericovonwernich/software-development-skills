@@ -94,6 +94,8 @@ nextTicketNumber: 1
 ```
 
 For subsequent epic/ticket numbering, follow the single-writer policy in `TICKETS-CONSTITUTION.md`.
+After intake establishes them, record the application's stage, core outcome and operating boundaries in `project.md` as a concise `Application Lifecycle` body section, following the [application lifecycle policy](../socratic-requirements-intake/references/application-lifecycle-policy.md). Do not invent values or silently assign a stage to existing projects; intake asks the user when it is missing.
+
 
 ### Step 5: Verify bootstrap
 Confirm:

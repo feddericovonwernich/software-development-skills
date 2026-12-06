@@ -59,6 +59,9 @@ Before acting, inspect:
 6. Target tickets under `obsidian-vault/tickets-system/<project>/tickets/`
 7. Related epics under `obsidian-vault/tickets-system/<project>/epics/`
 8. Existing docs under `obsidian-vault/docs/<project>/`
+9. [Application lifecycle policy](../socratic-requirements-intake/references/application-lifecycle-policy.md), including the stage, core outcome and operating boundaries recorded in the project note and confirmed intake.
+
+If the stage is missing, request it through the user-facing coordinator before planning or delivery; never assume POC. Apply the policy to findings and blockers, and include the current stage, outcome, boundaries and policy reference in every worker and reviewer dispatch. Preserve fresh-reviewer input restrictions and continue independent work when a concern blocks only part of the scope.
 
 ## Ticket Intake Gate
 
@@ -123,7 +126,7 @@ The ticket orchestrator hands the run ID and exact absolute available feedback p
 
 ### Review and fix routing
 
-On full, Reviewer A receives requirements, the current scoped artifact and technical evidence, plus relevant original prior findings, fix files and decisions. Start Reviewer B in fresh context with **only** requirements, the current scoped artifact and current technical evidence. Do not provide the ledger, prior verdicts, fix narratives, or any attachment or reachable link that exposes them. Inspect links transitively before dispatch: if a current outcome links to review history, provide the bound current artifact and evidence directly, without the outcome wrapper; if those inputs expose history, obtain clean scoped inputs before dispatch. Neither reviewer gets the other's current verdict; each writes a separate file using [review-verdict.md](templates/review-verdict.md).
+On full, Reviewer A receives requirements, the current scoped artifact and technical evidence, plus relevant original prior findings, fix files and decisions. Start Reviewer B in fresh context with **only** requirements, the current scoped artifact, current technical evidence, and the shared lifecycle policy with the current stage, core outcome and operating boundaries. Provide a clean, version-bound lifecycle context without links to review history. Do not provide the ledger, prior verdicts, fix narratives, or any attachment or reachable link that exposes them. Inspect links transitively before dispatch: if a current outcome links to review history, provide the bound current artifact and evidence directly, without the outcome wrapper; if those inputs expose history, obtain clean scoped inputs before dispatch. Neither reviewer gets the other's current verdict; each writes a separate file using [review-verdict.md](templates/review-verdict.md).
 
 Route original rejection files, the rejected artifact and current evidence to the appropriate non-reviewer fixer. Use [agent-outcome.md](templates/agent-outcome.md) for fixes: require finding IDs or original verdict references, the scoped fix and actual reruns. For architecture fixes require the corrected architecture handoff; for test fixes require a new RED matrix under the test outcome contract. Keep retry files separate. In the new review round, Reviewer A gets the original findings and fix outcome; Reviewer B gets only the corrected current inputs under the same fresh boundary. Obtain both approvals again on a corrected full gate, or one independent approval on light.
 

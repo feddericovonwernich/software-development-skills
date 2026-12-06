@@ -11,12 +11,14 @@ Assigned to: `<worker or independent reviewer identity>`
 Ticket and acceptance criteria: `<ticket path + version; criterion IDs and required behavior>`
 
 Objective: `<work or review decision required>`
+Application lifecycle: `<recorded stage, core outcome, agreed operating boundaries and application lifecycle policy reference>`
+
 
 ## Inputs and versions
 
 - `<allowed path + exact revision or digest; why needed>`
 
-For a fresh reviewer, include only current requirements, scoped artifact and current technical evidence. Explicitly allowlist any clean packet files reached through links. Check links and attachments transitively; exclude the ledger, earlier verdicts, fix narratives, and any route to them. A contextual reviewer may receive prior findings and fixes as original files.
+For a fresh reviewer, include only current requirements, scoped artifact, current technical evidence, and the shared lifecycle policy with the current stage, core outcome and operating boundaries. Supply clean, version-bound lifecycle context without links to review history. Explicitly allowlist any clean packet files reached through links. Check links and attachments transitively; exclude the ledger, earlier verdicts, fix narratives, and any route to them. A contextual reviewer may receive prior findings and fixes as original files.
 
 ## Write scope and checks
 
