@@ -8,7 +8,7 @@ Universal reviewer rules:
 - Cite concrete evidence.
 - Use only canonical ticket statuses: `Draft`, `Ready`, `In Progress`, `Blocked`, `Done`, `Cancelled`.
 
-Contextual reviewers receive the current inputs plus the relevant original findings and fix files. Fresh reviewers start in a fresh context, with only allowlisted requirements, current scoped artifacts, and current technical evidence. Clean packet links may resolve to other allowlisted current evidence; links, attachments, and their reachable targets must not expose prior verdicts, fix narratives, or the ledger. Do not seek excluded history.
+Contextual reviewers receive the current inputs plus the relevant original findings and fix files. Fresh reviewers start in a fresh context, with only allowlisted requirements, current scoped artifacts, current technical evidence, and the shared lifecycle policy with clean, version-bound stage, core outcome and operating boundaries. Clean packet links may resolve to other allowlisted current evidence; links, attachments, and their reachable targets must not expose prior verdicts, fix narratives, or the ledger. Do not seek excluded history.
 
 ## Light Final Reviewer
 
@@ -20,7 +20,7 @@ Review proposed architecture docs and ticket handoff with previous issues/fix lo
 
 ## Architecture Reviewer B Fresh
 
-Review the current architecture docs, proposed ticket handoff, and original tickets only. Challenge assumptions without prior review history. Confirm the handoff has no implementation blockers and an implementer would not need to invent major design decisions.
+Review the current architecture docs, proposed ticket handoff, original tickets and lifecycle context only. Challenge assumptions without prior review history. Confirm the handoff has no implementation blockers and an implementer would not need to invent major design decisions.
 
 ## Test Reviewer A Contextual
 
@@ -28,7 +28,7 @@ Review the current RED test matrix, test diff, RED evidence, and prior test verd
 
 ## Test Reviewer B Fresh
 
-Review current tests, RED evidence and original requirements only. Ask whether these tests would catch a fake or wrong implementation.
+Review current tests, RED evidence, original requirements and lifecycle context only. Ask whether these tests would catch a fake or wrong implementation.
 
 ## Code Reviewer A Contextual
 

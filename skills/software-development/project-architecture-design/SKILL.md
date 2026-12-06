@@ -77,6 +77,9 @@ Always inspect, when present:
 7. Existing architecture docs under `obsidian-vault/docs/<project>/`
 8. Relevant source code, package manifests, configuration, schemas, APIs, tests, and deployment files
 9. `DEVELOPMENT-LOG.md` when the session may create a durable architecture/workflow decision
+10. [Application lifecycle policy](../socratic-requirements-intake/references/application-lifecycle-policy.md), and the project's recorded stage, core outcome and operating boundaries.
+
+Apply the lifecycle policy before extracting drivers or designing contracts, flows and decisions. If the stage is missing, ask the user or user-facing coordinator; never assume POC.
 
 If a required source is missing:
 - state what was missing;
@@ -262,7 +265,6 @@ Architecture-ready handoff condition, when applicable:
 - no behavior-affecting question remains unclassified and no implementation blocker remains; otherwise explicitly mark the handoff not ready and record the blocker or gap without inventing a ticket status;
 
 **POC evidence timing:** distinguish a decision needed before Ready from a proof needed before Done or before enabling a sensitive capability, and from accepted later hardening.
-Apply the [application lifecycle policy](../socratic-requirements-intake/references/application-lifecycle-policy.md) using the recorded stage, core outcome and operating boundaries before expanding design or classifying a blocker.
 - **Before Ready:** resolve behavior or safety decisions whose absence prevents a safe implementation start. Run the smallest feasibility probe only if its result could change the design or make the core outcome infeasible. Stop repeating component probes once the remaining question requires the integrated service.
 - **During delivery:** when the behavior and safe fallback are specified, name the test, owner and gate in the handoff. Missing integrated evidence alone does not block implementation. Required acceptance evidence gates Done for the ticket that owns it; evidence protecting a security or data-loss boundary independently gates enabling the affected capability. Keep that capability off while proving it with controlled fixtures.
 - **Later hardening:** automatically defer work that is safe to exclude within the agreed boundaries under the lifecycle policy. Link the follow-up ticket with limitation, evidence, risk, owner and trigger. Do not defer an accepted POC requirement or a safeguard needed by its deployment. A readiness reviewer calling something a blocker must say what cannot safely start and why.
