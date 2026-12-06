@@ -412,6 +412,56 @@ class FactoryInstallTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.files(), before)
 
+    def test_launcher_focuses_factory_workspace(self):
+        state = self.root / 'state'
+        config_dir = state / 'software-factory'
+        config_dir.mkdir(parents=True)
+        (config_dir / 'langfuse.env').write_text(
+            "LANGFUSE_INIT_PROJECT_PUBLIC_KEY='pub'\n"
+            "LANGFUSE_INIT_PROJECT_SECRET_KEY='sec'\n"
+        )
+        (config_dir / 'telemetry.env').write_text(
+            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT='http://localhost:3037/api/public/otel/v1/traces'\n"
+            "OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Basic%20cHViOnNlYw==,x-langfuse-ingestion-version=4'\n"
+            "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL='http/protobuf'\n"
+            "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT='full'\n"
+            "OTEL_LOGS_EXPORTER='none'\n"
+            "OTEL_METRICS_EXPORTER='none'\n"
+        )
+        for path in config_dir.iterdir():
+            path.chmod(0o600)
+        log = self.root / 'herdr.log'
+        stub_bin = self.root / 'stub bin'
+        stub_bin.mkdir()
+        for name, body in {
+            'docker': '#!/bin/sh\nexit 0\n',
+            'bun': '#!/bin/sh\nexit 0\n',
+            'curl': '#!/bin/sh\nexit 0\n',
+            'flock': '#!/bin/sh\nexit 0\n',
+            'openssl': '#!/bin/sh\nprintf "%s" 0123456789abcdef0123456789abcdef\n',
+            'jq': '#!/bin/sh\nprintf "%s" test:pane\n',
+            'herdr': f'''#!/bin/sh
+printf '%s\n' "$*" >> "{log}"
+case "$1 $2" in
+  "workspace list") exit 0 ;;
+  "workspace create") printf '%s\n' '{{"result":{{"root_pane":{{"pane_id":"test:pane"}}}}}}' ;;
+esac
+exit 0
+''',
+        }.items():
+            script = stub_bin / name
+            script.write_text(body)
+            script.chmod(0o755)
+        result = self.command(
+            self.source / 'bin/start-software-factory',
+            env={'HOME': str(self.root), 'XDG_STATE_HOME': str(state),
+                 'PATH': str(stub_bin) + os.pathsep + os.environ['PATH']},
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = log.read_text().splitlines()
+        self.assertIn('--focus', calls[1])
+        self.assertNotIn('--no-focus', calls[1])
+
     def test_launcher_checks_updates_before_starting_factory(self):
         self.install()
         marker = self.root / 'update-checked'
