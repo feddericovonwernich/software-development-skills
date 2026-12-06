@@ -262,9 +262,10 @@ Architecture-ready handoff condition, when applicable:
 - no behavior-affecting question remains unclassified and no implementation blocker remains; otherwise explicitly mark the handoff not ready and record the blocker or gap without inventing a ticket status;
 
 **POC evidence timing:** distinguish a decision needed before Ready from a proof needed before Done or before enabling a sensitive capability, and from accepted later hardening.
+Apply the [application lifecycle policy](../socratic-requirements-intake/references/application-lifecycle-policy.md) using the recorded stage, core outcome and operating boundaries before expanding design or classifying a blocker.
 - **Before Ready:** resolve behavior or safety decisions whose absence prevents a safe implementation start. Run the smallest feasibility probe only if its result could change the design or make the core outcome infeasible. Stop repeating component probes once the remaining question requires the integrated service.
 - **During delivery:** when the behavior and safe fallback are specified, name the test, owner and gate in the handoff. Missing integrated evidence alone does not block implementation. Required acceptance evidence gates Done for the ticket that owns it; evidence protecting a security or data-loss boundary independently gates enabling the affected capability. Keep that capability off while proving it with controlled fixtures.
-- **Later hardening:** only defer work when the agreed POC works safely without it and the owner accepts the limitation. Link the follow-up ticket with evidence, risk, owner and trigger. Do not defer an accepted POC requirement or a safeguard needed by its deployment. A readiness reviewer calling something a blocker must say what cannot safely start and why.
+- **Later hardening:** automatically defer work that is safe to exclude within the agreed boundaries under the lifecycle policy. Link the follow-up ticket with limitation, evidence, risk, owner and trigger. Do not defer an accepted POC requirement or a safeguard needed by its deployment. A readiness reviewer calling something a blocker must say what cannot safely start and why.
 - ticket-specific handoff completeness covers, where relevant:
   - fields/data needed by implementers;
   - behavior-affecting decisions and assumptions;

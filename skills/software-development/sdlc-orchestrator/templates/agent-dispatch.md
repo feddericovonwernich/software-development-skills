@@ -11,6 +11,8 @@ Assigned to: `<worker or independent reviewer identity>`
 Ticket and acceptance criteria: `<ticket path + version; criterion IDs and required behavior>`
 
 Objective: `<work or review decision required>`
+Application lifecycle: `<recorded stage, core outcome, agreed operating boundaries and application lifecycle policy reference>`
+
 
 ## Inputs and versions
 

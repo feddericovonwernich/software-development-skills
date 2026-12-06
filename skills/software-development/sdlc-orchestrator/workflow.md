@@ -59,6 +59,9 @@ Before acting, inspect:
 6. Target tickets under `obsidian-vault/tickets-system/<project>/tickets/`
 7. Related epics under `obsidian-vault/tickets-system/<project>/epics/`
 8. Existing docs under `obsidian-vault/docs/<project>/`
+9. [Application lifecycle policy](../socratic-requirements-intake/references/application-lifecycle-policy.md), including the stage, core outcome and operating boundaries recorded in the project note and confirmed intake.
+
+If the stage is missing, request it through the user-facing coordinator before planning or delivery; never assume POC. Apply the policy to findings and blockers, and include the current stage, outcome, boundaries and policy reference in every worker and reviewer dispatch. Preserve fresh-reviewer input restrictions and continue independent work when a concern blocks only part of the scope.
 
 ## Ticket Intake Gate
 
