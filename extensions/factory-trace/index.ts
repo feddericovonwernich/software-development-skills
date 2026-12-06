@@ -61,6 +61,44 @@ async function herdr(args: string[]): Promise<string> {
   return stdout;
 }
 
+// A workspace has one ticket orchestrator. Serialize its parallel launches through
+// pane creation so a pending agent counts toward the limit before it starts.
+let workerLayout = Promise.resolve();
+function reserveWorkerPane(role: string | undefined, cwd: string, env: string[]): Promise<string> {
+  const reserve = workerLayout.then(async () => {
+    const workspace = process.env.HERDR_WORKSPACE_ID;
+    if (!workspace) throw new Error('Herdr caller workspace is required');
+    const label = role === 'planning' ? 'Planning' : role === 'review' ? 'Review' : 'Implementation';
+    const suffix = new RegExp(`^${label} ([2-9]|[1-9]\\d+)$`);
+    const listed: { result: { tabs: { label: string; tab_id: string; pane_count: number }[] } } = JSON.parse(await herdr(['tab', 'list', '--workspace', workspace]));
+    const tabs = listed.result.tabs.flatMap(tab => {
+      const number = tab.label === label ? 1 : Number(suffix.exec(tab.label)?.[1]);
+      return number ? [{ ...tab, number }] : [];
+    }).sort((a, b) => a.number - b.number);
+    const available = tabs.find(tab => tab.pane_count > 0 && tab.pane_count < 4);
+    if (!available) {
+      const next = (tabs.at(-1)?.number ?? 0) + 1;
+      const created: { result: { root_pane: { pane_id: string } } } = JSON.parse(await herdr([
+        'tab', 'create', '--workspace', workspace, '--label', next === 1 ? label : `${label} ${next}`, '--cwd', cwd, ...env, '--no-focus',
+      ]));
+      return created.result.root_pane.pane_id;
+    }
+    const listedPanes: { result: { panes: { tab_id: string; pane_id: string }[] } } = JSON.parse(await herdr(['pane', 'list', '--workspace', workspace]));
+    const first = listedPanes.result.panes.find(pane => pane.tab_id === available.tab_id);
+    if (!first) throw new Error('Worker tab no longer has its expected panes');
+    const { result: { layout } }: { result: { layout: { panes: { pane_id: string; rect: { x: number; y: number } }[] } } } = JSON.parse(await herdr(['pane', 'layout', '--pane', first.pane_id]));
+    if (layout.panes.length !== available.pane_count) throw new Error('Worker tab layout changed before reservation');
+    const panes = layout.panes.sort((a, b) => a.rect.x - b.rect.x || a.rect.y - b.rect.y);
+    const target = (panes.length === 3 ? panes.at(-1)! : panes[0]).pane_id;
+    const split: { result: { pane: { pane_id: string } } } = JSON.parse(await herdr([
+      'pane', 'split', target, '--direction', panes.length === 1 ? 'right' : 'down', '--cwd', cwd, ...env, '--no-focus',
+    ]));
+    return split.result.pane.pane_id;
+  });
+  workerLayout = reserve.then(() => {}, () => {});
+  return reserve;
+}
+
 export default function (pi: ExtensionAPI) {
   const traceparent = process.env.SOFTWARE_FACTORY_TRACEPARENT;
   let installed = false;
@@ -94,20 +132,20 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: 'herdr_spawn',
     label: 'Start traced Herdr worker',
-    description: 'Start a fresh traced OMP worker in a sibling Herdr pane and prompt it to follow an existing dispatch file. Returns the worker name and pane ID.',
+    description: 'Start a fresh traced OMP worker in a role tab in the current Herdr workspace and prompt it to follow a dispatch file. Role is planning, implementation (default), or review. Each tab holds at most four worker panes.',
     parameters: pi.zod.object({
       name: pi.zod.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),
       dispatch: pi.zod.string().min(1),
       model: pi.zod.string().regex(/^[\w.-]+\/[^\s\x00-\x1f\x7f]+$/).optional(),
+      role: pi.zod.string().regex(/^(planning|implementation|review)$/).optional(),
     }),
     async execute(_toolCallId, params, _signal, _update, ctx) {
       const traceparent = parentTrace();
       const command = `exec ${quote(wrapper)}${modelArg(params.model)}`;
       const state = process.env.XDG_STATE_HOME || `${process.env.HOME}/.local/state`;
-      const args = ['pane', 'split', '--current', '--direction', 'right', '--cwd', ctx.cwd, '--env', `XDG_STATE_HOME=${state}`, '--env', `SOFTWARE_FACTORY_RUN_ID=${process.env.SOFTWARE_FACTORY_RUN_ID}`, '--env', `SOFTWARE_FACTORY_TRACEPARENT=${traceparent}`, '--env', `SOFTWARE_FACTORY_WORKER_NAME=${params.name}`];
-      if (process.env.SOFTWARE_FACTORY_TICKET_ID) args.push('--env', `SOFTWARE_FACTORY_TICKET_ID=${process.env.SOFTWARE_FACTORY_TICKET_ID}`);
-      const split: { result: { pane: { pane_id: string } } } = JSON.parse(await herdr([...args, '--no-focus']));
-      const pane = split.result.pane.pane_id;
+      const env = ['--env', `XDG_STATE_HOME=${state}`, '--env', `SOFTWARE_FACTORY_RUN_ID=${process.env.SOFTWARE_FACTORY_RUN_ID}`, '--env', `SOFTWARE_FACTORY_TRACEPARENT=${traceparent}`, '--env', `SOFTWARE_FACTORY_WORKER_NAME=${params.name}`];
+      if (process.env.SOFTWARE_FACTORY_TICKET_ID) env.push('--env', `SOFTWARE_FACTORY_TICKET_ID=${process.env.SOFTWARE_FACTORY_TICKET_ID}`);
+      const pane = await reserveWorkerPane(params.role, ctx.cwd, env);
       let promptAttempted = false;
       try {
         await startAgent(pane, params.name, command);
