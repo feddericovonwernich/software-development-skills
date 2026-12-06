@@ -14,16 +14,46 @@ Canonical skill bundles live under `skills/software-development/`. Each bundle m
 
 The skills use the ticket workflow documents under `obsidian-vault/tickets-system/` as their governing policy and template source. Keep these files in the same relative locations when installing the skills into another workspace. Architecture docs are stored under `obsidian-vault/docs/<project>/`; see `obsidian-vault/docs/PROJECT-DOCS-GUIDE.md`.
 
-## Installation
+## Install the software factory
 
-Copy `skills/software-development/` and the referenced `obsidian-vault/` policy/template files into the target workspace, preserving paths. Load a skill's `SKILL.md` directly and resolve its relative references from that skill directory. Install both orchestrator directories together: the Herdr entry point depends on the shared workflow in `sdlc-orchestrator/`. Herdr orchestration also requires Herdr, a managed pane and the Herdr skill; its entry point describes how to install the skill if missing.
+Requirements: Python 3, Git, GitHub CLI (`gh`) authenticated with access to this repository, Docker with Compose and a running daemon, Herdr, OMP with a configured model, Bun, OpenSSL, curl, jq, flock, base64 and GNU `stat`. The launcher currently targets Linux.
 
-## Local software factory
+Clone this repository once, then install into an existing project repository:
 
-Run `bin/start-software-factory` from the project you want to work on. It starts the local Langfuse Docker Compose stack, then opens Herdr with an OMP factory orchestrator. The factory handles intake and coordinates independent tickets in separate worktree-backed Herdr workspaces, with two concurrent tickets by default; tell it if you need a different limit. The factory is your point of contact for ticket questions. Select the **Software Factory** workspace if needed. The launcher requires Docker Compose, Herdr, OMP, Bun, OpenSSL, curl, jq, flock and base64; the first startup downloads images and tracing dependencies and can take several minutes.
+```sh
+git clone https://github.com/feddericovonwernich/software-development-skills.git
+./software-development-skills/bin/install-software-factory install /absolute/path/to/project
+cd /absolute/path/to/project
+./.software-factory/bin/start-software-factory
+```
 
-Langfuse is available at `http://localhost:3037`. The initial login is `factory@localhost.invalid`; its generated password is in `LANGFUSE_INIT_USER_PASSWORD` in `${XDG_STATE_HOME:-$HOME/.local/state}/software-factory/langfuse.env`. The state directory and credentials are private to the current user. Keep both environment files: existing database volumes depend on their credentials.
+The installer copies the runtime and skills to `.software-factory/` and the required policy and template files to `obsidian-vault/`. It does not overwrite existing files. The installed factory no longer depends on the source checkout. First startup downloads Langfuse images and tracing dependencies and may take several minutes. Select the **Software Factory** Herdr workspace if needed, and describe the work to the factory orchestrator. It handles intake and coordinates independent tickets in separate worktree-backed workspaces, with two concurrent tickets by default; tell it if you need a different limit.
+
+The launcher checks for updates on startup. When an update is available in an interactive terminal, it asks before installing it; offline and non-interactive starts continue with the installed version. To check or apply updates manually:
+
+```sh
+./.software-factory/bin/install-software-factory update --check
+./.software-factory/bin/install-software-factory update
+```
+
+Updates come from this repository's `main` branch using the authenticated GitHub CLI (`gh auth login`). Locally modified installed files and collisions stop the update rather than being overwritten; project notes and tickets are not update assets. Resolve reported conflicts before trying again.
+
+## Langfuse and troubleshooting
+
+Langfuse is available at `http://localhost:3037`. The initial login is `factory@localhost.invalid`. To print its generated password on the local machine:
+
+```sh
+awk -F= '$1 == "LANGFUSE_INIT_USER_PASSWORD" { print substr($0, index($0, "=") + 1) }' "${XDG_STATE_HOME:-$HOME/.local/state}/software-factory/langfuse.env"
+```
+
+Keep the state directory and both environment files private: existing database volumes depend on their credentials. If startup reports a missing command, install it and retry; if Langfuse cannot start, check Docker and whether port 3037 is already in use. An incomplete or unsafe state directory is not automatically replaced because it may contain credentials needed by existing data.
 
 The factory captures full prompt, system instruction, model response and tool input/output content through OMP's native OTLP exporter. This can include source code, secrets and personal data; restrict local machine access and protect backups. OMP and Langfuse may impose payload or content-type limits. Each factory launch generates a `SOFTWARE_FACTORY_RUN_ID` shared by its orchestrators and workers; Langfuse records it in observation metadata as `resourceAttributes.langfuse.trace.metadata.factory_run_id`. Ticket processes also carry `resourceAttributes.langfuse.trace.metadata.ticket_id`. Each ticket orchestrator and worker has a named lifetime span under its dispatch span, with its turns beneath it. Workers replace their process-global OpenTelemetry context manager to preserve that parent; later turns can outlive the dispatch span. The lifetime span ends on clean session shutdown and may not be exported after a crash or forced pane close. Restart existing factory sessions to enable these changes.
 
-The stack retains data in Docker volumes when stopped. To stop it without deleting data, run `docker compose --project-name software-factory-langfuse --env-file "${XDG_STATE_HOME:-$HOME/.local/state}/software-factory/langfuse.env" -f deploy/langfuse/compose.yml down` from this repository. Back up the database and object-storage volumes together with the private state directory before upgrading the pinned images; restore and deletion of volumes are explicit administrative actions. The local Compose stack does not provide high availability or automated backups.
+The stack retains data in Docker volumes when stopped. From the project repository, stop it without deleting data with:
+
+```sh
+docker compose --project-name software-factory-langfuse --env-file "${XDG_STATE_HOME:-$HOME/.local/state}/software-factory/langfuse.env" -f .software-factory/deploy/langfuse/compose.yml down
+```
+
+Back up the database and object-storage volumes together with the private state directory before upgrading the pinned images; restore and deletion of volumes are explicit administrative actions. The local Compose stack does not provide high availability or automated backups.

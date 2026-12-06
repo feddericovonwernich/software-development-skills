@@ -3,6 +3,18 @@ set -euo pipefail
 umask 077
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+if [[ -f $root/.install-manifest.json && ${SOFTWARE_FACTORY_UPDATED:-} != 1 ]]; then
+  update_status=0
+  "$root/bin/install-software-factory" update --startup || update_status=$?
+  if (( update_status == 10 )); then
+    export SOFTWARE_FACTORY_UPDATED=1
+    exec "$0" "$@"
+  elif (( update_status != 0 )); then
+    printf 'software-factory: update failed; inspect the reported error before restarting\n' >&2
+    exit "$update_status"
+  fi
+fi
+unset SOFTWARE_FACTORY_UPDATED
 workdir=$PWD
 state=${XDG_STATE_HOME:-$HOME/.local/state}/software-factory
 compose=$root/deploy/langfuse/compose.yml
