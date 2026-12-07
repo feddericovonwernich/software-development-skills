@@ -31,13 +31,13 @@ jq -ce --argjson cursor "${REQUEST_CURSOR_JSON:-null}" '
   {request_cursor: $cursor, meta: {cursor: .meta.cursor},
    data: (.data | map({
      id, traceId, parentObservationId, type, startTime, endTime,
-     name: (if (.name // "" | test("^factory\\.(assignment|ticket|launch|handoff|review_pair|finding|adjudication|context_policy|context_access)$"))
+     name: (if (.name // "" | test("\\Afactory\\.(assignment|ticket|launch|handoff|review_pair|finding|adjudication|context_policy|context_access)\\z"))
             then .name else null end),
      usageDetails: {total: .usageDetails.total},
      costDetails: (if ((.costDetails // {}) | length) > 0 then {total: .totalCost} else {} end),
      totalCost,
      metadata: ((.metadata // {}) | with_entries(select(.key | test(
-       "^(attributes\\.software_factory\\.(assignment_id|gate|round|assignment_role|attempt|review_mode|review_pair_id|review_binding_id|workflow_version|workflow_mode|ticket\\.id|worker\\.name|record_id|execution_status|reason_code|launch_duration_ms|expected_modes|review_policy_version|outcome_status|outcome_ref|verdict|finding_id|severity|evidence_ref|first_finding_ref|second_finding_ref|disposition|actionable|context_policy_mode|session_start_mode|audit_coverage|context_policy_version|allowed_manifest_ref|channel|source_kind|source_ref|policy_decision|result)|attributes\\.(gen_ai\\.(tool\\.name|request\\.model|operation\\.name)|omp\\.gen_ai\\.(tool\\.status|cost\\.estimated_usd))|resourceAttributes\\.(langfuse\\.trace\\.metadata\\.(factory_run_id|ticket_id)|software_factory\\.(schema_version|component|assignment_id|attempt|workflow_mode|workflow_version)))$"
+       "\\A(attributes\\.software_factory\\.(assignment_id|gate|round|assignment_role|attempt|review_mode|review_pair_id|review_binding_id|workflow_version|workflow_mode|ticket\\.id|worker\\.name|record_id|execution_status|reason_code|launch_duration_ms|expected_modes|review_policy_version|outcome_status|outcome_ref|verdict|finding_id|severity|evidence_ref|first_finding_ref|second_finding_ref|disposition|actionable|context_policy_mode|session_start_mode|audit_coverage|context_policy_version|allowed_manifest_ref|channel|source_kind|source_ref|policy_decision|result)|attributes\\.(gen_ai\\.(tool\\.name|request\\.model|operation\\.name)|omp\\.gen_ai\\.(tool\\.status|cost\\.estimated_usd))|resourceAttributes\\.(langfuse\\.trace\\.metadata\\.(factory_run_id|ticket_id)|software_factory\\.(schema_version|component|assignment_id|attempt|workflow_mode|workflow_version)))\\z"
      ))))
    }))}
   end
