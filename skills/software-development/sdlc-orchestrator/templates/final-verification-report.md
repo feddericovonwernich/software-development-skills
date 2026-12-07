@@ -21,6 +21,10 @@ Planning repository handoff, if separate: `<ticket branch/revision, shared-base 
 |---|---|---|---|
 | `REQ-001` | `<ticket>` | `yes/no` | `<test/doc/code>` |
 
+## Demo evidence
+
+For the ticket that owns replay: link the confirmed contract, exact tested revision or artifact binding, approved target and exposure, steps, expected and observed result, and evidence/limitations. Record an unplayed or blocked replay as such. For a prerequisite, identify the increment it unblocks without claiming demo evidence.
+
 ## Milestone Commits
 
 Record authorized commits made for this run; note checkpoints kept as evidence only, including RED when published history must stay green.

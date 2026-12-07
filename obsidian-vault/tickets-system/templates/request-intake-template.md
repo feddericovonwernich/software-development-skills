@@ -1,6 +1,6 @@
 ---
 entity: request-intake
-version: 1.0
+version: 1.1
 status: Draft
 tags: [tickets-system, intake]
 projectKey:
@@ -58,6 +58,14 @@ Open Questions / Ambiguities:
 - ...
 - ...
 
+Demo contract (for delivery intake):
+- Actor, action, and observable result:
+- Approved verification target and exposure (usable before the review gate; separate from release target if needed):
+- Steps or command to replay:
+- Decision the result informs:
+- First show-or-rescope checkpoint:
+- Replay owner (one delivery ticket or verification-only integration checklist in the decomposition):
+
 Decomposition Proposal:
 - Recommended path: Epic + Tickets | Standalone Ticket(s)
 - Proposed Epic Candidates:
@@ -87,4 +95,5 @@ Notes (optional):
 - [ ] Requirement atoms are present and testable.
 - [ ] Open questions are resolved or explicitly accepted.
 - [ ] Interpretation status is Confirmed before creating Ready epics/tickets.
+- [ ] The delivery increment's Demo contract is confirmed before marking its tickets Ready.
 - [ ] Decomposition proposal identifies Epic vs Standalone path with rationale.

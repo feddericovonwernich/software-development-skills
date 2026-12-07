@@ -104,6 +104,8 @@ Default small-change threshold:
 
 A requirement is `Ready` only when its template checklist is fully satisfied.
 
+For new delivery readiness decisions, the confirmed intake must identify the next demonstrable increment using the intake template. A prerequisite may be Ready only when its owner and dependency evidence are identified for that increment; it is not independently demo-ready. Approval of one increment does not confirm later hypotheses. Do not reopen started or closed tickets solely to backfill the new template.
+
 Additional mandatory checks:
 1. No vague claims (`better`, `faster`, `works`) unless quantified
 2. Every ticket has at least:
@@ -164,11 +166,15 @@ Reject or revise requirements that:
 - `MINOR` — additive policy change
 - `PATCH` — wording/clarity edits
 
-Current version: `v1.2`
+Current version: `v2.0`
 
 ---
 
 ## Changelog
+
+### v2.0
+
+- Require a confirmed demonstrable increment before new delivery readiness decisions.
 
 ### v1.2
 - Required confirmation evidence for `Confirmed` intakes.

@@ -1,6 +1,6 @@
 ---
 entity: ticket
-version: 1.3
+version: 1.4
 status: Draft
 type: Feature
 tags: [tickets-system, ticket]
@@ -89,6 +89,7 @@ Architecture-ready condition (optional, not a formal status):
 - [ ] Handoff notes are concise and ticket-specific.
 
 ## Definition of Ready Checklist
+- [ ] The linked intake confirms the Demo contract. If this is a prerequisite, Notes identify the increment it unblocks and the dependency evidence it must produce.
 - [ ] User story includes actor + behavior + outcome.
 - [ ] Constraints/assumptions are listed.
 - [ ] At least one happy path scenario exists.

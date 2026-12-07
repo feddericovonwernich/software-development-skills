@@ -124,6 +124,8 @@ From the related requirements artifacts, extract:
 Keep requirement language traceable to the source artifacts. Do not invent constraints without labeling them as assumptions.
 Compare related ticket scenarios and the existing implementation. Identify the single implementation owner of each shared behavior or invariant, the contract and evidence needed by dependent tickets, and conflicting writes that must be serialized. Leave cross-ticket verification to an integration checklist; do not expand a ticket merely because another feature shares a component.
 
+Design for the confirmed requirements, safeguards, and Demo contract on its approved target. Keep the replay with the delivery owner; use a verification-only integration checklist when separate approved owners require combined proof. Do not make future architecture or hardening a dependency unless the lifecycle policy classifies it as required now. For work already started without a Demo contract, use its existing confirmed scope and lifecycle safeguards.
+
 
 ### Step 3: Inspect existing implementation and platform context
 
