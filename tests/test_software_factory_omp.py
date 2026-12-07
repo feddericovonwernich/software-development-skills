@@ -35,6 +35,9 @@ class WrapperTest(unittest.TestCase):
         self.env.update(HOME=str(root), XDG_STATE_HOME=str(root / 'state'), PATH=f"{bin_dir}:{os.environ['PATH']}", OTEL_SDK_DISABLED='true', OTEL_TRACES_EXPORTER='none', SOFTWARE_FACTORY_RUN_ID='a'*32)
         self.env.pop('SOFTWARE_FACTORY_TICKET_ID', None)
         self.env.pop('SOFTWARE_FACTORY_TRACEPARENT', None)
+        self.env.pop('SOFTWARE_FACTORY_GATE', None)
+        self.env.pop('SOFTWARE_FACTORY_COMPONENT', None)
+        self.env.pop('SOFTWARE_FACTORY_STARTUP_MODEL', None)
 
     def configure(self, content):
         self.config.write_text(content)
@@ -79,11 +82,12 @@ class WrapperTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         args, env = json.loads(result.stdout)
         self.assertEqual(args[:3], ['--config=other.yml', '--name', 'two words'])
-        self.assertEqual(args[3], '-e')
-        self.assertTrue(args[4].endswith('/extensions/factory-trace/index.ts'))
-        self.assertTrue(args[5].startswith('--config='))
-        self.assertIn('otlpExportEnabled: true', Path(args[5][9:]).read_text())
-        self.assertEqual(args[6:], ['--', 'message'])
+        self.assertEqual(args[3], '--model=openai-codex/gpt-6.2-sol')
+        self.assertEqual(args[4], '-e')
+        self.assertTrue(args[5].endswith('/extensions/factory-trace/index.ts'))
+        self.assertTrue(args[6].startswith('--config='))
+        self.assertIn('otlpExportEnabled: true', Path(args[6][9:]).read_text())
+        self.assertEqual(args[7:], ['--', 'message'])
         self.assertEqual(env, {
             'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT': 'http://localhost:3037/api/public/otel/v1/traces',
             'OTEL_EXPORTER_OTLP_TRACES_HEADERS': 'Authorization=Basic%20c2VjcmV0,x-langfuse-ingestion-version=4',
@@ -98,6 +102,36 @@ class WrapperTest(unittest.TestCase):
                 + ',software_factory.schema_version=1,software_factory.component=factory_orchestrator'
             ),
         })
+
+    def test_model_routes_by_component_and_gate(self):
+        self.configure(VALID)
+        for component, gate, model in (
+            ('ticket_orchestrator', 'architecture', 'gpt-6.1-terra'),
+            ('worker', 'architecture', 'gpt-6.1-terra'),
+            ('worker', 'code', 'gpt-6-luna'),
+            ('worker', '', 'gpt-6-luna'),
+        ):
+            with self.subTest(component=component, gate=gate):
+                self.env.update(SOFTWARE_FACTORY_COMPONENT=component, SOFTWARE_FACTORY_GATE=gate)
+                result = self.run_wrapper()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                args, _ = json.loads(result.stdout)
+                self.assertIn(f'--model=openai-codex/{model}', args)
+
+    def test_explicit_model_overrides_gate_and_ignores_prompt_arguments(self):
+        self.configure(VALID)
+        self.env.update(SOFTWARE_FACTORY_COMPONENT='worker', SOFTWARE_FACTORY_GATE='architecture')
+        for override in (('--model=openai-codex/gpt-6-luna',), ('--model', 'openai-codex/gpt-6-luna')):
+            with self.subTest(override=override):
+                result = self.run_wrapper(*override, '--', '--model=literal')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                args, _ = json.loads(result.stdout)
+                self.assertEqual([arg for arg in args[:-2] if arg.startswith('--model=')],
+                                 ['--model=openai-codex/gpt-6-luna'])
+                self.assertEqual(args[-2:], ['--', '--model=literal'])
+        invalid = self.run_wrapper('--model', 'fuzzy')
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn('Expected an exact provider/model', invalid.stderr)
 
 
 if __name__ == '__main__':

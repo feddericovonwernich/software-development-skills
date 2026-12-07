@@ -123,6 +123,16 @@ async function observeLaunch<T>(fields: Record<string, string | number>, launch:
 }
 
 export default function (pi: ExtensionAPI) {
+  const startupModel = process.env.SOFTWARE_FACTORY_STARTUP_MODEL;
+  if (startupModel) {
+    pi.on('session_start', (_event, ctx) => {
+      const actual = ctx.model && `${ctx.model.provider}/${ctx.model.id}`;
+      if (actual !== startupModel) {
+        process.stderr.write(`software-factory-omp: required model ${startupModel}, OMP selected ${actual ?? 'none'}\n`);
+        process.exit(1);
+      }
+    });
+  }
   const traceparent = process.env.SOFTWARE_FACTORY_TRACEPARENT;
   let installed = false;
   let workerSpan: Span | undefined;

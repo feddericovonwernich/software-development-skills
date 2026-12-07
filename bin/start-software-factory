@@ -87,7 +87,7 @@ if ! herdr workspace list >/dev/null 2>&1; then
   herdr workspace list >/dev/null 2>&1 || fail 'Could not start the Herdr server'
 fi
 run_id=$(openssl rand -hex 16)
-workspace=$(herdr workspace create --cwd "$workdir" --label 'Software Factory' --env "XDG_STATE_HOME=${XDG_STATE_HOME:-$HOME/.local/state}" --env "SOFTWARE_FACTORY_RUN_ID=$run_id" --env "SOFTWARE_FACTORY_TRACEPARENT=" --env "SOFTWARE_FACTORY_WORKER_NAME=" --env "SOFTWARE_FACTORY_TICKET_ID=" --focus) || fail 'Could not create Herdr workspace'
+workspace=$(herdr workspace create --cwd "$workdir" --label 'Software Factory' --env "XDG_STATE_HOME=${XDG_STATE_HOME:-$HOME/.local/state}" --env "SOFTWARE_FACTORY_RUN_ID=$run_id" --env "SOFTWARE_FACTORY_COMPONENT=factory_orchestrator" --env "SOFTWARE_FACTORY_TRACEPARENT=" --env "SOFTWARE_FACTORY_WORKER_NAME=" --env "SOFTWARE_FACTORY_TICKET_ID=" --focus) || fail 'Could not create Herdr workspace'
 pane=$(printf '%s' "$workspace" | jq -er '.result.root_pane.pane_id') || fail 'Herdr did not return a pane ID'
 printf -v command 'exec %q --append-system-prompt %q' "$wrapper" "Use the software-factory-orchestrator skill. Read its instructions at $root/skills/software-development/software-factory-orchestrator/SKILL.md and follow them for this session."
 herdr pane run "$pane" "$command" >/dev/null || fail 'Could not launch OMP in Herdr'
