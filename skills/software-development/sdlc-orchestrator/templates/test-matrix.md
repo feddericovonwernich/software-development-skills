@@ -14,6 +14,8 @@ Artifact: `<exact test commit SHA and scope, or scoped test snapshot/diff paths 
 
 Evidence: `<captured RED output paths and hashes, or none + reason>`
 
+For staged RED, bind the output to a captured run-input record identifying the production and test artifacts actually loaded, including any build or runtime entry point used. Give both reviewers the same record, without prior verdict or ledger links.
+
 Blockers: `<unresolved condition and required decision/input, or none>`
 
 | Requirement ID | Ticket ID | Acceptance Criterion / Scenario | Test File | Test Name | Type | RED Evidence |
