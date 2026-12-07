@@ -1,7 +1,7 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { context, trace } from '@opentelemetry/api';
-import { TracerProvider } from '@opentelemetry/sdk-trace';
+import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 import factory from './index';
 
 const saved = { ...process.env };
@@ -44,11 +44,12 @@ test.each([
   // The test host supplies only the methods this extension uses.
   const host = { on: () => {}, registerTool: (tool: Tool) => tools.set(tool.name, tool), zod: { object: () => ({}), string: () => stringSchema } };
   factory(host as unknown as Parameters<typeof factory>[0]);
-  const provider = new TracerProvider();
+  const exporter = new InMemorySpanExporter();
+  const provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter })] });
   trace.setGlobalTracerProvider(provider);
   const span = provider.getTracer('test').startSpan('factory');
-  const params = { name: 'ticket_a', ticket: "PAY-1'quoted", repository: '/repo with spaces', branch: 'feature/pay', base: 'main', dispatch: '/dispatch file', model, ...(role ? { role } : {}) };
-  const run = (workerName = params.name) => tools.get(name)!.execute('call', { ...params, name: workerName }, undefined, undefined, { cwd: '/other' });
+  const params = { name: 'ticket_a', ticket: "PAY-1'quoted", repository: '/repo with spaces', branch: 'feature/pay', base: 'main', dispatch: '/dispatch file', model, ...(role ? { role } : {}), gate: 'code', round: '1', assignment_role: 'reviewer', attempt: '2', workflow_version: 'sdlc-v1', review_mode: 'fresh' };
+  const run = (workerName = params.name) => tools.get(name)!.execute('call', { ...params, name: workerName, assignment_id: `code-1-review-${workerName}` }, undefined, undefined, { cwd: '/other' });
   // Supply the active factory span to the tool.
   context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
   if (failPrompt) {
@@ -69,17 +70,23 @@ test.each([
       const split = calls.filter(call => call[1] === 'pane' && call[2] === 'split');
       expect(split).toHaveLength(1);
       expect(split[0].slice(3, 6)).toEqual(['w7:p11', '--direction', 'down']);
+      expect(split[0]).toContain('SOFTWARE_FACTORY_ASSIGNMENT_ID=code-1-review-ticket_a');
+      expect(calls.find(call => call[1] === 'tab' && call[2] === 'create')).toContain('SOFTWARE_FACTORY_ASSIGNMENT_ID=code-1-review-ticket_b');
       expect(calls.find(call => call[1] === 'tab' && call[2] === 'create')).toContain('Review 2');
     } else {
       expect(JSON.parse(response.content[0].text)).toEqual({ name: 'ticket_a', pane: 'w7:p2' });
       const create = calls.find(call => call[1] === 'tab' && call[2] === 'create');
       expect(create).toContain('Implementation');
       expect(create).toContain('--no-focus');
+      expect(create).toContain('SOFTWARE_FACTORY_ASSIGNMENT_ID=code-1-review-ticket_a');
     }
     expect(command).not.toContain('OTEL_EXPORTER_OTLP_TRACES_HEADERS');
     expect(calls.find(call => call[1] === 'agent' && call[2] === 'prompt')![4]).toContain(params.dispatch);
   }
   span.end();
+  const launch = exporter.getFinishedSpans().find(item => item.name === 'factory.launch');
+  expect(launch?.attributes['software_factory.execution_status']).toBe(failPrompt ? 'unknown' : 'submitted');
+  expect(launch?.attributes['software_factory.attempt']).toBe(2);
   await provider.shutdown();
 });
 
