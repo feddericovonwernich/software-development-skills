@@ -24,6 +24,18 @@ A single `Ready`, standalone ticket changes empty-state copy on one screen. The 
 
 If an unresolved retention policy blocks implementation, keep the architecture outcome as written and do not advance it as an approved handoff. Set the started ticket to `Blocked` in both fields and cite the blocking outcome in the ledger and final report. Without an independent reviewer before start, leave it `Ready` and report the missing capability.
 
+## Full staged: Private Telegram wake
+
+In CCS-T-004, a private `/wake` must reach intake and be acknowledged only after acceptance, without granting authority. The original poller ignores unsolicited `/wake`. An assertion that no duplicate activation occurs on that baseline proves nothing: no activation occurs at all. The table illustrates a proposed plan, not executed evidence.
+
+| Slice | Baseline and behavior driven by the test |
+|---|---|
+| Wake admission | Use the original production update entry point. An authorized private `/wake` reaches a controlled intake path exactly once for a fresh update; wrong identities cannot enter it, and reply-to guidance still works. The authorized assertion fails because the original handler ignores wake. Keep the incomplete path off real Telegram and verify it grants no authority. |
+| Durable activation and recovery | Start from approved admission. Drive an actual activation, then simulate rollback, restart, repeated delivery, and uncertain launch responses at the approved production boundaries. Require one durable record, the correct cursor and ownership behavior, and no second launch when its outcome is ambiguous. Split this further if a prerequisite is missing; a fake that deduplicates on its own cannot prove production deduplication. |
+| Receipt before acknowledgement | Start from approved activation. Hold a receipt from the controlled receiver, then send a malformed or mismatched receipt: neither should trigger acknowledgement. Send a valid receipt and require exactly one acknowledgement. The positive assertion fails before acknowledgement exists, so the negative assertions alone cannot earn RED credit. Also exercise an ambiguous send with an observed send attempt before asserting that recovery cannot duplicate it; make it a later slice if needed. |
+
+Approve the complete plan before the first production edit. For each slice, bind RED to its baseline and obtain both RED and GREEN approvals before dependent work. If either reviewer rejects a slice, preserve its evidence and hold dependents; do not claim safety from earlier slices. Before closure, review the cumulative safeguards, synthetic trace-content proof, and private wake plus guidance replay on the same delivery binding. No live Telegram use while controlled safeguards or required enablement approvals are missing.
+
 ## Herdr transport for either example
 
 After Herdr and shared preflight pass, create each dispatch exactly as above. Start a named agent in a new sibling pane and prompt it to read its dispatch; record the returned pane and agent identities in the brief. For full reviews, start independent A and fresh B agents with their separate dispatches and outcome paths. Inspect both actual verdict files and their bindings before advancing. If B requests changes, route the original verdict to a non-reviewer fixer and start a new fresh B for the next round. A settled agent state alone is not an approval. If a prompt times out, inspect its agent and pane before deciding whether to retry; do not touch unrelated panes.
