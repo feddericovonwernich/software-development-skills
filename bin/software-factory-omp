@@ -99,19 +99,39 @@ PY
 )" || fail
 fi
 
-# Place the mandatory overlay after user overlays, but before an argument terminator.
-overlay="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/software-factory-omp-telemetry.yml"
+# Route by workflow gate rather than the Herdr tab role.
+case "$component:${SOFTWARE_FACTORY_GATE:-}" in
+    factory_orchestrator:*) seat=factoryOrchestrator ;;
+    ticket_orchestrator:*) seat=ticketOrchestrator ;;
+    worker:architecture) seat=architecture ;;
+    worker:*) seat=worker ;;
+esac
+model_error() {
+    printf 'software-factory-omp: %s\n' "$1" >&2
+    exit 1
+}
+model=$(jq -er --arg seat "$seat" '.[$seat] | strings' "$root/bin/factory-models.json" 2>/dev/null) ||
+    model_error "Missing or invalid model for $seat in bin/factory-models.json"
+model_id='^[a-zA-Z0-9_.-]+/[^[:space:][:cntrl:]]+$'
+[[ $model =~ $model_id ]] || model_error "Invalid model for $seat in bin/factory-models.json"
+
+overlay="$root/bin/software-factory-omp-telemetry.yml"
 [ -r "$overlay" ] || fail
 args=()
 while (($#)); do
-    if [ "$1" = -- ]; then
-        args+=("-e" "$extension/index.ts" "--config=$overlay")
-        [ -z "$skills_overlay" ] || args+=("--config=$skills_overlay")
-        args+=("$@")
-        exec omp "${args[@]}"
-    fi
-    args+=("$1")
+    case "$1" in
+        --) break ;;
+        --model=*) model=${1#--model=} ;;
+        --model)
+            (($# > 1)) || model_error 'Expected a provider/model after --model'
+            shift
+            model=$1 ;;
+        *) args+=("$1") ;;
+    esac
     shift
 done
+[[ $model =~ $model_id ]] || model_error 'Expected an exact provider/model'
+export SOFTWARE_FACTORY_STARTUP_MODEL="$model"
+args+=("--model=$model" "-e" "$extension/index.ts" "--config=$overlay")
 [ -z "$skills_overlay" ] || args+=("--config=$skills_overlay")
-exec omp "${args[@]}" "-e" "$extension/index.ts" "--config=$overlay"
+exec omp "${args[@]}" "$@"

@@ -270,8 +270,11 @@ class FactoryInstallTest(unittest.TestCase):
                  'XDG_STATE_HOME': str(state), 'SOFTWARE_FACTORY_RUN_ID': 'a' * 32,
                  'SOFTWARE_FACTORY_TRACEPARENT': '', 'EXISTING_SKILLS': str(existing)},
         )
+        self.assertEqual((self.factory / 'bin/factory-models.json').read_bytes(),
+                         (self.source / 'bin/factory-models.json').read_bytes())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         args = json.loads(result.stdout)
+        self.assertIn('--model=openai-codex/gpt-6.2-sol', args)
         config_args = [arg.partition('=')[2] for arg in args if arg.startswith('--config=')]
         config_args.extend(args[i + 1] for i, arg in enumerate(args[:-1]) if arg == '--config')
         skill_configs = []
@@ -461,6 +464,7 @@ exit 0
         calls = log.read_text().splitlines()
         self.assertIn('--focus', calls[1])
         self.assertNotIn('--no-focus', calls[1])
+        self.assertIn('SOFTWARE_FACTORY_COMPONENT=factory_orchestrator', calls[1])
 
     def test_launcher_checks_updates_before_starting_factory(self):
         self.install()
