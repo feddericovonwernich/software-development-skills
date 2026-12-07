@@ -79,13 +79,14 @@ For each ticket, parse and verify:
 - The ticket links back to the source intake. Open it and verify it is `Confirmed` with recorded user confirmation evidence for the scope being delivered; a `Ready` label alone is not evidence.
 - Definition of Ready checklist is complete before moving from `Ready` to `In Progress`.
 - Scope and ownership identify a coherent delivery outcome, owned behaviors, exclusions, concrete dependency evidence and verification; compare relevant sibling tickets and the current implementation for duplicate ownership. An integration checklist is not an implementation assignment.
+- For unstarted delivery, verify the linked confirmed Demo contract, exactly one named replay owner for the increment, and whether this ticket owns replay or provides named prerequisite evidence. Verify that the approved verification target permits replay at the required gate without bypassing deployment authorization. Preserve already-started scope on resume; do not claim a demonstrated increment without replay evidence. Include the approved contract reference and boundaries in the applicable worker and review inputs.
 - Exclude `PI` type-code and `queue: process-improvement` tickets from normal scheduling, even when `Ready`, unless the user explicitly requests process-improvement work and all ordinary intake and readiness gates pass.
 
 If a ticket fails readiness, set it to `Blocked` only if orchestration had already started or the user explicitly wants it tracked as blocked. Otherwise leave it as `Draft`/`Ready` and report the readiness gap.
 
 ## Risk and Capability Preflight
 
-At initial routing, choose **light** only for a single confirmed, `Ready`, standalone ticket whose change is local and reversible and does not alter shared interfaces, permissions, sensitive data, persistence/migrations, or deployment. Use **full** otherwise. On resume, recover the recorded path and recheck scope and risk; `In Progress` or a resolved `Blocked` status alone does not disqualify light. Use full if prior light eligibility cannot be established.
+At initial routing, choose **light** only for a single confirmed, `Ready`, standalone ticket whose change is local and reversible and does not alter shared interfaces, permissions, sensitive data, or persistence/migrations. Deployment changes require **full**, with one narrow exception: the ticket owns replay and its deployment change only packages or configures the confirmed disposable private preview, with trusted participants, synthetic data, no public exposure, no production credentials or state, and no shared deployment changes. Establish every light condition before using the exception; a POC label or deadline is not evidence. Use **full** otherwise. On resume, recover the recorded path and recheck scope and risk; `In Progress` or a resolved `Blocked` status alone does not disqualify light. Use full if prior light eligibility cannot be established.
 
 Before changing ticket state, establish authorized write access to the affected checkout and project artifacts, the ability to run required checks, and staffing for the selected path. Authors, fixers, and reviewers can be assigned to capable people or agents; do not assume delegation tools. Full needs an implementer distinct from the orchestrator and two distinct reviewers (contextual and fresh) at each gate, neither an author of the reviewed artifact. Record each reviewer's identity, role, verdict, and evidence. Self-review, an unstaffed role, or a missing verdict never counts as approval.
 
@@ -106,6 +107,8 @@ For an integration checklist, use this verification-only path instead of the lig
 The assigned ticket orchestrator owns collection, verification and closure. Before starting, map each required acceptance behavior to its delivery owner and current evidence or an explicitly accepted deferral. Check dependencies against their actual evidence and integrated revision; a `Done` label alone is not proof. If required evidence or the integrated revision is unavailable, leave an unstarted checklist unchanged and report what is missing. Continue independent work.
 
 After normal preflight, record the run and move `Ready` to `In Progress`. Collect bound source requirements, delivery outcomes and the current integrated revision; run the checklist's end-to-end verification against that revision where required. Record actual commands and results and a criterion-to-evidence map in the final verification report. Controlled or partial proof is not a substitute for required real integration evidence. Identify an accepted deferral explicitly, not as verified.
+
+If this checklist owns the Demo contract replay, perform it on the approved target and give its bound evidence to the checklist reviewers; include it in the final verification report.
 
 Dispatch independent reviewers, not the evidence author, with the bound current requirements, integrated artifact and evidence using the existing dispatch and review-verdict contracts: one on light, contextual and fresh reviewers on full. Require all applicable approvals of the exact criterion map, evidence and revision. On rejection or a stale binding, retain originals, correct or rerun the evidence and obtain a new review. If required proof is missing after start and cannot be recovered within the run, use the Blocked Gate; do not mark Done.
 
@@ -157,6 +160,8 @@ On **light**, dispatch the implementer with the ticket and acceptance criteria, 
 
 Dispatch one independent reviewer per round with the acceptance criteria, final scoped diff and test evidence, linked from the implementation outcome. Require one [review verdict](templates/review-verdict.md). Route original rejection files through the fix loop and suspect tests through the Test Correction Gate. Close only after current approval and targeted verification.
 
+For the private-preview exception, include evidence that the boundaries held and the journey replayed on the approved target in that same independent review. Do not add full-path milestone files for it.
+
 Record the light implementation checkpoint after GREEN and independent approval; then proceed to closure.
 
 ## Full Path
@@ -182,6 +187,7 @@ Record the start checkpoint after intake/preflight and each full milestone only 
 
 1. Dispatch the implementer with requirements, the approved architecture handoff and living docs, and the approved test revision, original RED matrix/evidence and **both original test verdicts**. Authorize scoped production files, not approved tests. For suspect tests, use the Test Correction Gate.
 2. Require an [agent outcome](templates/agent-outcome.md) with the exact scoped implementation diff and actual GREEN/other check results from targeted tests and the relevant suite. Review the implementation diff, approved tests as technical inputs and current check evidence. Route original code rejections to the Code Fix Agent.
+   If this ticket owns replay, include the observed result and evidence from the approved pre-review verification target in the outcome for the same reviewers. If that target is no longer usable, use the Blocked Gate as applicable and obtain approval for a suitable replacement. Do not use a release target before its deployment and review authorization allows it.
 3. Record the GREEN implementation checkpoint only after both code approvals.
 
 ### Milestone 4: Documentation Approved
@@ -193,6 +199,7 @@ Record the start checkpoint after intake/preflight and each full milestone only 
 ### Closure (Both Paths)
 
 1. Use targeted checks for light; on full, run final integration verification (tests, lint, typecheck and build as available).
+   For a delivery ticket that owns replay, verify the agreed observable result on the approved target and bind the evidence to the exact delivered revision. Review the replay through the existing light final or full implementation gate; if final verification changes the reviewed binding, renew affected approvals. A prerequisite can close on its own accepted evidence without claiming the increment was demonstrated.
 2. Recheck the final scoped content and evidence against the ledger. Reopen only affected gates if anything they approved changed. Complete the [Final Verification Report](templates/final-verification-report.md) (brief for light), linking the accepted original outcomes and verdicts, exact final artifact bindings, actual commands/results and any blockers. The ledger and report are indexes and closure records, not substitute handoffs.
 3. Move completed tickets `In Progress` -> `Done` only after final checks and current required approvals. Retry failed handoffs while safe recovery is available; use the Blocked Gate for a durable impediment.
 4. At run closure, use `development-log-maintenance` to record durable changes or decisions in one concise `DEVELOPMENT-LOG.md` entry, not one per milestone. Skip read-only exploration that produces neither.

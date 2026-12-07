@@ -7,6 +7,7 @@ Universal reviewer rules:
 - Fail closed when evidence is insufficient.
 - Cite concrete evidence.
 - Use only canonical ticket statuses: `Draft`, `Ready`, `In Progress`, `Blocked`, `Done`, `Cancelled`.
+- Tie each blocking finding to the confirmed criterion, required gate, or concrete safeguard for the approved exposure. Classify safe out-of-scope concerns as nonblocking under the lifecycle policy.
 
 Contextual reviewers receive the current inputs plus the relevant original findings and fix files. Fresh reviewers start in a fresh context, with only allowlisted requirements, current scoped artifacts, current technical evidence, and the shared lifecycle policy with clean, version-bound stage, core outcome and operating boundaries. Clean packet links may resolve to other allowlisted current evidence; links, attachments, and their reachable targets must not expose prior verdicts, fix narratives, or the ledger. Do not seek excluded history.
 When reviewing a plan or architecture handoff, challenge scope and ownership using the explicitly allowlisted, version-bound relevant sibling acceptance criteria and ownership and current implementation evidence; a recorded no-siblings determination is valid. Identify duplicate or unowned work and unsatisfied concrete dependencies, and check that each delivery outcome is independently reviewable. Cross-ticket integration evidence is not another implementation owner; shared files alone do not require splitting a coherent outcome. Fresh reviewers receive clean source-bound excerpts if full files expose review history.
@@ -15,6 +16,8 @@ When reviewing a plan or architecture handoff, challenge scope and ownership usi
 ## Light Final Reviewer
 
 Review the final diff and targeted test evidence against the ticket's acceptance criteria. Confirm the scope remains local and reversible, and verify RED/GREEN evidence for behavior changes. Request changes for any mismatch and flag newly discovered risk for reclassification.
+
+For the disposable private-preview exception, verify the routing conditions, demonstrated journey, and boundary evidence on the exact proposed revision. Escalate actual scope or exposure drift rather than accepting it as light.
 
 ## Architecture Reviewer A Contextual
 

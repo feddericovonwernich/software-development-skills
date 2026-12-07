@@ -26,6 +26,8 @@ Approved content: `<exact artifact and evidence bindings above, only for APPROVE
 
 ## Required fixes
 
+Tie required fixes to a confirmed criterion, required gate, or concrete safeguard. Record safe out-of-scope concerns as nonblocking findings.
+
 - `<finding IDs and required changes/checks, or none>`.
 
 Ticket status recommendation: `<keep In Progress | mark Blocked | ready for next gate or closure>`

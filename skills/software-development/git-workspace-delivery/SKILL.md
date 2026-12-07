@@ -39,4 +39,6 @@ After closure, confirm the exact branch revision has current required approvals 
 
 Push only the agreed branch with push authorization. Open or reuse one delivery PR for that branch only with PR authorization. Link the ticket, confirmed intake or merged planning PR, any companion PR, and the affected design docs. Include a change summary, actual verification results, and remaining issues. If only local commits are authorized, return branch, commit IDs, test/review evidence, and the publication handoff; no push or PR. If authorized to push but not open a PR, return the remote branch and handoff instead.
 
+For an increment, include the replay steps or command, exact verified revision and target, expected and observed result, and limitations in the PR or local handoff. Add a preview URL when available; it does not replace instructions. Report preview availability, observed replay, and Git publication separately. A green build or a component checkpoint is not evidence that the journey ran. Do not claim deployability for an unverified target.
+
 Report ticket state and PR state separately. `Done` means the implementation passed the orchestrator's gates; it does not mean pushed, merged, released, or deployed. In a separate planning repository, distinguish the ticket update on its work branch from the status still visible on the shared base.
