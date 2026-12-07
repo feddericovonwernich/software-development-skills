@@ -19,7 +19,32 @@ The runtime classifies direct local text results using OMP's resolved file and c
 
 ## Read-only extraction
 
-Use `/api/public/v2/observations` with `fields=core,basic,metadata,usage,metrics` and follow `meta.cursor` through empty pages too. Filter by `resourceAttributes.langfuse.trace.metadata.factory_run_id`; join on ticket and `resourceAttributes.software_factory.assignment_id`, then native parent IDs where needed. Workflow record fields are `attributes.software_factory.<field>`. Deduplicate identical `record_id`s; retain different rounds/bindings and exclude stale verdicts from completed comparisons. Use expected pair records as the denominator, not verdict count. Unknown usage or cost stays unknown. Use worker duration or measured launch-to-handoff elapsed time; report gate timing separately and do not sum parallel seat durations as incremental delay.
+Use `/api/public/v2/observations` with `fields=core,basic,metadata`; add `usage,metrics` for cost or timing. Follow `meta.cursor` through empty pages. Filter by `resourceAttributes.langfuse.trace.metadata.factory_run_id`. For ticket identity prefer `attributes.software_factory.ticket.id`, including on ticket launches, then fall back to `resourceAttributes.langfuse.trace.metadata.ticket_id`. Don't prefilter on the resource ticket key alone if ticket launches matter. For assignment and attempt, prefer `attributes.software_factory.assignment_id` and `attributes.software_factory.attempt`, falling back to the corresponding `resourceAttributes.software_factory.*` fields on native worker observations. Resource attributes describe the emitting process, which may be the orchestrator, not the worker named by the record. Use native parent IDs where needed.
+
+Even without `io`, metadata may contain prompt, response, or tool-argument excerpts. Process the raw response locally without displaying or saving it. Pipe each page through this projection before passing it to an agent or saving it for analysis. Set `REQUEST_CURSOR_JSON` to JSON `null` for the first page and a JSON string containing the requested cursor on later pages.
+
+```bash
+jq -ce --argjson cursor "${REQUEST_CURSOR_JSON:-null}" '
+  if (.data | type) != "array" or (.meta | type) != "object"
+    or (.meta.cursor != null and (.meta.cursor | type) != "string")
+  then error("Expected a paginated observations response") else
+  {request_cursor: $cursor, meta: {cursor: .meta.cursor},
+   data: (.data | map({
+     id, traceId, parentObservationId, type, startTime, endTime,
+     name: (if (.name // "" | test("\\Afactory\\.(assignment|ticket|launch|handoff|review_pair|finding|adjudication|context_policy|context_access)\\z"))
+            then .name else null end),
+     usageDetails: {total: .usageDetails.total},
+     costDetails: (if ((.costDetails // {}) | length) > 0 then {total: .totalCost} else {} end),
+     totalCost,
+     metadata: ((.metadata // {}) | with_entries(select(.key | test(
+       "\\A(attributes\\.software_factory\\.(assignment_id|gate|round|assignment_role|attempt|review_mode|review_pair_id|review_binding_id|workflow_version|workflow_mode|ticket\\.id|worker\\.name|record_id|execution_status|reason_code|launch_duration_ms|expected_modes|review_policy_version|outcome_status|outcome_ref|verdict|finding_id|severity|evidence_ref|first_finding_ref|second_finding_ref|disposition|actionable|context_policy_mode|session_start_mode|audit_coverage|context_policy_version|allowed_manifest_ref|channel|source_kind|source_ref|policy_decision|result)|attributes\\.(gen_ai\\.(tool\\.name|request\\.model|operation\\.name)|omp\\.gen_ai\\.(tool\\.status|cost\\.estimated_usd))|resourceAttributes\\.(langfuse\\.trace\\.metadata\\.(factory_run_id|ticket_id)|software_factory\\.(schema_version|component|assignment_id|attempt|workflow_mode|workflow_version)))\\z"
+     ))))
+   }))}
+  end
+'
+```
+
+Deduplicate identical `record_id`s and retain different rounds and bindings. Exclude stale verdicts from completed comparisons. Unknown usage or cost stays unknown; report gate timing separately from overlapping seat durations.
 
 For a review comparison, add `request_cursor` to each API response (`null` for the first request, the cursor sent in the GET for later requests). Pipe one compact response per line, in request order, to `bun extensions/factory-trace/report.ts` relative to the factory root. The report rejects gaps and nonterminal exports. Query the complete run when measuring review pairs across a time boundary; a date-filtered fragment cannot establish a missing seat.
 
