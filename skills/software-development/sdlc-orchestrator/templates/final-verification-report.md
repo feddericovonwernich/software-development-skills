@@ -21,6 +21,8 @@ Planning repository handoff, if separate: `<ticket branch/revision, shared-base 
 |---|---|---|---|
 | `REQ-001` | `<ticket>` | `yes/no` | `<test/doc/code>` |
 
+For staged full delivery, list the slice ID for each criterion, link the approved whole-ticket plan and accepted per-slice RED/GREEN bindings, and identify any uncovered criteria. Link the final cumulative integration and required replay evidence against the exact delivered revision; slice approvals do not establish final coverage on their own.
+
 ## Demo evidence
 
 For the ticket that owns replay: link the confirmed contract, exact tested revision or artifact binding, approved target and exposure, steps, expected and observed result, and evidence/limitations. Record an unplayed or blocked replay as such. For a prerequisite, identify the increment it unblocks without claiming demo evidence.

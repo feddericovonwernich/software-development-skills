@@ -35,6 +35,10 @@ Review the current RED test matrix, test diff, RED evidence, and prior test verd
 
 Review current tests, RED evidence, original requirements and lifecycle context only. Ask whether these tests would catch a fake or wrong implementation.
 
+## Staged Test Review (Both Seats)
+
+For a staged **plan-only** round, both seats review the current bound plan against the requirements, approved architecture, and applicable baseline evidence. Check coverage, prerequisites, and whether each slice can pass under the contract without later safeguards. Reviewer A also receives relevant prior plan findings and corrections; fresh Reviewer B receives only the clean current packet. Do not request or approve RED evidence in this round. For a staged **slice RED** round, apply the normal RED review above and verify the common binding described in [staged test-first gates](../workflow.md#staged-test-first-gates-full-only).
+
 ## Code Reviewer A Contextual
 
 Review implementation diff, approved architecture, approved tests, previous code issues, and test results. Confirm approved tests were not weakened.
