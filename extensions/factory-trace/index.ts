@@ -4,6 +4,8 @@ import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-ho
 import { W3CTraceContextPropagator } from '@opentelemetry/core';
 import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import { fileURLToPath } from 'node:url';
+import { digest, emit, emitWorkflowRecord, fingerprint, id, ordinal } from './records';
+import { installAccessAudit } from './access';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const wrapper = `${root}bin/software-factory-omp`;
@@ -99,10 +101,36 @@ function reserveWorkerPane(role: string | undefined, cwd: string, env: string[])
   return reserve;
 }
 
+const reviewMode = /^(contextual|fresh|independent)$/;
+const assignmentFields = ['assignment_id', 'gate', 'round', 'assignment_role', 'attempt', 'review_mode', 'review_pair_id', 'workflow_version', 'workflow_mode'] as const;
+
+function assignmentEnv(params: Partial<Record<typeof assignmentFields[number], string>>, component: string): string[] {
+  return [`SOFTWARE_FACTORY_COMPONENT=${component}`, ...assignmentFields.flatMap(key => params[key] ? [`SOFTWARE_FACTORY_${key.toUpperCase()}=${params[key]}`] : [])];
+}
+
+async function observeLaunch<T>(fields: Record<string, string | number>, launch: (prompting: () => void) => Promise<T>): Promise<T> {
+  let status = 'failed';
+  let reason = 'startup_failed';
+  const start = Date.now();
+  try {
+    const result = await launch(() => { status = 'unknown'; reason = 'ambiguous_submission'; });
+    status = 'submitted';
+    return result;
+  } finally {
+    const recordId = fingerprint(process.env.SOFTWARE_FACTORY_RUN_ID ?? '', fields['ticket.id']?.toString() ?? process.env.SOFTWARE_FACTORY_TICKET_ID ?? '', fields.assignment_id?.toString() ?? '', fields.attempt?.toString() ?? '', status);
+    emit('launch', { ...fields, record_id: recordId, execution_status: status, ...(status === 'submitted' ? {} : { reason_code: reason }), launch_duration_ms: Date.now() - start });
+  }
+}
+
 export default function (pi: ExtensionAPI) {
   const traceparent = process.env.SOFTWARE_FACTORY_TRACEPARENT;
   let installed = false;
   let workerSpan: Span | undefined;
+  const component = process.env.SOFTWARE_FACTORY_COMPONENT ?? (traceparent ? 'worker' : 'factory_orchestrator');
+  const assignment = Object.fromEntries(assignmentFields.flatMap(key => {
+    const value = process.env[`SOFTWARE_FACTORY_${key.toUpperCase()}`];
+    return value ? [[key, key === 'round' || key === 'attempt' ? Number(value) : value]] : [];
+  }));
   if (traceparent) {
     const workerName = process.env.SOFTWARE_FACTORY_WORKER_NAME;
     if (!workerName || !/^[a-z][a-z0-9_-]{0,31}$/.test(workerName)) throw new Error('Invalid software factory worker name');
@@ -111,8 +139,8 @@ export default function (pi: ExtensionAPI) {
     if (!remote || !isSpanContextValid(remote)) throw new Error('Invalid software factory trace parent');
     pi.on('before_agent_start', () => {
       if (installed) return;
-      workerSpan = trace.getTracer('@software-factory/worker').startSpan(`worker ${workerName}`, {
-        attributes: { 'gen_ai.agent.name': workerName, 'software_factory.worker.name': workerName, ...(process.env.SOFTWARE_FACTORY_TICKET_ID ? { 'software_factory.ticket.id': process.env.SOFTWARE_FACTORY_TICKET_ID } : {}) },
+      workerSpan = trace.getTracer('@software-factory/worker').startSpan(component === 'worker' ? 'factory.assignment' : 'factory.ticket', {
+        attributes: { 'gen_ai.agent.name': workerName, 'software_factory.worker.name': workerName, ...(process.env.SOFTWARE_FACTORY_TICKET_ID ? { 'software_factory.ticket.id': process.env.SOFTWARE_FACTORY_TICKET_ID } : {}), ...Object.fromEntries(Object.entries(assignment).map(([key, value]) => [`software_factory.${key}`, value])) },
       }, parent);
       const workerContext = trace.setSpan(parent, workerSpan);
       // ponytail: process-wide fallback parents every worker turn; replace when OMP supports remote root contexts.
@@ -127,6 +155,24 @@ export default function (pi: ExtensionAPI) {
       installed = true;
     });
     pi.on('session_shutdown', () => { workerSpan?.end(); });
+    if (component === 'worker' && typeof assignment.assignment_id === 'string' && typeof assignment.review_mode === 'string') {
+      installAccessAudit(pi, assignment.assignment_id, assignment.review_mode, typeof assignment.attempt === 'number' ? assignment.attempt : undefined);
+    }
+  }
+
+  if (component !== 'worker') {
+    pi.registerTool({
+      name: 'factory_telemetry',
+      label: 'Record factory workflow telemetry',
+      description: 'Emit a review_pair, handoff, finding or adjudication record from validated workflow evidence. Use only the documented identifiers and enums, not payload text or paths.',
+      parameters: pi.zod.object({ kind: pi.zod.string().regex(/^(review_pair|handoff|finding|adjudication)$/), record: pi.zod.string() }),
+      async execute(_toolCallId, params) {
+        const run = process.env.SOFTWARE_FACTORY_RUN_ID;
+        const ticket = process.env.SOFTWARE_FACTORY_TICKET_ID;
+        if (!run || !ticket) throw new Error('Factory run and ticket are required');
+        return { content: [{ type: 'text', text: emitWorkflowRecord(params.kind, params.record, run, ticket) }] };
+      },
+    });
   }
 
   pi.registerTool({
@@ -138,26 +184,42 @@ export default function (pi: ExtensionAPI) {
       dispatch: pi.zod.string().min(1),
       model: pi.zod.string().regex(/^[\w.-]+\/[^\s\x00-\x1f\x7f]+$/).optional(),
       role: pi.zod.string().regex(/^(planning|implementation|review)$/).optional(),
+      assignment_id: pi.zod.string().regex(id).optional(),
+      gate: pi.zod.string().regex(id).optional(),
+      round: pi.zod.string().regex(ordinal).optional(),
+      assignment_role: pi.zod.string().regex(/^(author|reviewer|fixer|planner|verifier)$/).optional(),
+      attempt: pi.zod.string().regex(ordinal).optional(),
+      review_mode: pi.zod.string().regex(reviewMode).optional(),
+      review_pair_id: pi.zod.string().regex(digest).optional(),
+      audit_manifest: pi.zod.string().optional(),
+      workflow_mode: pi.zod.string().regex(/^(light|full)$/).optional(),
+      workflow_version: pi.zod.string().regex(id).optional(),
     }),
     async execute(_toolCallId, params, _signal, _update, ctx) {
-      const traceparent = parentTrace();
-      const command = `exec ${quote(wrapper)}${modelArg(params.model)}`;
-      const state = process.env.XDG_STATE_HOME || `${process.env.HOME}/.local/state`;
-      const env = ['--env', `XDG_STATE_HOME=${state}`, '--env', `SOFTWARE_FACTORY_RUN_ID=${process.env.SOFTWARE_FACTORY_RUN_ID}`, '--env', `SOFTWARE_FACTORY_TRACEPARENT=${traceparent}`, '--env', `SOFTWARE_FACTORY_WORKER_NAME=${params.name}`];
-      if (process.env.SOFTWARE_FACTORY_TICKET_ID) env.push('--env', `SOFTWARE_FACTORY_TICKET_ID=${process.env.SOFTWARE_FACTORY_TICKET_ID}`);
-      const pane = await reserveWorkerPane(params.role, ctx.cwd, env);
-      let promptAttempted = false;
-      try {
-        await startAgent(pane, params.name, command);
-        promptAttempted = true;
-        await herdr(['agent', 'prompt', params.name, prompt(params.dispatch)]);
-        return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, pane }) }] };
-      } catch (error) {
-        if (!promptAttempted) {
-          try { await herdr(['pane', 'close', pane]); } catch { /* Preserve the original failure and pane identity. */ }
+      const fields = Object.fromEntries(assignmentFields.flatMap(key => params[key] ? [[key, key === 'round' || key === 'attempt' ? Number(params[key]) : params[key]]] : []));
+      return observeLaunch(fields, async prompting => {
+        const traceparent = parentTrace();
+        const command = `exec ${quote(wrapper)}${modelArg(params.model)}`;
+        const state = process.env.XDG_STATE_HOME || `${process.env.HOME}/.local/state`;
+        const env = ['--env', `XDG_STATE_HOME=${state}`, '--env', `SOFTWARE_FACTORY_RUN_ID=${process.env.SOFTWARE_FACTORY_RUN_ID}`, '--env', `SOFTWARE_FACTORY_TRACEPARENT=${traceparent}`, '--env', `SOFTWARE_FACTORY_WORKER_NAME=${params.name}`];
+        if (process.env.SOFTWARE_FACTORY_TICKET_ID) env.push('--env', `SOFTWARE_FACTORY_TICKET_ID=${process.env.SOFTWARE_FACTORY_TICKET_ID}`);
+        for (const value of assignmentEnv(params, 'worker')) env.push('--env', value);
+        if (params.audit_manifest) env.push('--env', `SOFTWARE_FACTORY_AUDIT_MANIFEST=${params.audit_manifest}`);
+        const pane = await reserveWorkerPane(params.role, ctx.cwd, env);
+        let promptAttempted = false;
+        try {
+          await startAgent(pane, params.name, command);
+          promptAttempted = true;
+          prompting();
+          await herdr(['agent', 'prompt', params.name, prompt(params.dispatch)]);
+          return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, pane }) }] };
+        } catch (error) {
+          if (!promptAttempted) {
+            try { await herdr(['pane', 'close', pane]); } catch { /* Preserve the original failure and pane identity. */ }
+          }
+          throw new Error(`Worker ${params.name} in pane ${pane}: ${detail(error)}${promptAttempted ? '; inspect before retrying' : ''}`);
         }
-        throw new Error(`Worker ${params.name} in pane ${pane}: ${detail(error)}${promptAttempted ? '; inspect before retrying' : ''}`);
-      }
+      });
     },
   });
 
@@ -176,57 +238,64 @@ export default function (pi: ExtensionAPI) {
       workspace: pi.zod.string().min(1).optional(),
       pane: pi.zod.string().min(1).optional(),
       worktree: pi.zod.string().min(1).optional(),
+      attempt: pi.zod.string().regex(ordinal).optional(),
+      workflow_mode: pi.zod.string().regex(/^(light|full)$/).optional(),
+      workflow_version: pi.zod.string().regex(id).optional(),
     }),
     async execute(_toolCallId, params) {
       const identifiers = [params.workspace, params.pane, params.worktree];
       if (identifiers.some(value => value !== undefined) && identifiers.some(value => !value)) throw new Error('Retry requires workspace, pane and worktree together');
-      const traceparent = parentTrace();
-      const model = modelArg(params.model);
-      const state = process.env.XDG_STATE_HOME || `${process.env.HOME}/.local/state`;
-      const env = [
-        `XDG_STATE_HOME=${state}`,
-        `SOFTWARE_FACTORY_RUN_ID=${process.env.SOFTWARE_FACTORY_RUN_ID}`,
-        `SOFTWARE_FACTORY_TRACEPARENT=${traceparent}`,
-        `SOFTWARE_FACTORY_WORKER_NAME=${params.name}`,
-        `SOFTWARE_FACTORY_TICKET_ID=${params.ticket}`,
-      ];
-      let workspace: string;
-      let pane: string;
-      let worktree: string;
-      if (params.workspace && params.pane && params.worktree) {
-        workspace = params.workspace;
-        worktree = params.worktree;
-        const workspaceInfo: { result: { workspace: { workspace_id: string, worktree: { checkout_path: string, is_linked_worktree: boolean } | null } } } = JSON.parse(await herdr(['workspace', 'get', workspace]));
-        const paneInfo: { result: { pane: { pane_id: string, workspace_id: string } } } = JSON.parse(await herdr(['pane', 'get', params.pane]));
-        if (workspaceInfo.result.workspace.workspace_id !== workspace || !workspaceInfo.result.workspace.worktree?.is_linked_worktree || workspaceInfo.result.workspace.worktree.checkout_path !== worktree || paneInfo.result.pane.pane_id !== params.pane || paneInfo.result.pane.workspace_id !== workspace) {
-          throw new Error('Retry workspace, pane and worktree do not match Herdr metadata');
+      return observeLaunch({ 'ticket.id': params.ticket, ...(params.attempt ? { attempt: Number(params.attempt) } : {}) }, async prompting => {
+        const traceparent = parentTrace();
+        const model = modelArg(params.model);
+        const state = process.env.XDG_STATE_HOME || `${process.env.HOME}/.local/state`;
+        const env = [
+          `XDG_STATE_HOME=${state}`,
+          `SOFTWARE_FACTORY_RUN_ID=${process.env.SOFTWARE_FACTORY_RUN_ID}`,
+          `SOFTWARE_FACTORY_TRACEPARENT=${traceparent}`,
+          `SOFTWARE_FACTORY_WORKER_NAME=${params.name}`,
+          `SOFTWARE_FACTORY_TICKET_ID=${params.ticket}`,
+          ...assignmentEnv(params, 'ticket_orchestrator'),
+        ];
+        let workspace: string;
+        let pane: string;
+        let worktree: string;
+        if (params.workspace && params.pane && params.worktree) {
+          workspace = params.workspace;
+          worktree = params.worktree;
+          const workspaceInfo: { result: { workspace: { workspace_id: string, worktree: { checkout_path: string, is_linked_worktree: boolean } | null } } } = JSON.parse(await herdr(['workspace', 'get', workspace]));
+          const paneInfo: { result: { pane: { pane_id: string, workspace_id: string } } } = JSON.parse(await herdr(['pane', 'get', params.pane]));
+          if (workspaceInfo.result.workspace.workspace_id !== workspace || !workspaceInfo.result.workspace.worktree?.is_linked_worktree || workspaceInfo.result.workspace.worktree.checkout_path !== worktree || paneInfo.result.pane.pane_id !== params.pane || paneInfo.result.pane.workspace_id !== workspace) {
+            throw new Error('Retry workspace, pane and worktree do not match Herdr metadata');
+          }
+          const splitArgs = ['pane', 'split', '--pane', params.pane, '--direction', 'right', '--cwd', worktree];
+          for (const value of env) splitArgs.push('--env', value);
+          let split: { result: { pane: { pane_id: string, workspace_id: string } } };
+          try {
+            split = JSON.parse(await herdr([...splitArgs, '--no-focus']));
+          } catch (error) {
+            throw new Error(`Could not confirm split in workspace ${workspace}: ${detail(error)}; inspect before retrying`);
+          }
+          pane = split.result.pane.pane_id;
+          if (split.result.pane.workspace_id !== workspace || pane === params.pane) throw new Error(`Unexpected split pane ${pane}; workspace ${workspace} preserved; inspect before retrying`);
+        } else {
+          const created: { result: { workspace: { workspace_id: string }, root_pane: { pane_id: string }, worktree: { path: string } } } = JSON.parse(await herdr(['worktree', 'create', '--cwd', params.repository, '--branch', params.branch, '--base', params.base, '--label', params.name, '--no-focus']));
+          workspace = created.result.workspace.workspace_id;
+          pane = created.result.root_pane.pane_id;
+          worktree = created.result.worktree.path;
         }
-        const splitArgs = ['pane', 'split', '--pane', params.pane, '--direction', 'right', '--cwd', worktree];
-        for (const value of env) splitArgs.push('--env', value);
-        let split: { result: { pane: { pane_id: string, workspace_id: string } } };
+        let promptAttempted = false;
         try {
-          split = JSON.parse(await herdr([...splitArgs, '--no-focus']));
+          const instructions = `Use the sdlc-herdr-orchestrator skill. Read its instructions at ${skill} and follow them for this session.`;
+          await startAgent(pane, params.name, `exec env ${env.map(quote).join(' ')} ${quote(wrapper)}${model} --append-system-prompt ${quote(instructions)}`);
+          promptAttempted = true;
+          prompting();
+          await herdr(['agent', 'prompt', params.name, prompt(params.dispatch)]);
+          return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, ticket: params.ticket, workspace, pane, worktree }) }] };
         } catch (error) {
-          throw new Error(`Could not confirm split in workspace ${workspace}: ${detail(error)}; inspect before retrying`);
+          throw new Error(`Ticket ${params.ticket} in workspace ${workspace}, pane ${pane}, worktree ${worktree}: ${detail(error)}${promptAttempted ? '; inspect before retrying' : '; workspace and worktree preserved'}`);
         }
-        pane = split.result.pane.pane_id;
-        if (split.result.pane.workspace_id !== workspace || pane === params.pane) throw new Error(`Unexpected split pane ${pane}; workspace ${workspace} preserved; inspect before retrying`);
-      } else {
-        const created: { result: { workspace: { workspace_id: string }, root_pane: { pane_id: string }, worktree: { path: string } } } = JSON.parse(await herdr(['worktree', 'create', '--cwd', params.repository, '--branch', params.branch, '--base', params.base, '--label', params.name, '--no-focus']));
-        workspace = created.result.workspace.workspace_id;
-        pane = created.result.root_pane.pane_id;
-        worktree = created.result.worktree.path;
-      }
-      let promptAttempted = false;
-      try {
-        const instructions = `Use the sdlc-herdr-orchestrator skill. Read its instructions at ${skill} and follow them for this session.`;
-        await startAgent(pane, params.name, `exec env ${env.map(quote).join(' ')} ${quote(wrapper)}${model} --append-system-prompt ${quote(instructions)}`);
-        promptAttempted = true;
-        await herdr(['agent', 'prompt', params.name, prompt(params.dispatch)]);
-        return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, ticket: params.ticket, workspace, pane, worktree }) }] };
-      } catch (error) {
-        throw new Error(`Ticket ${params.ticket} in workspace ${workspace}, pane ${pane}, worktree ${worktree}: ${detail(error)}${promptAttempted ? '; inspect before retrying' : '; workspace and worktree preserved'}`);
-      }
+      });
     },
   });
 }

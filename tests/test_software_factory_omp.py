@@ -93,7 +93,10 @@ class WrapperTest(unittest.TestCase):
             'OTEL_METRICS_EXPORTER': 'none',
             'OTEL_SDK_DISABLED': 'false',
             'OTEL_TRACES_EXPORTER': 'otlp',
-            'OTEL_RESOURCE_ATTRIBUTES': 'langfuse.trace.metadata.factory_run_id=' + 'a'*32,
+            'OTEL_RESOURCE_ATTRIBUTES': (
+                'langfuse.trace.metadata.factory_run_id=' + 'a'*32
+                + ',software_factory.schema_version=1,software_factory.component=factory_orchestrator'
+            ),
         })
 
 

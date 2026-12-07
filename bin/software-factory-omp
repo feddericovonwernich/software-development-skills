@@ -32,6 +32,29 @@ esac
 export OTEL_SDK_DISABLED=false OTEL_TRACES_EXPORTER=otlp OTEL_TRACES_SAMPLER=always_on
 [[ ${SOFTWARE_FACTORY_RUN_ID:-} =~ ^[0-9a-f]{32}$ ]] || fail
 export OTEL_RESOURCE_ATTRIBUTES="${OTEL_RESOURCE_ATTRIBUTES:+$OTEL_RESOURCE_ATTRIBUTES,}langfuse.trace.metadata.factory_run_id=$SOFTWARE_FACTORY_RUN_ID"
+component=${SOFTWARE_FACTORY_COMPONENT:-factory_orchestrator}
+case "$component" in factory_orchestrator|ticket_orchestrator|worker) ;; *) fail ;; esac
+export OTEL_RESOURCE_ATTRIBUTES="$OTEL_RESOURCE_ATTRIBUTES,software_factory.schema_version=1,software_factory.component=$component"
+assignment=${SOFTWARE_FACTORY_ASSIGNMENT_ID:-}
+if [[ -n $assignment ]]; then
+    [[ $assignment =~ ^[a-zA-Z0-9_-]{1,96}$ ]] || fail
+    export OTEL_RESOURCE_ATTRIBUTES="$OTEL_RESOURCE_ATTRIBUTES,software_factory.assignment_id=$assignment"
+fi
+mode=${SOFTWARE_FACTORY_WORKFLOW_MODE:-}
+if [[ -n $mode ]]; then
+    [[ $mode == light || $mode == full ]] || fail
+    export OTEL_RESOURCE_ATTRIBUTES="$OTEL_RESOURCE_ATTRIBUTES,software_factory.workflow_mode=$mode"
+fi
+version=${SOFTWARE_FACTORY_WORKFLOW_VERSION:-}
+attempt=${SOFTWARE_FACTORY_ATTEMPT:-}
+if [[ -n $version ]]; then
+    [[ $version =~ ^[a-zA-Z0-9_-]{1,96}$ ]] || fail
+    export OTEL_RESOURCE_ATTRIBUTES="$OTEL_RESOURCE_ATTRIBUTES,software_factory.workflow_version=$version"
+fi
+if [[ -n $attempt ]]; then
+    [[ $attempt =~ ^[1-9][0-9]{0,5}$ ]] || fail
+    export OTEL_RESOURCE_ATTRIBUTES="$OTEL_RESOURCE_ATTRIBUTES,software_factory.attempt=$attempt"
+fi
 if [[ -n ${SOFTWARE_FACTORY_TICKET_ID:-} ]]; then
     ticket_encoded=
     LC_ALL=C
