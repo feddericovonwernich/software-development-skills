@@ -53,7 +53,7 @@ export function installAccessAudit(pi: ExtensionAPI, assignmentId: string, mode:
     // OMP's raw range reader can return bytes without displayContent. Bounds notices
     // can also arrive as the body; don't count those as disclosed file text.
     const rawText = details?.raw && event.content?.some(part => part.type === 'text' && part.text.length > 0 &&
-      !/^(?:\[Range \d|\[Line \d|Line \d+ is beyond end of file)/.test(part.text));
+      !/^(?:(?:\[Range [\d-]+ is beyond end of file \(\d+ lines total\); skipped\]\n?)+|Line \d+ is beyond end of file \(\d+ lines total\)\. (?:The file is empty\.|Use .+ to read from the start, or .+ to read the last line\.))$/.test(part.text));
     emit('context_access', {
       ...scope, channel: 'file_tool', source_kind: source ? source.source_kind : 'unknown',
       ...(source ? { source_ref: source.source_ref } : {}),

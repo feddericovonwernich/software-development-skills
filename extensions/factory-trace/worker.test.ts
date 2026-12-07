@@ -57,7 +57,7 @@ test('one worker span parents every turn and ends at shutdown', async () => {
     handlers.get('tool_result')?.({ toolName: 'read', input: { path: allowed }, isError, details: { meta: { source: { type: 'path', value: path } }, displayContent: { text: 'synthetic' } } }, { cwd: fixture });
   }
   handlers.get('tool_result')?.({ toolName: 'read', input: { path: prohibited }, isError: false, details: { resolvedPath: prohibited } }, { cwd: fixture });
-  for (const content of ['synthetic raw bytes', '[Range 20-25 is beyond end of file (2 lines total); skipped]']) {
+  for (const content of ['[Line 2] Prior verdict', '[Range 20-25 is beyond end of file (2 lines total); skipped]']) {
     handlers.get('tool_result')?.({ toolName: 'read', isError: false, details: { raw: true, resolvedPath: prohibited }, content: [{ type: 'text', text: content }] });
   }
   handlers.get('tool_result')?.({ toolName: 'read', isError: false, details: { resolvedPath: alias, displayContent: { text: 'synthetic bytes' } } });
