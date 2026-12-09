@@ -20,8 +20,9 @@ Run the checks relevant to the changed files:
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_factory_install.py'
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_software_factory_omp.py'
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_factory_run_layout.py'
 bash -n bin/start-software-factory bin/software-factory-omp
-(cd extensions/factory-trace && bun test worker.test.ts ticket.test.ts)
+(cd extensions/factory-trace && bun test worker.test.ts ticket.test.ts records.test.ts continuation.test.ts)
 ```
 
 The installer test for native skill discovery uses OMP when available. The extension tests require its Bun dependencies; install them with `bun install --cwd extensions/factory-trace --frozen-lockfile --ignore-scripts` if needed.

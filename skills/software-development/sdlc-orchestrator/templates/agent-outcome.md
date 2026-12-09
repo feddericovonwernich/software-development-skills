@@ -1,10 +1,10 @@
 # Agent Outcome
 
-Write the outcome assigned in the dispatch at `outcomes/<same assignment key>.md` and your separate assigned feedback file under the [dispatch contract](agent-dispatch.md#write-scope-and-checks). Use the common header and only the applicable role section. Do not overwrite earlier outcomes.
+Write `outcome.md` to the exact attempt path in the dispatch, and write your separate assigned feedback file under the [dispatch contract](agent-dispatch.md#write-scope-and-checks). Use the common header and only the applicable role section. Do not overwrite earlier outcomes.
 
 ## Common header
 
-Assignment: `<gate>-<round>-<role>[-<seat>]`
+Run / Ticket / Gate / Scope / Round / Assignment / Attempt: `<copy the recorded dispatch values>`
 
 Author: `<assigned writer identity and role>`
 

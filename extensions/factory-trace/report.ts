@@ -1,13 +1,14 @@
 type Value = string | number | boolean;
 type Observation = {
-  id: string; name?: string; type?: string; startTime: string; endTime?: string;
+  id: string; traceId?: string; parentObservationId?: string; sessionId?: string; name?: string; type?: string; startTime: string; endTime?: string;
   metadata?: Record<string, Value>; usageDetails?: Record<string, number>; costDetails?: Record<string, number>; totalCost?: number;
 };
 
 function attr(row: Observation, key: string) { return row.metadata?.[`attributes.software_factory.${key}`]; }
 function resource(row: Observation, key: string) { return row.metadata?.[`resourceAttributes.${key}`]; }
 function identity(row: Observation, assignment: Value | undefined) {
-  return JSON.stringify([resource(row, 'langfuse.trace.metadata.factory_run_id'), resource(row, 'langfuse.trace.metadata.ticket_id'), assignment]);
+  return JSON.stringify([resource(row, 'langfuse.trace.metadata.factory_run_id'),
+    attr(row, 'ticket.id') ?? resource(row, 'langfuse.trace.metadata.ticket_id'), assignment]);
 }
 function milliseconds(row: Observation) {
   const value = row.endTime ? Date.parse(row.endTime) - Date.parse(row.startTime) : NaN;
@@ -22,11 +23,17 @@ export function compareReviews(observations: Observation[]) {
   const records = new Map<Value, Observation>();
   const assignments = new Map<string, Observation[]>();
   const workers: Observation[] = [];
+  const children = new Map<string, Observation[]>();
   const seen = new Set<string>();
   for (const row of observations) {
     if (seen.has(row.id)) continue;
     seen.add(row.id);
     if (row.name === 'factory.assignment') workers.push(row);
+    if (row.traceId && row.parentObservationId) {
+      const parent = `${row.traceId}:${row.parentObservationId}`;
+      const group = children.get(parent);
+      if (group) group.push(row); else children.set(parent, [row]);
+    }
     const record = attr(row, 'record_id');
     const previous = record && records.get(record);
     if (record && (!previous || row.startTime < previous.startTime)) records.set(record, row);
@@ -63,7 +70,26 @@ export function compareReviews(observations: Observation[]) {
       const all = assignment ? assignments.get(identity(expected, assignment)) ?? [] : [];
       const current = all.filter(row => String(attr(row, 'attempt') ?? resource(row, 'software_factory.attempt')) === String(attempt));
       const lifetime = current.find(row => row.name === 'factory.assignment');
-      const generations = current.filter(row => row.type === 'GENERATION');
+      const managed = lifetime && attr(lifetime, 'review_series_id');
+      const session = lifetime && attr(lifetime, 'host_session_id');
+      const nativeAgents: Observation[] = [];
+      const linkedGenerations: Observation[] = [];
+      if (managed && lifetime.traceId && typeof session === 'string' && session) {
+        const seenDescendants = new Set([lifetime.id]);
+        const queue = (children.get(`${lifetime.traceId}:${lifetime.id}`) ?? []).map(row => ({ row, linked: false }));
+        for (const { row, linked } of queue) {
+          if (seenDescendants.has(row.id)) continue;
+          seenDescendants.add(row.id);
+          const explicitAssignment = attr(row, 'assignment_id') ?? resource(row, 'software_factory.assignment_id');
+          const explicitAttempt = attr(row, 'attempt') ?? resource(row, 'software_factory.attempt');
+          if ((explicitAssignment && explicitAssignment !== assignment) || (explicitAttempt && String(explicitAttempt) !== String(attempt)) ||
+              (row.type === 'AGENT' ? row.sessionId !== session : row.sessionId && row.sessionId !== session)) continue;
+          if (row.type === 'AGENT') nativeAgents.push(row);
+          if (linked && row.type === 'GENERATION') linkedGenerations.push(row);
+          for (const child of children.get(`${lifetime.traceId}:${row.id}`) ?? []) queue.push({ row: child, linked: linked || row.type === 'AGENT' });
+        }
+      }
+      const generations = managed ? nativeAgents.length === 1 ? linkedGenerations : [] : current.filter(row => row.type === 'GENERATION');
       const delivered = current.filter(row => row.name === 'factory.context_access' && attr(row, 'policy_decision') === 'deny' && attr(row, 'result') === 'delivered').length;
       const denied = current.filter(row => row.name === 'factory.context_access' && attr(row, 'result') === 'denied').length;
       const coverage = current.some(row => row.name === 'factory.context_policy' && attr(row, 'audit_coverage') === 'partial') ? 'partial' : 'unknown';
@@ -75,6 +101,12 @@ export function compareReviews(observations: Observation[]) {
           return typeof value === 'number' ? value : undefined;
         })),
         prohibited_deliveries: delivered, observed_denied_attempts: denied,
+        unknown_deliveries: current.filter(row => row.name === 'factory.context_access' &&
+          (attr(row, 'result') === 'unknown' || (attr(row, 'result') === 'delivered' && attr(row, 'policy_decision') === 'unknown'))).length,
+        session_start_mode: lifetime ? attr(lifetime, 'session_start_mode') ?? null : null,
+        host_session_id: managed ? session ?? null : null,
+        dispatch_turn_id: lifetime ? attr(lifetime, 'dispatch_turn_id') ?? null : null,
+        native_agent_observation_id: nativeAgents.length === 1 ? nativeAgents[0]!.id : null,
         audit_coverage: coverage, isolation: delivered ? 'contaminated' : 'unknown' };
     });
     const findings = new Map(rows.filter(row => {

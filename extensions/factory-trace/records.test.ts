@@ -60,7 +60,8 @@ test('expected review pairs export before verdicts; stale, malformed and duplica
     expect(pairReport.seats.find(seat => seat.mode === 'fresh')).toMatchObject({ isolation: 'unknown', cost_usd: null });
     const syntheticRow = (name: string, fields: Record<string, string | number | boolean>, index: number) => ({
       name, id: `extra-${index}`, startTime: new Date(index).toISOString(),
-      metadata: Object.fromEntries(Object.entries(fields).map(([key, value]) => [`attributes.software_factory.${key}`, value])),
+      metadata: { 'resourceAttributes.langfuse.trace.metadata.ticket_id': 'SYNTHETIC-1',
+        ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [`attributes.software_factory.${key}`, value])) },
     });
     const audit = { assignment_id: fresh.assignment_id, policy_decision: 'deny', result: 'delivered' };
     const previousAttempt = syntheticRow('factory.context_access', { ...audit, attempt: 1 }, 100);
@@ -78,6 +79,27 @@ test('expected review pairs export before verdicts; stale, malformed and duplica
       record_id: `link-${index}`, review_pair_id: pair, first_finding_ref: 'extra-finding', second_finding_ref: ref, disposition: 'duplicate',
     }, index);
     expect(compareReviews([...page, third, link(first, 105), link(duplicate, 106)]).pairs.find(item => item.pair === pair)?.findings.duplicate_links).toBe(3);
+    const assignment = { ...syntheticRow('factory.assignment', {
+      assignment_id: handoff.assignment_id, attempt: 2, review_pair_id: pair, review_mode: 'contextual',
+      review_series_id: 'series', host_session_id: 'reused-session', dispatch_turn_id: 'prompt-2', session_start_mode: 'resumed',
+    }, 107), traceId: 'trace' };
+    const native = { id: 'native-agent', traceId: 'trace', parentObservationId: assignment.id, type: 'AGENT',
+      startTime: assignment.startTime, sessionId: 'reused-session' };
+    const generation = { id: 'generation', traceId: 'trace', parentObservationId: native.id, type: 'GENERATION',
+      startTime: assignment.startTime, usageDetails: { total: 5 }, costDetails: { total: 0.5 }, totalCost: 0.5 };
+    const old = { ...native, id: 'old-agent', parentObservationId: 'previous-assignment' };
+    const wrong = { ...native, id: 'wrong-agent', sessionId: 'other-session' };
+    const direct = { ...generation, id: 'direct-generation', parentObservationId: assignment.id, usageDetails: { total: 100 } };
+    const rows = [...page, assignment, generation, direct, old, wrong];
+    const contextual = (observations: Parameters<typeof compareReviews>[0]) => compareReviews(observations).pairs
+      .find(item => item.pair === pair)?.seats.find(seat => seat.mode === 'contextual');
+    const unknown = { native_agent_observation_id: null, tokens: null, cost_usd: null };
+    expect(contextual(rows)).toMatchObject(unknown);
+    expect(contextual([...rows, { ...native, sessionId: undefined }])).toMatchObject(unknown);
+    expect(contextual([...rows, native])).toMatchObject({
+      native_agent_observation_id: 'native-agent', dispatch_turn_id: 'prompt-2', session_start_mode: 'resumed', tokens: 5, cost_usd: 0.5,
+    });
+    expect(contextual([...rows, native, { ...native, id: 'ambiguous-agent' }])).toMatchObject(unknown);
   } finally {
     await provider.shutdown();
     trace.disable();

@@ -24,25 +24,12 @@ function parseAuditManifest(text: string): AuditManifest {
   return { version: data.version, ref: fingerprint(text), sources };
 }
 
-export function installAccessAudit(pi: ExtensionAPI, assignmentId: string, mode: string, attempt?: number): void {
-  let manifest: AuditManifest | undefined;
-  const path = process.env.SOFTWARE_FACTORY_AUDIT_MANIFEST;
-  if (path) {
-    try { manifest = parseAuditManifest(readFileSync(path, 'utf8')); } catch { /* Unreadable or invalid evidence cannot establish coverage. */ }
-  }
-  const scope = { assignment_id: assignmentId, review_mode: mode, ...(attempt ? { attempt } : {}) };
-  let started = false;
-  pi.on('before_agent_start', () => {
-    if (started) return;
-    started = true;
-    emit('context_policy', {
-      ...scope, context_policy_mode: 'instructions_only', session_start_mode: 'new',
-      audit_coverage: manifest ? 'partial' : 'unknown',
-      ...(manifest ? { context_policy_version: manifest.version, allowed_manifest_ref: manifest.ref } : {}),
-    });
-  });
+export function installAccessAudit(pi: ExtensionAPI) {
+  let audit: { scope: Record<string, string | number>; manifest?: AuditManifest } | undefined;
   // ponytail: exact local read results only; shell, search, inherited context and other hooks are not covered.
   pi.on('tool_result', event => {
+    if (!audit) return;
+    const { scope, manifest } = audit;
     if (event.toolName !== 'read') return;
     const details = event.details as { resolvedPath?: string; isDirectory?: boolean; meta?: { source?: { type?: string; value?: string } }; displayContent?: { text?: string }; raw?: boolean } | undefined;
     const fileSource = details?.meta?.source;
@@ -61,4 +48,19 @@ export function installAccessAudit(pi: ExtensionAPI, assignmentId: string, mode:
       result: event.isError ? 'failed' : details?.displayContent?.text || rawText ? 'delivered' : 'unknown',
     });
   });
+  return (scope?: Record<string, string | number>, path?: string, expectedDigest?: string) => {
+    if (!scope) { audit = undefined; return; }
+    let manifest: AuditManifest | undefined;
+    if (path) {
+      try {
+        const text = readFileSync(path, 'utf8');
+        if (!expectedDigest || createHash('sha256').update(text).digest('hex') === expectedDigest) manifest = parseAuditManifest(text);
+      } catch { /* Invalid evidence cannot establish coverage. */ }
+    }
+    audit = { scope, manifest };
+    emit('context_policy', {
+      ...scope, context_policy_mode: 'instructions_only', audit_coverage: manifest ? 'partial' : 'unknown',
+      ...(manifest ? { context_policy_version: manifest.version, allowed_manifest_ref: manifest.ref } : {}),
+    });
+  };
 }

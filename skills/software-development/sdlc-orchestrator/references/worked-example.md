@@ -1,26 +1,26 @@
 # Worked Examples
 
-Paths starting with `dispatch/`, `outcomes/`, or `evidence/` below are relative to the run root, `.sdlc/orchestrations/<run-id>/`. These are illustrative assignments, not recorded runs.
+Assignment paths below are relative to the pinned delivery root. Every gate round has a `round.md` linked from `ticket-run.md` and the review ledger. These are illustrative assignments, not recorded runs.
 
 ## Light: Local empty-state text
 
 A single `Ready`, standalone ticket changes empty-state copy on one screen. The source intake contains matching user confirmation. The change is reversible with no shared interface, permission, sensitive-data, persistence, or deployment impact. Write/test capability and an independent reviewer are available; commits are not authorized.
 
 1. Record the light-path rationale and preflight in the brief; move the ticket to `In Progress`.
-2. In `dispatch/final-1-implementer.md`, assign the ticket, its copy criterion, the screen/test write scope, and the targeted check. The implementer writes `outcomes/final-1-implementer.md` with the scoped diff binding, actual failing old-copy assertion (RED), and passing updated-copy check (GREEN), referencing output files by path and hash.
-3. `dispatch/final-1-reviewer.md` gives an independent reviewer the ticket requirement, exact diff, and RED/GREEN evidence; the reviewer's only write is `outcomes/final-1-reviewer.md`. After checking that verdict approves the same content and evidence, cite both outcomes in closure and mark the ticket `Done`. There are no separate stage gates or commits. Record the shipped change once in the changelog.
+2. `final/round-01/author/attempt-01/dispatch.md` assigns the ticket, criterion, write scope and the targeted check. Its sibling `outcome.md` binds the diff and actual RED/GREEN output under that round's `evidence/`.
+3. `final/round-01/review/independent/attempt-01/dispatch.md` gives the reviewer the exact requirement, diff and RED/GREEN evidence; the reviewer writes its assigned `verdict.md`. After verifying the binding and approval, cite the originals and mark `Done`. There are no full-path milestones or commits.
 
 ## Full: Resumable onboarding checkpoint API
 
 `ONB-T-448-add-resumable-onboarding-checkpoint-api.md` changes a shared interface and persistence. Validate ticket readiness and linked confirmed intake. With write/test access and the full path staffed, including contextual and fresh reviewers, start the run. If explicitly authorized, commit the start and subsequent approved milestones.
 
-1. The architect designs the checkpoint contract in living docs under `obsidian-vault/docs/onboarding/` and writes the proposed handoff in `outcomes/architecture-1-architect.md`. Both reviewers approve the design and handoff before approved links are added to the ticket.
-2. `dispatch/tests-1-test-author.md` assigns save, restore, and stale-write conflict coverage. `outcomes/tests-1-test-author.md` maps each criterion to a test and binds the test snapshot plus actual RED output (for example `evidence/tests-1-red.txt` and its hash).
-3. `dispatch/tests-1-reviewer-a.md` and `dispatch/tests-1-reviewer-b.md` assign independent reviews of that exact test content and RED evidence. A can use prior findings and fixes if any; B receives only allowlisted current requirements, scoped tests, and technical evidence, including any evidence files linked from the current test matrix. Neither may write anything but their respective `outcomes/tests-1-reviewer-a.md` and `outcomes/tests-1-reviewer-b.md`. Both write `COMPLETE` and `APPROVED` with matching content bindings.
-4. `dispatch/code-1-implementer.md` passes the original test matrix and the two verdict files unchanged, with the bound tests and evidence. The implementer adds production code, preserves approved tests, and captures GREEN in `outcomes/code-1-implementer.md`.
-5. In the first code review round, A approves but `outcomes/code-1-reviewer-b.md` records `COMPLETE` / `REQUEST_CHANGES`: finding `CODE-01` identifies a race between the version check and the write. The gate stays open. `dispatch/code-1-fixer.md` passes the original rejection file. The fixer makes the version check atomic and records the finding reference, corrected diff, and rerun output in `outcomes/code-1-fixer.md`.
-6. The corrected diff supersedes A's first-round approval. Issue `dispatch/code-2-reviewer-a.md` and `dispatch/code-2-reviewer-b.md` for the corrected content. A receives original findings and the fix outcome; fresh B receives only requirements, corrected code, and current evidence, with no links back to the fix outcome or any prior verdict. Wait for both `outcomes/code-2-reviewer-a.md` and `outcomes/code-2-reviewer-b.md` to approve the corrected bindings. Index the original and replacement verdicts without copying their findings. If an approved test is instead defective, run the Test Correction Gate and repeat affected approvals.
-7. Both documentation reviewers approve the API docs against the accepted implementation revision. Final integration verification passes; cite accepted originals in the final report, move both ticket status fields to `Done`, and record the durable compatibility decision once at closure.
+1. The architect works under `architecture/round-01/author/attempt-01/` and writes its `outcome.md`. Both reviewers approve the design and handoff before approved links are added to the ticket.
+2. Under `tests/round-01/author/attempt-01/`, the test author maps each criterion to a test and binds the tests plus actual RED output in the round's `evidence/`.
+3. `tests/round-01/review/{contextual-a,fresh-b}/attempt-01/` contains the two distinct assignments. B receives only current allowlisted inputs including exact technical RED evidence. Each writes its own `verdict.md` on the common binding.
+4. `code/round-01/author/attempt-01/dispatch.md` passes the original test matrix, original verdicts and evidence to the implementer, who preserves approved tests and records GREEN in the assigned `outcome.md`.
+5. B's `code/round-01/review/fresh-b/attempt-01/verdict.md` returns `REQUEST_CHANGES` for a race. The gate stays open. In `code/round-02/fixer/attempt-01/`, the fixer receives the original finding and records the corrected diff and rerun evidence. The round links back to round 1.
+6. Obtain both fresh verdicts on the corrected binding under `code/round-02/review/`; continue A with the original finding and fix, and give B only the corrected current inputs. The round record supersedes the affected approval and links both new originals when validated. A suspect test enters the Test Correction Gate.
+7. Both documentation reviewers approve the API docs against the accepted implementation; cite exact originals and digests in the final report and update both ticket status fields.
 
 If an unresolved retention policy blocks implementation, keep the architecture outcome as written and do not advance it as an approved handoff. Set the started ticket to `Blocked` in both fields and cite the blocking outcome in the ledger and final report. Without an independent reviewer before start, leave it `Ready` and report the missing capability.
 
@@ -38,6 +38,8 @@ In CCS-T-004, a private `/wake` must reach intake and be acknowledged only after
 
 Approve the complete plan before the first production edit. For each slice, bind RED to its baseline and obtain both RED and GREEN approvals before dependent work. If either reviewer rejects a slice, preserve its evidence and hold dependents. The intermediate code reviews do not require whole-ticket replay. Both final code reviewers inspect the full ticket diff, approved tests and cumulative evidence, including synthetic trace-content proof and private wake plus guidance replay on the same delivery binding. No live Telegram use while controlled safeguards or required enablement approvals are missing.
 
+For example, keep plan approval in `tests/plan/round-01/`, then the first slice RED in `tests/slice-01/round-02/`; the scope segment does not reset the `tests` round.
+
 ## Herdr transport for either example
 
-After Herdr and shared preflight pass, create each dispatch exactly as above. Start a named agent in a new sibling pane and prompt it to read its dispatch; record the returned pane and agent identities in the brief. For full reviews, start independent A and fresh B agents with their separate dispatches and outcome paths. Inspect both actual verdict files and their bindings before advancing. If B requests changes, route the original verdict to a non-reviewer fixer and start a new fresh B for the next round. A settled agent state alone is not an approval. If a prompt times out, inspect its agent and pane before deciding whether to retry; do not touch unrelated panes.
+After preflight, write the original dispatch and record its attempt before launch. Use `herdr_spawn` for each fresh seat, and `herdr_review_continue` for A's next correction. A settled agent state alone is not approval. Resume by validating the exact expected original and repairing its index if needed; pause if submission is ambiguous.
