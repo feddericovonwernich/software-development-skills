@@ -1,6 +1,6 @@
 # Test Matrix
 
-Write the RED outcome at the path assigned in the dispatch and feedback separately under the [dispatch contract](agent-dispatch.md#write-scope-and-checks). Preserve approved RED records; subsequent GREEN evidence belongs in the implementation outcome. For a staged plan-only submission, use the staged plan section instead of the test table and RED Evidence section below; record the plan binding and identify RED evidence as not applicable to plan review.
+Write the test outcome at the path assigned in the dispatch and feedback separately under the [dispatch contract](agent-dispatch.md#write-scope-and-checks). Preserve approved baseline records; subsequent GREEN evidence belongs in the implementation outcome. For a staged plan-only submission, use the staged plan section instead of the test table and execution evidence below; record the plan binding and mark execution not run.
 
 Assignment: `<gate>-<round>-<role>[-<seat>]`
 
@@ -8,21 +8,25 @@ Author: `<assigned test author identity and role>`
 
 Status: `COMPLETE | BLOCKED`
 
-For a staged RED outcome: `<slice ID; exact pre-slice production commit or immutable binding; prerequisite exercised; approved plan binding>`.
+For a staged test outcome: `<slice ID; exact pre-slice production commit or immutable binding; prerequisite exercised; approved plan binding>`.
 
 Artifact: `<exact test commit SHA and scope, or scoped test snapshot/diff paths and digests; if unavailable, none + reason>`
 
-Evidence: `<captured RED output paths and hashes, or none + reason>`
-
-For staged RED, bind the output to a captured run-input record identifying the production and test artifacts actually loaded, including any build or runtime entry point used. Give both reviewers the same record, without prior verdict or ledger links.
+Evidence: `<retained baseline output paths and hashes, or none + reason>`. Give both reviewers the same bound technical inputs and evidence without prior verdict or ledger links.
 
 Blockers: `<unresolved condition and required decision/input, or none>`
 
-| Requirement ID | Ticket ID | Acceptance Criterion / Scenario | Test File | Test Name | Type | RED Evidence |
+| Requirement ID | Ticket ID | Acceptance Criterion / Scenario | Test File | Test Name | Type | Baseline Evidence |
 |---|---|---|---|---|---|---|
-| `REQ-001` | `<ticket>` | `<scenario>` | `tests/...` | `test_...` | `contract/integration/behavior/regression` | `<captured output path + hash>` |
+| `REQ-001` | `<ticket>` | `<scenario>` | `tests/...` | `<test>` | `<type>` | `<classification, retained output path + hash>` |
 
-## RED Evidence
+## Execution evidence
+
+Loaded inputs: `<observed production and test identities, built entry point and relevant runtime/dependencies or fixtures; none + reason if not run>`.
+
+Setup result: `<passed | setup failed | not run; actual boundary/observation and retained preflight reference if reused>`.
+
+Behavior result: `<behavioral RED | behavior passed | not run; report unexpected failures as observed, not as RED>`. For a passing predecessor check, identify it as prerequisite or supplemental evidence.
 
 Command:
 
@@ -30,10 +34,10 @@ Command:
 <command>
 ```
 
-Expected failure:
+Expected assertion and result:
 
 ```text
-<why this must fail before implementation>
+<what must be observed once the prerequisite succeeds>
 ```
 
 Actual output excerpt:
@@ -42,13 +46,13 @@ Actual output excerpt:
 <output>
 ```
 
-## Staged plan (plan-only review; omit from RED outcomes)
+## Staged plan (plan-only review; omit from executed outcomes)
 
-Identify the initial baseline and how each later baseline will be bound to approved GREEN. Map all acceptance and safeguard criteria, not only the first implementable slice. Name cumulative integration checks, replay evidence, and any enablement gates. Record no RED result for this review.
+Identify the initial baseline and how each later baseline will be bound to approved GREEN. Map all acceptance and safeguard criteria, not only the first implementable slice. Identify cumulative integration checks, replay evidence, and enablement gates. Record expected results, not executed RED, in this plan-only review.
 
-| Slice | Acceptance or safeguard criteria | Observable boundary and prerequisite | Expected behavioral failure | Required cumulative or replay evidence |
-|---|---|---|---|---|
-| `<slice ID>` | `<criterion IDs>` | `<entry point and prior approved behavior>` | `<assertion that fails after the prerequisite succeeds>` | `<check and evidence>` |
+| Slice | Criterion or required check | Purpose | Earliest milestone blocked and why | Boundary and prerequisite | Smallest proving observation | Expected baseline result |
+|---|---|---|---|---|---|---|
+| `<slice ID or cumulative>` | `<criterion IDs and check>` | `<functional proof, operational verification, or harness preflight>` | `<controlled proof, enablement or closure; concrete dependency or risk>` | `<entry point and required prior behavior>` | `<observable pass condition and evidence>` | `<expected RED for new/changed behavior, or passing prerequisite/supplemental check; not applicable for cumulative-only verification on the final delivery binding>` |
 
 ## Test Integrity Guard
 

@@ -22,11 +22,11 @@ Planning repository handoff, if separate: `<ticket branch/revision, shared-base 
 |---|---|---|---|
 | `REQ-001` | `<ticket>` | `yes/no` | `<test/doc/code>` |
 
-For staged full delivery, list the slice ID for each criterion, link the approved whole-ticket plan and accepted per-slice RED/GREEN bindings, and identify any uncovered criteria. Link the final cumulative integration and required replay evidence against the exact delivered revision; slice approvals do not establish final coverage on their own.
+For staged full delivery, list the slice ID for each criterion, link the approved whole-ticket plan and accepted per-slice baseline bindings (valid RED or a passing prerequisite or supplemental check, as applicable) and delivered verification bindings, and identify any uncovered criteria. Link the final cumulative integration and required replay evidence against the exact delivered revision; slice approvals do not establish final coverage on their own.
 
 ## Demo evidence
 
-For the ticket that owns replay: link the confirmed contract, exact tested revision or artifact binding, approved target and exposure, steps, expected and observed result, and evidence/limitations. Record an unplayed or blocked replay as such. For a prerequisite, identify the increment it unblocks without claiming demo evidence.
+For the ticket that owns replay: link the confirmed contract, exact tested revision or artifact binding, approved target and exposure, authorization, no-effect readiness and correlated attempt record. Report offline proof separately. For replay, record the expected observations, observed result (`not started`, `success`, `failure`, or `unknown`), and independent evidence paths and digests retained before teardown. Link any unresolved effect or authorized safe disposition; neither is successful replay. Required replay must pass the existing review gate before `Done`. For a prerequisite, identify the increment it unblocks without claiming demo evidence.
 
 ## Milestone Commits
 

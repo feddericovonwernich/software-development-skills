@@ -33,9 +33,9 @@ For light, record the ticket, linked confirmed intake, preflight above, and targ
 
 ## Acceptance Criteria from Gherkin
 
-| AC ID | Source Ticket | Scenario | Given/When/Then Summary | Test Strategy |
-|---|---|---|---|---|
-| `AC-001` | `<ticket>` | `<scenario>` | `<summary>` | `<contract/integration/behavior>` |
+| AC ID | Source Ticket | Scenario | Given/When/Then Summary | Test Strategy | Earliest milestone blocked and why | Smallest proving observation |
+|---|---|---|---|---|---|---|
+| `AC-001` | `<ticket>` | `<scenario>` | `<Given/When/Then>` | `<targeted check, or link to the staged plan row>` | `<milestone and dependency or risk>` | `<result and evidence>` |
 
 ## Ticket Readiness Checks
 
@@ -57,7 +57,7 @@ Checkpoint commits follow `git-workspace-delivery`, including authorization, emp
 |---|---|---|
 | Start | `chore(orchestration): start implementation for <ticket-group>` | Intake Gate |
 | Architecture | `docs(architecture): approve architecture for <ticket-group>` | Architecture reviewers A/B |
-| Tests | `test: add approved failing tests for <ticket-group>` | Test reviewers A/B + RED |
+| Tests | `test: add approved tests for <ticket-group>` | Test reviewers A/B + applicable baseline evidence (RED for new or changed behavior) |
 | Implementation | `feat: implement <ticket-group>` | Code reviewers A/B + GREEN |
 | Documentation | `docs: update user-facing docs for <ticket-group>` | Docs reviewers A/B |
 | Closure | `chore(tickets): close implemented tickets for <ticket-group>` | Final Integration Gate |
@@ -70,8 +70,19 @@ Checkpoint commits follow `git-workspace-delivery`, including authorization, emp
 
 Status and accepted originals live in the round record; use this table to navigate to it.
 
+## Checkpoint
+
+- Last verified behavior: `<exact revision and original evidence links, or none>`.
+- Functional proof: `<controlled scope and accepted evidence, or not proved>`.
+- Remaining enablement and closure blockers: `<required checks still outstanding and their milestones; separately link any out-of-scope follow-ups and triggers>`.
+- Blocker and layer: `<condition and setup / behavior / evidence / dependency / authority / external effect as applicable, or none>`.
+- Next observable result and accountable owner: `<result and owner>`.
+- Offline proof and required replay: `<separate results or missing evidence; link any replay attempt, correlation identity and outstanding effect hold>`.
+
 ## Blockers
 
 | Ticket | Blocker | Required Decision | Owner | Status |
 |---|---|---|---|---|
 | `<ticket>` | `<blocker>` | `<decision>` | `<owner>` | `open/resolved` |
+
+For repeated stalls, link the original attempts; record the unresolved prerequisite, last verified behavior, materially different next action and falsifiable result. Before submitting an approved upgrade, link that prerequisite to its exact assignment and attempt, authorizer and policy or decision, and previous and approved models. Add the verified actual model and disposition as they are established. Recover these records before retrying on resume.
