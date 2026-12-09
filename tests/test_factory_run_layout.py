@@ -54,7 +54,7 @@ class FactoryRunLayoutTest(unittest.TestCase):
         self.assertEqual(Path(pinned["delivery_root"]), self.root)
         self.assertEqual(Path(pinned["factory_run"]), self.factory)
         self.assertEqual(Path(pinned["ticket_run"]), self.root / "ticket-run.md")
-        self.assertEqual(Path(pinned["ledger"]), self.root / "review-ledger.md")
+        self.assertNotIn("ledger", pinned)
         self.assertEqual(Path(pinned["verification"]), self.root / "final-verification-report.md")
         self.layout("open", record, "--worktree", self.planning, failure="does not match")
         self.layout("pin", RUN, TICKET, self.worktree, "--factory-run", self.factory, failure="File exists")
@@ -70,11 +70,20 @@ class FactoryRunLayoutTest(unittest.TestCase):
         self.assertEqual(verdict, round_root / "review/fresh-b/attempt-01/verdict.md")
         self.assertFalse(round_root.exists(), "path resolution must not allocate unused directories")
         expected = {verdict: b"original verdict", Path(first["evidence"]) / "red.txt": b"observed RED"}
+        round_index = Path(first["round"])
+        round_root.mkdir(parents=True)
+        round_index.write_text(f"Dispatched: {first['dispatch']}\n")
         for path, content in expected.items():
-            path.parent.mkdir(parents=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
             sha = hashlib.sha256(content).hexdigest()
             self.assertEqual(self.layout("verify", self.root, path, sha), {"path": str(path), "sha256": sha})
+        # Resume from the pinned attempt when the verdict landed but its round link did not.
+        resumed = self.layout(*lane, "--attempt", "1", cwd=self.base)
+        self.assertEqual(Path(resumed["outcome"]), verdict)
+        digest = hashlib.sha256(expected[verdict]).hexdigest()
+        self.layout("verify", self.root, resumed["outcome"], digest, cwd=self.base)
+        self.assertNotIn(str(verdict), round_index.read_text())
         second = self.layout(*lane, "--attempt", "2")
         self.assertEqual(Path(second["outcome"]), round_root / "review/fresh-b/attempt-02/verdict.md")
         self.assertEqual(verdict.read_bytes(), expected[verdict])
@@ -106,7 +115,7 @@ class FactoryRunLayoutTest(unittest.TestCase):
         self.assertIsNone(standalone["factory_run"])
         self.assertEqual(self.layout("open", standalone["record"], "--worktree", self.worktree), standalone)
         self.root.mkdir(parents=True)
-        prior = self.root / "original.md"
+        prior = self.root / "review-ledger.md"
         prior.write_bytes(b"historical evidence")
         self.layout("pin", RUN, TICKET, self.worktree, "--factory-run", self.factory, failure="Delivery run already exists")
         self.assertEqual(list(self.root.iterdir()), [prior])

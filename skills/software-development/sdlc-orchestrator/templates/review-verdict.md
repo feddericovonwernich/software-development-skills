@@ -1,6 +1,6 @@
 # Review Verdict
 
-Write `verdict.md` to the exact seat attempt path in the dispatch, and write your own assigned feedback file under the [dispatch contract](agent-dispatch.md#write-scope-and-checks). Do not edit the reviewed artifact, evidence, round record, ledger, or other outcomes or feedback. Light uses this same template with one independent reviewer per round.
+Write `verdict.md` to the exact seat attempt path in the dispatch. Do not edit the reviewed artifact, evidence, round record or other outcomes or feedback. Light uses this same template with one independent reviewer per round.
 
 Run / Ticket / Gate / Scope / Round / Seat / Assignment / Attempt: `<copy the recorded dispatch values>`
 

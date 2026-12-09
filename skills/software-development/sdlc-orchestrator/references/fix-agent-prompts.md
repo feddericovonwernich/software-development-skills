@@ -6,8 +6,7 @@ Universal fix rules:
 - Do not refactor unrelated code.
 - Do not expand ticket scope.
 - Use the original rejection verdicts in the dispatch. Record corrections and actual reruns in the assigned [fixer outcome](../templates/agent-outcome.md#fixer).
-- Keep ticket statuses canonical.
-- If changing ticket status, update frontmatter and body status together.
+- Only the orchestrator updates ticket frontmatter status.
 - Do not approve your own work or commit, publish, or merge. The orchestrator obtains fresh approval for corrected artifacts and evidence.
 
 ## Architecture Fix Agent
@@ -22,11 +21,11 @@ For a rejected test round, address listed gaps (including missing acceptance cov
 
 ## Code Fix Agent
 
-Fix production code only. Send suspected test defects to the orchestrator for the Test Correction Gate; do not modify tests yourself.
+Fix only the scoped implementation or ordinary affected docs named by the rejection. Send suspected test defects to the orchestrator for the Test Correction Gate; do not modify tests yourself.
 
 ## Documentation Fix Agent
 
-Fix documentation or waiver only. Do not change production code/tests.
+Fix only the scoped docs involved in the distinct material documentation decision. Do not change production code or tests.
 
 ## Light Path Fixer
 
@@ -34,4 +33,4 @@ Fix only the recorded final-review issues. Do not edit a test already used as ev
 
 ## Blocked Gate Agent
 
-Record the durable blocker and decision needed to unblock in the assigned outcome. Only edit a ticket if its path is explicitly authorized; a `Blocked` status update must synchronize body and frontmatter and link the blocker details. Otherwise leave the update to the orchestrator.
+Record the durable blocker and the decision or evidence needed to unblock in the assigned outcome. The orchestrator records the ticket's frontmatter status and links the original.

@@ -5,7 +5,6 @@ Ticket ID: `<canonical ticket>`
 Layout: `round-first-v1`
 Recorded delivery root and locator: `<absolute root and exact record link>`
 Factory index: `<absolute factory-run.md link, or standalone>`
-Review ledger: `<link>`
 Final verification: `<exact report link; retain earlier reports if superseded>`
 Project slug: `<project>`
 Planning repository/base/branch: `<checkout and refs>`
@@ -40,14 +39,13 @@ For light, record the ticket, linked confirmed intake, preflight above, and targ
 ## Ticket Readiness Checks
 
 - [ ] Frontmatter status is `Ready` or valid resume status.
-- [ ] Body status matches frontmatter.
 - [ ] Ticket ID matches filename stem ID.
 - [ ] User Story includes actor + behavior + outcome.
 - [ ] Constraints/Assumptions present.
 - [ ] Happy path scenario present.
 - [ ] Edge/failure/constraint scenario present.
 - [ ] Traceability mode valid.
-- [ ] Source intake linked, `Confirmed`, and confirmation evidence matches scope.
+- [ ] Source intake linked, `Confirmed`, and explicit user confirmation evidence matches scope.
 
 ## Full Milestone Plan
 
@@ -59,7 +57,7 @@ Checkpoint commits follow `git-workspace-delivery`, including authorization, emp
 | Architecture | `docs(architecture): approve architecture for <ticket-group>` | Architecture reviewers A/B |
 | Tests | `test: add approved tests for <ticket-group>` | Test reviewers A/B + applicable baseline evidence (RED for new or changed behavior) |
 | Implementation | `feat: implement <ticket-group>` | Code reviewers A/B + GREEN |
-| Documentation | `docs: update user-facing docs for <ticket-group>` | Docs reviewers A/B |
+| Separate documentation decision (if required) | `docs: update user-facing docs for <ticket-group>` | Docs reviewers A/B |
 | Closure | `chore(tickets): close implemented tickets for <ticket-group>` | Final Integration Gate |
 
 ## Gate Rounds

@@ -96,7 +96,7 @@ Produce a Request Intake artifact first using `obsidian-vault/tickets-system/tem
 
 Until the interpretation is confirmed, present the intake as `Draft` (`Unconfirmed`, decomposition `Not Ready`) with its unresolved questions. List those gaps as notes and ask only the highest-priority question in the current turn; if only confirmation remains, ask for it. Optional downstream drafts are `Draft`, never `Ready`, even when the user asks for a ready ticket immediately. A request to file a ticket does not confirm the interpretation.
 
-Before recording `Confirmed`, preserve the confirming phrase/event or a compact Q&A summary showing what interpretation the user confirmed or which assumptions they accepted. Do not substitute silent inference for evidence. Capture constraints, non-goals, and testable requirement atoms; resolve or record the explicit acceptance of behavior-affecting questions. Set decomposition to `Ready` only when its readiness criteria are met.
+Before recording `Confirmed`, preserve the explicit confirming phrase/event or compact Q&A showing that the user confirmed the interpreted scope. Accepting an assumption or resolving the last open question is not scope confirmation. Capture constraints, non-goals and testable requirement atoms; resolve or record explicit acceptance of behavior-affecting assumptions. Set decomposition to `Ready` only when its readiness criteria are met.
 
 Use `project-workspace-bootstrap` if a new project scaffold is needed. Follow `TICKETS-CONSTITUTION.md` for project numbering and draft fallback.
 
@@ -110,7 +110,7 @@ After intake confirmation, produce artifacts in this order:
 Apply the [application lifecycle policy](references/application-lifecycle-policy.md) before elaborating edge cases. Keep agreed behavior and validation on the core ticket; automatically defer eligible work within agreed boundaries using the existing ticket template and allocation rules. Record limitation, risk, evidence, owner and revisit trigger, and do not make the deferred ticket a dependency of current work.
 
 Traceability requirements:
-- Every derived epic/ticket, including any saved draft, must link back to the source intake note (e.g., `Source Intake Note: [[...]]`).
+- Every derived epic/ticket, including any saved draft, must link back to the source intake note (e.g., `Source intake: [[...]]`).
 - Epic-Linked tickets must retain canonical `epic:` frontmatter linkage.
 
 Ticket format requirements:
@@ -124,7 +124,7 @@ Ticket format requirements:
 
 Before finalizing artifacts, verify:
 - Atom completeness: behavior + actors + constraints/assumptions
-- Intake gate: source intake note exists and is `Confirmed`
+- Intake gate: `Source intake` links to a `Confirmed` intake with recorded explicit user confirmation of the scope.
 - Measurability: baseline/target/time-window where applicable
 - Testability: Gherkin steps are observable and unambiguous
 - Scope boundaries: out-of-scope and constraints are explicit

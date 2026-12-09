@@ -9,10 +9,10 @@ created:
 
 Epic ID: <projectKey>-<typeCode>-<paddedNumber>
 Title:
-Status (must match frontmatter `status`): Draft | Ready | In Progress | Blocked | Done | Cancelled
 Owner:
 
 Project Note: [[...]]
+Source intake: [[...]]
 Related Notes (optional):
 - [[...]]
 
@@ -61,6 +61,7 @@ Notes (optional):
 - ...
 
 ## Definition of Ready Checklist
+- [ ] Source intake is linked and records explicit user confirmation for this scope.
 - [ ] Hypothesis includes behavior + actors + measurable outcome + constraints.
 - [ ] Primary metric has baseline + target + time window.
 - [ ] At least one guardrail metric is defined.

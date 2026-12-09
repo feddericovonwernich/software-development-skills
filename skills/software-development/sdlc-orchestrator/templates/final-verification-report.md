@@ -3,7 +3,7 @@
 Run ID: `<run id>`
 Project: `<project>`
 Path: `<light | full>`
-Ticket brief and ledger: `<links>`
+Ticket brief: `<link>`
 Review evidence: `<round links and accepted original outcome/verdict paths with expected SHA-256 and exact artifact/evidence bindings>`
 Durable closure decision: `<log entry reference, or none>`
 Final verdict: `APPROVED | BLOCKED | CANCELLED`
@@ -38,7 +38,7 @@ Record authorized commits made for this run; note checkpoints kept as evidence o
 | Architecture | `<sha>` | `<message>` |
 | Tests | `<sha>` | `<message>` |
 | Implementation | `<sha>` | `<message>` |
-| Documentation | `<sha>` | `<message>` |
+| Separate documentation decision (if required) | `<sha>` | `<message>` |
 | Closure | `<sha>` | `<message>` |
 
 ## Commands Run

@@ -50,7 +50,7 @@ Do not introduce additional required frontmatter fields outside templates.
 Conflict rule:
 - For requirement evaluation (behavior, actors, constraints, outcomes), template body content is authoritative.
 - For parent-epic linkage, ticket frontmatter `epic:` is authoritative.
-- For lifecycle state, frontmatter `status` is authoritative; body `Status:` (if present) must mirror it.
+- Read and write lifecycle state only in frontmatter `status`; ignore old body mirrors.
 
 ## 4) Ticket and epic navigation workflow
 

@@ -10,7 +10,6 @@ source:
 
 Request Intake ID: <projectKey>-R-<paddedNumber>
 Title:
-Status (must match frontmatter `status`): Draft | Confirmed | Superseded | Cancelled
 Owner:
 
 Project Note: [[...]]
@@ -81,7 +80,7 @@ Traceability Plan:
 
 Readiness for Decomposition:
 - Interpretation status: Unconfirmed | Confirmed
-- Confirmation method: User explicit confirmation | Inferred with no open questions
+- Confirmation method: User explicit confirmation (leave blank until recorded)
 - Decomposition decision: Not Ready | Ready
 
 Notes (optional):

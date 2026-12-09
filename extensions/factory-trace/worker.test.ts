@@ -12,12 +12,12 @@ const fixture = mkdtempSync(join(tmpdir(), 'factory-telemetry-read-'));
 afterAll(() => {
   context.disable();
   trace.disable();
-  for (const key of ['TRACEPARENT', 'WORKER_NAME', 'TICKET_ID', 'ASSIGNMENT_ID', 'REVIEW_MODE', 'ATTEMPT']) delete process.env[`SOFTWARE_FACTORY_${key}`];
+  for (const key of ['TRACEPARENT', 'WORKER_NAME', 'TICKET_ID', 'ASSIGNMENT_ID', 'ASSIGNMENT_ROLE', 'REVIEW_MODE', 'ATTEMPT']) delete process.env[`SOFTWARE_FACTORY_${key}`];
   delete process.env.SOFTWARE_FACTORY_AUDIT_MANIFEST;
   rmSync(fixture, { recursive: true, force: true });
 });
 
-test('one worker span parents every turn and ends at shutdown', async () => {
+test('fresh review settles once at terminal agent end without losing trace parentage', async () => {
   const exporter = new InMemorySpanExporter();
   const provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter })] });
   expect(trace.setGlobalTracerProvider(provider)).toBe(true);
@@ -25,6 +25,7 @@ test('one worker span parents every turn and ends at shutdown', async () => {
   process.env.SOFTWARE_FACTORY_WORKER_NAME = 'reviewer_a';
   process.env.SOFTWARE_FACTORY_TICKET_ID = 'PAY-1';
   process.env.SOFTWARE_FACTORY_ASSIGNMENT_ID = 'code-2-review-b';
+  process.env.SOFTWARE_FACTORY_ASSIGNMENT_ROLE = 'reviewer';
   process.env.SOFTWARE_FACTORY_REVIEW_MODE = 'fresh';
   process.env.SOFTWARE_FACTORY_ATTEMPT = '2';
   const policy = join(fixture, 'policy.json');
@@ -63,13 +64,22 @@ test('one worker span parents every turn and ends at shutdown', async () => {
   handlers.get('tool_result')?.({ toolName: 'read', isError: false, details: { resolvedPath: alias, displayContent: { text: 'synthetic bytes' } } });
   const tracer = trace.getTracer('test');
   tracer.startSpan('turn one').end();
+  handlers.get('agent_end')?.({ willContinue: true });
+  handlers.get('agent_end')?.({ awaitingAsyncWork: true });
+  expect(exporter.getFinishedSpans().filter(span => span.name === 'factory.assignment')).toHaveLength(0);
   handlers.get('before_agent_start')?.();
   tracer.startSpan('turn two').end();
+  handlers.get('agent_end')?.({});
+  expect(exporter.getFinishedSpans().find(span => span.name === 'factory.assignment')
+    ?.attributes['software_factory.assignment_settled']).toBe(true);
+  tracer.startSpan('after settlement').end();
   handlers.get('session_shutdown')?.();
   await provider.forceFlush();
   const spans = exporter.getFinishedSpans();
   const worker = spans.find(span => span.name === 'factory.assignment');
+  expect(spans.filter(span => span.name === 'factory.assignment')).toHaveLength(1);
   expect(worker?.parentSpanContext?.spanId).toBe('1234567890abcdef');
+  expect(spans.find(span => span.name === 'after settlement')?.parentSpanContext?.spanId).toBe('1234567890abcdef');
   expect(worker?.spanContext().traceId).toBe('1234567890abcdef1234567890abcdef');
   expect(worker?.attributes['software_factory.ticket.id']).toBe('PAY-1');
   expect(worker?.attributes['software_factory.assignment_id']).toBe('code-2-review-b');

@@ -23,7 +23,7 @@ Allowed statuses:
 - `Done`
 - `Cancelled`
 
-Update both:
+Update only frontmatter `status`; ignore legacy body mirrors:
 
 ```yaml
 ---
@@ -31,11 +31,6 @@ status: Blocked
 ---
 ```
 
-and:
-
-```text
-Status (must match frontmatter `status`): Blocked
-```
 
 ## Automatic Lifecycle
 
@@ -47,7 +42,6 @@ Status (must match frontmatter `status`): Blocked
 
 ## Ticket Sections Updated by Orchestrator
 
-- `Status (must match frontmatter status)`
 - `## Architecture References`
 - `## Implementation Handoff`
 - `Architecture-ready condition`

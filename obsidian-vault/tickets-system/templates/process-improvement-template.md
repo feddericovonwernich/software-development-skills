@@ -15,14 +15,13 @@ Title:
 Work Type: Feature | Bug | Enhancement | Tech Debt
 Traceability Mode: Epic-Linked | Standalone
 Owner:
-Status (must match frontmatter `status`): Draft | Ready | In Progress | Blocked | Done | Cancelled
 
 Project Note: [[...]]
 Ticket Note Links (optional):
 - [[...]]
 
 Traceability:
-- Intake Note: [[...]] (required; unconfirmed until the human confirms its interpretation)
+- Source intake: [[...]] (leave blank until a human elects to pursue this proposal; required before `Ready`)
 - epic: (YAML frontmatter, canonical parent epic ID; required if Epic-Linked, blank if Standalone)
 - Parent Epic Note: [[...]] (required if Epic-Linked)
 - Contribution to Epic Outcome: (required if Epic-Linked)

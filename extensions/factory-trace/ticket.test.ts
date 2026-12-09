@@ -1,5 +1,6 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -128,9 +129,11 @@ test.each([
     const command = calls.find(call => call[1] === 'pane' && call[2] === 'run')![4];
     expect(command).toContain(`'--model=${model}'`);
     if (name === 'herdr_ticket_spawn') {
-      expect(JSON.parse(response.content[0].text)).toMatchObject({ name: 'ticket_a', ticket: params.ticket, workspace: 'w7',
+      const launch = JSON.parse(response.content[0].text);
+      expect(launch).toMatchObject({ name: 'ticket_a', ticket: params.ticket, workspace: 'w7',
         pane: 'w7:p1', worktree: fixture!.worktree, delivery: { record: fixture!.record, delivery_root: fixture!.root,
-          ticket_run: join(fixture!.root, 'ticket-run.md'), ledger: join(fixture!.root, 'review-ledger.md') } });
+          ticket_run: join(fixture!.root, 'ticket-run.md'), verification: join(fixture!.root, 'final-verification-report.md') } });
+      expect(launch.delivery).not.toHaveProperty('ledger');
       expect(calls[0]).toEqual(['herdr', 'worktree', 'create', '--cwd', params.repository, '--branch', params.branch, '--base', params.base, '--label', params.name, '--no-focus']);
       expect(command).toContain("/state with '\\''quote");
       expect(command).toContain(`SOFTWARE_FACTORY_DELIVERY_RECORD=${fixture!.record}`);
@@ -242,7 +245,7 @@ test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'valid'])('retry veri
   await provider.shutdown();
 });
 
-test('standalone binding verifies the worktree and supplies the ticket to contextual launch and telemetry', async () => {
+test.each(['missing', 'mismatched', 'matched'])('standalone binding gates contextual dispatch on a %s guard acknowledgment', async acknowledgment => {
   const run = 'a'.repeat(32);
   Object.assign(process.env, { HERDR_ENV: '1', HERDR_WORKSPACE_ID: 'w7', SOFTWARE_FACTORY_RUN_ID: run });
   for (const key of ['TRACEPARENT', 'WORKER_NAME', 'TICKET_ID', 'DELIVERY_RECORD']) delete process.env[`SOFTWARE_FACTORY_${key}`];
@@ -252,12 +255,28 @@ test('standalone binding verifies the worktree and supplies the ticket to contex
   if (!standalone.success) throw new Error(standalone.stderr.toString());
   const { record } = JSON.parse(standalone.stdout.toString());
   const calls: string[][] = [];
+  let start = '';
+  let session = '';
   spyOn(Bun, 'spawn').mockImplementation(((args: string[]) => {
     if (args[0] === 'python3') return layoutProcess(args);
     calls.push(args);
     const cmd = args.slice(1, 3).join(' ');
+    if (cmd === 'tab create') {
+      start = args.find(arg => arg.startsWith('SOFTWARE_FACTORY_REVIEW_START='))?.split('=')[1] ?? '';
+      session = args.find(arg => arg.startsWith('SOFTWARE_FACTORY_REVIEW_SESSION='))?.split('=')[1] ?? '';
+    }
+    if (cmd === 'pane run' && start && acknowledgment !== 'missing') {
+      const digest = createHash('sha256').update(readFileSync(start)).digest('hex');
+      const stat = readFileSync(`/proc/${process.pid}/stat`, 'utf8');
+      writeFileSync(`${start}.host.json`, JSON.stringify({
+        pane: 'w7:p2', name: 'reviewer_a', workspace: 'w7', session: acknowledgment === 'matched' ? session : 'other-session',
+        reservationDigest: digest, instance: { pid: process.pid, start: stat.slice(stat.lastIndexOf(') ') + 2).split(' ')[19],
+          scope: `${readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()}/${readlinkSync('/proc/self/ns/pid')}` },
+      }));
+    }
     const result = cmd === 'tab list' ? { tabs: [] } : cmd === 'tab create' ? { root_pane: { pane_id: 'w7:p2' } }
-      : cmd === 'agent get' ? { agent: { agent_status: 'idle' } } : {};
+      : cmd === 'agent get' ? { agent: { name: 'reviewer_a', agent_status: 'idle', pane_id: 'w7:p2', workspace_id: 'w7',
+        agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: session } } } : {};
     return { stdout: JSON.stringify({ result }), stderr: '', exited: Promise.resolve(0) };
   }) as typeof Bun.spawn);
   type Tool = { name: string; execute: (id: string, params: Record<string, string>, signal: undefined,
@@ -301,9 +320,35 @@ test('standalone binding verifies the worktree and supplies the ticket to contex
   process.env.SOFTWARE_FACTORY_TICKET_ID = fixture.ticket;
   await expect(execute('herdr_spawn', { ...params, verdict: join(attempt, 'wrong.md') })).rejects.toThrow('does not match the pinned attempt');
   expect(calls).toHaveLength(0);
-  const worker = await execute('herdr_spawn', params);
-  const reservation = JSON.parse(worker.content[0].text).review_reservation;
-  expect(JSON.parse(readFileSync(reservation, 'utf8'))).toMatchObject({ ticket: fixture.ticket, dispatch, verdict });
+  const launch = execute('herdr_spawn', params);
+  if (acknowledgment === 'matched') {
+    const worker = await launch;
+    expect(JSON.parse(worker.content[0].text).review_reservation).toBe(start);
+    expect(calls.filter(call => call[2] === 'prompt')).toHaveLength(1);
+    const contextualSession = session;
+    const contextualStart = start;
+    const freshAttempt = join(round, 'review/fresh-b/attempt-01');
+    mkdirSync(freshAttempt, { recursive: true });
+    const freshDispatch = join(freshAttempt, 'dispatch.md');
+    writeFileSync(freshDispatch, 'Current bound inputs only.');
+    const fresh = { ...unmanaged, name: 'reviewer_b', assignment_id: 'code-b', review_mode: 'fresh', dispatch: freshDispatch };
+    await expect(execute('herdr_spawn', { ...fresh, preceding_verdict_digest: 'a'.repeat(64) })).rejects.toThrow('Only a contextual reviewer');
+    const before = calls.length;
+    await execute('herdr_spawn', fresh);
+    const freshCalls = calls.slice(before);
+    expect(freshCalls.flat().some(arg => arg.includes('SOFTWARE_FACTORY_REVIEW_START=') || arg.includes('SOFTWARE_FACTORY_REVIEW_SESSION='))).toBe(false);
+    const command = freshCalls.find(call => call[2] === 'run')![4];
+    expect(command).toContain('--session-id=');
+    expect(command).not.toContain(contextualSession);
+    expect(freshCalls.find(call => call[2] === 'prompt')?.[4]).toBe(`Read and follow the dispatch file ${freshDispatch}. Reply only with its assigned outcome path and status.`);
+    start = contextualStart;
+  } else {
+    await expect(launch).rejects.toThrow('guard did not acknowledge');
+    expect(calls.some(call => call[2] === 'prompt')).toBe(false);
+    expect(existsSync(`${start}.not-submitted.json`)).toBe(true);
+    expect(existsSync(`${dispatch}.launch.json`)).toBe(true);
+  }
+  expect(JSON.parse(readFileSync(start, 'utf8'))).toMatchObject({ ticket: fixture.ticket, dispatch, verdict });
   expect(calls.find(call => call[2] === 'create')).toContain('SOFTWARE_FACTORY_TICKET_ID=PAY-1');
   span.end();
   await provider.shutdown();

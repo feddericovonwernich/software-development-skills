@@ -47,8 +47,8 @@ Type code vs work type:
 
 Authority rule:
 - Frontmatter `status` is canonical.
-- Body `Status:` line (if present) must match frontmatter exactly.
-- `Blocked` is a formal lifecycle state, not a free-form note. Use it for durable blockers and record the blocker details in the ticket body, related review ledger, or final verification report.
+- Write only frontmatter `status`; ignore existing body mirrors without rewriting historical notes.
+- `Blocked` is a formal lifecycle state. Record the blocker details in the ticket body, related round record, or final verification report.
 
 ---
 
@@ -121,7 +121,7 @@ The coordinator must:
 - Use `templates/process-improvement-template.md` and file numbered proposals as `tickets/<projectKey>-PI-<paddedNumber>-<name>.md`, with `queue: process-improvement` in frontmatter and initial `status: Draft`. `PI` is a filing type and the queue is routing metadata, not a new lifecycle status or Work Type.
 - The designated single-authoritative coordinator aggregates and deduplicates feedback and performs both `PI` registration and shared `nextTicketNumber` allocation under the existing single-writer policy. Other agents submit unnumbered drafts to it; never allocate from a local counter. If coordination or authoritative state is unavailable, preserve the original feedback, leave the counter unchanged, and report unnumbered drafts/pending proposals rather than inventing IDs.
 - Each proposal must contain actual sanitized evidence, not just links: retain useful feedback entry IDs, actor/role, run and ticket context, observation, impact, affected instruction or tool, and any suggestion. Remove secrets and sensitive details before writing to the planning repository. Keep original local feedback files intact; links to them are optional and are not durable evidence.
-- Create or link an unconfirmed Request Intake source for feedback-derived proposals; a Draft may precede confirmation, but moving it to `Ready` requires explicit human confirmation of that intake and every normal readiness gate. Feedback, triage, and a `Ready` status do not authorize implementation.
+- A feedback-derived `PI` stays `Draft` without intake until a human elects to pursue it. Then create or link a Request Intake. Moving it to `Ready` requires explicit human confirmation and every normal readiness gate. Feedback, triage, and `Ready` do not authorize implementation.
 - Normal scheduling excludes `queue: process-improvement` even when `Ready`. Schedule it only on a separate explicit user request for process-improvement work and after all existing intake, readiness, architecture, and execution gates pass. Existing commit and pull-request approval rules remain unchanged.
 
 ---

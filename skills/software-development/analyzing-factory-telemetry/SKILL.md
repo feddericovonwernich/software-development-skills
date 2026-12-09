@@ -5,7 +5,7 @@ description: Use when investigating what agents did in a Software Factory run, h
 
 # Analyzing Factory Telemetry
 
-Use telemetry to explain agent behavior, not to change it. The dispatch, original outcome, and review ledger remain authoritative for workflow decisions. This skill does not authorize restarting work, changing tickets, or writing to Langfuse.
+Use telemetry to explain agent behavior, not to change it. Follow the ticket brief to the bound round, original dispatch, outcome, verdict and evidence for workflow decisions. This skill does not authorize restarting work, changing tickets, or writing to Langfuse.
 
 ## Reach the factory’s Langfuse
 

@@ -1,6 +1,6 @@
 type Value = string | number | boolean;
 type Observation = {
-  id: string; traceId?: string; parentObservationId?: string; sessionId?: string; name?: string; type?: string; startTime: string; endTime?: string;
+  id: string; traceId?: string; parentObservationId?: string; sessionId?: string; name?: string; type?: string; startTime?: string | null; endTime?: string | null;
   metadata?: Record<string, Value>; usageDetails?: Record<string, number>; costDetails?: Record<string, number>; totalCost?: number;
 };
 
@@ -10,8 +10,14 @@ function identity(row: Observation, assignment: Value | undefined) {
   return JSON.stringify([resource(row, 'langfuse.trace.metadata.factory_run_id'),
     attr(row, 'ticket.id') ?? resource(row, 'langfuse.trace.metadata.ticket_id'), assignment]);
 }
-function milliseconds(row: Observation) {
-  const value = row.endTime ? Date.parse(row.endTime) - Date.parse(row.startTime) : NaN;
+function assignmentMilliseconds(row: Observation | undefined) {
+  if (!row?.startTime || !row.endTime) return null;
+  // Older managed spans have a dispatch turn ID only when settlement was recorded.
+  const turn = attr(row, 'dispatch_turn_id');
+  const settled = attr(row, 'assignment_settled') === true ||
+    (attr(row, 'review_series_id') && typeof turn === 'string' && turn.length > 0);
+  if (!settled) return null;
+  const value = Date.parse(row.endTime) - Date.parse(row.startTime);
   return Number.isFinite(value) && value >= 0 ? value : null;
 }
 function measuredTotal(values: (number | undefined)[]) {
@@ -36,7 +42,7 @@ export function compareReviews(observations: Observation[]) {
     }
     const record = attr(row, 'record_id');
     const previous = record && records.get(record);
-    if (record && (!previous || row.startTime < previous.startTime)) records.set(record, row);
+    if (record && (!previous || (row.startTime && (!previous.startTime || row.startTime < previous.startTime)))) records.set(record, row);
     const assignment = attr(row, 'assignment_id') ?? resource(row, 'software_factory.assignment_id');
     if (!assignment) continue;
     const key = identity(row, assignment);
@@ -58,10 +64,10 @@ export function compareReviews(observations: Observation[]) {
     const completed = new Map<string, Observation>();
     const seats = ['contextual', 'fresh'].map(mode => {
       const candidates = rows.filter(row => row.name === 'factory.handoff' && attr(row, 'review_mode') === mode && attr(row, 'review_binding_id') === binding);
-      candidates.sort((a, b) => Number(attr(b, 'attempt')) - Number(attr(a, 'attempt')) || b.startTime.localeCompare(a.startTime));
+      candidates.sort((a, b) => Number(attr(b, 'attempt')) - Number(attr(a, 'attempt')) || (b.startTime ?? '').localeCompare(a.startTime ?? ''));
       const outcome = candidates[0];
       const execution = rows.filter(row => (row.name === 'factory.launch' || row.name === 'factory.assignment') && attr(row, 'review_mode') === mode)
-        .sort((a, b) => Number(attr(b, 'attempt')) - Number(attr(a, 'attempt')) || b.startTime.localeCompare(a.startTime))[0];
+        .sort((a, b) => Number(attr(b, 'attempt')) - Number(attr(a, 'attempt')) || (b.startTime ?? '').localeCompare(a.startTime ?? ''))[0];
       const currentOutcome = execution && (!outcome || Number(attr(execution, 'attempt')) > Number(attr(outcome, 'attempt'))) ? undefined : outcome;
       const seat = currentOutcome ?? execution;
       const assignment = seat && attr(seat, 'assignment_id');
@@ -69,14 +75,14 @@ export function compareReviews(observations: Observation[]) {
       if (currentOutcome && attr(currentOutcome, 'outcome_status') === 'complete') completed.set(mode, currentOutcome);
       const all = assignment ? assignments.get(identity(expected, assignment)) ?? [] : [];
       const current = all.filter(row => String(attr(row, 'attempt') ?? resource(row, 'software_factory.attempt')) === String(attempt));
-      const lifetime = current.find(row => row.name === 'factory.assignment');
-      const managed = lifetime && attr(lifetime, 'review_series_id');
-      const session = lifetime && attr(lifetime, 'host_session_id');
+      const assignmentSpan = current.find(row => row.name === 'factory.assignment');
+      const managed = assignmentSpan && attr(assignmentSpan, 'review_series_id');
+      const session = assignmentSpan && attr(assignmentSpan, 'host_session_id');
       const nativeAgents: Observation[] = [];
       const linkedGenerations: Observation[] = [];
-      if (managed && lifetime.traceId && typeof session === 'string' && session) {
-        const seenDescendants = new Set([lifetime.id]);
-        const queue = (children.get(`${lifetime.traceId}:${lifetime.id}`) ?? []).map(row => ({ row, linked: false }));
+      if (managed && assignmentSpan.traceId && typeof session === 'string' && session) {
+        const seenDescendants = new Set([assignmentSpan.id]);
+        const queue = (children.get(`${assignmentSpan.traceId}:${assignmentSpan.id}`) ?? []).map(row => ({ row, linked: false }));
         for (const { row, linked } of queue) {
           if (seenDescendants.has(row.id)) continue;
           seenDescendants.add(row.id);
@@ -86,7 +92,7 @@ export function compareReviews(observations: Observation[]) {
               (row.type === 'AGENT' ? row.sessionId !== session : row.sessionId && row.sessionId !== session)) continue;
           if (row.type === 'AGENT') nativeAgents.push(row);
           if (linked && row.type === 'GENERATION') linkedGenerations.push(row);
-          for (const child of children.get(`${lifetime.traceId}:${row.id}`) ?? []) queue.push({ row: child, linked: linked || row.type === 'AGENT' });
+          for (const child of children.get(`${assignmentSpan.traceId}:${row.id}`) ?? []) queue.push({ row: child, linked: linked || row.type === 'AGENT' });
         }
       }
       const generations = managed ? nativeAgents.length === 1 ? linkedGenerations : [] : current.filter(row => row.type === 'GENERATION');
@@ -94,7 +100,7 @@ export function compareReviews(observations: Observation[]) {
       const denied = current.filter(row => row.name === 'factory.context_access' && attr(row, 'result') === 'denied').length;
       const coverage = current.some(row => row.name === 'factory.context_policy' && attr(row, 'audit_coverage') === 'partial') ? 'partial' : 'unknown';
       return { mode, assignment: assignment ?? null, status: currentOutcome ? attr(currentOutcome, 'outcome_status') : 'missing',
-        elapsed_ms: lifetime ? milliseconds(lifetime) : null, tokens: measuredTotal(generations.map(row => row.usageDetails?.total)),
+        elapsed_ms: assignmentMilliseconds(assignmentSpan), tokens: measuredTotal(generations.map(row => row.usageDetails?.total)),
         cost_usd: measuredTotal(generations.map(row => row.costDetails && Object.keys(row.costDetails).length ? row.totalCost : undefined)),
         estimated_cost_usd: measuredTotal(generations.map(row => {
           const value = row.metadata?.['attributes.omp.gen_ai.cost.estimated_usd'];
@@ -103,9 +109,9 @@ export function compareReviews(observations: Observation[]) {
         prohibited_deliveries: delivered, observed_denied_attempts: denied,
         unknown_deliveries: current.filter(row => row.name === 'factory.context_access' &&
           (attr(row, 'result') === 'unknown' || (attr(row, 'result') === 'delivered' && attr(row, 'policy_decision') === 'unknown'))).length,
-        session_start_mode: lifetime ? attr(lifetime, 'session_start_mode') ?? null : null,
+        session_start_mode: assignmentSpan ? attr(assignmentSpan, 'session_start_mode') ?? null : null,
         host_session_id: managed ? session ?? null : null,
-        dispatch_turn_id: lifetime ? attr(lifetime, 'dispatch_turn_id') ?? null : null,
+        dispatch_turn_id: assignmentSpan ? attr(assignmentSpan, 'dispatch_turn_id') ?? null : null,
         native_agent_observation_id: nativeAgents.length === 1 ? nativeAgents[0]!.id : null,
         audit_coverage: coverage, isolation: delivered ? 'contaminated' : 'unknown' };
     });
@@ -155,8 +161,8 @@ export function compareReviews(observations: Observation[]) {
         else counts.contextual_only++;
       }
     }
-    const start = Date.parse(expected.startTime);
-    const ends = [...completed.values()].map(row => Date.parse(row.endTime ?? row.startTime));
+    const start = Date.parse(expected.startTime ?? '');
+    const ends = [...completed.values()].map(row => Date.parse(row.endTime ?? row.startTime ?? ''));
     const gate_elapsed_ms = ends.length === 2 && ends.every(end => end >= start) ? Math.max(...ends) - start : null;
     return [{ pair, gate: attr(expected, 'gate'), round: attr(expected, 'round'), complete: completed.size === 2,
       adjudicated: completed.size === 2 && findings.size > 0 && counts.unadjudicated === 0 && counts.conflicting === 0,

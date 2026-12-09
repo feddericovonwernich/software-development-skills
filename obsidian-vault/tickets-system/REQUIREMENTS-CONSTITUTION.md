@@ -52,11 +52,10 @@ Minimum workflow:
 Policy gates:
 - No epic/ticket may move to `Ready` without a confirmed intake source note.
 - A `Confirmed` intake must preserve the confirming phrase/event, or a compact Q&A confirmation summary that shows what was asked, what the user answered, and what interpretation was confirmed.
-- `Confirmed` must not mean "the agent inferred it silently" when behavior-affecting questions existed; use `Unconfirmed` or record the user's explicit acceptance of assumptions.
+- Only explicit user confirmation of the interpreted scope counts. No open questions means ready to ask for confirmation, not `Confirmed`.
 - Draft epics/tickets are allowed before confirmation for exploration, but must be marked non-ready.
-- Every derived epic/ticket must include a backlink to its intake note in the body Notes/Traceability section.
-- Feedback-derived process-improvement proposals may be drafted from an unconfirmed Request Intake capturing sanitized feedback evidence and interpreted requirements; feedback is not human confirmation. Before `Ready`, the human must explicitly confirm the intake interpretation and all ordinary quality, traceability, and readiness gates apply. Implementation additionally requires a separate explicit request for process-improvement work; see `TICKETS-CONSTITUTION.md`.
-  In feedback-derived Draft intakes, attribute observations to their agents, not to the user. If the user has not made a relevant statement or confirmed the interpretation, leave those evidence fields and their checklist items unconfirmed; leave the confirmation method blank until it applies. Do not include ignored local paths or secrets in durable notes.
+- Every derived epic/ticket must include a backlink to its intake note in its `Source intake` field (except unpromoted feedback proposals).
+- A sanitized feedback proposal may exist as a Draft without intake. Create or link a Request Intake only when a human elects to pursue it. Attribute observations to their agents, not the user; leave user evidence and confirmation blank until supplied. Before `Ready`, require explicit confirmation and normal readiness; implementation additionally requires a separate explicit request. Do not include ignored local paths or secrets in durable notes.
 
 Project creation gate:
 - When the workflow creates a new project area, it must follow `TICKETS-CONSTITUTION.md`: create `obsidian-vault/tickets-system/<project>/project.md`, `epics/`, and `tickets/`; initialize `nextTicketNumber`; and use the shared numbering sequence across epics and tickets.
