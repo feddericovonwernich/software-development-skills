@@ -1,10 +1,10 @@
 # Worked Examples
 
-Assignment paths below are relative to the pinned delivery root. Every gate round has a `round.md` linked from `ticket-run.md` and the review ledger. These are illustrative assignments, not recorded runs.
+Assignment paths below are relative to the pinned delivery root. Every gate round has a `round.md` linked from `ticket-run.md`. These are illustrative assignments, not recorded runs.
 
 ## Light: Local empty-state text
 
-A single `Ready`, standalone ticket changes empty-state copy on one screen. The source intake contains matching user confirmation. The change is reversible with no shared interface, permission, sensitive-data, persistence, or deployment impact. Write/test capability and an independent reviewer are available; commits are not authorized.
+A single `Ready` ticket linked to an existing epic changes empty-state copy on one screen. The source intake contains matching user confirmation. The same change would route identically without an epic. The change is reversible with no shared interface, permission, sensitive-data, persistence, or deployment impact. Write/test capability and an independent reviewer are available; commits are not authorized.
 
 1. Record the light-path rationale and preflight in the brief; move the ticket to `In Progress`.
 2. `final/round-01/author/attempt-01/dispatch.md` assigns the ticket, criterion, write scope and the targeted check. Its sibling `outcome.md` binds the diff and actual RED/GREEN output under that round's `evidence/`.
@@ -20,9 +20,9 @@ A single `Ready`, standalone ticket changes empty-state copy on one screen. The 
 4. `code/round-01/author/attempt-01/dispatch.md` passes the original test matrix, original verdicts and evidence to the implementer, who preserves approved tests and records GREEN in the assigned `outcome.md`.
 5. B's `code/round-01/review/fresh-b/attempt-01/verdict.md` returns `REQUEST_CHANGES` for a race. The gate stays open. In `code/round-02/fixer/attempt-01/`, the fixer receives the original finding and records the corrected diff and rerun evidence. The round links back to round 1.
 6. Obtain both fresh verdicts on the corrected binding under `code/round-02/review/`; continue A with the original finding and fix, and give B only the corrected current inputs. The round record supersedes the affected approval and links both new originals when validated. A suspect test enters the Test Correction Gate.
-7. Both documentation reviewers approve the API docs against the accepted implementation; cite exact originals and digests in the final report and update both ticket status fields.
+7. The code reviewers approve the ordinary API docs with the implementation; cite exact originals and digests in the final report and update frontmatter status only.
 
-If an unresolved retention policy blocks implementation, keep the architecture outcome as written and do not advance it as an approved handoff. Set the started ticket to `Blocked` in both fields and cite the blocking outcome in the ledger and final report. Without an independent reviewer before start, leave it `Ready` and report the missing capability.
+If an unresolved retention policy blocks implementation, keep the architecture outcome as written and do not advance it as an approved handoff. Set the started ticket to `Blocked` in frontmatter and cite the blocking outcome in its round and final report. Without an independent reviewer before start, leave it `Ready` and report the missing capability.
 
 ## Full staged: Private Telegram wake
 

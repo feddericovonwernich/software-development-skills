@@ -89,7 +89,7 @@ def navigation(run, ticket, root, factory_run):
         if factory_run.parent.parent == root:
             raise ValueError("Planning and delivery must use different physical roots")
     return {"layout": LAYOUT, "run": run, "ticket": ticket, "worktree": checkout, "delivery_root": root,
-            "factory_run": factory_run, "ticket_run": root / "ticket-run.md", "ledger": root / "review-ledger.md",
+            "factory_run": factory_run, "ticket_run": root / "ticket-run.md",
             "verification": root / "final-verification-report.md"}
 
 

@@ -8,8 +8,8 @@ import { digest, emit, emitWorkflowRecord, fingerprint, id, ordinal } from './re
 import { installAccessAudit } from './access';
 import { randomUUID } from 'node:crypto';
 import { lstatSync, writeFileSync } from 'node:fs';
-import { continueReview, installReviewWorker, prepareReview, reviewAttributes, reviewPrompt } from './continuation';
-import type { ReviewParams } from './continuation';
+import { continueReview, installReviewWorker, prepareReview, recordReviewNotSubmitted, reviewAttributes, reviewPrompt, verifyReviewHost } from './continuation';
+import type { Reservation, ReviewParams } from './continuation';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const wrapper = `${root}bin/software-factory-omp`;
@@ -68,6 +68,24 @@ async function herdr(args: string[]): Promise<string> {
   return stdout;
 }
 
+async function reviewPaneLost(pane: string, workspace: string) {
+  type Pane = { pane_id: string; workspace_id: string; agent?: string; agent_session?: unknown };
+  // A reopened delivery can have a new workspace ID and the old workspace may no longer exist.
+  const result: { panes?: Pane[] } = JSON.parse(await herdr(['pane', 'list'])).result;
+  if (!Array.isArray(result?.panes) || result.panes.some(entry => typeof entry?.pane_id !== 'string' || !entry.pane_id ||
+      typeof entry.workspace_id !== 'string' || !entry.workspace_id)) {
+    throw new Error('Could not verify contextual reviewer pane loss');
+  }
+  const previous = result.panes.find(entry => entry.pane_id === pane);
+  if (!previous) return true;
+  if (previous.workspace_id !== workspace || previous.agent || previous.agent_session) return false;
+  // An OMP session can exit while leaving its terminal shell behind.
+  const info = JSON.parse(await herdr(['pane', 'process-info', '--pane', pane])).result?.process_info;
+  return info?.pane_id === pane && Number.isSafeInteger(info.shell_pid) && info.shell_pid > 0 &&
+    info.foreground_process_group_id === info.shell_pid && Array.isArray(info.foreground_processes) &&
+    info.foreground_processes.length === 1 && info.foreground_processes[0]?.pid === info.shell_pid;
+}
+
 async function layout<T>(...args: string[]): Promise<T> {
   const proc = Bun.spawn(['python3', layoutHelper, ...args], { stdout: 'pipe', stderr: 'pipe', signal: AbortSignal.timeout(10_000) });
   const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
@@ -76,7 +94,7 @@ async function layout<T>(...args: string[]): Promise<T> {
 }
 
 type LayoutNavigation = { layout: string; run: string; ticket: string; record: string; delivery_root: string;
-  factory_run: string | null; ticket_run: string; ledger: string; verification: string };
+  factory_run: string | null; ticket_run: string; verification: string };
 
 type DispatchPaths = { dispatch: string; outcome: string };
 
@@ -115,7 +133,7 @@ async function checkRoundDispatch(cwd: string, params: {
 // A workspace has one ticket orchestrator. Serialize its parallel launches through
 // pane creation so a pending agent counts toward the limit before it starts.
 let workerLayout = Promise.resolve();
-function reserveWorkerPane(role: string | undefined, cwd: string, env: string[]): Promise<string> {
+function reserveWorkerPane(role: string | undefined, cwd: string, beforeCreate: () => Promise<string[]>): Promise<string> {
   const reserve = workerLayout.then(async () => {
     const workspace = process.env.HERDR_WORKSPACE_ID;
     if (!workspace) throw new Error('Herdr caller workspace is required');
@@ -129,6 +147,7 @@ function reserveWorkerPane(role: string | undefined, cwd: string, env: string[])
     const available = tabs.find(tab => tab.pane_count > 0 && tab.pane_count < 4);
     if (!available) {
       const next = (tabs.at(-1)?.number ?? 0) + 1;
+      const env = await beforeCreate();
       const created: { result: { root_pane: { pane_id: string } } } = JSON.parse(await herdr([
         'tab', 'create', '--workspace', workspace, '--label', next === 1 ? label : `${label} ${next}`, '--cwd', cwd, ...env, '--no-focus',
       ]));
@@ -141,6 +160,7 @@ function reserveWorkerPane(role: string | undefined, cwd: string, env: string[])
     if (layout.panes.length !== available.pane_count) throw new Error('Worker tab layout changed before reservation');
     const panes = layout.panes.sort((a, b) => a.rect.x - b.rect.x || a.rect.y - b.rect.y);
     const target = (panes.length === 3 ? panes.at(-1)! : panes[0]).pane_id;
+    const env = await beforeCreate();
     const split: { result: { pane: { pane_id: string } } } = JSON.parse(await herdr([
       'pane', 'split', target, '--direction', panes.length === 1 ? 'right' : 'down', '--cwd', cwd, ...env, '--no-focus',
     ]));
@@ -225,6 +245,7 @@ export default function (pi: ExtensionAPI) {
         context.with(fallback, () => audit?.(fields, manifest, manifestDigest));
         return settled => {
           for (const [key, value] of Object.entries(settled ?? {})) span.setAttribute(`software_factory.${key}`, value);
+          if (settled?.dispatch_turn_id) span.setAttribute('software_factory.assignment_settled', true);
           audit?.();
           fallback = ROOT_CONTEXT;
           span.end();
@@ -237,6 +258,16 @@ export default function (pi: ExtensionAPI) {
         setParent(workerSpan);
         context.with(fallback, () => audit?.({ ...assignment, session_start_mode: 'new' }, process.env.SOFTWARE_FACTORY_AUDIT_MANIFEST));
       });
+      if (component === 'worker' && assignment.assignment_role === 'reviewer') {
+        pi.on('agent_end', event => {
+          if (!workerSpan || event.willContinue || event.awaitingAsyncWork) return;
+          workerSpan.setAttribute('software_factory.assignment_settled', true);
+          audit?.();
+          fallback = parent;
+          workerSpan.end();
+          workerSpan = undefined;
+        });
+      }
       pi.on('session_shutdown', () => { workerSpan?.end(); });
     }
   }
@@ -333,6 +364,7 @@ export default function (pi: ExtensionAPI) {
       verdict: pi.zod.string().regex(reviewPath).optional(),
       restart_from: pi.zod.string().regex(reviewPath).optional(),
       restart_approval: pi.zod.string().regex(reviewPath).optional(),
+      preceding_verdict_digest: pi.zod.string().regex(digest).optional(),
       workflow_mode: pi.zod.string().regex(/^(light|full)$/).optional(),
       workflow_version: pi.zod.string().regex(id).optional(),
     }),
@@ -345,22 +377,30 @@ export default function (pi: ExtensionAPI) {
       const managed = params.review_mode === 'contextual';
       if (managed && (params.assignment_role !== 'reviewer' || params.role !== 'review' || !params.review_scope || !params.verdict ||
           !params.review_pair_id || !params.review_binding_id)) throw new Error('Reviewer A requires a managed startup with scope, pair, binding and verdict');
-      if (!managed && (params.review_scope || params.verdict || params.restart_from || params.restart_approval)) throw new Error('Only a contextual reviewer can start a review series');
-      const review = managed ? prepareReview(ctx.cwd, params as ReviewParams) : undefined;
+      if (!managed && (params.review_scope || params.verdict || params.restart_from || params.restart_approval || params.preceding_verdict_digest)) {
+        throw new Error('Only a contextual reviewer can start or replace a review series');
+      }
+      let review: Reservation | undefined;
       const session = randomUUID();
-      return observeLaunch({ ...fields, ...(review ? reviewAttributes(review.assignment) : {}) }, async prompting => {
-        reserveAttempt(expected, params.name, params.assignment_id);
+      return observeLaunch(fields, async prompting => {
         const command = `exec ${quote(wrapper)}${modelArg(params.model)} ${quote(`--session-id=${session}`)}`;
         const state = process.env.XDG_STATE_HOME || `${process.env.HOME}/.local/state`;
         const env = ['--env', `XDG_STATE_HOME=${state}`, '--env', `SOFTWARE_FACTORY_RUN_ID=${process.env.SOFTWARE_FACTORY_RUN_ID}`, '--env', `SOFTWARE_FACTORY_TRACEPARENT=${traceparent}`, '--env', `SOFTWARE_FACTORY_WORKER_NAME=${params.name}`];
         if (process.env.SOFTWARE_FACTORY_TICKET_ID) env.push('--env', `SOFTWARE_FACTORY_TICKET_ID=${process.env.SOFTWARE_FACTORY_TICKET_ID}`);
         for (const value of assignmentEnv(params, 'worker')) env.push('--env', value);
         if (params.audit_manifest) env.push('--env', `SOFTWARE_FACTORY_AUDIT_MANIFEST=${params.audit_manifest}`);
-        if (review) env.push('--env', `SOFTWARE_FACTORY_REVIEW_START=${review.path}`, '--env', `SOFTWARE_FACTORY_REVIEW_SESSION=${session}`);
-        const pane = await reserveWorkerPane(params.role, ctx.cwd, env);
+        const pane = await reserveWorkerPane(params.role, ctx.cwd, async () => {
+          review = managed ? await prepareReview(ctx.cwd, params as ReviewParams, reviewPaneLost) : undefined;
+          if (review) Object.assign(fields, reviewAttributes(review.assignment));
+          reserveAttempt(expected, params.name, params.assignment_id);
+          if (review) env.push('--env', `SOFTWARE_FACTORY_REVIEW_START=${review.path}`, '--env', `SOFTWARE_FACTORY_REVIEW_SESSION=${session}`);
+          return env;
+        });
+        const target = { name: params.name, pane, session, workspace: process.env.HERDR_WORKSPACE_ID! };
         let promptAttempted = false;
         try {
           await startAgent(pane, params.name, command);
+          if (review) verifyReviewHost(review, target, JSON.parse(await herdr(['agent', 'get', pane])).result.agent);
           promptAttempted = true;
           prompting();
           await herdr(['agent', 'prompt', pane, review ? reviewPrompt(review.assignment) : prompt(params.dispatch)]);
@@ -368,7 +408,10 @@ export default function (pi: ExtensionAPI) {
             ...(review ? { host_session_id: session, review_series_id: review.assignment.series, review_reservation: review.path } : {}) }) }] };
         } catch (error) {
           if (!promptAttempted) {
-            try { await herdr(['pane', 'close', pane]); } catch { /* Preserve the original failure and pane identity. */ }
+            try {
+              await herdr(['pane', 'close', pane]);
+              if (review) recordReviewNotSubmitted(review, target);
+            } catch { /* Without confirmed closure keep writer availability unknown. */ }
           }
           throw new Error(`Worker ${params.name} in pane ${pane}: ${detail(error)}${promptAttempted ? '; inspect before retrying' : ''}`);
         }

@@ -1,6 +1,6 @@
 # Test Matrix
 
-Write the test outcome at the path assigned in the dispatch and feedback separately under the [dispatch contract](agent-dispatch.md#write-scope-and-checks). Preserve approved baseline records; subsequent GREEN evidence belongs in the implementation outcome. For a staged plan-only submission, use the staged plan section instead of the test table and execution evidence below; record the plan binding and mark execution not run.
+Write the test outcome at the path assigned in the dispatch. Preserve approved baseline records; subsequent GREEN evidence belongs in the implementation outcome. For a staged plan-only submission, use the staged plan section instead of the test table and execution evidence below; record the plan binding and mark execution not run.
 
 Assignment: `<gate>-<round>-<role>[-<seat>]`
 
@@ -12,7 +12,7 @@ For a staged test outcome: `<slice ID; exact pre-slice production commit or immu
 
 Artifact: `<exact test commit SHA and scope, or scoped test snapshot/diff paths and digests; if unavailable, none + reason>`
 
-Evidence: `<retained baseline output paths and hashes, or none + reason>`. Give both reviewers the same bound technical inputs and evidence without prior verdict or ledger links.
+Evidence: `<retained baseline output paths and hashes, or none + reason>`. Give both reviewers the same bound technical inputs and evidence without prior verdicts or orchestration history.
 
 Blockers: `<unresolved condition and required decision/input, or none>`
 

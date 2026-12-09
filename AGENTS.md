@@ -31,6 +31,6 @@ The installer test for native skill discovery uses OMP when available. The exten
 
 - The factory captures full prompt, model response, and tool content in local Langfuse. Treat telemetry, credentials, and backups as sensitive.
 - Herdr workspaces and Git worktrees are organizational boundaries, not security sandboxes. Preserve the workflow's reviewer independence and file-handoff rules.
-- Process feedback is kept per assignment under `.sdlc/orchestrations/<run-id>/feedback/`. `PI` process-improvement tickets are human-approved proposals, not part of the normal development queue.
+- Process friction is recorded only when observed, per assignment under `.sdlc/orchestrations/<run-id>/feedback/`. `PI` process-improvement tickets are human-approved proposals, not part of the normal development queue.
 - Do not overwrite project data or locally modified installed assets when changing the installer or updater. The installer manages copied assets and native `.omp/skills/` links; see the README for migration behavior.
 - Keep local `.sdlc/orchestrations/` run evidence out of commits. Follow the existing Git delivery skill's separate authorization rules for commits, pushes, and PRs.

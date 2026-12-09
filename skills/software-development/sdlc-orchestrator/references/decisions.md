@@ -16,7 +16,7 @@ Decision: the orchestrator integrates directly with `obsidian-vault/tickets-syst
 
 ## Automatic ticket status
 
-Decision: the orchestrator owns status transitions during implementation and must keep frontmatter/body status synchronized.
+Decision: the orchestrator owns status transitions during implementation and reads and writes only frontmatter `status`.
 
 ## Blocked status
 

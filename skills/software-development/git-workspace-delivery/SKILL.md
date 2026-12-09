@@ -21,7 +21,7 @@ Before writing numbered artifacts, follow the ticket constitution's single-alloc
 
 | Intake situation | Git handoff |
 |---|---|
-| One small standalone ticket, same repository, no independent planning approval required | Record intake as the first commit on the delivery branch and include it in the delivery PR. Do not open a separate planning PR. |
+| One ticket in the same repository, no independent planning approval required | Record intake as the first commit on the delivery branch and include it in the delivery PR. Do not open a separate planning PR, even if the ticket links to an existing epic. |
 | Planning and delivery are in separate repositories, intake spans multiple tickets, or scope needs independent approval | Use a planning-only branch and PR. If opening it is not authorized, hand off the committed branch for publication. Before implementation starts, verify the planning PR is merged and the approved intake and ticket content are present on the agreed planning base. A `Ready` label or open PR is not enough. Start delivery from the agreed implementation base once that gate is met. |
 
 For a required planning PR, verify its merged state and compare the approved artifacts with the versions on the planning base. Do not require the original commit SHA to be an ancestor: squash and rebase merges can replace it.
@@ -29,7 +29,7 @@ Reuse any previously versioned intake; do not create another planning PR for unc
 
 ## Record checkpoints
 
-- With commit authorization, commit scoped tracked changes after each applicable gate passes. On light, commit the reviewed GREEN change and closure. On full, commit start, approved architecture, approved tests/RED, reviewed GREEN implementation, documentation, and closure. Skip empty checkpoints and record the approval or waiver instead. With no commit authorization, retain review evidence and report which checkpoints remain uncommitted.
+- With commit authorization, commit scoped tracked changes after each applicable gate passes. On light, commit the reviewed GREEN change and closure. On full, commit start, approved architecture, approved tests/RED, reviewed GREEN implementation (including ordinary docs), any separate material documentation decision, and closure. Skip empty checkpoints and record the approval or waiver instead. With no commit authorization, retain review evidence and report which checkpoints remain uncommitted.
 - Keep local run evidence under `.sdlc/orchestrations/` out of commits. In separate repositories, commit ticket status, handoffs, and living docs in the repository that owns those files, on a dedicated branch. Do not push to its base to synchronize status. Record the planning and code revisions separately and use a linked companion PR for planning-repo changes when authorized; report what is still local or unmerged.
 - A RED-only commit is allowed locally after required test approvals if the repository permits it. Do not push a RED branch tip. If every published commit must be green, record approved RED evidence without making a standalone RED commit on the branch intended for publication; commit tests with the first reviewed GREEN implementation. If that branch already contains a RED commit, leave it intact and build a compliant branch from the agreed base without the failing checkpoint; never rewrite shared history or force-push. Verify the resulting publishable revisions and refresh affected approvals before offering publication.
 

@@ -14,9 +14,9 @@ Title:
 Work Type: Feature | Bug | Enhancement | Tech Debt
 Traceability Mode: Epic-Linked | Standalone
 Owner:
-Status (must match frontmatter `status`): Draft | Ready | In Progress | Blocked | Done | Cancelled
 
 Project Note: [[...]]
+Source intake: [[...]]
 Ticket Note Links (optional):
 - [[...]]
 
@@ -89,6 +89,7 @@ Architecture-ready condition (optional, not a formal status):
 - [ ] Handoff notes are concise and ticket-specific.
 
 ## Definition of Ready Checklist
+- [ ] Source intake is linked and records explicit user confirmation for this scope.
 - [ ] The linked intake confirms the Demo contract. If this is a prerequisite, Notes identify the increment it unblocks and the dependency evidence it must produce.
 - [ ] User story includes actor + behavior + outcome.
 - [ ] Constraints/assumptions are listed.

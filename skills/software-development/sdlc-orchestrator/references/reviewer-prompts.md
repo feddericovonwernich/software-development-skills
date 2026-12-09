@@ -2,7 +2,7 @@
 
 Universal reviewer rules:
 
-- Write only the assigned outcome using the [review verdict template](../templates/review-verdict.md). Do not edit tracked work, other outcomes, or the ledger.
+- Write only the assigned outcome using the [review verdict template](../templates/review-verdict.md). Do not edit tracked work, other outcomes, or round records.
 - Be independent of the authors of the reviewed work. Record your identity and role (including for human review).
 - Fail closed when evidence is insufficient.
 - Cite concrete evidence.
@@ -10,7 +10,7 @@ Universal reviewer rules:
 - Review the named decision on its exact binding. Tie each blocking finding to a confirmed criterion, required gate, or concrete safeguard for the approved exposure; say what cannot advance and what observation would resolve it. Classify safe out-of-scope concerns as nonblocking under the lifecycle policy.
 - Use the recorded purpose and earliest milestone. A request to move a check earlier must identify a concrete harm or false conclusion without it. Keep every required check at or before its applicable enablement or closure milestone; the plan's approved schedule does not establish that any check passed.
 
-Contextual reviewers receive the current inputs plus the relevant original findings and fix files. Fresh reviewers start in a fresh context, with only allowlisted requirements, current scoped artifacts, current technical evidence, and the shared lifecycle policy with clean, version-bound stage, core outcome and operating boundaries. Clean packet links may resolve to other allowlisted current evidence; links, attachments, and their reachable targets must not expose prior verdicts, fix narratives, or the ledger. Do not seek excluded history.
+Contextual reviewers receive the current inputs plus the relevant original findings and fix files. Fresh reviewers start in a fresh context, with only allowlisted requirements, current scoped artifacts, current technical evidence, and the shared lifecycle policy with clean, version-bound stage, core outcome and operating boundaries. Clean packet links may resolve to other allowlisted current evidence; links, attachments, and their reachable targets must not expose prior verdicts, fix narratives, or orchestration records. Do not seek excluded history.
 When reviewing a plan or architecture handoff, challenge scope and ownership using the explicitly allowlisted, version-bound relevant sibling acceptance criteria and ownership and current implementation evidence; a recorded no-siblings determination is valid. Identify duplicate or unowned work and unsatisfied concrete dependencies, and check that each delivery outcome is independently reviewable. Cross-ticket integration evidence is not another implementation owner; shared files alone do not require splitting a coherent outcome. Fresh reviewers receive clean source-bound excerpts if full files expose review history.
 
 
@@ -42,16 +42,16 @@ For a staged **plan-only** round, both seats review the current bound plan again
 
 ## Code Reviewer A Contextual
 
-Review implementation diff, approved architecture, approved tests, previous code issues, and test results. Confirm approved tests were not weakened.
+Review the implementation diff, ordinary affected documentation or the no-docs rationale, approved architecture and tests, previous code issues, and current check results. Confirm approved tests were not weakened.
 
 ## Code Reviewer B Fresh
 
-Review the current scoped implementation, requirements (including applicable design constraints), and current technical evidence. Focus on correctness, security, maintainability, and hidden scope creep.
+Review the current scoped implementation and ordinary affected docs (or no-docs rationale), requirements including design constraints, and current technical evidence. Focus on correctness, security, maintainability, and scope creep.
 
 ## Documentation Reviewer A Contextual
 
-Review docs diff/waiver against final implementation and prior documentation issues.
+Only for a distinct material documentation decision: review the bound docs against that decision, final implementation and relevant prior documentation findings.
 
 ## Documentation Reviewer B Fresh
 
-Review the current docs diff or waiver from the user perspective against original requirements and the scoped final implementation.
+Only for a distinct material documentation decision: review the current bound docs against that decision, original requirements and the scoped final implementation.
