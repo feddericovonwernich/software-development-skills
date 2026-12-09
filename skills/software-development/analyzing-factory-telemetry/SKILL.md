@@ -54,6 +54,8 @@ For investigation queries, reuse the same fixed GET endpoint and auth handling w
 3. **Reconstruct the observed sequence.** Join on run, ticket, assignment, and attempt; use native observation parent IDs to attribute descendant model and tool calls. Read launch, execution, and validated handoff separately. If the same record ID is replayed, count it once. Missing schema fields, partial exports, and unobserved activity are evidence gaps, not negative findings.
 4. **Compare like with like.** Keep workflow, inputs, revision, and attempt boundaries explicit. State the denominator, cite the observation IDs or scoped record references that support the answer, and separate what was observed from what you infer. Name the evidence that would change the conclusion.
 
+When a managed A assignment links to an unambiguous native `AGENT` observation, use its projected `sessionId` to resolve `session://<sessionId>` locally only when authorized. Verify run, ticket, assignment and attempt against the original dispatch and locate the recorded user-entry ID (`dispatch_turn_id`). Inspect only that assignment's turns; the rest of the same session is not evidence for this attempt. Missing transcripts, missing anchors and conflicting links are unknown, not evidence of isolation. Use approved targeted I/O only and do not expose raw responses, credentials or sensitive fields.
+
 ## Choose evidence for the question
 
 | Question | Start with | Don’t conclude from that alone |

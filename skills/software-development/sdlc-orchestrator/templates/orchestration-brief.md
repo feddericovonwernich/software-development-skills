@@ -1,6 +1,12 @@
-# Orchestration Brief
+# Ticket Run
 
 Run ID: `<date>-<project>-<ticket-group>`
+Ticket ID: `<canonical ticket>`
+Layout: `round-first-v1`
+Recorded delivery root and locator: `<absolute root and exact record link>`
+Factory index: `<absolute factory-run.md link, or standalone>`
+Review ledger: `<link>`
+Final verification: `<exact report link; retain earlier reports if superseded>`
 Project slug: `<project>`
 Planning repository/base/branch: `<checkout and refs>`
 Implementation repository/base/branch: `<checkout and refs>`
@@ -55,6 +61,14 @@ Checkpoint commits follow `git-workspace-delivery`, including authorization, emp
 | Implementation | `feat: implement <ticket-group>` | Code reviewers A/B + GREEN |
 | Documentation | `docs: update user-facing docs for <ticket-group>` | Docs reviewers A/B |
 | Closure | `chore(tickets): close implemented tickets for <ticket-group>` | Final Integration Gate |
+
+## Gate Rounds
+
+| Gate | Scope | Round | Round record |
+|---|---|---|---|
+| `<canonical gate>` | `<ticket, plan, slice ID, or cumulative>` | `<gate round>` | `<round.md link>` |
+
+Status and accepted originals live in the round record; use this table to navigate to it.
 
 ## Blockers
 

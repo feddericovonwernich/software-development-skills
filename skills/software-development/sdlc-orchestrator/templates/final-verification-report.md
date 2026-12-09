@@ -3,7 +3,8 @@
 Run ID: `<run id>`
 Project: `<project>`
 Path: `<light | full>`
-Review evidence: `<accepted original outcome and verdict paths with exact artifact and evidence bindings; ledger index reference if useful>`
+Ticket brief and ledger: `<links>`
+Review evidence: `<round links and accepted original outcome/verdict paths with expected SHA-256 and exact artifact/evidence bindings>`
 Durable closure decision: `<log entry reference, or none>`
 Final verdict: `APPROVED | BLOCKED | CANCELLED`
 Git handoff: `<repository/branch and verified revision; local-only, pushed, or PR URL>`

@@ -38,7 +38,9 @@ export OTEL_RESOURCE_ATTRIBUTES="$OTEL_RESOURCE_ATTRIBUTES,software_factory.sche
 assignment=${SOFTWARE_FACTORY_ASSIGNMENT_ID:-}
 if [[ -n $assignment ]]; then
     [[ $assignment =~ ^[a-zA-Z0-9_-]{1,96}$ ]] || fail
-    export OTEL_RESOURCE_ATTRIBUTES="$OTEL_RESOURCE_ATTRIBUTES,software_factory.assignment_id=$assignment"
+    if [[ -z ${SOFTWARE_FACTORY_REVIEW_START:-} ]]; then
+        export OTEL_RESOURCE_ATTRIBUTES="$OTEL_RESOURCE_ATTRIBUTES,software_factory.assignment_id=$assignment"
+    fi
 fi
 mode=${SOFTWARE_FACTORY_WORKFLOW_MODE:-}
 if [[ -n $mode ]]; then
@@ -53,7 +55,9 @@ if [[ -n $version ]]; then
 fi
 if [[ -n $attempt ]]; then
     [[ $attempt =~ ^[1-9][0-9]{0,5}$ ]] || fail
-    export OTEL_RESOURCE_ATTRIBUTES="$OTEL_RESOURCE_ATTRIBUTES,software_factory.attempt=$attempt"
+    if [[ -z ${SOFTWARE_FACTORY_REVIEW_START:-} ]]; then
+        export OTEL_RESOURCE_ATTRIBUTES="$OTEL_RESOURCE_ATTRIBUTES,software_factory.attempt=$attempt"
+    fi
 fi
 if [[ -n ${SOFTWARE_FACTORY_TICKET_ID:-} ]]; then
     ticket_encoded=

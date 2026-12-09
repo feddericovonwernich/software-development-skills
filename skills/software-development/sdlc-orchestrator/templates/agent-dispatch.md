@@ -1,10 +1,12 @@
 # Agent Dispatch
 
-Save under the run root as `dispatch/<gate>-<round>-<role>[-<seat>].md`. Use a seat suffix for parallel assignments of the same role. All run paths below are relative to the run root; label repository paths with their repository.
+Write `dispatch.md` at the exact role/seat attempt path chosen by the orchestrator. Use the same assignment key and attempt in the dispatch and original outcome. Label absolute input and output paths with their repository where applicable.
+
+Run / Ticket: `<run ID> / <canonical ticket ID>`
 
 Assignment: `<gate>-<round>-<role>[-<seat>]`
 
-Gate / Round / Role: `<gate> / <round> / <role>`
+Gate / Scope / Round / Role / Attempt: `<canonical gate> / <scope> / <round> / <role or seat> / <attempt>`
 
 Assigned to: `<worker or independent reviewer identity>`
 
@@ -28,7 +30,7 @@ Evidence output paths, if authorized: `<scoped snapshot/diff and check-output pa
 
 Required checks: `<commands or review checks and expected evidence>`
 
-Outcome: `outcomes/<same assignment key>.md`
+Outcome: `<exact absolute attempt path to outcome.md or verdict.md>`
 
 Outcome template: `<choose the applicable template below>`
 

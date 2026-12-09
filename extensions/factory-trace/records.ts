@@ -60,7 +60,7 @@ export function emitWorkflowRecord(kind: string, json: string, run: string, tick
   }
   if (kind === 'review_pair') fields.review_pair_id = fingerprint(run, ticket, fields.gate!, fields.round!, fields.review_binding_id!);
   const recordId = fingerprint(run, ticket, kind, JSON.stringify(Object.entries(fields).sort(([a], [b]) => a.localeCompare(b))));
-  const attributes: Record<string, string | number | boolean> = { ...fields, record_id: recordId };
+  const attributes: Record<string, string | number | boolean> = { ...fields, 'ticket.id': ticket, record_id: recordId };
   if (fields.round) attributes.round = Number(fields.round);
   if (fields.attempt) attributes.attempt = Number(fields.attempt);
   if (fields.actionable) attributes.actionable = fields.actionable === 'true';
