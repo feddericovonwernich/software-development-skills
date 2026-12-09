@@ -8,6 +8,8 @@ Author: `<independent reviewer identity and role>`
 
 Status: `COMPLETE | BLOCKED`
 
+Decision and binding: `<decision named in the dispatch, criteria, and exact bound requirements, artifact and technical evidence reviewed>`
+
 Artifact: `<exact reviewed commit SHA and scope, or reviewed snapshot/diff paths and digests; if unavailable, none + reason>`
 
 Evidence: `<reviewed technical evidence paths and hashes, or none + reason>`
@@ -16,7 +18,7 @@ Blockers: `<what prevents review from completing, or none>`
 
 Verdict: `APPROVED | REQUEST_CHANGES | BLOCKED`
 
-Approved content: `<exact artifact and evidence bindings above, only for APPROVED; otherwise none>`
+Approved content: `<decision and exact binding above, only for APPROVED; otherwise none>`
 
 `COMPLETE` with `REQUEST_CHANGES` records a completed review, not approval. Use `BLOCKED` for both fields if missing or insufficient inputs prevent a verdict on the merits.
 
@@ -26,8 +28,8 @@ Approved content: `<exact artifact and evidence bindings above, only for APPROVE
 
 ## Required fixes
 
-Tie required fixes to a confirmed criterion, required gate, or concrete safeguard. Record safe out-of-scope concerns as nonblocking findings.
+Tie each blocking finding to a confirmed criterion, required gate, or concrete safeguard. Record safe out-of-scope concerns as nonblocking findings.
 
-- `<finding IDs and required changes/checks, or none>`.
+- `<finding ID; criterion, gate, or safeguard; what cannot advance; required correction and observable result that resolves it, or none>`.
 
 Ticket status recommendation: `<keep In Progress | mark Blocked | ready for next gate or closure>`

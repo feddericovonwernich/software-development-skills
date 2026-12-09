@@ -12,7 +12,14 @@ Assigned to: `<worker or independent reviewer identity>`
 
 Ticket and acceptance criteria: `<ticket path + version; criterion IDs and required behavior>`
 
-Objective: `<work or review decision required>`
+Objective: `<work required; for review, the one decision this gate and scope must make>`
+
+Expected observation: `<result or technical evidence that resolves the work or review decision>`
+
+Purpose: `<functional proof, operational verification, or harness preflight; for a plan or cumulative review, label its checks>`
+
+Milestone this decision or check blocks and why: `<earliest existing milestone and concrete dependency or risk>`
+
 Application lifecycle: `<recorded stage, core outcome, agreed operating boundaries and application lifecycle policy reference>`
 
 
@@ -27,6 +34,8 @@ For a fresh reviewer, include only current requirements, scoped artifact, curren
 Editable work paths: `<specific paths, or none; always none for reviewers>`
 
 Evidence output paths, if authorized: `<scoped snapshot/diff and check-output paths, or none>`
+
+Permitted effects: `<explicitly authorized effects and bounds, or none; a review decision grants no execution authority>`
 
 Required checks: `<commands or review checks and expected evidence>`
 
@@ -45,7 +54,7 @@ Stop conditions: `<completion criteria, missing inputs, failed checks or boundar
 ## Choosing an outcome template
 
 - Architect: prepend the [common outcome header](agent-outcome.md#common-header) to the proposed handoff using the [existing architecture references template](../../project-architecture-design/references/templates/ticket-architecture-references.template.md). Bind the proposal and living docs to exact content; record implementation blockers, not an approved handoff.
-- Test author: [RED test matrix](test-matrix.md).
+- Test author: [test matrix](test-matrix.md).
 - Implementer, fixer or documentation author: [agent outcome](agent-outcome.md).
 - Reviewer: [review verdict](review-verdict.md).
 
