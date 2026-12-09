@@ -141,14 +141,15 @@ def round_paths(record, gate, round_number, scope, role, attempt, worktree):
         raise ValueError("Scope must be plan or a recorded slice-NN")
     if (role is None) != (attempt is None):
         raise ValueError("Role and attempt are required together")
-    root = open_run(record, worktree)["delivery_root"]
+    delivery = open_run(record, worktree)
+    root = delivery["delivery_root"]
     directory = canonical(root / gate / (scope or "") / f"round-{round_number:02}")
     result = {"round": directory / "round.md", "artifact": directory / "artifact", "evidence": directory / "evidence"}
     if role:
         attempt_dir = canonical(directory / LANES[role] / f"attempt-{attempt:02}")
         result.update(dispatch=attempt_dir / "dispatch.md",
                       outcome=attempt_dir / ("verdict.md" if LANES[role].startswith("review/") else "outcome.md"))
-    return {key: canonical(path) for key, path in result.items()}
+    return {**{key: canonical(path) for key, path in result.items()}, "run": delivery["run"], "ticket": delivery["ticket"]}
 
 
 def verify(root, path, digest):

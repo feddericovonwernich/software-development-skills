@@ -61,14 +61,20 @@ test.each([
   delete process.env.SOFTWARE_FACTORY_WORKER_NAME;
   process.env.XDG_STATE_HOME = "/state with 'quote";
   process.env.HERDR_WORKSPACE_ID = 'w7';
-  const fixture = name === 'herdr_ticket_spawn' ? setupLayout() : undefined;
+  const isTicket = name === 'herdr_ticket_spawn';
+  const fixture = setupLayout(isTicket ? 1 : 2);
+  if (!isTicket) {
+    process.env.SOFTWARE_FACTORY_DELIVERY_RECORD = fixture.record;
+    process.env.SOFTWARE_FACTORY_TICKET_ID = fixture.ticket;
+  }
   const calls: string[][] = [];
   let reviewPanes = 3;
+  let failReviewPrompt = false;
   spyOn(Bun, 'spawn').mockImplementation(((args: string[]) => {
     if (args[0] === 'python3') return layoutProcess(args);
     calls.push(args);
     const cmd = args.slice(1, 3).join(' ');
-    const result = cmd === 'worktree create' ? { workspace: { workspace_id: 'w7' }, root_pane: { pane_id: 'w7:p1' }, worktree: { path: fixture?.worktree } }
+    const result = cmd === 'worktree create' ? { workspace: { workspace_id: 'w7' }, root_pane: { pane_id: 'w7:p1' }, worktree: { path: fixture.worktree } }
       : cmd === 'tab list' ? { tabs: role ? [{ label: 'Review', tab_id: 'w7:t1', pane_count: reviewPanes, workspace_id: 'w7' }] : [] }
       : cmd === 'tab create' ? { root_pane: { pane_id: 'w7:p2' } }
       : cmd === 'pane list' ? { panes: [{ tab_id: 'w7:t1', pane_id: 'w7:p10' }] }
@@ -79,8 +85,8 @@ test.each([
       ] } }
       : cmd === 'pane split' ? { pane: { pane_id: `w7:p${10 + reviewPanes++}` } }
       : cmd === 'agent get' ? { agent: { agent_status: 'idle' } } : {};
-    if (fixture && cmd === 'agent prompt') expect(JSON.parse(readFileSync(fixture.record, 'utf8')).delivery_root).toBe(fixture.root);
-    const failed = failPrompt && cmd === 'agent prompt';
+    if (isTicket && cmd === 'agent prompt') expect(JSON.parse(readFileSync(fixture.record, 'utf8')).delivery_root).toBe(fixture.root);
+    const failed = (failPrompt || failReviewPrompt) && cmd === 'agent prompt';
     return { stdout: JSON.stringify({ result }), stderr: failed ? 'timeout' : '', exited: Promise.resolve(failed ? 1 : 0) };
   }) as typeof Bun.spawn);
   type Tool = { name: string; execute: (id: string, params: Record<string, string>, signal: undefined, update: undefined, ctx: { cwd: string }) => Promise<{ content: { text: string }[] }> };
@@ -93,17 +99,28 @@ test.each([
   const provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter })] });
   trace.setGlobalTracerProvider(provider);
   const span = provider.getTracer('test').startSpan('factory');
-  const params = { name: 'ticket_a', ticket: fixture?.ticket ?? 'PAY-1', repository: fixture?.planning ?? '/repo',
-    branch: 'feature/pay', base: 'main', dispatch: fixture?.dispatch ?? '/dispatch file', model, ...(role ? { role } : {}),
-    ...(fixture ? { factory_run: fixture.factory_run } : {}), gate: 'code', round: '1', assignment_role: 'reviewer',
-    attempt: fixture ? '1' : '2', workflow_version: 'sdlc-v1', review_mode: 'fresh' };
-  const run = (workerName = params.name) => tools.get(name)!.execute('call', { ...params, name: workerName, assignment_id: `code-1-review-${workerName}` }, undefined, undefined, { cwd: '/other' });
+  const params = { name: 'ticket_a', ticket: fixture.ticket, repository: fixture.planning, branch: 'feature/pay', base: 'main', model,
+    factory_run: fixture.factory_run, attempt: isTicket ? '1' : '2', workflow_version: 'sdlc-v1' };
+  const run = (workerName = params.name) => {
+    if (isTicket) return tools.get(name)!.execute('call', { ...params, dispatch: fixture.dispatch }, undefined, undefined, { cwd: fixture.planning });
+    const round = workerName === params.name ? '1' : '2';
+    const directory = join(fixture.root, `code/round-0${round}`);
+    const attempt = join(directory, role ? 'review/fresh-b' : 'author', 'attempt-02');
+    mkdirSync(attempt, { recursive: true });
+    const dispatch = join(attempt, 'dispatch.md');
+    writeFileSync(dispatch, 'worker assignment');
+    writeFileSync(join(directory, 'round.md'), 'recorded attempt');
+    const assignment = { name: workerName, gate: 'code', round, assignment_id: `code-1-review-${workerName}`,
+      ...(role ? { role, review_mode: 'fresh', assignment_role: 'reviewer' } : { assignment_role: 'author' }) };
+    return tools.get(name)!.execute('call', { ...params, ...assignment, dispatch }, undefined, undefined, { cwd: fixture.worktree });
+  };
   // Supply the active factory span to the tool.
   context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
   if (failPrompt) {
     await expect(context.with(trace.setSpan(context.active(), span), () => run())).rejects.toThrow('inspect before retrying');
     expect(calls.some(call => call[1] === 'workspace' && call[2] === 'close')).toBe(false);
-    expect(existsSync(fixture!.record)).toBe(true);
+    expect(existsSync(fixture.record)).toBe(true);
+    expect(existsSync(`${fixture.dispatch}.launch.json`)).toBe(true);
     await expect(context.with(trace.setSpan(context.active(), span), () => run())).rejects.toThrow('already assigned');
     expect(calls.filter(call => call[2] === 'prompt')).toHaveLength(1);
   } else {
@@ -118,8 +135,9 @@ test.each([
       expect(command).toContain("/state with '\\''quote");
       expect(command).toContain(`SOFTWARE_FACTORY_DELIVERY_RECORD=${fixture!.record}`);
       expect(command).toContain('sdlc-herdr-orchestrator/SKILL.md');
-      const pinned = fixture!;
+      const pinned = fixture;
       process.env.SOFTWARE_FACTORY_DELIVERY_RECORD = pinned.record;
+      process.env.SOFTWARE_FACTORY_TICKET_ID = pinned.ticket;
       const round = join(pinned.root, 'tests/slice-02/round-03');
       const attempt = join(round, 'review/fresh-b/attempt-01');
       mkdirSync(attempt, { recursive: true });
@@ -132,7 +150,10 @@ test.each([
       writeFileSync(dispatch, 'review assignment');
       await expect(submit(dispatch)).rejects.toThrow('Write the round record');
       writeFileSync(join(round, 'round.md'), 'recorded attempt');
-      await submit(dispatch);
+      failReviewPrompt = true;
+      await expect(submit(dispatch)).rejects.toThrow('inspect before retrying');
+      failReviewPrompt = false;
+      await expect(submit(dispatch)).rejects.toThrow('already reserved');
       writeFileSync(join(attempt, 'verdict.md'), 'original verdict written before indexing');
       await expect(submit(dispatch)).rejects.toThrow('An original outcome already exists');
       expect(calls.filter(call => call[2] === 'prompt')).toHaveLength(2);
@@ -157,7 +178,7 @@ test.each([
       expect(create).toContain('SOFTWARE_FACTORY_ASSIGNMENT_ID=code-1-review-ticket_a');
     }
     expect(command).not.toContain('OTEL_EXPORTER_OTLP_TRACES_HEADERS');
-    expect(calls.find(call => call[1] === 'agent' && call[2] === 'prompt')![4]).toContain(params.dispatch);
+    expect(calls.find(call => call[1] === 'agent' && call[2] === 'prompt')![4]).toContain(isTicket ? fixture.dispatch : '/code/round-01/');
   }
   span.end();
   const launch = exporter.getFinishedSpans().find(item => item.name === 'factory.launch');
@@ -200,7 +221,13 @@ test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'valid'])('retry veri
     await expect(context.with(trace.setSpan(context.active(), span), run)).rejects.toThrow();
     expect(calls.some(call => call[1] === 'pane' && (call[2] === 'split' || call[2] === 'run'))).toBe(false);
   } else {
-    const response = await context.with(trace.setSpan(context.active(), span), run);
+    const results = await context.with(trace.setSpan(context.active(), span), () => Promise.allSettled([run(), run()]));
+    const success = results.find(result => result.status === 'fulfilled');
+    const failure = results.find(result => result.status === 'rejected');
+    expect(failure?.reason.message).toContain('already reserved');
+    const response = success!.value;
+    expect(calls.filter(call => call[2] === 'split')).toHaveLength(1);
+    expect(calls.filter(call => call[2] === 'prompt')).toHaveLength(1);
     expect(JSON.parse(response.content[0].text)).toMatchObject({ name: 'ticket_b', ticket: 'PAY-1', workspace: 'w7',
       pane: 'w7:p2', worktree: fixture.worktree, delivery: { record: fixture.record } });
     const split = calls.find(call => call[1] === 'pane' && call[2] === 'split')!;
@@ -246,6 +273,9 @@ test('standalone binding verifies the worktree and supplies the ticket to contex
   const span = provider.getTracer('test').startSpan('factory');
   const execute = (name: string, params: Record<string, string>, cwd = fixture.worktree) => context.with(
     trace.setSpan(context.active(), span), () => tools.get(name)!.execute('call', params, undefined, undefined, { cwd }));
+  await expect(execute('herdr_spawn', { name: 'unbound', dispatch: fixture.dispatch })).rejects.toThrow('verified delivery pin');
+  await expect(execute('herdr_review_continue', { name: 'unbound', dispatch: fixture.dispatch })).rejects.toThrow('verified delivery pin');
+  expect(calls).toHaveLength(0);
   await expect(execute('factory_bind_delivery', { record }, fixture.planning)).rejects.toThrow('does not match');
   const bound = await execute('factory_bind_delivery', { record });
   expect(JSON.parse(bound.content[0].text)).toMatchObject({ ticket: fixture.ticket, delivery_root: fixture.root });
@@ -262,9 +292,13 @@ test('standalone binding verifies the worktree and supplies the ticket to contex
   const verdict = join(attempt, 'verdict.md');
   writeFileSync(join(round, 'round.md'), 'recorded attempt');
   writeFileSync(dispatch, 'review assignment');
-  const params = { name: 'reviewer_a', role: 'review', assignment_role: 'reviewer', review_mode: 'contextual', review_scope: 'ticket',
-    assignment_id: 'code-a', gate: 'code', round: '1', attempt: '1', review_binding_id,
-    review_pair_id: pair.content[0].text, dispatch, verdict };
+  const unmanaged = { name: 'reviewer_a', role: 'review', assignment_role: 'reviewer', review_mode: 'contextual',
+    assignment_id: 'code-a', gate: 'code', round: '1', attempt: '1', dispatch };
+  const params = { ...unmanaged, review_scope: 'ticket', review_binding_id, review_pair_id: pair.content[0].text, verdict };
+  await expect(execute('herdr_spawn', unmanaged)).rejects.toThrow('Reviewer A requires a managed startup');
+  process.env.SOFTWARE_FACTORY_TICKET_ID = 'WRONG-1';
+  await expect(execute('herdr_spawn', params)).rejects.toThrow('does not match the active run and ticket');
+  process.env.SOFTWARE_FACTORY_TICKET_ID = fixture.ticket;
   await expect(execute('herdr_spawn', { ...params, verdict: join(attempt, 'wrong.md') })).rejects.toThrow('does not match the pinned attempt');
   expect(calls).toHaveLength(0);
   const worker = await execute('herdr_spawn', params);

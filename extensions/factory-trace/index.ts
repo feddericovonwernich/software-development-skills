@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { digest, emit, emitWorkflowRecord, fingerprint, id, ordinal } from './records';
 import { installAccessAudit } from './access';
 import { randomUUID } from 'node:crypto';
-import { lstatSync } from 'node:fs';
+import { lstatSync, writeFileSync } from 'node:fs';
 import { continueReview, installReviewWorker, prepareReview, reviewAttributes, reviewPrompt } from './continuation';
 import type { ReviewParams } from './continuation';
 
@@ -78,23 +78,38 @@ async function layout<T>(...args: string[]): Promise<T> {
 type LayoutNavigation = { layout: string; run: string; ticket: string; record: string; delivery_root: string;
   factory_run: string | null; ticket_run: string; ledger: string; verification: string };
 
+type DispatchPaths = { dispatch: string; outcome: string };
+
+function reserveAttempt(paths: DispatchPaths, name: string, assignment?: string) {
+  const claim = `${paths.dispatch}.launch.json`;
+  try {
+    writeFileSync(claim, JSON.stringify({ ...paths, name, assignment }), { flag: 'wx', mode: 0o600 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(`Dispatch attempt is already reserved; inspect ${claim} and reconcile before retrying`);
+    throw error;
+  }
+}
+
 async function checkRoundDispatch(cwd: string, params: {
-  gate?: string; round?: string; attempt?: string; assignment_role?: string; review_mode?: string;
+  assignment_id?: string; gate?: string; round?: string; attempt?: string; assignment_role?: string; review_mode?: string;
   review_scope?: string; round_scope?: string; dispatch: string; verdict?: string;
 }) {
   const record = process.env.SOFTWARE_FACTORY_DELIVERY_RECORD;
-  if (!record) return;
+  const ticket = process.env.SOFTWARE_FACTORY_TICKET_ID;
+  if (!record || !ticket) throw new Error('A verified delivery pin is required for worker dispatch; bind standalone runs with factory_bind_delivery');
   const reviewLanes: Record<string, string> = { contextual: 'contextual-a', fresh: 'fresh-b', independent: 'independent' };
   const role = params.assignment_role === 'reviewer' ? reviewLanes[params.review_mode ?? ''] : params.assignment_role === 'planner' ? 'author' : params.assignment_role;
-  if (!role || !params.gate || !params.round || !params.attempt) throw new Error('Pinned runs require a gate, round, role and attempt');
+  if (!role || !params.assignment_id || !params.gate || !params.round || !params.attempt) throw new Error('Pinned runs require an assignment, gate, round, role and attempt');
   const scope = params.review_scope === 'ticket' || params.review_scope === 'cumulative' ? undefined : params.review_scope;
   if (params.review_scope && params.round_scope && scope !== params.round_scope) throw new Error('Review and directory scope do not match');
   const roundScope = scope ?? params.round_scope;
-  const expected = await layout<{ round: string; dispatch: string; outcome: string }>('paths', record, params.gate, params.round,
+  const expected = await layout<DispatchPaths & { round: string; run: string; ticket: string }>('paths', record, params.gate, params.round,
     '--worktree', cwd, '--role', role, '--attempt', params.attempt, ...(roundScope ? ['--scope', roundScope] : []));
+  if (expected.run !== process.env.SOFTWARE_FACTORY_RUN_ID || expected.ticket !== ticket) throw new Error('Delivery pin does not match the active run and ticket');
   if (expected.dispatch !== params.dispatch || (params.verdict && params.verdict !== expected.outcome)) throw new Error('Dispatch or verdict does not match the pinned attempt');
   if (!await Bun.file(expected.round).exists() || !await Bun.file(expected.dispatch).exists()) throw new Error('Write the round record and original dispatch before submission');
   if (lstatSync(expected.outcome, { throwIfNoEntry: false })) throw new Error('An original outcome already exists; reconcile it instead of resubmitting');
+  return expected;
 }
 
 // A workspace has one ticket orchestrator. Serialize its parallel launches through
@@ -281,10 +296,11 @@ export default function (pi: ExtensionAPI) {
       }),
       async execute(_toolCallId, params, _signal, _update, ctx) {
         parentTrace();
-        await checkRoundDispatch(ctx.cwd, { ...params, assignment_role: 'reviewer', review_mode: 'contextual' });
+        const expected = await checkRoundDispatch(ctx.cwd, { ...params, assignment_role: 'reviewer', review_mode: 'contextual' });
         const result = await continueReview(ctx.cwd, params,
           async () => JSON.parse(await herdr(['agent', 'get', params.pane])).result.agent,
           async assignment => observeLaunch(reviewAttributes(assignment), async prompting => {
+            reserveAttempt(expected, params.name, params.assignment_id);
             prompting();
             try { await herdr(['agent', 'prompt', params.pane, reviewPrompt(assignment)]); }
             catch (error) { throw new Error(`Contextual reviewer ${params.name}: ${detail(error)}; inspect before retrying`); }
@@ -297,7 +313,7 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: 'herdr_spawn',
     label: 'Start traced Herdr worker',
-    description: 'Start a fresh traced OMP worker in a role tab in the current Herdr workspace and prompt it to follow a dispatch file. Role is planning, implementation (default), or review. Each tab holds at most four worker panes.',
+    description: 'Start a traced worker for an attempt in the pinned ticket delivery worktree. Role selects the planning, implementation (default), or review tab.',
     parameters: pi.zod.object({
       name: pi.zod.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),
       dispatch: pi.zod.string().min(1),
@@ -323,15 +339,17 @@ export default function (pi: ExtensionAPI) {
     async execute(_toolCallId, params, _signal, _update, ctx) {
       const fields = Object.fromEntries(assignmentFields.flatMap(key => params[key] ? [[key, key === 'round' || key === 'attempt' ? Number(params[key]) : params[key]]] : []));
       const traceparent = parentTrace();
-      await checkRoundDispatch(ctx.cwd, params);
+      const expected = await checkRoundDispatch(ctx.cwd, params);
       const ticket = process.env.SOFTWARE_FACTORY_TICKET_ID;
       if (ticket) fields['ticket.id'] = ticket;
-      const managed = params.review_scope !== undefined || params.verdict !== undefined ||
-        params.restart_from !== undefined || params.restart_approval !== undefined;
-      if (managed && (params.review_mode !== 'contextual' || params.assignment_role !== 'reviewer' || params.role !== 'review' || !params.verdict)) throw new Error('Only a contextual reviewer can start a review series');
+      const managed = params.review_mode === 'contextual';
+      if (managed && (params.assignment_role !== 'reviewer' || params.role !== 'review' || !params.review_scope || !params.verdict ||
+          !params.review_pair_id || !params.review_binding_id)) throw new Error('Reviewer A requires a managed startup with scope, pair, binding and verdict');
+      if (!managed && (params.review_scope || params.verdict || params.restart_from || params.restart_approval)) throw new Error('Only a contextual reviewer can start a review series');
       const review = managed ? prepareReview(ctx.cwd, params as ReviewParams) : undefined;
       const session = randomUUID();
       return observeLaunch({ ...fields, ...(review ? reviewAttributes(review.assignment) : {}) }, async prompting => {
+        reserveAttempt(expected, params.name, params.assignment_id);
         const command = `exec ${quote(wrapper)}${modelArg(params.model)} ${quote(`--session-id=${session}`)}`;
         const state = process.env.XDG_STATE_HOME || `${process.env.HOME}/.local/state`;
         const env = ['--env', `XDG_STATE_HOME=${state}`, '--env', `SOFTWARE_FACTORY_RUN_ID=${process.env.SOFTWARE_FACTORY_RUN_ID}`, '--env', `SOFTWARE_FACTORY_TRACEPARENT=${traceparent}`, '--env', `SOFTWARE_FACTORY_WORKER_NAME=${params.name}`];
@@ -385,7 +403,7 @@ export default function (pi: ExtensionAPI) {
         const traceparent = parentTrace();
         const run = process.env.SOFTWARE_FACTORY_RUN_ID!;
         const attempt = params.attempt ?? '1';
-        const planned = await layout<{ record: string; dispatch: string; outcome: string }>(
+        const planned = await layout<DispatchPaths & { record: string }>(
           'factory', run, params.ticket, params.factory_run, '--attempt', attempt);
         if (params.dispatch !== planned.dispatch || !await Bun.file(planned.dispatch).exists() ||
             lstatSync(planned.outcome, { throwIfNoEntry: false })) throw new Error('Factory dispatch is missing, mismatched, or already has an outcome');
@@ -416,6 +434,7 @@ export default function (pi: ExtensionAPI) {
           }
           navigation = await layout<LayoutNavigation>('open', planned.record, '--worktree', worktree);
           if (navigation.run !== run || navigation.ticket !== params.ticket) throw new Error('Pinned delivery identity does not match the ticket');
+          reserveAttempt(planned, params.name);
           const splitArgs = ['pane', 'split', '--pane', params.pane, '--direction', 'right', '--cwd', worktree];
           for (const value of env) splitArgs.push('--env', value);
           let split: { result: { pane: { pane_id: string, workspace_id: string } } };
@@ -427,6 +446,7 @@ export default function (pi: ExtensionAPI) {
           pane = split.result.pane.pane_id;
           if (split.result.pane.workspace_id !== workspace || pane === params.pane) throw new Error(`Unexpected split pane ${pane}; workspace ${workspace} preserved; inspect before retrying`);
         } else {
+          reserveAttempt(planned, params.name);
           const created: { result: { workspace: { workspace_id: string }, root_pane: { pane_id: string }, worktree: { path: string } } } = JSON.parse(await herdr(['worktree', 'create', '--cwd', params.repository, '--branch', params.branch, '--base', params.base, '--label', params.name, '--no-focus']));
           workspace = created.result.workspace.workspace_id;
           pane = created.result.root_pane.pane_id;
