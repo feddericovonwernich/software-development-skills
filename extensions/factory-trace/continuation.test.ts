@@ -96,6 +96,9 @@ test('two corrections retain one verified session and isolate execution, audit, 
   // The original exists, but loss of the live host or a stale predecessor digest never submits work.
   await expect(continueReview(cwd, { ...params(2), preceding_verdict_digest: sha('stale') }, live, submit)).rejects.toThrow('did not verify');
   await expect(continueReview(cwd, params(2), async () => ({ ...await live(), agent_session: undefined }), submit)).rejects.toThrow('not the recorded settled');
+  process.env.HERDR_WORKSPACE_ID = 'w2';
+  await expect(continueReview(cwd, params(2), live, submit)).rejects.toThrow('not the recorded settled');
+  process.env.HERDR_WORKSPACE_ID = 'w1';
   const retained = `${first.assignment.verdict}.retained`;
   renameSync(first.assignment.verdict, retained);
   symlinkSync(retained, first.assignment.verdict);
@@ -180,6 +183,7 @@ test.each([true, false])('recovery preserves originals and permits pane-loss rep
     await expect(prepareReview(cwd, params, lost)).rejects.toThrow('still live');
     child.kill();
     await child.exited;
+    process.env.HERDR_WORKSPACE_ID = 'w2';
     if (!settled) {
       await expect(prepareReview(cwd, params, lost)).rejects.toThrow('verdict did not verify');
       const restart_approval = join(root, 'owner-answer.json');
@@ -195,6 +199,9 @@ test.each([true, false])('recovery preserves originals and permits pane-loss rep
     await expect(prepareReview(cwd, params, async () => { throw new Error('inventory unavailable'); })).rejects.toThrow('inventory unavailable');
     await expect(prepareReview(cwd, { ...params, restart_from: `${first.path}.copy` }, lost)).rejects.toThrow('latest reservation');
     await expect(prepareReview(cwd, { ...params, preceding_verdict_digest: sha('wrong original') }, lost)).rejects.toThrow('verdict did not verify');
+    const sameRound = { ...params, round: '1', attempt: '2' };
+    await expect(prepareReview(cwd, { ...sameRound, review_pair_id: first.assignment.review_pair_id }, lost)).rejects.toThrow('new round');
+    await expect(prepareReview(cwd, { ...sameRound, review_binding_id: first.assignment.review_binding_id }, lost)).rejects.toThrow('new round');
     expect(existsSync(join(dirname(first.path), 'review-1.1.next.json'))).toBe(false);
     const replacement = await prepareReview(cwd, params, lost);
     expect(replacement.assignment).toMatchObject({ preceding_assignment_id: 'review-1', preceding_attempt: '1',
@@ -203,7 +210,7 @@ test.each([true, false])('recovery preserves originals and permits pane-loss rep
     await expect(prepareReview(cwd, params, lost)).rejects.toThrow('latest reservation');
     const newSession = '01910000-0000-7000-8000-000000000001';
     Object.assign(process.env, { SOFTWARE_FACTORY_REVIEW_START: replacement.path, SOFTWARE_FACTORY_REVIEW_SESSION: newSession,
-      SOFTWARE_FACTORY_WORKER_NAME: params.name, HERDR_PANE_ID: 'w1:p2' });
+      SOFTWARE_FACTORY_WORKER_NAME: params.name, HERDR_PANE_ID: 'w2:p1' });
     const { exporter, journal, fire } = worker();
     const prompt = reviewPrompt(replacement.assignment);
     expect(fire('input', { source: 'interactive', text: prompt })).toEqual([{ handled: true }]);
@@ -232,16 +239,18 @@ test('other restart paths require a bound owner decision and positive pre-prompt
   const root = fixture();
   const first = await prepareReview(cwd, assignment(root, 1, 'reviewer_a'));
   const replacement = { ...assignment(root, 2, 'reviewer_a_replacement'), restart_from: first.path,
+    round: '1', attempt: '2', review_pair_id: first.assignment.review_pair_id, review_binding_id: first.assignment.review_binding_id,
     restart_approval: join(root, 'owner-answer.json') };
   const approval = approvalFor(first, replacement);
   writeFileSync(replacement.restart_approval, JSON.stringify(approval));
   await expect(prepareReview(cwd, replacement)).rejects.toThrow('writer state is ambiguous');
   recordReviewNotSubmitted(first, { pane: 'w1:p1', name: first.assignment.name, workspace: 'w1', session });
-  writeFileSync(replacement.restart_approval, JSON.stringify({ ...approval, attempt: '2' }));
+  writeFileSync(replacement.restart_approval, JSON.stringify({ ...approval, attempt: '3' }));
   await expect(prepareReview(cwd, replacement)).rejects.toThrow('not bound');
   writeFileSync(replacement.restart_approval, JSON.stringify(approval));
   const restarted = await prepareReview(cwd, replacement);
-  expect(restarted.assignment).toMatchObject({ restart_reason: 'owner_approved', restart_approval_digest: sha(JSON.stringify(approval)) });
+  expect(restarted.assignment).toMatchObject({ round: '1', attempt: '2', review_binding_id: first.assignment.review_binding_id,
+    restart_reason: 'owner_approved', restart_approval_digest: sha(JSON.stringify(approval)) });
 });
 
 test.each([false, true])('fresh review telemetry marks only terminal settlement, not shutdown (settled: %s)', settled => {

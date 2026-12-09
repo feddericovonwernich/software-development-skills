@@ -41,3 +41,17 @@ test('unavailable settlement endpoints stay unknown for the selected attempt', (
   }
   expect(compareReviews([...observations, current]).pairs[0]?.seats[1]?.elapsed_ms).toBe(10);
 });
+
+test('fresh usage includes only descendants of the review assignment', () => {
+  const assignment = { ...row('fresh-assignment', 'factory.assignment', {
+    ...seat('fresh'), assignment_settled: true,
+  }, 20, 50), traceId: 'trace' };
+  const agent = { id: 'fresh-agent', type: 'AGENT', traceId: 'trace', parentObservationId: assignment.id };
+  const generation = { id: 'fresh-generation', type: 'GENERATION', traceId: 'trace', parentObservationId: agent.id,
+    metadata: { 'resourceAttributes.software_factory.assignment_id': 'fresh', 'resourceAttributes.software_factory.attempt': 1 },
+    usageDetails: { total: 5 }, costDetails: { total: 0.5 }, totalCost: 0.5 };
+  const later = { ...generation, id: 'later-generation', parentObservationId: 'launch-parent', usageDetails: { total: 90 }, totalCost: 9 };
+  const rows = [expected, handoff('fresh', 90), assignment, generation, later];
+  expect(compareReviews(rows).pairs[0]?.seats[1]).toMatchObject({ elapsed_ms: 30, tokens: null, cost_usd: null });
+  expect(compareReviews([...rows, agent]).pairs[0]?.seats[1]).toMatchObject({ elapsed_ms: 30, tokens: 5, cost_usd: 0.5 });
+});

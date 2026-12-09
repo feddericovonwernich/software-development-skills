@@ -80,7 +80,7 @@ export function compareReviews(observations: Observation[]) {
       const session = assignmentSpan && attr(assignmentSpan, 'host_session_id');
       const nativeAgents: Observation[] = [];
       const linkedGenerations: Observation[] = [];
-      if (managed && assignmentSpan.traceId && typeof session === 'string' && session) {
+      if (assignmentSpan?.traceId && (!managed || (typeof session === 'string' && session))) {
         const seenDescendants = new Set([assignmentSpan.id]);
         const queue = (children.get(`${assignmentSpan.traceId}:${assignmentSpan.id}`) ?? []).map(row => ({ row, linked: false }));
         for (const { row, linked } of queue) {
@@ -89,13 +89,13 @@ export function compareReviews(observations: Observation[]) {
           const explicitAssignment = attr(row, 'assignment_id') ?? resource(row, 'software_factory.assignment_id');
           const explicitAttempt = attr(row, 'attempt') ?? resource(row, 'software_factory.attempt');
           if ((explicitAssignment && explicitAssignment !== assignment) || (explicitAttempt && String(explicitAttempt) !== String(attempt)) ||
-              (row.type === 'AGENT' ? row.sessionId !== session : row.sessionId && row.sessionId !== session)) continue;
-          if (row.type === 'AGENT') nativeAgents.push(row);
-          if (linked && row.type === 'GENERATION') linkedGenerations.push(row);
+              (managed && (row.type === 'AGENT' ? row.sessionId !== session : row.sessionId && row.sessionId !== session))) continue;
+          if (managed && row.type === 'AGENT') nativeAgents.push(row);
+          if ((!managed || linked) && row.type === 'GENERATION') linkedGenerations.push(row);
           for (const child of children.get(`${assignmentSpan.traceId}:${row.id}`) ?? []) queue.push({ row: child, linked: linked || row.type === 'AGENT' });
         }
       }
-      const generations = managed ? nativeAgents.length === 1 ? linkedGenerations : [] : current.filter(row => row.type === 'GENERATION');
+      const generations = !managed || nativeAgents.length === 1 ? linkedGenerations : [];
       const delivered = current.filter(row => row.name === 'factory.context_access' && attr(row, 'policy_decision') === 'deny' && attr(row, 'result') === 'delivered').length;
       const denied = current.filter(row => row.name === 'factory.context_access' && attr(row, 'result') === 'denied').length;
       const coverage = current.some(row => row.name === 'factory.context_policy' && attr(row, 'audit_coverage') === 'partial') ? 'partial' : 'unknown';

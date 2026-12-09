@@ -9,7 +9,7 @@ import { installAccessAudit } from './access';
 import { randomUUID } from 'node:crypto';
 import { lstatSync, writeFileSync } from 'node:fs';
 import { continueReview, installReviewWorker, prepareReview, recordReviewNotSubmitted, reviewAttributes, reviewPrompt, verifyReviewHost } from './continuation';
-import type { ReviewParams } from './continuation';
+import type { Reservation, ReviewParams } from './continuation';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const wrapper = `${root}bin/software-factory-omp`;
@@ -70,13 +70,15 @@ async function herdr(args: string[]): Promise<string> {
 
 async function reviewPaneLost(pane: string, workspace: string) {
   type Pane = { pane_id: string; workspace_id: string; agent?: string; agent_session?: unknown };
-  const result: { panes?: Pane[] } = JSON.parse(await herdr(['pane', 'list', '--workspace', workspace])).result;
-  if (!Array.isArray(result?.panes) || result.panes.some(entry => typeof entry?.pane_id !== 'string' || !entry.pane_id || entry.workspace_id !== workspace)) {
+  // A reopened delivery can have a new workspace ID and the old workspace may no longer exist.
+  const result: { panes?: Pane[] } = JSON.parse(await herdr(['pane', 'list'])).result;
+  if (!Array.isArray(result?.panes) || result.panes.some(entry => typeof entry?.pane_id !== 'string' || !entry.pane_id ||
+      typeof entry.workspace_id !== 'string' || !entry.workspace_id)) {
     throw new Error('Could not verify contextual reviewer pane loss');
   }
   const previous = result.panes.find(entry => entry.pane_id === pane);
   if (!previous) return true;
-  if (previous.agent || previous.agent_session) return false;
+  if (previous.workspace_id !== workspace || previous.agent || previous.agent_session) return false;
   // An OMP session can exit while leaving its terminal shell behind.
   const info = JSON.parse(await herdr(['pane', 'process-info', '--pane', pane])).result?.process_info;
   return info?.pane_id === pane && Number.isSafeInteger(info.shell_pid) && info.shell_pid > 0 &&
@@ -131,7 +133,7 @@ async function checkRoundDispatch(cwd: string, params: {
 // A workspace has one ticket orchestrator. Serialize its parallel launches through
 // pane creation so a pending agent counts toward the limit before it starts.
 let workerLayout = Promise.resolve();
-function reserveWorkerPane(role: string | undefined, cwd: string, env: string[]): Promise<string> {
+function reserveWorkerPane(role: string | undefined, cwd: string, beforeCreate: () => Promise<string[]>): Promise<string> {
   const reserve = workerLayout.then(async () => {
     const workspace = process.env.HERDR_WORKSPACE_ID;
     if (!workspace) throw new Error('Herdr caller workspace is required');
@@ -145,6 +147,7 @@ function reserveWorkerPane(role: string | undefined, cwd: string, env: string[])
     const available = tabs.find(tab => tab.pane_count > 0 && tab.pane_count < 4);
     if (!available) {
       const next = (tabs.at(-1)?.number ?? 0) + 1;
+      const env = await beforeCreate();
       const created: { result: { root_pane: { pane_id: string } } } = JSON.parse(await herdr([
         'tab', 'create', '--workspace', workspace, '--label', next === 1 ? label : `${label} ${next}`, '--cwd', cwd, ...env, '--no-focus',
       ]));
@@ -157,6 +160,7 @@ function reserveWorkerPane(role: string | undefined, cwd: string, env: string[])
     if (layout.panes.length !== available.pane_count) throw new Error('Worker tab layout changed before reservation');
     const panes = layout.panes.sort((a, b) => a.rect.x - b.rect.x || a.rect.y - b.rect.y);
     const target = (panes.length === 3 ? panes.at(-1)! : panes[0]).pane_id;
+    const env = await beforeCreate();
     const split: { result: { pane: { pane_id: string } } } = JSON.parse(await herdr([
       'pane', 'split', target, '--direction', panes.length === 1 ? 'right' : 'down', '--cwd', cwd, ...env, '--no-focus',
     ]));
@@ -376,18 +380,22 @@ export default function (pi: ExtensionAPI) {
       if (!managed && (params.review_scope || params.verdict || params.restart_from || params.restart_approval || params.preceding_verdict_digest)) {
         throw new Error('Only a contextual reviewer can start or replace a review series');
       }
-      const review = managed ? await prepareReview(ctx.cwd, params as ReviewParams, reviewPaneLost) : undefined;
+      let review: Reservation | undefined;
       const session = randomUUID();
-      return observeLaunch({ ...fields, ...(review ? reviewAttributes(review.assignment) : {}) }, async prompting => {
-        reserveAttempt(expected, params.name, params.assignment_id);
+      return observeLaunch(fields, async prompting => {
         const command = `exec ${quote(wrapper)}${modelArg(params.model)} ${quote(`--session-id=${session}`)}`;
         const state = process.env.XDG_STATE_HOME || `${process.env.HOME}/.local/state`;
         const env = ['--env', `XDG_STATE_HOME=${state}`, '--env', `SOFTWARE_FACTORY_RUN_ID=${process.env.SOFTWARE_FACTORY_RUN_ID}`, '--env', `SOFTWARE_FACTORY_TRACEPARENT=${traceparent}`, '--env', `SOFTWARE_FACTORY_WORKER_NAME=${params.name}`];
         if (process.env.SOFTWARE_FACTORY_TICKET_ID) env.push('--env', `SOFTWARE_FACTORY_TICKET_ID=${process.env.SOFTWARE_FACTORY_TICKET_ID}`);
         for (const value of assignmentEnv(params, 'worker')) env.push('--env', value);
         if (params.audit_manifest) env.push('--env', `SOFTWARE_FACTORY_AUDIT_MANIFEST=${params.audit_manifest}`);
-        if (review) env.push('--env', `SOFTWARE_FACTORY_REVIEW_START=${review.path}`, '--env', `SOFTWARE_FACTORY_REVIEW_SESSION=${session}`);
-        const pane = await reserveWorkerPane(params.role, ctx.cwd, env);
+        const pane = await reserveWorkerPane(params.role, ctx.cwd, async () => {
+          review = managed ? await prepareReview(ctx.cwd, params as ReviewParams, reviewPaneLost) : undefined;
+          if (review) Object.assign(fields, reviewAttributes(review.assignment));
+          reserveAttempt(expected, params.name, params.assignment_id);
+          if (review) env.push('--env', `SOFTWARE_FACTORY_REVIEW_START=${review.path}`, '--env', `SOFTWARE_FACTORY_REVIEW_SESSION=${session}`);
+          return env;
+        });
         const target = { name: params.name, pane, session, workspace: process.env.HERDR_WORKSPACE_ID! };
         let promptAttempted = false;
         try {

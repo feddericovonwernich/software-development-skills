@@ -245,7 +245,7 @@ test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'valid'])('retry veri
   await provider.shutdown();
 });
 
-test.each(['missing', 'mismatched', 'matched'])('standalone binding gates contextual dispatch on a %s guard acknowledgment', async acknowledgment => {
+test.each(['missing', 'mismatched', 'matched', 'ambiguous-create'])('standalone contextual dispatch handles %s startup', async acknowledgment => {
   const run = 'a'.repeat(32);
   Object.assign(process.env, { HERDR_ENV: '1', HERDR_WORKSPACE_ID: 'w7', SOFTWARE_FACTORY_RUN_ID: run });
   for (const key of ['TRACEPARENT', 'WORKER_NAME', 'TICKET_ID', 'DELIVERY_RECORD']) delete process.env[`SOFTWARE_FACTORY_${key}`];
@@ -257,13 +257,21 @@ test.each(['missing', 'mismatched', 'matched'])('standalone binding gates contex
   const calls: string[][] = [];
   let start = '';
   let session = '';
+  let failTabLookup = acknowledgment === 'matched';
   spyOn(Bun, 'spawn').mockImplementation(((args: string[]) => {
     if (args[0] === 'python3') return layoutProcess(args);
     calls.push(args);
     const cmd = args.slice(1, 3).join(' ');
+    if (cmd === 'tab list' && failTabLookup) {
+      failTabLookup = false;
+      return { stdout: '', stderr: 'inventory unavailable', exited: Promise.resolve(1) };
+    }
     if (cmd === 'tab create') {
       start = args.find(arg => arg.startsWith('SOFTWARE_FACTORY_REVIEW_START='))?.split('=')[1] ?? '';
       session = args.find(arg => arg.startsWith('SOFTWARE_FACTORY_REVIEW_SESSION='))?.split('=')[1] ?? '';
+      if (acknowledgment === 'ambiguous-create') {
+        return { stdout: '', stderr: 'pane creation timed out', exited: Promise.resolve(1) };
+      }
     }
     if (cmd === 'pane run' && start && acknowledgment !== 'missing') {
       const digest = createHash('sha256').update(readFileSync(start)).digest('hex');
@@ -320,7 +328,23 @@ test.each(['missing', 'mismatched', 'matched'])('standalone binding gates contex
   process.env.SOFTWARE_FACTORY_TICKET_ID = fixture.ticket;
   await expect(execute('herdr_spawn', { ...params, verdict: join(attempt, 'wrong.md') })).rejects.toThrow('does not match the pinned attempt');
   expect(calls).toHaveLength(0);
+  if (acknowledgment === 'matched') {
+    await expect(execute('herdr_spawn', params)).rejects.toThrow('inventory unavailable');
+    expect(calls.map(call => call.slice(1, 3))).toEqual([['tab', 'list']]);
+    expect(existsSync(`${dispatch}.launch.json`)).toBe(false);
+    // The exact assignment can start once inventory becomes available.
+  }
   const launch = execute('herdr_spawn', params);
+  if (acknowledgment === 'ambiguous-create') {
+    await expect(launch).rejects.toThrow('pane creation timed out');
+    expect(existsSync(`${dispatch}.launch.json`)).toBe(true);
+    expect(existsSync(`${start}.not-submitted.json`)).toBe(false);
+    await expect(execute('herdr_spawn', params)).rejects.toThrow();
+    expect(calls.map(call => call.slice(1, 3))).toEqual([['tab', 'list'], ['tab', 'create'], ['tab', 'list']]);
+    span.end();
+    await provider.shutdown();
+    return;
+  }
   if (acknowledgment === 'matched') {
     const worker = await launch;
     expect(JSON.parse(worker.content[0].text).review_reservation).toBe(start);

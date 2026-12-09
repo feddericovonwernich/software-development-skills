@@ -91,7 +91,8 @@ function readReservation(dir: string, path: string): Reservation {
 
 function follows(a: Assignment, prior: Assignment) {
   return a.series === prior.series && a.run === prior.run && a.ticket === prior.ticket &&
-    (Number(a.round) > Number(prior.round) || (a.round === prior.round && Number(a.attempt) > Number(prior.attempt))) &&
+    (Number(a.round) > Number(prior.round) || (a.round === prior.round && Number(a.attempt) > Number(prior.attempt) &&
+      a.review_binding_id === prior.review_binding_id && a.review_pair_id === prior.review_pair_id)) &&
     (a.assignment_id !== prior.assignment_id || a.attempt !== prior.attempt) &&
     a.dispatch !== prior.dispatch && a.verdict !== prior.verdict;
 }
@@ -173,7 +174,7 @@ function reviewHost(start: Reservation) {
   if (absent(path)) return;
   const host = read<Host>(fileIn(dirname(path), path));
   if (host.reservationDigest !== start.digest || host.name !== start.assignment.name ||
-      !host.pane || !host.session || !id.test(host.session) || !host.workspace || host.workspace !== process.env.HERDR_WORKSPACE_ID) {
+      !host.pane || !host.session || !id.test(host.session) || !host.workspace) {
     throw new Error('Contextual review guard acknowledgment did not verify');
   }
   return host;
@@ -233,7 +234,7 @@ export async function prepareReview(cwd: string, params: ReviewParams, paneLost?
   if (params.restart_from) {
     const { previous, start } = latest(dir, a);
     if (params.restart_from !== previous.path || !follows(a, previous.assignment) || a.name === previous.assignment.name) {
-      throw new Error('Replacement requires the latest reservation, a fresh name, a new attempt or round and distinct originals');
+      throw new Error('Replacement requires the latest reservation, a fresh name, distinct originals, and a new round for a changed pair or binding');
     }
     if (params.restart_approval) {
       a.restart_approval = params.restart_approval;
@@ -281,7 +282,8 @@ export async function continueReview(cwd: string, params: NextParams, getAgent: 
   const receipt = checkPredecessor(root, previous, params.preceding_verdict_digest);
   const host = reviewHost(start);
   if (!receipt || !host || receipt.hostDigest !== hash(JSON.stringify(host)) || host.pane !== params.pane || host.session !== params.host_session_id ||
-      !agentMatches(host, agent) || processState(host.instance) !== 'live' || !absent(`${start.path}.invalidated`)) {
+      host.workspace !== process.env.HERDR_WORKSPACE_ID || !agentMatches(host, agent) ||
+      processState(host.instance) !== 'live' || !absent(`${start.path}.invalidated`)) {
     throw new Error('Contextual reviewer is not the recorded settled host session');
   }
   checkUnwritten(dir, a);
