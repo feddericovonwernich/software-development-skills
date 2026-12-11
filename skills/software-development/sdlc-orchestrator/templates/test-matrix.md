@@ -14,7 +14,7 @@ Artifact: `<exact test commit SHA and scope, or scoped test snapshot/diff paths 
 
 Evidence: `<retained baseline output paths and hashes, or none + reason>`. Give both reviewers the same bound technical inputs and evidence without prior verdicts or orchestration history.
 
-For a Full staged **Not Applicable** decision, bind the exact predecessor, observations showing the executable boundary is absent and no legitimate broader entrypoint can reach the assertion, the exact scoped test contract, and the candidate build/setup, invocation, isolation and evidence plan. Mark predecessor behavior **not run**; do not put candidate GREEN here.
+For a Full staged **Not Applicable** decision, retain revision-bound successful setup output (commands, loaded revision, build/configuration and applicable prerequisites) and observations showing the executable boundary is absent and no legitimate broader entrypoint can reach the assertion. Bind the exact scoped test contract and the candidate build/setup, invocation, isolation and evidence plan. Mark predecessor setup **passed** and behavior **not run**; do not put candidate GREEN here.
 
 Blockers: `<unresolved condition and required decision/input, or none>`
 
