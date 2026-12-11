@@ -30,15 +30,17 @@ Review the current architecture docs, proposed ticket handoff, original requirem
 
 ## Test Reviewer A Contextual
 
-Review the current test matrix, test diff, bound baseline evidence and prior test verdicts. Confirm coverage maps to Gherkin scenarios and prior weaknesses are fixed. Require valid RED for new or changed behavior; setup failure is not baseline proof.
+Review the current test matrix, test diff, bound baseline decision and evidence, and prior test verdicts. Confirm coverage maps to Gherkin scenarios and prior weaknesses are fixed. Require valid RED for new or changed behavior except for the [Full staged Not Applicable route](../workflow.md#staged-test-first-gates-full-only). Failed setup is not baseline proof.
 
 ## Test Reviewer B Fresh
 
-Review current tests and bound baseline evidence, original requirements and lifecycle context only. Ask whether these tests would catch a fake or wrong implementation. Require valid RED for new or changed behavior; setup failure is not baseline proof.
+Review current tests and bound baseline decision and evidence, original requirements and lifecycle context only. Ask whether these tests would catch a fake or wrong implementation. Require valid RED for new or changed behavior except for the [Full staged Not Applicable route](../workflow.md#staged-test-first-gates-full-only). Failed setup is not baseline proof.
 
 ## Staged Test Review (Both Seats)
 
 For a staged **plan-only** round, both seats review the current bound plan against the requirements, approved architecture, and applicable baseline context. Check coverage, prerequisites, expected baseline results, and whether each slice can pass under the contract without later safeguards. Request changes if a proposed early gate names no concrete harm or false conclusion it prevents, or if a safeguard needed for safe or meaningful proof is scheduled too late. Check cumulative-only requirements against their planned final delivery binding and proving observation, not a fictitious slice baseline. Reviewer A also receives relevant prior plan findings and corrections; fresh Reviewer B receives only the clean current packet. Do not request or approve execution evidence in this round. For a staged **slice test** round, apply the normal test review above and verify the common binding described in [staged test-first gates](../workflow.md#staged-test-first-gates-full-only).
+
+For a proposed **Not Applicable** slice, both seats independently challenge the observations of absence and the possible broader entrypoints on the bound predecessor, then review the runnable candidate setup and exact test contract. Reject missing setup as an eligibility rationale. The orchestrator checks that both verdicts cover the same current slice binding; plan-only verdicts do not count.
 
 ## Code Reviewer A Contextual
 
