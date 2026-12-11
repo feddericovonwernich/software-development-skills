@@ -26,7 +26,7 @@ Blockers: `<unresolved condition and decision/input needed, or none>`
 
 - Original findings addressed: `<verdict path and finding IDs → correction; unresolved items → Blockers>`.
 - Corrected artifact and reruns: `<scoped diff or snapshot path + digest; applicable check results and retained output, with loaded inputs and separate setup and behavior results as above>`.
-- Test fix only: for a rejected staged plan-only round include the corrected plan and exact binding, with execution marked not run. Otherwise include the corrected per-round acceptance mapping and applicable baseline evidence using the [test matrix](test-matrix.md). Preserve the earlier plan or matrix unchanged.
+- Test fix only: when the staged plan disposition warrants a revision, include the corrected plan and exact binding, with execution marked not run. For test changes outside the plan-only round, include the corrected acceptance mapping and applicable baseline evidence using the [test matrix](test-matrix.md). Preserve the earlier plan or matrix unchanged.
 
 Keep finding and fix references here, not in the corrected artifacts or technical evidence supplied to fresh review.
 
