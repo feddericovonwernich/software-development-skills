@@ -17,9 +17,11 @@ Default to a same-day show-or-rescope checkpoint for a POC unless agreed otherwi
 
 ## Decide before expanding design
 
+Apply one of the dispositions below during intake, staged-plan review, and before a later finding or proposed check becomes a new prerequisite. In the existing intake, plan, or review round, record the exact affected commitment, acceptance criterion, demo step or safeguard (or why none applies), the concrete harm or misleading result at the approved exposure if the work waits, and the earliest milestone it must block (or none). A technical finding alone is not a new dependency.
+
 - **Required now:** necessary for the core outcome, an explicit commitment, legal obligation, or safeguard required within the agreed boundaries. Specify the appropriate implementation or evidence gate.
 - **Defer automatically:** not required now and safe to exclude within those boundaries. Record the limitation, risk, available evidence, owner and revisit trigger without designing the later solution beyond what is needed to understand the limitation. Keep it out of current-work dependencies. Do not ask the user to approve each deferral already covered by agreed boundaries.
-- **Ask or block:** the decision would change a commitment, cross a boundary, or cannot be made safely with available information. Explain what cannot safely proceed and why; continue independent work. Do not claim unproven capabilities or termination are safe or complete.
+- **Ask or block:** the decision would change a commitment, cross a boundary, or cannot be made safely with available information. Ask the owner one bounded scope question through the user-facing coordinator. Keep the affected requirement unresolved and hold dependent work; continue already authorized independent work. Do not claim an unproven capability is safe or complete. Confirm any scope change explicitly before revising the plan and renew affected approvals before proceeding.
 
 Use the existing ticket template and allocation rules for deferrals: Tech Debt for hardening, Feature or Enhancement for deferred capabilities, as appropriate. Link the originating intake or ticket and record the limitation, risk, evidence, owner and trigger in existing fields. If allocation is unavailable, preserve an unnumbered draft and report it; do not invent a number. A stage change prompts review and prioritization of applicable deferrals, not automatic scheduling or completion.
 

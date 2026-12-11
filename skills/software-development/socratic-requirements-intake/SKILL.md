@@ -94,6 +94,8 @@ Compare proposed acceptance behaviors with relevant sibling tickets and existing
 
 Produce a Request Intake artifact first using `obsidian-vault/tickets-system/templates/request-intake-template.md`.
 
+Before presenting proposed scope for confirmation, apply and record the [lifecycle disposition](references/application-lifecycle-policy.md#decide-before-expanding-design) of proposed prerequisites in the draft intake. Keep agreed behavior and safeguards; show safe deferrals separately, not as acceptance criteria or dependencies. Resolve ambiguous commitments before asking for scope confirmation. Do not silently defer an explicit commitment.
+
 Until the interpretation is confirmed, present the intake as `Draft` (`Unconfirmed`, decomposition `Not Ready`) with its unresolved questions. List those gaps as notes and ask only the highest-priority question in the current turn; if only confirmation remains, ask for it. Optional downstream drafts are `Draft`, never `Ready`, even when the user asks for a ready ticket immediately. A request to file a ticket does not confirm the interpretation.
 
 Before recording `Confirmed`, preserve the explicit confirming phrase/event or compact Q&A showing that the user confirmed the interpreted scope. Accepting an assumption or resolving the last open question is not scope confirmation. Capture constraints, non-goals and testable requirement atoms; resolve or record explicit acceptance of behavior-affecting assumptions. Set decomposition to `Ready` only when its readiness criteria are met.
@@ -107,7 +109,7 @@ After intake confirmation, produce artifacts in this order:
 2) Ticket draft(s)
 3) Traceability mapping (Epic-Linked or Standalone)
 
-Apply the [application lifecycle policy](references/application-lifecycle-policy.md) before elaborating edge cases. Keep agreed behavior and validation on the core ticket; automatically defer eligible work within agreed boundaries using the existing ticket template and allocation rules. Record limitation, risk, evidence, owner and revisit trigger, and do not make the deferred ticket a dependency of current work.
+After confirmation, file or link the recorded safe deferrals using the existing ticket template and allocator. Do not link them as current-work dependencies or revisit confirmed commitments without a new scope decision.
 
 Traceability requirements:
 - Every derived epic/ticket, including any saved draft, must link back to the source intake note (e.g., `Source intake: [[...]]`).

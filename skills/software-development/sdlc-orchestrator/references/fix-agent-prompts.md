@@ -15,7 +15,7 @@ Fix architecture docs and ticket handoff links only. Use `project-architecture-d
 
 ## Test Fix Agent
 
-For a rejected staged plan-only round, revise only the plan against the original findings. Return a new bound plan-only outcome using the test matrix's staged plan section; no RED rerun or test or production edits are authorized. The orchestrator sends the revised binding to both reviewers in a new plan-only round.
+When the [staged plan disposition](../workflow.md#staged-test-first-gates-full-only) requires a plan change, revise only the plan against the original findings. Return a new bound plan-only outcome using the test matrix's staged plan section; no RED rerun or test or production edits are authorized. The orchestrator sends the revised binding to both reviewers in a new plan-only round. If the plan is unchanged, no fixer is assigned.
 
 For a rejected test round, address listed gaps (including missing acceptance coverage) and produce a new test matrix with the applicable baseline decision and evidence under the [execution boundary check](../workflow.md#execution-boundary-check) and, on Full staged, the [staged baseline rules](../workflow.md#staged-test-first-gates-full-only). For a test already approved or used to guide production implementation, follow the [Test Correction Gate](../workflow.md#test-correction-gate). Never write production code in this role.
 

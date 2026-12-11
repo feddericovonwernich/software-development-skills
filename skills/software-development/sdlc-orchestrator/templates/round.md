@@ -11,6 +11,7 @@ Artifact originals: `<links and SHA-256 or exact source revisions>`
 Evidence originals: `<links and SHA-256>`
 Superseded by / checkpoint: `<replacement round and optional content-preserving SHA, or none>`
 Approval impact of a material change: `<changed inputs; original approvals retained or requiring renewal and why; links to applicable rounds/verdicts, or none>`
+Finding dispositions (when a finding would add a prerequisite): `<original finding; affected criterion/demo step or why none; concrete harm or false result at approved exposure; earliest milestone or none; lifecycle disposition and linked action, follow-up or question>`
 
 Record each assignment, attempt, expected binding and exact destination before submitting. Add the original outcome digest only after reading and validating it. Keep prior attempts and originals when a round is reopened or superseded.
 
