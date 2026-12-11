@@ -100,7 +100,7 @@ Determine:
 
 For a bounded design change, inspect the affected code and source requirements, update only the affected living docs, and leave a short linked handoff: scope, relevant design decisions or constraints, implementation locations, and any blocker. Link to existing docs instead of creating new pages when they suffice. Open the contract, flow, or ADR template only for a changed contract, flow, or decision that needs recording. Use the broader steps below where they apply; do not scaffold unrelated docs.
 
-If this task will also scaffold a tickets-system project, first verify that its local ticket and requirements constitutions support `nextTicketNumbers`, as required by the [bootstrap preflight](../project-workspace-bootstrap/SKILL.md#step-2-preflight-validation). If either is missing or incompatible, stop the scaffold before writing directories or metadata and ask the vault owner to reconcile it.
+If this task will also scaffold a tickets-system project, verify that its local constitutions support separate ticket and intake counters, as required by the [bootstrap preflight](../project-workspace-bootstrap/SKILL.md#step-2-preflight-validation). If either is missing or incompatible, stop the scaffold before writing directories or metadata and ask the vault owner to reconcile it.
 
 If the project has no docs folder yet, create:
 - `obsidian-vault/docs/<project>/`
@@ -108,7 +108,8 @@ If the project has no docs folder yet, create:
 If the project has no tickets-system folder yet and this architecture task is also creating source requirement artifacts, follow `TICKETS-CONSTITUTION.md` exactly before adding intakes/epics/tickets:
 - create `obsidian-vault/tickets-system/<project>/project.md`;
 - create `obsidian-vault/tickets-system/<project>/epics/` and `obsidian-vault/tickets-system/<project>/tickets/`;
-- initialize `nextTicketNumbers` in `project.md` per configured ticket type, following the constitution.
+- initialize `nextTicketNumbers` per configured ticket type and `nextIntakeNumber: 1` separately;
+- follow `REQUIREMENTS-CONSTITUTION.md` when filing an intake.
 
 ### Step 2: Load requirements and extract architectural drivers
 
