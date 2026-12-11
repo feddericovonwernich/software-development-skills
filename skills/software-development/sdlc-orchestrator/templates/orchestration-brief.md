@@ -55,7 +55,7 @@ Checkpoint commits follow `git-workspace-delivery`, including authorization, emp
 |---|---|---|
 | Start | `chore(orchestration): start implementation for <ticket-group>` | Intake Gate |
 | Architecture | `docs(architecture): approve architecture for <ticket-group>` | Architecture reviewers A/B |
-| Tests | `test: add approved tests for <ticket-group>` | Test reviewers A/B + applicable baseline evidence (RED for new or changed behavior) |
+| Tests | `test: add approved tests for <ticket-group>` (or retain evidence only under Git workspace checkpoint rules) | Test reviewers A/B + bound baseline decision and applicable evidence |
 | Implementation | `feat: implement <ticket-group>` | Code reviewers A/B + GREEN |
 | Separate documentation decision (if required) | `docs: update user-facing docs for <ticket-group>` | Docs reviewers A/B |
 | Closure | `chore(tickets): close implemented tickets for <ticket-group>` | Final Integration Gate |

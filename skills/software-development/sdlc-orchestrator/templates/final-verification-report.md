@@ -22,7 +22,7 @@ Planning repository handoff, if separate: `<ticket branch/revision, shared-base 
 |---|---|---|---|
 | `REQ-001` | `<ticket>` | `yes/no` | `<test/doc/code>` |
 
-For staged full delivery, list the slice ID for each criterion, link the approved whole-ticket plan and accepted per-slice baseline bindings (valid RED or a passing prerequisite or supplemental check, as applicable) and delivered verification bindings, and identify any uncovered criteria. Link the final cumulative integration and required replay evidence against the exact delivered revision; slice approvals do not establish final coverage on their own.
+For staged full delivery, list the slice ID for each criterion, link the approved whole-ticket plan, accepted per-slice baseline decisions and evidence (valid RED, a passing prerequisite or supplemental check, or an approved Not Applicable decision), and delivered verification bindings. Identify any uncovered criteria. Link the final cumulative integration and required replay evidence against the exact delivered revision; slice approvals do not establish final coverage on their own.
 
 ## Demo evidence
 
