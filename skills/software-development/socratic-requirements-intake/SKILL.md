@@ -107,7 +107,7 @@ After intake confirmation, produce artifacts in this order:
 2) Ticket draft(s)
 3) Traceability mapping (Epic-Linked or Standalone)
 
-Apply the [application lifecycle policy](references/application-lifecycle-policy.md) before elaborating edge cases. Keep agreed behavior and validation on the core ticket; automatically defer eligible work within agreed boundaries using the existing ticket template and allocation rules. Record limitation, risk, evidence, owner and revisit trigger, and do not make the deferred ticket a dependency of current work.
+Apply and record the [lifecycle disposition](references/application-lifecycle-policy.md#decide-before-expanding-design) in the intake before an edge case becomes a prerequisite of the confirmed increment. Keep agreed behavior and safeguards on the core ticket. Use the existing ticket template and allocator for safe deferrals; do not link them as current-work dependencies.
 
 Traceability requirements:
 - Every derived epic/ticket, including any saved draft, must link back to the source intake note (e.g., `Source intake: [[...]]`).

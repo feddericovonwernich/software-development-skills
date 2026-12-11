@@ -28,7 +28,7 @@ Approved content: `<decision and exact binding above, only for APPROVED; otherwi
 
 ## Required fixes
 
-Tie each blocking finding to a confirmed criterion, required gate, or concrete safeguard. Record safe out-of-scope concerns as nonblocking findings.
+For a proposed blocker, name the exact criterion, demo step, gate or safeguard, the concrete harm or false result within the approved exposure, and the earliest milestone it would block. Surface unresolved scope rather than narrowing a commitment. Record safe out-of-scope concerns as nonblocking findings.
 
 - `<finding ID; criterion, gate, or safeguard; what cannot advance; required correction and observable result that resolves it, or none>`.
 
