@@ -63,6 +63,8 @@ Before creating anything:
 4. Require an uppercase alphanumeric `project_key` (recommended 2–6 characters), and verify no existing `project.md` uses it.
 5. Require at least one `level: epic` and one `level: ticket`; every level must be exactly `epic` or `ticket`.
 6. Add the reserved `PI: {name: Process Improvement, level: ticket}` mapping if absent. Reject a conflicting requested `PI` mapping rather than overwriting it.
+7. Reserve `R` for Request Intake IDs; do not configure it as a new ticket type. Initialize every accepted filing code, including custom codes, in the counter map.
+8. Verify that the target vault's governing ticket and requirements policies support `nextTicketNumbers`. An installer-preserved legacy or customized policy is not proof of compatibility. If either policy is missing or incompatible, stop before writing either scaffold and ask the vault owner to reconcile it; do not overwrite policies or fall back to the legacy schema.
 
 If any check fails, stop without creating either location and report what needs correction or approval.
 
@@ -89,7 +91,10 @@ ticketTypes:
   PI:
     name: Process Improvement
     level: ticket
-nextTicketNumber: 1
+nextTicketNumbers:
+  E: 1
+  T: 1
+  PI: 1
 ---
 ```
 
@@ -103,10 +108,10 @@ Confirm:
 - Tickets folder tree exists (`project`, `epics`, `tickets`)
 - `project.md` parses and contains required keys
 - `projectKey` and `ticketTypes` match requested values plus the required `PI` mapping
-- `nextTicketNumber` is numeric and set to `1`
+- `nextTicketNumbers` contains exactly the configured filing codes, each initialized to `1`; no legacy scalar is present
 
 ### Step 6: Optional first artifacts
-For an existing project that lacks `PI`, do not rerun bootstrap or alter its scaffold. The designated coordinator alone registers the reserved mapping in the authoritative checkout as specified in `TICKETS-CONSTITUTION.md`; preserve all existing metadata and numbering. On a conflict or unavailable coordinator, retain unnumbered pending proposals and report the blocker. Existing tickets and projects without `PI` remain usable.
+For an existing project that lacks `PI`, do not rerun bootstrap or register the type in advance. Route proposal drafts to the designated coordinator; the allocation procedure in `TICKETS-CONSTITUTION.md` checks prerequisites before any registration. On a conflict or failed preflight, retain unnumbered proposals and report the blocker.
 After successful bootstrap, use `socratic-requirements-intake` for any requested first intake or derived drafts. Follow `TICKETS-CONSTITUTION.md` before allocating a number.
 
 ## Execution Template (agent output)
@@ -129,8 +134,8 @@ Fix: Require at least one `epic` and one `ticket` type code.
 3. Lowercase or ambiguous `projectKey`.
 Fix: Validate the identifier as uppercase alphanumeric before writing; reject invalid input.
 
-4. Skipping `nextTicketNumber` initialization.
-Fix: Always set `nextTicketNumber: 1` for new projects.
+4. Skipping a filing code's counter or copying the legacy shared counter into a new project.
+Fix: Initialize every configured filing code to `1` in `nextTicketNumbers` as defined by `TICKETS-CONSTITUTION.md`.
 
 5. Marking downstream artifacts `Ready` before intake confirmation.
 Fix: Follow the confirmed intake gate in `REQUIREMENTS-CONSTITUTION.md`.
@@ -145,5 +150,5 @@ Fix: Follow the confirmed intake gate in `REQUIREMENTS-CONSTITUTION.md`.
 - [ ] `epics/` and `tickets/` directories created
 - [ ] `project.md` written with valid frontmatter
 - [ ] `ticketTypes` includes at least one `epic` and one `ticket` level and the reserved `PI` mapping
-- [ ] `nextTicketNumber` initialized to `1`
+- [ ] `nextTicketNumbers` initialized to `1` for every configured filing code
 - [ ] Follow-up path is intake-first (Request Intake before Ready epics/tickets)
