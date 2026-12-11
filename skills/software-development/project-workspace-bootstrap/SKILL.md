@@ -64,6 +64,7 @@ Before creating anything:
 5. Require at least one `level: epic` and one `level: ticket`; every level must be exactly `epic` or `ticket`.
 6. Add the reserved `PI: {name: Process Improvement, level: ticket}` mapping if absent. Reject a conflicting requested `PI` mapping rather than overwriting it.
 7. Reserve `R` for Request Intake IDs; do not configure it as a new ticket type. Initialize every accepted filing code, including custom codes, in the counter map.
+8. Verify that the target vault's governing ticket and requirements policies support `nextTicketNumbers`. An installer-preserved legacy or customized policy is not proof of compatibility. If either policy is missing or incompatible, stop before writing either scaffold and ask the vault owner to reconcile it; do not overwrite policies or fall back to the legacy schema.
 
 If any check fails, stop without creating either location and report what needs correction or approval.
 

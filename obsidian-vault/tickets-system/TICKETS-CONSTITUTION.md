@@ -88,7 +88,7 @@ Each project defines its own type codes in `project.md` under `ticketTypes`. Eac
 - **name** — human-readable label
 - **level** — either `epic` (file goes in `epics/`) or `ticket` (file goes in `tickets/`)
 
-You can add custom types (e.g. `BUG`, `SPIKE`, `CHORE`) as needed. In per-type mode the authoritative coordinator registers a new type and its counter together: start at `1` if unused, otherwise one above its highest issued suffix. Do not reset other counters.
+You can add custom types (e.g. `BUG`, `SPIKE`, `CHORE`) as needed. `R` is reserved for request intakes: never add it to `ticketTypes` when creating a project or registering a type, in either mode. The only exception is preserving an already-managed `R` in a legacy shared project. In per-type mode the authoritative coordinator registers a new type and its counter together: start at `1` if unused, otherwise one above its highest issued suffix. Do not reset other counters.
 
 `PI` is reserved for process-improvement proposals, with `name: Process Improvement` and `level: ticket`. New projects register it in `ticketTypes`. For an existing project, only its designated coordinator in the authoritative checkout may add this exact mapping, preserving other metadata and existing counters. Apply the new-type counter rule in per-type mode; in legacy mode preserve the shared counter. If `PI` already has another meaning, do not overwrite or reinterpret it: report the conflict and retain unnumbered proposals pending owner resolution. Existing projects without `PI` otherwise continue to work unchanged.
 
@@ -101,20 +101,20 @@ For each project, the project owner designates one coordinator and one authorita
 Determine the project's one active mode from `project.md`:
 
 - **Per-type** (new projects): only `nextTicketNumbers`, with one positive integer per configured filing code, excluding `R`. A map must match the configured ticket codes.
-- **Legacy shared**: only a positive integer `nextTicketNumber`; continue using it until explicit migration. For a previously managed `R`, record its intake filing location and keep using the same coordinator and shared sequence.
+- **Legacy shared**: only a positive integer `nextTicketNumber`. Automatically migrate on the next authorized allocation as described below. For a previously managed `R`, keep the existing shared sequence and recorded intake filing location until intake numbering is separated.
 - Both fields, neither field, or incomplete or invalid metadata: stop allocation and reconcile in the authoritative checkout. Do not guess a mode or backfill a missing counter during allocation.
 
 The coordinator must:
 
 1. Reread `project.md` and inspect filename and body IDs in `epics/`, `tickets/`, and any managed legacy intake location. Account for all prior allocations, including drafts, closed items, notes published before a failed counter update, and issued IDs retained in authoritative records. Stop for uncertainty, mismatched filename/body IDs, or duplicate full IDs. Compare suffixes as numbers; in legacy mode also reject duplicate suffixes across managed types. In per-type mode equal suffixes across different types are valid.
-2. In legacy mode allocate the higher of the shared counter and one more than the highest managed suffix. In per-type mode use the higher of the requested type's counter and one more than that type's highest issued suffix. An empty sequence starts at `1`. Never lower an active counter or fill old gaps to repair it.
+2. For an eligible legacy project, migrate under the same exclusive allocation operation before choosing the number. A legacy project with managed `R` uses the higher of its shared counter and one more than the highest managed suffix. In per-type mode use the higher of the requested type's counter and one more than that type's highest issued suffix. An empty sequence starts at `1`. Never lower an active counter or fill old gaps to repair it.
 3. Publish the numbered note without overwriting an existing path. On conflict, recheck authoritative state and used IDs. After publishing, update only the active counter for that allocation to the allocated number plus one. If that update fails, preserve the note, report the stale counter, and reconcile from authoritative state before allocating again.
 
-### Opt in to per-type numbering
+### Automatic migration on allocation
 
-With explicit owner approval, the designated coordinator pauses allocations, verifies that the authoritative checkout accounts for all issued IDs, and checks that the vault policies, installed skills and any allocator tooling in use support per-type numbering. Do not migrate a project that still shares its counter with managed `R`; keep its legacy allocation until intake numbering is separated under the intake policy. Resolve invalid metadata or uncertain inventory before proceeding.
+The next authorized allocation from an eligible legacy project triggers migration; no separate opt-in is required. The designated coordinator verifies the complete issued-ID inventory and that all governing vault policies, installed skills and allocator tooling in use support per-type numbering before migrating. If compatibility or authority is uncertain, leave metadata unchanged and hold the allocation for reconciliation. Do not migrate a project that still shares its counter with managed `R`; continue legacy allocation until intake numbering is separated under the intake policy.
 
-For each configured ticket type, seed one above its highest issued suffix, or `1` if unused. Do not use the old shared counter as a floor for each type. Replace `nextTicketNumber` with the complete `nextTicketNumbers` map in one atomic `project.md` update; preserve all other metadata and every existing ID, note, filename and link. Before resuming, verify the new metadata, inventory and references and make the new mode known to the allocator. Never rerun this migration on a per-type project or lower its initialized counters.
+For each configured ticket type, seed one above its highest issued suffix, or `1` if unused. Do not use the old shared counter as a floor for each type. Under the same exclusive operation, replace `nextTicketNumber` with the complete `nextTicketNumbers` map in one atomic `project.md` update. Preserve all other metadata and every existing ID, note, filename and link. Reread and validate the new metadata before publishing the requested note. If migration fails, do not publish. An already-migrated project allocates normally; never reseed or lower its counters. Installation, update, startup, read-only checks and non-authoritative checkouts do not migrate projects.
 
 ---
 

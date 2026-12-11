@@ -100,6 +100,8 @@ Determine:
 
 For a bounded design change, inspect the affected code and source requirements, update only the affected living docs, and leave a short linked handoff: scope, relevant design decisions or constraints, implementation locations, and any blocker. Link to existing docs instead of creating new pages when they suffice. Open the contract, flow, or ADR template only for a changed contract, flow, or decision that needs recording. Use the broader steps below where they apply; do not scaffold unrelated docs.
 
+If this task will also scaffold a tickets-system project, first verify that its local ticket and requirements constitutions support `nextTicketNumbers`, as required by the [bootstrap preflight](../project-workspace-bootstrap/SKILL.md#step-2-preflight-validation). If either is missing or incompatible, stop the scaffold before writing directories or metadata and ask the vault owner to reconcile it.
+
 If the project has no docs folder yet, create:
 - `obsidian-vault/docs/<project>/`
 
