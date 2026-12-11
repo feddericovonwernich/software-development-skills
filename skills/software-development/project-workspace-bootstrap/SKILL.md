@@ -111,7 +111,7 @@ Confirm:
 - `nextTicketNumbers` contains exactly the configured filing codes, each initialized to `1`; no legacy scalar is present
 
 ### Step 6: Optional first artifacts
-For an existing project that lacks `PI`, do not rerun bootstrap or alter its scaffold. The designated coordinator alone registers the reserved mapping in the authoritative checkout as specified in `TICKETS-CONSTITUTION.md`; preserve all existing metadata and numbering. On a conflict or unavailable coordinator, retain unnumbered pending proposals and report the blocker. Existing tickets and projects without `PI` remain usable.
+For an existing project that lacks `PI`, do not rerun bootstrap or register the type in advance. Route proposal drafts to the designated coordinator; the allocation procedure in `TICKETS-CONSTITUTION.md` checks prerequisites before any registration. On a conflict or failed preflight, retain unnumbered proposals and report the blocker.
 After successful bootstrap, use `socratic-requirements-intake` for any requested first intake or derived drafts. Follow `TICKETS-CONSTITUTION.md` before allocating a number.
 
 ## Execution Template (agent output)
