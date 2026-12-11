@@ -106,8 +106,7 @@ If the project has no docs folder yet, create:
 If the project has no tickets-system folder yet and this architecture task is also creating source requirement artifacts, follow `TICKETS-CONSTITUTION.md` exactly before adding intakes/epics/tickets:
 - create `obsidian-vault/tickets-system/<project>/project.md`;
 - create `obsidian-vault/tickets-system/<project>/epics/` and `obsidian-vault/tickets-system/<project>/tickets/`;
-- initialize `nextTicketNumber` in `project.md`;
-- use one shared numbering sequence across all epic and ticket type codes.
+- initialize `nextTicketNumbers` in `project.md` per configured ticket type, following the constitution.
 
 ### Step 2: Load requirements and extract architectural drivers
 

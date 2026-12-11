@@ -18,12 +18,12 @@ Obsidian formatting and navigation conventions are defined in `OBSIDIAN-USAGE.md
 
 - **projectKey** — short uppercase identifier defined in `project.md` (e.g. `SORT`)
 - **typeCode** — a filing code defined in `project.md` (e.g. `E`, `T`, `BUG`)
-- **ticketNumber** — zero-padded 3-digit number, **shared across all types** within the project
+- **ticketNumber** — positive number padded to at least 3 digits, allocated by the project's numbering mode
 - **name** — lowercase kebab-case slug of the title
 
-Example sequence within a project: `SORT-E-001`, `SORT-T-002`, `SORT-T-003`, `SORT-E-004`
+Use the full `<projectKey>-<typeCode>-<ticketNumber>` ID in lookups, links and deduplication, never the suffix alone. In per-type mode `SORT-E-001` and `SORT-T-001` are distinct IDs. Legacy shared mode still allocates one sequence across its managed types.
 
-Request Intake note IDs such as `SORT-R-001` are evidence artifacts governed by `REQUIREMENTS-CONSTITUTION.md` and do not consume `nextTicketNumber` unless `R` is explicitly added to `project.md` `ticketTypes` as a managed project type.
+Request Intake IDs such as `SORT-R-001` are evidence artifacts governed by `REQUIREMENTS-CONSTITUTION.md`, outside the per-type ticket counters. Only a legacy shared project that already manages `R` in `ticketTypes` continues allocating it through its shared counter.
 
 ---
 
@@ -72,7 +72,10 @@ ticketTypes:
   PI:
     name: Process Improvement
     level: ticket
-nextTicketNumber: 1
+nextTicketNumbers:
+  E: 1
+  T: 1
+  PI: 1
 ---
 ```
 
@@ -85,21 +88,33 @@ Each project defines its own type codes in `project.md` under `ticketTypes`. Eac
 - **name** — human-readable label
 - **level** — either `epic` (file goes in `epics/`) or `ticket` (file goes in `tickets/`)
 
-You can add custom types (e.g. `BUG`, `SPIKE`, `CHORE`) as needed.
+You can add custom types (e.g. `BUG`, `SPIKE`, `CHORE`) as needed. In per-type mode the authoritative coordinator registers a new type and its counter together: start at `1` if unused, otherwise one above its highest issued suffix. Do not reset other counters.
 
-`PI` is reserved for process-improvement proposals, with `name: Process Improvement` and `level: ticket`. New projects register it in `ticketTypes`. For an existing project, only its designated coordinator in the authoritative checkout may add this exact mapping, preserving all other metadata and the counter. If `PI` already has another meaning, do not overwrite or reinterpret it: report the conflict and retain unnumbered proposals pending owner resolution. Existing projects without `PI` otherwise continue to work unchanged.
+`PI` is reserved for process-improvement proposals, with `name: Process Improvement` and `level: ticket`. New projects register it in `ticketTypes`. For an existing project, only its designated coordinator in the authoritative checkout may add this exact mapping, preserving other metadata and existing counters. Apply the new-type counter rule in per-type mode; in legacy mode preserve the shared counter. If `PI` already has another meaning, do not overwrite or reinterpret it: report the conflict and retain unnumbered proposals pending owner resolution. Existing projects without `PI` otherwise continue to work unchanged.
 
 ---
 
 ## Allocating Epic and Ticket Numbers
 
-For each project, the project owner designates one coordinator and one authoritative checkout for numbered note creation and `nextTicketNumber` updates, and makes that designation known to everyone requesting numbers. The coordinator handles requests one at a time there, from reading the project state through updating the counter. Agents in other worktrees send drafts to the coordinator; they do not assign IDs or update the counter in their own checkout. A checkout-local lock or a read of the local counter does not establish cross-worktree exclusivity. If the designation, authoritative state, or exclusive writer cannot be established, prepare unnumbered drafts outside the numbered note sequence and leave the counter unchanged. If `R` is a managed project type, route Request Intake IDs through the same coordinator and record their filing location in `project.md` before allocating any.
+For each project, the project owner designates one coordinator and one authoritative checkout for numbered note creation and counter updates. The coordinator handles allocations, type registration and migration one at a time there. Agents in other worktrees send unnumbered drafts; a local counter or lock does not establish authority. If designation, current authoritative state, or exclusive writer cannot be established, leave counters unchanged and retain unnumbered drafts.
+
+Determine the project's one active mode from `project.md`:
+
+- **Per-type** (new projects): only `nextTicketNumbers`, with one positive integer per configured filing code, excluding `R`. A map must match the configured ticket codes.
+- **Legacy shared**: only a positive integer `nextTicketNumber`; continue using it until explicit migration. For a previously managed `R`, record its intake filing location and keep using the same coordinator and shared sequence.
+- Both fields, neither field, or incomplete or invalid metadata: stop allocation and reconcile in the authoritative checkout. Do not guess a mode or backfill a missing counter during allocation.
 
 The coordinator must:
 
-1. Reread `project.md` and inspect filename IDs and body IDs in the project's `epics/`, `tickets/`, and managed intake filing location if configured, regardless of type code or status. Confirm the authoritative checkout includes all prior allocations, including notes written before a failed counter update. Resolve any existing duplicate numbers, filename/body ID mismatches, or uncertain state before proceeding.
-2. Use the higher of `nextTicketNumber` and one more than the highest used number (use `1` when none are used). Never lower the counter or fill old gaps to repair a stale counter.
-3. Create the numbered note with an operation that fails if the path already exists. On conflict, do not overwrite: recheck authoritative state and used IDs before trying again. After the note is written, set `nextTicketNumber` to the allocated number plus one. If that update fails, report the written note and stale counter; preserve the note and reconcile from the authoritative state before another allocation.
+1. Reread `project.md` and inspect filename and body IDs in `epics/`, `tickets/`, and any managed legacy intake location. Account for all prior allocations, including drafts, closed items, notes published before a failed counter update, and issued IDs retained in authoritative records. Stop for uncertainty, mismatched filename/body IDs, or duplicate full IDs. Compare suffixes as numbers; in legacy mode also reject duplicate suffixes across managed types. In per-type mode equal suffixes across different types are valid.
+2. In legacy mode allocate the higher of the shared counter and one more than the highest managed suffix. In per-type mode use the higher of the requested type's counter and one more than that type's highest issued suffix. An empty sequence starts at `1`. Never lower an active counter or fill old gaps to repair it.
+3. Publish the numbered note without overwriting an existing path. On conflict, recheck authoritative state and used IDs. After publishing, update only the active counter for that allocation to the allocated number plus one. If that update fails, preserve the note, report the stale counter, and reconcile from authoritative state before allocating again.
+
+### Opt in to per-type numbering
+
+With explicit owner approval, the designated coordinator pauses allocations, verifies that the authoritative checkout accounts for all issued IDs, and checks that the vault policies, installed skills and any allocator tooling in use support per-type numbering. Do not migrate a project that still shares its counter with managed `R`; keep its legacy allocation until intake numbering is separated under the intake policy. Resolve invalid metadata or uncertain inventory before proceeding.
+
+For each configured ticket type, seed one above its highest issued suffix, or `1` if unused. Do not use the old shared counter as a floor for each type. Replace `nextTicketNumber` with the complete `nextTicketNumbers` map in one atomic `project.md` update; preserve all other metadata and every existing ID, note, filename and link. Before resuming, verify the new metadata, inventory and references and make the new mode known to the allocator. Never rerun this migration on a per-type project or lower its initialized counters.
 
 ---
 
@@ -119,7 +134,7 @@ The coordinator must:
 ### Process-improvement proposals
 
 - Use `templates/process-improvement-template.md` and file numbered proposals as `tickets/<projectKey>-PI-<paddedNumber>-<name>.md`, with `queue: process-improvement` in frontmatter and initial `status: Draft`. `PI` is a filing type and the queue is routing metadata, not a new lifecycle status or Work Type.
-- The designated single-authoritative coordinator aggregates and deduplicates feedback and performs both `PI` registration and shared `nextTicketNumber` allocation under the existing single-writer policy. Other agents submit unnumbered drafts to it; never allocate from a local counter. If coordination or authoritative state is unavailable, preserve the original feedback, leave the counter unchanged, and report unnumbered drafts/pending proposals rather than inventing IDs.
+- The designated single-authoritative coordinator aggregates and deduplicates feedback, registers `PI` if needed, and allocates using the project's active mode. Other agents submit unnumbered drafts; never allocate from a local counter. If coordination or authoritative state is unavailable, preserve the original feedback, leave counters unchanged, and report unnumbered drafts/pending proposals rather than inventing IDs.
 - Each proposal must contain actual sanitized evidence, not just links: retain useful feedback entry IDs, actor/role, run and ticket context, observation, impact, affected instruction or tool, and any suggestion. Remove secrets and sensitive details before writing to the planning repository. Keep original local feedback files intact; links to them are optional and are not durable evidence.
 - A feedback-derived `PI` stays `Draft` without intake until a human elects to pursue it. Then create or link a Request Intake. Moving it to `Ready` requires explicit human confirmation and every normal readiness gate. Feedback, triage, and `Ready` do not authorize implementation.
 - Normal scheduling excludes `queue: process-improvement` even when `Ready`. Schedule it only on a separate explicit user request for process-improvement work and after all existing intake, readiness, architecture, and execution gates pass. Existing commit and pull-request approval rules remain unchanged.

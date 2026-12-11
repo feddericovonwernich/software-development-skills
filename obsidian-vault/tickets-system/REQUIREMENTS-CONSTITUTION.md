@@ -58,8 +58,8 @@ Policy gates:
 - A sanitized feedback proposal may exist as a Draft without intake. Create or link a Request Intake only when a human elects to pursue it. Attribute observations to their agents, not the user; leave user evidence and confirmation blank until supplied. Before `Ready`, require explicit confirmation and normal readiness; implementation additionally requires a separate explicit request. Do not include ignored local paths or secrets in durable notes.
 
 Project creation gate:
-- When the workflow creates a new project area, it must follow `TICKETS-CONSTITUTION.md`: create `obsidian-vault/tickets-system/<project>/project.md`, `epics/`, and `tickets/`; initialize `nextTicketNumber`; and use the shared numbering sequence across epics and tickets.
-- Request Intake IDs using `R` are evidence artifacts and do not consume `nextTicketNumber` unless `R` is explicitly configured in `project.md` `ticketTypes` as a managed project type.
+- When creating a new project area, follow `TICKETS-CONSTITUTION.md`: create `obsidian-vault/tickets-system/<project>/project.md`, `epics/`, and `tickets/`, and initialize one `nextTicketNumbers` entry per configured ticket type.
+- Request Intake IDs using `R` are evidence artifacts outside the per-type ticket counters. Only legacy shared projects already managing `R` continue to use their legacy allocation rule.
 
 ---
 
