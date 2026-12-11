@@ -23,7 +23,7 @@ Obsidian formatting and navigation conventions are defined in `OBSIDIAN-USAGE.md
 
 Use the full `<projectKey>-<typeCode>-<ticketNumber>` ID in lookups, links and deduplication, never the suffix alone. In per-type mode `SORT-E-001` and `SORT-T-001` are distinct IDs. Legacy shared mode still allocates one sequence across its managed types.
 
-Request Intake IDs such as `SORT-R-001` are evidence artifacts governed by `REQUIREMENTS-CONSTITUTION.md`, outside the per-type ticket counters. Only a legacy shared project that already manages `R` in `ticketTypes` continues allocating it through its shared counter.
+Request Intake IDs such as `SORT-R-001` are evidence artifacts governed by [Request Intake IDs](REQUIREMENTS-CONSTITUTION.md#request-intake-ids). They use `nextIntakeNumber`, not a ticket counter. An existing legacy project with shared `R` keeps accounting for those issued suffixes in the shared ticket sequence until its intake counter is separated.
 
 ---
 
@@ -76,6 +76,7 @@ nextTicketNumbers:
   E: 1
   T: 1
   PI: 1
+nextIntakeNumber: 1
 ---
 ```
 
@@ -96,12 +97,14 @@ You can add custom types (e.g. `BUG`, `SPIKE`, `CHORE`) as needed. `R` is reserv
 
 ## Allocating Epic and Ticket Numbers
 
-For each project, the project owner designates one coordinator and one authoritative checkout for numbered note creation and counter updates. The coordinator handles allocations, type registration and migration one at a time there. Agents in other worktrees send unnumbered drafts; a local counter or lock does not establish authority. If designation, current authoritative state, or exclusive writer cannot be established, leave counters unchanged and retain unnumbered drafts.
+For each project, the project owner designates one coordinator and one authoritative checkout for numbered note creation and counter updates. The coordinator serializes ticket and intake allocations, type registration and migrations there. Agents in other worktrees send unnumbered drafts; a local counter or lock does not establish authority. If designation, current authoritative state, or exclusive writer cannot be established, leave counters unchanged and retain unnumbered drafts.
+
+Before either ticket or intake allocation, check for mixed intake metadata in `project.md`. If `ticketTypes.R` and `nextIntakeNumber` are both present, stop for reconciliation before registering any type, publishing or editing a note, or changing any counter. A legacy ticket scalar `nextTicketNumber` alongside `nextIntakeNumber` is valid when `ticketTypes.R` is absent.
 
 Determine the project's one active mode from `project.md`:
 
 - **Per-type** (new projects): only `nextTicketNumbers`, with one positive integer per configured filing code, excluding `R`. A map must match the configured ticket codes.
-- **Legacy shared**: only a positive integer `nextTicketNumber`. Automatically migrate on the next authorized allocation as described below. For a previously managed `R`, keep the existing shared sequence and recorded intake filing location until intake numbering is separated.
+- **Legacy shared**: only a positive integer `nextTicketNumber`. Automatically migrate on the next authorized ticket allocation as described below. If legacy `R` is configured, keep shared ticket allocation until the [intake migration](REQUIREMENTS-CONSTITUTION.md#older-vaults) removes that mapping. Do not allocate new intake IDs through the shared counter.
 - Both fields, neither field, or incomplete or invalid metadata: stop allocation and reconcile in the authoritative checkout. Do not guess a mode or backfill a missing counter during allocation.
 
 The coordinator must:

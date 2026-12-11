@@ -58,8 +58,23 @@ Policy gates:
 - A sanitized feedback proposal may exist as a Draft without intake. Create or link a Request Intake only when a human elects to pursue it. Attribute observations to their agents, not the user; leave user evidence and confirmation blank until supplied. Before `Ready`, require explicit confirmation and normal readiness; implementation additionally requires a separate explicit request. Do not include ignored local paths or secrets in durable notes.
 
 Project creation gate:
-- When creating a new project area, follow `TICKETS-CONSTITUTION.md`: create `obsidian-vault/tickets-system/<project>/project.md`, `epics/`, and `tickets/`, and initialize one `nextTicketNumbers` entry per configured ticket type.
-- Request Intake IDs using `R` are evidence artifacts outside the per-type ticket counters. Only legacy shared projects already managing `R` continue to use their legacy allocation rule.
+- When creating a new project area, follow `TICKETS-CONSTITUTION.md` for the scaffold. Initialize ticket counters in `nextTicketNumbers` and the separate intake counter `nextIntakeNumber: 1`.
+
+### Request Intake IDs
+
+File each new Request Intake with a full `<projectKey>-R-<paddedNumber>` ID, including Draft intakes. Record the ID in `Request Intake ID`; pad new positive numbers to at least three digits. File new notes as `<ID>-<slug>.md` in the project's recorded `intakeFilingLocation`, or its `intakes/` directory by default (create it only when filing). The location must resolve inside the project area. Keep `Source intake` links pointing to the actual note path. Resolve ID lookups by the full project `R` ID regardless of filename. Numbering does not change status, readiness, or confirmation.
+
+Before filing or numbering an intake in place, reject mixed intake metadata using the [common metadata check](TICKETS-CONSTITUTION.md#allocating-epic-and-ticket-numbers). Do not run ticket-counter migration as part of intake allocation.
+
+The [single authoritative coordinator](TICKETS-CONSTITUTION.md#allocating-epic-and-ticket-numbers) serializes intake numbering and ticket allocation in the same authoritative checkout. Before writes, validate authority, metadata, filing location, and that governing policies, skills and active allocators support this scheme. Inventory all issued project `R` IDs across current and older intake locations and authoritative records, including drafts, closed notes and notes written before a counter update failed. Check the ID field and any legacy ID-bearing filename; honor a valid issued filename-only ID. Compare suffixes numerically and stop for duplicate IDs, conflicting filename/body IDs, an invalid counter, or uncertain inventory. If unsafe to proceed, preserve existing notes and metadata, and retain new work as an unnumbered draft outside filed intake notes.
+
+Allocate the higher of `nextIntakeNumber` and one above the highest issued `R` suffix (start at `1` if unused). Never lower that counter or reuse gaps. Publish new notes without overwriting; after publication advance only `nextIntakeNumber` to the allocated number plus one. If publication conflicts, recheck before retrying. If the counter update fails, preserve the note and reconcile the authoritative inventory before another allocation.
+
+### Older vaults
+
+On the first authorized intake allocation in an older compatible vault, seed a missing `nextIntakeNumber` from the highest issued `R` plus one (or `1` when none). Do not copy a shared ticket counter as the intake seed. If `R` is in `ticketTypes`, verify that it actually manages request intakes, the ticket project is in valid legacy shared mode, and its recorded intake filing location is valid. Remove only that `R` mapping and add the seeded `nextIntakeNumber` in the same atomic `project.md` update; keep the filing location and leave the shared ticket scalar unchanged. If any active allocator or preserved policy still expects shared `R`, stop before modifying metadata or notes. Reread and validate the updated metadata from disk before filing. Ticket counters migrate separately on a later ticket allocation under `TICKETS-CONSTITUTION.md`.
+
+Do not backfill or rename notes in bulk. When an older unnumbered intake needs an ID, use the same allocator and assign it in place: add or replace only its unallocated `Request Intake ID` field, preserving its path, status, links and confirmation evidence. Replace the note atomically after verifying it is unchanged since inspection, then advance the intake counter as for a new note. An already issued ID is never replaced. Installation, update, startup and read-only lookup do not initialize or migrate intake numbering.
 
 ---
 

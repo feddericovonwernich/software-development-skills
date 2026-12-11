@@ -8,7 +8,7 @@ created:
 source:
 ---
 
-Request Intake ID: <projectKey>-R-<paddedNumber>
+Request Intake ID: <full project R ID assigned when filed; Unallocated only for an unfiled draft>
 Title:
 Owner:
 

@@ -34,7 +34,7 @@ When triaging available originals, validate the assignment, writer and stable en
 
 The project's single authoritative allocator checks equivalent proposals and existing source entry IDs under the same serialization as ticket allocation. Merge only newly validated evidence into an existing proposal; otherwise file one sanitized `PI` ticket per issue, with `queue: process-improvement` and frontmatter `status: Draft`, using `obsidian-vault/tickets-system/templates/process-improvement-template.md`. Follow the allocation preflight in `obsidian-vault/tickets-system/TICKETS-CONSTITUTION.md` from the project root before any needed `PI` registration. If preflight fails, retain originals and an unnumbered draft without changing project metadata.
 
-Leave `Source intake` blank until a human elects to pursue the proposal. Then create or link a Draft intake and preserve agent attribution; observations are not user evidence. Require explicit user confirmation and all normal readiness gates before `Ready`, and separate explicit authorization before scheduling implementation. Proposal creation authorizes no Git operation.
+Leave `Source intake` blank until a human elects to pursue the proposal. Then link the existing intake or use `socratic-requirements-intake` to file a numbered Draft under the project's intake allocation policy. Preserve agent attribution; observations are not user evidence. Require explicit user confirmation and all normal readiness gates before `Ready`, and separate explicit authorization before scheduling implementation. Proposal creation authorizes no Git operation.
 
 ## Durable factory handoff
 

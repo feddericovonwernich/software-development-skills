@@ -92,7 +92,7 @@ Compare proposed acceptance behaviors with relevant sibling tickets and existing
 
 ### Phase 4: Draft and Confirm Request Intake
 
-Produce a Request Intake artifact first using `obsidian-vault/tickets-system/templates/request-intake-template.md`.
+Draft the Request Intake first using `obsidian-vault/tickets-system/templates/request-intake-template.md`. When filing it, even as Draft, route numbering through the authoritative coordinator under **Request Intake IDs** in `obsidian-vault/tickets-system/REQUIREMENTS-CONSTITUTION.md`. Preserve existing IDs and paths; if allocation is blocked, keep the draft unfiled and unnumbered.
 
 Before presenting proposed scope for confirmation, apply and record the [lifecycle disposition](references/application-lifecycle-policy.md#decide-before-expanding-design) of proposed prerequisites in the draft intake. Keep agreed behavior and safeguards; show safe deferrals separately, not as acceptance criteria or dependencies. Resolve ambiguous commitments before asking for scope confirmation. Do not silently defer an explicit commitment.
 
@@ -100,7 +100,7 @@ Until the interpretation is confirmed, present the intake as `Draft` (`Unconfirm
 
 Before recording `Confirmed`, preserve the explicit confirming phrase/event or compact Q&A showing that the user confirmed the interpreted scope. Accepting an assumption or resolving the last open question is not scope confirmation. Capture constraints, non-goals and testable requirement atoms; resolve or record explicit acceptance of behavior-affecting assumptions. Set decomposition to `Ready` only when its readiness criteria are met.
 
-Use `project-workspace-bootstrap` if a new project scaffold is needed. Follow `TICKETS-CONSTITUTION.md` for project numbering and draft fallback.
+Use `project-workspace-bootstrap` if a new project scaffold is needed. Follow `TICKETS-CONSTITUTION.md` for allocation of derived ticket and epic IDs.
 
 ### Phase 5: Draft Downstream Artifacts (Epic/Ticket)
 
