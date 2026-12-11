@@ -99,6 +99,8 @@ You can add custom types (e.g. `BUG`, `SPIKE`, `CHORE`) as needed. `R` is reserv
 
 For each project, the project owner designates one coordinator and one authoritative checkout for numbered note creation and counter updates. The coordinator serializes ticket and intake allocations, type registration and migrations there. Agents in other worktrees send unnumbered drafts; a local counter or lock does not establish authority. If designation, current authoritative state, or exclusive writer cannot be established, leave counters unchanged and retain unnumbered drafts.
 
+Before either ticket or intake allocation, check for mixed intake metadata in `project.md`. If `ticketTypes.R` and `nextIntakeNumber` are both present, stop for reconciliation before registering any type, publishing or editing a note, or changing any counter. A legacy ticket scalar `nextTicketNumber` alongside `nextIntakeNumber` is valid when `ticketTypes.R` is absent.
+
 Determine the project's one active mode from `project.md`:
 
 - **Per-type** (new projects): only `nextTicketNumbers`, with one positive integer per configured filing code, excluding `R`. A map must match the configured ticket codes.
