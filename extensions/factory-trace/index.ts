@@ -87,7 +87,7 @@ async function reviewPaneLost(pane: string, workspace: string) {
 }
 
 async function layout<T>(...args: string[]): Promise<T> {
-  const proc = Bun.spawn(['python3', layoutHelper, ...args], { stdout: 'pipe', stderr: 'pipe', signal: AbortSignal.timeout(10_000) });
+  const proc = Bun.spawn(['python3', layoutHelper, ...args], { env: process.env, stdout: 'pipe', stderr: 'pipe', signal: AbortSignal.timeout(10_000) });
   const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   if (code !== 0) throw new Error(stderr.trim() || 'Could not verify the run layout');
   return JSON.parse(stdout);

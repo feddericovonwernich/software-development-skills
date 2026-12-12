@@ -105,6 +105,12 @@ def pin(run, ticket, checkout, factory_run):
         root.mkdir(parents=True)
     record.parent.mkdir(parents=True, exist_ok=True)
     data = {key: links[key] for key in ("layout", "run", "ticket", "delivery_root", "factory_run")}
+    build = os.environ.get("SOFTWARE_FACTORY_BUILD", "")
+    revision = os.environ.get("SOFTWARE_FACTORY_SOURCE_REVISION", "")
+    data["factory_build"] = build if re.fullmatch(r"sha256:[0-9a-f]{64}", build) else "unknown"
+    data["factory_source_revision"] = (
+        revision if data["factory_build"] != "unknown" and re.fullmatch(r"[0-9a-f]{40}", revision) else "unknown"
+    )
     with tempfile.NamedTemporaryFile(mode="w", dir=record.parent, delete=False) as temp:
         temporary = Path(temp.name)
         try:

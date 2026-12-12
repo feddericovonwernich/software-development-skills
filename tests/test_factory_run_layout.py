@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -33,8 +34,9 @@ class FactoryRunLayoutTest(unittest.TestCase):
     def git(self, *args, cwd=None):
         return subprocess.run(["git", *args], cwd=cwd or self.planning, check=True, capture_output=True)
 
-    def layout(self, *args, failure=None, cwd=None):
-        result = subprocess.run([sys.executable, HELPER, *args], cwd=cwd or self.planning, text=True, capture_output=True)
+    def layout(self, *args, failure=None, cwd=None, env=None):
+        result = subprocess.run([sys.executable, HELPER, *args], cwd=cwd or self.planning, text=True, capture_output=True,
+                                env={**os.environ, **(env or {})})
         if failure is not None:
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertIn(failure, result.stderr)
@@ -124,6 +126,38 @@ class FactoryRunLayoutTest(unittest.TestCase):
         (self.worktree / ".gitignore").write_text("")
         self.layout("pin", "unignored", TICKET, self.worktree, failure="must be Git-ignored")
         self.assertFalse((self.worktree / RUNS / "unignored").exists())
+
+    def test_pin_producer_is_preserved_on_resume(self):
+        origin = {"SOFTWARE_FACTORY_BUILD": "sha256:" + "a" * 64,
+                  "SOFTWARE_FACTORY_SOURCE_REVISION": "b" * 40}
+        later = {"SOFTWARE_FACTORY_BUILD": "sha256:" + "c" * 64,
+                 "SOFTWARE_FACTORY_SOURCE_REVISION": "d" * 40}
+        for run, flags, name in ((RUN, ("--factory-run", self.factory), "delivery.json"),
+                                 ("standalone", (), "layout.json")):
+            with self.subTest(name=name):
+                pinned = self.layout("pin", run, TICKET, self.worktree, *flags, env=origin)
+                record = Path(pinned["record"])
+                self.assertEqual(record.name, name)
+                original = record.read_bytes()
+                fields = json.loads(original)
+                self.assertEqual(fields["factory_build"], origin["SOFTWARE_FACTORY_BUILD"])
+                self.assertEqual(fields["factory_source_revision"], origin["SOFTWARE_FACTORY_SOURCE_REVISION"])
+                self.assertEqual(self.layout("open", record, "--worktree", self.worktree, env=later), pinned)
+                self.assertEqual(record.read_bytes(), original)
+
+                del fields["factory_build"], fields["factory_source_revision"]
+                record.write_text(json.dumps(fields))
+                legacy = record.read_bytes()
+                self.assertEqual(self.layout("open", record, env=later), pinned)
+                self.assertEqual(record.read_bytes(), legacy)
+
+    def test_pin_without_verified_session_does_not_invent_source(self):
+        pinned = self.layout("pin", RUN, TICKET, self.worktree, env={
+            "SOFTWARE_FACTORY_BUILD": "",
+            "SOFTWARE_FACTORY_SOURCE_REVISION": "b" * 40,
+        })
+        record = json.loads(Path(pinned["record"]).read_bytes())
+        self.assertEqual((record["factory_build"], record["factory_source_revision"]), ("unknown", "unknown"))
 
 
 if __name__ == "__main__":

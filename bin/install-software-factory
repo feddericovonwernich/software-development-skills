@@ -17,11 +17,6 @@ import tempfile
 import zipfile
 
 UPSTREAM = "repos/feddericovonwernich/software-development-skills"
-UPSTREAM_ORIGINS = {
-    "https://github.com/feddericovonwernich/software-development-skills",
-    "git@github.com:feddericovonwernich/software-development-skills",
-    "ssh://git@github.com/feddericovonwernich/software-development-skills",
-}
 COMMIT = re.compile(r"[0-9a-f]{40}")
 MANIFEST = ".software-factory/.install-manifest.json"
 RUNTIME = {"bin", "deploy", "extensions", "skills"}
@@ -104,33 +99,11 @@ def runtime_files(files):
     return {name: value for name, value in files.items() if name.startswith(".software-factory/")}
 
 
-def checkout_revision(source, files):
-    def git(*args):
-        return subprocess.check_output(["git", "-C", source, *args], stderr=subprocess.DEVNULL, timeout=15)
-
-    try:
-        if git("rev-parse", "--show-prefix").strip():
-            return None
-        origin = git("remote", "get-url", "origin").decode().strip().removesuffix(".git")
-        if origin not in UPSTREAM_ORIGINS:
-            return None
-        revision = git("rev-parse", "HEAD").decode().strip()
-        if not COMMIT.fullmatch(revision):
-            return None
-        git("merge-base", "--is-ancestor", revision, "refs/remotes/origin/main")
-        committed = archive_files(git("archive", "--format=zip", "--prefix=source/", revision, "--", *sorted(RUNTIME)))
-        # Git tracks executability, not arbitrary Unix mode bits.
-        git_assets = lambda assets: {name: (data, bool(mode & 0o111)) for name, (data, mode) in runtime_files(assets).items()}
-        return revision if git_assets(committed) == git_assets(files) else None
-    except (InstallError, OSError, ValueError, subprocess.SubprocessError, zipfile.BadZipFile):
-        return None
-
-
 def snapshot(source):
     if source is not None:
         source = Path(source).absolute()
         files = dict(local_files(source, RUNTIME | {"obsidian-vault"}))
-        revision = checkout_revision(source, files)
+        revision = None  # Local tracking refs cannot attest to what GitHub served.
     else:
         try:
             api = ["gh", "api", "--hostname", "github.com"]

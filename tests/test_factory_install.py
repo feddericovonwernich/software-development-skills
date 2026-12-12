@@ -107,7 +107,7 @@ class FactoryInstallTest(unittest.TestCase):
         (self.factory / SKILL).unlink()
         self.assertEqual(identity(self.factory), 'unknown')
 
-    def test_local_source_revision_requires_matching_upstream_checkout(self):
+    def test_local_tracking_ref_does_not_attest_upstream_source(self):
         def git(*args):
             return subprocess.check_output(['git', '-C', self.source, *args], text=True).strip()
 
@@ -124,14 +124,8 @@ class FactoryInstallTest(unittest.TestCase):
         result = self.command(updater, 'build-id', '--with-source')
         self.assertEqual(result.returncode, 0, result.stderr)
         build, source = result.stdout.split()
-        self.assertEqual(source, revision)
+        self.assertEqual(source, 'unknown')
         self.assertRegex(build, r'^sha256:[0-9a-f]{64}$')
-
-        (self.source / SKILL).write_text('Local source variant\n')
-        result = self.update()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertRegex(self.command(updater, 'build-id', '--with-source').stdout,
-                         r'^sha256:[0-9a-f]{64} unknown\n$')
 
     def test_remote_update_pins_archive_and_binds_source_to_installed_runtime(self):
         self.install()
