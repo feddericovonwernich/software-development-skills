@@ -6,6 +6,8 @@ Run / Ticket / Gate / Scope / Round / Seat / Assignment / Attempt: `<copy the re
 
 Author: `<independent reviewer identity and role>`
 
+Factory Build: `<reviewer's build from SOFTWARE_FACTORY_BUILD, or unknown>`
+
 Status: `COMPLETE | BLOCKED`
 
 Decision and binding: `<decision named in the dispatch, criteria, and exact bound requirements, artifact and technical evidence reviewed>`

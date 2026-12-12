@@ -77,6 +77,17 @@ extension="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../extensions/factory-trac
 
 # Installed skills must be discoverable from ticket worktrees as well as the project.
 root="$(cd -- "$extension/../.." && pwd)"
+build=unknown
+if [ -x "$root/bin/install-software-factory" ]; then
+    build="$("$root/bin/install-software-factory" build-id 2>/dev/null)" || build=unknown
+fi
+[[ $build =~ ^sha256:[0-9a-f]{64}$ ]] || build=unknown
+if [[ -n ${SOFTWARE_FACTORY_PARENT_BUILD:-} && $SOFTWARE_FACTORY_PARENT_BUILD != "$build" ]]; then
+    printf '%s\n' 'software-factory-omp: factory build changed; start a new factory session before resuming' >&2
+    exit 1
+fi
+export SOFTWARE_FACTORY_BUILD="$build"
+export OTEL_RESOURCE_ATTRIBUTES="$OTEL_RESOURCE_ATTRIBUTES,software_factory.factory_build=$build"
 skills_overlay=
 if [ -f "$root/.install-manifest.json" ]; then
     skills_overlay="$(python3 - "$root" "$(dirname -- "$config")" <<'PY'

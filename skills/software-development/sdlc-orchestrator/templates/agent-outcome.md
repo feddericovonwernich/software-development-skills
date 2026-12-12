@@ -8,11 +8,13 @@ Run / Ticket / Gate / Scope / Round / Assignment / Attempt: `<copy the recorded 
 
 Author: `<assigned writer identity and role>`
 
+Factory Build: `<outcome author's build from SOFTWARE_FACTORY_BUILD, or unknown>`
+
 Status: `COMPLETE | BLOCKED`
 
 Artifact: `<exact commit SHA and scope, or scoped snapshot/diff paths and digests; if blocked without an artifact, none + reason>`
 
-Evidence: `<immutable paths and hashes, or none + reason>`
+Evidence: `<retained relative paths + SHA-256 + producer factory build for raw evidence, or none + reason>`
 
 Blockers: `<unresolved condition and decision/input needed, or none>`
 

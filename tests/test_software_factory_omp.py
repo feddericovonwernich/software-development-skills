@@ -29,7 +29,7 @@ class WrapperTest(unittest.TestCase):
         omp = bin_dir / 'omp'
         omp.write_text('#!/usr/bin/env python3\nimport json, os, sys\nprint(json.dumps([sys.argv[1:], {k: os.environ.get(k) for k in ('
                        "'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT', 'OTEL_EXPORTER_OTLP_TRACES_HEADERS', 'OTEL_EXPORTER_OTLP_TRACES_PROTOCOL', "
-                       "'OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT', 'OTEL_LOGS_EXPORTER', 'OTEL_METRICS_EXPORTER', 'OTEL_SDK_DISABLED', 'OTEL_TRACES_EXPORTER', 'OTEL_RESOURCE_ATTRIBUTES')}]))\n")
+                       "'OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT', 'OTEL_LOGS_EXPORTER', 'OTEL_METRICS_EXPORTER', 'OTEL_SDK_DISABLED', 'OTEL_TRACES_EXPORTER', 'OTEL_RESOURCE_ATTRIBUTES', 'SOFTWARE_FACTORY_BUILD')}]))\n")
         omp.chmod(0o755)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith('OTEL_')}
         self.env.update(HOME=str(root), XDG_STATE_HOME=str(root / 'state'), PATH=f"{bin_dir}:{os.environ['PATH']}", OTEL_SDK_DISABLED='true', OTEL_TRACES_EXPORTER='none', SOFTWARE_FACTORY_RUN_ID='a'*32)
@@ -38,6 +38,7 @@ class WrapperTest(unittest.TestCase):
         self.env.pop('SOFTWARE_FACTORY_GATE', None)
         self.env.pop('SOFTWARE_FACTORY_COMPONENT', None)
         self.env.pop('SOFTWARE_FACTORY_STARTUP_MODEL', None)
+        self.env.pop('SOFTWARE_FACTORY_PARENT_BUILD', None)
 
     def configure(self, content):
         self.config.write_text(content)
@@ -97,11 +98,22 @@ class WrapperTest(unittest.TestCase):
             'OTEL_METRICS_EXPORTER': 'none',
             'OTEL_SDK_DISABLED': 'false',
             'OTEL_TRACES_EXPORTER': 'otlp',
+            'SOFTWARE_FACTORY_BUILD': 'unknown',
             'OTEL_RESOURCE_ATTRIBUTES': (
                 'langfuse.trace.metadata.factory_run_id=' + 'a'*32
                 + ',software_factory.schema_version=1,software_factory.component=factory_orchestrator'
+                + ',software_factory.factory_build=unknown'
             ),
         })
+
+    def test_wrapper_rejects_different_pinned_parent_build(self):
+        self.configure(VALID)
+        self.env['SOFTWARE_FACTORY_PARENT_BUILD'] = 'sha256:' + 'a' * 64
+        self.env['SOFTWARE_FACTORY_BUILD'] = self.env['SOFTWARE_FACTORY_PARENT_BUILD']
+        result = self.run_wrapper()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('factory build changed', result.stderr)
+        self.assertEqual(result.stdout, '')
 
     def test_model_routes_by_component_and_gate(self):
         self.configure(VALID)

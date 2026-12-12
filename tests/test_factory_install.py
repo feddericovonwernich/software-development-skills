@@ -78,6 +78,34 @@ class FactoryInstallTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.assert_skill_link(name)
 
+    def test_build_identity_uses_actual_bundle_and_survives_relocation(self):
+        self.install()
+        def identity(factory):
+            result = self.command(factory / 'bin/install-software-factory', 'build-id')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout.strip()
+
+        build_a = identity(self.factory)
+        self.assertRegex(build_a, r'^sha256:[0-9a-f]{64}$')
+        relocated = self.root / 'another project' / '.software-factory'
+        shutil.copytree(self.target, relocated.parent, symlinks=True)
+        self.assertEqual(identity(relocated), build_a)
+
+        with (self.source / SKILL).open('a') as note:
+            note.write('\nAltered factory instructions.\n')
+        result = self.update()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        build_b = identity(self.factory)
+        self.assertNotEqual(build_b, build_a)
+        self.assertEqual(identity(relocated), build_a)
+
+        (self.factory / SKILL).write_text('Local variant of the installed skill.\n')
+        variant = identity(self.factory)
+        self.assertRegex(variant, r'^sha256:[0-9a-f]{64}$')
+        self.assertNotIn(variant, (build_a, build_b))
+        (self.factory / SKILL).unlink()
+        self.assertEqual(identity(self.factory), 'unknown')
+
     def test_update_adds_and_removes_skill_links(self):
         self.install()
         removed = REMOVED_SKILL.parent

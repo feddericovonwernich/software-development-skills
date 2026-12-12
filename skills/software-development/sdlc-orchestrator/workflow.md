@@ -146,6 +146,8 @@ After current independent approval and successful required checks, link evidence
 
 ## File Handoff Contract
 
+Apply the [factory artifact provenance contract](references/artifact-provenance.md) when creating planning or delivery records or retaining raw evidence. Bind provenance before the first handoff; never rewrite a retained original when resuming or copying it.
+
 The dispatch and the assigned author's original outcome are the only inter-agent work handoff. The orchestrator owns dispatches, the brief, round records, closure and ticket status; on full it does not implement production code. Workers may write only their own outcome, their own assigned feedback file when reporting friction, and explicitly authorized work/evidence paths. Reviewers may write only their own verdict and optional assigned feedback, never the artifact, evidence, ticket, round record or another participant's output. Feedback is separate from review inputs and is not an approval or work handoff. Only non-reviewers fix rejected work; no one approves their own work.
 If implementation reveals substantial work owned by another ticket or outside the approved scope, preserve existing work and stop only the affected work. Check existing ownership; propose a transfer, dependency or split and continue independent in-scope work. Apply the lifecycle policy to deferrable concerns. Ask the user-facing coordinator when an agreed outcome or boundary would change; retain all existing approval, review, versioning and safety gates.
 

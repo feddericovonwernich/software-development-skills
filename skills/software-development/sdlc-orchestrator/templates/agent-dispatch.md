@@ -4,6 +4,10 @@ Write `dispatch.md` at the exact role/seat attempt path chosen by the orchestrat
 
 Run / Ticket: `<run ID> / <canonical ticket ID>`
 
+Factory Build: `<dispatch author's build from SOFTWARE_FACTORY_BUILD, or unknown>`
+
+Output producer: record your own `SOFTWARE_FACTORY_BUILD` or `unknown`, not this dispatch's build. For retained raw evidence, record its relative path, SHA-256 and capturing build in the output's evidence list; do not edit raw bytes. Preserve original producer metadata on reuse.
+
 Assignment: `<gate>-<round>-<role>[-<seat>]`
 
 Gate / Scope / Round / Role / Attempt: `<canonical gate> / <scope> / <round> / <role or seat> / <attempt>`

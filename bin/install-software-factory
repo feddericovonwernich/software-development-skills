@@ -47,27 +47,34 @@ def destination(name):
     return ".software-factory/" + name if name.split("/", 1)[0] in RUNTIME else name
 
 
+def raise_os_error(error):
+    raise error
+
+
+def local_files(source, bases):
+    for base in sorted(bases):
+        root = source / base
+        if root.is_symlink() or not root.is_dir():
+            raise InstallError(f"Missing or unsafe source directory: {root}")
+        for directory, dirs, names in os.walk(root, followlinks=False, onerror=raise_os_error):
+            dirs[:] = [d for d in dirs if d != "node_modules" and not d.startswith(".")]
+            for d in dirs:
+                if (Path(directory) / d).is_symlink():
+                    raise InstallError(f"Source contains a symlink: {Path(directory) / d}")
+            for filename in names:
+                path = Path(directory) / filename
+                name = path.relative_to(source).as_posix()
+                if not selected(name):
+                    continue
+                if path.is_symlink() or not path.is_file():
+                    raise InstallError(f"Unsafe source file: {path}")
+                yield destination(name), (path.read_bytes(), stat.S_IMODE(path.stat().st_mode) & 0o777)
+
+
 def snapshot(source):
     files = {}
     if source is not None:
-        source = Path(source).absolute()
-        for base in sorted(RUNTIME | {"obsidian-vault"}):
-            root = source / base
-            if root.is_symlink() or not root.is_dir():
-                raise InstallError(f"Missing or unsafe source directory: {root}")
-            for directory, dirs, names in os.walk(root, followlinks=False):
-                dirs[:] = [d for d in dirs if d != "node_modules" and not d.startswith(".")]
-                for d in dirs:
-                    if (Path(directory) / d).is_symlink():
-                        raise InstallError(f"Source contains a symlink: {Path(directory) / d}")
-                for filename in names:
-                    path = Path(directory) / filename
-                    name = path.relative_to(source).as_posix()
-                    if not selected(name):
-                        continue
-                    if path.is_symlink() or not path.is_file():
-                        raise InstallError(f"Unsafe source file: {path}")
-                    files[destination(name)] = (path.read_bytes(), stat.S_IMODE(path.stat().st_mode) & 0o777)
+        files.update(local_files(Path(source).absolute(), RUNTIME | {"obsidian-vault"}))
     else:
         try:
             archive = subprocess.run(
@@ -112,6 +119,19 @@ def entries(files):
         name: {"target": data} if mode is None else {"sha256": digest(data), "mode": mode}
         for name, (data, mode) in files.items()
     }
+
+
+def factory_build(root):
+    try:
+        installed = load_manifest(root)
+        runtime = entries(dict(local_files(root / ".software-factory", RUNTIME)))
+        expected = {name for name in installed if name.startswith(".software-factory/")}
+        if not expected or not expected.issubset(runtime):
+            return "unknown"
+        # The actual packaged bytes and modes, not an install location or a Git ref.
+        return "sha256:" + digest(json.dumps(runtime, sort_keys=True, separators=(",", ":")).encode())
+    except (InstallError, OSError, ValueError):
+        return "unknown"
 
 
 def safe_path(root, name):
@@ -255,6 +275,7 @@ def apply(root, files, old):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("build-id", help="Print the installed runtime bundle identity")
     install = commands.add_parser("install")
     install.add_argument("target")
     install.add_argument("--source")
@@ -264,6 +285,9 @@ def main():
     group.add_argument("--startup", action="store_true")
     update.add_argument("--source")
     args = parser.parse_args()
+    if args.command == "build-id":
+        print(factory_build(Path(__file__).absolute().parent.parent.parent))
+        return 0
     if args.command == "install":
         root = Path(args.target).absolute()
         if root.is_symlink():

@@ -94,6 +94,8 @@ Compare proposed acceptance behaviors with relevant sibling tickets and existing
 
 Draft the Request Intake first using `obsidian-vault/tickets-system/templates/request-intake-template.md`. When filing it, even as Draft, route numbering through the authoritative coordinator under **Request Intake IDs** in `obsidian-vault/tickets-system/REQUIREMENTS-CONSTITUTION.md`. Preserve existing IDs and paths; if allocation is blocked, keep the draft unfiled and unnumbered.
 
+Apply the [factory artifact provenance contract](../sdlc-orchestrator/references/artifact-provenance.md) to each new intake and any derived epic or ticket. Use your own session's build or `unknown`; do not rewrite provenance on existing notes.
+
 Before presenting proposed scope for confirmation, apply and record the [lifecycle disposition](references/application-lifecycle-policy.md#decide-before-expanding-design) of proposed prerequisites in the draft intake. Keep agreed behavior and safeguards; show safe deferrals separately, not as acceptance criteria or dependencies. Resolve ambiguous commitments before asking for scope confirmation. Do not silently defer an explicit commitment.
 
 Until the interpretation is confirmed, present the intake as `Draft` (`Unconfirmed`, decomposition `Not Ready`) with its unresolved questions. List those gaps as notes and ask only the highest-priority question in the current turn; if only confirmation remains, ask for it. Optional downstream drafts are `Draft`, never `Ready`, even when the user asks for a ready ticket immediately. A request to file a ticket does not confirm the interpretation.
