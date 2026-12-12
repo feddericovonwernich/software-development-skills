@@ -61,6 +61,9 @@ test('herdr_spawn checks structured identity and round before reserving a worker
     tool.execute('call', tool.parameters.parse({ dispatch, workflow_version: 'sdlc-v1', workflow_mode: 'full', ...params }),
       undefined, undefined, { cwd }));
 
+  const held = data('dispatch', 'prepare', otherRound, 'author', '--assignment', 'r2',
+    '--attempt', '2', '--writer', 'second', '--body', instructions, '--prerequisite', 'check');
+  data('retry', 'record', record, 'check', '--assignment', 'r2', '--attempt', '2', '--disposition', 'unknown');
   const external: string[][] = [];
   const spawn = Bun.spawn;
   spyOn(Bun, 'spawn').mockImplementation(((args: string[], options: Bun.SpawnOptions) => {
@@ -74,6 +77,8 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   }) as typeof Bun.spawn);
   const identity = { name: 'implementer', assignment_id: 'code-author', gate: 'code', round: '1',
     attempt: '1', assignment_role: 'author' };
+  await expect(execute({ name: 'second', dispatch: held.dispatch, round_record: otherRound })).rejects.toThrow('retry_held');
+  expect(existsSync(`${held.dispatch}.launch.json`)).toBe(false);
   await expect(execute({ ...identity, round_record, assignment_id: 'another-author' })).rejects.toThrow();
   await expect(execute({ ...identity, round_record: otherRound })).rejects.toThrow();
   expect(external).toEqual([]);

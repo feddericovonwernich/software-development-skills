@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 
 from .binding import inspect_binding
+from .dispatch import launch_status
 from .core import Failure, load_note, result
 from .handoff import _evidence, _round, _validate, plan_review
 
@@ -20,10 +21,13 @@ def _producers(path, fields, opened, tree, inputs):
         if not isinstance(link, str) or not Path(link).is_relative_to(root) or Path(link).resolve() != Path(link):
             raise Failure('invalid_round', 'Unsafe producer round link')
         prior, _ = load_note(Path(link))
-        if prior.get('gate') != fields['gate'] or prior.get('scope') != fields['scope']:
+        same = (prior.get('gate'), prior.get('scope')) == (fields['gate'], fields['scope'])
+        carried = (fields['gate'] == 'code' and prior.get('scope') == 'ticket' and
+                   prior.get('gate') in ('final', 'code'))
+        if not same and not carried:
             continue
         prior, _, _, _ = _round(link, tree)
-        if prior['record'] != fields['record'] or prior['round'] >= fields['round']:
+        if prior['record'] != fields['record'] or (same and prior['round'] >= fields['round']):
             raise Failure('invalid_round', 'Producer must precede its review in this run')
         for item in prior['assignments']:
             if not isinstance(item, dict):
@@ -32,13 +36,16 @@ def _producers(path, fields, opened, tree, inputs):
                 continue
             writers.add(item.get('writer'))
             if not item.get('outcome_sha256'):
+                if launch_status(item) == 'settled':
+                    continue
                 if any(other.get('role') == item['role'] and other.get('attempt') > item.get('attempt')
                        for other in prior['assignments']):
                     continue
                 raise Failure('unaccepted_handoff', 'Producer original was never accepted')
             outcome, digest = _validate(link, item['assignment'], item['attempt'], tree)
             if outcome['status'] == 'COMPLETE':
-                roles.add(item['role'])
+                if same:
+                    roles.add(item['role'])
                 originals.append({'path': Path(item['outcome']).relative_to(root).as_posix(), 'sha256': digest})
     if fields.get('checklist'):
         if fields['gate'] != 'final' or roles - {'verifier'}:
@@ -68,6 +75,7 @@ def check_round(path: Path, expected_binding=None):
                 item.get('role') not in ('author', 'fixer', 'verifier', 'independent', 'contextual-a', 'fresh-b') or
                 type(item.get('attempt')) is not int or item['attempt'] < 1):
             raise Failure('invalid_round', 'Malformed assignment ledger')
+        launch_status(item)
         lane = item['role'], item['attempt']
         if item['assignment'] in names or lane in lanes:
             raise Failure('invalid_round', 'Duplicate assignment or role attempt')

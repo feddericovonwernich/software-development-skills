@@ -16,11 +16,19 @@ def _effect(value):
 
 
 def _events(directory):
-    events, recorded, resolved = [], set(), set()
+    events = []
     for sequence, path in enumerate(sorted(directory.iterdir()), 1):
         if path.name != f"event-{sequence:06}.md" or path.is_symlink() or not path.is_file():
             raise Failure("hold_invalid", "Hold ledger has an invalid path or sequence")
         fields, _ = load_note(path)
+        events.append(fields)
+    _validate(events)
+    return events
+
+
+def _validate(events):
+    recorded, resolved = set(), {}
+    for sequence, fields in enumerate(events, 1):
         attempt, action = fields.get("attempt"), fields.get("action")
         try:
             component(attempt)
@@ -36,13 +44,12 @@ def _events(directory):
                 raise Failure("hold_invalid", "Hold ledger contains an invalid or reused attempt")
             recorded.add(attempt)
         else:
-            if (attempt not in recorded or attempt in resolved or fields.get("authorized") is not True or
+            if (attempt not in recorded or fields.get("replaces") != resolved.get(attempt) or
+                    fields.get("authorized") is not True or
                     not isinstance(fields.get("evidence"), str) or
                     not re.fullmatch(r"[0-9a-f]{64}", str(fields.get("sha256", "")))):
                 raise Failure("hold_invalid", "Hold resolution record is malformed")
-            resolved.add(attempt)
-        events.append(fields)
-    return events
+            resolved[attempt] = sequence
 
 
 def _evidence(root, relative, digest):
@@ -69,13 +76,17 @@ def _projection(events, root):
             try:
                 _evidence(root, event["evidence"], event["sha256"])
             except Failure:
-                continue
-            holds[attempt]["state"] = "resolved"
+                holds[attempt]["state"] = "unknown"
+            else:
+                holds[attempt]["state"] = "resolved"
     return [holds[key] for key in sorted(holds)]
 
 
-def _append(directory, sequence, fields):
+def _append(directory, events, fields):
+    sequence = len(events) + 1
     fields["sequence"] = sequence
+    events.append(fields)
+    _validate(events)
     destination = directory / f"event-{sequence:06}.md"
     try:
         publish(destination, render(fields, "# Replay effect hold\n"))
@@ -95,8 +106,7 @@ def record(args):
         events = _events(directory)
         if any(event["attempt"] == attempt for event in events):
             raise Failure("attempt_used", "Replay attempt already has an immutable hold record")
-        _append(directory, len(events) + 1, {"action": "record", "attempt": attempt, "effects": effects})
-        events.append({"action": "record", "attempt": attempt, "effects": effects})
+        _append(directory, events, {"action": "record", "attempt": attempt, "effects": effects})
         return next(item for item in _projection(events, root) if item["attempt"] == attempt)
 
 
@@ -105,16 +115,18 @@ def resolve(args):
     if not args.authorized:
         raise Failure("authorization_required", "An explicit authorization is required to resolve a hold")
     root = _root(args.record, args.root)
-    evidence = _evidence(root, args.evidence, args.sha256)
     directory = root / "holds"
-    with _lock(directory):
+    with _lock(directory, create=True):
+        evidence = _evidence(root, args.evidence, args.sha256)
         events = _events(directory)
         holds = {item["attempt"]: item for item in _projection(events, root)}
         current = holds.get(attempt)
         if current is None or current["state"] != "unknown":
             raise Failure("hold_not_open", "Attempt has no unresolved effect hold")
-        _append(directory, len(events) + 1, {"action": "resolve", "attempt": attempt, "authorized": True,
-                                             "evidence": evidence, "sha256": args.sha256})
+        previous = next((event["sequence"] for event in reversed(events)
+                         if event["attempt"] == attempt and event["action"] == "resolve"), None)
+        _append(directory, events, {"action": "resolve", "attempt": attempt, "authorized": True,
+                                    "replaces": previous, "evidence": evidence, "sha256": args.sha256})
     return {"attempt": attempt, "effects": current["effects"], "state": "resolved",
             "resolution_evidence": {"path": evidence, "sha256": args.sha256}}
 

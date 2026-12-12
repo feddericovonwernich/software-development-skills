@@ -13,6 +13,7 @@ High-value commands (use actual pinned paths, verified digests and explicitly au
 ```sh
 factory --root ROOT ticket validate SLUG ID                 # add --resume or --allow-pi only when applicable
 factory --root ROOT run resume-check RECORD
+factory --root ROOT run route RECORD --mode full --reason TEXT # add applicable flags below
 factory --root ROOT binding inspect RECORD BINDING_MANIFEST
 factory --root ROOT handoff validate ROUND ASSIGNMENT ATTEMPT
 factory --root ROOT handoff accept ROUND ASSIGNMENT ATTEMPT --digest SHA --writer WRITER
@@ -91,6 +92,8 @@ If readiness fails, leave unstarted `Draft`/`Ready` unchanged unless the user ex
 
 ## Risk and Capability Preflight
 
+After pinning and before dispatch record the chosen path with `run route RECORD --mode light|full --reason TEXT` and applicable `--checklist`, `--staged`, `--docs-required`, `--replay-required`. Record escalation or a later requirement the same way **before** affected work. The brief retains each switch. The route can only strengthen: no downgrade, checklist substitution, or omission of an opened documentation decision. A staged switch supersedes whole-ticket tests/code with the reviewed plan, slices and cumulative review, never with fewer approvals.
+
 At initial routing, choose **light** only for a single confirmed, `Ready` ticket with an independently verifiable, local, reversible change that does not alter shared interfaces, permissions, sensitive data, or persistence/migrations. Epic linkage does not affect routing. Deployment changes require **full**, with one narrow exception: the ticket owns replay and its deployment change only packages or configures the confirmed disposable private preview, with trusted participants, synthetic data, no public exposure, no production credentials or state, and no shared deployment changes. Establish every light condition before using the exception; a POC label or deadline is not evidence. Use **full** otherwise. On resume, recover the recorded path and recheck scope and risk; `In Progress` or a resolved `Blocked` status alone does not disqualify light. Use full if prior light eligibility cannot be established.
 
 Before changing ticket state, establish authorized write access to the affected checkout and project artifacts, the ability to run required checks, and staffing for the selected path. Authors, fixers, and reviewers can be assigned to capable people or agents; do not assume delegation tools. Full needs an implementer distinct from the orchestrator and two distinct reviewers (contextual and fresh) at each gate, neither an author of the reviewed artifact. Record each reviewer's identity, role, verdict, and evidence. Self-review, an unstaffed role, or a missing verdict never counts as approval.
@@ -155,6 +158,8 @@ An author assignment starts with a binding of the actual requirements and existi
 
 Each verdict names its decision and exact inputs. After a material change record what changed, affected decisions, retained or renewed approvals and original round/verdict links. Supersede only affected rounds. Retain approval only for the same decision, scope and exact reviewed inputs; an unchanged checkpoint does not invalidate it.
 
+Create each dependent review only **after** accepting all predecessor approvals and passing their gate. It freezes the accepted verdict digests; a late or replaced verdict needs a new dependent review. Include preserved light `final/ticket` contributors in every full code binding and whole-ticket code contributors in staged code bindings, in brief order. They cannot review the carried implementation. Never put these historical links in fresh packets.
+
 ### Dispatch, receive, validate
 
 Follow [telemetry](references/telemetry.md) on traced Herdr runs; telemetry is not gate evidence. Create the appropriate author or post-author review round with `factory --root ROOT round create RECORD GATE NUMBER --decision TEXT --binding SHA --scope SCOPE --mode MODE`, then use `factory --root ROOT dispatch prepare ROUND ROLE --prerequisite PREREQUISITE --assignment ID --attempt N --writer WRITER --body DISPATCH_BODY`. Preserve separate seats and writable paths; include acceptance criteria, authorized scope, exact versioned inputs, checks, stop conditions and outcome destination. Record tracked, untracked and assigned ignored-path baselines before dispatch; compare actual changes and attribution on receipt. Serialize or isolate ambiguous writes; preserve unrelated work.
@@ -164,6 +169,8 @@ The writer publishes only its assigned original using `factory --root ROOT artif
 On resume use `run resume-check` and inspect the recorded destination first; repair a link to a validated original, never rewrite it or recover it from chat. An invalid or missing handoff keeps the gate open. Reconcile ambiguous submission and writer state before retry; a confirmed retry uses a new attempt and path, and a corrected binding a new round. Route a valid `BLOCKED` as written and use the Blocked Gate for durable impediments. Use `review check` for the decision alone. Before advancing run `gate check` against the independently computed current binding and resolve its violations and remaining judgments.
 
 ### Retry routing and bounded model escalation
+
+Inspect the current retry ledger before launch and continuation. A claim is not proof of a live worker, but a later attempt does not retire it. Recover and accept its original or, only after confirming the prior writer cannot act and there is no original, record `dispatch settle DISPATCH --authorized --reason TEXT` with the supporting observations. Preserve the claim and settlement. This supplies no verdict or evidence and does not resolve a retry or effect hold.
 
 Reconcile ambiguous submission or effects before retrying. Use `factory --root ROOT retry inspect RECORD PREREQUISITE` and `factory --root ROOT retry record RECORD PREREQUISITE --assignment ID --attempt N --disposition stalled` to retain attributable attempts; use `resolved`, `unknown` or `upgraded` only when established. Use the same stable `--prerequisite` across equivalent dispatches. After two consecutive stalls on the same prerequisite, stop equivalent dispatches even across assignments, workers or rounds. Link attempts and record last verified behavior, the prerequisite and a materially different next action with a falsifiable result. Consolidate fixes, change the boundary safely or escalate the specific missing capability or decision. The threshold alone neither changes ticket status nor requires contacting the owner; continue authorized independent work.
 
@@ -274,6 +281,8 @@ On resume, record any switch to staged gates and approve the plan before new pro
 5. Record the closure checkpoint through `git-workspace-delivery`. Then hand off the verified branch to that skill for authorized push/PR creation or local-only delivery. Record Git delivery separately from `Done`; lack of publication permission alone does not block verified completion. Neither skill merges.
 
 ## Special Gates
+
+Before replacing approved work record `run route RECORD --mode MODE --reason TEXT` with `--test-correction`, `--architecture-drift`, or both. This pins the affected approved decisions, not production rounds. Retain their paths and bindings in `superseded_rounds` in recorded order. Initial work without a prior approval still needs the applicable correction procedure and its first approvals; never invent a superseded decision.
 
 ### Test Correction Gate
 

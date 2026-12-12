@@ -109,24 +109,37 @@ class FactoryQuestionTest(unittest.TestCase):
         claim = Path(str(dispatch) + '.launch.json')
         claim.write_text(json.dumps({'dispatch': str(dispatch), 'outcome': paths['outcome'],
                                      'name': 'worker-1', 'assignment': 'ticket-1'}))
-        args = ('assignment', 'reconcile-ticket', *self.scope, '--attempt', '1')
+        args = ('assignment', 'reconcile-ticket', *self.scope, '--attempt', '1',
+                '--dispatch-sha256', handoff.digest(dispatch))
         data = self.cli(*args)
-        self.assertEqual((data['status'], data['writer']), ('active_claim', 'worker-1'))
+        self.assertEqual((data['status'], data['writer']), ('claimed', 'worker-1'))
         outcome = Path(paths['outcome'])
         fields = {'run': layout.RUN, 'ticket': layout.TICKET, 'assignment': 'ticket-1',
                   'attempt': 1, 'writer': 'worker-1', 'status': 'COMPLETE'}
         outcome.write_text('---\n' + yaml.safe_dump(fields) + '---\nDone.\n')
-        data = self.cli(*args)
+        self.cli(*args, status=1)
+        expected = ('--outcome-sha256', handoff.digest(outcome))
+        data = self.cli(*args, *expected)
         self.assertEqual((data['status'], data['writer'], data['outcome_status']),
                          ('matched_outcome', 'worker-1', 'COMPLETE'))
+        original = dispatch.read_bytes()
+        dispatch.write_bytes(original + b'Changed\n')
+        self.cli(*args, *expected, status=1)
+        dispatch.write_bytes(original)
+        for status in (None, 'APPROVED', 'BLOCKED'):
+            fields['status'] = status
+            outcome.write_text('---\n' + yaml.safe_dump(fields) + '---\nChanged.\n')
+            self.cli(*args, *expected, status=1)
+            self.cli(*args, '--outcome-sha256', handoff.digest(outcome), status=0 if status == 'BLOCKED' else 1)
+        fields['status'] = 'COMPLETE'
         fields['writer'] = 'factory'
         outcome.write_text('---\n' + yaml.safe_dump(fields) + '---\nDone.\n')
-        data = self.cli(*args, status=1)
+        data = self.cli(*args, '--outcome-sha256', handoff.digest(outcome), status=1)
         self.assertEqual(data['status'], 'invalid_outcome')
         fields['writer'] = 'worker-1'
         fields['assignment'] = 'ticket-2'
         outcome.write_text('---\n' + yaml.safe_dump(fields) + '---\nDone.\n')
-        data = self.cli(*args, status=1)
+        data = self.cli(*args, '--outcome-sha256', handoff.digest(outcome), status=1)
         self.assertEqual(data['status'], 'invalid_outcome')
 
     def test_dispatch_author_cannot_be_its_orchestrator(self):

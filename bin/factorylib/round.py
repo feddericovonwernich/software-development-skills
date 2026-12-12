@@ -73,6 +73,31 @@ def layout_args(record, gate, number, scope):
     return args
 
 
+def route(brief, mode, checklist, reason, *, staged=False, docs_required=False, replay_required=False):
+    """Routing can escalate, never silently drop a decision or change ticket kind."""
+    history = brief.get('routes')
+    if not isinstance(history, list) or not isinstance(brief.get('renewals'), list):
+        raise Failure('invalid_route', 'Use the original workflow for a brief without routing history')
+    previous = history[-1] if history else {}
+    if (previous and (previous['checklist'] != checklist or
+                      (previous['mode'] == 'full' and mode != 'full'))):
+        raise Failure('invalid_route', 'Cannot downgrade delivery or switch checklist ownership')
+    current = {'mode': mode, 'checklist': checklist,
+               'staged': staged or previous.get('staged', False),
+               'docs_required': docs_required or previous.get('docs_required', False),
+               'replay_required': replay_required or previous.get('replay_required', False)}
+    if (current['staged'] or current['docs_required']) and (mode != 'full' or checklist):
+        raise Failure('invalid_route', 'Staging and documentation require full implementation')
+    if any(previous.get(k) != v for k, v in current.items()):
+        history.append({**current, 'reason': reason, 'after_rounds': len(brief['rounds'])})
+    return history[-1]
+
+
+def accepted_inputs(fields):
+    return {'binding': fields['binding'],
+            'verdicts': [item.get('outcome_sha256') for item in fields['assignments']]}
+
+
 def create(args):
     if not re.fullmatch(r'[0-9a-f]{64}', args.binding):
         raise Failure('invalid_binding', 'Binding must be a lowercase SHA-256 digest')
@@ -93,8 +118,8 @@ def create(args):
         inspect_binding(record, manifest, args.binding)
         fields['manifest'] = str(manifest)
     if args.checklist:
-        if args.gate != 'final' or not args.manifest:
-            raise Failure('invalid_round', 'Checklist review requires a final manifest')
+        if args.gate != 'final':
+            raise Failure('invalid_round', 'Checklist work requires the final gate')
         fields['checklist'] = True
     brief = Path(opened['ticket_run'])
     with locked(brief.parent):
@@ -103,6 +128,34 @@ def create(args):
             raise Failure('invalid_brief', 'Brief does not match the delivery record')
         if paths['round'] in brief_fields['rounds']:
             raise Failure('round_exists', 'Round is already registered')
+        if args.gate == 'inputs':
+            if args.manifest or args.scope != 'ticket':
+                raise Failure('invalid_route', 'Inputs are for preflight evidence capture only')
+        else:
+            if (args.gate not in ('architecture', 'tests', 'code', 'documentation', 'final') or
+                    (args.gate == 'final') != (args.mode == 'light' or args.checklist) or
+                    (args.scope != 'ticket' and not (
+                        (args.gate == 'tests' and args.scope == 'plan') or
+                        (args.gate == 'code' and args.scope == 'cumulative') or
+                        (args.gate in ('tests', 'code') and args.scope.startswith('slice-'))))):
+                raise Failure('invalid_route', 'Gate or scope does not match delivery mode')
+            if (args.scope != 'ticket' and brief_fields.get('routes') and not brief_fields['routes'][-1]['staged']
+                    and any(Path(link).parent.parent.name in ('tests', 'code') for link in brief_fields['rounds'])):
+                raise Failure('invalid_route', 'Record the switch from whole-ticket work with run route --staged')
+            active = route(brief_fields, args.mode, args.checklist, args.decision,
+                           staged=args.scope != 'ticket', docs_required=args.gate == 'documentation')
+            if active['staged'] and args.scope == 'ticket' and args.gate in ('tests', 'code'):
+                raise Failure('invalid_route', 'Use the staged plan, slice and cumulative decisions')
+        if args.manifest:
+            # Freeze accepted verdicts, not timestamps or mutable round bodies.
+            fields['prerequisites'] = {}
+            for link in brief_fields['rounds']:
+                prior = Path(link)
+                if prior.resolve() != prior or not prior.is_relative_to(brief.parent):
+                    raise Failure('invalid_brief', 'Unsafe prerequisite link')
+                decision, _ = load_note(prior)
+                if 'manifest' in decision:
+                    fields['prerequisites'][link] = accepted_inputs(decision)
         publish_or_recover(Path(paths['round']), render(fields, '# Gate round\n'))
         brief_fields['rounds'].append(paths['round'])
         replace(brief, brief_fields, body)

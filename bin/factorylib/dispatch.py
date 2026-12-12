@@ -1,10 +1,12 @@
 """Prepare immutable dispatches and register their exact assignments."""
 
+import hashlib
+import json
 from pathlib import Path
 import re
 
 from ._layout import layout
-from ._records import render
+from ._records import publish, render
 from .retry import dispatch_slot
 from .core import Failure, component, load_note
 from .round import layout_args, locked, publish_or_recover, replace
@@ -26,6 +28,10 @@ def prepare(args):
     with locked(path.parent):
         fields, round_body = load_note(path)
         try:
+            if fields['gate'] == 'inputs':
+                raise Failure('invalid_round', 'Preflight inputs cannot receive assignments')
+            if fields.get('checklist') and args.role in ('author', 'fixer'):
+                raise Failure('invalid_round', 'A checklist permits verification, not implementation')
             record = Path(fields['record'])
             opened = layout('open', str(record), '--worktree', str(args.root))
             options = layout_args(record, fields['gate'], fields['round'], fields['scope'])
@@ -74,7 +80,59 @@ def prepare(args):
     return {'dispatch': target['dispatch'], 'outcome': target['outcome'], 'sha256': assignments[-1]['sha256']}
 
 
-def inspect(args):
+def _claim(item):
+    path = Path(item['dispatch'] + '.launch.json')
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise Failure('launch_claim_invalid', 'Unsafe launch claim')
+    if not path.exists():
+        return None
+    raw = path.read_bytes()
+    try:
+        claim = json.loads(raw)
+    except (UnicodeError, ValueError):
+        raise Failure('launch_claim_invalid', 'Malformed launch claim') from None
+    expected = {key: item[key] for key in ('dispatch', 'outcome', 'assignment')}
+    expected['name'] = item['writer']
+    if (not isinstance(claim, dict) or any(claim.get(k) != v for k, v in expected.items())
+            or claim.get('state') == 'unknown' or claim.get('status') == 'unknown'):
+        raise Failure('launch_claim_invalid', 'Launch identity differs from the dispatch')
+    return hashlib.sha256(raw).hexdigest()
+
+
+def launch_status(item):
+    if not isinstance(item, dict) or not all(isinstance(item.get(k), str) for k in
+                                             ('dispatch', 'outcome', 'assignment', 'writer', 'sha256')):
+        raise Failure('invalid_assignment', 'Malformed launch identity')
+    claim = _claim(item)
+    state = item.get('launch_state')
+    settlement = Path(item['dispatch'] + '.settled.md')
+    outcome = Path(item['outcome'])
+    if settlement.is_symlink():
+        raise Failure('launch_invalid', 'Unsafe launch settlement')
+    if settlement.exists():
+        dispatch = Path(item['dispatch'])
+        if (dispatch.resolve() != dispatch or not dispatch.is_file() or
+                hashlib.sha256(dispatch.read_bytes()).hexdigest() != item['sha256']):
+            raise Failure('dispatch_digest', 'Settled dispatch no longer matches its ledger')
+        fields, _ = load_note(settlement)
+        if (not claim or fields.get('claim_sha256') != claim or fields.get('dispatch_sha256') != item['sha256']
+                or fields.get('dispatch') != item['dispatch'] or fields.get('authorized') is not True
+                or not isinstance(fields.get('reason'), str) or not fields['reason'].strip()
+                or outcome.exists() or outcome.is_symlink() or item.get('outcome_sha256')):
+            raise Failure('launch_conflict', 'Launch settlement conflicts with the original attempt')
+        return 'settled'
+    if state not in (None, 'not_started', 'submitted') or (state == 'not_started' and (claim or outcome.exists())):
+        raise Failure('launch_state_unknown', 'Inconsistent or unknown launch state')
+    if claim or state == 'submitted':
+        if not item.get('outcome_sha256') or outcome.is_symlink() or not outcome.is_file():
+            raise Failure('outcome_missing', f"Reconcile claimed assignment {item['assignment']} before advancement")
+        if hashlib.sha256(outcome.read_bytes()).hexdigest() != item['outcome_sha256']:
+            raise Failure('outcome_digest', 'Claimed outcome changed after acceptance')
+        return 'accepted'
+    return state or 'unclaimed'
+
+
+def _registered(args):
     from .artifact import _assignment
     path = Path(args.dispatch).absolute()
     if path.resolve() != path or not path.is_file():
@@ -100,6 +158,59 @@ def inspect(args):
     if (identity['mode'] not in ('light', 'full') or not isinstance(identity['binding'], str) or
             not re.fullmatch(r'[0-9a-f]{64}', identity['binding'])):
         raise Failure('invalid_dispatch', 'Dispatch binding or workflow mode is invalid')
+    return {**fields, 'dispatch': str(path)}, paths, opened
+
+
+def settle(args):
+    fields, paths, _ = _registered(args)
+    with locked(Path(paths['round']).parent):
+        claim = _claim(fields)
+        outcome = Path(paths['outcome'])
+        ledger, _ = load_note(Path(paths['round']))
+        item = next(row for row in ledger['assignments'] if row['dispatch'] == paths['dispatch'])
+        if (not claim or not args.reason.strip() or outcome.exists() or outcome.is_symlink()
+                or item.get('outcome_sha256')):
+            raise Failure('launch_conflict', 'Only a claimed attempt without an original can be retired')
+        settlement = Path(paths['dispatch'] + '.settled.md')
+        publish(settlement, render({'dispatch': paths['dispatch'], 'dispatch_sha256': item['sha256'],
+                                    'claim_sha256': claim, 'authorized': args.authorized, 'reason': args.reason},
+                                   '# Authorized retirement without outcome\n'))
+    return {'settlement': str(settlement), 'assignment': fields['assignment']}
+
+
+def inspect(args):
+    fields, paths, opened = _registered(args)
+    path = Path(paths['dispatch'])
+    identity = fields
+    record, gate, scope = fields['record'], fields['gate'], fields['scope']
+    number, role, attempt = fields['round'], fields['role'], fields['attempt']
+    root = Path(opened['delivery_root'])
+    with locked(Path(paths['round']).parent):
+        ledger, _ = load_note(Path(paths['round']))
+        for item in ledger['assignments']:
+            if item['role'] != role:
+                continue
+            if item['attempt'] > attempt:
+                raise Failure('dispatch_stale', 'A later attempt exists for this lane')
+            if item['attempt'] < attempt:
+                launch_status(item)
+            elif (item.get('launch_state') not in (None, 'not_started') or item.get('outcome_sha256')
+                  or item.get('prerequisite') != fields.get('prerequisite')):
+                raise Failure('dispatch_held', 'Attempt is not available for launch')
+            else:
+                digest = item['sha256']
+        with dispatch_slot(root, fields.get('prerequisite'), fields['assignment'], attempt,
+                           str(path), preparing=False) as model:
+            outcome = Path(paths['outcome'])
+            if (fields.get('model') != model or _claim(fields) or outcome.exists() or outcome.is_symlink()
+                    or Path(str(path) + '.settled.md').exists()):
+                raise Failure('dispatch_held', 'Dispatch is reserved, settled or conflicts with the retry ledger')
+            if args.reserve:
+                if args.digest != digest:
+                    raise Failure('dispatch_digest', 'Dispatch changed since inspection')
+                claim = {'dispatch': str(path), 'outcome': str(outcome),
+                         'name': fields['writer'], 'assignment': fields['assignment']}
+                publish(Path(str(path) + '.launch.json'), json.dumps(claim))
     review = {'contextual-a': 'contextual', 'fresh-b': 'fresh', 'independent': 'independent'}.get(role)
     planning = gate == 'architecture' or (gate == 'tests' and scope == 'plan')
     assignment_role = 'planner' if planning and role == 'author' else role
@@ -109,7 +220,7 @@ def inspect(args):
               'assignment_id': identity['assignment'], 'assignment_role': 'reviewer' if review else assignment_role,
               'role': 'review' if review else 'planning' if planning else 'implementation', 'workflow_mode': identity['mode'],
               'workflow_version': 'sdlc-v1', 'layout': opened['layout'], 'scope': scope, 'binding': identity['binding'],
-              'outcome': paths['outcome']}
+              'outcome': paths['outcome'], 'sha256': digest}
     if 'model' in fields:
         result['model'] = fields['model']
     if scope not in ('ticket', 'cumulative'):
@@ -134,4 +245,13 @@ def register(parser):
     action.set_defaults(handler=prepare)
     action = actions.add_parser('inspect')
     action.add_argument('dispatch')
-    action.set_defaults(handler=inspect)
+    action.set_defaults(handler=inspect, reserve=False)
+    action = actions.add_parser('reserve')
+    action.add_argument('dispatch')
+    action.add_argument('--digest', required=True)
+    action.set_defaults(handler=inspect, reserve=True)
+    action = actions.add_parser('settle')
+    action.add_argument('dispatch')
+    action.add_argument('--authorized', action='store_true', required=True)
+    action.add_argument('--reason', required=True)
+    action.set_defaults(handler=settle)

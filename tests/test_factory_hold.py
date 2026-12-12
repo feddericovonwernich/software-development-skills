@@ -65,6 +65,27 @@ class FactoryHoldTest(unittest.TestCase):
         self.factory('hold', 'record', self.record, 'replay-1', '--effect', 'archive', status=1)
         self.assertEqual(self.schedule(), released)
 
+    def test_renewal_preserves_lost_proof_history_and_uses_only_latest_resolution(self):
+        self.factory('hold', 'record', self.record, 'effect-1', '--effect', 'target')
+        source = self.root / 'proof'
+        for n in (1, 2):
+            source.write_text(str(n))
+            path = f'code/round-01/evidence/proof{n}'
+            item = self.factory('evidence', 'capture', self.record, source, path)
+            self.factory('hold', 'resolve', self.record, 'effect-1', '--authorized',
+                         '--evidence', path, '--sha256', item['sha256'])
+            self.assertEqual(self.holds()[0]['state'], 'resolved')
+            if n == 1:
+                original = self.delivery / 'holds/event-000002.md'
+                saved = original.read_bytes()
+                (self.delivery / path).unlink()
+                self.assertEqual(self.holds()[0]['state'], 'unknown')
+        self.assertEqual(original.read_bytes(), saved)
+        self.factory('run', 'resume-check', self.record)
+        (self.delivery / path).unlink()
+        (self.delivery / 'code/round-01/evidence/proof1').write_text('1')
+        self.assertEqual(self.holds()[0]['state'], 'unknown')
+
     def test_recreated_attempt_cannot_reset_or_narrow_unresolved_effects(self):
         record = ('hold', 'record', self.record, 'replay-1', '--effect', 'archive')
         self.factory(*record, '--effect', 'ledger')

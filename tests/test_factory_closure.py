@@ -8,6 +8,8 @@ from test_factory_vault import TICKET, INTAKE
 
 
 class FactoryClosureTest(HandoffFixture):
+    initial_gate = 'inputs'
+
     def commit_summary(self, text):
         (self.root / 'summary').write_text(text)
         subprocess.run(['git', 'add', '.gitignore', 'summary'], cwd=self.root, check=True, timeout=10)
@@ -48,6 +50,9 @@ class FactoryClosureTest(HandoffFixture):
 
     def review(self, gate, scope='ticket', *, mode='full', number=2, inputs=None, revision=None, approve=True,
                verdict='APPROVED', role='author', checklist=False):
+        if not metadata(self.delivery / 'ticket-run.md')['routes']:
+            self.factory('run', 'route', self.record, '--mode', mode, '--replay-required',
+                         '--reason', 'Demo replay owner', *(['--checklist'] if checklist else []))
         bound, evidence = inputs or self.final
         bound = dict(bound)
         if scope == 'plan':
@@ -64,6 +69,10 @@ class FactoryClosureTest(HandoffFixture):
             producer = Path(self.factory('round', 'create', self.record, gate, str(2 * number - 1), '--scope', scope,
                                          '--mode', mode, '--decision', 'Produce inputs', '--binding', 'a' * 64)['round'])
             originals.append(self.publish(producer, role, evidence))
+        if gate == 'code':
+            if scope != 'ticket':
+                originals = self.originals.get(('code', 'ticket'), []) + originals
+            originals = self.originals.get(('final', 'ticket'), []) + originals
         path = self.bound_review(gate, scope, 2 * number, mode, bound, originals, checklist=checklist)
         if approve:
             if scope == 'plan':
@@ -130,6 +139,15 @@ class FactoryClosureTest(HandoffFixture):
         self.check('checklist', [final], review_mode='full', status=1)
         self.check('checklist', [final], test_correction=True, status=1)
 
+    def test_unapproved_rounds_cannot_be_recorded_as_renewals(self):
+        a = self.review('architecture', approve=False)
+        command = ('run', 'route', self.record, '--mode', 'full', '--reason', 'Contract contradiction')
+        self.factory(*command, '--architecture-drift', status=1)
+        self.approve_round(a['path'], self.final[1])
+        self.review('tests', verdict='REQUEST_CHANGES')
+        self.factory(*command, '--test-correction', status=1)
+        self.assertEqual(metadata(self.delivery / 'ticket-run.md')['renewals'], [])
+
     def test_gate_requires_predecessors_and_current_approval_after_rejection(self):
         code = self.review('code')
         self.gate(code, 1)
@@ -139,6 +157,7 @@ class FactoryClosureTest(HandoffFixture):
         self.gate(architecture, 1)
         self.gate(rejected, 1)
         self.gate(self.review('architecture', number=4, role='fixer'))
+        self.factory('run', 'route', self.record, '--mode', 'full', '--staged', '--reason', 'Isolate preserved work')
         self.gate(self.review('tests', 'plan'))
         self.gate(self.review('tests', 'slice-02'), 1)
 
@@ -175,10 +194,110 @@ class FactoryClosureTest(HandoffFixture):
         relabelled['binding'] = new_binding
         self.check('light', [relabelled], checks=checks, status=1)
 
+    def test_omitted_rejected_docs_and_author_round_supersession_fail(self):
+        gates = ('architecture', 'tests', 'code')
+        rounds = [self.review(g) for g in gates]
+        fake = [{'path': str(self.originals[g, 'ticket'][0].parents[2] / 'round.md'),
+                 'binding': 'a' * 64} for g in gates]
+        self.check('full', rounds, test_correction=True, architecture_drift=True, superseded_rounds=fake, status=1)
+        self.check('full', rounds, replay_required=False, status=1)
+        self.factory('run', 'route', self.record, '--mode', 'full', '--docs-required', '--reason', 'Operator policy')
+        self.check('full', rounds, status=1)
+        doc = self.review('documentation', verdict='REQUEST_CHANGES')
+        self.gate(doc, 1)
+        self.check('full', rounds, status=1)
+        self.check('full', [*rounds, doc], docs_required=True, status=1)
+
+    def test_escalation_is_not_reversible_by_selecting_light(self):
+        light = self.review('final', mode='light')
+        self.review('architecture', number=3, verdict='REQUEST_CHANGES')
+        self.gate(light, 1)
+        self.check('light', [light], status=1)
+        self.factory('run', 'route', self.record, '--mode', 'light', '--reason', 'Downgrade', status=1)
+
+    def test_preserved_light_author_cannot_review_full_code(self):
+        self.review('final', mode='light', approve=False)
+        a, t = self.review('architecture'), self.review('tests')
+        c = self.review('code', role='fixer', approve=False)
+        path = Path(c['path'])
+        self.publish(path, 'contextual-a', self.final[1], writer='worker-author')
+        self.publish(path, 'fresh-b', self.final[1])
+        self.factory('review', 'check', path, '--binding', c['binding'], status=1)
+        self.check('full', [a, t, c], status=1)
+        self.publish(path, 'contextual-a', self.final[1], attempt=2, writer='another-reviewer')
+        self.check('full', [a, t, c])
+
+    def test_separate_documentation_snapshot_must_match_checkout(self):
+        rounds = [self.review(g) for g in ('architecture', 'tests', 'code')]
+        doc = self.root / 'manual.md'
+        doc.write_text('approved')
+        art = self.retain('manual-copy', 'approved')
+        inputs = {**self.final[0], 'artifact': [art],
+                  'snapshot': {'manual.md': {'mode': '100644', 'artifact': art['path']}}}
+        del inputs['revision']
+        rounds.append(self.review('documentation', inputs=(inputs, self.final[1])))
+        self.check('full', rounds, docs_required=True)
+        doc.write_text('different')
+        self.check('full', rounds, docs_required=True, publish=False, status=1)
+        doc.write_text('approved')
+        doc.chmod(0o755)
+        self.check('full', rounds, docs_required=True, publish=False, status=1)
+        doc.unlink()
+        self.check('full', rounds, docs_required=True, publish=False, status=1)
+
+    def test_late_prerequisite_verdict_requires_new_dependent_reviews(self):
+        a = self.review('architecture', approve=False)
+        t, c = self.review('tests'), self.review('code')
+        self.gate(c, 1)
+        self.approve_round(a['path'], self.final[1])
+        self.gate(c, 1)
+        self.check('full', [a, t, c], status=1)
+        t = self.review('tests', number=3)
+        self.gate(c, 1)
+        c = self.review('code', number=3)
+        self.gate(c)
+        self.publish(Path(t['path']), 'fresh-b', self.final[1], attempt=2)
+        self.gate(c, 1)
+
+    def test_claimed_attempt_requires_explicit_retirement_even_after_replacement(self):
+        light = self.review('final', mode='light')
+        p = Path(light['path'])
+        d = self.factory('dispatch', 'prepare', p, 'independent', '--attempt', '2',
+                         '--assignment', 'r2', '--writer', 'second', '--body', self.root / 'body.md')
+        claim = Path(d['dispatch'] + '.launch.json')
+        claim.write_text(json.dumps({'dispatch': d['dispatch'], 'outcome': d['outcome'],
+                                     'name': 'second', 'assignment': 'r2'}))
+        self.publish(p, 'independent', self.final[1], attempt=3)
+        self.gate(light, 1)
+        self.factory('run', 'resume-check', self.record, status=1)
+        self.check('light', [light], status=1)
+        self.factory('dispatch', 'settle', d['dispatch'], '--authorized', '--reason', 'Prior writer confirmed gone')
+        self.factory('run', 'resume-check', self.record)
+        self.gate(light)
+        self.check('light', [light], publish=False)
+        claim.write_text('{}')
+        self.gate(light, 1)
+
+    def test_held_prepared_dispatch_is_not_launchable(self):
+        c = self.review('code')
+        d = self.factory('dispatch', 'prepare', c['path'], 'fresh-b', '--attempt', '2',
+                         '--assignment', 'r2', '--writer', 'second', '--body', self.root / 'body.md',
+                         '--prerequisite', 'check')
+        self.factory('dispatch', 'inspect', d['dispatch'])
+        self.factory('retry', 'record', self.record, 'check', '--assignment', 'r2',
+                     '--attempt', '2', '--disposition', 'unknown')
+        self.assertTrue(self.factory('retry', 'inspect', self.record, 'check')['held'])
+        self.factory('dispatch', 'inspect', d['dispatch'], status=1)
+        self.factory('dispatch', 'reserve', d['dispatch'], '--digest', d['sha256'], status=1)
+        self.assertFalse(Path(d['dispatch'] + '.launch.json').exists())
+
     def test_full_drift_and_test_correction_need_current_affected_gates(self):
-        old_architecture = self.review('architecture', number=1, approve=False)
-        old_tests = self.review('tests', number=1, approve=False)
-        old_code = {'path': str(self.round), 'binding': 'a' * 64}
+        old_architecture = self.review('architecture', number=1)
+        old_tests = self.review('tests', number=1)
+        old_code = self.review('code', number=1)
+        self.factory('run', 'route', self.record, '--mode', 'full', '--reason', 'Invalid baseline and contract',
+                     '--architecture-drift', '--test-correction')
+        self.gate(old_architecture, 1)
         architecture = self.review('architecture')
         tests = self.review('tests')
         code = self.review('code')
@@ -193,7 +312,8 @@ class FactoryClosureTest(HandoffFixture):
         self.assertEqual({r['gate'] for r in result['rounds']}, {'architecture', 'tests', 'code'})
         self.check('full', [architecture, tests, code], docs_required=True, status=1)
         documentation = self.review('documentation')
-        self.check('full', [architecture, tests, code, documentation], docs_required=True)
+        self.check('full', [architecture, tests, code, documentation], docs_required=True, architecture_drift=True,
+                   test_correction=True, superseded_rounds=superseded)
         self.review('code', number=3, approve=False)
         self.check('full', [architecture, tests, code], status=1)
 
@@ -248,6 +368,7 @@ class FactoryClosureTest(HandoffFixture):
         ticket.write_text(TICKET + '\n## Notes\nWaiting for verification\n')
         pin = self.factory('run', 'init', 'run-2', 'DEM-T-001', '--factory-run', index)
         self.record, self.delivery = Path(pin['record']), Path(pin['delivery_root'])
+        self.factory('run', 'route', self.record, '--mode', 'light', '--replay-required', '--reason', 'Replay owner')
         self.round = Path(self.factory('round', 'create', self.record, 'final', '1', '--mode', 'light',
                                        '--binding', 'a' * 64, '--decision', 'Capture baseline')['round'])
         def transition(target, status=0):

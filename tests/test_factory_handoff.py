@@ -76,8 +76,10 @@ class HandoffFixture(unittest.TestCase):
 
 
 class FactoryHandoffTest(HandoffFixture):
+    initial_gate = 'final'
+
     def review_round(self, gate='final', mode='light', scope='ticket', *, accept=True, fixer=False, plan=False):
-        producer = Path(self.factory('round', 'create', self.record, gate, '1', '--mode', mode, '--scope', scope,
+        producer = Path(self.factory('round', 'create', self.record, gate, '2', '--mode', mode, '--scope', scope,
                                      '--decision', 'Produce AC1', '--binding', 'a' * 64)['round'])
         self.evidence = self.capture_evidence(producer)
         originals = [self.publish(producer, 'author', self.evidence, accept=accept)]
@@ -85,7 +87,7 @@ class FactoryHandoffTest(HandoffFixture):
             originals.append(self.publish(producer, 'fixer', self.evidence))
         item = {k: self.evidence[k] for k in ('path', 'sha256')}
         inputs = {'requirements': [item], 'artifact': [item], 'evidence': [] if plan else [item], 'revision': 'a' * 40}
-        return self.bound_review(gate, scope, 2, mode, inputs, originals)
+        return self.bound_review(gate, scope, 3, mode, inputs, originals)
 
     def check_round(self, round_file, *, binding=None, status=0):
         for command in ('review', 'gate'):
@@ -145,6 +147,17 @@ class FactoryHandoffTest(HandoffFixture):
         review = self.review_round(accept=False)
         self.approve_round(review, self.evidence)
         self.check_round(review, status=1)
+
+    def test_plan_author_must_retain_plan_even_without_execution(self):
+        p = Path(self.factory('round', 'create', self.record, 'tests', '1', '--scope', 'plan',
+                              '--mode', 'full', '--decision', 'Produce staged plan', '--binding', 'a' * 64)['round'])
+        self.publish(p, 'author', None, accept=False, reason='Plan only; execution not applicable')
+        self.factory('handoff', 'validate', p, 'author-1', '1', status=1)
+        plan = self.root / 'plan.md'
+        plan.write_text('AC1: verify the empty result through the CLI in slice-01.')
+        evidence = self.factory('evidence', 'capture', self.record, plan, 'tests/plan/round-01/evidence/plan.md')
+        self.publish(p, 'author', evidence, attempt=2)
+        self.assertEqual(self.factory('handoff', 'validate', p, 'author-2', '2')['outcome']['evidence'], [evidence])
 
     def test_plan_exception_is_explicit_and_not_executable_proof(self):
         review = self.review_round('architecture', 'full', plan=True)

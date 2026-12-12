@@ -114,8 +114,9 @@ async function inspectTicket(cwd: string, factoryRun: string, run: string, ticke
   return response.data;
 }
 
-async function inspectDispatch(cwd: string, dispatch: string): Promise<Record<string, string>> {
-  const proc = Bun.spawn(['python3', factory, '--root', cwd, 'dispatch', 'inspect', dispatch],
+async function inspectDispatch(cwd: string, dispatch: string, reserveDigest?: string): Promise<Record<string, string>> {
+  const args = reserveDigest ? ['reserve', dispatch, '--digest', reserveDigest] : ['inspect', dispatch];
+  const proc = Bun.spawn(['python3', factory, '--root', cwd, 'dispatch', ...args],
     { env: process.env, stdout: 'pipe', stderr: 'pipe', signal: AbortSignal.timeout(10_000) });
   const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   if (code !== 0) throw new Error(`Structured dispatch inspection failed: ${stderr.trim() || stdout.trim()}`);
@@ -359,8 +360,11 @@ export default function (pi: ExtensionAPI) {
       async execute(_toolCallId, params, _signal, _update, ctx) {
         parentTrace();
         const expected = await checkRoundDispatch(ctx.cwd, { ...params, assignment_role: 'reviewer', review_mode: 'contextual' });
+        let dispatchDigest: string | undefined;
         if (await hasStructuredPrefix(expected.round) || await hasStructuredPrefix(params.dispatch)) {
           const inspected = await inspectDispatch(ctx.cwd, params.dispatch);
+          if (inspected.model) throw new Error('An upgrade requires a new worker with the reserved model');
+          dispatchDigest = inspected.sha256;
           if (inspected.round_record !== expected.round || inspected.record !== process.env.SOFTWARE_FACTORY_DELIVERY_RECORD ||
               inspected.run !== process.env.SOFTWARE_FACTORY_RUN_ID || inspected.ticket !== process.env.SOFTWARE_FACTORY_TICKET_ID ||
               inspected.assignment_role !== 'reviewer' || inspected.review_mode !== 'contextual' ||
@@ -372,7 +376,8 @@ export default function (pi: ExtensionAPI) {
         const result = await continueReview(ctx.cwd, params,
           async () => JSON.parse(await herdr(['agent', 'get', params.pane])).result.agent,
           async assignment => observeLaunch(reviewAttributes(assignment), async prompting => {
-            reserveAttempt(expected, params.name, params.assignment_id);
+            if (dispatchDigest) await inspectDispatch(ctx.cwd, params.dispatch, dispatchDigest);
+            else reserveAttempt(expected, params.name, params.assignment_id);
             prompting();
             try { await herdr(['agent', 'prompt', params.pane, reviewPrompt(assignment)]); }
             catch (error) { throw new Error(`Contextual reviewer ${params.name}: ${detail(error)}; inspect before retrying`); }
@@ -412,8 +417,10 @@ export default function (pi: ExtensionAPI) {
     }),
     async execute(_toolCallId, params, _signal, _update, ctx) {
       if (await hasStructuredPrefix(params.dispatch) && !params.round_record) throw new Error('Structured dispatch requires round_record and verified inspection');
+      let dispatchDigest: string | undefined;
       if (params.round_record) {
         const inspected = await inspectDispatch(ctx.cwd, params.dispatch);
+        dispatchDigest = inspected.sha256;
         if (inspected.round_record !== params.round_record || inspected.record !== process.env.SOFTWARE_FACTORY_DELIVERY_RECORD ||
             inspected.run !== process.env.SOFTWARE_FACTORY_RUN_ID || inspected.ticket !== process.env.SOFTWARE_FACTORY_TICKET_ID) {
           throw new Error('Structured dispatch does not match the active round, run and delivery pin');
@@ -457,7 +464,8 @@ export default function (pi: ExtensionAPI) {
         const pane = await reserveWorkerPane(params.role, ctx.cwd, async () => {
           review = managed ? await prepareReview(ctx.cwd, params as ReviewParams, reviewPaneLost) : undefined;
           if (review) Object.assign(fields, reviewAttributes(review.assignment));
-          reserveAttempt(expected, params.name, params.assignment_id);
+          if (dispatchDigest) await inspectDispatch(ctx.cwd, params.dispatch, dispatchDigest);
+          else reserveAttempt(expected, params.name, params.assignment_id);
           if (review) env.push('--env', `SOFTWARE_FACTORY_REVIEW_START=${review.path}`, '--env', `SOFTWARE_FACTORY_REVIEW_SESSION=${session}`);
           return env;
         });

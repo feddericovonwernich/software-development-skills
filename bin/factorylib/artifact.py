@@ -180,7 +180,11 @@ def _publish(args):
             raise Failure("unsafe_path", "Artifact destination contains a symlink")
         current.mkdir(exist_ok=True)
     try:
-        publish(target, render(fields, body))
+        with locked(Path(paths['round']).parent):
+            settlement = Path(paths['dispatch'] + '.settled.md')
+            if settlement.exists() or settlement.is_symlink():
+                raise Failure('launch_conflict', 'Cannot publish for a retired assignment')
+            publish(target, render(fields, body))
     except FileExistsError:
         raise Failure("already_exists", "Published artifacts are immutable") from None
     except OSError:

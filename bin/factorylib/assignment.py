@@ -97,7 +97,9 @@ def reconcile_round(args):
                          entry.get('attempt') == attempt), None)
         record_item = {'assignment': assignment, 'attempt': attempt, 'dispatch': str(dispatch),
                        'outcome': str(outcome), 'launch_claim_present': claimed}
-        if item.get('launchState') == 'unknown' or claim_unknown:
+        if item.get('launchState') == 'settled':
+            record_item.update(status='settled', held=False)
+        elif item.get('launchState') == 'unknown' or claim_unknown:
             record_item.update(status='unknown', held=True)
         elif outcome.is_symlink():
             record_item.update(status='invalid_outcome', held=True)
@@ -182,11 +184,16 @@ def reconcile_ticket(args):
     dispatch = Path(paths['dispatch'])
     if dispatch.is_symlink() or not dispatch.is_file():
         raise Failure('dispatch_missing', 'Pinned ticket dispatch is missing or unsafe')
+    if (Path(opened['planning_root']) != args.root or
+            hashlib.sha256(dispatch.read_bytes()).hexdigest() != args.dispatch_sha256):
+        raise Failure('dispatch_digest', 'Planning root or retained dispatch digest differs')
     dispatch_fields, _ = load_note(dispatch)
     assignment = component(dispatch_fields.get('assignment'))
     writer = _orchestrator(dispatch_fields)
     if (dispatch_fields.get('run') != args.run or dispatch_fields.get('ticket') != args.ticket or
-            dispatch_fields.get('attempt') != args.attempt):
+            type(dispatch_fields.get('attempt')) is not int or dispatch_fields['attempt'] != args.attempt or
+            dispatch_fields.get('factory_run') != opened['factory_run'] or
+            dispatch_fields.get('record') != paths['record'] or dispatch_fields.get('outcome') != paths['outcome']):
         raise Failure('dispatch_identity', 'Ticket dispatch identity does not match its pinned path')
     claimed, claim_unknown = _launch(dispatch)
     outcome = Path(paths['outcome'])
@@ -202,18 +209,24 @@ def reconcile_ticket(args):
         status = 'invalid_outcome'
         violations.append({'code': 'outcome_unsafe', 'message': 'Ticket outcome is a symlink'})
     elif not outcome.is_file():
-        status = 'active_claim' if claimed else 'missing_outcome'
+        status = 'claimed' if claimed else 'missing_outcome'
+        if args.outcome_sha256:
+            violations.append({'code': 'outcome_missing', 'message': 'Expected original ticket outcome is missing'})
+    elif hashlib.sha256(outcome.read_bytes()).hexdigest() != args.outcome_sha256:
+        status = 'invalid_outcome'
+        violations.append({'code': 'outcome_digest', 'message': 'Expected independently retained ticket outcome digest'})
     else:
         outcome_fields, _ = load_note(outcome)
         outcome_writer = component(outcome_fields.get('writer'))
         identity = {'run': args.run, 'ticket': args.ticket, 'assignment': assignment,
                     'attempt': args.attempt}
-        if any(outcome_fields.get(key) != value for key, value in identity.items()) or outcome_writer != writer:
+        if (type(outcome_fields.get('attempt')) is not int or outcome_fields.get('status') not in ('COMPLETE', 'BLOCKED')
+                or any(outcome_fields.get(key) != value for key, value in identity.items()) or outcome_writer != writer):
             status = 'invalid_outcome'
             violations.append({'code': 'outcome_identity', 'message': 'Ticket outcome conflicts with its dispatch'})
         else:
             status = 'matched_outcome'
-            data['outcome_status'] = outcome_fields.get('status', outcome_fields.get('Status'))
+            data['outcome_status'] = outcome_fields['status']
     data['status'] = status
     return result(data, judgment_required=('Verify live assignment state, original outcome meaning and delivery evidence; matching records do not establish authority or completion.',), violations=violations)
 
@@ -238,6 +251,8 @@ def register(parser):
     action.add_argument('run')
     action.add_argument('ticket')
     action.add_argument('--attempt', type=_attempt, required=True)
+    action.add_argument('--dispatch-sha256', required=True)
+    action.add_argument('--outcome-sha256')
     action.set_defaults(handler=reconcile_ticket)
     action = actions.add_parser('inspect-ticket')
     action.add_argument('factory_run')

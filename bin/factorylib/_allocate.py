@@ -82,7 +82,13 @@ def save_project(path, metadata, expected):
                 else:
                     start = source.rindex(',', node.start_mark.index, start)
             else:
-                stop = len(source[:stop].rstrip())
+                # A block collection ends at its next sibling, past intervening comments.
+                while isinstance(v, (yaml.MappingNode, yaml.SequenceNode)) and not v.flow_style:
+                    v = v.value[-1][1] if isinstance(v, yaml.MappingNode) else v.value[-1]
+                start -= k.start_mark.column
+                stop = v.end_mark.index
+                if source[stop - 1] != '\n':
+                    stop = source.find('\n', stop) + 1 or len(source)
             edits.append((start, stop, ''))
         for key in new.keys() - old.keys():
             first = node.value[0][0].start_mark

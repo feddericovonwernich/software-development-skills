@@ -11,7 +11,8 @@ from .artifact import current_report
 from .core import Failure, component, load_note, result
 from .gate import verify
 from .hold import holds_at
-from .run import _retry_status
+from .review import check_round
+from .round import accepted_inputs
 
 
 def fail(message):
@@ -91,9 +92,6 @@ def inspect_manifest(path, root, ticket=None):
     delivery = Path(opened['delivery_root'])
     if any(item['state'] == 'unknown' for item in holds_at(delivery)):
         fail('Unresolved external effect hold')
-    violations = []
-    if any(item['held'] for item in _retry_status(delivery, [], violations)) or violations:
-        fail('Unresolved or invalid retry ledger')
     brief, _ = load_note(Path(opened['ticket_run']))
     report = current_report(opened, brief)
     revision, checks = data.get('revision'), data.get('checks')
@@ -110,6 +108,10 @@ def inspect_manifest(path, root, ticket=None):
     docs = data.get('docs_required', False)
     if type(docs) is not bool or (mode != 'full' and (docs or data['staged'] or data['architecture_drift'])):
         fail('Staging, architecture drift and separate documentation require full delivery')
+    active = brief['routes'][-1] if brief.get('routes') else {}
+    if (active.get('docs_required') is not docs or active.get('staged') is not data['staged'] or
+            active.get('replay_required') is not data['replay_required']):
+        fail('Closure requirements differ from the active route')
     baseline = data.get('baseline_revision')
     required = {'setup', 'behavior'}
     if data['replay_required']:
@@ -156,6 +158,9 @@ def inspect_manifest(path, root, ticket=None):
     if mode != 'checklist' and inputs.get('baseline_revision') != baseline:
         fail('Final review must bind the implementation baseline')
     _delivery(root, inputs, revision)
+    if docs:
+        documentation = current[last]['inspection']['inputs']
+        _delivery(root, documentation, documentation['revision'])
     evidence = {item['path'] for item in inputs['evidence']}
     names = set()
     if not isinstance(checks, list):
@@ -183,25 +188,25 @@ def inspect_manifest(path, root, ticket=None):
             previous = code['revision']
             if 'snapshot' not in code:
                 _commit(root, previous)
-    renewed = set()
-    if data['architecture_drift']:
-        renewed.add(('architecture', 'ticket'))
-    if data['test_correction']:
-        renewed.update(key for key in current if key[0] in ('tests', 'code', 'final'))
-    if renewed:
-        previous_rounds = data.get('superseded_rounds')
-        if not isinstance(previous_rounds, list):
-            fail('Drift and correction require superseded round references')
-        for old in previous_rounds:
-            if not isinstance(old, dict) or old.get('path') not in brief['rounds']:
-                fail('Expected a linked superseded round')
-            fields, _ = load_note(Path(old['path']))
-            key = fields['gate'], fields['scope']
-            if key not in current or fields['binding'] != old.get('binding') or fields['round'] >= current[key]['round']:
-                fail('Superseded decision must precede its current replacement')
-            renewed.discard(key)
-        if renewed:
-            fail('Affected decisions must be renewed')
+    renewals = brief['renewals']
+    for flag in ('architecture_drift', 'test_correction'):
+        if data[flag] != any(event[flag] for event in renewals):
+            fail('Drift and correction must match the recorded renewal history')
+    expected = []
+    for event in renewals:
+        for original in event['decisions']:
+            link = original['path']
+            if link not in brief['rounds'][:event['after_rounds']]:
+                fail('Prior decision is not linked before the renewal')
+            old = check_round(Path(link), original['binding'])
+            key = old['gate'], old['scope']
+            if (original != {'path': link, **accepted_inputs(old)} or key not in current or
+                    old['round'] >= current[key]['round'] or
+                    (key[0] in ('architecture', 'tests') and key[1] != 'plan' and old['binding'] == current[key]['binding'])):
+                fail('Expected a renewed decision for the recorded approval')
+            expected.append({'path': link, 'binding': old['binding']})
+    if data.get('superseded_rounds', []) != expected:
+        fail('Superseded decisions must match the recorded approved originals in order')
     return {'ticket': identifier, 'record': record, 'revision': revision, 'mode': mode,
             'rounds': verified, 'checks': checks, 'replay_required': data['replay_required']}
 

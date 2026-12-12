@@ -30,10 +30,17 @@ class FactoryRoundTest(unittest.TestCase):
         (self.root / '.gitignore').write_text('.sdlc/orchestrations/\n')
         self.delivery = self.root / '.sdlc/orchestrations/run-1'
         self.record = self.delivery / 'layout.json'
-        self.round = self.delivery / 'code/round-01/round.md'
+        gate = getattr(self, 'initial_gate', 'code')
+        self.round = self.delivery / gate / 'round-01/round.md'
         self.factory('run', 'init', 'run-1', 'DEM-T-001')
-        self.factory('round', 'create', self.record, 'code', '1', '--mode', 'full',
+        self.factory('round', 'create', self.record, gate, '1', '--mode', 'light' if gate == 'final' else 'full',
                      '--decision', 'Does the change satisfy AC1?', '--binding', 'a' * 64)
+
+    def test_brief_contains_pinned_identity_and_template_sections(self):
+        body = (self.delivery / 'ticket-run.md').read_text().split('---\n', 2)[2]
+        for text in ('Run ID: `run-1`', 'Ticket ID: `DEM-T-001`', str(self.record), 'Project slug:',
+                     'Path and risk rationale:', 'Git authorization:', '## Checkpoint', '## Gate Rounds'):
+            self.assertIn(text, body)
 
     def test_standalone_pin_and_round_cannot_be_replaced(self):
         original = self.record.read_bytes()

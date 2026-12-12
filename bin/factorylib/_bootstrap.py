@@ -176,7 +176,7 @@ def init(args):
                 directory.mkdir()
                 created.append((directory, _identity(directory)))
             note = project / "project.md"
-            publish(note, render(metadata, f"# {metadata['name']}\\n"))
+            publish(note, render(metadata, f"# {metadata['name']}\n"))
             parsed, _ = load_note(note)
             from .project import validate
             if validate(parsed) != metadata["projectKey"] or any(parsed.get(key) != value for key, value in metadata.items()):

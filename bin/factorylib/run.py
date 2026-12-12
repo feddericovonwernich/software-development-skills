@@ -1,8 +1,6 @@
 """Pin, inspect, and validate delivery runs on resume."""
 
 import hashlib
-import json
-import os
 from pathlib import Path
 import re
 
@@ -10,7 +8,9 @@ from ._layout import layout
 from ._records import publish, render
 from .core import Failure, component, load_note, result
 from .handoff import validate_one
+from .dispatch import launch_status
 from .retry import _lock, _records, _state
+from .round import locked, replace, route
 
 
 def init(args):
@@ -28,10 +28,36 @@ def init(args):
         data = layout('pin', args.run, args.ticket, str(args.root), *options)
     if args.planning_root and args.planning_root != data['planning_root']:
         raise Failure('invalid_layout', 'Planning root differs from the delivery pin')
+    template = Path(__file__).resolve().parents[2] / 'skills/software-development/sdlc-orchestrator/templates/orchestration-brief.md'
+    _, body = load_note(template)
+    body = (body.replace('<run id>', data['run']).replace('<canonical ticket>', data['ticket'])
+            .replace('<absolute root and exact record link>', f"{data['delivery_root']} ({data['record']})")
+            .replace('<absolute factory-run.md link, or standalone>', data['factory_run'] or 'standalone'))
     publish(Path(data['ticket_run']), render({'run': data['run'], 'ticket': data['ticket'],
                                               'record': data['record'], 'owner': args.owner,
-                                              'rounds': []}, '# Ticket run\n'))
+                                              'routes': [], 'renewals': [], 'rounds': [], 'reports': []}, body))
     return data
+
+
+def set_route(args):
+    opened = layout('open', args.record, '--worktree', args.root)
+    path = Path(opened['ticket_run'])
+    if path.resolve() != path or not args.reason.strip():
+        raise Failure('invalid_route', 'Expected a safe brief and routing rationale')
+    with locked(path.parent):
+        brief, body = load_note(path)
+        if any(brief.get(k) != opened[k] for k in ('record', 'run', 'ticket')):
+            raise Failure('invalid_brief', 'Brief does not match the delivery pin')
+        active = route(brief, args.mode, args.checklist, args.reason, staged=args.staged,
+                       docs_required=args.docs_required, replay_required=args.replay_required)
+        if args.architecture_drift or args.test_correction:
+            from .gate import affected_decisions
+            affected = affected_decisions(opened, active, args.architecture_drift, args.test_correction)
+            brief['renewals'].append({'reason': args.reason, 'architecture_drift': args.architecture_drift,
+                                      'test_correction': args.test_correction, 'decisions': affected,
+                                      'after_rounds': len(brief['rounds'])})
+        replace(path, brief, body)
+    return {'route': active, 'renewals': brief['renewals']}
 
 
 def inspect(args):
@@ -153,27 +179,16 @@ def resume_check(args):
                 violations.append({'code': 'dispatch_identity', 'message': 'Original dispatch conflicts with its round assignment'})
                 continue
 
-            launch_state = item.get('launch_state')
-            launch_claim = Path(str(dispatch) + '.launch.json')
-            claimed = launch_claim.is_symlink() or launch_claim.exists()
-            if launch_claim.is_symlink() or (claimed and not launch_claim.is_file()):
-                violations.append({'code': 'launch_claim_invalid', 'message': f'Launch claim is unsafe for {assignment}'})
-            elif claimed:
-                try:
-                    claim = json.loads(launch_claim.read_text(encoding='utf-8'))
-                    if not isinstance(claim, dict):
-                        raise ValueError
-                except (OSError, UnicodeError, ValueError):
-                    violations.append({'code': 'launch_claim_invalid', 'message': f'Launch claim is malformed for {assignment}'})
-            if launch_state == 'unknown' or (launch_state is not None and launch_state not in ('not_started', 'submitted', 'unknown')):
-                violations.append({'code': 'launch_state_unknown', 'message': f'Launch state is unknown for {assignment}'})
+            try:
+                launch_state = launch_status(item)
+            except Failure as exc:
+                launch_state = 'unknown'
+                violations.append({'code': exc.code, 'message': str(exc)})
             if outcome.is_symlink():
                 violations.append({'code': 'outcome_symlink', 'message': 'Outcome destination is a symlink'})
             elif not outcome.is_file():
                 if item.get('outcome_sha256') is not None:
                     violations.append({'code': 'accepted_outcome_missing', 'message': f'Accepted outcome is missing for {assignment}'})
-                elif claimed or launch_state == 'submitted':
-                    violations.append({'code': 'outcome_missing', 'message': f'Claimed assignment {assignment} has no outcome'})
             else:
                 actual = hashlib.sha256(outcome.read_bytes()).hexdigest()
                 expected = item.get('outcome_sha256')
@@ -191,11 +206,9 @@ def resume_check(args):
                     status = outcome_fields.get('status', outcome_fields.get('Status'))
                     if status not in ('COMPLETE', 'BLOCKED', 'APPROVED', 'REQUEST_CHANGES'):
                         judgments.append(f"Assess unrecognized or missing outcome status for {assignment}")
-            if outcome.is_file() and launch_state == 'not_started':
-                violations.append({'code': 'launch_conflict', 'message': f'Outcome exists for unlaunched assignment {assignment}'})
             checked_assignments.append({'assignment': assignment, 'attempt': attempt,
                                         'dispatch': str(dispatch), 'outcome': str(outcome),
-                                        'launchState': launch_state or ('claimed' if claimed else 'unclaimed')})
+                                        'launchState': launch_state})
         checked_rounds.append({'path': str(round_path), 'assignments': checked_assignments})
 
     from .artifact import current_report
@@ -205,7 +218,8 @@ def resume_check(args):
     if any(item['state'] == 'unknown' for item in holds):
         violations.append({'code': 'effect_unknown', 'message': 'Reconcile unresolved external effects'})
     retries = _retry_status(root, judgments, violations)
-    return result({'record': record, 'rounds': checked_rounds, 'retries': retries, 'holds': holds, 'report': report},
+    return result({'record': record, 'rounds': checked_rounds, 'retries': retries, 'holds': holds, 'report': report,
+                   'routes': fields.get('routes'), 'renewals': fields.get('renewals')},
                   judgment_required=judgments, violations=violations)
 
 
@@ -219,6 +233,13 @@ def register(parser):
     action.add_argument('--record')
     action.add_argument('--owner', default='orchestrator')
     action.set_defaults(handler=init)
+    action = actions.add_parser('route')
+    action.add_argument('record')
+    action.add_argument('--mode', choices=('light', 'full'), required=True)
+    action.add_argument('--reason', required=True)
+    for flag in ('checklist', 'staged', 'docs-required', 'replay-required', 'architecture-drift', 'test-correction'):
+        action.add_argument('--' + flag, action='store_true')
+    action.set_defaults(handler=set_route)
     action = actions.add_parser('inspect')
     action.add_argument('record')
     action.set_defaults(handler=inspect)

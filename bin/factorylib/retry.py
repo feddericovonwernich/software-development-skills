@@ -12,10 +12,10 @@ from .core import Failure, component, load_note
 
 @contextmanager
 def _lock(directory, create=False):
+    parent = directory.parent
+    if parent.is_symlink():
+        raise Failure("unsafe_path", "Retry record parent is a symlink")
     if create:
-        parent = directory.parent
-        if parent.is_symlink():
-            raise Failure("unsafe_path", "Retry record parent is a symlink")
         parent.mkdir(exist_ok=True)
         if parent.is_symlink() or not parent.is_dir():
             raise Failure("unsafe_path", "Retry record parent is unsafe")
@@ -89,9 +89,9 @@ def _state(records):
 
 
 @contextmanager
-def dispatch_slot(root, prerequisite, assignment, attempt, dispatch):
+def dispatch_slot(root, prerequisite, assignment, attempt, dispatch, *, preparing=True):
     directory = root / "retries" / component(prerequisite)
-    with _lock(directory, create=True):
+    with _lock(directory, create=preparing):
         records = _records(directory, prerequisite)
         state = _state(records)
         pending = state["pending"]
@@ -100,6 +100,8 @@ def dispatch_slot(root, prerequisite, assignment, attempt, dispatch):
                     or pending.get("dispatch", dispatch) != dispatch):
                 raise Failure("retry_held", "A different or ambiguous upgrade attempt is pending")
             if "dispatch" not in pending:
+                if not preparing:
+                    raise Failure("retry_held", "Upgrade not prepared for this dispatch")
                 sequence = len(records) + 1
                 fields = dict(sequence=sequence, prerequisite=prerequisite, assignment=assignment,
                               attempt=attempt, disposition="prepared", dispatch=dispatch)

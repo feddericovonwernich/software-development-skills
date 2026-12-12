@@ -76,6 +76,10 @@ class FactoryCliInstallTest(unittest.TestCase):
                     '--name', 'Garden Planner', '--workspace', target, cwd=target)
             self.assertTrue((target / 'garden').is_dir())
             created = project.parent / 'garden/project.md'
+            command('git', 'init', '-q', cwd=target)
+            (target / '.gitignore').write_text('.sdlc/orchestrations/\n')
+            pin = json.loads(command(cli, 'run', 'init', 'garden-run', 'GDN-T-001', cwd=target))['data']
+            self.assertIn('## Checkpoint', Path(pin['ticket_run']).read_text())
             edited = created.read_bytes() + b'\n## Application Lifecycle\n\nPilot with local growers.\n'
             created.write_bytes(edited)
 

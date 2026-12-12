@@ -32,6 +32,7 @@ Optional `revision` and `baseline_revision` identify exact commits or scoped sna
 ```sh
 F="$PWD/.software-factory/bin/factory" # source checkout: <factory-source>/bin/factory
 "$F" --root "$PWD" run init RUN-ID TICKET-ID
+"$F" --root "$PWD" run route RECORD --mode full --reason 'Shared interface change'
 "$F" --root "$PWD" binding inspect RECORD MANIFEST.json
 "$F" --root "$PWD" round create RECORD code 1 --scope ticket --mode full \
   --decision 'Does the implementation satisfy the agreed criteria?' --binding BINDING_SHA
@@ -50,6 +51,12 @@ Publish an assigned lane outcome only to the exact `outcome.md` or `verdict.md` 
 ```
 
 This records an original; it does not attest that the writer performed the work or that evidence supports the result. Validate the outcome and evidence independently before an observed-writer `handoff accept`. Final-verification reports use `final-verification-report.md` then `final-verification-report-02.md`, etc. The last brief link is current; their writer must match the pinned ticket-run owner (default `orchestrator`).
+
+### Reconcile attempts
+
+`dispatch inspect` is read-only. Structured startup and continuation use `dispatch reserve DISPATCH --digest SHA` to recheck the original and retry ledger while exclusively claiming the attempt. An unknown, halted, settled or conflicting retry cannot launch; an upgrade must match its exact prepared dispatch and model. Reconcile an existing claim with its accepted original. If the writer is confirmed unable to act and no original exists, `dispatch settle DISPATCH --authorized --reason TEXT` records an immutable retirement bound to dispatch and claim. A replacement alone never clears an outstanding claim. Retirement is not an approval; separately settle pending retries and effect holds. If resolution evidence disappears, `hold resolve` requires fresh retained evidence and authorization; only the latest linked resolution counts.
+
+For factory ticket handoff use `assignment reconcile-ticket FACTORY_RUN RUN TICKET --attempt N --dispatch-sha256 SHA --outcome-sha256 SHA` against the planning root. Supply independently retained factory-index digests, not hashes inferred from current files. Omit the outcome digest only while awaiting an original. Require `status: COMPLETE` or `BLOCKED` and matching identity. A matched outcome is not a gate decision.
 
 ### Schedule a selected set
 

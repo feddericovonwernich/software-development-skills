@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -165,6 +166,31 @@ class FactoryAllocationTest(unittest.TestCase):
         self.assertEqual(metadata['nextTicketNumbers'], {'T': 3, 'E': 3, 'PI': 1})
         self.assertEqual(metadata['nextIntakeNumber'], 3)
 
+    def test_post_publication_counter_failure_recovers_from_inventory(self):
+        interrupt = """
+import runpy, sys
+from pathlib import Path
+sys.argv.pop(0)
+sys.path.insert(0, str(Path(sys.argv[0]).parent))
+def fail_counter(event, args):
+    if event == 'os.rename' and Path(args[1]).name == 'project.md':
+        raise OSError('counter update interrupted')
+sys.addaudithook(fail_counter)
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+        before = self.note.read_bytes()
+        result = subprocess.run([sys.executable, '-B', '-c', interrupt, FACTORY, '--root', self.root,
+                                 'ticket', 'create', 'demo', 'first', '--type', 'T', *self.authorized],
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['violations'][0]['code'], 'stale_counter')
+        original = self.folder / 'tickets/DEM-T-001-first.md'
+        saved = original.read_bytes()
+        self.assertEqual(self.note.read_bytes(), before)
+        self.assertEqual(self.create('T', 'second')['id'], 'DEM-T-002')
+        self.assertEqual(original.read_bytes(), saved)
+        self.assertEqual(frontmatter(self.note)['nextTicketNumbers']['T'], 3)
+
     def test_stale_counters_do_not_overwrite_published_notes_or_reuse_gaps(self):
         original = self.note.read_bytes()
         self.create('T')
@@ -220,6 +246,15 @@ class FactoryAllocationTest(unittest.TestCase):
         self.assertEqual(epic.read_text(), 'Epic ID: DEM-E-013\n')
         self.assertIn(local, self.note.read_text())
         self.assertEqual(self.create(None)['id'], 'DEM-R-037')
+
+    def test_legacy_removal_preserves_next_sibling_comments_and_spacing(self):
+        self.configure(self.legacy(shared_r=True))
+        comment = b'  # This type belongs to ops\n\n  # Keep the indentation\n'
+        before = self.note.read_bytes().replace(b'  T:', comment + b'  T:').replace(b'\n', b'\r\n')
+        self.note.write_bytes(before)
+        sibling = before[before.index(b'  # This type'):]
+        self.create(None)
+        self.assertTrue(self.note.read_bytes().endswith(sibling))
 
     def test_reserved_r_separates_only_on_intake_allocation(self):
         self.create('R', reject=True)

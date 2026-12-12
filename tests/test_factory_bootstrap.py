@@ -87,6 +87,7 @@ class FactoryBootstrapTest(unittest.TestCase):
         for directory in ('epics', 'tickets'):
             self.assertTrue((self.folder / directory).is_dir())
         metadata = yaml.safe_load((self.folder / 'project.md').read_text().split('---\n', 2)[1])
+        self.assertTrue((self.folder / 'project.md').read_bytes().endswith(f'# {name}\n'.encode()))
         self.assertEqual(metadata['name'], name)
         self.assertEqual(metadata['projectKey'], 'APP2')
         self.assertEqual(metadata['ticketTypes'], {**types, 'PI': PI})

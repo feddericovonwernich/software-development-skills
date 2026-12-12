@@ -24,7 +24,9 @@ Use `"evidence": []` if the report contains no raw evidence; explain gaps in the
 
 Run ID: `<run id>`
 Project: `<project>`
-Path: `<light | full>`
+Path: `<active brief route, checklist/review mode, staged, documentation and replay requirements>`
+Renewals: `<recorded drift/correction decisions and superseded path/binding pairs, or none>`
+Separate documentation: `<reviewed commit or snapshot and checkout comparison, if required>`
 Ticket brief: `<link>`
 Review evidence: `<round links and accepted original outcome/verdict paths with expected SHA-256 and exact artifact/evidence bindings>`
 Durable closure decision: `<log entry reference, or none>`

@@ -28,6 +28,7 @@ class FactoryDispatchTest(unittest.TestCase):
     def test_planning_tab_is_not_an_assignment_lane(self):
         body = self.root / 'instructions.md'
         body.write_text('Plan AC1.')
+        self.factory('run', 'route', self.record, '--mode', 'full', '--staged', '--reason', 'Plan slices')
         for gate, scope in [('architecture', 'ticket'), ('tests', 'plan')]:
             record = self.factory('round', 'create', self.record, gate, '1', '--scope', scope,
                                   '--decision', 'Plan?', '--binding', 'a' * 64)

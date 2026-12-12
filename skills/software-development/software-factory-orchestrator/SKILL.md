@@ -30,7 +30,7 @@ Maintain the factory index and build a scheduling JSON manifest from current aut
 Default to at most two active ticket orchestrators; honor a positive user limit subject to safety. A slot frees only when the completed/blocked orchestrator cannot still act. Exclude `PI` / `process-improvement` from automatic scheduling even when Ready unless the user separately requests that work, its intake is confirmed and all normal gates pass. Never merge a prerequisite yourself; if the dependent needs shared-base integration, require it through the separately authorized workflow. Continue safe independent work within capacity.
 
 Record the active contract/checkpoint, assignment and exact dispatch before launch. Publish the ticket dispatch as Markdown with this YAML frontmatter, replacing every value with the actual assignment and canonical paths returned by the layout helper:
- 
+
 ```yaml
 ---
 run: "RUN"
@@ -49,9 +49,9 @@ factoryBuild: "authoring-session-build-or-unknown"
 factorySourceRevision: "authoring-session-revision-or-unknown"
 ---
 ```
- 
+
 `writer` is the factory author; `orchestrator` is a distinct named ticket worker and the expected outcome writer. `attempt` is a positive YAML integer; `record` and `outcome` must exactly match the layout's attempt paths, and `factory_run` the canonical factory index. Before publishing bind creation provenance from the factory session per the provenance contract. Include approved input versions, scope, authorizations, feedback and question/answer paths in the body; frontmatter alone is not an assignment. Preserve immutable originals.
- 
+
 `factory --root PLANNING_ROOT assignment inspect-ticket FACTORY_RUN RUN TICKET --attempt N` checks the original, canonical implementation repository and factory paths before a delivery pin exists. On replacement preserve repository, branch and base; the pinned checkout must still share the repository’s Git common directory and be on that branch. Call `herdr_ticket_spawn` with the same orchestrator name, ticket, repository, branch, base, absolute dispatch and factory run, attempt and telemetry fields. Validate returned workspace, pane, worktree and pinned delivery links; retain the exclusive launch claim even on ambiguity. Never resend a claimed attempt or start a second live writer.
 
 Report the controlled functional proof separately from enablement and closure blockers. Keep capabilities disabled outside approved controlled boundaries until safeguards and enablement approvals pass. At each checkpoint link validated originals and report last verified behavior, blocker/layer, next observable result and owner; separate offline proof, replay and Git publication. At an increment checkpoint obtain the owner's decision before scheduling a new increment; a component checkpoint or unplayed preview is not a demonstrated outcome.
@@ -64,16 +64,16 @@ Read the exact question original and verify its assignment, attempt, writer and 
 
 For external replay follow the shared [external verification contract](../sdlc-orchestrator/workflow.md#external-verification-and-replay). The ticket orchestrator pins attempt, target, correlation identity and conflict scope and requests a factory scheduling acknowledgment before submission; acknowledgment is not effect authorization. Record the hold on that ticket's delivery checkout with `factory --root DELIVERY_CHECKOUT hold record RECORD ATTEMPT --effect EFFECT` (repeat `--effect`) and recover it with `hold inspect RECORD`. Include unresolved holds in every scheduling manifest. A timeout, missing or conflicting evidence, process exit or free slot never clears a hold. Reconcile using independent retained evidence; `hold resolve RECORD ATTEMPT --evidence RELATIVE_PATH --sha256 SHA --authorized` records an explicitly authorized disposition, not proof of successful replay. Continue authorized independent work; keep replay-dependent acceptance and Done open until the exact revision's evidence passes its existing gate.
 
-Monitor named orchestrators and exact original outcomes. `factory --root PLANNING_ROOT assignment reconcile-ticket FACTORY_RUN RUN TICKET --attempt N` reports claims, identity and outcome state; independently validate writer, delivery root, brief, rounds, report and evidence. Repair a missing index link to a validated original rather than redispatch. `COMPLETE` is not proof of approval, merge or deployment. Report ticket, branch and PR state separately.
+Retain the dispatch SHA-256 in the factory index before launch. On receipt independently validate the original writer, delivery root, brief, rounds, report and evidence, then retain the outcome SHA-256 there. Run `factory --root PLANNING_ROOT assignment reconcile-ticket FACTORY_RUN RUN TICKET --attempt N --dispatch-sha256 DISPATCH_SHA --outcome-sha256 OUTCOME_SHA` using those independent values (omit the outcome option only while awaiting the original). Never substitute a fresh hash of a suspect file. `claimed` is not proof of a live worker. `matched_outcome` requires exact identity, digests and `status: COMPLETE` or `BLOCKED`, not proof of approval, merge or deployment. Repair missing links to validated originals rather than redispatch. Report ticket, branch and PR state separately.
 
 ## Feedback and resume
 
 Give each assignment its own absolute ignored feedback path under `<planning-checkout>/.sdlc/orchestrations/<run-id>/feedback/`; create it only for observed friction. Keep feedback and links out of fresh-review inputs. On completion, blockage or resume use `factory --root PLANNING_ROOT feedback validate FEEDBACK_ROOT --assignments AUTHORIZED_JSON`. Its authorized assignment file is JSON with this shape; fill one entry per assigned writer, using exact recorded IDs and roles:
- 
+
 ```json
 {"assignments":[{"assignment":"ASSIGNMENT_ID","writer":"WRITER_ID","run":"RUN","ticket":"TICKET","role":"ROLE"}]}
 ```
- 
+
 `feedback collect FEEDBACK_ROOT` projects entries but does not establish assignment authorization. Verify attribution, group equivalent issues, preserve originals and sanitize before publishing: no secrets, identifying details, raw feedback or ignored paths. If uncertain, retain locally.
 
 The coordinator judges equivalent proposals. The allocator rejects already filed or repeated comma-separated `feedback_entry_ids` (`assignment:positive-sequence`) under the numbering lock. On interruption inspect the existing proposal before retrying. Merge newly validated evidence into an equivalent proposal or file one sanitized `PI` Draft per issue; `ticket create` for PI requires the sanitized evidence JSON. Do not promote or schedule it automatically. Human election precedes source intake; explicit confirmation and a separate implementation request precede execution. Feedback and triage authorize no Git action.
