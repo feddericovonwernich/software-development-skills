@@ -7,114 +7,39 @@ license: MIT
 
 # Development Log Maintenance
 
-## Overview
+Maintain `DEVELOPMENT-LOG.md` as a concise living project bitácora, not a duplicate of Git history. Use this skill before closing a session with repository changes or durable decisions, or when asked to record one. Skip purely exploratory work and transient output.
 
-Use this skill to maintain `DEVELOPMENT-LOG.md` as a living project bitácora. The log should capture durable changes and decisions as the project evolves, without becoming a one-off repository analysis report or a duplicate of Git history.
+## Factory CLI
 
-The goal is a lightweight narrative that lets a future human or agent understand:
+`factory` means `.software-factory/bin/factory` from the project root, or `<factory-source>/bin/factory` from a source checkout. Put `--root ROOT` before the domain. Responses are JSON `{ok, violations, judgment_required, data}`; exit codes are 0 (no violations), 1 (validation/runtime failure), and 2 (usage error). `factory git inspect` reports repository state; it does not edit the log or replace narrative judgment.
 
-- what changed;
-- why it changed;
-- what decision was made;
-- what validation was performed;
-- what remains open.
+```sh
+factory --root "$PWD" git inspect
+```
 
-## When to Use
+Use actual Git history only when context requires it; summarize decisions, not commits or command output. For linked architecture docs in `obsidian-vault/docs/<slug>`, `factory --root "$PWD" docs validate SLUG` checks structure and links; it does not validate this log's narrative.
 
-Use this skill before closing a work session when any of the following happened:
+## Maintain the log
 
-- repository files changed;
-- architecture, workflow, requirements, tickets, skills, or branching decisions were made;
-- an open question in `DEVELOPMENT-LOG.md` was answered;
-- project artifacts were created, removed, renamed, or materially restructured;
-- a user explicitly asks to update the log or record a decision.
-
-Do not use it for:
-
-- purely exploratory analysis that produced no durable decision;
-- transient command output;
-- raw Git diffs or exhaustive commit listings;
-- private credentials, tokens, or secrets.
-
-## Required Context
-
-Before editing the log, inspect:
-
-1. `DEVELOPMENT-LOG.md`
-2. `git status --short --branch`
-3. Relevant changed files or decisions from the current session
-4. If needed, recent Git history for context, but only summarize what matters
-
-## Entry Rules
-
-A good entry is short but specific. Prefer this structure:
+Read `DEVELOPMENT-LOG.md`, inspect relevant changed files and decisions, and check current branch/worktree state with `factory git inspect` (or `git status --short --branch`). Add or update one concise entry under `## Nuevas entradas`; update `## Pendientes / preguntas abiertas` by resolving answered questions and making remaining actions concrete. Write in the project's working language; Spanish is preferred here.
 
 ```md
 ### YYYY-MM-DD — Short decision/change title
 
 Context:
-- Why this change or decision was needed.
+- Why this was needed.
 
 Cambios:
-- Files or areas touched.
-- New convention, behavior, or artifact.
+- Relevant paths and behavior.
 
 Decisiones:
-- Decision made and rationale.
+- Decision and rationale.
 
 Validación:
-- What was checked, run, or reviewed.
+- Checks actually run, or “not run” with reason.
 
 Pendiente:
-- Follow-ups, open questions, or debt.
+- Actionable open work, if any.
 ```
 
-Rules:
-
-- Write in the project’s working language. In this repo, Spanish is preferred for the bitácora.
-- Group related commits/actions into one decision-oriented entry.
-- Reference concrete paths when useful.
-- Keep analysis metadata out unless it explains a permanent decision.
-- Do not copy full command output; summarize the result.
-- Move answered questions out of `Pendientes / preguntas abiertas` or rewrite them as decisions.
-- Keep the latest open questions actionable.
-
-## Maintenance Workflow
-
-1. Read the current `DEVELOPMENT-LOG.md`.
-2. Identify whether the session produced durable changes or decisions.
-3. If yes, add or update one concise entry under `## Nuevas entradas`.
-4. Update `## Pendientes / preguntas abiertas`:
-   - remove resolved questions;
-   - add new follow-ups;
-   - rewrite vague questions into actionable next steps.
-5. Verify that the log did not become a repository analysis dump.
-6. Check Git status and mention the log change in the session summary.
-
-## What Belongs in the Log
-
-Good examples:
-
-- “Decidimos mergear `feat/requirements-constitution` a `main` once ready.”
-- “Agregamos `.idea/` a `.gitignore` para evitar estado local de IDE.”
-- “Creamos `AGENTS.md` para hacer obligatorio actualizar el development log antes de cerrar sesiones con cambios.”
-- “La fuente canónica de skills vive en `skills/software-development/`.”
-
-Bad examples:
-
-- Full `git status` output copied verbatim.
-- Full line counts from a one-time repository inspection.
-- Long lists of every file in the repo.
-- Raw terminal logs.
-- Credentials or tokens.
-
-## Verification Checklist
-
-Before finishing:
-
-- [ ] `DEVELOPMENT-LOG.md` contains a concise entry if there were durable changes.
-- [ ] The entry explains context, changes, decisions, validation, and pending items where relevant.
-- [ ] Resolved open questions were removed or converted into decisions.
-- [ ] No one-time analysis metadata was added unless it explains a permanent decision.
-- [ ] No secrets or credentials were written.
-- [ ] `git status --short --branch` was checked.
+Record what changed, why, the decision, actual validation, and unresolved work. Keep it durable and brief. Do not paste full diffs, exhaustive commit lists, transient output, secrets, or analysis metadata that has no lasting value. Do not claim checks passed unless observed.

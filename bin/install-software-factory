@@ -19,7 +19,8 @@ import zipfile
 UPSTREAM = "repos/feddericovonwernich/software-development-skills"
 COMMIT = re.compile(r"[0-9a-f]{40}")
 MANIFEST = ".software-factory/.install-manifest.json"
-RUNTIME = {"bin", "deploy", "extensions", "skills"}
+RUNTIME = {"bin", "deploy", "docs", "extensions", "skills"}
+GUIDES = {"docs/factory-closure.md", "docs/factory-records.md"}
 POLICIES = {
     "obsidian-vault/docs/PROJECT-DOCS-GUIDE.md",
     "obsidian-vault/tickets-system/OBSIDIAN-USAGE.md",
@@ -41,6 +42,8 @@ def selected(name):
         return False
     if any(p.lower().endswith((".env", ".pem", ".key")) or p.lower().startswith((".env", "secret", "credential")) for p in parts):
         return False
+    if parts[0] == "docs":
+        return name in GUIDES
     return (parts[0] in RUNTIME and len(parts) > 1 or name in POLICIES or
             len(parts) == 4 and parts[:3] == ("obsidian-vault", "tickets-system", "templates") and parts[3].endswith(".md"))
 
@@ -118,7 +121,9 @@ def snapshot(source):
         except (OSError, subprocess.SubprocessError) as exc:
             raise InstallError("Could not fetch updates; check GitHub CLI authentication and connectivity") from exc
         files = archive_files(archive)
-    required = {".software-factory/bin/install-software-factory", ".software-factory/bin/start-software-factory"}
+    required = {".software-factory/bin/install-software-factory", ".software-factory/bin/start-software-factory",
+                ".software-factory/bin/factory", ".software-factory/bin/factorylib/core.py"}
+    required.update(".software-factory/" + guide for guide in GUIDES)
     if not required.issubset(files) or not all(any(p.startswith(".software-factory/" + part + "/") for p in files) for part in RUNTIME) or not POLICIES.issubset(files):
         raise InstallError("Source is missing required factory or policy assets")
     for name in list(files):
@@ -142,8 +147,10 @@ def entries(files):
 def factory_identity(root):
     try:
         installed = load_manifest(root)
-        runtime = entries(dict(local_files(root / ".software-factory", RUNTIME)))
         expected = runtime_files(installed["files"])
+        # Older updaters installed the new executable without the runtime guides.
+        bases = RUNTIME if any(name.startswith(".software-factory/docs/") for name in expected) else RUNTIME - {"docs"}
+        runtime = entries(dict(local_files(root / ".software-factory", bases)))
         if expected and expected.keys() <= runtime.keys():
             build = "sha256:" + digest(json.dumps(runtime, sort_keys=True, separators=(",", ":")).encode())
             revision = installed.get("source_revision") if runtime == expected else None

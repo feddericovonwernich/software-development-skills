@@ -46,9 +46,9 @@ class FactoryCliInstallTest(unittest.TestCase):
             notes = target / 'notes.md'
             notes.write_bytes(b'Local notes\n')
 
-            def command(*args):
+            def command(*args, cwd=root):
                 result = subprocess.run(
-                    args, cwd=root, stdin=subprocess.DEVNULL, capture_output=True,
+                    args, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
                     text=True, timeout=30,
                     env={**os.environ, 'HOME': directory, 'PYTHONPATH': ''},
                 )
@@ -71,9 +71,27 @@ class FactoryCliInstallTest(unittest.TestCase):
             command(REPO / 'bin/install-software-factory', 'install', target, '--source', REPO)
             check_installation()
 
+            cli = installed / 'factory'
+            command(cli, 'project', 'init', 'garden', '--key', 'GDN',
+                    '--name', 'Garden Planner', '--workspace', target, cwd=target)
+            self.assertTrue((target / 'garden').is_dir())
+            created = project.parent / 'garden/project.md'
+            edited = created.read_bytes() + b'\n## Application Lifecycle\n\nPilot with local growers.\n'
+            created.write_bytes(edited)
+
+            # Simulate a previous updater that did not yet ship runtime guides.
+            manifest = installed.parent / '.install-manifest.json'
+            previous = json.loads(manifest.read_text())
+            for guide in (installed.parent / 'docs').iterdir():
+                del previous['files'][guide.relative_to(target).as_posix()]
+                guide.unlink()
+            (installed.parent / 'docs').rmdir()
+            manifest.write_text(json.dumps(previous))
+            self.assertTrue(command(installed / 'install-software-factory', 'build-id').startswith('sha256:'))
+
             # Change the executable in a disposable source so update cannot be a no-op.
             source = root / 'updated source'
-            for asset in ('bin', 'deploy', 'extensions', 'skills', 'obsidian-vault'):
+            for asset in ('bin', 'deploy', 'docs', 'extensions', 'skills', 'obsidian-vault'):
                 shutil.copytree(REPO / asset, source / asset,
                                 ignore=shutil.ignore_patterns('node_modules', '__pycache__'))
             updated = source / 'bin/factory'
@@ -82,6 +100,13 @@ class FactoryCliInstallTest(unittest.TestCase):
             command(installed / 'install-software-factory', 'update', '--source', source)
             self.assertEqual((installed / 'factory').read_bytes(), updated.read_bytes())
             check_installation()
+            for guide in ('factory-closure.md', 'factory-records.md'):
+                self.assertEqual((installed.parent / 'docs' / guide).read_bytes(),
+                                 (source / 'docs' / guide).read_bytes())
+            self.assertEqual(created.read_bytes(), edited)
+            garden = json.loads(command(cli, 'project', 'inspect', 'garden', cwd=target))['data']
+            self.assertEqual(garden['projectKey'], 'GDN')
+            self.assertEqual(garden['lifecycle'], 'Pilot with local growers.')
 
 
 if __name__ == '__main__':

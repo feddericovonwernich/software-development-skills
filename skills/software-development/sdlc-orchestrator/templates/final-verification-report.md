@@ -1,5 +1,23 @@
 # Final Verification Report
 
+Publish this immutable report with `factory --root "$WORKTREE" artifact publish "$RECORD" final-verification-report.md --fields fields.json --body body.md`. `fields.json` must identify the pinned ticket-run owner; `artifact publish` adds the verified `run`, `ticket`, `writer`, `factoryBuild` and `factorySourceRevision` YAML frontmatter. Do not add producer values as prose or edit an already published report. For raw evidence retained by the final report, include the capture result in its `evidence` list:
+
+```json
+{
+  "writer": "<owner from ticket-run.md>",
+  "evidence": [
+    {
+      "path": "<delivery-root-relative retained path>",
+      "sha256": "<64 lowercase hex characters>",
+      "factoryBuild": "<capturing build or unknown>",
+      "factorySourceRevision": "<capturing commit or unknown>"
+    }
+  ]
+}
+```
+
+Use `"evidence": []` if the report contains no raw evidence; explain gaps in the body. The published frontmatter is the machine-readable record; this body is its human-readable verification report.
+
 Run ID: `<run id>`
 Project: `<project>`
 Path: `<light | full>`
