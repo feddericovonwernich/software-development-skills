@@ -216,11 +216,9 @@ def create(args):
               'run': opened['run'], 'ticket': opened['ticket'], 'decision': args.decision,
               'binding': args.binding, 'mode': args.mode, 'assignments': []}
     if args.manifest:
-        from .binding import inspect_binding
         manifest = Path(args.manifest).absolute()
         if manifest.resolve() != manifest or not manifest.is_relative_to(opened['delivery_root']):
             raise Failure('invalid_manifest', 'Retain the review manifest under the pinned delivery root')
-        inspect_binding(record, manifest, args.binding)
         fields['manifest'] = str(manifest)
     if args.checklist:
         if args.gate != 'final':
@@ -265,6 +263,11 @@ def create(args):
             record_decision(prior, frozen, link, decision)
         check_ordinal(latest, fields)
         if args.manifest:
+            from .binding import inspect_binding
+            from .review import producers
+            inputs = inspect_binding(record, manifest, args.binding)['inputs']
+            producers(fields, brief_fields, brief_fields['rounds'], brief.parent, inputs)
+            fields['accepted_producers'] = inputs.get('producers', [])
             fields['prerequisites'] = prior
         publish_or_recover(Path(paths['round']), render(fields, '# Gate round\n'))
         brief_fields['rounds'].append(paths['round'])

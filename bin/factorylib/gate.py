@@ -174,8 +174,6 @@ def affected_decisions(opened, active, drift, scope, correction):
             if exc.code in ('review_not_approved', 'review_seats', 'missing_outcome'):
                 continue
             raise
-        if (key == ('architecture', 'ticket') or correction and key == target and scope != 'plan') and not decision['inspection']['inputs'].get('technical_artifact'):
-            fail('The affected review must designate the technical artifact before correction')
         affected.append({'path': link, **accepted_inputs(decision)})
         approved.add(key)
         last = key
@@ -237,8 +235,9 @@ def verify(opened, mode, review_mode, target, path, binding, *, producing=False)
         inputs = current['inspection']['inputs']
         gate, scope = key
         revision = inputs.get('revision')
-        if gate in ('code', 'final', 'documentation') and (not revision or (len(revision) == 64 and 'snapshot' not in inputs)):
-            fail('Delivery decisions require a commit or immutable snapshot')
+        if gate in ('code', 'final', 'documentation') and 'snapshot' not in inputs:
+            if not revision or len(revision) != 40 or commit_revision(opened['worktree'], revision) != revision:
+                fail('Delivery decisions require an exact commit or immutable snapshot')
         if gate == 'tests' and scope != 'plan':
             staged = scope.startswith('slice-')
             _proof(inputs, True, staged)

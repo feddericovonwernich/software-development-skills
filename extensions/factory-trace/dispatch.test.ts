@@ -1,7 +1,7 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { appendFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { context, trace } from '@opentelemetry/api';
@@ -41,10 +41,8 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   const [round_record, otherRound] = ['1', '2'].map(number =>
     data('round', 'create', record, 'architecture', number, '--mode', 'full',
       '--decision', 'Does the change satisfy AC1?', '--binding', 'a'.repeat(64)).round);
-  const { dispatch } = data('dispatch', 'prepare', round_record, 'author', '--assignment', 'code-author',
+  const { dispatch, outcome } = data('dispatch', 'prepare', round_record, 'author', '--assignment', 'code-author',
     '--attempt', '1', '--writer', 'implementer', '--body', instructions, '--prerequisite', 'compile');
-  const reviewer = data('dispatch', 'prepare', round_record, 'fresh-b', '--assignment', 'code-b',
-    '--attempt', '1', '--writer', 'reviewer-b', '--body', instructions, '--prerequisite', 'review');
 
   Object.assign(process.env, { HERDR_ENV: '1', HERDR_WORKSPACE_ID: 'w7', SOFTWARE_FACTORY_RUN_ID: run,
     SOFTWARE_FACTORY_TICKET_ID: ticket, SOFTWARE_FACTORY_DELIVERY_RECORD: record });
@@ -90,11 +88,36 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   await expect(execute({ name: 'other', dispatch: competing.dispatch, round_record: otherRound })).rejects.toThrow('outcome_missing');
   expect(external.length).toBe(launched);
   expect(existsSync(`${competing.dispatch}.launch.json`)).toBe(false);
+  for (const attempt of [competing, held]) {
+    data('dispatch', 'settle', attempt.dispatch, '--authorized', '--never-launched', '--reason', 'Not submitted');
+  }
+  const capture = (name: string, text: string) => {
+    const file = join(cwd, name);
+    writeFileSync(file, text);
+    const { path, sha256 } = data('evidence', 'capture', record, file, `architecture/round-01/evidence/${name}`);
+    return { path, sha256 };
+  };
+  const requirement = capture('requirement.md', 'AC1: show empty counts.');
+  const design = capture('design.md', 'Render zero when the run list is empty.');
+  const fields = join(cwd, 'fields.json');
+  writeFileSync(fields, JSON.stringify({ writer: 'implementer', status: 'COMPLETE', evidence: [design] }));
+  const path = relative(dirname(record), outcome);
+  data('artifact', 'publish', record, path, '--fields', fields, '--body', join(cwd, 'design.md'));
+  const { sha256 } = data('handoff', 'validate', round_record, 'code-author', '1');
+  data('handoff', 'accept', round_record, 'code-author', '1', '--writer', 'implementer', '--digest', sha256);
+  const manifest = join(dirname(record), 'design.json');
+  writeFileSync(manifest, JSON.stringify({ requirements: [requirement], artifact: [design], technical_artifact: design.path,
+    evidence: [], producers: [{ path, sha256 }] }));
+  const { binding } = data('binding', 'inspect', record, manifest);
+  const review = data('round', 'create', record, 'architecture', '3', '--decision', 'Approve design?',
+    '--binding', binding, '--manifest', manifest);
+  const reviewer = data('dispatch', 'prepare', review.round, 'fresh-b', '--assignment', 'code-b',
+    '--attempt', '1', '--writer', 'reviewer-b', '--body', instructions, '--prerequisite', 'review');
   const audit_manifest = join(cwd, '.sdlc/orchestrations', run, 'audit.json');
   writeFileSync(audit_manifest, JSON.stringify({ version: 'sdlc-v1', sources: [] }));
-  await execute({ ...identity, round_record, name: 'reviewer-b', dispatch: reviewer.dispatch,
+  await execute({ ...identity, round_record: review.round, round: '3', name: 'reviewer-b', dispatch: reviewer.dispatch,
     assignment_id: 'code-b', assignment_role: 'reviewer', role: 'review', review_mode: 'fresh',
-    review_binding_id: 'a'.repeat(64), review_pair_id: 'b'.repeat(64), audit_manifest });
+    review_binding_id: binding, review_pair_id: 'b'.repeat(64), audit_manifest });
   expect(external.filter(args => args[2] === 'prompt').map(args => args[4])).toEqual(
     [dispatch, reviewer.dispatch].map(path => `Read and follow the dispatch file ${path}. Reply only with its assigned outcome path and status.`));
   expect(existsSync(`${reviewer.dispatch}.launch.json`)).toBe(true);

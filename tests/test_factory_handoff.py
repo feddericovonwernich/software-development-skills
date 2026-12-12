@@ -67,35 +67,99 @@ class HandoffFixture(unittest.TestCase):
         reviewers = ('independent',) if metadata(round_file)['mode'] == 'light' else ('contextual-a', 'fresh-b')
         return {role: self.publish(round_file, role, evidence, **options) for role in reviewers}
 
-    def bound_review(self, gate, scope, number, mode, inputs, originals, *, checklist=False):
+    def bound_review(self, gate, scope, number, mode, inputs, originals, *, checklist=False, violation=None):
         manifest = self.delivery / f'{gate}-{scope}-{number}.json'
         manifest.write_text(json.dumps({**inputs, 'producers': [
             {'path': p.relative_to(self.delivery).as_posix(), 'sha256': digest(p)} for p in originals]}))
         inspected = self.factory('binding', 'inspect', self.record, manifest)
         created = self.factory('round', 'create', self.record, gate, str(number), '--scope', scope, '--mode', mode,
                                '--decision', f'Approve {gate} for {scope}?', '--binding', inspected['binding'],
-                               '--manifest', manifest, *(['--checklist'] if checklist else []))
-        return Path(created['round'])
+                               '--manifest', manifest, *(['--checklist'] if checklist else []),
+                               status=int(violation is not None), violation=violation)
+        if not violation:
+            return Path(created['round'])
+
+
+    def design_inputs(self, producer, evidence):
+        source = self.root / 'design.md'
+        source.write_text('AC1: show zero for an empty run list.')
+        dest = (producer.parent / 'evidence/design.md').relative_to(self.delivery)
+        self.factory('evidence', 'capture', self.record, source, dest)
+        item = {k: evidence[k] for k in ('path', 'sha256')}
+        return {'requirements': [item], 'artifact': [{'path': str(dest), 'sha256': digest(source)}],
+                'technical_artifact': str(dest), 'evidence': [item]}
+
+    def review_round(self, gate='final', mode='light', scope='ticket', *, fixer=False, plan=False):
+        producer = Path(self.factory('round', 'create', self.record, gate, '2', '--mode', mode, '--scope', scope,
+                                     '--decision', 'Produce AC1', '--binding', 'a' * 64)['round'])
+        self.evidence = self.capture_evidence(producer)
+        originals = [self.publish(producer, 'author', self.evidence)]
+        if fixer:
+            originals.append(self.publish(producer, 'fixer', self.evidence))
+        inputs = self.design_inputs(producer, self.evidence)
+        if plan:
+            inputs['evidence'] = []
+        if gate == 'final':
+            inputs['snapshot'] = {'design.md': {'mode': '100644', 'artifact': inputs['technical_artifact']}}
+        return self.bound_review(gate, scope, 3, mode, inputs, originals)
 
 
 class FactoryHandoffTest(HandoffFixture):
     initial_gate = 'final'
 
-    def review_round(self, gate='final', mode='light', scope='ticket', *, accept=True, fixer=False, plan=False):
-        producer = Path(self.factory('round', 'create', self.record, gate, '2', '--mode', mode, '--scope', scope,
-                                     '--decision', 'Produce AC1', '--binding', 'a' * 64)['round'])
-        self.evidence = self.capture_evidence(producer)
-        originals = [self.publish(producer, 'author', self.evidence, accept=accept)]
-        if fixer:
-            originals.append(self.publish(producer, 'fixer', self.evidence))
-        item = {k: self.evidence[k] for k in ('path', 'sha256')}
-        inputs = {'requirements': [item], 'artifact': [item], 'evidence': [] if plan else [item], 'revision': 'a' * 40}
-        return self.bound_review(gate, scope, 3, mode, inputs, originals)
-
     def check_round(self, round_file, *, binding=None, status=0):
         for command in ('review', 'gate'):
             with self.subTest(command=command):
                 self.factory(command, 'check', round_file, '--binding', binding or metadata(round_file)['binding'], status=status)
+
+    def test_dispatch_preserves_both_seats_and_rejects_overwrite(self):
+        review = self.review_round('architecture', 'full')
+        body = self.root / 'instructions.md'
+        body.write_text('Check AC1 against the supplied diff.\n')
+        originals = {}
+        for role in ('contextual-a', 'fresh-b'):
+            args = ('dispatch', 'prepare', review, role, '--assignment', f'design-{role}',
+                    '--attempt', '1', '--writer', f'reviewer-{role}', '--body', body)
+            self.factory(*args)
+            attempt = review.parent / 'review' / role / 'attempt-01'
+            dispatch = attempt / 'dispatch.md'
+            original = dispatch.read_bytes()
+            self.assertIn(body.read_bytes().strip(), original)
+            self.assertIn(str(attempt / 'verdict.md'), original.decode())
+            originals[role] = (args, dispatch, original)
+        text = review.read_text()
+        body.write_text('Replacement instructions.\n')
+        for role, (args, dispatch, original) in originals.items():
+            self.assertIn(f'design-{role}', text)
+            self.assertIn(digest(dispatch), text)
+            self.factory(*args, status=1)
+            self.assertEqual(dispatch.read_bytes(), original)
+        self.assertEqual(review.read_text(), text)
+
+    def test_artifact_publish_requires_registered_review_writer_and_is_immutable(self):
+        review = self.review_round('architecture', 'full')
+        instructions = self.root / 'review.md'
+        instructions.write_text('Review the bound artifact.\n')
+        prepared = self.factory('dispatch', 'prepare', review, 'contextual-a',
+                                '--assignment', 'design-review', '--attempt', '1',
+                                '--writer', 'reviewer-a', '--body', instructions)
+        self.assertEqual(digest(Path(prepared['dispatch'])), prepared['sha256'])
+        output = review.parent / 'review/contextual-a/attempt-01/verdict.md'
+        destination = str(output.relative_to(self.delivery))
+        fields = self.root / 'artifact-fields.json'
+        body = self.root / 'artifact.md'
+        body.write_text('Approved on the bound revision.\n')
+        args = ('artifact', 'publish', self.record, destination, '--fields', fields, '--body', body)
+        fields.write_text(json.dumps({'writer': 'someone-else'}))
+        self.factory(*args, status=1)
+        self.assertFalse(output.exists())
+        fields.write_text(json.dumps({'writer': 'reviewer-a'}))
+        self.assertEqual(self.factory(*args)['path'], destination)
+        original = output.read_bytes()
+        self.assertIn(b'writer: reviewer-a', original)
+        self.assertIn(b'Approved on the bound revision.', original)
+        self.factory(*args, status=1)
+        self.assertEqual(output.read_bytes(), original)
 
     def test_full_needs_both_reviews_accepted_for_the_current_binding(self):
         self.round = self.review_round('architecture', 'full')
@@ -152,9 +216,37 @@ class FactoryHandoffTest(HandoffFixture):
         self.check_round(review)
 
     def test_unaccepted_original_is_not_a_producer(self):
-        review = self.review_round(accept=False)
-        self.approve_round(review, self.evidence)
+        evidence = self.capture_evidence(self.round)
+        original = self.publish(self.round, 'author', evidence, accept=False, reserve=True)
+        inputs = self.design_inputs(self.round, evidence)
+        inputs['snapshot'] = {'design.md': {'mode': '100644', 'artifact': inputs['technical_artifact']}}
+        args = ('final', 'ticket', 2, 'light', inputs, [original])
+        self.bound_review(*args, violation='outcome_missing')
+        self.factory('dispatch', 'prepare', self.round, 'independent', '--writer', 'reviewer',
+                     '--assignment', 'early', '--attempt', '1', '--body', self.root / 'body.md',
+                     status=1, violation='invalid_round')
+        before = self.round.read_bytes()
+        accept = ('handoff', 'accept', self.round, 'author-1', '1', '--writer', 'worker-author', '--digest', digest(original))
+        self.factory(*accept)
+        review = self.bound_review(*args)
+        verdict = self.publish(review, 'independent', evidence, accept=False)
+        pending = self.factory('dispatch', 'prepare', review, 'independent', '--writer', 'reviewer',
+                               '--assignment', 'retry', '--attempt', '2', '--body', self.root / 'body.md')
+        self.round.write_bytes(before)
+        self.factory('handoff', 'accept', review, 'independent-1', '1', '--writer', 'worker-independent',
+                     '--digest', digest(verdict), status=1, violation='outcome_missing')
+        self.factory('dispatch', 'reserve', pending['dispatch'], '--digest', pending['sha256'],
+                     status=1, violation='outcome_missing')
+        self.assertFalse(Path(pending['dispatch'] + '.launch.json').exists())
+        self.factory('run', 'resume-check', self.record, status=1)
+        self.factory(*accept)
+        self.publish(review, 'independent', evidence, attempt=3, reserve=True)
+        self.check_round(review)
+        fields = metadata(review)
+        del fields['accepted_producers']
+        review.write_text('---\n' + yaml.safe_dump(fields) + '---\n')
         self.check_round(review, status=1)
+        self.factory('run', 'resume-check', self.record, status=1)
 
     def test_plan_author_must_retain_plan_even_without_execution(self):
         architecture = self.review_round('architecture', 'full')
@@ -182,9 +274,8 @@ class FactoryHandoffTest(HandoffFixture):
         self.assertEqual(self.factory('handoff', 'validate', p, 'author-2', '2')['outcome']['evidence'], [evidence])
 
     def test_plan_exception_is_explicit_and_not_executable_proof(self):
-        for role in ('author', 'independent'):
-            self.publish(self.round, role, None, reason='No evidence', accept=False)
-            self.factory('handoff', 'validate', self.round, role + '-1', '1', status=1)
+        self.publish(self.round, 'author', None, reason='No evidence', accept=False)
+        self.factory('handoff', 'validate', self.round, 'author-1', '1', status=1)
         review = self.review_round('architecture', 'full', plan=True)
         self.approve_round(review, None, reason='Contract only; no executable behavior')
         self.check_round(review)
@@ -230,7 +321,8 @@ class FactoryHandoffTest(HandoffFixture):
                     self.factory(*args, status=1, violation='invalid_round')
 
     def test_validation_checks_unaccepted_verdict_against_dispatch_and_evidence(self):
-        evidence = self.capture_evidence(self.round)
+        self.round = self.review_round('architecture', 'full')
+        evidence = self.evidence
         outcome = self.publish(self.round, 'contextual-a', evidence, accept=False)
         args = (self.round, 'contextual-a-1', '1')
         self.factory('handoff', 'validate', *args)

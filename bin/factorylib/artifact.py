@@ -68,7 +68,7 @@ def _assignment(record, worktree, gate, scope, round_number, assignment_id=None,
     for key in ("decision", "binding", "mode"):
         if identity[key] != fields.get(key):
             raise Failure("dispatch_identity", "Dispatch identity conflicts with the round record")
-    if gate == 'tests' and item['role'] in ('author', 'fixer'):
+    if gate in ('tests', 'documentation') and item['role'] in ('author', 'fixer'):
         identity['approved_inputs'] = dispatch.get('approved_inputs')
     if gate == 'code' and item['role'] in ('author', 'fixer'):
         identity['approved_tests'] = dispatch.get('approved_tests')

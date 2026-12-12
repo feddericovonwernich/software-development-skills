@@ -29,6 +29,8 @@ Application lifecycle: `<recorded stage, core outcome, agreed operating boundari
 
 Full tests (including plan and fixes): verify generated `approved_inputs` against architecture and any required plan and preceding GREEN decisions before work.
 
+Separate documentation authors and fixers: check `approved_inputs` against the whole-ticket or cumulative code approval, revision and outcomes before work.
+
 Full implementation: use a non-owner author or fixer. Check generated `approved_tests` against the whole or slice decision, matrix binding and both accepted verdict originals before editing. Stop on drift.
 
 - `<allowed path + exact revision or digest; why needed>`

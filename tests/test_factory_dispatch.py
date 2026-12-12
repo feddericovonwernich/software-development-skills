@@ -2,12 +2,13 @@ from pathlib import Path
 
 import yaml
 
-from test_factory_handoff import HandoffFixture
+from test_factory_handoff import HandoffFixture, metadata
 
 
 class FactoryDispatchTest(HandoffFixture):
 
     def test_inspect_returns_registered_reviewer_launch_identity(self):
+        self.round = self.review_round('architecture', 'full')
         body = self.root / 'instructions.md'
         body.write_text('Review AC1 against the supplied diff.\n')
         prepared = self.factory('dispatch', 'prepare', self.round, 'contextual-a',
@@ -15,12 +16,13 @@ class FactoryDispatchTest(HandoffFixture):
                                 '--writer', 'reviewer-a', '--body', body)
         data = self.factory('dispatch', 'inspect', prepared['dispatch'])
         expected = {
-            'name': 'reviewer-a', 'assignment_id': 'code-review-a', 'gate': 'code',
-            'round': '1', 'attempt': '2', 'dispatch': prepared['dispatch'],
+            'name': 'reviewer-a', 'assignment_id': 'code-review-a', 'gate': 'architecture',
+            'round': '3', 'attempt': '2', 'dispatch': prepared['dispatch'],
             'assignment_role': 'reviewer', 'role': 'review', 'workflow_mode': 'full',
             'review_mode': 'contextual', 'review_scope': 'ticket',
             'workflow_version': 'sdlc-v1', 'layout': 'round-first-v1',
-            'review_binding_id': 'a' * 64, 'verdict': prepared['outcome'],
+            'review_binding_id': metadata(self.round)['binding'],
+            'verdict': prepared['outcome'],
         }
         self.assertEqual({key: data[key] for key in expected}, expected)
 
@@ -42,12 +44,12 @@ class FactoryDispatchTest(HandoffFixture):
                 if gate == 'architecture':
                     originals.append(self.publish(Path(record['round']), lane, evidence, attempt=2))
             if gate == 'architecture':
-                item = {k: evidence[k] for k in ('path', 'sha256')}
                 review = self.bound_review(gate, scope, 2, 'full',
-                                           {'requirements': [item], 'artifact': [item], 'evidence': [item]}, originals)
+                                           self.design_inputs(Path(record['round']), evidence), originals)
                 self.approve_round(review, evidence)
 
     def test_never_launched_requires_clear_state_and_permanently_blocks_launch(self):
+        self.round = self.review_round('architecture', 'full')
         body = self.root / 'body.md'
         body.write_text('Review AC1')
         prepared = self.factory('dispatch', 'prepare', self.round, 'fresh-b', '--writer', 'alice',

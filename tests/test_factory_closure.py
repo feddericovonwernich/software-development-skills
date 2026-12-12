@@ -64,7 +64,7 @@ class FactoryClosureTest(HandoffFixture):
                     baseline_evidence=evidence['path'], baseline_setup_evidence=evidence['path'])
 
     def review(self, gate, scope='ticket', *, mode='full', number=2, inputs=None, revision=None, approve=True,
-               verdict='APPROVED', role='author', checklist=False, writer=None, reserve=False):
+               verdict='APPROVED', role='author', checklist=False, writer=None, reserve=False, violation=None):
         if not metadata(self.delivery / 'ticket-run.md')['routes']:
             self.factory('run', 'route', self.record, '--mode', mode, '--replay-required',
                          '--reason', 'Demo replay owner', *(['--checklist'] if checklist else []))
@@ -91,7 +91,10 @@ class FactoryClosureTest(HandoffFixture):
             if scope != 'ticket':
                 originals = self.originals.get(('code', 'ticket'), []) + originals
             originals = self.originals.get(('final', 'ticket'), []) + originals
-        path = self.bound_review(gate, scope, 2 * number, mode, bound, originals, checklist=checklist)
+        path = self.bound_review(gate, scope, 2 * number, mode, bound, originals,
+                                 checklist=checklist, violation=violation)
+        if violation:
+            return
         if approve:
             if scope == 'plan':
                 self.approve_round(path, None, reason='Whole plan only')
@@ -169,8 +172,13 @@ class FactoryClosureTest(HandoffFixture):
         self.round = Path(self.factory('round', 'create', self.record, 'inputs', '1',
                                        '--binding', 'a' * 64, '--decision', 'Capture inputs')['round'])
         self.requirements = self.retain('ticket.md', ticket.read_text())
+        self.design = self.retain('design.md', 'Return zero for empty runs.')
+        self.test_file = self.retain('test_summary.py', 'assert summary([]) == 0\n')
         self.artifacts[self.head] = self.retain('summary.txt', (self.root / 'summary').read_text())
         self.final = self.bind('verification', self.head, 'Offline summary check passed; replay not run.')
+        if role == 'Delivery':
+            self.final[0]['artifact'].append(self.test_file)
+            self.final[0]['technical_artifact'] = self.test_file['path']
         self.checks = [{**c, 'evidence': self.final[1]['path']} for c in self.checks[:-1]]
         self.factory('ticket', 'transition', 'demo', 'DEM-T-001', '--to', 'In Progress', '--authorize',
                      '--reason', 'Ready', '--preflight')
@@ -211,6 +219,77 @@ class FactoryClosureTest(HandoffFixture):
         self.factory('closure', 'check', self.root / 'closure.json', status=1, violation='invalid_route')
         self.done(ticket, 1)
         ticket.write_text(valid)
+        self.done(ticket, 0)
+
+    def test_late_acceptance_cannot_recover_an_unpinned_light_approval(self):
+        ticket, _ = self.tracked('Delivery', 'DEM-T-002')
+        self.factory('run', 'route', self.record, '--mode', 'light', '--reason', 'Local')
+        final = self.review('final', mode='light', reserve=True)
+        path = Path(final['path'])
+        producer = self.originals['final', 'ticket'][0].parents[2] / 'round.md'
+        fields = metadata(producer)
+        item = fields['assignments'][0]
+        sha = item.pop('outcome_sha256')
+        producer.write_text('---\n' + yaml.safe_dump(fields) + '---\n')
+        # Recreate an older approval without proof of acceptance at review creation.
+        legacy = metadata(path)
+        del legacy['accepted_producers']
+        path.write_text('---\n' + yaml.safe_dump(legacy) + '---\n')
+        self.gate(final, 1)
+        self.factory('handoff', 'accept', producer, item['assignment'], '1', '--writer', item['writer'], '--digest', sha)
+        self.gate(final, 1)
+        self.check('light', [final], replay_required=False, status=1)
+        self.done(ticket, 1)
+
+    def test_first_review_requires_a_correction_target(self):
+        for gate, scope, mode in [('final', 'ticket', 'light'), ('architecture', 'ticket', 'full'),
+                                  ('tests', 'ticket', 'full'), ('tests', 'plan', 'full'),
+                                  ('tests', 'slice-01', 'full')]:
+            with self.subTest(gate=gate, scope=scope):
+                if scope == 'plan':
+                    self.factory('run', 'route', self.record, '--mode', 'full', '--reason', 'Isolate', '--staged')
+                valid = self.review(gate, scope, mode=mode)
+                inputs = json.loads(Path(valid['manifest']).read_text())
+                del inputs['technical_artifact']
+                review = self.bound_review(gate, scope, 5, mode, inputs, self.originals[gate, scope])
+                self.approve_round(review, None if scope == 'plan' else self.final[1], reason='Plan only')
+                for command in ('review', 'gate'):
+                    self.factory(command, 'check', review, '--binding', metadata(review)['binding'],
+                                 status=1, violation='invalid_gate')
+                self.gate(self.review(gate, scope, mode=mode, number=4))
+
+    def test_documentation_requires_current_implementation_before_work_and_done(self):
+        ticket, _ = self.tracked('Delivery', 'DEM-T-002')
+        self.factory('run', 'route', self.record, '--mode', 'full', '--docs-required', '--reason', 'Operator policy')
+        body = self.root / 'docs-task.md'
+        body.write_text('Document zero-count behavior for operators.')
+        def prepare(number, role, status):
+            path = self.factory('round', 'create', self.record, 'documentation', str(number),
+                                '--decision', 'Operator policy', '--binding', 'a' * 64)['round']
+            return self.factory('dispatch', 'prepare', path, role, '--assignment', f'docs-{number}',
+                                '--attempt', '1', '--writer', 'docs', '--body', body, status=status)
+        prepare(1, 'author', 1)
+        rounds = [self.review(g) for g in ('architecture', 'tests')]
+        prepare(2, 'fixer', 1)
+        code = self.review('code')
+        rounds.append(code)
+        pending = prepare(3, 'fixer', 0)
+        self.factory('dispatch', 'inspect', pending['dispatch'])
+        self.publish(Path(code['path']), 'fresh-b', self.final[1], attempt=2)
+        self.factory('dispatch', 'reserve', pending['dispatch'], '--digest', pending['sha256'], status=1)
+        self.assertFalse(Path(pending['dispatch'] + '.launch.json').exists())
+        self.factory('dispatch', 'settle', pending['dispatch'], '--authorized', '--never-launched', '--reason', 'Stale')
+        docs = self.review('documentation', number=3, reserve=True)
+        original = self.originals['documentation', 'ticket'][0]
+        self.assertEqual(metadata(original)['approved_inputs'][code['path']]['binding'], code['binding'])
+        self.publish(Path(code['path']), 'contextual-a', self.final[1], attempt=2)
+        self.gate(docs, 1)
+        self.bound_review('documentation', 'ticket', 7, 'full', self.final[0], [original], violation='invalid_gate')
+        self.check('full', [*rounds, docs], replay_required=False, docs_required=True, status=1)
+        self.done(ticket, 1)
+        fixed = self.review('documentation', number=5, role='fixer', reserve=True)
+        self.factory('run', 'resume-check', self.record)
+        self.check('full', [*rounds, fixed], replay_required=False, docs_required=True)
         self.done(ticket, 0)
 
     def test_whole_ticket_proof_and_implementation_must_agree(self):
@@ -268,9 +347,7 @@ class FactoryClosureTest(HandoffFixture):
         self.assertEqual(metadata(self.delivery / 'ticket-run.md')['renewals'], [])
 
     def test_gate_requires_predecessors_and_current_approval_after_rejection(self):
-        code = self.bound_review('code', 'ticket', 2, 'full', self.final[0], [])
-        self.approve_round(code, self.final[1])
-        self.factory('gate', 'check', code, '--binding', metadata(code)['binding'], status=1)
+        self.bound_review('code', 'ticket', 2, 'full', self.final[0], [], violation='unaccepted_handoff')
         architecture = self.review('architecture')
         self.gate(architecture)
         rejected = self.review('architecture', number=3, verdict='REQUEST_CHANGES')
@@ -381,13 +458,13 @@ class FactoryClosureTest(HandoffFixture):
         self.approve_round(a['path'], self.final[1])
         d = self.matrix_dispatch(3)
         self.factory('dispatch', 'inspect', d['dispatch'])
-        t = self.review('tests', number=3, reserve=True)
+        self.review('tests', number=3, reserve=True, violation='unaccepted_handoff')
         self.publish(Path(a['path']), 'fresh-b', self.final[1], attempt=2)
         self.factory('dispatch', 'reserve', d['dispatch'], '--digest', d['sha256'], status=1)
         self.assertFalse(Path(d['dispatch'] + '.launch.json').exists())
         self.factory('dispatch', 'settle', d['dispatch'], '--authorized', '--never-launched', '--reason', 'Stale')
-        self.gate(t, 1)
-        self.check('full', [a, t], status=1)
+        self.bound_review('tests', 'ticket', 6, 'full', self.final[0], self.originals['tests', 'ticket'],
+                          violation='invalid_gate')
         t = self.review('tests', number=4)
         c = self.review('code', number=3)
         self.gate(c)
@@ -532,10 +609,9 @@ class FactoryClosureTest(HandoffFixture):
         self.factory(*accept)
         prior.write_bytes(raw)
         originals = self.originals['final', 'ticket']
-        review = self.bound_review('final', 'ticket', 9, 'light', self.final[0], [originals[0], late, originals[1]])
-        self.publish(review, 'independent', self.final[1], writer='new-reviewer')
-        self.factory('review', 'check', review, '--binding', metadata(review)['binding'],
-                     status=1, violation='review_independence')
+        self.bound_review('final', 'ticket', 9, 'light', self.final[0], [originals[0], late, originals[1]],
+                          violation='review_independence')
+        self.gate(fixed, 1)
 
     def test_staged_correction_can_reapprove_plan_but_not_unchanged_slice_tests(self):
         self.review('architecture')
@@ -546,13 +622,14 @@ class FactoryClosureTest(HandoffFixture):
                      '--correction-scope', 'slice-01')
         for scope, old in [('plan', plan), ('slice-01', tests)]:
             inputs = json.loads(Path(old['manifest']).read_text())
+            if scope != 'plan':
+                self.bound_review('tests', scope, 5, 'full', inputs, self.originals['tests', scope],
+                                  violation='invalid_gate')
+                continue
             path = self.bound_review('tests', scope, 5, 'full', inputs, self.originals['tests', scope])
             self.assertEqual(metadata(path)['binding'], old['binding'])
-            if scope == 'plan':
-                self.approve_round(path, None, reason='Same plan')
-            else:
-                self.approve_round(path, before[1])
-            self.factory('gate', 'check', path, '--binding', old['binding'], status=int(scope != 'plan'))
+            self.approve_round(path, None, reason='Same plan')
+            self.factory('gate', 'check', path, '--binding', old['binding'])
         producer = self.factory('round', 'create', self.record, 'code', '1', '--scope', 'slice-01',
                                 '--decision', 'Implement slice', '--binding', 'a' * 64)['round']
         self.factory('dispatch', 'prepare', producer, 'author', '--assignment', 'premature', '--writer', 'worker',
@@ -675,8 +752,7 @@ class FactoryClosureTest(HandoffFixture):
         self.gate(tests)
         reserve = ('dispatch', 'reserve', d['dispatch'], '--digest', d['sha256'])
         self.factory(*reserve, status=1)
-        code = self.review('code', reserve=True)
-        self.gate(code, 1)
+        self.review('code', reserve=True, violation='unaccepted_handoff')
         settle = ('dispatch', 'settle', d['dispatch'], '--authorized', '--reason', 'Never sent; tests replaced')
         self.factory(*settle, status=1)
         self.factory(*settle, '--never-launched')
@@ -684,6 +760,9 @@ class FactoryClosureTest(HandoffFixture):
         self.assertFalse(Path(d['dispatch'] + '.launch.json').exists())
         self.assertFalse(Path(d['outcome']).exists())
         self.assertEqual(digest(Path(d['dispatch'])), d['sha256'])
+        path = self.bound_review('code', 'ticket', 4, 'full', self.final[0], self.originals['code', 'ticket'])
+        self.approve_round(path, self.final[1])
+        code = dict(path=str(path), binding=metadata(path)['binding'], manifest=metadata(path)['manifest'], revision=self.head)
         self.factory('run', 'resume-check', self.record)
         self.gate(code)
         self.check('full', [architecture, tests, code], test_correction=True,
@@ -730,9 +809,10 @@ class FactoryClosureTest(HandoffFixture):
         path = Path(d['dispatch']).parents[2] / 'round.md'
         original = self.publish(path, 'author', self.final[1], attempt=5, reserve=True)
         self.originals['code', 'ticket'] = [original]
-        self.publish(Path(t['path']), 'contextual-a', self.final[1], attempt=2)
         review = self.bound_review('code', 'ticket', 5, 'full', self.final[0], [original])
         self.approve_round(review, self.final[1])
+        self.publish(Path(t['path']), 'contextual-a', self.final[1], attempt=2)
+        self.bound_review('code', 'ticket', 6, 'full', self.final[0], [original], violation='invalid_gate')
         c = dict(path=str(review), binding=metadata(review)['binding'], manifest=metadata(review)['manifest'],
                  revision=self.head)
         self.gate(c, 1)
@@ -767,7 +847,7 @@ class FactoryClosureTest(HandoffFixture):
         self.check('full', [a, t, c], publish=False, status=1)
 
     def test_cross_round_writer_reservation_is_atomic(self):
-        self.review('architecture')
+        architecture = self.review('architecture')
         self.review('tests')
         dispatches = [self.code_dispatch(n, writer=f'worker-{n}') for n in (1, 2)]
         def reserve(d):
@@ -781,13 +861,13 @@ class FactoryClosureTest(HandoffFixture):
         self.factory(*reserve(dispatches[1-win]), status=1)
         self.factory(*reserve(self.code_dispatch(3, role='fixer')), status=1)
         self.factory(*reserve(self.code_dispatch(4, prerequisite='unrelated')))
-        for seat in ('fresh-b', 'contextual-a'):
-            d = self.factory('dispatch', 'prepare', self.delivery / 'code/round-02/round.md', seat,
-                             '--assignment', seat, '--attempt', '1', '--writer', seat,
-                             '--body', self.root / 'body.md', '--prerequisite', 'compile')
-            self.factory(*reserve(d))
         self.factory('dispatch', 'settle', dispatches[win]['dispatch'], '--authorized', '--reason', 'Confirmed exited')
         self.factory(*reserve(dispatches[1-win]))
+        for seat in ('fresh-b', 'contextual-a'):
+            d = self.factory('dispatch', 'prepare', architecture['path'], seat,
+                             '--assignment', seat, '--attempt', '2', '--writer', seat,
+                             '--body', self.root / 'body.md', '--prerequisite', 'compile')
+            self.factory(*reserve(d))
 
     def test_corrected_light_escalation_and_malformed_history(self):
         light = self.review('final', mode='light')
@@ -850,8 +930,8 @@ class FactoryClosureTest(HandoffFixture):
 
     def test_carried_orchestrator_implementation_cannot_close_full(self):
         self.review('final', mode='light', writer='orchestrator')
-        rounds = [self.review(g) for g in ('architecture', 'tests', 'code')]
-        self.gate(rounds[-1], 1)
+        rounds = [self.review(g) for g in ('architecture', 'tests')]
+        self.review('code', violation='implementation_owner')
         self.check('full', rounds, status=1)
 
     def test_historical_manifest_and_superseded_attempt_evidence_remain_bound(self):
@@ -957,6 +1037,24 @@ class FactoryClosureTest(HandoffFixture):
                   'baseline': 'not_applicable', 'baseline_revision': self.base}
         return rounds, staged
 
+    def test_only_resolvable_green_or_bound_snapshot_unlocks_next_slice(self):
+        self.review('architecture')
+        self.review('tests', 'plan')
+        self.review('tests', 'slice-01', inputs=self.bind('red', self.base, 'Expected failure'))
+        candidate, log = self.bind('green', self.first, 'Setup and behavior passed')
+        blob = subprocess.check_output(['git', 'rev-parse', 'HEAD:summary'], cwd=self.root, text=True).strip()
+        for number, revision in enumerate(('f' * 40, blob), 2):
+            bad = self.review('code', 'slice-01', number=number, inputs=({**candidate, 'revision': revision}, log))
+            self.gate(bad, 1)
+            self.matrix_dispatch(number, scope='slice-02', status=1)
+        del candidate['revision']
+        candidate['snapshot'] = {'summary': {'mode': '100644', 'artifact': self.artifacts[self.first]['path']}}
+        good = self.review('code', 'slice-01', number=4, inputs=(candidate, log))
+        self.gate(good)
+        before, evidence = self.bind('next', self.first, 'Snapshot loaded; expected failure')
+        before['revision'] = good['revision']
+        self.gate(self.review('tests', 'slice-02', number=4, inputs=(before, evidence), reserve=True))
+
     def test_staged_production_uses_approved_plan_and_preceding_green(self):
         self.matrix_dispatch(1, scope='plan', status=1)
         architecture = self.review('architecture')
@@ -1035,6 +1133,10 @@ class FactoryClosureTest(HandoffFixture):
         staged['baseline_revision'] = self.base
         proofs['slice-02']['behavior_evidence'] = proofs['slice-01']['behavior_evidence']
         self.check('full', rounds, **staged, status=1)
+        docs = self.review('documentation', reserve=True)
+        original = self.originals['documentation', 'ticket'][0]
+        self.assertEqual(list(metadata(original)['approved_inputs']), [rounds[-1]['path']])
+        self.gate(docs)
 
     def test_separate_planning_done_after_block_rejection_snapshot_and_checkpoint(self):
         # A new delivery pin explicitly associates a different Git repository.

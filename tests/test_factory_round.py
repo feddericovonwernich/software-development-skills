@@ -128,59 +128,6 @@ class FactoryRoundTest(unittest.TestCase):
         self.assertEqual(dispatch.read_bytes(), original)
         self.assertEqual(dispatch.stat().st_ino, inode)
 
-    def test_dispatch_preserves_both_seats_and_rejects_overwrite(self):
-        body = self.root / 'instructions.md'
-        body.write_text('Check AC1 against the supplied diff.\n')
-        originals = {}
-        for role in ('contextual-a', 'fresh-b'):
-            args = ('dispatch', 'prepare', self.round, role, '--assignment', f'code-01-{role}',
-                    '--attempt', '1', '--writer', f'reviewer-{role}', '--body', body)
-            self.factory(*args)
-            attempt = self.round.parent / 'review' / role / 'attempt-01'
-            dispatch = attempt / 'dispatch.md'
-            original = dispatch.read_bytes()
-            self.assertIn(body.read_bytes().strip(), original)
-            self.assertIn(str(attempt / 'verdict.md'), original.decode())
-            originals[role] = (args, dispatch, original)
-        text = self.round.read_text()
-        body.write_text('Replacement instructions.\n')
-        for role, (args, dispatch, original) in originals.items():
-            self.assertIn(f'code-01-{role}', text)
-            self.assertIn(hashlib.sha256(original).hexdigest(), text)
-            self.factory(*args, status=1)
-            self.assertEqual(dispatch.read_bytes(), original)
-        self.assertEqual(self.round.read_text(), text)
-
-    def test_artifact_publish_requires_registered_review_writer_and_is_immutable(self):
-        instructions = self.root / 'review.md'
-        instructions.write_text('Review the bound artifact.\\n')
-        prepared = self.factory('dispatch', 'prepare', self.round, 'contextual-a',
-                                '--assignment', 'code-01-contextual-a', '--attempt', '1',
-                                '--writer', 'reviewer-a', '--body', instructions)
-        dispatch = Path(prepared['dispatch'])
-        self.assertEqual(hashlib.sha256(dispatch.read_bytes()).hexdigest(), prepared['sha256'])
-        destination = 'code/round-01/review/contextual-a/attempt-01/verdict.md'
-        fields = self.root / 'artifact-fields.json'
-        body = self.root / 'artifact.md'
-        body.write_text('Approved on the bound revision.\\n')
-        output = self.delivery / destination
-
-        fields.write_text(json.dumps({'writer': 'someone-else'}))
-        self.factory('artifact', 'publish', self.record, destination, '--fields', fields,
-                     '--body', body, status=1)
-        self.assertFalse(output.exists())
-
-        fields.write_text(json.dumps({'writer': 'reviewer-a'}))
-        result = self.factory('artifact', 'publish', self.record, destination,
-                              '--fields', fields, '--body', body)
-        self.assertEqual(result['path'], destination)
-        original = output.read_bytes()
-        self.assertIn(b'writer: reviewer-a', original)
-        self.assertIn(b'Approved on the bound revision.', original)
-        self.factory('artifact', 'publish', self.record, destination, '--fields', fields,
-                     '--body', body, status=1)
-        self.assertEqual(output.read_bytes(), original)
-
     def test_final_verification_report_is_published_by_orchestrator(self):
         fields = self.root / 'report-fields.json'
         body = self.root / 'report.md'

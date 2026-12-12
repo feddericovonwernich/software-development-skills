@@ -160,7 +160,7 @@ An author assignment starts with a binding of the actual requirements and existi
 
 Each verdict names its decision and exact inputs. After a material change record what changed, affected decisions, retained or renewed approvals and original round/verdict links. Supersede only affected rounds. Retain approval only for the same decision, scope and exact reviewed inputs; an unchanged checkpoint does not invalidate it.
 
-Increase round numbers per gate and scope; never backfill. Preserve the generated prerequisite snapshots. On resume reconcile invalid order or references before continuing.
+Increase round numbers per gate and scope; never backfill. Preserve `accepted_producers` and `prerequisites`. Accept every contributing original before review creation. A later acceptance cannot repair an earlier review; renew it. Never invent producers for orchestrator-owned checklist or cumulative evidence.
 
 Create each dependent review only **after** accepting all predecessor approvals and passing their gate. It freezes the accepted verdict digests; a late or replaced verdict needs a new dependent review. Include preserved light `final/ticket` contributors in every full code binding and whole-ticket code contributors in staged code bindings, in brief order. They cannot review the carried implementation. Never put these historical links in fresh packets.
 
@@ -276,7 +276,7 @@ On resume, record any switch to staged gates and approve the plan before new pro
 ### Milestone 4: Separate Documentation Decision (when required)
 
 1. Record the distinct material decision that implementation review cannot settle, such as a separate publication or operator-policy decision. Do not dispatch this gate for ordinary docs or a no-docs rationale.
-2. Dispatch the documentation author with requirements and the accepted implementation revision and outcome. Authorize only affected docs and assigned outcome/evidence files. Review the bound docs against the named decision and implementation; route rejections to the Documentation Fix Agent. If changes invalidate an implementation binding, renew affected approvals.
+2. Open documentation author or fixer rounds only after `code/ticket` (staged: `code/cumulative`) passes. Check `approved_inputs` before launch. Supply requirements and the accepted implementation revision and outcome. Renew production on changed approvals. Authorize only affected docs and assigned outcome/evidence files. Review against the named decision and implementation; route rejections to the Documentation Fix Agent. Renew affected approvals if implementation inputs change.
 3. Record the documentation checkpoint only after both approvals.
 
 ### Closure (Both Paths)

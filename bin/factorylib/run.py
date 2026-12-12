@@ -7,7 +7,7 @@ import re
 from ._layout import layout
 from ._records import publish, render
 from .core import Failure, component, load_note, result
-from .handoff import _round, check_test_history, retained_inputs, validate_one
+from .handoff import _round, check_production_history, retained_inputs, validate_one
 from .dispatch import launch_status
 from .ticket import check_planning, planning_requirements
 from .retry import _lock, _records, _state
@@ -110,6 +110,7 @@ def resume_check(args):
     frozen = validate_history(fields)
     check_planning(opened, fields)
     latest, prior, ledgers = {}, {}, {}
+    accepted = {}
     if (fields.get('record') != record or fields.get('run') != opened['run'] or
             fields.get('ticket') != opened['ticket'] or not isinstance(fields.get('rounds'), list)):
         raise Failure('brief_invalid', 'Ticket brief does not match the pinned run')
@@ -133,6 +134,9 @@ def resume_check(args):
         check_ordinal(latest, round_fields)
         record_decision(prior, frozen, reference, round_fields)
         retained_inputs(round_fields, root)
+        for original in round_fields.get('accepted_producers', []):
+            if accepted.get(str(root / original['path'])) != original['sha256']:
+                raise Failure('invalid_round', 'Review references an unaccepted producer original')
         ledgers[round_fields['gate'], round_fields['scope']] = reference, round_fields
         assignments = round_fields['assignments']
         checked_assignments = []
@@ -173,7 +177,7 @@ def resume_check(args):
                 continue
 
             try:
-                check_test_history(dispatch_fields, ledgers, root)
+                check_production_history(dispatch_fields, ledgers, root)
                 launch_state = launch_status(item)
             except Failure as exc:
                 launch_state = 'unknown'
@@ -200,6 +204,8 @@ def resume_check(args):
                     violations.append({'code': 'outcome_invalid', 'message': str(exc)})
                 else:
                     status = outcome_fields.get('status', outcome_fields.get('Status'))
+                    if expected == actual and status == 'COMPLETE' and role in ('author', 'fixer', 'verifier'):
+                        accepted[str(outcome)] = actual
                     if status not in ('COMPLETE', 'BLOCKED', 'APPROVED', 'REQUEST_CHANGES'):
                         judgments.append(f"Assess unrecognized or missing outcome status for {assignment}")
             checked_assignments.append({'assignment': assignment, 'attempt': attempt,

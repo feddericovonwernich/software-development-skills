@@ -193,8 +193,6 @@ def inspect_manifest(path, root, ticket=None, ticket_path=None):
                                                                 'baseline_revision': previous, 'revision': code['revision']}:
                 fail('Slice proof differs from the reviewed baseline and GREEN observations')
             previous = code['revision']
-            if 'snapshot' not in code:
-                _commit(root, previous)
     renewals = brief['renewals']
     for flag in ('architecture_drift', 'test_correction'):
         if data[flag] != any(event[flag] for event in renewals):

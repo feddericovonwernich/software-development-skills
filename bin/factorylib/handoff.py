@@ -49,7 +49,7 @@ def _round(path, worktree=None):
                (not isinstance(item['outcome_sha256'], str) or not _SHA.fullmatch(item['outcome_sha256'])))
                for item in fields['assignments']):
             raise Failure('invalid_round', 'Invalid assignment or accepted digest')
-        if 'manifest' in fields or 'prerequisites' in fields:
+        if 'manifest' in fields or 'prerequisites' in fields or 'accepted_producers' in fields:
             refs = fields.get('prerequisites')
             if 'manifest' not in fields or not isinstance(refs, dict):
                 raise Failure('invalid_round', 'Review requires a prerequisite mapping')
@@ -75,7 +75,10 @@ def retained_inputs(fields, root):
     if (not isinstance(manifest, str) or not Path(manifest).is_relative_to(root)
             or Path(manifest).resolve() != Path(manifest)):
         raise Failure('invalid_manifest', 'Unsafe or missing review manifest')
-    return inspect_binding(fields['record'], manifest, fields['binding'])
+    inspection = inspect_binding(fields['record'], manifest, fields['binding'])
+    if fields.get('accepted_producers') != inspection['inputs'].get('producers', []):
+        raise Failure('unaccepted_handoff', 'Review lacks its original producer acceptance snapshot')
+    return inspection
 
 
 def _evidence(items, root):
@@ -167,18 +170,22 @@ def writer_ledger(link, root, record):
     return ledger
 
 
-def test_inputs(ledgers, scope, root):
-    """Resolve only decisions that precede this test scope in plan order."""
+def production_inputs(ledgers, fields, root):
+    """Resolve decisions preceding the author or fixer in delivery order."""
+    scope = fields['scope']
     refs = {}
 
     def include(gate, target):
         pair = ledgers.get((gate, target))
         if not pair or not pair[1].get('manifest'):
-            raise Failure('invalid_gate', f'Missing approved {gate}/{target} before test production')
+            raise Failure('invalid_gate', f'Missing approved {gate}/{target} before production')
         link, fields = pair
         refs[link] = accepted_inputs(fields)
         return fields
 
+    if fields['gate'] == 'documentation':
+        include('code', 'cumulative' if ('tests', 'plan') in ledgers else 'ticket')
+        return refs
     include('architecture', 'ticket')
     if scope.startswith('slice-'):
         plan = include('tests', 'plan')
@@ -194,18 +201,18 @@ def test_inputs(ledgers, scope, root):
     return refs
 
 
-def check_test_history(fields, ledgers, root):
-    if fields['gate'] != 'tests' or fields['role'] not in ('author', 'fixer'):
+def check_production_history(fields, ledgers, root):
+    if fields['gate'] not in ('tests', 'documentation') or fields['role'] not in ('author', 'fixer'):
         return
-    expected = test_inputs(ledgers, fields['scope'], root)
+    expected = production_inputs(ledgers, fields, root)
     actual = fields.get('approved_inputs')
     if not isinstance(actual, dict) or actual.keys() != expected.keys():
-        raise Failure('invalid_gate', 'Missing prior approvals for test production')
+        raise Failure('invalid_gate', 'Missing prior approvals for production')
     for link, ref in actual.items():
         verdicts = ref.get('verdicts') if isinstance(ref, dict) else None
         if (not isinstance(verdicts, list) or len(verdicts) < 2 or
                 ref != {**expected[link], 'verdicts': expected[link]['verdicts'][:len(verdicts)]}):
-            raise Failure('invalid_gate', 'Test production conflicts with historical approvals')
+            raise Failure('invalid_gate', 'Production conflicts with historical approvals')
 
 
 def check_writer(fields, role, writer, history, correcting_light=False):
@@ -240,6 +247,12 @@ def require_mutable(brief, path, fields, role, writer, root):
         raise Failure('invalid_brief', 'Round is not registered')
     if link in frozen:
         raise Failure('invalid_route', 'Cannot change a frozen decision')
+    if (role in _REVIEWERS) != ('manifest' in fields):
+        raise Failure('invalid_round', 'Use separate production and bound review rounds')
+    if role in _REVIEWERS:
+        from .review import producers
+        inputs = retained_inputs(fields, Path(root))['inputs']
+        producers(fields, brief, brief['rounds'][:brief['rounds'].index(link)], Path(root), inputs)
     if frozen and role not in _REVIEWERS:
         for later in brief['rounds'][brief['rounds'].index(link) + 1:]:
             if later in frozen:

@@ -5,24 +5,20 @@ import re
 
 from .dispatch import launch_status
 from .core import Failure, load_note, result
-from .handoff import (_round, _validate, check_test_history, check_writer, contributes,
-                      plan_review, retained_inputs, test_inputs, writer_ledger)
+from .handoff import (_round, _validate, check_production_history, check_writer, contributes,
+                      plan_review, production_inputs, retained_inputs, writer_ledger)
 from .round import accepted_inputs, validate_history
 
 
-def _producers(path, fields, opened, tree, inputs):
-    brief, _ = load_note(Path(opened['ticket_run']))
-    validate_history(brief)
-    links = brief.get('rounds')
-    if (brief.get('record') != fields['record'] or brief.get('run') != fields['run'] or
-            brief.get('ticket') != fields['ticket'] or not isinstance(links, list) or str(path) not in links):
+def producers(fields, brief, links, root, inputs):
+    """Check the same ordered producer history before publication, launch and approval."""
+    if any(brief.get(key) != fields[key] for key in ('record', 'run', 'ticket')):
         raise Failure('invalid_brief', 'Review is not linked to its ticket brief')
-    root = Path(opened['delivery_root'])
     writers, originals, roles = set(), [], set()
     tests = production = None
     ledgers = {}
     production_evidence, history = [], []
-    for index, link in enumerate(links[:links.index(str(path))]):
+    for index, link in enumerate(links):
         prior = writer_ledger(link, root, fields['record'])
         ledgers[prior['gate'], prior['scope']] = link, prior
         relevant = contributes(prior, fields)
@@ -36,7 +32,7 @@ def _producers(path, fields, opened, tree, inputs):
         same = (prior.get('gate'), prior.get('scope')) == (fields['gate'], fields['scope'])
         if not relevant:
             continue
-        prior, _, _, _ = _round(link, tree)
+        prior, _, _, tree = _round(link)
         if prior['record'] != fields['record'] or (same and prior['round'] >= fields['round']):
             raise Failure('invalid_round', 'Producer must precede its review in this run')
         for item in prior['assignments']:
@@ -54,8 +50,8 @@ def _producers(path, fields, opened, tree, inputs):
                 raise Failure('unaccepted_handoff', 'Producer original was never accepted')
             outcome, digest = _validate(link, item['assignment'], item['attempt'], tree)
             if outcome['status'] == 'COMPLETE':
-                if fields['gate'] == 'tests' and item['role'] in ('author', 'fixer'):
-                    check_test_history(outcome, ledgers, root)
+                if fields['gate'] in ('tests', 'documentation') and item['role'] in ('author', 'fixer'):
+                    check_production_history(outcome, ledgers, root)
                     production = outcome['approved_inputs']
                 if fields['gate'] == 'code' and item['role'] in ('author', 'fixer'):
                     if item['writer'] == brief['owner']:
@@ -78,8 +74,8 @@ def _producers(path, fields, opened, tree, inputs):
         writers.add(brief['owner'])
     elif not roles.intersection({'author', 'fixer'}) and fields['scope'] != 'cumulative':
         raise Failure('unaccepted_handoff', 'Review requires an accepted producing round')
-    if fields['gate'] == 'tests' and production != test_inputs(ledgers, fields['scope'], root):
-        raise Failure('invalid_gate', 'Test production must consume current predecessor approvals')
+    if fields['gate'] in ('tests', 'documentation') and production != production_inputs(ledgers, fields, root):
+        raise Failure('invalid_gate', 'Production must consume current predecessor approvals')
     if fields['gate'] == 'code' and fields['scope'] != 'cumulative' and (not tests or production != tests):
         raise Failure('invalid_gate', 'Implementation must consume the current test decision and both verdicts')
     if inputs.get('producers', []) != originals:
@@ -124,7 +120,15 @@ def check_round(path: Path, expected_binding=None):
     inputs = inspection['inputs']
     if not inputs['requirements'] or not inputs['artifact'] or (not inputs['evidence'] and not plan_review(fields)):
         raise Failure('invalid_evidence', 'Review requires retained requirements, artifact and applicable evidence')
-    authors, production_evidence, history = _producers(path, fields, opened, tree, inputs)
+    if fields['gate'] in ('architecture', 'tests', 'final') and not fields.get('checklist') and not inputs.get('technical_artifact'):
+        raise Failure('invalid_gate', 'Designate the architecture handoff, plan or test diff from first review')
+    brief, _ = load_note(Path(opened['ticket_run']))
+    validate_history(brief)
+    links = brief['rounds']
+    if str(path) not in links:
+        raise Failure('invalid_brief', 'Review is not linked to its ticket brief')
+    authors, production_evidence, history = producers(
+        fields, brief, links[:links.index(str(path))], Path(opened['delivery_root']), inputs)
     reviewer_writers = [latest[role]['writer'] for role in reviewers]
     if len(set(reviewer_writers)) != len(reviewer_writers) or authors.intersection(reviewer_writers):
         raise Failure('review_independence', 'Reviewers must be distinct and independent of authors, fixers and verifiers')
