@@ -92,6 +92,8 @@ If readiness fails, leave unstarted `Draft`/`Ready` unchanged unless the user ex
 
 ## Risk and Capability Preflight
 
+`run init` pins the tracked `Role` (Delivery or Integration checklist) and linked intake's replay owner. Use `--checklist` exactly for Integration checklist. A sole explicit owner ID requires replay automatically; resolve prose or ambiguous ownership yourself and add `--replay-required` when applicable. Stop on planning drift.
+
 After pinning and before dispatch record the chosen path with `run route RECORD --mode light|full --reason TEXT` and applicable `--checklist`, `--staged`, `--docs-required`, `--replay-required`. Record escalation or a later requirement the same way **before** affected work. The brief retains each switch. The route can only strengthen: no downgrade, checklist substitution, or omission of an opened documentation decision. A staged switch supersedes whole-ticket tests/code with the reviewed plan, slices and cumulative review, never with fewer approvals.
 
 At initial routing, choose **light** only for a single confirmed, `Ready` ticket with an independently verifiable, local, reversible change that does not alter shared interfaces, permissions, sensitive data, or persistence/migrations. Epic linkage does not affect routing. Deployment changes require **full**, with one narrow exception: the ticket owns replay and its deployment change only packages or configures the confirmed disposable private preview, with trusted participants, synthetic data, no public exposure, no production credentials or state, and no shared deployment changes. Establish every light condition before using the exception; a POC label or deadline is not evidence. Use **full** otherwise. On resume, recover the recorded path and recheck scope and risk; `In Progress` or a resolved `Blocked` status alone does not disqualify light. Use full if prior light eligibility cannot be established.
@@ -241,6 +243,8 @@ By default, Milestones 2 and 3 run once for the whole ticket. Use [staged test-f
 
 ### Milestone 2: Tests Approved / Baseline Verified
 
+Open test author and fixer rounds only after architecture approval. Check generated `approved_inputs` before launch, including the approved plan and previous GREEN for dependent slices. Renew production on changed approvals. Bind the whole-ticket `baseline_revision` and `proof` as in [factory closure](../../../docs/factory-closure.md); implementation and closure must use that baseline.
+
 1. Dispatch the test author with the requirements, approved architecture handoff/living-doc bindings and pre-change production revision. Authorize only scoped tests and assigned outcome/evidence files.
 2. Require the per-round [test matrix](templates/test-matrix.md) as the outcome: exact test revision/diff, acceptance mappings and bound evidence under the [execution boundary check](#execution-boundary-check). Require observed RED for new or changed behavior, or passing prerequisite or supplemental evidence where the baseline already has the behavior. The sole exception to RED for new behavior is the [Full staged Not Applicable decision](#staged-test-first-gates-full-only), reviewed on the exact slice binding with successful predecessor setup and absence evidence. Setup failure cannot advance the gate. If rejected, route the original verdicts to the Test Fix Agent and retain the new matrix and its approvals separately.
 3. Record the tests checkpoint under the Git workspace skill's RED rules wherever RED applies, preserving approved RED evidence even if a standalone failing commit is not permitted. Do not edit the matrix to add GREEN.
@@ -293,6 +297,8 @@ For staged test correction add `--correction-scope slice-02` (use the earliest a
 Use a new `fixer` round after recording drift or correction, except for unchanged plan-only reapproval. Bind changed artifact bytes and applicable reruns as specified in [factory closure](../../../docs/factory-closure.md); renaming inputs or adding provenance is not a correction. Keep historical reviewers off fixes to the same work and implementers off test fixes. Complete corrections before dependent production or escalation. Retain `superseded_rounds` through escalation and complete every stronger gate.
 
 ### Test Correction Gate
+
+From first review designate the retained test diff (including on light), plan or architecture handoff as `technical_artifact`. Keep it separate from requirements and logs. Replace the designated bytes on correction and bind fresh observations; unchanged plan-only reapproval is exempt.
 
 Enter when an approved test or a test already used as RED evidence is suspected wrong. Stop affected implementation; do not bypass the gate by editing the test to make GREEN pass.
 

@@ -7,6 +7,9 @@ from .core import Failure, component, load_note, result
 from .project import project_dir
 
 
+REPLAY_OWNER = 'Replay owner (one delivery ticket or verification-only integration checklist in the decomposition)'
+
+
 def field(body, name):
     matches = re.findall(r'(?im)^[ \t]*(?:-[ \t]*)?' + re.escape(name) + r':[ \t]*([^\n]*)', body)
     return matches[0].strip() if len(matches) == 1 else ''
@@ -96,7 +99,7 @@ def validate_note(folder, identifier, require_demo=True):
         require(meaningful(section(body, name)), f'{name} is required')
     demo = section(body, 'Demo contract (for delivery intake)')
     if require_demo:
-        for name in ('Actor, action, and observable result', 'Approved verification target and exposure (usable before the review gate; separate from release target if needed)', 'Steps or command to replay', 'Decision the result informs', 'First show-or-rescope checkpoint', 'Replay owner (one delivery ticket or verification-only integration checklist in the decomposition)'):
+        for name in ('Actor, action, and observable result', 'Approved verification target and exposure (usable before the review gate; separate from release target if needed)', 'Steps or command to replay', 'Decision the result informs', 'First show-or-rescope checkpoint', REPLAY_OWNER):
             require(meaningful(field(demo, name)), f'Demo contract: {name} is required')
     return path, meta, body, violations
 

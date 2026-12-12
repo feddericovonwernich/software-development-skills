@@ -11,7 +11,44 @@ import yaml
 from .core import Failure, UniqueSafeLoader, component, load_note, result
 from .project import project_dir
 from .feedback import entry_ids
-from .intake import field, linked, meaningful, resolve, section, validate_note
+from .intake import REPLAY_OWNER, field, linked, meaningful, resolve, section, validate_note
+
+
+ROLES = ('Delivery', 'Integration checklist')
+
+
+def planning_requirements(opened):
+    root, identifier = Path(opened['planning_root']), opened['ticket']
+    vault = root / 'obsidian-vault/tickets-system'
+    matches = [path for path in vault.glob(f'*/tickets/{identifier}*.md')
+               if path.stem == identifier or path.stem.startswith(identifier + '-')]
+    if not matches:
+        return None
+    if len(matches) != 1:
+        raise Failure('ambiguous_id', 'Expected a unique planning ticket for this delivery')
+    folder = project_dir(root, matches[0].parent.parent.name)
+    path, _, body = resolve(folder, identifier, 'Ticket ID')
+    role = field(section(body, 'Scope and ownership'), 'Role')
+    if path != matches[0] or path.resolve() != path or role not in ROLES:
+        raise Failure('invalid_ticket', 'Expected a canonical ticket and ownership role')
+    source = linked(folder, body, 'Source intake', '')
+    _, intake = load_note(source)
+    owner = field(section(intake, 'Demo contract (for delivery intake)'), REPLAY_OWNER)
+    # Match complete IDs, including wiki links and file slugs, never a numeric prefix.
+    owners = set(re.findall(r'(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-[A-Z][A-Z0-9]*-\d{3,}(?![A-Za-z0-9])', owner))
+    return {'path': str(path), 'role': role, 'source': str(source), 'replay_owner': owner,
+            'replay_required': owners == {identifier}}
+
+
+def check_planning(opened, brief, ticket_path=None):
+    planning = planning_requirements(opened)
+    if planning != brief.get('planning') or (ticket_path and (not planning or planning['path'] != str(ticket_path))):
+        raise Failure('invalid_route', 'Planning ticket or replay ownership differs from the pinned requirements')
+    if planning and brief['routes']:
+        active = brief['routes'][-1]
+        if (active['checklist'] != (planning['role'] == 'Integration checklist') or
+                planning['replay_required'] and not active['replay_required']):
+            raise Failure('invalid_route', 'Route conflicts with ticket ownership or required replay')
 
 
 def validate(args, identity_only=False):
@@ -50,7 +87,8 @@ def validate(args, identity_only=False):
     require(meaningful(story) and bool(re.search(r'(?is)\bAs\s+.+?,\s*I want\s+.+?,\s*so that\s+.+', story)), 'User story must identify actor, behavior and outcome')
     require(meaningful(section(body, 'Constraints/Assumptions')), 'Explicit constraints or assumptions are required')
     ownership = section(body, 'Scope and ownership')
-    for name in ('Role', 'Outcome and implementation ownership', 'Excludes / other owners', 'Dependencies', 'Verification'):
+    require(field(ownership, 'Role') in ROLES, 'Role must be Delivery or Integration checklist')
+    for name in ('Outcome and implementation ownership', 'Excludes / other owners', 'Dependencies', 'Verification'):
         require(meaningful(field(ownership, name)), f'Scope and ownership: {name} is required')
     mode = field(body, 'Traceability Mode')
     require(mode in ('Standalone', 'Epic-Linked'), 'Traceability mode must be Standalone or Epic-Linked')
@@ -141,7 +179,7 @@ def transition(args):
             if not args.manifest:
                 raise Failure('closure_required', 'A verified closure manifest is required')
             from .closure import inspect_manifest
-            inspect_manifest(args.manifest, args.root, identifier)
+            inspect_manifest(args.manifest, args.root, identifier, path)
         text = original.decode('utf-8')
         parts = text.splitlines(keepends=True)
         end = next(i for i in range(1, len(parts)) if parts[i].strip() == '---')

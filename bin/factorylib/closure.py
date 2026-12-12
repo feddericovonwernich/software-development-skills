@@ -13,6 +13,7 @@ from .gate import renewed, verify
 from .hold import holds_at
 from .review import check_round
 from .round import accepted_inputs, validate_history
+from .ticket import check_planning
 
 
 def fail(message):
@@ -68,7 +69,7 @@ def _delivery(root, inputs, revision):
                 fail(f'Checkpoint differs from approved snapshot: {name}')
 
 
-def inspect_manifest(path, root, ticket=None):
+def inspect_manifest(path, root, ticket=None, ticket_path=None):
     path = Path(path).absolute()
     if path.resolve() != path:
         fail('Closure manifest must not contain symlink aliases')
@@ -94,6 +95,7 @@ def inspect_manifest(path, root, ticket=None):
         fail('Unresolved external effect hold')
     brief, _ = load_note(Path(opened['ticket_run']))
     validate_history(brief)
+    check_planning(opened, brief, ticket_path)
     report = current_report(opened, brief)
     revision, checks = data.get('revision'), data.get('checks')
     if (not report or report['status'] != 'COMPLETE' or report.get('revision') != revision or
@@ -158,6 +160,10 @@ def inspect_manifest(path, root, ticket=None):
     inputs = current[final]['inspection']['inputs']
     if mode != 'checklist' and inputs.get('baseline_revision') != baseline:
         fail('Final review must bind the implementation baseline')
+    if mode == 'full' and not data['staged']:
+        matrix = current['tests', 'ticket']['inspection']['inputs']
+        if matrix['baseline_revision'] != baseline or matrix['proof']['baseline'] != data['baseline']:
+            fail('Approved test baseline differs from final verification')
     _delivery(root, inputs, revision)
     if docs:
         documentation = current[last]['inspection']['inputs']
@@ -216,10 +222,8 @@ def inspect_manifest(path, root, ticket=None):
                     break
             if not replacement or not renewed(old, replacement, event, checks if key == final else ()):
                 fail('Expected a renewed decision for the recorded approval')
-            if key == ('tests', 'ticket') and key in current:
-                matrix = replacement['inspection']['inputs']
-                if matrix['baseline_revision'] != baseline or matrix['proof']['baseline'] != data['baseline']:
-                    fail('Corrected test baseline differs from final verification')
+            if key == final and mode == 'light' and inputs['proof']['baseline'] != data['baseline']:
+                fail('Corrected light baseline differs from final verification')
             expected.append({'path': link, 'binding': old['binding']})
     if data.get('superseded_rounds', []) != expected:
         fail('Superseded decisions must match the recorded approved originals in order')

@@ -52,7 +52,7 @@ def _analyze(record, manifest_path, expected=None):
         except (OSError, UnicodeError, ValueError):
             manifest = None
             errors.append({"code": "invalid_manifest", "message": "Cannot read binding manifest"})
-    allowed_keys = set(_CATEGORIES) | {"revision", "baseline_revision", "snapshot", "producers", "slices", "proof"}
+    allowed_keys = set(_CATEGORIES) | {"revision", "baseline_revision", "snapshot", "producers", "slices", "proof", "technical_artifact"}
     if (not isinstance(manifest, dict) or not set(_CATEGORIES) <= set(manifest) or
             set(manifest) - allowed_keys):
         errors.append({"code": "invalid_manifest", "message": "Manifest must contain requirements, artifact, and evidence lists"})
@@ -126,6 +126,13 @@ def _analyze(record, manifest_path, expected=None):
                 changes.append(change)
                 validated.append({"path": relative, "sha256": digest})
             inputs[category] = validated
+    if syntactically_valid and 'technical_artifact' in manifest:
+        path = manifest['technical_artifact']
+        technical = next((a for a in inputs['artifact'] if a['path'] == path), None)
+        if not technical or any(technical['sha256'] == item['sha256']
+                                for group in ('requirements', 'evidence', 'producers') for item in inputs.get(group, [])):
+            raise Failure('invalid_manifest', 'Designate a retained technical artifact distinct from supporting inputs')
+        inputs['technical_artifact'] = path
     if syntactically_valid and 'snapshot' in manifest:
         snapshot = manifest['snapshot']
         if not isinstance(snapshot, dict) or not snapshot:

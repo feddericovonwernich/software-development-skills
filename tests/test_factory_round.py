@@ -87,8 +87,8 @@ class FactoryRoundTest(unittest.TestCase):
         self.assertEqual(original.read_bytes(), original_bytes)
 
     def test_dispatch_retry_repairs_interrupted_round_ledger(self):
-        self.round = Path(self.factory('round', 'create', self.record, 'tests', '1',
-                                       '--decision', 'Test AC1', '--binding', 'a' * 64)['round'])
+        self.round = Path(self.factory('round', 'create', self.record, 'architecture', '1',
+                                       '--decision', 'Design AC1', '--binding', 'a' * 64)['round'])
         instructions = self.root / 'retry-instructions.md'
         instructions.write_text('Implement AC1.\\n')
         before = self.round.read_bytes()

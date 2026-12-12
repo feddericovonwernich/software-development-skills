@@ -7,8 +7,9 @@ import re
 from ._layout import layout
 from ._records import publish, render
 from .core import Failure, component, load_note, result
-from .handoff import _round, retained_inputs, validate_one
+from .handoff import _round, check_test_history, retained_inputs, validate_one
 from .dispatch import launch_status
+from .ticket import check_planning, planning_requirements
 from .retry import _lock, _records, _state
 from .round import check_ordinal, locked, record_decision, replace, route, validate_history
 
@@ -35,6 +36,7 @@ def init(args):
             .replace('<absolute factory-run.md link, or standalone>', data['factory_run'] or 'standalone'))
     publish(Path(data['ticket_run']), render({'run': data['run'], 'ticket': data['ticket'],
                                               'record': data['record'], 'owner': args.owner,
+                                              'planning': planning_requirements(data),
                                               'routes': [], 'renewals': [], 'rounds': [], 'reports': []}, body))
     return data
 
@@ -49,6 +51,7 @@ def set_route(args):
         validate_history(brief)
         if any(brief.get(k) != opened[k] for k in ('record', 'run', 'ticket')):
             raise Failure('invalid_brief', 'Brief does not match the delivery pin')
+        check_planning(opened, brief)
         active = route(brief, args.mode, args.checklist, args.reason, staged=args.staged,
                        docs_required=args.docs_required, replay_required=args.replay_required)
         if args.correction_scope is not None and not args.test_correction:
@@ -105,7 +108,8 @@ def resume_check(args):
         raise Failure('brief_missing', 'Pinned ticket brief is missing or unsafe')
     fields, _ = load_note(brief)
     frozen = validate_history(fields)
-    latest, prior = {}, {}
+    check_planning(opened, fields)
+    latest, prior, ledgers = {}, {}, {}
     if (fields.get('record') != record or fields.get('run') != opened['run'] or
             fields.get('ticket') != opened['ticket'] or not isinstance(fields.get('rounds'), list)):
         raise Failure('brief_invalid', 'Ticket brief does not match the pinned run')
@@ -129,6 +133,7 @@ def resume_check(args):
         check_ordinal(latest, round_fields)
         record_decision(prior, frozen, reference, round_fields)
         retained_inputs(round_fields, root)
+        ledgers[round_fields['gate'], round_fields['scope']] = reference, round_fields
         assignments = round_fields['assignments']
         checked_assignments = []
         for item in assignments:
@@ -168,6 +173,7 @@ def resume_check(args):
                 continue
 
             try:
+                check_test_history(dispatch_fields, ledgers, root)
                 launch_state = launch_status(item)
             except Failure as exc:
                 launch_state = 'unknown'
@@ -209,7 +215,7 @@ def resume_check(args):
         violations.append({'code': 'effect_unknown', 'message': 'Reconcile unresolved external effects'})
     retries = _retry_status(root, judgments, violations)
     return result({'record': record, 'rounds': checked_rounds, 'retries': retries, 'holds': holds, 'report': report,
-                   'routes': fields.get('routes'), 'renewals': fields.get('renewals')},
+                   'planning': fields.get('planning'), 'routes': fields.get('routes'), 'renewals': fields.get('renewals')},
                   judgment_required=judgments, violations=violations)
 
 

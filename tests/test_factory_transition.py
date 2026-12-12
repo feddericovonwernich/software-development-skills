@@ -39,7 +39,8 @@ class FactoryTransitionTest(unittest.TestCase):
     def test_missing_checklist_members_and_empty_steps_cannot_start(self):
         original = self.ticket.read_text()
         duplicate = original.split('- [x]', 1)[0] + '- [x] Traceability mode is set.\n' * 11
-        for text in (duplicate, original.replace('Given two local runs', 'Given'),
+        for text in (duplicate, original.replace('Role: Delivery', 'Role: Delivery | Integration checklist'),
+                     original.replace('Given two local runs', 'Given'),
                      original.replace('When the operator opens Summary', 'When \t'),
                      original.replace('Then the count is two', 'Then\n  Then the count is two')):
             with self.subTest(ticket=text):

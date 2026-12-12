@@ -147,6 +147,11 @@ def validate_history(brief):
 
 def route(brief, mode, checklist, reason, *, staged=False, docs_required=False, replay_required=False):
     """Routing can escalate, never silently drop a decision or change ticket kind."""
+    planning = brief.get('planning')
+    if planning:
+        if checklist != (planning['role'] == 'Integration checklist'):
+            raise Failure('invalid_route', 'Checklist routing must match the planning ticket role')
+        replay_required |= planning['replay_required']
     history = brief['routes']
     previous = history[-1] if history else {}
     if (previous and (previous['checklist'] != checklist or
@@ -243,6 +248,8 @@ def create(args):
             if (args.scope != 'ticket' and brief_fields.get('routes') and not brief_fields['routes'][-1]['staged']
                     and any(Path(link).parent.parent.name in ('tests', 'code') for link in brief_fields['rounds'])):
                 raise Failure('invalid_route', 'Record the switch from whole-ticket work with run route --staged')
+            from .ticket import check_planning
+            check_planning(opened, brief_fields)
             active = route(brief_fields, args.mode, args.checklist, args.decision,
                            staged=args.scope != 'ticket', docs_required=args.gate == 'documentation')
             if active['staged'] and args.scope == 'ticket' and args.gate in ('tests', 'code'):

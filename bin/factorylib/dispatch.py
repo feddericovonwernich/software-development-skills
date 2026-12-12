@@ -8,8 +8,9 @@ import re
 from ._layout import layout
 from ._records import publish, render
 from .retry import dispatch_slot
+from .ticket import check_planning
 from .core import Failure, component, load_note
-from .handoff import _round, _validate, require_mutable
+from .handoff import _round, _validate, require_mutable, test_inputs, writer_ledger
 from .round import accepted_inputs, layout_args, locked, publish_or_recover, replace
 
 
@@ -22,6 +23,7 @@ def _active_brief(opened, fields, path, role, writer):
     if (any(brief.get(k) != opened[k] for k in ('record', 'run', 'ticket'))
             or str(path) not in brief['rounds'] or not brief['routes']):
         raise Failure('invalid_brief', 'Unregistered dispatch round')
+    check_planning(opened, brief)
     active = brief['routes'][-1]
     gate, scope = fields['gate'], fields['scope']
     if (gate not in ('architecture', 'tests', 'code', 'documentation', 'final')
@@ -31,6 +33,22 @@ def _active_brief(opened, fields, path, role, writer):
             or (gate == 'documentation' and not active['docs_required'])):
         raise Failure('invalid_route', 'Round is outside the active delivery route')
     return brief
+
+
+def _test_inputs(opened, fields, path, brief):
+    from .gate import verify
+    root = Path(opened['delivery_root'])
+    ledgers = {}
+    for link in brief['rounds']:
+        prior = writer_ledger(link, root, fields['record'])
+        ledgers[prior['gate'], prior['scope']] = link, prior
+    refs = test_inputs(ledgers, fields['scope'], root)
+    if not refs.keys() <= set(brief['rounds'][:brief['rounds'].index(str(path))]):
+        raise Failure('invalid_gate', 'Open a test round after its prerequisites')
+    last = next(reversed(refs))
+    key = next(key for key, (link, _) in ledgers.items() if link == last)
+    verify(opened, 'full', 'full', key, None, None, producing=True)
+    return refs
 
 
 def _implementation_inputs(opened, fields, path, brief):
@@ -90,6 +108,8 @@ def prepare(args):
                                                   'decision', 'binding', 'mode')}
         metadata.update(role=args.role, writer=args.writer, assignment=args.assignment,
                         attempt=args.attempt, outcome=target['outcome'])
+        if fields['gate'] == 'tests' and args.role in ('author', 'fixer'):
+            metadata['approved_inputs'] = _test_inputs(opened, metadata, path, brief)
         if fields['gate'] == 'code' and args.role in ('author', 'fixer'):
             metadata['approved_tests'] = _implementation_inputs(opened, metadata, path, brief)
         with dispatch_slot(Path(opened['delivery_root']), args.prerequisite, args.assignment,
@@ -261,6 +281,8 @@ def inspect(args):
         brief = _active_brief(opened, ledger, paths['round'], role, fields['writer'])
         if role in ('author', 'fixer'):
             _exclusive_writer(opened, fields, brief)
+            if gate == 'tests' and fields.get('approved_inputs') != _test_inputs(opened, fields, paths['round'], brief):
+                raise Failure('dispatch_stale', 'Test dispatch requires current predecessor approvals')
             if gate == 'code' and fields.get('approved_tests') != _implementation_inputs(opened, fields, paths['round'], brief):
                 raise Failure('dispatch_stale', 'Implementation dispatch requires current original test approvals')
         for item in ledger['assignments']:

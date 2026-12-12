@@ -4,10 +4,12 @@ from pathlib import Path
 import re
 
 from .core import Failure, load_note, result
+from .git import revision as commit_revision
 from .handoff import _round, retained_inputs, validate_one
 from .dispatch import launch_status
 from .run import _retry_status
 from .review import check_round
+from .ticket import check_planning
 from .round import accepted_inputs, check_ordinal, record_decision, validate_history
 
 
@@ -21,6 +23,7 @@ def current_rounds(opened, *, producing=False):
         fail('Unsafe ticket brief')
     brief, _ = load_note(brief_path)
     frozen = validate_history(brief)
+    check_planning(opened, brief)
     ordinals, prior = {}, {}
     superseded = {ref['path']: event for event in brief['renewals'] for ref in event['decisions']}
     renewals = {}
@@ -61,6 +64,21 @@ def current_rounds(opened, *, producing=False):
     return latest, active, renewals
 
 
+def _proof(inputs, baseline, staged=False):
+    proof = inputs.get('proof')
+    names = ('baseline_setup', 'baseline') if baseline else ('setup', 'behavior')
+    expected = {name + suffix for name in names for suffix in ('_status', '_evidence')}
+    if baseline:
+        expected.add('baseline')
+    evidence = {item['path'] for item in inputs['evidence']}
+    if (not isinstance(proof, dict) or set(proof) != expected or any(
+            proof[name + '_status'] != 'passed' or not isinstance(proof[name + '_evidence'], str)
+            or proof[name + '_evidence'] not in evidence for name in names)):
+        fail('Require successful setup and bound observations for the reviewed decision')
+    if baseline and proof['baseline'] not in (('red', 'existing', 'not_applicable') if staged else ('red', 'existing')):
+        fail('Invalid reviewed baseline classification')
+
+
 def renewed(old, replacement, event, checks=()):
     gate, scope = old['gate'], old['scope']
     if replacement['round'] <= old['round']:
@@ -71,7 +89,12 @@ def renewed(old, replacement, event, checks=()):
     current = replacement['inspection']['inputs']
     direct = gate in ('architecture', 'final') or (gate == 'tests' and scope == event['correction_scope'])
     if direct:
-        if not ({a['sha256'] for a in current['artifact']} - {a['sha256'] for a in prior['artifact']}):
+        original = next((a['sha256'] for a in prior['artifact'] if a['path'] == prior.get('technical_artifact')), None)
+        changed = next((a['sha256'] for a in current['artifact'] if a['path'] == current.get('technical_artifact')), None)
+        if not original or not changed or any(a['sha256'] == original for a in current['artifact']):
+            return False
+        if any(changed == a['sha256'] for group in ('artifact', 'requirements', 'evidence', 'producers')
+               for a in prior.get(group, [])):
             return False
         if gate in ('tests', 'final') and scope != 'plan':
             baseline = 'revision' if scope.startswith('slice-') else 'baseline_revision'
@@ -88,14 +111,11 @@ def renewed(old, replacement, event, checks=()):
         if gate == 'architecture' or scope == 'plan':
             return True
         fresh = {e['path'] for e in producers[-1] if fresh.get(e['path']) == e['sha256']}
-    if gate == 'tests' or scope.startswith('slice-'):
-        proof = current.get('proof')
-        names = ('baseline_setup', 'baseline') if gate == 'tests' else ('setup', 'behavior')
-        if not isinstance(proof, dict) or any(
-                proof.get(name + '_status') != 'passed' or not isinstance(proof.get(name + '_evidence'), str)
-                or proof[name + '_evidence'] not in fresh for name in names):
-            return False
-        if scope == 'ticket' and proof.get('baseline') not in ('red', 'existing'):
+    if gate in ('tests', 'final') or scope.startswith('slice-'):
+        baseline = gate != 'code'
+        _proof(current, baseline, scope.startswith('slice-'))
+        names = ('baseline_setup', 'baseline') if baseline else ('setup', 'behavior')
+        if any(current['proof'][name + '_evidence'] not in fresh for name in names):
             return False
     required = ('setup', 'behavior') if scope == 'cumulative' else ('baseline', 'setup', 'behavior')
     return bool(fresh) and all(c['evidence'] in fresh for c in checks if c['name'] in required)
@@ -154,6 +174,8 @@ def affected_decisions(opened, active, drift, scope, correction):
             if exc.code in ('review_not_approved', 'review_seats', 'missing_outcome'):
                 continue
             raise
+        if (key == ('architecture', 'ticket') or correction and key == target and scope != 'plan') and not decision['inspection']['inputs'].get('technical_artifact'):
+            fail('The affected review must designate the technical artifact before correction')
         affected.append({'path': link, **accepted_inputs(decision)})
         approved.add(key)
         last = key
@@ -217,23 +239,22 @@ def verify(opened, mode, review_mode, target, path, binding, *, producing=False)
         revision = inputs.get('revision')
         if gate in ('code', 'final', 'documentation') and (not revision or (len(revision) == 64 and 'snapshot' not in inputs)):
             fail('Delivery decisions require a commit or immutable snapshot')
-        if scope.startswith('slice-'):
-            proof = inputs.get('proof')
-            evidence = {item['path'] for item in inputs['evidence']}
-            names = ('baseline_setup', 'baseline') if gate == 'tests' else ('setup', 'behavior')
-            expected = {name + suffix for name in names for suffix in ('_status', '_evidence')}
-            if gate == 'tests':
-                expected.add('baseline')
-            if (not revision or not isinstance(proof, dict) or set(proof) != expected or any(
-                    proof.get(name + '_status') != 'passed' or not isinstance(proof.get(name + '_evidence'), str) or proof[name + '_evidence'] not in evidence
-                    for name in names)):
-                fail('Slice requires reviewed setup and behavior observations')
-            if gate == 'tests':
-                if proof.get('baseline') not in ('red', 'existing', 'not_applicable') or (predecessor and revision != predecessor):
+        if gate == 'tests' and scope != 'plan':
+            staged = scope.startswith('slice-')
+            _proof(inputs, True, staged)
+            baseline = revision if staged else inputs.get('baseline_revision')
+            if predecessor:
+                if baseline != predecessor:
                     fail('Slice test baseline must follow the previous approved GREEN candidate')
-            else:
-                if inputs.get('baseline_revision') != verified[('tests', scope)]['inspection']['inputs']['revision']:
-                    fail('Slice candidate does not bind its approved baseline')
+            elif not baseline or len(baseline) != 40 or commit_revision(opened['worktree'], baseline) != baseline:
+                fail('Expected the exact pre-change commit')
+        if gate == 'code':
+            scope_key = verified[('tests', 'plan')]['inspection']['inputs']['slices'][0] if scope == 'cumulative' else scope
+            tests = verified[('tests', scope_key)]['inspection']['inputs']
+            if inputs.get('baseline_revision') != tests['baseline_revision' if scope == 'ticket' else 'revision']:
+                fail('Implementation must bind its approved test baseline')
+            if scope.startswith('slice-'):
+                _proof(inputs, False)
                 predecessor = revision
                 slice_writers.update(current['producer_writers'])
         if scope == 'cumulative':

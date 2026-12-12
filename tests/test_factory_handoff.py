@@ -157,6 +157,8 @@ class FactoryHandoffTest(HandoffFixture):
         self.check_round(review, status=1)
 
     def test_plan_author_must_retain_plan_even_without_execution(self):
+        architecture = self.review_round('architecture', 'full')
+        self.approve_round(architecture, self.evidence)
         p = Path(self.factory('round', 'create', self.record, 'tests', '1', '--scope', 'plan',
                               '--mode', 'full', '--decision', 'Produce staged plan', '--binding', 'a' * 64)['round'])
         invalid = self.publish(p, 'author', None, accept=False, reserve=True, reason='Plan only; execution not applicable')

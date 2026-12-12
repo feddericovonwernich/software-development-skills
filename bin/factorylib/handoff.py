@@ -9,7 +9,7 @@ from .artifact import _assignment
 from .binding import inspect_binding
 from .core import Failure, component, load_note, result
 from .evidence import _reject_symlinks
-from .round import locked, replace, validate_history
+from .round import accepted_inputs, locked, replace, validate_history
 
 
 _SHA = re.compile(r'[0-9a-f]{64}')
@@ -165,6 +165,47 @@ def writer_ledger(link, root, record):
             or any(not isinstance(item, dict) for item in ledger['assignments'])):
         raise Failure('invalid_round', 'Malformed writer history')
     return ledger
+
+
+def test_inputs(ledgers, scope, root):
+    """Resolve only decisions that precede this test scope in plan order."""
+    refs = {}
+
+    def include(gate, target):
+        pair = ledgers.get((gate, target))
+        if not pair or not pair[1].get('manifest'):
+            raise Failure('invalid_gate', f'Missing approved {gate}/{target} before test production')
+        link, fields = pair
+        refs[link] = accepted_inputs(fields)
+        return fields
+
+    include('architecture', 'ticket')
+    if scope.startswith('slice-'):
+        plan = include('tests', 'plan')
+        slices = retained_inputs(plan, root)['inputs'].get('slices')
+        if not isinstance(slices, list) or scope not in slices:
+            raise Failure('invalid_gate', 'Slice not in approved plan')
+        index = slices.index(scope)
+        if index:
+            previous = slices[index - 1]
+            if not isinstance(previous, str):
+                raise Failure('invalid_gate', 'Invalid predecessor scope')
+            include('code', previous)
+    return refs
+
+
+def check_test_history(fields, ledgers, root):
+    if fields['gate'] != 'tests' or fields['role'] not in ('author', 'fixer'):
+        return
+    expected = test_inputs(ledgers, fields['scope'], root)
+    actual = fields.get('approved_inputs')
+    if not isinstance(actual, dict) or actual.keys() != expected.keys():
+        raise Failure('invalid_gate', 'Missing prior approvals for test production')
+    for link, ref in actual.items():
+        verdicts = ref.get('verdicts') if isinstance(ref, dict) else None
+        if (not isinstance(verdicts, list) or len(verdicts) < 2 or
+                ref != {**expected[link], 'verdicts': expected[link]['verdicts'][:len(verdicts)]}):
+            raise Failure('invalid_gate', 'Test production conflicts with historical approvals')
 
 
 def check_writer(fields, role, writer, history, correcting_light=False):

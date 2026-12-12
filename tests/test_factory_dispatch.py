@@ -1,14 +1,11 @@
 from pathlib import Path
-import unittest
 
 import yaml
 
-import test_factory_round
+from test_factory_handoff import HandoffFixture
 
 
-class FactoryDispatchTest(unittest.TestCase):
-    setUp = test_factory_round.FactoryRoundTest.setUp
-    factory = test_factory_round.FactoryRoundTest.factory
+class FactoryDispatchTest(HandoffFixture):
 
     def test_inspect_returns_registered_reviewer_launch_identity(self):
         body = self.root / 'instructions.md'
@@ -34,11 +31,21 @@ class FactoryDispatchTest(unittest.TestCase):
         for gate, scope in [('architecture', 'ticket'), ('tests', 'plan')]:
             record = self.factory('round', 'create', self.record, gate, '1', '--scope', scope,
                                   '--decision', 'Plan?', '--binding', 'a' * 64)
+            if gate == 'architecture':
+                evidence = self.capture_evidence(Path(record['round']))
+                originals = []
             for lane, role in [('author', 'planner'), ('fixer', 'fixer')]:
                 prepared = self.factory('dispatch', 'prepare', record['round'], lane, '--assignment', lane,
                                         '--attempt', '1', '--writer', 'alice', '--body', body)
                 data = self.factory('dispatch', 'inspect', prepared['dispatch'])
                 self.assertEqual((data['assignment_role'], data['role']), (role, 'planning'))
+                if gate == 'architecture':
+                    originals.append(self.publish(Path(record['round']), lane, evidence, attempt=2))
+            if gate == 'architecture':
+                item = {k: evidence[k] for k in ('path', 'sha256')}
+                review = self.bound_review(gate, scope, 2, 'full',
+                                           {'requirements': [item], 'artifact': [item], 'evidence': [item]}, originals)
+                self.approve_round(review, evidence)
 
     def test_never_launched_requires_clear_state_and_permanently_blocks_launch(self):
         body = self.root / 'body.md'
@@ -67,8 +74,8 @@ class FactoryDispatchTest(unittest.TestCase):
     def test_inspect_rejects_unregistered_copied_and_modified_dispatches(self):
         body = self.root / 'instructions.md'
         body.write_text('Implement AC1.\n')
-        self.round = Path(self.factory('round', 'create', self.record, 'tests', '1',
-                                       '--decision', 'Test AC1', '--binding', 'a' * 64)['round'])
+        self.round = Path(self.factory('round', 'create', self.record, 'architecture', '1',
+                                       '--decision', 'Design AC1', '--binding', 'a' * 64)['round'])
         unassigned = self.round.read_bytes()
         prepared = self.factory('dispatch', 'prepare', self.round, 'author',
                                 '--assignment', 'code-author', '--attempt', '1',

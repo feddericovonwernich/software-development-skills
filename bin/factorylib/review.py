@@ -5,7 +5,8 @@ import re
 
 from .dispatch import launch_status
 from .core import Failure, load_note, result
-from .handoff import _round, _validate, check_writer, contributes, plan_review, retained_inputs, writer_ledger
+from .handoff import (_round, _validate, check_test_history, check_writer, contributes,
+                      plan_review, retained_inputs, test_inputs, writer_ledger)
 from .round import accepted_inputs, validate_history
 
 
@@ -19,9 +20,11 @@ def _producers(path, fields, opened, tree, inputs):
     root = Path(opened['delivery_root'])
     writers, originals, roles = set(), [], set()
     tests = production = None
+    ledgers = {}
     production_evidence, history = [], []
     for index, link in enumerate(links[:links.index(str(path))]):
         prior = writer_ledger(link, root, fields['record'])
+        ledgers[prior['gate'], prior['scope']] = link, prior
         relevant = contributes(prior, fields)
         for item in prior['assignments']:
             if relevant and item.get('role') in ('author', 'fixer', 'verifier'):
@@ -51,6 +54,9 @@ def _producers(path, fields, opened, tree, inputs):
                 raise Failure('unaccepted_handoff', 'Producer original was never accepted')
             outcome, digest = _validate(link, item['assignment'], item['attempt'], tree)
             if outcome['status'] == 'COMPLETE':
+                if fields['gate'] == 'tests' and item['role'] in ('author', 'fixer'):
+                    check_test_history(outcome, ledgers, root)
+                    production = outcome['approved_inputs']
                 if fields['gate'] == 'code' and item['role'] in ('author', 'fixer'):
                     if item['writer'] == brief['owner']:
                         raise Failure('implementation_owner', 'Full implementation cannot be authored by the orchestrator')
@@ -72,6 +78,8 @@ def _producers(path, fields, opened, tree, inputs):
         writers.add(brief['owner'])
     elif not roles.intersection({'author', 'fixer'}) and fields['scope'] != 'cumulative':
         raise Failure('unaccepted_handoff', 'Review requires an accepted producing round')
+    if fields['gate'] == 'tests' and production != test_inputs(ledgers, fields['scope'], root):
+        raise Failure('invalid_gate', 'Test production must consume current predecessor approvals')
     if fields['gate'] == 'code' and fields['scope'] != 'cumulative' and (not tests or production != tests):
         raise Failure('invalid_gate', 'Implementation must consume the current test decision and both verdicts')
     if inputs.get('producers', []) != originals:
