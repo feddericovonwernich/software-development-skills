@@ -45,8 +45,8 @@ function setupLayout(attempt = 1) {
   return { planning, worktree, ticket, factory_run, dispatch, record, root: join(worktree, '.sdlc/orchestrations', run) };
 }
 
-function layoutProcess(args: string[]) {
-  const child = Bun.spawnSync(args);
+function layoutProcess(args: string[], options?: { env?: typeof process.env }) {
+  const child = Bun.spawnSync(args, { env: options?.env });
   return { stdout: child.stdout, stderr: child.stderr, exited: Promise.resolve(child.exitCode) };
 }
 
@@ -58,6 +58,8 @@ test.each([
 ] as const)('%s launches the selected model (prompt failure: %s)', async (name, failPrompt, model, role) => {
   process.env.HERDR_ENV = '1';
   process.env.SOFTWARE_FACTORY_RUN_ID = 'a'.repeat(32);
+  process.env.SOFTWARE_FACTORY_BUILD = `sha256:${'b'.repeat(64)}`;
+  process.env.SOFTWARE_FACTORY_SOURCE_REVISION = 'c'.repeat(40);
   delete process.env.SOFTWARE_FACTORY_TRACEPARENT;
   delete process.env.SOFTWARE_FACTORY_WORKER_NAME;
   process.env.XDG_STATE_HOME = "/state with 'quote";
@@ -71,8 +73,8 @@ test.each([
   const calls: string[][] = [];
   let reviewPanes = 3;
   let failReviewPrompt = false;
-  spyOn(Bun, 'spawn').mockImplementation(((args: string[]) => {
-    if (args[0] === 'python3') return layoutProcess(args);
+  spyOn(Bun, 'spawn').mockImplementation(((args: string[], options?: { env?: typeof process.env }) => {
+    if (args[0] === 'python3') return layoutProcess(args, options);
     calls.push(args);
     const cmd = args.slice(1, 3).join(' ');
     const result = cmd === 'worktree create' ? { workspace: { workspace_id: 'w7' }, root_pane: { pane_id: 'w7:p1' }, worktree: { path: fixture.worktree } }
@@ -137,6 +139,12 @@ test.each([
       expect(calls[0]).toEqual(['herdr', 'worktree', 'create', '--cwd', params.repository, '--branch', params.branch, '--base', params.base, '--label', params.name, '--no-focus']);
       expect(command).toContain("/state with '\\''quote");
       expect(command).toContain(`SOFTWARE_FACTORY_DELIVERY_RECORD=${fixture!.record}`);
+      expect(command).toContain(`SOFTWARE_FACTORY_PARENT_BUILD=${process.env.SOFTWARE_FACTORY_BUILD}`);
+      expect(command).toContain(`SOFTWARE_FACTORY_PARENT_SOURCE_REVISION=${process.env.SOFTWARE_FACTORY_SOURCE_REVISION}`);
+      expect(JSON.parse(readFileSync(fixture.record, 'utf8'))).toMatchObject({
+        factory_build: process.env.SOFTWARE_FACTORY_BUILD,
+        factory_source_revision: process.env.SOFTWARE_FACTORY_SOURCE_REVISION,
+      });
       expect(command).toContain('sdlc-herdr-orchestrator/SKILL.md');
       const pinned = fixture;
       process.env.SOFTWARE_FACTORY_DELIVERY_RECORD = pinned.record;
@@ -197,8 +205,8 @@ test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'valid'])('retry veri
   delete process.env.SOFTWARE_FACTORY_WORKER_NAME;
   const fixture = setupLayout(2);
   const calls: string[][] = [];
-  spyOn(Bun, 'spawn').mockImplementation(((args: string[]) => {
-    if (args[0] === 'python3') return layoutProcess(args);
+  spyOn(Bun, 'spawn').mockImplementation(((args: string[], options?: { env?: typeof process.env }) => {
+    if (args[0] === 'python3') return layoutProcess(args, options);
     calls.push(args);
     const cmd = args.slice(1, 3).join(' ');
     const result = cmd === 'workspace get' ? { workspace: { workspace_id: 'w7', worktree: { checkout_path: scenario === 'wrong-worktree' ? '/other' : fixture.worktree, is_linked_worktree: true } } }
@@ -258,8 +266,8 @@ test.each(['missing', 'mismatched', 'matched', 'ambiguous-create'])('standalone 
   let start = '';
   let session = '';
   let failTabLookup = acknowledgment === 'matched';
-  spyOn(Bun, 'spawn').mockImplementation(((args: string[]) => {
-    if (args[0] === 'python3') return layoutProcess(args);
+  spyOn(Bun, 'spawn').mockImplementation(((args: string[], options?: { env?: typeof process.env }) => {
+    if (args[0] === 'python3') return layoutProcess(args, options);
     calls.push(args);
     const cmd = args.slice(1, 3).join(' ');
     if (cmd === 'tab list' && failTabLookup) {

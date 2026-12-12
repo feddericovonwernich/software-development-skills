@@ -87,7 +87,7 @@ async function reviewPaneLost(pane: string, workspace: string) {
 }
 
 async function layout<T>(...args: string[]): Promise<T> {
-  const proc = Bun.spawn(['python3', layoutHelper, ...args], { stdout: 'pipe', stderr: 'pipe', signal: AbortSignal.timeout(10_000) });
+  const proc = Bun.spawn(['python3', layoutHelper, ...args], { env: process.env, stdout: 'pipe', stderr: 'pipe', signal: AbortSignal.timeout(10_000) });
   const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   if (code !== 0) throw new Error(stderr.trim() || 'Could not verify the run layout');
   return JSON.parse(stdout);
@@ -175,7 +175,12 @@ const assignmentFields = ['assignment_id', 'gate', 'round', 'assignment_role', '
 const reviewPath = /^\/[^\x00-\x1f\x7f]+$/;
 
 function assignmentEnv(params: Partial<Record<typeof assignmentFields[number], string>>, component: string): string[] {
-  return [`SOFTWARE_FACTORY_COMPONENT=${component}`, ...assignmentFields.flatMap(key => params[key] ? [`SOFTWARE_FACTORY_${key.toUpperCase()}=${params[key]}`] : [])];
+  return [
+    `SOFTWARE_FACTORY_COMPONENT=${component}`,
+    `SOFTWARE_FACTORY_PARENT_BUILD=${process.env.SOFTWARE_FACTORY_BUILD ?? ''}`,
+    `SOFTWARE_FACTORY_PARENT_SOURCE_REVISION=${process.env.SOFTWARE_FACTORY_SOURCE_REVISION ?? ''}`,
+    ...assignmentFields.flatMap(key => params[key] ? [`SOFTWARE_FACTORY_${key.toUpperCase()}=${params[key]}`] : []),
+  ];
 }
 
 async function observeLaunch<T>(fields: Record<string, string | number>, launch: (prompting: () => void) => Promise<T>): Promise<T> {

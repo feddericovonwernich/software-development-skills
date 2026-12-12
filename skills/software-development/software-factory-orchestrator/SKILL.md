@@ -38,6 +38,8 @@ Leave `Source intake` blank until a human elects to pursue the proposal. Then li
 
 ## Durable factory handoff
 
+Apply the [factory artifact provenance contract](../sdlc-orchestrator/references/artifact-provenance.md) to new factory handoffs, PI proposals and planning or delivery records. On resume, use the current session's build only for new artifacts; preserve retained originals and their evidence metadata.
+
 Use the [run layout contract](../sdlc-orchestrator/references/run-layout.md). The Git-ignored factory root `<planning-checkout>/.sdlc/orchestrations/<run-id>/factory` must be accessible by its absolute path from the delivery workspace. The planning checkout owns the index and all factory handoffs; the delivery worktree owns worker originals. Use safe run and ticket IDs as path components. The factory writes its index, dispatches and answers; the named ticket orchestrator writes its own questions and outcomes. Validate original writer, IDs and referenced evidence independently of pane state. Never manufacture another author's handoff.
 
 - `factory-run.md`: layout `round-first-v1`, run ID, trace when available, planning-gate evidence, repository/base identities, Git authorizations, concurrency limit, scheduling decisions and per-ticket assignment/attempt, name, branch, workspace, pane and state. Before launch link the exact delivery locator `<ticket-id>/delivery.json`; after pinning link the actual delivery root, ticket brief and verification report. Update the link if closure uses a new report filename; retain older reports. This index is the entry point, not a source of approval.

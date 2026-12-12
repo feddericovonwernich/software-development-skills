@@ -7,6 +7,7 @@ import pty
 import subprocess
 import tempfile
 import unittest
+import zipfile
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -77,6 +78,90 @@ class FactoryInstallTest(unittest.TestCase):
         for name in names:
             with self.subTest(name=name):
                 self.assert_skill_link(name)
+
+    def test_build_identity_uses_actual_bundle_and_survives_relocation(self):
+        self.install()
+        def identity(factory):
+            result = self.command(factory / 'bin/install-software-factory', 'build-id')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout.strip()
+
+        build_a = identity(self.factory)
+        self.assertRegex(build_a, r'^sha256:[0-9a-f]{64}$')
+        relocated = self.root / 'another project' / '.software-factory'
+        shutil.copytree(self.target, relocated.parent, symlinks=True)
+        self.assertEqual(identity(relocated), build_a)
+
+        with (self.source / SKILL).open('a') as note:
+            note.write('\nAltered factory instructions.\n')
+        result = self.update()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        build_b = identity(self.factory)
+        self.assertNotEqual(build_b, build_a)
+        self.assertEqual(identity(relocated), build_a)
+
+        (self.factory / SKILL).write_text('Local variant of the installed skill.\n')
+        variant = identity(self.factory)
+        self.assertRegex(variant, r'^sha256:[0-9a-f]{64}$')
+        self.assertNotIn(variant, (build_a, build_b))
+        (self.factory / SKILL).unlink()
+        self.assertEqual(identity(self.factory), 'unknown')
+
+    def test_local_tracking_ref_does_not_attest_upstream_source(self):
+        def git(*args):
+            return subprocess.check_output(['git', '-C', self.source, *args], text=True).strip()
+
+        git('init', '-q')
+        git('remote', 'add', 'origin', 'https://github.com/feddericovonwernich/software-development-skills.git')
+        git('add', 'bin', 'deploy', 'extensions', 'skills')
+        tree = git('write-tree')
+        revision = git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                       'commit-tree', tree, '-m', 'Source fixture')
+        git('update-ref', 'HEAD', revision)
+        git('update-ref', 'refs/remotes/origin/main', revision)
+        self.install()
+        updater = self.factory / 'bin/install-software-factory'
+        result = self.command(updater, 'build-id', '--with-source')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        build, source = result.stdout.split()
+        self.assertEqual(source, 'unknown')
+        self.assertRegex(build, r'^sha256:[0-9a-f]{64}$')
+
+    def test_remote_update_pins_archive_and_binds_source_to_installed_runtime(self):
+        self.install()
+        updater = self.factory / 'bin/install-software-factory'
+        archive = self.root / 'snapshot.zip'
+        with zipfile.ZipFile(archive, 'w') as package:
+            for path in self.source.rglob('*'):
+                if path.is_file():
+                    package.write(path, Path('fixture') / path.relative_to(self.source))
+        stub_bin = self.root / 'stub-bin'
+        stub_bin.mkdir()
+        gh = stub_bin / 'gh'
+        gh.write_text('''#!/bin/sh
+set -eu
+[ "$1 $2 $3" = "api --hostname github.com" ]
+case "$4" in
+  repos/feddericovonwernich/software-development-skills/commits/main) printf '%s\\n' "$FIXTURE_REVISION" ;;
+  repos/feddericovonwernich/software-development-skills/zipball/"$FIXTURE_REVISION") cat "$FIXTURE_ARCHIVE" ;;
+  *) exit 1 ;;
+esac
+''')
+        gh.chmod(0o755)
+        before = self.command(updater, 'build-id', '--with-source').stdout.split()
+        self.assertEqual(before[1], 'unknown')
+        for revision in ('1' * 40, '2' * 40):
+            result = self.command(updater, 'update', env={
+                'PATH': str(stub_bin) + os.pathsep + os.environ['PATH'],
+                'FIXTURE_REVISION': revision, 'FIXTURE_ARCHIVE': str(archive),
+            })
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(self.command(updater, 'build-id', '--with-source').stdout.split(), [before[0], revision])
+
+        (self.factory / SKILL).write_text('Locally modified installed runtime\n')
+        variant, revision = self.command(updater, 'build-id', '--with-source').stdout.split()
+        self.assertNotEqual(variant, before[0])
+        self.assertEqual(revision, 'unknown')
 
     def test_update_adds_and_removes_skill_links(self):
         self.install()
