@@ -73,6 +73,14 @@ def layout_args(record, gate, number, scope):
     return args
 
 
+def renewal_boundary(event):
+    # Reports at a round boundary precede the next round. Legacy renewals
+    # cannot establish that a tied report came later.
+    if 'after_reports' in event:
+        return event['after_rounds'], 0, event['after_reports']
+    return event['after_rounds'], 1
+
+
 def validate_history(brief):
     rounds = brief.get('rounds')
     routes, renewals = brief.get('routes'), brief.get('renewals')
@@ -92,6 +100,26 @@ def validate_history(brief):
                     or any(type(event.get(k)) is not bool for k in keys)):
                 raise Failure('invalid_route', 'Invalid route or renewal event')
             boundary = event['after_rounds']
+
+    reports = brief.get('reports', [])
+    if not isinstance(reports, list):
+        raise Failure('invalid_report', 'Invalid report history')
+    positions = []
+    for report in reports:
+        position = report.get('after_rounds', 0) if isinstance(report, dict) else None
+        if type(position) is not int or not (positions[-1] if positions else 0) <= position <= len(rounds):
+            raise Failure('invalid_report', 'Invalid report round history')
+        positions.append(position)
+    count = 0
+    for event in renewals:
+        if 'after_reports' not in event:
+            continue
+        n = event['after_reports']
+        if (type(n) is not int or not count <= n <= len(reports)
+                or n and positions[n - 1] > event['after_rounds']
+                or n < len(reports) and positions[n] < event['after_rounds']):
+            raise Failure('invalid_route', 'Invalid renewal report boundary')
+        count = n
 
     frozen = {}
 
@@ -236,6 +264,8 @@ def create(args):
         frozen = validate_history(brief_fields)
         if brief_fields.get('record') != str(record) or not isinstance(brief_fields.get('rounds'), list):
             raise Failure('invalid_brief', 'Brief does not match the delivery record')
+        from .artifact import require_linked_report
+        require_linked_report(brief.parent, brief_fields)
         if paths['round'] in brief_fields['rounds']:
             raise Failure('round_exists', 'Round is already registered')
         if args.gate == 'inputs':

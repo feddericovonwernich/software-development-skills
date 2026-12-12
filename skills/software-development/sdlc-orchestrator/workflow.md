@@ -160,7 +160,7 @@ An author assignment starts with a binding of the actual requirements and existi
 
 Each verdict names its decision and exact inputs. After a material change record what changed, affected decisions, retained or renewed approvals and original round/verdict links. Supersede only affected rounds. Retain approval only for the same decision, scope and exact reviewed inputs; an unchanged checkpoint does not invalidate it.
 
-Keep historical observations for context only. Bind producer setup, behavior and any separate authorized replay to the exact candidate. Unchanged candidates may reuse checks. After test correction repeat baseline, GREEN and required replay. The CLI compares observation digests across prior rounds, accepted attempts and verification reports. Never relabel predecessor evidence as replay.
+Keep historical observations for context only. Bind setup, behavior and any separate authorized replay to the exact candidate. Record each check's revision and retained evidence even in blocked reports. Earlier verifier acceptance cannot override a conflicting revision. Reuse checks only on unchanged candidates. Record correction **before** collecting fresh baseline, GREEN and required replay; copying identical bytes does not renew them.
 
 Increase round numbers per gate and scope; never backfill. Preserve `accepted_producers` and `prerequisites`. Accept every contributing original before review creation. A later acceptance cannot repair an earlier review; renew it. Never invent producers for orchestrator-owned checklist or cumulative evidence.
 

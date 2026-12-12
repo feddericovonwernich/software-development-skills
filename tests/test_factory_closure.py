@@ -386,6 +386,10 @@ class FactoryClosureTest(HandoffFixture):
             self.artifacts[revision] = self.retain(revision + '.txt', text)
         rounds, staged = self.staged_rounds(self.review('architecture'))
         prior = staged['slice_proofs']['slice-01']['behavior_evidence']
+        old_demo = self.retain('slice-demo.log', 'Only nonempty counts replayed')
+        self.report(status='BLOCKED', evidence=[old_demo],
+                    checks=[dict(name='replay', revision=self.first, status='passed', evidence=old_demo['path'])])
+        self.final[0]['evidence'].append(old_demo)
         self.final[0]['evidence'].append(dict(path=prior, sha256=digest(self.delivery / prior)))
         rounds.append(self.review('code', 'cumulative', approve=False))
         cumulative = Path(rounds[-1]['path'])
@@ -398,6 +402,8 @@ class FactoryClosureTest(HandoffFixture):
         self.done(ticket, 1)
         stale = dict(name='replay', status='passed', revision=self.head, evidence=prior)
         self.check('full', rounds, checks=[*self.checks, stale], status=1, **staged)
+        self.done(ticket, 1)
+        self.check('full', rounds, checks=[*self.checks, {**stale, 'evidence': old_demo['path']}], status=1, **staged)
         self.done(ticket, 1)
         replay = self.retain('replay.log', f'{self.head} demo: empty run displayed zero\n')
         self.checks.append(dict(name='replay', status='passed', revision=self.head, evidence=replay['path']))
@@ -640,6 +646,7 @@ class FactoryClosureTest(HandoffFixture):
             self.publish(Path(rejected['path']), 'independent', extra, attempt=2, verdict='REQUEST_CHANGES')
             self.publish(Path(rejected['path']), 'independent', off, attempt=3, verdict='REQUEST_CHANGES')
             self.gate(rejected, 1)
+            self.report(status='BLOCKED', evidence=[self.retain('pre-fix.log', 'Old assertion setup passed')])
             event, = self.factory(*route, '--test-correction')['renewals']
             self.assertEqual([d['path'] for d in event['decisions']], [first['path']])
             flags.update(test_correction=True, superseded_rounds=[dict(path=first['path'], binding=first['binding'])])
@@ -651,7 +658,8 @@ class FactoryClosureTest(HandoffFixture):
         baseline = self.retain('red.log', f'{self.base}: setup passed, empty count missing\n')
         if approved:
             copied = self.retain('renamed.log', (self.delivery / extra['path']).read_text())
-            for number, stale in enumerate((off, copied), 5):
+            pre_fix = self.retain('old-assertion.log', 'Old assertion setup passed')
+            for number, stale in enumerate((off, pre_fix, copied), 5):
                 bad = self.review('final', mode='light', writer=f'fixer-{number}', role='fixer', number=number,
                                   inputs=self.snapshot(fixed, stale, implementation),
                                   verdict='REQUEST_CHANGES' if stale == copied else 'APPROVED')
@@ -664,7 +672,7 @@ class FactoryClosureTest(HandoffFixture):
             rerun = self.retain('new-green.log', 'Current implementation passed setup and behavior')
             candidate, _ = self.snapshot(fixed, rerun)
             candidate.update(proof=self.baseline_proof(copied), evidence=[copied, rerun])
-            bad = self.review('final', mode='light', writer='impl', role='fixer', number=7,
+            bad = self.review('final', mode='light', writer='impl', role='fixer', number=8,
                               inputs=(candidate, rerun))
             self.gate(bad, 1)
             self.check('light', [bad], revision=bad['revision'], checks=[
@@ -672,17 +680,17 @@ class FactoryClosureTest(HandoffFixture):
                  'evidence': (copied if c['name'] == 'baseline' else rerun)['path']} for c in self.checks],
                 status=1, **flags)
             self.done(ticket, 1)
-        corrected = self.review('final', mode='light', writer='test-fixer', role='fixer', number=8, reserve=True,
+        corrected = self.review('final', mode='light', writer='test-fixer', role='fixer', number=9, reserve=True,
                                 inputs=self.snapshot(fixed, baseline, implementation), verdict='REQUEST_CHANGES')
         self.gate(corrected, 1)
         wrong = self.retain('wrong.py', 'assert summary([]) >= 0\n')
-        self.review('final', mode='light', writer='impl', role='fixer', number=9,
+        self.review('final', mode='light', writer='impl', role='fixer', number=10,
                     inputs=self.snapshot(wrong, self.retain('wrong.log', 'New baseline and GREEN')),
                     violation='review_independence')
         green = self.retain('green.log', 'Setup passed, empty and nonempty counts correct\n')
         inputs, _ = self.snapshot(fixed, green)
         inputs.update(proof=self.baseline_proof(baseline), evidence=[baseline, green])
-        final = self.review('final', mode='light', writer='impl', role='fixer', number=10, reserve=True,
+        final = self.review('final', mode='light', writer='impl', role='fixer', number=11, reserve=True,
                             inputs=(inputs, green))
         self.assertNotEqual(corrected['revision'], final['revision'])
         self.gate(final)
@@ -735,15 +743,28 @@ class FactoryClosureTest(HandoffFixture):
         self.report(status='BLOCKED', revision=rejected['revision'], evidence=[historical],
                     checks=[dict(name='replay', revision=rejected['revision'], status='passed',
                                  evidence=historical['path'])])
+        check_only = self.retain('check-only.log', 'Rejected target included the header')
+        self.report(status='BLOCKED', evidence=[check_only],
+                    checks=[dict(name='replay', revision=rejected['revision'], status='passed',
+                                 evidence=check_only['path'])])
+        verifier = Path(self.factory('round', 'create', self.record, gate, '5', '--mode', mode,
+                                     '--decision', 'Observe demo', '--binding', rejected['binding'])['round'])
+        verified = self.retain('verified.log', 'Verifier saw one row on the rejected target')
+        originals = self.originals[gate, 'ticket']
+        originals.append(self.publish(verifier, 'verifier', verified, reserve=True))
+        self.report(status='BLOCKED', revision=rejected['revision'], evidence=[verified],
+                    checks=[dict(name='replay', revision=rejected['revision'], status='passed',
+                                 evidence=verified['path'])])
+        recaptured = self.retain('verified-again.log', (self.delivery / verified['path']).read_text())
         copied = self.retain('recaptured.log', (self.delivery / bad['path']).read_text())
         stale = self.review(gate, mode=mode, inputs=self.snapshot(self.test_file, copied),
-                            writer='impl', role='fixer', number=3)
+                            writer='impl', role='fixer', number=4)
         self.gate(stale, 1)
         log = self.retain('new.log', 'Header excluded; setup and empty count passed')
         inputs, _ = self.snapshot(self.test_file, log)
         replay = self.retain('replay.log', 'Corrected summary on demo target: empty run displayed zero')
-        inputs['evidence'].extend([bad, copied, historical, replay])
-        final = self.review(gate, mode=mode, inputs=(inputs, log), writer='impl', role='fixer', number=4)
+        inputs['evidence'].extend([bad, copied, historical, check_only, verified, recaptured, replay])
+        final = self.review(gate, mode=mode, inputs=(inputs, log), writer='impl', role='fixer', number=5)
         self.assertNotEqual(rejected['revision'], final['revision'])
         self.gate(final)
         self.factory('run', 'resume-check', self.record)
@@ -753,7 +774,8 @@ class FactoryClosureTest(HandoffFixture):
         self.done(ticket, 1)
         checks.append(dict(name='replay', status='passed', revision=final['revision'], evidence=replay['path']))
         for name, observation in [('setup', bad), ('behavior', copied), ('replay', bad), ('replay', copied),
-                                  ('replay', historical)]:
+                                  ('replay', historical), ('replay', check_only), ('replay', verified),
+                                  ('replay', recaptured)]:
             self.check(mode, [*rounds, final], revision=final['revision'], status=1,
                        checks=[{**c, 'evidence': observation['path']} if c['name'] == name else c for c in checks])
             self.done(ticket, 1)
@@ -761,7 +783,8 @@ class FactoryClosureTest(HandoffFixture):
         # More evidence, same snapshot: retain the actual verification, not the stale context.
         extra = self.retain('extra.log', 'Additional boundary verified')
         inputs['evidence'].append(extra)
-        same = self.review(gate, mode=mode, inputs=(inputs, extra), writer='impl', role='fixer', number=5)
+        self.report(status='BLOCKED', revision=final['revision'], checks=checks, evidence=[log, replay])
+        same = self.review(gate, mode=mode, inputs=(inputs, extra), writer='impl', role='fixer', number=6)
         self.assertEqual(same['revision'], final['revision'])
         self.check(mode, [*rounds, same], revision=same['revision'], checks=checks)
         self.done(ticket, 0)
@@ -800,6 +823,55 @@ class FactoryClosureTest(HandoffFixture):
         self.gate(fixed)
         self.review('tests', scope, number=4, role='fixer', inputs=self.corrected('second', self.base),
                     violation='invalid_gate')
+
+    def test_reports_straddling_correction_at_same_round_boundary(self):
+        ticket, _ = self.tracked('Delivery', 'DEM-T-001')
+        architecture = self.review('architecture')
+        tests = self.review('tests')
+        brief = self.delivery / 'ticket-run.md'
+        prior = brief.read_bytes()
+        old = self.retain('before.log', 'Original assertion failed against predecessor')
+        self.report(status='BLOCKED', evidence=[old])
+        linked = brief.read_bytes()
+        route = ('run', 'route', self.record, '--mode', 'full', '--reason', 'Bad assertion', '--test-correction')
+        # An interrupted publication must not move to the far side of the renewal.
+        brief.write_bytes(prior)
+        self.factory(*route, status=1, violation='invalid_report')
+        self.factory('artifact', 'publish', self.record, 'final-verification-report.md',
+                     '--fields', self.root / 'report.json', '--body', self.root / 'verification.md')
+        self.assertEqual(brief.read_bytes(), linked)
+        event, = self.factory(*route)['renewals']
+        fixed, fresh = self.corrected('new-assertion')
+        self.report(status='BLOCKED', evidence=[fresh], checks=[
+            dict(name='baseline', revision=self.base, status='passed', evidence=fresh['path'])])
+        self.assertEqual([r['after_rounds'] for r in metadata(brief)['reports']], [event['after_rounds']] * 2)
+        self.assertEqual(event['after_reports'], 1)
+        self.factory('run', 'resume-check', self.record)
+        stale = self.review('tests', number=3, role='fixer', inputs=({**fixed, 'evidence': [old]}, old))
+        self.gate(stale, 1)
+        self.code_dispatch(1, status=1)
+        repaired = self.review('tests', number=4, role='fixer', inputs=(fixed, fresh))
+        self.gate(repaired)
+        saved = brief.read_bytes()
+        for value in (None, True, 3):
+            fields = metadata(brief)
+            if value is None:
+                del fields['renewals'][0]['after_reports']
+            else:
+                fields['renewals'][0]['after_reports'] = value
+            brief.write_text('---\n' + yaml.safe_dump(fields) + '---\n')
+            self.gate(repaired, 1)
+            if value is not None:
+                self.factory('run', 'resume-check', self.record, status=1, violation='invalid_route')
+            brief.write_bytes(saved)
+        self.rerun('after-test-fix')
+        self.final[0]['evidence'].append(fresh)
+        code = self.review('code')
+        self.checks[0]['evidence'] = fresh['path']
+        replay = dict(name='replay', revision=self.head, status='passed', evidence=self.final[1]['path'])
+        self.check('full', [architecture, repaired, code], test_correction=True, checks=[*self.checks, replay],
+                   superseded_rounds=[dict(path=tests['path'], binding=tests['binding'])])
+        self.done(ticket, 0)
 
     def test_full_correction_rejects_evidence_from_intervening_attempt(self):
         self.review('architecture')
@@ -1772,6 +1844,8 @@ class FactoryClosureTest(HandoffFixture):
         route = ('run', 'route', self.record, '--mode', 'full', '--reason', 'Second assertion', '--test-correction')
         for flags in ([], ['--correction-scope', 'slice-03'], ['--correction-scope', 'ticket']):
             self.factory(*route, *flags, status=1, violation='invalid_gate')
+        obsolete = self.retain('old-slice.log', 'Earlier second assertion failed')
+        self.report(status='BLOCKED', evidence=[obsolete])
         event = self.factory(*route, '--correction-scope', 'slice-02')['renewals'][0]
         self.assertEqual(event['correction_scope'], 'slice-02')
         self.assertEqual([r['path'] for r in event['decisions']], [r['path'] for r in rounds[4:]])
@@ -1783,7 +1857,9 @@ class FactoryClosureTest(HandoffFixture):
         before = self.corrected('second-red', self.first)
         after = self.bind('second-green', self.head, 'Reran setup and GREEN on the second slice')
         after[0]['baseline_revision'] = self.first
-        rounds[4] = self.review('tests', 'slice-02', number=3, role='fixer', inputs=before)
+        self.gate(self.review('tests', 'slice-02', number=3, role='fixer',
+                              inputs=({**before[0], 'evidence': [obsolete]}, obsolete)), 1)
+        rounds[4] = self.review('tests', 'slice-02', number=4, role='fixer', inputs=before)
         rounds[5] = self.review('code', 'slice-02', number=3, inputs=after)
         cumulative = self.bind('repeat', self.head, 'Cumulative rerun passed')
         rounds[6] = self.review('code', 'cumulative', number=5, inputs=cumulative)

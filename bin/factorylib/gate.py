@@ -10,7 +10,7 @@ from .dispatch import launch_status
 from .run import _retry_status
 from .review import approved_seats, check_round, technical_digest
 from .ticket import check_planning
-from .round import accepted_inputs, check_ordinal, record_decision, validate_history
+from .round import accepted_inputs, check_ordinal, record_decision, renewal_boundary, validate_history
 
 
 def fail(message):
@@ -79,6 +79,12 @@ def _proof(inputs, baseline, staged=False):
         fail('Invalid reviewed baseline classification')
 
 
+def matches_baseline(fields, digest, revision):
+    # An explicit baseline check can share a log with candidate checks.
+    revisions = fields['baselines'].get(digest, fields['revisions'].get(digest, ()))
+    return all(value == revision for value in revisions)
+
+
 def renewed(old, replacement, event, checks=()):
     gate, scope = old['gate'], old['scope']
     if replacement['round'] <= old['round']:
@@ -101,8 +107,11 @@ def renewed(old, replacement, event, checks=()):
             if not current.get(baseline) or baseline in prior and current[baseline] != prior[baseline]:
                 return False
     # A new producer record or a renamed log is not a new observation.
+    start = renewal_boundary(event)
+    predecessor = current.get('revision' if scope.startswith('slice-') else 'baseline_revision')
     fresh = {e['path']: e['sha256'] for e in current['evidence']
-             if replacement['first_seen'][e['sha256']] >= event['after_rounds']}
+             if replacement['first_seen'][e['sha256']] >= start and
+             (gate not in ('tests', 'final') or matches_baseline(replacement, e['sha256'], predecessor))}
     if scope != 'cumulative':
         production = replacement['production_evidence']
         if gate == 'final' and replacement.get('light_correction'):
@@ -333,6 +342,11 @@ def _verify_sequence(opened, latest, renewals, keys, verified, mode, review_mode
             staged = scope.startswith('slice-')
             _proof(inputs, True, staged)
             baseline = revision if staged else inputs.get('baseline_revision')
+            proof = inputs['proof']
+            for entry in inputs['evidence']:
+                if (entry['path'] in (proof['baseline_setup_evidence'], proof['baseline_evidence'])
+                        and not matches_baseline(current, entry['sha256'], baseline)):
+                    fail('Baseline evidence belongs to a different revision')
             if predecessor:
                 if baseline != predecessor:
                     fail('Slice test baseline must follow the previous approved GREEN candidate')

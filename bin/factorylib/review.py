@@ -1,13 +1,13 @@
 """Verify the latest accepted handoffs for a bound review decision."""
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 
 from .dispatch import LANES, launch_status, never_launched
 from .core import Failure, load_note, result
 from .handoff import (REVIEW_SEATS, _REVIEWERS, _round, _validate, check_production_history, check_writer, contributes,
                       plan_review, production_inputs, retained_inputs, writer_ledger)
-from .round import accepted_inputs, validate_history
+from .round import accepted_inputs, renewal_boundary, validate_history
 
 
 def technical_digest(inputs):
@@ -31,7 +31,7 @@ def approved_seats(link, fields):
         for item in seats.values())
 
 
-def _test_change(fields, inputs, reviews, production_evidence, fixer, history, renewals, first_seen):
+def _test_change(fields, inputs, reviews, production_evidence, fixer, history, renewals, provenance):
     """A rejected matrix needs a real fix, but has no approval to supersede."""
     from .gate import renewed
     digest = technical_digest(inputs)
@@ -50,7 +50,7 @@ def _test_change(fields, inputs, reviews, production_evidence, fixer, history, r
         if pending:
             # A failed replacement is not a new approval requiring another renewal.
             old, event = pending
-            candidate = {**prior, 'production_evidence': production_evidence[:count], 'first_seen': first_seen}
+            candidate = {**prior, **provenance, 'production_evidence': production_evidence[:count]}
             try:
                 if not renewed(old, candidate, event):
                     continue
@@ -74,15 +74,14 @@ def _test_change(fields, inputs, reviews, production_evidence, fixer, history, r
             continue
         if old_digest and approved_seats(link, prior):
             raise Failure('invalid_gate', 'Record test correction before replacing approved tests')
-        previous = prior, {'after_rounds': index + 1, 'correction_scope': fields['scope']}
+        previous = prior, {'after_rounds': index + 1, 'after_reports': 0, 'correction_scope': fields['scope']}
         end, test_fixer = None, fixer
     if pending and fields['gate'] == 'final':
         previous = pending
     if not previous:
         return None
     old, event = previous
-    candidate = {**fields, 'inspection': {'inputs': inputs}, 'production_evidence': production_evidence[:end],
-                 'first_seen': first_seen}
+    candidate = {**fields, **provenance, 'inspection': {'inputs': inputs}, 'production_evidence': production_evidence[:end]}
     if not renewed(old, candidate, event):
         if pending:
             return None  # An incomplete renewal still fails the gate.
@@ -93,14 +92,45 @@ def _test_change(fields, inputs, reviews, production_evidence, fixer, history, r
         return {'original': old, 'event': event, 'baseline_count': end}
 
 
-def _candidate_evidence(fields, inputs, reviews, production, first_seen, boundary):
+def _associations(record, paths, when, first_seen, revisions, baselines):
+    """Track every explicit association, independently of the earliest reference."""
+    if 'revision' not in record and not record.get('checks'):
+        return
+    checks = record.get('checks', [])
+    candidate = {entry['sha256'] for entry in record.get('evidence', [])}
+    baseline_only = set()
+    for check in checks if isinstance(checks, list) else ():
+        if not isinstance(check, dict) or not isinstance(check.get('evidence'), str):
+            continue
+        digest = paths.get(PurePosixPath(check['evidence']))
+        if not digest:
+            continue
+        first_seen[digest] = min(first_seen[digest], when)
+        if check.get('name') == 'baseline':
+            baseline_only.add(digest)
+            if 'revision' in check:
+                baselines.setdefault(digest, []).append(check['revision'])
+        else:
+            if 'revision' in check:
+                revisions.setdefault(digest, []).append(check['revision'])
+            if 'revision' in record:
+                revisions.setdefault(digest, []).append(record['revision'])
+            candidate.discard(digest)
+    # The report revision covers otherwise unclassified attachments, not a
+    # separately named predecessor. A combined log can have both associations.
+    if 'revision' in record:
+        for digest in candidate - baseline_only:
+            revisions.setdefault(digest, []).append(record['revision'])
+
+
+def _candidate_evidence(fields, inputs, reviews, production, first_seen, boundary, revisions, baselines):
     """Replay may be independent; implementation GREEN also needs producer attribution."""
     owned = fields.get('checklist') or fields['scope'] == 'cumulative'
     eligible = set()
     for index, _, prior, count, _ in reviews:
         before = prior['inspection']['inputs']
         if before.get('revision') != inputs.get('revision'):
-            boundary = max(boundary, index + 1)
+            boundary = max(boundary, (index + 1, 0))
             eligible.clear()
             if not owned and count == len(production):
                 raise Failure('invalid_gate', 'Changed implementation requires fresh production')
@@ -114,7 +144,8 @@ def _candidate_evidence(fields, inputs, reviews, production, first_seen, boundar
     current, green = [], []
     for entry in inputs['evidence']:
         path, digest = entry['path'], entry['sha256']
-        if first_seen[digest] >= boundary:
+        if (first_seen[digest] >= boundary and (digest not in baselines or digest in revisions)
+                and all(revision == inputs.get('revision') for revision in revisions.get(digest, ()))):
             current.append(path)
             if owned or (path, digest) in eligible:
                 green.append(path)
@@ -133,7 +164,15 @@ def producers(fields, brief, links, opened, inputs):
     ledgers = {}
     production_evidence, history, reviews = [], [], []
     executable = fields['gate'] in ('final', 'code', 'tests') and fields['scope'] != 'plan'
-    first_seen = {}
+    first_seen, paths, revisions, baselines = {}, {}, {}, {}
+
+    def observe(entries, when):
+        for entry in entries:
+            digest = entry['sha256']
+            paths[PurePosixPath(entry['path'])] = digest
+            if digest not in first_seen or when < first_seen[digest]:
+                first_seen[digest] = when
+
     boundary = test_boundary = 0
     matrices = {}
     fixer = None
@@ -148,12 +187,10 @@ def producers(fields, brief, links, opened, inputs):
             # The brief orders references, not captures. Include rejected reviews and
             # every accepted attempt, even if its observations never made a manifest.
             inspection = retained_inputs(prior, root)
-            for entry in prior.get('evidence', []):
-                first_seen.setdefault(entry['sha256'], index)
+            observe(prior.get('evidence', []), (index, 1))
             if inspection:
                 before = inspection['inputs']
-                for entry in before['evidence']:
-                    first_seen.setdefault(entry['sha256'], index)
+                observe(before['evidence'], (index, 1))
                 if fields['gate'] == 'code':
                     if (prior['gate'] in ('code', 'final', 'tests') and prior['scope'] != 'plan'
                             and before.get('revision') != inputs.get('revision')):
@@ -170,8 +207,8 @@ def producers(fields, brief, links, opened, inputs):
             for item in prior['assignments']:
                 if item.get('outcome_sha256') and (not relevant or item['role'] in _REVIEWERS):
                     outcome, _ = _validate(link, item['assignment'], item['attempt'])
-                    for entry in outcome.get('evidence', []):
-                        first_seen.setdefault(entry['sha256'], index)
+                    observe(outcome.get('evidence', []), (index, 1))
+                    _associations(outcome, paths, (index, 1), first_seen, revisions, baselines)
         if not relevant:
             history.extend((prior['gate'], prior['scope'], item) for item in prior['assignments'])
             continue
@@ -198,8 +235,8 @@ def producers(fields, brief, links, opened, inputs):
                     continue
                 raise Failure('unaccepted_handoff', 'Producer original was never accepted')
             outcome, digest = _validate(link, item['assignment'], item['attempt'], tree)
-            for entry in outcome.get('evidence', []):
-                first_seen.setdefault(entry['sha256'], index)
+            observe(outcome.get('evidence', []), (index, 1))
+            _associations(outcome, paths, (index, 1), first_seen, revisions, baselines)
             if outcome['status'] == 'COMPLETE':
                 check_production_history(outcome, ledgers, root)
                 if fields['gate'] in ('tests', 'documentation') and item['role'] in ('author', 'fixer'):
@@ -224,32 +261,29 @@ def producers(fields, brief, links, opened, inputs):
         raise Failure('invalid_gate', 'Implementation must consume the current test decision and both verdicts')
     if inputs.get('producers', []) != originals:
         raise Failure('unaccepted_handoff', 'Binding must link the accepted producing originals in brief order')
+    observe(inputs['evidence'], (len(links), 1))
     if executable and brief.get('reports'):
         from .artifact import current_report
         reports = []
         current_report(opened, brief, observations=reports)
-        for position, report in reports:
+        for ordinal, (position, report) in enumerate(reports):
             if position > len(links):
                 break  # Later closure attempts cannot rewrite this review's history.
-            for entry in report.get('evidence', []):
-                digest = entry['sha256']
-                if first_seen.get(digest, len(links)) >= position:
-                    first_seen[digest] = (-1 if report.get('revision', inputs.get('revision')) != inputs.get('revision')
-                                          else position)
-    for entry in inputs['evidence']:
-        first_seen.setdefault(entry['sha256'], len(links))
+            when = (position, 0, ordinal)
+            observe(report.get('evidence', []), when)
+            _associations(report, paths, when, first_seen, revisions, baselines)
+    provenance = dict(first_seen=first_seen, baselines=baselines, revisions=revisions)
     correction = current = green = None
     if executable and fields['gate'] != 'code' and not fields.get('checklist'):
         correction = _test_change(fields, inputs, reviews, production_evidence, fixer, history,
-                                  brief['renewals'], first_seen)
+                                  brief['renewals'], provenance)
     if fields['gate'] in ('final', 'code'):
+        start = (max(boundary, test_boundary), 0)
         if correction:
-            boundary = max(boundary, correction['event']['after_rounds'])
-        current, green = _candidate_evidence(fields, inputs, reviews, production_evidence, first_seen,
-                                             max(boundary, test_boundary))
+            start = max(start, renewal_boundary(correction['event']))
+        current, green = _candidate_evidence(fields, inputs, reviews, production_evidence, boundary=start, **provenance)
     return writers, history, dict(production_evidence=production_evidence, light_correction=correction,
-                                  first_seen=first_seen, candidate_evidence=current, green=green,
-                                  test_boundary=test_boundary)
+                                  candidate_evidence=current, green=green, test_boundary=test_boundary, **provenance)
 
 
 def check_round(path: Path, expected_binding=None):

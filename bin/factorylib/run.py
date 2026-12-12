@@ -102,13 +102,15 @@ def set_route(args):
             raise Failure('invalid_route', 'Use --correction-scope only with --test-correction')
         if args.architecture_drift or args.test_correction:
             from .gate import affected_decisions
+            from .artifact import current_report
+            current_report(opened, brief)
             scope = args.correction_scope
             if args.test_correction and scope is None and not active['staged']:
                 scope = 'ticket'
             affected = affected_decisions(opened, active, args.architecture_drift, scope, args.test_correction)
             brief['renewals'].append({'reason': args.reason, 'architecture_drift': args.architecture_drift,
                                       'test_correction': args.test_correction, 'correction_scope': scope, 'decisions': affected,
-                                      'after_rounds': len(brief['rounds'])})
+                                      'after_rounds': len(brief['rounds']), 'after_reports': len(brief['reports'])})
         replace(path, brief, body)
     return {'route': active, 'renewals': brief['renewals']}
 

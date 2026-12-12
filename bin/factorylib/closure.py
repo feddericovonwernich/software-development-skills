@@ -9,7 +9,7 @@ import subprocess
 from ._layout import layout
 from .artifact import current_report
 from .core import Failure, component, load_note, result
-from .gate import renewed, verify
+from .gate import matches_baseline, renewed, verify
 from .hold import holds_at
 from .review import check_round
 from .round import accepted_inputs, validate_history
@@ -168,7 +168,7 @@ def inspect_manifest(path, root, ticket=None, ticket_path=None):
     if docs:
         documentation = current[last]['inspection']['inputs']
         _delivery(root, documentation, documentation['revision'])
-    evidence = {item['path'] for item in inputs['evidence']}
+    evidence = {item['path']: item['sha256'] for item in inputs['evidence']}
     names = set()
     if not isinstance(checks, list):
         fail('Expected final verification checks')
@@ -177,7 +177,10 @@ def inspect_manifest(path, root, ticket=None, ticket_path=None):
                 check.get('status') != 'passed' or check.get('revision') != (baseline if check['name'] == 'baseline' else revision)
                 or not isinstance(check.get('evidence'), str) or check['evidence'] not in evidence):
             fail('Each check must pass on the specified revision with reviewed evidence')
-        if check['name'] != 'baseline':
+        if check['name'] == 'baseline':
+            if not matches_baseline(current[final], evidence[check['evidence']], baseline):
+                fail('Baseline evidence belongs to a different revision')
+        else:
             eligible = 'green' if check['name'] in ('setup', 'behavior') else 'candidate_evidence'
             if check['evidence'] not in current[final][eligible]:
                 fail(f"{check['name']} must cite the current candidate’s verification evidence")

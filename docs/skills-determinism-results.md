@@ -18,8 +18,8 @@ The [audit](skills-determinism-audit.md) counted 39 deterministic, 32 hybrid and
 
 | Measure | Before | After |
 |---|---:|---:|
-| Nine SKILL.md files plus shared workflow, bytes | 155,503 | 119,700 |
-| All Markdown under skills/software-development, bytes | 239,576 | 217,597 |
+| Nine SKILL.md files plus shared workflow, bytes | 155,503 | 119,753 |
+| All Markdown under skills/software-development, bytes | 239,576 | 217,650 |
 | Readiness probe: tool calls | 12 | 9 |
 | Readiness probe: model turns | 6 | 7 |
 | Readiness probe: input tokens including cache reads | 79,853 | 41,503 |
@@ -28,10 +28,10 @@ The [audit](skills-determinism-audit.md) counted 39 deterministic, 32 hybrid and
 
 The entry files and workflow shrank **23.0%**, below the plan's 35–50% directional target. All skill Markdown shrank **9.2%**. Bytes include policy and examples, not just procedures. The second count includes references and templates but excludes the separately installed [record](factory-records.md) and closure guides.
 
-The reviewed commit `035c1427eea13a2ab48768cdeae972144ffbac19` measured 119,659 and 217,556 bytes respectively. “After” for bytes is the working tree after review 16 fixes on that commit, identified by the checksum-list SHA-256 `e8f125012c73561e2e0de9945d92ba87ff6f49d93b13f51bd0ac00b30710bd25`. Reproduce from the source root (outputs file count, entry bytes, all Markdown bytes):
+The reviewed commit `67129f7a1159bcfdf44033947890b860f848c1a3` measured 119,700 and 217,597 bytes respectively. “After” for bytes is the working tree after review 17 fixes on that commit, identified by the checksum-list SHA-256 `6943993a69317c4760adc6f51bc9bd0e327b4f3dc32e53ff94a46ac45c553b22`. Reproduce from the source root (outputs file count, entry bytes, all Markdown bytes):
 
 ```sh
-for rev in 398b94e 035c1427eea13a2ab48768cdeae972144ffbac19; do
+for rev in 398b94e 67129f7a1159bcfdf44033947890b860f848c1a3; do
   git ls-tree -rl "$rev" skills/software-development |
     awk '/\.md$/ {all+=$4} /\/SKILL.md$|\/sdlc-orchestrator\/workflow.md$/ {n++;entry+=$4} END{print n,entry,all}'
 done

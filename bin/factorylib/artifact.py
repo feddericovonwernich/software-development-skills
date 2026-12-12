@@ -82,6 +82,12 @@ def _report_name(number):
     return f'final-verification-report{suffix}.md'
 
 
+def require_linked_report(root, brief):
+    path = root / _report_name(len(brief.get('reports', [])) + 1)
+    if path.exists() or path.is_symlink():
+        raise Failure('invalid_report', 'Recover the unlinked report revision before proceeding')
+
+
 def current_report(opened, brief, *, publishing=False, observations=None):
     root = Path(opened['delivery_root'])
     reports = brief.get('reports', [])
@@ -90,7 +96,6 @@ def current_report(opened, brief, *, publishing=False, observations=None):
     from .assignment import ownership
     history = ownership(opened, brief)
     current = None
-    boundary = 0
     for number, link in enumerate(reports, 1):
         owner = next(entry['owner'] for entry in reversed(history) if entry['after_reports'] < number)
         path = root / _report_name(number)
@@ -103,14 +108,10 @@ def current_report(opened, brief, *, publishing=False, observations=None):
             raise Failure('invalid_report', 'Invalid verification report identity or disposition')
         from .handoff import _evidence
         _evidence(current.get('evidence', []), root)
-        position = link.get('after_rounds', 0)
-        if type(position) is not int or not boundary <= position <= len(brief['rounds']):
-            raise Failure('invalid_report', 'Invalid report round history')
-        boundary = position
         if observations is not None:
-            observations.append((position, current))
-    if not publishing and (root / _report_name(len(reports) + 1)).exists():
-        raise Failure('invalid_report', 'Recover the unlinked report revision before proceeding')
+            observations.append((link.get('after_rounds', 0), current))
+    if not publishing:
+        require_linked_report(root, brief)
     return current
 
 
@@ -178,6 +179,8 @@ def _publish(args):
             raise Failure('invalid_report', 'Completed report requires revision, checks and closure manifest SHA-256')
         with locked(root):
             index, brief_body = load_note(brief)
+            from .round import validate_history
+            validate_history(index)
             current_report(opened, index, publishing=True)
             links = index.setdefault('reports', [])
             owner = index['ownership'][-1]['owner'] if index.get('ownership') else index['owner']
