@@ -177,8 +177,10 @@ def inspect_manifest(path, root, ticket=None, ticket_path=None):
                 check.get('status') != 'passed' or check.get('revision') != (baseline if check['name'] == 'baseline' else revision)
                 or not isinstance(check.get('evidence'), str) or check['evidence'] not in evidence):
             fail('Each check must pass on the specified revision with reviewed evidence')
-        if check['name'] in ('setup', 'behavior') and check['evidence'] not in current[final]['green']:
-            fail('Setup and behavior must cite the current candidate’s verification evidence')
+        if check['name'] != 'baseline':
+            eligible = 'green' if check['name'] in ('setup', 'behavior') else 'candidate_evidence'
+            if check['evidence'] not in current[final][eligible]:
+                fail(f"{check['name']} must cite the current candidate’s verification evidence")
         if (check['name'] == 'baseline' and final == ('code', 'ticket') and current[final]['test_boundary']
                 and check['evidence'] != matrix['proof']['baseline_evidence']
                 and check['evidence'] not in current[final]['green']):

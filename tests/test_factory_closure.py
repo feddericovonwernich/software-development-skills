@@ -357,10 +357,10 @@ class FactoryClosureTest(HandoffFixture):
         replay = self.retain('replay.log', f'{self.head} demo: empty run displayed zero\n')
         self.final[0]['evidence'].append(replay)
         self.checks.append(dict(name='replay', status='passed', revision=self.head, evidence=replay['path']))
-        renewed = self.bound_review('final', 'ticket', 5, 'light', self.final[0], self.originals['final', 'ticket'])
-        self.approve_round(renewed, replay, reserve=True)
-        self.check('light', [dict(path=str(renewed), revision=self.head,
-                                  binding=metadata(renewed)['binding'], manifest=metadata(renewed)['manifest'])])
+        renewed = self.review('final', mode='light', number=3, role='verifier', reserve=True,
+                              inputs=(self.final[0], replay), approve=False)
+        self.approve_round(renewed['path'], replay, reserve=True)
+        self.check('light', [renewed])
         self.done(ticket, 0)
 
     def test_owner_identity_uses_registered_ticket_targets_not_aliases_or_epics(self):
@@ -385,6 +385,8 @@ class FactoryClosureTest(HandoffFixture):
             text = subprocess.check_output(['git', 'show', revision + ':summary'], cwd=self.root, text=True)
             self.artifacts[revision] = self.retain(revision + '.txt', text)
         rounds, staged = self.staged_rounds(self.review('architecture'))
+        prior = staged['slice_proofs']['slice-01']['behavior_evidence']
+        self.final[0]['evidence'].append(dict(path=prior, sha256=digest(self.delivery / prior)))
         rounds.append(self.review('code', 'cumulative', approve=False))
         cumulative = Path(rounds[-1]['path'])
         self.factory('dispatch', 'prepare', cumulative, 'independent', '--assignment', 'invalid',
@@ -393,6 +395,9 @@ class FactoryClosureTest(HandoffFixture):
         self.approve_round(cumulative, self.final[1], reserve=True)
         self.gate(rounds[-1])
         self.check('full', rounds, status=1, **staged)
+        self.done(ticket, 1)
+        stale = dict(name='replay', status='passed', revision=self.head, evidence=prior)
+        self.check('full', rounds, checks=[*self.checks, stale], status=1, **staged)
         self.done(ticket, 1)
         replay = self.retain('replay.log', f'{self.head} demo: empty run displayed zero\n')
         self.checks.append(dict(name='replay', status='passed', revision=self.head, evidence=replay['path']))
@@ -698,7 +703,7 @@ class FactoryClosureTest(HandoffFixture):
         self.replacement_green('full')
 
     def replacement_green(self, mode):
-        ticket, _ = self.tracked('Delivery', 'DEM-T-002')
+        ticket, _ = self.tracked('Delivery', 'DEM-T-001')
         self.factory('run', 'route', self.record, '--mode', mode, '--reason', 'Verify summary')
         gate = 'final' if mode == 'light' else 'code'
         rounds = [] if mode == 'light' else [self.review('architecture'), self.review('tests')]
@@ -712,24 +717,28 @@ class FactoryClosureTest(HandoffFixture):
         self.gate(stale, 1)
         log = self.retain('new.log', 'Header excluded; setup and empty count passed')
         inputs, _ = self.snapshot(self.test_file, log)
-        inputs['evidence'].extend([bad, copied])
+        replay = self.retain('replay.log', 'Corrected summary on demo target: empty run displayed zero')
+        inputs['evidence'].extend([bad, copied, replay])
         final = self.review(gate, mode=mode, inputs=(inputs, log), writer='impl', role='fixer', number=4)
         self.assertNotEqual(rejected['revision'], final['revision'])
         self.gate(final)
         self.factory('run', 'resume-check', self.record)
         checks = [{**c, 'revision': self.base if c['name'] == 'baseline' else final['revision'],
                    'evidence': log['path']} for c in self.checks]
-        for name, observation in [('setup', bad), ('behavior', copied)]:
-            self.check(mode, [*rounds, final], revision=final['revision'], replay_required=False, status=1,
+        self.check(mode, [*rounds, final], revision=final['revision'], checks=checks, status=1)
+        self.done(ticket, 1)
+        checks.append(dict(name='replay', status='passed', revision=final['revision'], evidence=replay['path']))
+        for name, observation in [('setup', bad), ('behavior', copied), ('replay', bad), ('replay', copied)]:
+            self.check(mode, [*rounds, final], revision=final['revision'], status=1,
                        checks=[{**c, 'evidence': observation['path']} if c['name'] == name else c for c in checks])
             self.done(ticket, 1)
-        self.check(mode, [*rounds, final], revision=final['revision'], replay_required=False, checks=checks)
+        self.check(mode, [*rounds, final], revision=final['revision'], checks=checks)
         # More evidence, same snapshot: retain the actual verification, not the stale context.
         extra = self.retain('extra.log', 'Additional boundary verified')
         inputs['evidence'].append(extra)
         same = self.review(gate, mode=mode, inputs=(inputs, extra), writer='impl', role='fixer', number=5)
         self.assertEqual(same['revision'], final['revision'])
-        self.check(mode, [*rounds, same], revision=same['revision'], replay_required=False, checks=checks)
+        self.check(mode, [*rounds, same], revision=same['revision'], checks=checks)
         self.done(ticket, 0)
 
     def test_split_verdict_attempts_do_not_approve_tests(self):

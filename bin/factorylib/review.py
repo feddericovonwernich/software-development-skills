@@ -93,8 +93,8 @@ def _test_change(fields, inputs, reviews, production_evidence, fixer, history, r
         return {'original': old, 'event': event, 'baseline_count': end}
 
 
-def _green(fields, inputs, reviews, production, first_seen, boundary):
-    """Keep context in the binding, but attribute GREEN only to this candidate."""
+def _candidate_evidence(fields, inputs, reviews, production, first_seen, boundary):
+    """Replay may be independent; implementation GREEN also needs producer attribution."""
     owned = fields.get('checklist') or fields['scope'] == 'cumulative'
     eligible = set()
     for index, _, prior, count, _ in reviews:
@@ -111,8 +111,14 @@ def _green(fields, inputs, reviews, production, first_seen, boundary):
                             if bound.get(e['path']) == e['sha256'])
     if not owned:
         eligible.update((e['path'], e['sha256']) for e in production[-1][2])
-    return [e['path'] for e in inputs['evidence']
-            if first_seen[e['sha256']] >= boundary and (owned or (e['path'], e['sha256']) in eligible)]
+    current, green = [], []
+    for entry in inputs['evidence']:
+        path, digest = entry['path'], entry['sha256']
+        if first_seen[digest] >= boundary:
+            current.append(path)
+            if owned or (path, digest) in eligible:
+                green.append(path)
+    return current, green
 
 
 def producers(fields, brief, links, root, inputs):
@@ -218,16 +224,18 @@ def producers(fields, brief, links, root, inputs):
         raise Failure('unaccepted_handoff', 'Binding must link the accepted producing originals in brief order')
     for entry in inputs['evidence']:
         first_seen.setdefault(entry['sha256'], len(links))
-    correction = green = None
+    correction = current = green = None
     if executable and fields['gate'] != 'code' and not fields.get('checklist'):
         correction = _test_change(fields, inputs, reviews, production_evidence, fixer, history,
                                   brief['renewals'], first_seen)
     if fields['gate'] in ('final', 'code'):
         if correction:
             boundary = max(boundary, correction['event']['after_rounds'])
-        green = _green(fields, inputs, reviews, production_evidence, first_seen, max(boundary, test_boundary))
+        current, green = _candidate_evidence(fields, inputs, reviews, production_evidence, first_seen,
+                                             max(boundary, test_boundary))
     return writers, history, dict(production_evidence=production_evidence, light_correction=correction,
-                                  first_seen=first_seen, green=green, test_boundary=test_boundary)
+                                  first_seen=first_seen, candidate_evidence=current, green=green,
+                                  test_boundary=test_boundary)
 
 
 def check_round(path: Path, expected_binding=None):
