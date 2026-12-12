@@ -160,6 +160,8 @@ An author assignment starts with a binding of the actual requirements and existi
 
 Each verdict names its decision and exact inputs. After a material change record what changed, affected decisions, retained or renewed approvals and original round/verdict links. Supersede only affected rounds. Retain approval only for the same decision, scope and exact reviewed inputs; an unchanged checkpoint does not invalidate it.
 
+Keep historical observations for context only. Bind producer setup and behavior to the exact candidate; unchanged candidates may reuse their checks. After test correction repeat baseline and GREEN. The CLI compares observation digests across prior rounds and accepted attempts, not filenames or log text.
+
 Increase round numbers per gate and scope; never backfill. Preserve `accepted_producers` and `prerequisites`. Accept every contributing original before review creation. A later acceptance cannot repair an earlier review; renew it. Never invent producers for orchestrator-owned checklist or cumulative evidence.
 
 Create dependent reviews only **after** predecessor gates pass. Resolve upstream retry holds and corrections before dependent work. Staff only the newest round for a gate and scope. Reconcile late originals in place; changed verdicts require fresh dependent production where applicable and a new review, not a retry. Include preserved light `final/ticket` contributors in every full code binding and whole-ticket code contributors in staged code bindings, in brief order. They cannot review the carried implementation. Never put these historical links in fresh packets.

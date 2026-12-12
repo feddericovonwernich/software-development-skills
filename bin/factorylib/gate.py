@@ -101,8 +101,8 @@ def renewed(old, replacement, event, checks=()):
             if not current.get(baseline) or baseline in prior and current[baseline] != prior[baseline]:
                 return False
     # A new producer record or a renamed log is not a new observation.
-    previous = {e['sha256'] for e in prior['evidence']}
-    fresh = {e['path']: e['sha256'] for e in current['evidence'] if e['sha256'] not in previous}
+    fresh = {e['path']: e['sha256'] for e in current['evidence']
+             if replacement['first_seen'][e['sha256']] >= event['after_rounds']}
     if scope != 'cumulative':
         production = replacement['production_evidence']
         if gate == 'final' and replacement.get('light_correction'):
@@ -113,7 +113,10 @@ def renewed(old, replacement, event, checks=()):
             return False
         if gate == 'architecture' or scope == 'plan':
             return True
-        fresh = {e['path'] for e in producers[-1] if fresh.get(e['path']) == e['sha256']}
+        if gate != 'code':
+            fresh = {e['path'] for e in producers[-1] if fresh.get(e['path']) == e['sha256']}
+    if gate == 'code':
+        fresh = fresh.keys() & set(replacement['green'])
     if gate in ('tests', 'final') or scope.startswith('slice-'):
         baseline = gate != 'code'
         _proof(current, baseline, scope.startswith('slice-'))
@@ -123,10 +126,8 @@ def renewed(old, replacement, event, checks=()):
     if gate == 'final' and checks:
         correction = replacement.get('light_correction')
         return (correction is not None and
-                all(c['evidence'] == current['proof']['baseline_evidence'] for c in checks if c['name'] == 'baseline') and
-                all(c['evidence'] in correction['green'] for c in checks if c['name'] in ('setup', 'behavior')))
-    required = ('setup', 'behavior') if scope == 'cumulative' else ('baseline', 'setup', 'behavior')
-    return bool(fresh) and all(c['evidence'] in fresh for c in checks if c['name'] in required)
+                all(c['evidence'] == current['proof']['baseline_evidence'] for c in checks if c['name'] == 'baseline'))
+    return bool(fresh) and all(c['evidence'] in fresh for c in checks if c['name'] in ('setup', 'behavior'))
 
 
 def sequence(latest, mode, target, verified, staged=False, docs=False):
@@ -326,6 +327,8 @@ def _verify_sequence(opened, latest, renewals, keys, verified, mode, review_mode
         if gate in ('code', 'final', 'documentation') and 'snapshot' not in inputs:
             if not revision or len(revision) != 40 or commit_revision(opened['worktree'], revision) != revision:
                 fail('Delivery decisions require an exact commit or immutable snapshot')
+        if gate in ('final', 'code') and not current['green']:
+            fail('Require setup and behavior evidence from the current candidate')
         if gate == 'tests' and scope != 'plan':
             staged = scope.startswith('slice-')
             _proof(inputs, True, staged)
@@ -342,6 +345,8 @@ def _verify_sequence(opened, latest, renewals, keys, verified, mode, review_mode
                 fail('Implementation must bind its approved test baseline')
             if scope.startswith('slice-'):
                 _proof(inputs, False)
+                if any(inputs['proof'][name] not in current['green'] for name in ('setup_evidence', 'behavior_evidence')):
+                    fail('Slice GREEN must cite the current implementation observations')
                 predecessor = revision
                 slice_writers.update(current['producer_writers'])
         if scope == 'cumulative':

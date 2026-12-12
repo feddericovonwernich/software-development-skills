@@ -24,10 +24,10 @@ def _project(folder):
     return load_note(folder / 'project.md')[0]
 
 
-def _ticket_type(project, code):
+def _registered_type(project, code, level):
     types = project.get('ticketTypes')
     definition = types.get(code) if isinstance(types, dict) else None
-    return code != 'R' and isinstance(definition, dict) and definition.get('level') == 'ticket'
+    return code != 'R' and isinstance(definition, dict) and definition.get('level') == level
 
 
 def _replay_tickets(owner, project):
@@ -38,7 +38,7 @@ def _replay_tickets(owner, project):
 
     text = re.sub(r'\[\[([^]|#]+)(?:[|#][^]]*)?\]\]', target, owner)
     return {m[0] for m in re.finditer(r'(?<![A-Za-z0-9])' + _ID.pattern + r'(?![A-Za-z0-9])', text)
-            if m[1] == project.get('projectKey') and _ticket_type(project, m[2]) and m[3].strip('0')}
+            if m[1] == project.get('projectKey') and _registered_type(project, m[2], 'ticket') and m[3].strip('0')}
 
 
 def planning_requirements(opened):
@@ -86,7 +86,7 @@ def validate(args, identity_only=False):
     key = project_meta.get('projectKey')
     match = _ID.fullmatch(identifier)
     require(bool(match and match.group(1) == key and int(match.group(3)) > 0), 'Ticket ID must be a padded positive ID belonging to this project')
-    require(match is not None and _ticket_type(project_meta, match.group(2)), 'Ticket type must be registered at ticket level')
+    require(match is not None and _registered_type(project_meta, match.group(2), 'ticket'), 'Ticket type must be registered at ticket level')
     require(path.parent == folder / 'tickets' and bool(re.match(re.escape(identifier) + r'(?:-|$)', path.stem)), 'Ticket filename ID must match in the tickets folder')
     require(meta.get('projectKey') == key, 'Ticket projectKey must match project')
     require(meta.get('entity') == 'ticket', 'Expected ticket entity')
@@ -121,8 +121,16 @@ def validate(args, identity_only=False):
         require(meaningful(field(body, 'Contribution to Epic Outcome')), 'Epic contribution is required')
         if isinstance(epic, str) and epic:
             try:
+                parent = _ID.fullmatch(epic)
+                require(parent and parent[1] == key and parent[3].isascii() and parent[3].strip('0')
+                        and _registered_type(project_meta, parent[2], 'epic'),
+                        'Parent ID must be a padded positive epic ID registered in this project')
                 epic_path, epic_meta, _ = resolve(folder, epic, 'Epic ID')
-                require(linked(folder, body, 'Parent Epic Note', 'epics') == epic_path and epic_meta.get('entity') == 'epic', 'Parent Epic Note must resolve to the canonical epic')
+                require(linked(folder, body, 'Parent Epic Note', 'epics') == epic_path
+                        and epic_path.parent == folder / 'epics'
+                        and re.fullmatch(re.escape(epic) + r'-[a-z0-9]+(?:-[a-z0-9]+)*', epic_path.stem)
+                        and epic_meta.get('entity') == 'epic' and epic_meta.get('projectKey') == key,
+                        'Parent Epic Note must resolve to the canonical project epic')
             except (Failure, OSError) as exc:
                 require(False, str(exc))
     scenarios = section(body, 'Acceptance Criteria (Gherkin)')

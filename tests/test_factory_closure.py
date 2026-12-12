@@ -59,6 +59,11 @@ class FactoryClosureTest(HandoffFixture):
                         'revision': self.base if name == 'baseline' else self.head}
                        for name in ('baseline', 'setup', 'behavior', 'replay')]
 
+    def rerun(self, name):
+        log = self.retain(name + '.log', f'{name}: baseline {self.base}; setup and behavior passed on {self.head}\n')
+        self.final = {**self.final[0], 'evidence': [log]}, log
+        self.checks = [{**check, 'evidence': log['path']} for check in self.checks]
+
     def baseline_proof(self, evidence):
         return dict(baseline='red', baseline_status='passed', baseline_setup_status='passed',
                     baseline_evidence=evidence['path'], baseline_setup_evidence=evidence['path'])
@@ -321,6 +326,7 @@ class FactoryClosureTest(HandoffFixture):
         self.review('tests', number=3, role='fixer', inputs=self.corrected('matrix'))
         self.factory('dispatch', 'inspect', pending['dispatch'], status=1, violation='invalid_gate')
         self.factory('dispatch', 'settle', pending['dispatch'], '--authorized', '--never-launched', '--reason', 'Stale')
+        self.rerun('after-correction')
         fresh = self.review('code', number=3, approve=False)
         self.approve_round(fresh['path'], self.final[1], reserve=True)
         self.gate(fresh)
@@ -622,9 +628,12 @@ class FactoryClosureTest(HandoffFixture):
         flags = dict(replay_required=False)
         implementation = self.retain('off-by-one', 'Count includes the header\n')
         if approved:
+            off = self.retain('off.log', 'Count incorrect')
             rejected = self.review('final', mode='light', writer='impl', role='fixer', number=3,
-                                   inputs=self.snapshot(self.test_file, self.retain('off.log', 'Count incorrect'), implementation),
-                                   verdict='REQUEST_CHANGES')
+                                   inputs=self.snapshot(self.test_file, off, implementation), verdict='REQUEST_CHANGES')
+            extra = self.retain('rejected.log', 'Reviewer observed incorrect count')
+            self.publish(Path(rejected['path']), 'independent', extra, attempt=2, verdict='REQUEST_CHANGES')
+            self.publish(Path(rejected['path']), 'independent', off, attempt=3, verdict='REQUEST_CHANGES')
             self.gate(rejected, 1)
             event, = self.factory(*route, '--test-correction')['renewals']
             self.assertEqual([d['path'] for d in event['decisions']], [first['path']])
@@ -635,17 +644,40 @@ class FactoryClosureTest(HandoffFixture):
                          '--attempt', '1', '--body', self.root / 'body.md', status=1, violation='review_independence')
         fixed = self.retain('empty.py', 'assert summary([]) == 0 and summary([1]) == 1\n')
         baseline = self.retain('red.log', f'{self.base}: setup passed, empty count missing\n')
-        corrected = self.review('final', mode='light', writer='test-fixer', role='fixer', number=5, reserve=True,
+        if approved:
+            copied = self.retain('renamed.log', (self.delivery / extra['path']).read_text())
+            for number, stale in enumerate((off, copied), 5):
+                bad = self.review('final', mode='light', writer=f'fixer-{number}', role='fixer', number=number,
+                                  inputs=self.snapshot(fixed, stale, implementation),
+                                  verdict='REQUEST_CHANGES' if stale == copied else 'APPROVED')
+                self.gate(bad, 1)
+                self.check('light', [bad], revision=bad['revision'], checks=[
+                    {**c, 'revision': self.base if c['name'] == 'baseline' else bad['revision'],
+                     'evidence': stale['path']} for c in self.checks], status=1, **flags)
+                self.done(ticket, 1)
+            # A later, genuine GREEN cannot make the rejected fixer's old baseline fresh.
+            rerun = self.retain('new-green.log', 'Current implementation passed setup and behavior')
+            candidate, _ = self.snapshot(fixed, rerun)
+            candidate.update(proof=self.baseline_proof(copied), evidence=[copied, rerun])
+            bad = self.review('final', mode='light', writer='impl', role='fixer', number=7,
+                              inputs=(candidate, rerun))
+            self.gate(bad, 1)
+            self.check('light', [bad], revision=bad['revision'], checks=[
+                {**c, 'revision': self.base if c['name'] == 'baseline' else bad['revision'],
+                 'evidence': (copied if c['name'] == 'baseline' else rerun)['path']} for c in self.checks],
+                status=1, **flags)
+            self.done(ticket, 1)
+        corrected = self.review('final', mode='light', writer='test-fixer', role='fixer', number=8, reserve=True,
                                 inputs=self.snapshot(fixed, baseline, implementation), verdict='REQUEST_CHANGES')
         self.gate(corrected, 1)
         wrong = self.retain('wrong.py', 'assert summary([]) >= 0\n')
-        self.review('final', mode='light', writer='impl', role='fixer', number=6,
+        self.review('final', mode='light', writer='impl', role='fixer', number=9,
                     inputs=self.snapshot(wrong, self.retain('wrong.log', 'New baseline and GREEN')),
                     violation='review_independence')
         green = self.retain('green.log', 'Setup passed, empty and nonempty counts correct\n')
         inputs, _ = self.snapshot(fixed, green)
         inputs.update(proof=self.baseline_proof(baseline), evidence=[baseline, green])
-        final = self.review('final', mode='light', writer='impl', role='fixer', number=7, reserve=True,
+        final = self.review('final', mode='light', writer='impl', role='fixer', number=10, reserve=True,
                             inputs=(inputs, green))
         self.assertNotEqual(corrected['revision'], final['revision'])
         self.gate(final)
@@ -657,6 +689,47 @@ class FactoryClosureTest(HandoffFixture):
                        checks=[{**c, 'evidence': stale['path']} for c in checks], **flags)
             self.done(ticket, 1)
         self.check('light', [final], revision=final['revision'], checks=checks, **flags)
+        self.done(ticket, 0)
+
+    def test_light_green_tracks_candidate_not_filename_or_latest_binding(self):
+        self.replacement_green('light')
+
+    def test_full_green_tracks_candidate_not_filename_or_latest_binding(self):
+        self.replacement_green('full')
+
+    def replacement_green(self, mode):
+        ticket, _ = self.tracked('Delivery', 'DEM-T-002')
+        self.factory('run', 'route', self.record, '--mode', mode, '--reason', 'Verify summary')
+        gate = 'final' if mode == 'light' else 'code'
+        rounds = [] if mode == 'light' else [self.review('architecture'), self.review('tests')]
+        bad = self.retain('bad.log', 'Header counted as a run')
+        old = self.snapshot(self.test_file, bad, self.retain('bad.txt', 'Count includes header'))
+        rejected = self.review(gate, mode=mode, inputs=old, writer='impl', reserve=True, verdict='REQUEST_CHANGES')
+        self.gate(rejected, 1)
+        copied = self.retain('recaptured.log', (self.delivery / bad['path']).read_text())
+        stale = self.review(gate, mode=mode, inputs=self.snapshot(self.test_file, copied),
+                            writer='impl', role='fixer', number=3)
+        self.gate(stale, 1)
+        log = self.retain('new.log', 'Header excluded; setup and empty count passed')
+        inputs, _ = self.snapshot(self.test_file, log)
+        inputs['evidence'].extend([bad, copied])
+        final = self.review(gate, mode=mode, inputs=(inputs, log), writer='impl', role='fixer', number=4)
+        self.assertNotEqual(rejected['revision'], final['revision'])
+        self.gate(final)
+        self.factory('run', 'resume-check', self.record)
+        checks = [{**c, 'revision': self.base if c['name'] == 'baseline' else final['revision'],
+                   'evidence': log['path']} for c in self.checks]
+        for name, observation in [('setup', bad), ('behavior', copied)]:
+            self.check(mode, [*rounds, final], revision=final['revision'], replay_required=False, status=1,
+                       checks=[{**c, 'evidence': observation['path']} if c['name'] == name else c for c in checks])
+            self.done(ticket, 1)
+        self.check(mode, [*rounds, final], revision=final['revision'], replay_required=False, checks=checks)
+        # More evidence, same snapshot: retain the actual verification, not the stale context.
+        extra = self.retain('extra.log', 'Additional boundary verified')
+        inputs['evidence'].append(extra)
+        same = self.review(gate, mode=mode, inputs=(inputs, extra), writer='impl', role='fixer', number=5)
+        self.assertEqual(same['revision'], final['revision'])
+        self.check(mode, [*rounds, same], revision=same['revision'], replay_required=False, checks=checks)
         self.done(ticket, 0)
 
     def test_split_verdict_attempts_do_not_approve_tests(self):
@@ -675,6 +748,7 @@ class FactoryClosureTest(HandoffFixture):
         self.factory(*route, '--test-correction', status=1, violation='invalid_gate')
         fixed = self.review('tests', role='fixer', number=3, inputs=self.corrected('matrix'), reserve=True)
         self.gate(fixed)
+        self.rerun('after-split')
         code = self.review('code', reserve=True)
         self.factory('run', 'resume-check', self.record)
         self.check('full', [architecture, fixed, code], replay_required=False)
@@ -692,6 +766,43 @@ class FactoryClosureTest(HandoffFixture):
         self.gate(fixed)
         self.review('tests', scope, number=4, role='fixer', inputs=self.corrected('second', self.base),
                     violation='invalid_gate')
+
+    def test_full_correction_rejects_evidence_from_intervening_attempt(self):
+        self.review('architecture')
+        self.review('tests')
+        orphan = self.retain('prior-attempt.log', 'Pre-correction observation omitted from the review')
+        producer = Path(self.factory('round', 'create', self.record, 'tests', '5', '--decision', 'Recheck',
+                                     '--binding', 'a' * 64)['round'])
+        originals = self.originals['tests', 'ticket']
+        originals.append(self.publish(producer, 'author', orphan, writer='tests-author'))
+        originals.append(self.publish(producer, 'author', self.final[1], writer='tests-author', attempt=2))
+        inputs = {**self.final[0], 'proof': self.baseline_proof(self.final[1])}
+        rejected = self.bound_review('tests', 'ticket', 6, 'full', inputs, originals)
+        self.approve_round(rejected, self.final[1], verdict='REQUEST_CHANGES')
+        self.factory('run', 'route', self.record, '--mode', 'full', '--reason', 'Bad assertion', '--test-correction')
+        fixed, log = self.corrected('after-rejection')
+        stale = self.retain('reused.log', (self.delivery / orphan['path']).read_text())
+        bad = self.review('tests', number=4, role='fixer', inputs=({**fixed, 'evidence': [stale]}, stale))
+        self.gate(bad, 1)
+        self.code_dispatch(1, status=1)
+        self.gate(self.review('tests', number=5, role='fixer', inputs=(fixed, log)))
+
+    def test_staged_green_requires_current_setup_and_behavior_before_next_slice(self):
+        self.review('architecture')
+        self.review('tests', 'plan')
+        self.review('tests', 'slice-01', inputs=self.bind('before', self.base, 'Expected RED'))
+        rejected = self.bind('rejected', self.first, 'Setup passed; result incorrect')
+        self.review('code', 'slice-01', inputs=rejected, verdict='REQUEST_CHANGES')
+        current, log = self.bind('replacement', self.head, 'Setup passed; empty result correct')
+        current['evidence'].append(rejected[1])
+        proof = dict(setup_status='passed', behavior_status='passed',
+                     setup_evidence=log['path'], behavior_evidence=log['path'])
+        for number, name in enumerate(('setup_evidence', 'behavior_evidence'), 3):
+            bad = {**current, 'proof': {**proof, name: rejected[1]['path']}}
+            self.gate(self.review('code', 'slice-01', number=number, inputs=(bad, log)), 1)
+            self.matrix_dispatch(number, scope='slice-02', status=1)
+        self.gate(self.review('code', 'slice-01', number=5, inputs=(current, log)))
+        self.matrix_dispatch(5, scope='slice-02')
 
     def test_light_repackaging_with_fresh_log_cannot_close(self):
         old = self.review('final', mode='light')
@@ -1007,6 +1118,7 @@ class FactoryClosureTest(HandoffFixture):
         wrong_base[0]['baseline_revision'] = self.first
         self.gate(self.review('tests', number=6, role='fixer', inputs=wrong_base), 1)
         tests = self.review('tests', number=7, role='fixer', inputs=self.corrected('corrected'))
+        self.rerun('after-matrix')
         code = self.review('code', reserve=True)
         flags = dict(test_correction=True, superseded_rounds=[{'path': old['path'], 'binding': old['binding']}])
         self.check('full', [architecture, tests, code], baseline='existing', status=1, **flags)
@@ -1024,6 +1136,7 @@ class FactoryClosureTest(HandoffFixture):
             self.factory('dispatch', 'prepare', producer, role, '--assignment', 'prohibited', '--writer', 'impl',
                          '--attempt', '1', '--body', self.root / 'body.md', status=1, violation='review_independence')
         fixed = self.review('tests', number=4, role='fixer', inputs=self.corrected('independent'), reserve=True)
+        self.rerun('after-independent')
         green = self.review('code', number=3, writer='impl')
         self.check('full', [architecture, fixed, green], test_correction=True,
                    superseded_rounds=[{'path': r['path'], 'binding': r['binding']} for r in (tests, code)])
@@ -1110,8 +1223,9 @@ class FactoryClosureTest(HandoffFixture):
         prepared = self.factory(*prepare, '--assignment', 'pending', '--attempt', '2')
         self.approve_round(path, self.final[1], attempt=3)
         self.factory('run', 'route', self.record, '--mode', 'full', '--reason', 'Bad assertion', '--test-correction')
-        rounds = [architecture, self.review('tests', number=3, role='fixer', inputs=self.corrected('matrix')),
-                  self.review('code')]
+        tests = self.review('tests', number=3, role='fixer', inputs=self.corrected('matrix'))
+        self.rerun('after-frozen')
+        rounds = [architecture, tests, self.review('code')]
         flags = dict(test_correction=True, superseded_rounds=[{'path': old['path'], 'binding': old['binding']}])
         self.check('full', rounds, **flags)
         producer_before = producer.read_bytes()
@@ -1204,6 +1318,7 @@ class FactoryClosureTest(HandoffFixture):
         self.gate(tests)
         reserve = ('dispatch', 'reserve', d['dispatch'], '--digest', d['sha256'])
         self.factory(*reserve, status=1)
+        self.rerun('after-retirement')
         self.review('code', reserve=True, violation='unaccepted_handoff')
         settle = ('dispatch', 'settle', d['dispatch'], '--authorized', '--reason', 'Never sent; tests replaced')
         self.factory(*settle, status=1)
@@ -1489,6 +1604,7 @@ class FactoryClosureTest(HandoffFixture):
         self.gate(old_architecture, 1)
         architecture = self.review('architecture', role='fixer', inputs=self.corrected('design'))
         tests = self.review('tests', role='fixer', inputs=self.corrected('matrix'))
+        self.rerun('after-drift')
         code = self.review('code')
         self.check('full', [tests, code], architecture_drift=True, status=1)
         self.check('full', [architecture, code], test_correction=True, status=1)
@@ -1542,6 +1658,7 @@ class FactoryClosureTest(HandoffFixture):
             }
         staged = {'staged': True, 'slices': list(proofs), 'slice_proofs': proofs,
                   'baseline': 'not_applicable', 'baseline_revision': self.base}
+        self.rerun('cumulative')
         return rounds, staged
 
     def test_only_resolvable_green_or_bound_snapshot_unlocks_next_slice(self):
@@ -1554,6 +1671,7 @@ class FactoryClosureTest(HandoffFixture):
             bad = self.review('code', 'slice-01', number=number, inputs=({**candidate, 'revision': revision}, log))
             self.gate(bad, 1)
             self.matrix_dispatch(number, scope='slice-02', status=1)
+        candidate, log = self.bind('snapshot-green', self.first, 'Snapshot setup and behavior passed')
         del candidate['revision']
         candidate['snapshot'] = {'summary': {'mode': '100644', 'artifact': self.artifacts[self.first]['path']}}
         good = self.review('code', 'slice-01', number=4, inputs=(candidate, log))
@@ -1743,7 +1861,7 @@ class FactoryClosureTest(HandoffFixture):
         def candidate(text, number, role, verdict):
             (self.root / 'summary').write_text(text)
             artifact = self.retain(f'candidate-{number}', text)
-            evidence = self.retain(f'log-{number}', 'Baseline RED; setup and behavior passed')
+            evidence = self.retain(f'log-{number}', f'{artifact["sha256"]}: baseline RED; setup and behavior passed')
             inputs = {'requirements': [self.requirements], 'artifact': [artifact, test], 'evidence': [evidence],
                       'technical_artifact': test['path'],
                       'snapshot': {'summary': {'artifact': artifact['path'], 'mode': '100644'}, 'removed': None},

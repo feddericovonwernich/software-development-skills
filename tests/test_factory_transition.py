@@ -51,6 +51,29 @@ class FactoryTransitionTest(unittest.TestCase):
         self.validate('ticket', 'DEM-T-001')
         self.transition('In Progress', 'Start', '--authorize', '--preflight')
 
+    def test_parent_must_be_a_canonical_project_epic_before_start(self):
+        linked = self.ticket.read_text().replace('Traceability Mode: Standalone', 'Traceability Mode: Epic-Linked')
+        linked = linked[:linked.index('- Standalone Rationale:')] + (
+            '- Parent Epic Note: [[tickets-system/demo/epics/{stem}|Monitoring]]\n'
+            '- Contribution to Epic Outcome: Show local progress.\n\n' + linked[linked.index('User Story:'):])
+        valid = 'DEM-E-002'
+        for identifier, key, filename, body in [
+                ('DEM-T-002', 'DEM', None, None), ('OTHER-E-002', 'OTHER', None, None),
+                ('DEM-X-002', 'DEM', None, None), ('DEM-E-000', 'DEM', None, None),
+                ('DEM-E-02', 'DEM', None, None), (valid, 'OTHER', None, None),
+                (valid, 'DEM', 'monitoring', None), (valid, 'DEM', None, 'DEM-E-003'),
+                (valid, 'DEM', None, None)]:
+            with self.subTest(identifier=identifier, key=key, filename=filename, body=body):
+                stem = filename or identifier + '-monitoring'
+                note = self.ticket.parents[1] / 'epics' / (stem + '.md')
+                note.write_text(f'---\nentity: epic\nprojectKey: {key}\n---\nEpic ID: {body or identifier}\n')
+                self.ticket.write_text(linked.replace('epic:', 'epic: ' + identifier).replace('{stem}', stem))
+                ok = identifier == valid and key == 'DEM' and not filename and not body
+                self.validate('ticket', 'DEM-T-001', int(not ok))
+                self.transition('In Progress', 'Start', '--authorize', '--preflight',
+                                error=None if ok else 'invalid_ticket')
+                note.unlink()
+
     def test_invalid_status_returns_json_without_mutation(self):
         original = self.ticket.read_text()
         for status in ('[Ready]', '{state: Ready}', 'null', 'true', 'Unknown'):

@@ -31,13 +31,12 @@ def approved_seats(link, fields):
         for item in seats.values())
 
 
-def _test_change(fields, inputs, reviews, production_evidence, fixer, history, renewals):
+def _test_change(fields, inputs, reviews, production_evidence, fixer, history, renewals, first_seen):
     """A rejected matrix needs a real fix, but has no approval to supersede."""
     from .gate import renewed
     digest = technical_digest(inputs)
     if not digest or not reviews:
         return None
-    all_reviews = reviews
     events = {ref['path']: event for event in renewals if event['test_correction'] for ref in event['decisions']}
     pending = previous = None
     for offset in reversed(range(len(reviews))):
@@ -51,7 +50,7 @@ def _test_change(fields, inputs, reviews, production_evidence, fixer, history, r
         if pending:
             # A failed replacement is not a new approval requiring another renewal.
             old, event = pending
-            candidate = {**prior, 'production_evidence': production_evidence[:count]}
+            candidate = {**prior, 'production_evidence': production_evidence[:count], 'first_seen': first_seen}
             try:
                 if not renewed(old, candidate, event):
                     continue
@@ -82,7 +81,8 @@ def _test_change(fields, inputs, reviews, production_evidence, fixer, history, r
     if not previous:
         return None
     old, event = previous
-    candidate = {**fields, 'inspection': {'inputs': inputs}, 'production_evidence': production_evidence[:end]}
+    candidate = {**fields, 'inspection': {'inputs': inputs}, 'production_evidence': production_evidence[:end],
+                 'first_seen': first_seen}
     if not renewed(old, candidate, event):
         if pending:
             return None  # An incomplete renewal still fails the gate.
@@ -90,17 +90,29 @@ def _test_change(fields, inputs, reviews, production_evidence, fixer, history, r
     if fields['gate'] == 'final':
         writer, position = test_fixer
         check_writer(fields, 'fixer', writer, history[:position], True)
-        # GREEN belongs to the latest producer, never to a different reviewed revision.
-        latest = production_evidence[-1][2]
-        stale = set()
-        for _, _, prior, count, _ in all_reviews:
-            before = prior['inspection']['inputs']
-            if before.get('revision') != inputs.get('revision'):
-                if count == len(production_evidence):
-                    raise Failure('invalid_gate', 'Changed implementation requires fresh production')
-                stale.update(e['sha256'] for e in before['evidence'])
-        green = [e['path'] for e in latest if e in inputs['evidence'] and e['sha256'] not in stale]
-        return {'original': old, 'event': event, 'baseline_count': end, 'green': green}
+        return {'original': old, 'event': event, 'baseline_count': end}
+
+
+def _green(fields, inputs, reviews, production, first_seen, boundary):
+    """Keep context in the binding, but attribute GREEN only to this candidate."""
+    owned = fields.get('checklist') or fields['scope'] == 'cumulative'
+    eligible = set()
+    for index, _, prior, count, _ in reviews:
+        before = prior['inspection']['inputs']
+        if before.get('revision') != inputs.get('revision'):
+            boundary = max(boundary, index + 1)
+            eligible.clear()
+            if not owned and count == len(production):
+                raise Failure('invalid_gate', 'Changed implementation requires fresh production')
+        elif count and not owned:
+            # Re-reviewing an unchanged candidate need not rerun its checks.
+            bound = {e['path']: e['sha256'] for e in before['evidence']}
+            eligible.update((e['path'], e['sha256']) for e in production[count - 1][2]
+                            if bound.get(e['path']) == e['sha256'])
+    if not owned:
+        eligible.update((e['path'], e['sha256']) for e in production[-1][2])
+    return [e['path'] for e in inputs['evidence']
+            if first_seen[e['sha256']] >= boundary and (owned or (e['path'], e['sha256']) in eligible)]
 
 
 def producers(fields, brief, links, root, inputs):
@@ -113,6 +125,10 @@ def producers(fields, brief, links, root, inputs):
     tests = production = None
     ledgers = {}
     production_evidence, history, reviews = [], [], []
+    executable = fields['gate'] in ('final', 'code', 'tests') and fields['scope'] != 'plan'
+    first_seen = {}
+    boundary = test_boundary = 0
+    matrices = {}
     fixer = None
     for index, link in enumerate(links):
         prior = writer_ledger(link, root, fields['record'])
@@ -121,15 +137,41 @@ def producers(fields, brief, links, root, inputs):
         if fields['gate'] == 'code' and prior.get('gate') == 'tests' and prior.get('scope') == fields['scope']:
             tests = {'path': link, **accepted_inputs(prior)} if prior.get('manifest') else None
         same = (prior.get('gate'), prior.get('scope')) == (fields['gate'], fields['scope'])
+        if executable:
+            # The brief orders references, not captures. Include rejected reviews and
+            # every accepted attempt, even if its observations never made a manifest.
+            inspection = retained_inputs(prior, root)
+            for entry in prior.get('evidence', []):
+                first_seen.setdefault(entry['sha256'], index)
+            if inspection:
+                before = inspection['inputs']
+                for entry in before['evidence']:
+                    first_seen.setdefault(entry['sha256'], index)
+                if fields['gate'] == 'code':
+                    if prior['gate'] in ('code', 'final') and before.get('revision') != inputs.get('revision'):
+                        boundary = index + 1
+                    if (prior['gate'] == 'tests' and prior['scope'] != 'plan'
+                            and fields['scope'] in (prior['scope'], 'cumulative')):
+                        # A rejected code decision may not be in the renewal list.
+                        # Changed assertions still invalidate GREEN at the same commit.
+                        scope = prior['scope']
+                        digest = technical_digest(before)
+                        if scope in matrices and matrices[scope] != digest:
+                            test_boundary = index + 1
+                        matrices[scope] = digest
+            for item in prior['assignments']:
+                if item.get('outcome_sha256') and (not relevant or item['role'] in _REVIEWERS):
+                    outcome, _ = _validate(link, item['assignment'], item['attempt'])
+                    for entry in outcome.get('evidence', []):
+                        first_seen.setdefault(entry['sha256'], index)
         if not relevant:
             history.extend((prior['gate'], prior['scope'], item) for item in prior['assignments'])
             continue
         prior, _, _, tree = _round(link)
         if prior['record'] != fields['record'] or (same and prior['round'] >= fields['round']):
             raise Failure('invalid_round', 'Producer must precede its review in this run')
-        if (same and prior.get('manifest') and not fields.get('checklist') and
-                fields['gate'] in ('final', 'tests') and fields['scope'] != 'plan'):
-            prior['inspection'] = retained_inputs(prior, root)
+        if executable and same and inspection:
+            prior['inspection'] = inspection
             reviews.append((index, link, prior, len(production_evidence), fixer))
         for item in prior['assignments']:
             if item.get('role') not in ('author', 'fixer', 'verifier'):
@@ -148,6 +190,8 @@ def producers(fields, brief, links, root, inputs):
                     continue
                 raise Failure('unaccepted_handoff', 'Producer original was never accepted')
             outcome, digest = _validate(link, item['assignment'], item['attempt'], tree)
+            for entry in outcome.get('evidence', []):
+                first_seen.setdefault(entry['sha256'], index)
             if outcome['status'] == 'COMPLETE':
                 check_production_history(outcome, ledgers, root)
                 if fields['gate'] in ('tests', 'documentation') and item['role'] in ('author', 'fixer'):
@@ -172,8 +216,18 @@ def producers(fields, brief, links, root, inputs):
         raise Failure('invalid_gate', 'Implementation must consume the current test decision and both verdicts')
     if inputs.get('producers', []) != originals:
         raise Failure('unaccepted_handoff', 'Binding must link the accepted producing originals in brief order')
-    correction = _test_change(fields, inputs, reviews, production_evidence, fixer, history, brief['renewals'])
-    return writers, production_evidence, history, correction
+    for entry in inputs['evidence']:
+        first_seen.setdefault(entry['sha256'], len(links))
+    correction = green = None
+    if executable and fields['gate'] != 'code' and not fields.get('checklist'):
+        correction = _test_change(fields, inputs, reviews, production_evidence, fixer, history,
+                                  brief['renewals'], first_seen)
+    if fields['gate'] in ('final', 'code'):
+        if correction:
+            boundary = max(boundary, correction['event']['after_rounds'])
+        green = _green(fields, inputs, reviews, production_evidence, first_seen, max(boundary, test_boundary))
+    return writers, history, dict(production_evidence=production_evidence, light_correction=correction,
+                                  first_seen=first_seen, green=green, test_boundary=test_boundary)
 
 
 def check_round(path: Path, expected_binding=None):
@@ -216,7 +270,7 @@ def check_round(path: Path, expected_binding=None):
     links = brief['rounds']
     if str(path) not in links:
         raise Failure('invalid_brief', 'Review is not linked to its ticket brief')
-    authors, production_evidence, history, correction = producers(
+    authors, history, provenance = producers(
         fields, brief, links[:links.index(str(path))], Path(opened['delivery_root']), inputs)
     reviewer_writers = [latest[role]['writer'] for role in reviewers]
     if len(set(reviewer_writers)) != len(reviewer_writers) or authors.intersection(reviewer_writers):
@@ -231,8 +285,7 @@ def check_round(path: Path, expected_binding=None):
         for item in outcome.get('evidence', []):
             if {'path': item['path'], 'sha256': item['sha256']} not in inputs['evidence']:
                 raise Failure('invalid_evidence', 'Reviewer evidence is outside the reviewed binding')
-    return {**fields, 'inspection': inspection, 'producer_writers': sorted(authors),
-            'production_evidence': production_evidence, 'light_correction': correction}
+    return {**fields, 'inspection': inspection, 'producer_writers': sorted(authors), **provenance}
 
 
 def check(args):
