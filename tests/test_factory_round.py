@@ -11,7 +11,7 @@ from test_factory_cli import FACTORY
 
 
 class FactoryRoundTest(unittest.TestCase):
-    def factory(self, *args, status=0):
+    def factory(self, *args, status=0, violation=None):
         if args[:2] == ('dispatch', 'prepare') and '--prerequisite' not in args:
             args += ('--prerequisite', 'ac1')
         result = subprocess.run([FACTORY, '--root', self.root, *args], cwd=self.root,
@@ -20,6 +20,8 @@ class FactoryRoundTest(unittest.TestCase):
         report = json.loads(result.stdout)
         self.assertIs(report['ok'], status == 0, report)
         self.assertEqual(bool(report['violations']), status != 0, report)
+        if violation:
+            self.assertEqual(report['violations'][0]['code'], violation, report)
         return report['data']
 
     def setUp(self):
@@ -85,6 +87,8 @@ class FactoryRoundTest(unittest.TestCase):
         self.assertEqual(original.read_bytes(), original_bytes)
 
     def test_dispatch_retry_repairs_interrupted_round_ledger(self):
+        self.round = Path(self.factory('round', 'create', self.record, 'tests', '1',
+                                       '--decision', 'Test AC1', '--binding', 'a' * 64)['round'])
         instructions = self.root / 'retry-instructions.md'
         instructions.write_text('Implement AC1.\\n')
         before = self.round.read_bytes()

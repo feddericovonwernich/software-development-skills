@@ -73,11 +73,81 @@ def layout_args(record, gate, number, scope):
     return args
 
 
+def validate_history(brief):
+    rounds = brief.get('rounds')
+    routes, renewals = brief.get('routes'), brief.get('renewals')
+    if (not isinstance(rounds, list) or not isinstance(routes, list) or not isinstance(renewals, list)
+            or not isinstance(brief.get('owner'), str) or not brief['owner'].strip()):
+        raise Failure('invalid_route', 'Missing delivery owner or routing history')
+    if any(not isinstance(link, str) for link in rounds) or (not routes and any(
+            Path(link).parent.parent.name != 'inputs' for link in rounds)):
+        raise Failure('invalid_route', 'Missing route for registered rounds')
+    flags = ('checklist', 'staged', 'docs_required', 'replay_required')
+    for events, keys in ((routes, flags), (renewals, ('architecture_drift', 'test_correction'))):
+        boundary = 0
+        for event in events:
+            if (not isinstance(event, dict) or type(event.get('after_rounds')) is not int
+                    or not boundary <= event['after_rounds'] <= len(rounds)
+                    or not isinstance(event.get('reason'), str) or not event['reason'].strip()
+                    or any(type(event.get(k)) is not bool for k in keys)):
+                raise Failure('invalid_route', 'Invalid route or renewal event')
+            boundary = event['after_rounds']
+
+    frozen = {}
+
+    def check_reference(ref, boundary):
+        if (not isinstance(ref, dict) or not isinstance(ref.get('path'), str)
+                or ref['path'] not in rounds[:boundary]
+                or not isinstance(ref.get('verdicts'), list) or not ref['verdicts']
+                or any(not isinstance(v, str) or not re.fullmatch('[0-9a-f]{64}', v)
+                       for v in [ref.get('binding'), *ref['verdicts']])):
+            raise Failure('invalid_route', 'Invalid renewal approval reference')
+        if frozen.setdefault(ref['path'], ref) != ref:
+            raise Failure('invalid_route', 'Conflicting frozen approvals')
+
+    previous = {}
+    for event in routes:
+        if (event.get('mode') not in ('light', 'full')
+                or (event['staged'] or event['docs_required']) and (event['mode'] != 'full' or event['checklist'])
+                or previous and (previous['checklist'] != event['checklist']
+                                 or previous['mode'] == 'full' and event['mode'] != 'full'
+                                 or any(previous[k] and not event[k] for k in flags[1:]))):
+            raise Failure('invalid_route', 'Invalid delivery route or downgrade')
+        replacements = event.get('replacements', {})
+        if not isinstance(replacements, dict):
+            raise Failure('invalid_route', 'Invalid route replacements')
+        for link, ref in replacements.items():
+            if not isinstance(link, str) or link not in rounds[:event['after_rounds']]:
+                raise Failure('invalid_route', 'Invalid superseded decision')
+            check_reference(ref, event['after_rounds'])
+        previous = event
+    for event in renewals:
+        if (not routes or not (event['architecture_drift'] or event['test_correction'])
+                or not isinstance(event.get('decisions'), list) or not event['decisions']):
+            raise Failure('invalid_route', 'Missing renewal decisions')
+        scope = event.get('correction_scope')
+        if event['test_correction']:
+            if not isinstance(scope, str) or not re.fullmatch(r'ticket|plan|slice-[0-9]{2,6}', scope):
+                raise Failure('invalid_route', 'Missing or invalid correction scope')
+        elif scope is not None:
+            raise Failure('invalid_route', 'Unexpected correction scope')
+        for ref in event['decisions']:
+            check_reference(ref, event['after_rounds'])
+        if event['test_correction']:
+            index = int(event['architecture_drift'])
+            if len(event['decisions']) <= index:
+                raise Failure('invalid_route', 'Missing affected approval')
+            link = Path(event['decisions'][index]['path'])
+            parent = link.parent.parent
+            if not (parent.name in ('tests', 'final') if scope == 'ticket' else
+                    parent.name == scope and parent.parent.name == 'tests'):
+                raise Failure('invalid_route', 'Correction scope differs from frozen decision')
+    return frozen
+
+
 def route(brief, mode, checklist, reason, *, staged=False, docs_required=False, replay_required=False):
     """Routing can escalate, never silently drop a decision or change ticket kind."""
-    history = brief.get('routes')
-    if not isinstance(history, list) or not isinstance(brief.get('renewals'), list):
-        raise Failure('invalid_route', 'Use the original workflow for a brief without routing history')
+    history = brief['routes']
     previous = history[-1] if history else {}
     if (previous and (previous['checklist'] != checklist or
                       (previous['mode'] == 'full' and mode != 'full'))):
@@ -89,13 +159,43 @@ def route(brief, mode, checklist, reason, *, staged=False, docs_required=False, 
     if (current['staged'] or current['docs_required']) and (mode != 'full' or checklist):
         raise Failure('invalid_route', 'Staging and documentation require full implementation')
     if any(previous.get(k) != v for k, v in current.items()):
-        history.append({**current, 'reason': reason, 'after_rounds': len(brief['rounds'])})
+        change = {**current, 'reason': reason, 'after_rounds': len(brief['rounds'])}
+        if previous and brief['renewals'] and (previous['mode'], previous['staged']) != (mode, current['staged']):
+            from .gate import completed_renewals
+            change['replacements'] = completed_renewals(brief, previous)
+        history.append(change)
     return history[-1]
 
 
 def accepted_inputs(fields):
     return {'binding': fields['binding'],
-            'verdicts': [item.get('outcome_sha256') for item in fields['assignments']]}
+            'verdicts': [item['outcome_sha256'] for item in fields['assignments'] if item.get('outcome_sha256')]}
+
+
+def check_ordinal(latest, fields):
+    key = fields['gate'], fields['scope']
+    if fields['round'] <= latest.get(key, 0):
+        raise Failure('invalid_round', 'Round numbers must increase within each gate and scope')
+    latest[key] = fields['round']
+
+
+def record_decision(prior, frozen, link, fields):
+    """A snapshot can predate later acceptances, but cannot invent or reorder verdicts."""
+    if 'manifest' not in fields:
+        if link in frozen:
+            raise Failure('invalid_round', 'Frozen decision lacks a manifest')
+        return
+    refs = fields['prerequisites']
+    if refs.keys() != prior.keys():
+        raise Failure('invalid_round', 'Prerequisites must reference the preceding review rounds')
+    for path, ref in refs.items():
+        accepted = iter(prior[path]['verdicts'])
+        if ref['binding'] != prior[path]['binding'] or any(v not in accepted for v in ref['verdicts']):
+            raise Failure('invalid_round', 'Prerequisite differs from retained review inputs')
+    inputs = accepted_inputs(fields)
+    if link in frozen and frozen[link] != {'path': link, **inputs}:
+        raise Failure('invalid_round', 'Frozen approval changed')
+    prior[link] = inputs
 
 
 def create(args):
@@ -124,6 +224,7 @@ def create(args):
     brief = Path(opened['ticket_run'])
     with locked(brief.parent):
         brief_fields, body = load_note(brief)
+        frozen = validate_history(brief_fields)
         if brief_fields.get('record') != str(record) or not isinstance(brief_fields.get('rounds'), list):
             raise Failure('invalid_brief', 'Brief does not match the delivery record')
         if paths['round'] in brief_fields['rounds']:
@@ -146,16 +247,18 @@ def create(args):
                            staged=args.scope != 'ticket', docs_required=args.gate == 'documentation')
             if active['staged'] and args.scope == 'ticket' and args.gate in ('tests', 'code'):
                 raise Failure('invalid_route', 'Use the staged plan, slice and cumulative decisions')
+        from .handoff import _round
+        latest, prior = {}, {}
+        for link in brief_fields['rounds']:
+            path = Path(link)
+            if path.resolve() != path or not path.is_relative_to(brief.parent):
+                raise Failure('invalid_brief', 'Unsafe prerequisite link')
+            decision, _, _, _ = _round(path, args.root)
+            check_ordinal(latest, decision)
+            record_decision(prior, frozen, link, decision)
+        check_ordinal(latest, fields)
         if args.manifest:
-            # Freeze accepted verdicts, not timestamps or mutable round bodies.
-            fields['prerequisites'] = {}
-            for link in brief_fields['rounds']:
-                prior = Path(link)
-                if prior.resolve() != prior or not prior.is_relative_to(brief.parent):
-                    raise Failure('invalid_brief', 'Unsafe prerequisite link')
-                decision, _ = load_note(prior)
-                if 'manifest' in decision:
-                    fields['prerequisites'][link] = accepted_inputs(decision)
+            fields['prerequisites'] = prior
         publish_or_recover(Path(paths['round']), render(fields, '# Gate round\n'))
         brief_fields['rounds'].append(paths['round'])
         replace(brief, brief_fields, body)

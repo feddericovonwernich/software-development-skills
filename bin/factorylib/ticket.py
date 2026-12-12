@@ -6,7 +6,9 @@ from pathlib import Path
 import re
 import tempfile
 
-from .core import Failure, component, load_note, result
+import yaml
+
+from .core import Failure, UniqueSafeLoader, component, load_note, result
 from .project import project_dir
 from .feedback import entry_ids
 from .intake import field, linked, meaningful, resolve, section, validate_note
@@ -67,25 +69,31 @@ def validate(args, identity_only=False):
             except (Failure, OSError) as exc:
                 require(False, str(exc))
     scenarios = section(body, 'Acceptance Criteria (Gherkin)')
-    parts = re.split(r'(?im)^\s*Scenario(?: Outline)?:\s*', scenarios)[1:]
+    parts = re.split(r'(?im)^[ \t]*Scenario(?: Outline)?:[ \t]*', scenarios)[1:]
     require(len(parts) >= 2, 'Happy path and edge/failure/constraint scenarios are required')
     for part in parts:
-        for keyword in ('Given', 'When', 'Then'):
-            match = re.search(r'(?im)^\s*' + keyword + r'\s+(.+)$', part)
-            require(bool(match and meaningful(match.group(1))), f'Each scenario requires a substantive {keyword}')
+        steps = re.findall(r'(?im)^[ \t]*(Given|When|Then|And|But)(?:[ \t]+(.*))?$', part)
+        require({'given', 'when', 'then'} <= {word.lower() for word, _ in steps},
+                'Each scenario requires Given, When and Then')
+        for word, text in steps:
+            require(meaningful(text.strip()), f'Each {word} requires substantive text on the same line')
     checklist = section(body, 'Definition of Ready Checklist')
-    checks = re.findall(r'(?m)^\s*-\s*\[([ xX])\]\s*(.+)$', checklist)
+    checks = re.findall(r'(?m)^[ \t]*-[ \t]*\[([ xX])\][ \t]*(.*)$', checklist)
     if is_pi:
         evidence = section(body, 'Sanitized Evidence')
         entry_ids(field(evidence, 'Feedback entry IDs'))
         for name in ('Actor/role', 'Run and ticket', 'Observation', 'Impact', 'Affected instruction or tool'):
             require(meaningful(field(evidence, name)), f'Sanitized Evidence: {name} is required')
-        _, template = load_note(folder.parent / 'templates/process-improvement-template.md')
-        required = re.findall(r'(?m)^- \[ \] (.+)$', section(template, 'Definition of Ready Checklist'))
-        require(bool(required) and set(required) <= {text for _, text in checks}, 'Missing PI readiness items')
-    else:
-        require(len(checks) >= (1 if resumed else 11), 'Missing readiness items')
-    require(all(mark.lower() == 'x' and meaningful(text) for mark, text in checks), 'Definition of Ready checklist must be complete')
+    name = 'process-improvement' if is_pi else 'ticket'
+    template_path = folder.parent / 'templates' / f'{name}-template.md'
+    if template_path.resolve() != template_path:
+        raise Failure('unsafe_path', 'Readiness template must not contain symlinks')
+    _, template = load_note(template_path)
+    required = re.findall(r'(?m)^- \[ \] (.+)$', section(template, 'Definition of Ready Checklist'))
+    require(bool(required) and {s.strip() for s in required} <= {text.strip() for _, text in checks},
+            'Missing required readiness items')
+    require(all(mark.lower() == 'x' and meaningful(text.strip()) for mark, text in checks),
+            'Definition of Ready checklist must be complete')
     try:
         source = linked(folder, body, 'Source intake', '')
         source_meta, source_body = load_note(source)
@@ -115,6 +123,8 @@ def transition(args):
         original = path.read_bytes()
         metadata, body = load_note(path)
         old = metadata.get('status')
+        if not isinstance(old, str) or old not in ('Draft', 'Ready', 'In Progress', 'Blocked', 'Done', 'Cancelled'):
+            raise Failure('invalid_ticket', 'Expected a canonical ticket status')
         allowed = {('Ready', 'In Progress'), ('Blocked', 'In Progress'),
                    ('In Progress', 'Blocked'), ('In Progress', 'Done')}
         if (old, args.to) not in allowed:
@@ -135,12 +145,26 @@ def transition(args):
         text = original.decode('utf-8')
         parts = text.splitlines(keepends=True)
         end = next(i for i in range(1, len(parts)) if parts[i].strip() == '---')
-        indexes = [i for i in range(1, end) if re.match(r'^status\s*:', parts[i])]
-        if len(indexes) != 1:
-            raise Failure('invalid_ticket', 'Ticket must have exactly one status field')
-        line = parts[indexes[0]]
-        ending = '\r\n' if line.endswith('\r\n') else '\n' if line.endswith('\n') else ''
-        parts[indexes[0]] = f'status: {args.to}{ending}'
+        header = ''.join(parts[1:end])
+        document = yaml.compose(header, Loader=UniqueSafeLoader)
+        values = [v for k, v in document.value if k.value == 'status']
+        if len(values) != 1 or not isinstance(values[0], yaml.ScalarNode):
+            raise Failure('invalid_ticket', 'Expected an explicit scalar status')
+        node = values[0]
+        start, stop = node.start_mark.index, node.end_mark.index
+        if node.style in ('|', '>'):
+            # Keep the block header (including comments), indentation and line endings.
+            start = header.index('\n', start) + 1
+            start += len(header[start:stop]) - len(header[start:stop].lstrip())
+            stop = len(header[:stop].rstrip())
+        proposed = header[:start] + args.to + header[stop:]
+        try:
+            updated = yaml.load(proposed, Loader=UniqueSafeLoader)
+        except yaml.YAMLError:
+            raise Failure('invalid_ticket', 'Cannot safely replace the status scalar') from None
+        if updated != {**metadata, 'status': args.to}:
+            raise Failure('invalid_ticket', 'Transition would alter other ticket metadata')
+        parts[1:end] = [proposed]
         temporary = None
         try:
             with tempfile.NamedTemporaryFile(mode='wb', dir=path.parent, delete=False) as out:

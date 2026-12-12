@@ -11,6 +11,8 @@ import test_factory_run_layout as layout
 
 
 class FactoryReconcileTest(handoff.HandoffFixture):
+    initial_gate = 'tests'
+
     def test_submitted_claim_without_outcome_is_not_delivery(self):
         body = self.root / 'instructions.md'
         body.write_text('Implement AC1.\n')

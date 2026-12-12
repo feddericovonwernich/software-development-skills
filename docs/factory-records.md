@@ -34,6 +34,7 @@ F="$PWD/.software-factory/bin/factory" # source checkout: <factory-source>/bin/f
 "$F" --root "$PWD" run init RUN-ID TICKET-ID
 "$F" --root "$PWD" run route RECORD --mode full --reason 'Shared interface change'
 "$F" --root "$PWD" binding inspect RECORD MANIFEST.json
+# After architecture and whole-ticket test gates pass, with a non-owner author:
 "$F" --root "$PWD" round create RECORD code 1 --scope ticket --mode full \
   --decision 'Does the implementation satisfy the agreed criteria?' --binding BINDING_SHA
 "$F" --root "$PWD" dispatch prepare ROUND_FILE author \
@@ -42,6 +43,8 @@ F="$PWD/.software-factory/bin/factory" # source checkout: <factory-source>/bin/f
 ```
 
 Use the returned pinned record, round and dispatch paths. `round create` records a decision and digest; it does not decide whether either is adequate. `dispatch prepare` immutably registers the assignment and exact outcome destination. `dispatch inspect` verifies identity against the round ledger. For post-author review pass `--manifest MANIFEST` to `round create` with the accepted `producers` references; see [closure](factory-closure.md) for snapshot, staged proof and report contracts.
+
+Increase round numbers within each gate and scope, including producer rounds. Gaps are allowed; backfilling is not. A review's `prerequisites` maps each earlier review path to its binding and ordered verdict digests at creation. A later acceptance does not rewrite this snapshot; renew stale dependent reviews. Malformed references or decreasing ordinals stop resume with `invalid_round`. Decisions pinned by correction or drift and replacement approvals pinned at escalation are frozen: no new assignment, reservation or acceptance.
 
 Publish an assigned lane outcome only to the exact `outcome.md` or `verdict.md` destination reported by dispatch. `--fields` is a JSON object whose `writer` must match the assigned writer; verified dispatch identity is copied into frontmatter and conflicts/overwrites fail:
 
@@ -54,7 +57,14 @@ This records an original; it does not attest that the writer performed the work 
 
 ### Reconcile attempts
 
-`dispatch inspect` is read-only. Structured startup and continuation use `dispatch reserve DISPATCH --digest SHA` to recheck the original and retry ledger while exclusively claiming the attempt. An unknown, halted, settled or conflicting retry cannot launch; an upgrade must match its exact prepared dispatch and model. Reconcile an existing claim with its accepted original. If the writer is confirmed unable to act and no original exists, `dispatch settle DISPATCH --authorized --reason TEXT` records an immutable retirement bound to dispatch and claim. A replacement alone never clears an outstanding claim. Retirement is not an approval; separately settle pending retries and effect holds. If resolution evidence disappears, `hold resolve` requires fresh retained evidence and authorization; only the latest linked resolution counts.
+`dispatch inspect` is read-only. Structured startup and continuation use `dispatch reserve DISPATCH --digest SHA` to recheck the original and retry ledger and claim the attempt. Keep one stable prerequisite per exclusive work item: unresolved author and fixer claims exclude equivalent writers across rounds, not separate reviewer seats. Unknown, halted, settled or conflicting retries cannot launch; upgrades must match the prepared dispatch and model.
+
+Preparation, inspection and reservation require the active route. After escalation or corrected tests, retire obsolete assignments explicitly with `dispatch settle DISPATCH --authorized --reason TEXT`:
+
+- Add `--never-launched` only after confirming the dispatch was never submitted. Any claim, outcome, acceptance or ambiguous launch state prevents this cancellation. Absence of files alone does not establish inactivity.
+- For a claimed assignment, confirm the writer cannot act and the unaccepted outcome is missing or invalid. Reconcile valid originals instead. A symlink in an evidence reference invalidates the handoff without reading its target; it does not prevent retirement of the safely retained original. Unsafe dispatch, claim or outcome paths still block settlement.
+
+Preserve the dispatch, settlement, any claim and rejected original with their digests. Retirement prevents launch, publication and acceptance; it supplies no approval and does not settle retries or effect holds. Use a new attempt, in a new production round after renewed tests. If resolution evidence disappears, `hold resolve` requires fresh retained evidence and authorization; only the latest linked resolution counts.
 
 For factory ticket handoff use `assignment reconcile-ticket FACTORY_RUN RUN TICKET --attempt N --dispatch-sha256 SHA --outcome-sha256 SHA` against the planning root. Supply independently retained factory-index digests, not hashes inferred from current files. Omit the outcome digest only while awaiting an original. Require `status: COMPLETE` or `BLOCKED` and matching identity. A matched outcome is not a gate decision.
 

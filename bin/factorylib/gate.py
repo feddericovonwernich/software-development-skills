@@ -4,22 +4,26 @@ from pathlib import Path
 import re
 
 from .core import Failure, load_note, result
-from .handoff import _round
+from .handoff import _round, retained_inputs, validate_one
 from .dispatch import launch_status
 from .run import _retry_status
 from .review import check_round
-from .round import accepted_inputs
+from .round import accepted_inputs, check_ordinal, record_decision, validate_history
 
 
 def fail(message):
     raise Failure('invalid_gate', message)
 
 
-def current_rounds(opened):
+def current_rounds(opened, *, producing=False):
     brief_path = Path(opened['ticket_run'])
     if brief_path.resolve() != brief_path:
         fail('Unsafe ticket brief')
     brief, _ = load_note(brief_path)
+    frozen = validate_history(brief)
+    ordinals, prior = {}, {}
+    superseded = {ref['path']: event for event in brief['renewals'] for ref in event['decisions']}
+    renewals = {}
     if (any(brief.get(key) != opened[key] for key in ('record', 'run', 'ticket')) or
             not isinstance(brief.get('rounds'), list)):
         fail('Invalid pinned ticket brief')
@@ -28,14 +32,23 @@ def current_rounds(opened):
         if not isinstance(link, str) or not Path(link).is_absolute() or Path(link).resolve() != Path(link):
             fail('Noncanonical round link')
         fields, _, _, _ = _round(link, opened['worktree'])
-        for item in fields['assignments']:
-            launch_status(item)
         key = fields['gate'], fields['scope']
-        if fields['record'] != opened['record'] or (key in latest and latest[key][0] >= fields['round']):
-            fail('Round does not belong to this run or ordinals are not increasing')
+        if fields['record'] != opened['record']:
+            fail('Round does not belong to this run')
+        check_ordinal(ordinals, fields)
+        record_decision(prior, frozen, link, fields)
+        inspection = retained_inputs(fields, Path(opened['delivery_root']))
+        if link in superseded:
+            fields['inspection'] = inspection
+            renewals.setdefault(key, []).append((fields, superseded[link]))
+        for item in fields['assignments']:
+            if producing and isinstance(item, dict) and 'outcome_sha256' not in item:
+                continue
+            if launch_status(item) == 'accepted':
+                validate_one(Path(link), item['assignment'], item.get('attempt'))
         latest[key] = fields['round'], link, index, fields['binding']
     violations = []
-    if any(state['held'] for state in _retry_status(Path(opened['delivery_root']), [], violations)) or violations:
+    if not producing and (any(state['held'] for state in _retry_status(Path(opened['delivery_root']), [], violations)) or violations):
         fail('Unresolved or invalid retry ledger')
     if not brief.get('routes'):
         fail('Missing active delivery route')
@@ -45,7 +58,47 @@ def current_rounds(opened):
             any(gate not in ('inputs', 'final') for gate, _ in latest) and
             (active['mode'] != 'full' or active['checklist'])):
         fail('Recorded route omits an opened requirement')
-    return latest, active, brief['renewals']
+    return latest, active, renewals
+
+
+def renewed(old, replacement, event, checks=()):
+    gate, scope = old['gate'], old['scope']
+    if replacement['round'] <= old['round']:
+        return False
+    if gate == 'documentation' or scope == 'plan' and old['binding'] == replacement['binding']:
+        return True
+    prior = old['inspection']['inputs']
+    current = replacement['inspection']['inputs']
+    direct = gate in ('architecture', 'final') or (gate == 'tests' and scope == event['correction_scope'])
+    if direct:
+        if not ({a['sha256'] for a in current['artifact']} - {a['sha256'] for a in prior['artifact']}):
+            return False
+        if gate in ('tests', 'final') and scope != 'plan':
+            baseline = 'revision' if scope.startswith('slice-') else 'baseline_revision'
+            if not current.get(baseline) or baseline in prior and current[baseline] != prior[baseline]:
+                return False
+    # A new producer record or a renamed log is not a new observation.
+    previous = {e['sha256'] for e in prior['evidence']}
+    fresh = {e['path']: e['sha256'] for e in current['evidence'] if e['sha256'] not in previous}
+    if scope != 'cumulative':
+        producers = [evidence for index, role, evidence in replacement['production_evidence']
+                     if index >= event['after_rounds'] and (not direct or role == 'fixer')]
+        if not producers:
+            return False
+        if gate == 'architecture' or scope == 'plan':
+            return True
+        fresh = {e['path'] for e in producers[-1] if fresh.get(e['path']) == e['sha256']}
+    if gate == 'tests' or scope.startswith('slice-'):
+        proof = current.get('proof')
+        names = ('baseline_setup', 'baseline') if gate == 'tests' else ('setup', 'behavior')
+        if not isinstance(proof, dict) or any(
+                proof.get(name + '_status') != 'passed' or not isinstance(proof.get(name + '_evidence'), str)
+                or proof[name + '_evidence'] not in fresh for name in names):
+            return False
+        if scope == 'ticket' and proof.get('baseline') not in ('red', 'existing'):
+            return False
+    required = ('setup', 'behavior') if scope == 'cumulative' else ('baseline', 'setup', 'behavior')
+    return bool(fresh) and all(c['evidence'] in fresh for c in checks if c['name'] in required)
 
 
 def sequence(latest, mode, target, verified, staged=False, docs=False):
@@ -75,16 +128,20 @@ def sequence(latest, mode, target, verified, staged=False, docs=False):
     return keys
 
 
-def affected_decisions(opened, active, drift, correction):
+def affected_decisions(opened, active, drift, scope, correction):
     if active['checklist'] or (drift and active['mode'] != 'full'):
         fail('Correction and drift require applicable implementation decisions')
     latest, _, _ = current_rounds(opened)
-    keys = sequence(latest, active['mode'], None, {}, active['staged']) if correction else [('architecture', 'ticket')]
+    keys = [('architecture', 'ticket')] if drift else []
+    if correction:
+        ordered = sequence(latest, active['mode'], None, {}, active['staged'], active['docs_required'])
+        target = ('tests' if active['mode'] == 'full' else 'final', scope)
+        if target not in ordered:
+            fail('Specify --correction-scope with the affected reviewed plan, slice or ticket')
+        keys.extend(ordered[ordered.index(target):])
     affected = []
-    gates = set()
+    approved = set()
     for key in keys:
-        if not ((drift and key[0] == 'architecture') or (correction and key[0] in ('tests', 'code', 'final'))):
-            continue
         if key not in latest:
             continue
         _, link, _, binding = latest[key]
@@ -98,22 +155,42 @@ def affected_decisions(opened, active, drift, correction):
                 continue
             raise
         affected.append({'path': link, **accepted_inputs(decision)})
-        gates.add(key[0])
+        approved.add(key)
         last = key
-    if (drift and 'architecture' not in gates or
-            correction and ('tests' if active['mode'] == 'full' else 'final') not in gates):
+    if (drift and ('architecture', 'ticket') not in approved or correction and target not in approved):
         fail('No approved decision to renew; distinguish initial production from correction')
     verify(opened, active['mode'], active['mode'], last, affected[-1]['path'], affected[-1]['binding'])
     return affected
 
 
-def verify(opened, mode, review_mode, target, path, binding):
-    latest, active, renewals = current_rounds(opened)
+def completed_renewals(brief, active):
+    """Freeze approvals for corrected decisions that disappear on escalation."""
+    from ._layout import layout
+    opened = layout('open', brief['record'])
+    latest, _, _ = current_rounds(opened)
+    replacements = {}
+    for event in brief['renewals']:
+        for old in event['decisions']:
+            fields, _ = load_note(Path(old['path']))
+            key = fields['gate'], fields['scope']
+            if key not in ({('final', 'ticket')} if active['mode'] == 'light' else
+                           {('tests', 'ticket'), ('code', 'ticket')}):
+                continue
+            _, link, index, binding = latest[key]
+            if index < event['after_rounds']:
+                fail('Complete the correction before changing routes')
+            decision = verify(opened, active['mode'], active['mode'], key, link, binding)[key]
+            replacements[old['path']] = {'path': link, **accepted_inputs(decision)}
+    return replacements
+
+
+def verify(opened, mode, review_mode, target, path, binding, *, producing=False):
+    latest, active, renewals = current_rounds(opened, producing=producing)
     if active['mode'] != review_mode or active['checklist'] != (mode == 'checklist'):
         fail('Not the active delivery path')
     verified = {}
     keys = sequence(latest, mode, target, verified, active['staged'], active['docs_required'])
-    if target not in keys or target not in latest or (latest[target][1], latest[target][3]) != (path, binding):
+    if target not in keys or target not in latest or (not producing and (latest[target][1], latest[target][3]) != (path, binding)):
         fail('Not the current round and binding for this delivery path')
     previous_index = -1
     previous = None
@@ -128,13 +205,11 @@ def verify(opened, mode, review_mode, target, path, binding):
         previous_index = index
         current = verified.get(key) or check_round(Path(link), digest)
         current['path'] = link
-        if previous and current.get('prerequisites', {}).get(previous['path']) != accepted_inputs(previous):
+        if previous and current['prerequisites'].get(previous['path']) != accepted_inputs(previous):
             fail('Dependent review was not bound to current accepted prerequisite verdicts')
         previous = current
-        for renewal in renewals:
-            for old in renewal['decisions']:
-                if old['path'] == link:
-                    fail('Affected approval has not been renewed')
+        if any(not renewed(old, current, event) for old, event in renewals.get(key, ())):
+            fail('Affected approval requires corrected inputs, post-renewal production and applicable new evidence')
         if current['mode'] != review_mode or bool(current.get('checklist')) != (mode == 'checklist'):
             fail('Review path does not match delivery mode')
         inputs = current['inspection']['inputs']

@@ -46,6 +46,8 @@ Factory startup models are versioned in [`bin/factory-models.json`](bin/factory-
 
 The demo-first workflow uses a Demo contract in confirmed intake. Fresh installs include the matching vault policy and templates. If an existing vault preserves customized or unmanaged copies, reconcile the upstream `REQUIREMENTS-CONSTITUTION.md`, `request-intake-template.md`, and `ticket-template.md` changes with the vault owner before using the new readiness rule. Do not bulk-edit tickets. Finish any active runs using the installation before running `update` or accepting the launcher update prompt, then start a fresh factory session.
 
+Ticket validation and starting or resuming delivery require the checked items from the applicable vault template, not a checkbox count. Keep each Gherkin step and its substantive text on the same line. Invalid frontmatter statuses return `invalid_ticket` without changing the ticket.
+
 If the factory was installed before native OMP skill links were added, run `update` twice: the first update installs the newer updater, and the second creates the links.
 
 Older updaters that do not copy runtime guides also need a second `update` to install `.software-factory/docs/factory-records.md` and `.software-factory/docs/factory-closure.md`.

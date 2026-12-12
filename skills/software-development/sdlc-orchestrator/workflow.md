@@ -158,6 +158,8 @@ An author assignment starts with a binding of the actual requirements and existi
 
 Each verdict names its decision and exact inputs. After a material change record what changed, affected decisions, retained or renewed approvals and original round/verdict links. Supersede only affected rounds. Retain approval only for the same decision, scope and exact reviewed inputs; an unchanged checkpoint does not invalidate it.
 
+Increase round numbers per gate and scope; never backfill. Preserve the generated prerequisite snapshots. On resume reconcile invalid order or references before continuing.
+
 Create each dependent review only **after** accepting all predecessor approvals and passing their gate. It freezes the accepted verdict digests; a late or replaced verdict needs a new dependent review. Include preserved light `final/ticket` contributors in every full code binding and whole-ticket code contributors in staged code bindings, in brief order. They cannot review the carried implementation. Never put these historical links in fresh packets.
 
 ### Dispatch, receive, validate
@@ -170,7 +172,7 @@ On resume use `run resume-check` and inspect the recorded destination first; rep
 
 ### Retry routing and bounded model escalation
 
-Inspect the current retry ledger before launch and continuation. A claim is not proof of a live worker, but a later attempt does not retire it. Recover and accept its original or, only after confirming the prior writer cannot act and there is no original, record `dispatch settle DISPATCH --authorized --reason TEXT` with the supporting observations. Preserve the claim and settlement. This supplies no verdict or evidence and does not resolve a retry or effect hold.
+Preparation, inspection and reservation require the active route. Inspect retries before launch or continuation. An unresolved author or fixer claim excludes equivalent writers across rounds. Reconcile valid originals. For a claimed attempt with a missing or invalid original, confirm the writer cannot act before using `dispatch settle DISPATCH --authorized --reason TEXT`. For an obsolete dispatch after correction or escalation, add `--never-launched` only after verifying no submission, claim or outcome. Record observations; never infer inactivity from missing files. Retain the dispatch, settlement, any claim and rejected bytes. Use a new attempt and open a new production round after renewed tests. Retirement supplies no approval and clears no retry or effect hold. Changed historical bindings or accepted evidence stop advancement, including superseded attempts.
 
 Reconcile ambiguous submission or effects before retrying. Use `factory --root ROOT retry inspect RECORD PREREQUISITE` and `factory --root ROOT retry record RECORD PREREQUISITE --assignment ID --attempt N --disposition stalled` to retain attributable attempts; use `resolved`, `unknown` or `upgraded` only when established. Use the same stable `--prerequisite` across equivalent dispatches. After two consecutive stalls on the same prerequisite, stop equivalent dispatches even across assignments, workers or rounds. Link attempts and record last verified behavior, the prerequisite and a materially different next action with a falsifiable result. Consolidate fixes, change the boundary safely or escalate the specific missing capability or decision. The threshold alone neither changes ticket status nor requires contacting the owner; continue authorized independent work.
 
@@ -245,6 +247,8 @@ By default, Milestones 2 and 3 run once for the whole ticket. Use [staged test-f
 
 ### Milestone 3: Implementation Approved / GREEN Verified
 
+Open each `code` author/fixer round **after** the corresponding whole-ticket or slice test gate passes. `dispatch prepare` pins `approved_tests`; inspect again before launch. A changed decision or verdict requires fresh production against the renewed approval, not just later review. Keep the brief owner separate from all implementation writers, including carried work. After escalation isolate preserved changes and reapply only approved scope.
+
 1. Dispatch the implementer with requirements, the approved architecture handoff and living docs, and the approved test revision, original test matrix, bound baseline decision and supporting evidence, and **both original test verdicts**. Authorize scoped production files and ordinary affected docs, not approved tests. For suspect tests, use the Test Correction Gate.
 2. Require an [agent outcome](templates/agent-outcome.md) with the exact scoped diff and GREEN/other results from targeted tests and the relevant suite. Include ordinary affected docs or the no-docs rationale in the same binding and decision. Apply the execution boundary check. Review the diff, approved tests as technical inputs and current check evidence. Route original rejections to the Code Fix Agent.
    If this ticket owns replay, follow [external verification and replay](#external-verification-and-replay) on the approved pre-review target and bind the retained replay evidence to the same code review as the offline outcome. If that target is no longer usable, use the Blocked Gate as applicable and obtain approval for a suitable replacement. Do not use a release target before its deployment and review authorization allows it.
@@ -284,6 +288,10 @@ On resume, record any switch to staged gates and approve the plan before new pro
 
 Before replacing approved work record `run route RECORD --mode MODE --reason TEXT` with `--test-correction`, `--architecture-drift`, or both. This pins the affected approved decisions, not production rounds. Retain their paths and bindings in `superseded_rounds` in recorded order. Initial work without a prior approval still needs the applicable correction procedure and its first approvals; never invent a superseded decision.
 
+For staged test correction add `--correction-scope slice-02` (use the earliest affected slice) or `--correction-scope plan` for the plan itself. Renew that decision and its dependents in plan order. Keep unaffected predecessors and the unchanged plan. Do not assign or accept additional producers or verdicts for frozen approvals, including replacements retained on escalation.
+
+Use a new `fixer` round after recording drift or correction, except for unchanged plan-only reapproval. Bind changed artifact bytes and applicable reruns as specified in [factory closure](../../../docs/factory-closure.md); renaming inputs or adding provenance is not a correction. Keep historical reviewers off fixes to the same work and implementers off test fixes. Complete corrections before dependent production or escalation. Retain `superseded_rounds` through escalation and complete every stronger gate.
+
 ### Test Correction Gate
 
 Enter when an approved test or a test already used as RED evidence is suspected wrong. Stop affected implementation; do not bypass the gate by editing the test to make GREEN pass.
@@ -320,7 +328,7 @@ Actions:
 
 ## Output Artifacts
 
-Keep dispatches, outcomes, immutable artifact/evidence captures, brief, round records and final verification report under the pinned, ignored delivery root. Keep optional feedback at its assigned ignored root. Do not stage local records or rewrite historical runs; complete active runs on their original workflow. Light uses a `final` round with one independent review lane and no separate full-path milestones.
+Keep dispatches, outcomes, immutable artifact/evidence captures, brief, round records and every verification report revision with its attachments under the pinned, ignored delivery root. Only the latest report controls disposition. Keep optional feedback at its assigned ignored root. Do not stage local records or rewrite historical runs; complete active runs on their original workflow. Light uses a `final` round with one independent review lane and no separate full-path milestones.
 
 ## Supporting Files
 

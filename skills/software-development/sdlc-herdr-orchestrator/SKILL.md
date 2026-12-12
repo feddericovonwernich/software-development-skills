@@ -30,7 +30,7 @@ Complete shared risk/capability preflight, including attribution, isolated fresh
 
 ## Recovery and retirement
 
-Both structured launch and continuation recheck `dispatch inspect` and call `dispatch reserve DISPATCH --digest SHA` under the retry lock. Do not reserve manually before using these tools. An upgrade requires startup with the reserved model, not an unverifiable continuation. For a confirmed inactive attempt with no outcome follow the shared `dispatch settle` rule; never remove its claim or infer settlement from a replacement verdict.
+Structured launch and continuation recheck `dispatch inspect` and call `dispatch reserve DISPATCH --digest SHA` under delivery and retry locks. Do not pre-reserve. Upgrades require startup with the reserved model, not unverifiable continuation. Follow the [shared retirement rule](../sdlc-orchestrator/workflow.md#retry-routing-and-bounded-model-escalation) for inactive claims or obsolete, never-submitted dispatches. Never remove claims or originals.
 
 On resume run `factory --root ROOT run resume-check RECORD` and `assignment reconcile ROUND_FILE`; inspect original outcomes, claims, pending prompts, live Herdr state and the pinned brief. Claims and idle panes are not launch or approval proof. A timeout or ambiguous submission holds the attempt; never blindly retry or replace a live/ambiguous writer. Validate a matching original without reprompting. Use `retry inspect RECORD PREREQUISITE` and the shared retry rules: after two stalls stop equivalent retries, record a materially different action; only an authorized eligible upgrade may use `retry record` with its authorizer, model and falsifiable expectation.
 

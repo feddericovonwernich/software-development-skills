@@ -1,6 +1,8 @@
 from pathlib import Path
 import unittest
 
+import yaml
+
 import test_factory_round
 
 
@@ -38,9 +40,35 @@ class FactoryDispatchTest(unittest.TestCase):
                 data = self.factory('dispatch', 'inspect', prepared['dispatch'])
                 self.assertEqual((data['assignment_role'], data['role']), (role, 'planning'))
 
+    def test_never_launched_requires_clear_state_and_permanently_blocks_launch(self):
+        body = self.root / 'body.md'
+        body.write_text('Review AC1')
+        prepared = self.factory('dispatch', 'prepare', self.round, 'fresh-b', '--writer', 'alice',
+                                '--assignment', 'review', '--attempt', '1', '--body', body)
+        dispatch = prepared['dispatch']
+        settle = ('dispatch', 'settle', dispatch, '--authorized', '--never-launched', '--reason', 'Withdrawn')
+        raw = self.round.read_bytes()
+        fields = yaml.safe_load(raw.decode().split('---\n', 2)[1])
+        for state in ('unknown', 'submitted'):
+            fields['assignments'][0]['launch_state'] = state
+            self.round.write_text('---\n' + yaml.safe_dump(fields) + '---\n')
+            self.factory(*settle, status=1)
+        self.round.write_bytes(raw)
+        outcome = Path(prepared['outcome'])
+        outcome.write_text('Unclaimed original')
+        self.factory(*settle, status=1)
+        outcome.unlink()
+        self.factory(*settle)
+        self.factory('dispatch', 'inspect', dispatch, status=1)
+        self.factory('dispatch', 'reserve', dispatch, '--digest', prepared['sha256'], status=1)
+        self.assertFalse(Path(dispatch + '.launch.json').exists())
+        self.assertEqual(self.factory('assignment', 'reconcile', self.round)['assignments'][0]['status'], 'settled')
+
     def test_inspect_rejects_unregistered_copied_and_modified_dispatches(self):
         body = self.root / 'instructions.md'
         body.write_text('Implement AC1.\n')
+        self.round = Path(self.factory('round', 'create', self.record, 'tests', '1',
+                                       '--decision', 'Test AC1', '--binding', 'a' * 64)['round'])
         unassigned = self.round.read_bytes()
         prepared = self.factory('dispatch', 'prepare', self.round, 'author',
                                 '--assignment', 'code-author', '--attempt', '1',

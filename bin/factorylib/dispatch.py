@@ -9,10 +9,39 @@ from ._layout import layout
 from ._records import publish, render
 from .retry import dispatch_slot
 from .core import Failure, component, load_note
-from .round import layout_args, locked, publish_or_recover, replace
+from .handoff import _round, _validate, require_mutable
+from .round import accepted_inputs, layout_args, locked, publish_or_recover, replace
 
 
 LANES = ('author', 'fixer', 'verifier', 'contextual-a', 'fresh-b', 'independent')
+
+
+def _active_brief(opened, fields, path, role, writer):
+    brief, _ = load_note(Path(opened['ticket_run']))
+    require_mutable(brief, path, fields, role, writer, opened['delivery_root'])
+    if (any(brief.get(k) != opened[k] for k in ('record', 'run', 'ticket'))
+            or str(path) not in brief['rounds'] or not brief['routes']):
+        raise Failure('invalid_brief', 'Unregistered dispatch round')
+    active = brief['routes'][-1]
+    gate, scope = fields['gate'], fields['scope']
+    if (gate not in ('architecture', 'tests', 'code', 'documentation', 'final')
+            or fields['mode'] != active['mode'] or fields.get('checklist', False) != active['checklist']
+            or (gate == 'final') != (active['mode'] == 'light' or active['checklist'])
+            or (gate in ('tests', 'code') and (scope != 'ticket') != active['staged'])
+            or (gate == 'documentation' and not active['docs_required'])):
+        raise Failure('invalid_route', 'Round is outside the active delivery route')
+    return brief
+
+
+def _implementation_inputs(opened, fields, path, brief):
+    from .gate import verify
+    if fields['writer'] == brief['owner']:
+        raise Failure('implementation_owner', 'Full implementation requires a writer distinct from the orchestrator')
+    key = 'tests', fields['scope']
+    tests = verify(opened, 'full', 'full', key, None, None, producing=True)[key]
+    if str(path) not in brief['rounds'] or tests['path'] not in brief['rounds'][:brief['rounds'].index(str(path))]:
+        raise Failure('invalid_gate', 'Open a production round after its approved tests')
+    return {'path': tests['path'], **accepted_inputs(tests)}
 
 
 def prepare(args):
@@ -25,26 +54,20 @@ def prepare(args):
     if path.resolve() != path or body_path.resolve() != body_path:
         raise Failure('unsafe_path', 'Symlink aliases are not allowed')
     body = body_path.read_text(encoding='utf-8')
-    with locked(path.parent):
-        fields, round_body = load_note(path)
+    _, _, opened, _ = _round(path, args.root)
+    with locked(Path(opened['delivery_root'])), locked(path.parent):
+        fields, round_body, opened, _ = _round(path, args.root)
+        brief = _active_brief(opened, fields, path, args.role, args.writer)
         try:
             if fields['gate'] == 'inputs':
                 raise Failure('invalid_round', 'Preflight inputs cannot receive assignments')
             if fields.get('checklist') and args.role in ('author', 'fixer'):
                 raise Failure('invalid_round', 'A checklist permits verification, not implementation')
             record = Path(fields['record'])
-            opened = layout('open', str(record), '--worktree', str(args.root))
             options = layout_args(record, fields['gate'], fields['round'], fields['scope'])
             target = layout(*options, '--role', args.role, '--attempt', str(args.attempt),
                             '--worktree', str(args.root))
-            if (str(path) != target['round'] or fields['run'] != opened['run'] or
-                    fields['ticket'] != opened['ticket'] or not isinstance(fields['assignments'], list)):
-                raise Failure('invalid_round', 'Round does not match the recorded layout')
             assignments = fields['assignments']
-            if (not isinstance(fields['decision'], str) or not fields['decision'].strip() or
-                    not isinstance(fields['binding'], str) or not re.fullmatch(r'[0-9a-f]{64}', fields['binding']) or
-                    fields['mode'] not in ('light', 'full')):
-                raise Failure('invalid_round', 'Invalid decision, binding or mode')
             for item in assignments:
                 if (not isinstance(item, dict) or not isinstance(item.get('assignment'), str) or
                         not isinstance(item.get('writer'), str) or item.get('role') not in LANES or
@@ -67,6 +90,8 @@ def prepare(args):
                                                   'decision', 'binding', 'mode')}
         metadata.update(role=args.role, writer=args.writer, assignment=args.assignment,
                         attempt=args.attempt, outcome=target['outcome'])
+        if fields['gate'] == 'code' and args.role in ('author', 'fixer'):
+            metadata['approved_tests'] = _implementation_inputs(opened, metadata, path, brief)
         with dispatch_slot(Path(opened['delivery_root']), args.prerequisite, args.assignment,
                            args.attempt, target['dispatch']) as model:
             metadata['prerequisite'] = args.prerequisite
@@ -110,24 +135,36 @@ def launch_status(item):
     if settlement.is_symlink():
         raise Failure('launch_invalid', 'Unsafe launch settlement')
     if settlement.exists():
+        rejected = None
+        if outcome.exists() or outcome.is_symlink():
+            if outcome.resolve() != outcome or not outcome.is_file():
+                raise Failure('launch_conflict', 'Unsafe retired outcome')
+            rejected = hashlib.sha256(outcome.read_bytes()).hexdigest()
         dispatch = Path(item['dispatch'])
         if (dispatch.resolve() != dispatch or not dispatch.is_file() or
                 hashlib.sha256(dispatch.read_bytes()).hexdigest() != item['sha256']):
             raise Failure('dispatch_digest', 'Settled dispatch no longer matches its ledger')
         fields, _ = load_note(settlement)
-        if (not claim or fields.get('claim_sha256') != claim or fields.get('dispatch_sha256') != item['sha256']
+        never_launched = claim is None
+        if (fields.get('never_launched', False) is not never_launched
+                or (never_launched and (state not in (None, 'not_started') or rejected is not None))
+                or fields.get('claim_sha256') != claim or fields.get('dispatch_sha256') != item['sha256']
                 or fields.get('dispatch') != item['dispatch'] or fields.get('authorized') is not True
                 or not isinstance(fields.get('reason'), str) or not fields['reason'].strip()
-                or outcome.exists() or outcome.is_symlink() or item.get('outcome_sha256')):
+                or fields.get('rejected_sha256') != rejected or 'outcome_sha256' in item):
             raise Failure('launch_conflict', 'Launch settlement conflicts with the original attempt')
         return 'settled'
     if state not in (None, 'not_started', 'submitted') or (state == 'not_started' and (claim or outcome.exists())):
         raise Failure('launch_state_unknown', 'Inconsistent or unknown launch state')
-    if claim or state == 'submitted':
-        if not item.get('outcome_sha256') or outcome.is_symlink() or not outcome.is_file():
+    if claim or state == 'submitted' or 'outcome_sha256' in item:
+        if not item.get('outcome_sha256') or outcome.resolve() != outcome or not outcome.is_file():
             raise Failure('outcome_missing', f"Reconcile claimed assignment {item['assignment']} before advancement")
         if hashlib.sha256(outcome.read_bytes()).hexdigest() != item['outcome_sha256']:
-            raise Failure('outcome_digest', 'Claimed outcome changed after acceptance')
+            raise Failure('outcome_digest', 'Original outcome changed after acceptance')
+        dispatch = Path(item['dispatch'])
+        if (dispatch.resolve() != dispatch or not dispatch.is_file() or
+                hashlib.sha256(dispatch.read_bytes()).hexdigest() != item['sha256']):
+            raise Failure('dispatch_digest', 'Original dispatch changed after acceptance')
         return 'accepted'
     return state or 'unclaimed'
 
@@ -162,20 +199,54 @@ def _registered(args):
 
 
 def settle(args):
-    fields, paths, _ = _registered(args)
-    with locked(Path(paths['round']).parent):
+    fields, paths, opened = _registered(args)
+    with locked(Path(opened['delivery_root'])), locked(Path(paths['round']).parent):
         claim = _claim(fields)
         outcome = Path(paths['outcome'])
         ledger, _ = load_note(Path(paths['round']))
         item = next(row for row in ledger['assignments'] if row['dispatch'] == paths['dispatch'])
-        if (not claim or not args.reason.strip() or outcome.exists() or outcome.is_symlink()
-                or item.get('outcome_sha256')):
-            raise Failure('launch_conflict', 'Only a claimed attempt without an original can be retired')
+        if (not args.reason.strip() or outcome.is_symlink() or outcome.resolve() != outcome
+                or 'outcome_sha256' in item or args.never_launched != (claim is None)):
+            raise Failure('launch_conflict', 'Retirement must match an inactive, unaccepted assignment')
+        rejection = {}
+        if args.never_launched:
+            if item.get('launch_state') not in (None, 'not_started') or outcome.exists():
+                raise Failure('launch_conflict', 'Cannot rule out a prior launch')
+            rejection['never_launched'] = True
+        elif outcome.exists():
+            if not outcome.is_file():
+                raise Failure('launch_conflict', 'Unsafe outcome')
+            digest = hashlib.sha256(outcome.read_bytes()).hexdigest()
+            try:
+                _validate(paths['round'], fields['assignment'], fields['attempt'], args.root)
+            except Failure as exc:
+                if exc.code not in ('invalid_frontmatter', 'outcome_identity', 'invalid_outcome',
+                                    'invalid_verdict', 'invalid_evidence'):
+                    raise
+                rejection = {'rejected_sha256': digest, 'violation': exc.code}
+            else:
+                raise Failure('launch_conflict', 'Reconcile the valid original instead of retiring it')
         settlement = Path(paths['dispatch'] + '.settled.md')
         publish(settlement, render({'dispatch': paths['dispatch'], 'dispatch_sha256': item['sha256'],
-                                    'claim_sha256': claim, 'authorized': args.authorized, 'reason': args.reason},
-                                   '# Authorized retirement without outcome\n'))
+                                    'claim_sha256': claim, 'authorized': args.authorized, 'reason': args.reason,
+                                    **rejection}, '# Authorized retirement\n'))
     return {'settlement': str(settlement), 'assignment': fields['assignment']}
+
+
+def _exclusive_writer(opened, fields, brief):
+    for link in brief['rounds']:
+        path = Path(link)
+        if path.resolve() != path or not path.is_relative_to(opened['delivery_root']):
+            raise Failure('invalid_brief', 'Unsafe writer ledger')
+        ledger, _ = load_note(path)
+        if ledger.get('record') != fields['record'] or not isinstance(ledger.get('assignments'), list):
+            raise Failure('invalid_round', 'Invalid writer ledger')
+        for item in ledger['assignments']:
+            if not isinstance(item, dict) or item.get('role') not in LANES or not item.get('prerequisite'):
+                raise Failure('invalid_assignment', 'Invalid writer assignment')
+            if (item.get('dispatch') != fields['dispatch'] and item['role'] in ('author', 'fixer')
+                    and item['prerequisite'] == fields['prerequisite']):
+                launch_status(item)
 
 
 def inspect(args):
@@ -185,8 +256,13 @@ def inspect(args):
     record, gate, scope = fields['record'], fields['gate'], fields['scope']
     number, role, attempt = fields['round'], fields['role'], fields['attempt']
     root = Path(opened['delivery_root'])
-    with locked(Path(paths['round']).parent):
-        ledger, _ = load_note(Path(paths['round']))
+    with locked(root), locked(Path(paths['round']).parent):
+        ledger, _, _, _ = _round(paths['round'], args.root)
+        brief = _active_brief(opened, ledger, paths['round'], role, fields['writer'])
+        if role in ('author', 'fixer'):
+            _exclusive_writer(opened, fields, brief)
+            if gate == 'code' and fields.get('approved_tests') != _implementation_inputs(opened, fields, paths['round'], brief):
+                raise Failure('dispatch_stale', 'Implementation dispatch requires current original test approvals')
         for item in ledger['assignments']:
             if item['role'] != role:
                 continue
@@ -203,7 +279,7 @@ def inspect(args):
                            str(path), preparing=False) as model:
             outcome = Path(paths['outcome'])
             if (fields.get('model') != model or _claim(fields) or outcome.exists() or outcome.is_symlink()
-                    or Path(str(path) + '.settled.md').exists()):
+                    or Path(str(path) + '.settled.md').exists() or Path(str(path) + '.settled.md').is_symlink()):
                 raise Failure('dispatch_held', 'Dispatch is reserved, settled or conflicts with the retry ledger')
             if args.reserve:
                 if args.digest != digest:
@@ -253,5 +329,7 @@ def register(parser):
     action = actions.add_parser('settle')
     action.add_argument('dispatch')
     action.add_argument('--authorized', action='store_true', required=True)
+    action.add_argument('--never-launched', action='store_true',
+                        help='Attest that the obsolete assignment was never submitted to a writer')
     action.add_argument('--reason', required=True)
     action.set_defaults(handler=settle)

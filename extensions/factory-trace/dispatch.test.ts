@@ -38,7 +38,7 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   writeFileSync(instructions, 'Implement AC1.\n');
   const data = (...args: string[]) => JSON.parse(command(cli, '--root', cwd, ...args)).data;
   data('run', 'init', run, ticket);
-  const [round_record, otherRound] = ['code', 'tests'].map(gate =>
+  const [round_record, otherRound] = ['tests', 'architecture'].map(gate =>
     data('round', 'create', record, gate, '1', '--mode', 'full',
       '--decision', 'Does the change satisfy AC1?', '--binding', 'a'.repeat(64)).round);
   const { dispatch } = data('dispatch', 'prepare', round_record, 'author', '--assignment', 'code-author',
@@ -61,6 +61,8 @@ test('herdr_spawn checks structured identity and round before reserving a worker
     tool.execute('call', tool.parameters.parse({ dispatch, workflow_version: 'sdlc-v1', workflow_mode: 'full', ...params }),
       undefined, undefined, { cwd }));
 
+  const competing = data('dispatch', 'prepare', otherRound, 'author', '--assignment', 'duplicate',
+    '--attempt', '1', '--writer', 'other', '--body', instructions, '--prerequisite', 'compile');
   const held = data('dispatch', 'prepare', otherRound, 'author', '--assignment', 'r2',
     '--attempt', '2', '--writer', 'second', '--body', instructions, '--prerequisite', 'check');
   data('retry', 'record', record, 'check', '--assignment', 'r2', '--attempt', '2', '--disposition', 'unknown');
@@ -75,7 +77,7 @@ test('herdr_spawn checks structured identity and round before reserving a worker
       : cmd === 'agent get' ? { agent: { agent_status: 'idle' } } : {};
     return { stdout: JSON.stringify({ result }), stderr: '', exited: Promise.resolve(0) };
   }) as typeof Bun.spawn);
-  const identity = { name: 'implementer', assignment_id: 'code-author', gate: 'code', round: '1',
+  const identity = { name: 'implementer', assignment_id: 'code-author', gate: 'tests', round: '1',
     attempt: '1', assignment_role: 'author' };
   await expect(execute({ name: 'second', dispatch: held.dispatch, round_record: otherRound })).rejects.toThrow('retry_held');
   expect(existsSync(`${held.dispatch}.launch.json`)).toBe(false);
@@ -84,6 +86,10 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   expect(external).toEqual([]);
   await expect(execute({ ...identity, round_record, workflow_version: 'round-first-v1' })).rejects.toThrow('workflow_version');
   await execute({ ...identity, round_record, role: 'implementation' });
+  const launched = external.length;
+  await expect(execute({ name: 'other', dispatch: competing.dispatch, round_record: otherRound })).rejects.toThrow('outcome_missing');
+  expect(external.length).toBe(launched);
+  expect(existsSync(`${competing.dispatch}.launch.json`)).toBe(false);
   const audit_manifest = join(cwd, '.sdlc/orchestrations', run, 'audit.json');
   writeFileSync(audit_manifest, JSON.stringify({ version: 'sdlc-v1', sources: [] }));
   await execute({ ...identity, round_record, name: 'reviewer-b', dispatch: reviewer.dispatch,

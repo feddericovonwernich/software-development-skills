@@ -21,6 +21,7 @@ Layout: `round-first-v1`
 Recorded delivery root and locator: `<absolute root and exact record link>`
 Factory index: `<absolute factory-run.md link, or standalone>`
 Final verification: last `reports` entry (publisher-maintained path and digest); retain every revision.
+Route changes: preserve generated correction replacements and all earlier verdicts. Resolve malformed history before resuming; never reconstruct approval from a summary.
 Project slug: `<project>`
 Planning repository/base/branch: `<checkout and refs>`
 Implementation repository/base/branch: `<checkouts and refs>`

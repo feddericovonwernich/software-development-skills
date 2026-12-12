@@ -7,10 +7,10 @@ import re
 from ._layout import layout
 from ._records import publish, render
 from .core import Failure, component, load_note, result
-from .handoff import validate_one
+from .handoff import _round, retained_inputs, validate_one
 from .dispatch import launch_status
 from .retry import _lock, _records, _state
-from .round import locked, replace, route
+from .round import check_ordinal, locked, record_decision, replace, route, validate_history
 
 
 def init(args):
@@ -46,15 +46,21 @@ def set_route(args):
         raise Failure('invalid_route', 'Expected a safe brief and routing rationale')
     with locked(path.parent):
         brief, body = load_note(path)
+        validate_history(brief)
         if any(brief.get(k) != opened[k] for k in ('record', 'run', 'ticket')):
             raise Failure('invalid_brief', 'Brief does not match the delivery pin')
         active = route(brief, args.mode, args.checklist, args.reason, staged=args.staged,
                        docs_required=args.docs_required, replay_required=args.replay_required)
+        if args.correction_scope is not None and not args.test_correction:
+            raise Failure('invalid_route', 'Use --correction-scope only with --test-correction')
         if args.architecture_drift or args.test_correction:
             from .gate import affected_decisions
-            affected = affected_decisions(opened, active, args.architecture_drift, args.test_correction)
+            scope = args.correction_scope
+            if args.test_correction and scope is None and not active['staged']:
+                scope = 'ticket'
+            affected = affected_decisions(opened, active, args.architecture_drift, scope, args.test_correction)
             brief['renewals'].append({'reason': args.reason, 'architecture_drift': args.architecture_drift,
-                                      'test_correction': args.test_correction, 'decisions': affected,
+                                      'test_correction': args.test_correction, 'correction_scope': scope, 'decisions': affected,
                                       'after_rounds': len(brief['rounds'])})
         replace(path, brief, body)
     return {'route': active, 'renewals': brief['renewals']}
@@ -62,13 +68,6 @@ def set_route(args):
 
 def inspect(args):
     return layout('open', str(Path(args.record).resolve()), '--worktree', str(args.root))
-
-
-def _round_layout(record, worktree, fields):
-    options = ['paths', record, fields['gate'], str(fields['round'])]
-    if fields['scope'] not in ('ticket', 'cumulative'):
-        options += ['--scope', fields['scope']]
-    return layout(*options, '--worktree', str(worktree))
 
 
 def _retry_status(root, judgments, violations):
@@ -105,6 +104,8 @@ def resume_check(args):
     if brief.is_symlink() or not brief.is_file():
         raise Failure('brief_missing', 'Pinned ticket brief is missing or unsafe')
     fields, _ = load_note(brief)
+    frozen = validate_history(fields)
+    latest, prior = {}, {}
     if (fields.get('record') != record or fields.get('run') != opened['run'] or
             fields.get('ticket') != opened['ticket'] or not isinstance(fields.get('rounds'), list)):
         raise Failure('brief_invalid', 'Ticket brief does not match the pinned run')
@@ -122,26 +123,13 @@ def resume_check(args):
         if not round_path.is_file():
             violations.append({'code': 'round_missing', 'message': 'Brief links to a missing round'})
             continue
-        round_fields, _ = load_note(round_path)
-        try:
-            paths = _round_layout(record, args.root, round_fields)
-        except (KeyError, TypeError, Failure):
-            violations.append({'code': 'round_invalid', 'message': 'Linked round has invalid layout metadata'})
-            continue
-        if (str(round_path) != paths['round'] or round_fields.get('record') != record or
-                round_fields.get('run') != opened['run'] or round_fields.get('ticket') != opened['ticket']):
-            violations.append({'code': 'round_identity', 'message': 'Linked round identity conflicts with the pinned run'})
-            continue
-        if 'manifest' in round_fields:
-            from .binding import inspect_binding
-            manifest = round_fields['manifest']
-            if not isinstance(manifest, str) or not Path(manifest).is_relative_to(root) or Path(manifest).resolve() != Path(manifest):
-                raise Failure('invalid_manifest', 'Unsafe review manifest')
-            inspect_binding(record, manifest, round_fields.get('binding'))
-        assignments = round_fields.get('assignments')
-        if not isinstance(assignments, list):
-            violations.append({'code': 'assignments_invalid', 'message': 'Round assignment ledger is malformed'})
-            continue
+        round_fields, _, _, _ = _round(round_path, args.root)
+        if round_fields['record'] != record:
+            raise Failure('round_identity', 'Linked round conflicts with the pinned run')
+        check_ordinal(latest, round_fields)
+        record_decision(prior, frozen, reference, round_fields)
+        retained_inputs(round_fields, root)
+        assignments = round_fields['assignments']
         checked_assignments = []
         for item in assignments:
             if not isinstance(item, dict):
@@ -184,7 +172,9 @@ def resume_check(args):
             except Failure as exc:
                 launch_state = 'unknown'
                 violations.append({'code': exc.code, 'message': str(exc)})
-            if outcome.is_symlink():
+            if launch_state == 'settled':
+                judgments.append(f"Retain the retirement and any rejected original for {assignment}")
+            elif outcome.is_symlink():
                 violations.append({'code': 'outcome_symlink', 'message': 'Outcome destination is a symlink'})
             elif not outcome.is_file():
                 if item.get('outcome_sha256') is not None:
@@ -194,7 +184,7 @@ def resume_check(args):
                 expected = item.get('outcome_sha256')
                 if expected is not None and expected != actual:
                     violations.append({'code': 'outcome_digest', 'message': f'Original outcome digest conflicts for {assignment}'})
-                elif expected is None:
+                elif expected is None and reference not in frozen:
                     judgments.append(f"Bind the original outcome digest for {assignment}")
                 try:
                     outcome_fields = validate_one(round_path, assignment, attempt)
@@ -239,6 +229,7 @@ def register(parser):
     action.add_argument('--reason', required=True)
     for flag in ('checklist', 'staged', 'docs-required', 'replay-required', 'architecture-drift', 'test-correction'):
         action.add_argument('--' + flag, action='store_true')
+    action.add_argument('--correction-scope', help='Earliest affected staged slice or plan; otherwise ticket')
     action.set_defaults(handler=set_route)
     action = actions.add_parser('inspect')
     action.add_argument('record')

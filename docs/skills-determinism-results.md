@@ -18,15 +18,29 @@ The [audit](skills-determinism-audit.md) counted 39 deterministic, 32 hybrid and
 
 | Measure | Before | After |
 |---|---:|---:|
-| Nine SKILL.md files plus shared workflow, bytes | 155,503 | 109,965 |
-| All Markdown under skills/software-development, bytes | 239,576 | 204,367 |
+| Nine SKILL.md files plus shared workflow, bytes | 155,503 | 116,663 |
+| All Markdown under skills/software-development, bytes | 239,576 | 213,999 |
 | Readiness probe: tool calls | 12 | 9 |
 | Readiness probe: model turns | 6 | 7 |
 | Readiness probe: input tokens including cache reads | 79,853 | 41,503 |
 | Readiness probe: output tokens | 627 | 484 |
 | Readiness probe: OMP estimated USD | 0.004509 | 0.001812 |
 
-The entry files and workflow shrank 29.3%, below the plan's 35–50% directional target. Bytes include policy and examples; they are not a count of procedural instructions. The supporting Markdown count includes references and templates, not the separately installed [record](factory-records.md) and closure guides.
+The entry files and workflow shrank **25.0%**, below the plan's 35–50% directional target. All skill Markdown shrank **10.7%**. Bytes include policy and examples, not just procedures. The second count includes references and templates but excludes the separately installed [record](factory-records.md) and closure guides.
+
+The reviewed commit `f6ac9c2042ffddee3950be02fc147be978b2d6bf` measured 114,655 and 211,429 bytes respectively. “After” for bytes is the working tree after review 6 fixes on that commit, identified by the checksum-list SHA-256 `356bc2425e471cdc9b8137589bd394b35bef5817c68c7e27d284e60ec7960489`. Reproduce from the source root (outputs file count, entry bytes, all Markdown bytes):
+
+```sh
+for rev in 398b94e f6ac9c2042ffddee3950be02fc147be978b2d6bf; do
+  git ls-tree -rl "$rev" skills/software-development |
+    awk '/\.md$/ {all+=$4} /\/SKILL.md$|\/sdlc-orchestrator\/workflow.md$/ {n++;entry+=$4} END{print n,entry,all}'
+done
+git ls-files -z 'skills/software-development/*.md' | xargs -0 wc -c |
+  awk '/\.md$/ {all+=$1} /\/SKILL.md$|\/sdlc-orchestrator\/workflow.md$/ {n++;entry+=$1} END{print n,entry,all}'
+git ls-files -z 'skills/software-development/*.md' | xargs -0 sha256sum | sha256sum
+```
+
+The readiness numbers are from the original migration probe, not a rerun on either review revision.
 
 ### Readiness probe
 

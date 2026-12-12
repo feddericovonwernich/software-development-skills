@@ -6,9 +6,10 @@ import re
 
 from ._layout import layout
 from .artifact import _assignment
+from .binding import inspect_binding
 from .core import Failure, component, load_note, result
 from .evidence import _reject_symlinks
-from .round import locked, replace
+from .round import locked, replace, validate_history
 
 
 _SHA = re.compile(r'[0-9a-f]{64}')
@@ -22,6 +23,9 @@ def _round(path, worktree=None):
         raise Failure('invalid_round', 'Round record is unavailable')
     fields, body = load_note(path)
     try:
+        if (not isinstance(fields.get('gate'), str) or not isinstance(fields.get('scope'), str)
+                or type(fields.get('round')) is not int or fields['round'] < 1):
+            raise Failure('invalid_round', 'Invalid round gate, scope or ordinal')
         record = Path(fields['record'])
         options = ['open', str(record)]
         if worktree is not None:
@@ -41,9 +45,37 @@ def _round(path, worktree=None):
                 not isinstance(fields.get('decision'), str) or not fields['decision'].strip() or
                 not isinstance(fields.get('binding'), str) or not _SHA.fullmatch(fields['binding'])):
             raise Failure('invalid_round', 'Round identity or binding does not match the delivery pin')
+        if any(not isinstance(item, dict) or ('outcome_sha256' in item and
+               (not isinstance(item['outcome_sha256'], str) or not _SHA.fullmatch(item['outcome_sha256'])))
+               for item in fields['assignments']):
+            raise Failure('invalid_round', 'Invalid assignment or accepted digest')
+        if 'manifest' in fields or 'prerequisites' in fields:
+            refs = fields.get('prerequisites')
+            if 'manifest' not in fields or not isinstance(refs, dict):
+                raise Failure('invalid_round', 'Review requires a prerequisite mapping')
+            for link, ref in refs.items():
+                if (not isinstance(link, str) or not Path(link).is_relative_to(opened['delivery_root'])
+                        or '..' in Path(link).parts or link == str(path)
+                        or not isinstance(ref, dict) or set(ref) != {'binding', 'verdicts'}
+                        or not isinstance(ref['verdicts'], list)
+                        or any(not isinstance(v, str) or not _SHA.fullmatch(v)
+                               for v in [ref['binding'], *ref['verdicts']])):
+                    raise Failure('invalid_round', 'Invalid prerequisite approval reference')
     except (KeyError, TypeError, ValueError) as exc:
         raise Failure('invalid_round', 'Invalid round record') from exc
     return fields, body, opened, tree
+
+
+def retained_inputs(fields, root):
+    """Verify retained bytes without treating a historical decision as current."""
+    _evidence(fields.get('evidence', []), root)
+    if 'manifest' not in fields and 'prerequisites' not in fields:
+        return None
+    manifest = fields.get('manifest')
+    if (not isinstance(manifest, str) or not Path(manifest).is_relative_to(root)
+            or Path(manifest).resolve() != Path(manifest)):
+        raise Failure('invalid_manifest', 'Unsafe or missing review manifest')
+    return inspect_binding(fields['record'], manifest, fields['binding'])
 
 
 def _evidence(items, root):
@@ -56,7 +88,7 @@ def _evidence(items, root):
         if relative.is_absolute() or not relative.parts or any(p in ('', '.', '..') for p in relative.parts):
             raise Failure('invalid_evidence', 'Evidence path must be relative to the delivery root')
         path = root.joinpath(*relative.parts)
-        _reject_symlinks(path, 'Evidence path contains a symlink')
+        _reject_symlinks(path, 'Evidence path contains a symlink', code='invalid_evidence')
         if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != entry['sha256']:
             raise Failure('invalid_evidence', 'Evidence is missing or its digest changed')
 
@@ -73,6 +105,9 @@ def _validate(path, assignment, attempt, worktree=None):
     try:
         identity, paths = _assignment(fields['record'], str(tree), fields['gate'], fields['scope'],
                                       fields['round'], assignment_id=assignment, attempt=attempt)
+        settlement = Path(paths['dispatch'] + '.settled.md')
+        if settlement.exists() or settlement.is_symlink():
+            raise Failure('launch_conflict', 'Retired outcomes cannot be accepted')
         outcome = Path(paths['outcome'])
         _reject_symlinks(outcome, 'Outcome path contains a symlink')
         if not outcome.is_file():
@@ -115,13 +150,77 @@ def validate(args):
     return result({'outcome': metadata, 'sha256': digest}, judgment_required=('Verify actual writer attribution, allowed changes, technical meaning and fresh-context isolation.',))
 
 
+def contributes(producer, review):
+    return ((producer.get('gate'), producer.get('scope')) == (review['gate'], review['scope']) or
+            review['gate'] == 'code' and producer.get('scope') == 'ticket' and producer.get('gate') in ('final', 'code'))
+
+
+def writer_ledger(link, root, record):
+    path = Path(link)
+    if path.resolve() != path or not path.is_relative_to(root):
+        raise Failure('invalid_brief', 'Unsafe writer history')
+    ledger, _ = load_note(path)
+    if (ledger.get('record') != record or not isinstance(ledger.get('assignments'), list)
+            or not isinstance(ledger.get('gate'), str) or not isinstance(ledger.get('scope'), str)
+            or any(not isinstance(item, dict) for item in ledger['assignments'])):
+        raise Failure('invalid_round', 'Malformed writer history')
+    return ledger
+
+
+def check_writer(fields, role, writer, history, correcting_light=False):
+    gate, scope = fields['gate'], fields['scope']
+    for prior_gate, prior_scope, item in history:
+        if writer != item.get('writer'):
+            continue
+        prior_role = item.get('role')
+        implementation = prior_gate in ('code', 'final')
+        overlap = (gate == prior_gate or implementation and gate in ('code', 'final')
+                   or prior_gate == 'final' and gate == 'tests' and scope != 'plan') and (
+            scope == prior_scope or scope in ('ticket', 'cumulative') or prior_scope in ('ticket', 'cumulative'))
+        review_conflict = overlap and ((role in _REVIEWERS) != (prior_role in _REVIEWERS) or
+                                       (role, prior_role) in (('contextual-a', 'fresh-b'), ('fresh-b', 'contextual-a')))
+        test_conflict = (implementation and prior_role in ('author', 'fixer') and role in ('author', 'fixer')
+                         and (gate == 'tests' and scope != 'plan' or gate == 'final' and correcting_light))
+        if not (review_conflict or test_conflict):
+            continue
+        if 'outcome_sha256' not in item:
+            from .dispatch import launch_status
+            if launch_status(item) == 'settled' and not Path(item['dispatch'] + '.launch.json').exists():
+                continue
+        if review_conflict:
+            raise Failure('review_independence', 'Keep reviewers distinct from producers and the other review seat')
+        raise Failure('review_independence', 'An implementer cannot correct tests')
+
+
+def require_mutable(brief, path, fields, role, writer, root):
+    frozen = validate_history(brief)
+    link = str(path)
+    if link not in brief['rounds']:
+        raise Failure('invalid_brief', 'Round is not registered')
+    if link in frozen:
+        raise Failure('invalid_route', 'Cannot change a frozen decision')
+    if frozen and role not in _REVIEWERS:
+        for later in brief['rounds'][brief['rounds'].index(link) + 1:]:
+            if later in frozen:
+                decision, _, _, _ = _round(later)
+                if contributes(fields, decision):
+                    raise Failure('invalid_route', 'Cannot change producers of a frozen decision')
+    history = []
+    for other in brief['rounds']:
+        ledger = writer_ledger(other, root, fields['record'])
+        history.extend((ledger['gate'], ledger['scope'], item)
+                       for item in ledger['assignments'] if item.get('writer') == writer and
+                       not (other == link and item.get('role') == role))
+    check_writer(fields, role, writer, history, any(e['test_correction'] for e in brief['renewals']))
+
+
 def accept(args):
     component(args.writer)
     if not _SHA.fullmatch(args.digest):
         raise Failure('invalid_digest', 'Digest must be a lowercase SHA-256')
     path = Path(args.round_file).absolute()
-    _round(path, args.root)
-    with locked(path.parent):
+    _, _, opened, _ = _round(path, args.root)
+    with locked(Path(opened['delivery_root'])), locked(path.parent):
         metadata, digest = _validate(path, args.assignment, args.attempt, args.root)
         if args.writer != metadata['writer'] or args.digest != digest:
             raise Failure('attestation_mismatch', 'Attested writer or digest does not match the outcome')
@@ -131,6 +230,8 @@ def accept(args):
         if old is not None and old != digest:
             raise Failure('outcome_digest', 'Accepted outcome cannot be replaced')
         if old is None:
+            brief, _ = load_note(Path(opened['ticket_run']))
+            require_mutable(brief, path, fields, item['role'], item['writer'], opened['delivery_root'])
             item['outcome_sha256'] = digest
             replace(path, fields, body)
     return {'assignment': args.assignment, 'attempt': args.attempt, 'outcome_sha256': digest}

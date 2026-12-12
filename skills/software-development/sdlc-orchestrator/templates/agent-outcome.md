@@ -59,6 +59,8 @@ Blockers: `<unresolved condition and decision/input needed, or none>`
 
 ## Implementer
 
+Full code authors and fixers: `artifact publish` carries `approved_tests` from the dispatch. Identify the actual approved matrix and baseline used; explain any isolated reapplication.
+
 - Scoped implementation diff: `<path and digest>`.
 - Documentation: `<ordinary docs in the bound diff, or reason no changes are needed>`.
 - Actual result for each relevant check: `<command; observed loaded inputs and versions; setup result or reused preflight reference; behavior result or reason not run; output retained outside teardown, path + hash>`. Use the [execution boundary check](../workflow.md#execution-boundary-check). On light, include applicable baseline evidence separately from delivered verification.

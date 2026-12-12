@@ -9,10 +9,10 @@ import subprocess
 from ._layout import layout
 from .artifact import current_report
 from .core import Failure, component, load_note, result
-from .gate import verify
+from .gate import renewed, verify
 from .hold import holds_at
 from .review import check_round
-from .round import accepted_inputs
+from .round import accepted_inputs, validate_history
 
 
 def fail(message):
@@ -93,6 +93,7 @@ def inspect_manifest(path, root, ticket=None):
     if any(item['state'] == 'unknown' for item in holds_at(delivery)):
         fail('Unresolved external effect hold')
     brief, _ = load_note(Path(opened['ticket_run']))
+    validate_history(brief)
     report = current_report(opened, brief)
     revision, checks = data.get('revision'), data.get('checks')
     if (not report or report['status'] != 'COMPLETE' or report.get('revision') != revision or
@@ -200,10 +201,25 @@ def inspect_manifest(path, root, ticket=None):
                 fail('Prior decision is not linked before the renewal')
             old = check_round(Path(link), original['binding'])
             key = old['gate'], old['scope']
-            if (original != {'path': link, **accepted_inputs(old)} or key not in current or
-                    old['round'] >= current[key]['round'] or
-                    (key[0] in ('architecture', 'tests') and key[1] != 'plan' and old['binding'] == current[key]['binding'])):
+            replacement = current.get(key)
+            if replacement is None:
+                for route in brief['routes']:
+                    ref = route.get('replacements', {}).get(link)
+                    if not ref:
+                        continue
+                    if ref['path'] not in brief['rounds'][event['after_rounds']:route['after_rounds']]:
+                        fail('Correction was not completed before escalation')
+                    replacement = check_round(Path(ref['path']), ref['binding'])
+                    if ((replacement['gate'], replacement['scope']) != key or
+                            ref != {'path': ref['path'], **accepted_inputs(replacement)}):
+                        fail('Historical replacement approval changed')
+                    break
+            if not replacement or not renewed(old, replacement, event, checks if key == final else ()):
                 fail('Expected a renewed decision for the recorded approval')
+            if key == ('tests', 'ticket') and key in current:
+                matrix = replacement['inspection']['inputs']
+                if matrix['baseline_revision'] != baseline or matrix['proof']['baseline'] != data['baseline']:
+                    fail('Corrected test baseline differs from final verification')
             expected.append({'path': link, 'binding': old['binding']})
     if data.get('superseded_rounds', []) != expected:
         fail('Superseded decisions must match the recorded approved originals in order')

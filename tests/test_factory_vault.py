@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -153,13 +154,19 @@ PI = (TICKET.replace('DEM-T-001', 'DEM-PI-001').replace('version: 1.4', 'version
 ''')
 
 
+def ticket_project(root):
+    folder = project(root)
+    shutil.copytree(FACTORY.parents[1] / 'obsidian-vault/tickets-system/templates', folder.parent / 'templates')
+    return folder
+
+
 class FactoryVaultTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix='factory vault ')
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name)
         self.root = self.base / 'planning'
-        folder = project(self.root)
+        folder = ticket_project(self.root)
         (folder / 'intakes').mkdir()
         self.intake = folder / 'intakes/DEM-R-001-run-summary.md'
         self.ticket = folder / 'tickets/DEM-T-001-run-summary.md'

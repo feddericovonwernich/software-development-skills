@@ -7,6 +7,7 @@ import test_factory_round
 
 
 class FactoryRetryTest(unittest.TestCase):
+    initial_gate = 'tests'
     setUp = test_factory_round.FactoryRoundTest.setUp
     factory = test_factory_round.FactoryRoundTest.factory
 
@@ -129,7 +130,7 @@ class FactoryRetryTest(unittest.TestCase):
                                 '--writer', 'implementer', '--body', body)
         dispatch = Path(prepared['dispatch'])
         outcome = Path(prepared['outcome'])
-        evidence = 'code/round-01/evidence/compile.txt'
+        evidence = 'tests/round-01/evidence/compile.txt'
         body.write_text('AC1 compiled successfully.\n')
         self.factory('evidence', 'capture', self.record, body, evidence)
         fields = self.root / 'fields.json'

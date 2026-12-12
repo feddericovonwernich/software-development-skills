@@ -33,13 +33,16 @@ class HandoffFixture(unittest.TestCase):
         self.assertEqual((entry['factoryBuild'], entry['factorySourceRevision']), (build, revision))
         return entry
 
-    def publish(self, round_file, role, evidence, *, attempt=1, writer=None, verdict='APPROVED', accept=True, reason=None):
+    def publish(self, round_file, role, evidence, *, attempt=1, writer=None, verdict='APPROVED', accept=True,
+                reason=None, reserve=False):
         writer = writer or f'worker-{role}'
         assignment = f'{role}-{attempt}'
         body = self.root / 'body.md'
         body.write_text('Check AC1 against the bound change.\n')
         prepared = self.factory('dispatch', 'prepare', round_file, role, '--assignment', assignment,
                                 '--attempt', str(attempt), '--writer', writer, '--body', body)
+        if reserve:
+            self.factory('dispatch', 'reserve', prepared['dispatch'], '--digest', prepared['sha256'])
         outcome = Path(prepared['outcome'])
         fields = {'writer': writer, 'status': 'COMPLETE', 'evidence': [evidence] if evidence else []}
         if reason:
@@ -116,8 +119,10 @@ class FactoryHandoffTest(HandoffFixture):
         self.assertEqual(metadata(self.round)['assignments'][-1]['outcome_sha256'], sha)
         self.check_round(self.round)
         self.check_round(self.round, binding='b' * 64, status=1)
-        self.publish(self.round, 'fresh-b', evidence, attempt=2, writer='worker-contextual-a')
-        self.check_round(self.round, status=1)
+        self.factory('dispatch', 'prepare', self.round, 'fresh-b', '--writer', 'worker-contextual-a',
+                     '--assignment', 'duplicate', '--attempt', '2', '--body', self.root / 'body.md',
+                     status=1, violation='review_independence')
+        self.check_round(self.round)
 
     def test_light_latest_completed_rejection_is_a_handoff_not_approval(self):
         light = self.review_round()
@@ -133,15 +138,18 @@ class FactoryHandoffTest(HandoffFixture):
     def test_author_cannot_supply_independent_approval(self):
         light = self.review_round()
         evidence = self.evidence
-        self.publish(light, 'independent', evidence, writer='worker-author')
+        self.factory('dispatch', 'prepare', light, 'independent', '--writer', 'worker-author', '--assignment',
+                     'self', '--attempt', '1', '--body', self.root / 'body.md', status=1, violation='review_independence')
         self.check_round(light, status=1)
 
     def test_post_author_pair_cannot_include_author_or_fixer(self):
         review = self.review_round('architecture', 'full', fixer=True)
         self.publish(review, 'fresh-b', self.evidence)
-        for attempt, writer in enumerate(('worker-author', 'worker-fixer', 'alice'), 1):
-            self.publish(review, 'contextual-a', self.evidence, writer=writer, attempt=attempt)
-            self.check_round(review, status=0 if writer == 'alice' else 1)
+        for writer in ('worker-author', 'worker-fixer'):
+            self.factory('dispatch', 'prepare', review, 'contextual-a', '--writer', writer, '--assignment',
+                         'self', '--attempt', '1', '--body', self.root / 'body.md', status=1, violation='review_independence')
+        self.publish(review, 'contextual-a', self.evidence, writer='alice')
+        self.check_round(review)
 
     def test_unaccepted_original_is_not_a_producer(self):
         review = self.review_round(accept=False)
@@ -151,23 +159,73 @@ class FactoryHandoffTest(HandoffFixture):
     def test_plan_author_must_retain_plan_even_without_execution(self):
         p = Path(self.factory('round', 'create', self.record, 'tests', '1', '--scope', 'plan',
                               '--mode', 'full', '--decision', 'Produce staged plan', '--binding', 'a' * 64)['round'])
-        self.publish(p, 'author', None, accept=False, reason='Plan only; execution not applicable')
+        invalid = self.publish(p, 'author', None, accept=False, reserve=True, reason='Plan only; execution not applicable')
+        raw = invalid.read_bytes()
+        self.factory('handoff', 'accept', p, 'author-1', '1', '--writer', 'worker-author',
+                     '--digest', digest(invalid), status=1)
+        dispatch = invalid.with_name('dispatch.md')
+        retired = self.factory('dispatch', 'settle', dispatch, '--authorized', '--reason', 'Exited; invalid evidence')
+        self.assertEqual(metadata(Path(retired['settlement']))['rejected_sha256'], digest(invalid))
         self.factory('handoff', 'validate', p, 'author-1', '1', status=1)
         plan = self.root / 'plan.md'
         plan.write_text('AC1: verify the empty result through the CLI in slice-01.')
         evidence = self.factory('evidence', 'capture', self.record, plan, 'tests/plan/round-01/evidence/plan.md')
-        self.publish(p, 'author', evidence, attempt=2)
+        self.publish(p, 'author', evidence, attempt=2, reserve=True)
+        self.factory('run', 'resume-check', self.record)
+        attempts = self.factory('assignment', 'reconcile', p)['assignments']
+        self.assertEqual([item['status'] for item in attempts], ['settled', 'validated_outcome'])
+        self.assertEqual(invalid.read_bytes(), raw)
+        invalid.write_bytes(raw + b'changed')
+        self.factory('run', 'resume-check', self.record, status=1)
         self.assertEqual(self.factory('handoff', 'validate', p, 'author-2', '2')['outcome']['evidence'], [evidence])
 
     def test_plan_exception_is_explicit_and_not_executable_proof(self):
+        for role in ('author', 'independent'):
+            self.publish(self.round, role, None, reason='No evidence', accept=False)
+            self.factory('handoff', 'validate', self.round, role + '-1', '1', status=1)
         review = self.review_round('architecture', 'full', plan=True)
         self.approve_round(review, None, reason='Contract only; no executable behavior')
         self.check_round(review)
         self.publish(review, 'fresh-b', None, attempt=2, accept=False)
         self.factory('handoff', 'validate', review, 'fresh-b-2', '2', status=1)
-        for role in ('author', 'independent'):
-            self.publish(self.round, role, None, reason='No evidence', accept=False)
-            self.factory('handoff', 'validate', self.round, role + '-1', '1', status=1)
+
+    def test_retire_unsafe_evidence_not_unsafe_originals(self):
+        evidence = self.capture_evidence(self.round)
+        link = self.delivery / 'linked'
+        link.symlink_to(self.round.parent / 'evidence', target_is_directory=True)
+        for attempt, path in enumerate(('linked/check.log', 'missing.log'), 1):
+            invalid = self.publish(self.round, 'author', {**evidence, 'path': path},
+                                   attempt=attempt, accept=False, reserve=True)
+            dispatch = invalid.with_name('dispatch.md')
+            settle = ('dispatch', 'settle', dispatch, '--authorized', '--reason', 'Writer exited')
+            self.factory('handoff', 'accept', self.round, f'author-{attempt}', str(attempt),
+                         '--writer', 'worker-author', '--digest', digest(invalid), status=1)
+            self.factory(*settle, '--never-launched', status=1)
+            for original in (invalid, dispatch, Path(str(dispatch) + '.launch.json')):
+                saved = original.rename(original.with_suffix('.saved'))
+                original.symlink_to(saved)
+                self.factory(*settle, status=1)
+                original.unlink()
+                saved.rename(original)
+            raw = invalid.read_bytes()
+            result = self.factory(*settle)
+            self.assertEqual(metadata(Path(result['settlement']))['rejected_sha256'], digest(invalid))
+            self.assertEqual(invalid.read_bytes(), raw)
+        self.publish(self.round, 'author', evidence, attempt=3, reserve=True)
+        self.factory('run', 'resume-check', self.record)
+
+    def test_malformed_round_returns_classified_json_before_assignment_lookup(self):
+        review = self.review_round()
+        self.approve_round(review, self.evidence)
+        fields = metadata(review)
+        for key in ('decision', 'binding', 'mode', 'scope', 'round', 'assignments'):
+            with self.subTest(key=key):
+                damaged = fields.copy()
+                del damaged[key]
+                review.write_text('---\n' + yaml.safe_dump(damaged) + '---\n')
+                for args in [('run', 'resume-check', self.record),
+                             ('gate', 'check', review, '--binding', fields['binding'])]:
+                    self.factory(*args, status=1, violation='invalid_round')
 
     def test_validation_checks_unaccepted_verdict_against_dispatch_and_evidence(self):
         evidence = self.capture_evidence(self.round)

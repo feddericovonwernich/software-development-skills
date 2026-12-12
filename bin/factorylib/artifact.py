@@ -68,7 +68,9 @@ def _assignment(record, worktree, gate, scope, round_number, assignment_id=None,
     for key in ("decision", "binding", "mode"):
         if identity[key] != fields.get(key):
             raise Failure("dispatch_identity", "Dispatch identity conflicts with the round record")
-    return {key: identity[key] for key in _IDENTITY}, paths
+    if gate == 'code' and item['role'] in ('author', 'fixer'):
+        identity['approved_tests'] = dispatch.get('approved_tests')
+    return identity, paths
 
 
 def _report_name(number):
@@ -91,7 +93,6 @@ def current_report(opened, brief, *, publishing=False):
         if (any(current.get(k) != opened[k] for k in ('record', 'run', 'ticket')) or not body.strip()
                 or current.get('writer') != brief.get('owner') or current.get('status') not in ('COMPLETE', 'BLOCKED')):
             raise Failure('invalid_report', 'Invalid verification report identity or disposition')
-    if current:
         from .handoff import _evidence
         _evidence(current.get('evidence', []), root)
     if not publishing and (root / _report_name(len(reports) + 1)).exists():

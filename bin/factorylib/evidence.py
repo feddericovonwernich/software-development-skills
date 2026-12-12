@@ -18,11 +18,11 @@ def _digest(value):
         raise Failure("invalid_digest", "SHA-256 must be 64 lowercase hexadecimal characters")
 
 
-def _reject_symlinks(path, message):
+def _reject_symlinks(path, message, *, code="unsafe_path"):
     current = Path(path).absolute()
     for item in reversed((current, *current.parents)):
         if item.is_symlink():
-            raise Failure("unsafe_path", message)
+            raise Failure(code, message)
 
 
 def _round_dir(record, relative, leaf, worktree):

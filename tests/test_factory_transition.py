@@ -9,6 +9,7 @@ import test_factory_vault
 class FactoryTransitionTest(unittest.TestCase):
     setUp = test_factory_vault.FactoryVaultTest.setUp
     snapshot = test_factory_vault.FactoryVaultTest.snapshot
+    validate = test_factory_vault.FactoryVaultTest.validate
 
     def transition(self, target, reason, *flags, error=None):
         before = self.snapshot()
@@ -34,6 +35,43 @@ class FactoryTransitionTest(unittest.TestCase):
             self.assertEqual(self.intake.read_bytes(), before[self.intake][1])
         else:
             self.assertFalse(self.intake.exists())
+
+    def test_missing_checklist_members_and_empty_steps_cannot_start(self):
+        original = self.ticket.read_text()
+        duplicate = original.split('- [x]', 1)[0] + '- [x] Traceability mode is set.\n' * 11
+        for text in (duplicate, original.replace('Given two local runs', 'Given'),
+                     original.replace('When the operator opens Summary', 'When \t'),
+                     original.replace('Then the count is two', 'Then\n  Then the count is two')):
+            with self.subTest(ticket=text):
+                self.ticket.write_text(text)
+                self.validate('ticket', 'DEM-T-001', 1)
+                self.transition('In Progress', 'Start', '--authorize', '--preflight', error='invalid_ticket')
+        self.ticket.write_text(original)
+        self.validate('ticket', 'DEM-T-001')
+        self.transition('In Progress', 'Start', '--authorize', '--preflight')
+
+    def test_invalid_status_returns_json_without_mutation(self):
+        original = self.ticket.read_text()
+        for status in ('[Ready]', '{state: Ready}', 'null', 'true', 'Unknown'):
+            with self.subTest(status=status):
+                self.ticket.write_text(original.replace('status: Ready', 'status: ' + status))
+                self.validate('ticket', 'DEM-T-001', 1)
+                self.transition('In Progress', 'Start', '--authorize', '--preflight', error='invalid_ticket')
+        self.ticket.write_text(original)
+        self.transition('In Progress', 'Start', '--authorize', '--preflight')
+
+    def test_scalar_transition_preserves_block_and_inline_comments(self):
+        original = self.ticket.read_text()
+        for value in ('|-\n  Ready', '>- # Ops\n  Ready', 'Ready  # Ops owns this transition'):
+            with self.subTest(value=value):
+                text = original.replace('status: Ready', 'status: ' + value)
+                self.ticket.write_bytes(text.replace('\n', '\r\n').encode())
+                result = subprocess.run([FACTORY, '--root', self.root, 'ticket', 'transition', 'demo',
+                                         'DEM-T-001', '--to', 'In Progress', '--preflight', '--authorize',
+                                         '--reason', 'Start'], capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                expected = text.replace(value, value.replace('Ready', 'In Progress'), 1)
+                self.assertEqual(self.ticket.read_bytes(), expected.replace('\n', '\r\n').encode())
 
     def test_start_requires_authority_reason_preflight_and_readiness(self):
         self.transition('In Progress', 'Start delivery', '--preflight', error='authorization_required')

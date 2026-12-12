@@ -27,6 +27,8 @@ Application lifecycle: `<recorded stage, core outcome, agreed operating boundari
 
 ## Inputs and versions
 
+Full implementation: use a non-owner author or fixer. Check generated `approved_tests` against the whole or slice decision, matrix binding and both accepted verdict originals before editing. Stop on drift.
+
 - `<allowed path + exact revision or digest; why needed>`
 
 For a fresh reviewer, include only current requirements, scoped artifact, current technical evidence, and the shared lifecycle policy with the current stage, core outcome and operating boundaries. For scope and ownership review, explicitly allowlist version-bound relevant sibling acceptance criteria and ownership as current requirements and relevant existing implementation evidence; if no siblings apply, record that determination. Use clean excerpts bound to their sources when complete files or links expose review history. Supply clean, version-bound lifecycle context without links to review history. Explicitly allowlist any clean packet files reached through links. Check links and attachments transitively; exclude orchestration indexes, earlier verdicts, findings, old dispatches, and feedback. Fresh reviewers receive identical inputs and technical evidence; omit prior verdicts and history.

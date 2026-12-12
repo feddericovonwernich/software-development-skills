@@ -3,28 +3,35 @@
 from pathlib import Path
 import re
 
-from .binding import inspect_binding
 from .dispatch import launch_status
 from .core import Failure, load_note, result
-from .handoff import _evidence, _round, _validate, plan_review
+from .handoff import _round, _validate, check_writer, contributes, plan_review, retained_inputs, writer_ledger
+from .round import accepted_inputs, validate_history
 
 
 def _producers(path, fields, opened, tree, inputs):
     brief, _ = load_note(Path(opened['ticket_run']))
+    validate_history(brief)
     links = brief.get('rounds')
     if (brief.get('record') != fields['record'] or brief.get('run') != fields['run'] or
             brief.get('ticket') != fields['ticket'] or not isinstance(links, list) or str(path) not in links):
         raise Failure('invalid_brief', 'Review is not linked to its ticket brief')
     root = Path(opened['delivery_root'])
     writers, originals, roles = set(), [], set()
-    for link in links[:links.index(str(path))]:
-        if not isinstance(link, str) or not Path(link).is_relative_to(root) or Path(link).resolve() != Path(link):
-            raise Failure('invalid_round', 'Unsafe producer round link')
-        prior, _ = load_note(Path(link))
+    tests = production = None
+    production_evidence, history = [], []
+    for index, link in enumerate(links[:links.index(str(path))]):
+        prior = writer_ledger(link, root, fields['record'])
+        relevant = contributes(prior, fields)
+        for item in prior['assignments']:
+            if relevant and item.get('role') in ('author', 'fixer', 'verifier'):
+                correcting = any(e['test_correction'] and index >= e['after_rounds'] for e in brief['renewals'])
+                check_writer(prior, item['role'], item.get('writer'), history, correcting)
+            history.append((prior['gate'], prior['scope'], item))
+        if fields['gate'] == 'code' and prior.get('gate') == 'tests' and prior.get('scope') == fields['scope']:
+            tests = {'path': link, **accepted_inputs(prior)} if prior.get('manifest') else None
         same = (prior.get('gate'), prior.get('scope')) == (fields['gate'], fields['scope'])
-        carried = (fields['gate'] == 'code' and prior.get('scope') == 'ticket' and
-                   prior.get('gate') in ('final', 'code'))
-        if not same and not carried:
+        if not relevant:
             continue
         prior, _, _, _ = _round(link, tree)
         if prior['record'] != fields['record'] or (same and prior['round'] >= fields['round']):
@@ -44,8 +51,20 @@ def _producers(path, fields, opened, tree, inputs):
                 raise Failure('unaccepted_handoff', 'Producer original was never accepted')
             outcome, digest = _validate(link, item['assignment'], item['attempt'], tree)
             if outcome['status'] == 'COMPLETE':
+                if fields['gate'] == 'code' and item['role'] in ('author', 'fixer'):
+                    if item['writer'] == brief['owner']:
+                        raise Failure('implementation_owner', 'Full implementation cannot be authored by the orchestrator')
+                    if same:
+                        production = outcome.get('approved_tests')
+                        if (not tests or not isinstance(production, dict) or production.get('path') != tests['path']
+                                or production.get('binding') != tests['binding']
+                                or not isinstance(production.get('verdicts'), list) or len(production['verdicts']) < 2
+                                or production['verdicts'] != tests['verdicts'][:len(production['verdicts'])]):
+                            raise Failure('invalid_gate', 'Implementation lacks its prior approved test decision')
                 if same:
                     roles.add(item['role'])
+                    if item['role'] in ('author', 'fixer'):
+                        production_evidence.append((index, item['role'], outcome['evidence']))
                 originals.append({'path': Path(item['outcome']).relative_to(root).as_posix(), 'sha256': digest})
     if fields.get('checklist'):
         if fields['gate'] != 'final' or roles - {'verifier'}:
@@ -53,9 +72,11 @@ def _producers(path, fields, opened, tree, inputs):
         writers.add(brief['owner'])
     elif not roles.intersection({'author', 'fixer'}) and fields['scope'] != 'cumulative':
         raise Failure('unaccepted_handoff', 'Review requires an accepted producing round')
+    if fields['gate'] == 'code' and fields['scope'] != 'cumulative' and (not tests or production != tests):
+        raise Failure('invalid_gate', 'Implementation must consume the current test decision and both verdicts')
     if inputs.get('producers', []) != originals:
         raise Failure('unaccepted_handoff', 'Binding must link the accepted producing originals in brief order')
-    return writers
+    return writers, production_evidence, history
 
 
 def check_round(path: Path, expected_binding=None):
@@ -86,19 +107,21 @@ def check_round(path: Path, expected_binding=None):
     reviewers = {'independent'} if fields['mode'] == 'light' else {'contextual-a', 'fresh-b'}
     if set(latest).intersection({'independent', 'contextual-a', 'fresh-b'}) != reviewers:
         raise Failure('review_seats', 'Review seats do not match the selected mode')
-    manifest = fields.get('manifest')
-    if (set(latest) != reviewers or not isinstance(manifest, str) or Path(manifest).resolve() != Path(manifest)
-            or not Path(manifest).is_relative_to(opened['delivery_root'])):
+    inspection = retained_inputs(fields, Path(opened['delivery_root']))
+    if set(latest) != reviewers or inspection is None:
         raise Failure('invalid_round', 'Use a distinct post-author review with a retained binding manifest')
-    inspection = inspect_binding(fields['record'], manifest, expected_binding)
+    for item in assignments:
+        if item is not latest[item['role']] and item.get('outcome_sha256'):
+            _validate(path, item['assignment'], item['attempt'], tree)
     inputs = inspection['inputs']
     if not inputs['requirements'] or not inputs['artifact'] or (not inputs['evidence'] and not plan_review(fields)):
         raise Failure('invalid_evidence', 'Review requires retained requirements, artifact and applicable evidence')
-    authors = _producers(path, fields, opened, tree, inputs)
+    authors, production_evidence, history = _producers(path, fields, opened, tree, inputs)
     reviewer_writers = [latest[role]['writer'] for role in reviewers]
     if len(set(reviewer_writers)) != len(reviewer_writers) or authors.intersection(reviewer_writers):
         raise Failure('review_independence', 'Reviewers must be distinct and independent of authors, fixers and verifiers')
     for role, item in latest.items():
+        check_writer(fields, role, item['writer'], history)
         outcome, digest = _validate(path, item['assignment'], item['attempt'], tree)
         if item.get('outcome_sha256') != digest:
             raise Failure('unaccepted_handoff', 'Latest handoff must be explicitly accepted')
@@ -107,8 +130,8 @@ def check_round(path: Path, expected_binding=None):
         for item in outcome.get('evidence', []):
             if {'path': item['path'], 'sha256': item['sha256']} not in inputs['evidence']:
                 raise Failure('invalid_evidence', 'Reviewer evidence is outside the reviewed binding')
-    _evidence(fields.get('evidence', []), Path(opened['delivery_root']))
-    return {**fields, 'inspection': inspection, 'producer_writers': sorted(authors)}
+    return {**fields, 'inspection': inspection, 'producer_writers': sorted(authors),
+            'production_evidence': production_evidence}
 
 
 def check(args):
