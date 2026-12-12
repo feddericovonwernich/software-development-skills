@@ -18,17 +18,17 @@ The [audit](skills-determinism-audit.md) counted 39 deterministic, 32 hybrid and
 
 | Measure | Before | After |
 |---|---:|---:|
-| Nine SKILL.md files plus shared workflow, bytes | 155,503 | 119,753 |
-| All Markdown under skills/software-development, bytes | 239,576 | 217,650 |
+| Nine SKILL.md files plus shared workflow, bytes | 155,503 | 120,296 |
+| All Markdown under skills/software-development, bytes | 239,576 | 218,193 |
 | Readiness probe: tool calls | 12 | 9 |
 | Readiness probe: model turns | 6 | 7 |
 | Readiness probe: input tokens including cache reads | 79,853 | 41,503 |
 | Readiness probe: output tokens | 627 | 484 |
 | Readiness probe: OMP estimated USD | 0.004509 | 0.001812 |
 
-The entry files and workflow shrank **23.0%**, below the plan's 35–50% directional target. All skill Markdown shrank **9.2%**. Bytes include policy and examples, not just procedures. The second count includes references and templates but excludes the separately installed [record](factory-records.md) and closure guides.
+The entry files and workflow shrank **22.6%**, below the plan's 35–50% directional target. All skill Markdown shrank **8.9%**. Bytes include policy and examples, not just procedures. The second count includes references and templates but excludes the separately installed [record](factory-records.md) and closure guides.
 
-The reviewed commit `67129f7a1159bcfdf44033947890b860f848c1a3` measured 119,700 and 217,597 bytes respectively. “After” for bytes is the working tree after review 17 fixes on that commit, identified by the checksum-list SHA-256 `6943993a69317c4760adc6f51bc9bd0e327b4f3dc32e53ff94a46ac45c553b22`. Reproduce from the source root (outputs file count, entry bytes, all Markdown bytes):
+The reviewed commit `67129f7a1159bcfdf44033947890b860f848c1a3` measured 119,700 and 217,597 bytes respectively. “After” includes blocked replacement scheduling, identified by the checksum-list SHA-256 `d85672d47a16a587bcf3db3411289fcc6e34335371047eca09841f01b1c16154`. Reproduce from the source root (outputs file count, entry bytes, all Markdown bytes):
 
 ```sh
 for rev in 398b94e 67129f7a1159bcfdf44033947890b860f848c1a3; do

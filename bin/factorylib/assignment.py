@@ -57,7 +57,7 @@ def _dispatches(factory_run, run, ticket):
     return found
 
 
-def _launch(path):
+def _launch(path, expected=None):
     claim = Path(str(path) + '.launch.json')
     if not (claim.is_symlink() or claim.exists()):
         return False, False
@@ -65,7 +65,10 @@ def _launch(path):
         return True, True
     try:
         data = json.loads(claim.read_text(encoding='utf-8'))
-        return True, not isinstance(data, dict) or data.get('state') == 'unknown' or data.get('status') == 'unknown'
+        if not isinstance(data, dict) or data.get('state') == 'unknown' or data.get('status') == 'unknown':
+            return True, True
+        return True, expected is not None and any(data.get(k) != v for k, v in expected.items()
+                                                  if k != 'assignment' or k in data)
     except (OSError, UnicodeError, ValueError):
         return True, True
 
@@ -137,6 +140,23 @@ def _repository(path, branch=None):
 
 
 def inspect_ticket(args):
+    ticket = _inspect_ticket(args)
+    if args.attempt > 1:
+        from .ticket import planning_requirements
+        opened = layout('open', ticket['record'])
+        fields, _ = load_note(Path(ticket['dispatch']))
+        planning = planning_requirements(opened)
+        brief = Path(opened['ticket_run'])
+        if brief.is_file() and load_note(brief)[0].get('planning') != planning:
+            raise Failure('invalid_resume', 'Planning ticket differs from the pinned brief')
+        if ('resume_outcome_sha256' in fields or
+                planning and load_note(Path(planning['path']))[0].get('status') == 'Blocked'):
+            blocked_resume(opened, fields.get('resume_outcome_sha256'), replacement=ticket,
+                           allow_pi=fields.get('pi_authorized') is True)
+    return ticket
+
+
+def _inspect_ticket(args):
     component(args.run)
     component(args.ticket)
     factory_run = str(Path(args.factory_run).absolute())
@@ -238,7 +258,11 @@ def reconcile_ticket(args):
             dispatch_fields.get('factory_run') != opened['factory_run'] or
             dispatch_fields.get('record') != paths['record'] or dispatch_fields.get('outcome') != paths['outcome']):
         raise Failure('dispatch_identity', 'Ticket dispatch identity does not match its pinned path')
-    claimed, claim_unknown = _launch(dispatch)
+    expected = None
+    if getattr(args, 'require_claim', False):
+        expected = {'dispatch': str(dispatch), 'record': paths['record'], 'outcome': paths['outcome'],
+                    'name': writer, 'assignment': assignment}
+    claimed, claim_unknown = _launch(dispatch, expected)
     outcome = Path(paths['outcome'])
     data = {'run': args.run, 'ticket': args.ticket, 'attempt': args.attempt,
             'assignment': assignment, 'writer': writer, 'dispatch': str(dispatch),
@@ -264,6 +288,7 @@ def reconcile_ticket(args):
         identity = {'run': args.run, 'ticket': args.ticket, 'assignment': assignment,
                     'attempt': args.attempt}
         if (type(outcome_fields.get('attempt')) is not int or outcome_fields.get('status') not in ('COMPLETE', 'BLOCKED')
+                or outcome_fields.get('record', paths['record']) != paths['record']
                 or any(outcome_fields.get(key) != value for key, value in identity.items()) or outcome_writer != writer):
             status = 'invalid_outcome'
             violations.append({'code': 'outcome_identity', 'message': 'Ticket outcome conflicts with its dispatch'})
@@ -272,6 +297,57 @@ def reconcile_ticket(args):
             data['outcome_status'] = outcome_fields['status']
     data['status'] = status
     return result(data, judgment_required=('Verify live assignment state, original outcome meaning and delivery evidence; matching records do not establish authority or completion.',), violations=violations)
+
+
+def blocked_resume(opened, outcome_sha256, *, replacement=None, allow_pi=False):
+    """Check the current owner before scheduling and again before transferring the pin."""
+    from .ticket import validate
+    if not opened['factory_run'] or not outcome_sha256:
+        raise Failure('invalid_resume', 'Expected a factory pin and retained blocked outcome digest')
+    root = Path(opened['planning_root'])
+    checked = resume_check(SimpleNamespace(record=opened['record'], root=Path(opened['worktree'])))
+    data = checked['data']
+    owner = data['ownership'][-1]
+    report = data['report']
+    brief, _ = load_note(Path(opened['ticket_run']))
+    if (not checked['ok'] or not data['planning'] or not report or report['status'] != 'BLOCKED'
+            or report['writer'] != owner['owner'] or 'attempt' not in owner
+            or len(brief['reports']) <= owner['after_reports']
+            or brief['reports'][-1].get('after_rounds') != len(data['rounds'])
+            or any(a['launchState'] not in ('accepted', 'settled') and Path(a['outcome']).exists()
+                   for r in data['rounds'] for a in r['assignments'])):
+        raise Failure('invalid_resume', 'Expected a reconciled run with a current owner and BLOCKED report')
+    path = Path(data['planning']['path'])
+    meta, _ = load_note(path)
+    if meta.get('status') != 'Blocked':
+        raise Failure('invalid_resume', 'Planning ticket is not Blocked')
+    validation = validate(SimpleNamespace(root=root, slug=path.parent.parent.name, id=opened['ticket'],
+                                          resume=True, allow_pi=allow_pi))
+    if not validation['ok'] or validation['data']['path'] != str(path):
+        raise Failure('invalid_resume', 'Pinned planning ticket failed resume validation')
+
+    scope = {k: opened[k] for k in ('factory_run', 'run', 'ticket')}
+    attempts = _dispatches(**scope)
+    latest = owner['attempt']
+    if replacement:
+        latest += 1
+        if replacement['attempt'] != latest or replacement['orchestrator'] == owner['owner']:
+            raise Failure('invalid_resume', 'Expected a distinct replacement on the next attempt')
+    directory = Path(opened['record']).parent
+    claims = {row[1].name + '.launch.json' for row in attempts}
+    outcomes = {Path(row[5]['outcome']).name for row in attempts if row[0] <= owner['attempt']}
+    if (max((row[0] for row in attempts), default=0) != latest or len({row[3] for row in attempts}) != len(attempts)
+            or any(p.name not in claims for p in directory.glob('ticket-dispatch*.md.launch.json'))
+            or any(p.name not in outcomes for p in directory.glob('outcome-*.md'))):
+        raise Failure('invalid_resume', 'Stale or ambiguous ticket assignment')
+    args = SimpleNamespace(**scope, root=root, attempt=owner['attempt'], worktree=opened['worktree'],
+                           dispatch_sha256=owner['sha256'], outcome_sha256=outcome_sha256, require_claim=True)
+    prior = _inspect_ticket(args)
+    matched = reconcile_ticket(args)
+    if (not matched['ok'] or not matched['data']['launch_claim_present']
+            or matched['data'].get('outcome_status') != 'BLOCKED'):
+        raise Failure('invalid_resume', 'Expected the original launch claim and matched BLOCKED outcome')
+    return prior, checked['judgment_required'] + validation['judgment_required'] + matched['judgment_required']
 
 
 def _attempt(value):

@@ -87,6 +87,19 @@ The scheduling manifest requires `limit`, `tickets`, and `holds`. Each ticket ha
 
 `inspect` reports candidates and conflicts; `check` validates only the supplied selected set. Neither chooses a business objective. Independently verify confirmation, planning evidence, scope, effect holds, priority, and every `judgment_required` item.
 
+### Blocked replacement
+
+Before writing a replacement dispatch, refresh the snapshot and check the entire selection against the planning checkout:
+
+```sh
+"$F" --root "$PLANNING" schedule check "$MANIFEST" --ticket "$ID" \
+  --resume-blocked "$RECORD" "$ATTEMPT" "$DISPATCH_SHA" "$OUTCOME_SHA"
+```
+
+Repeat the option once per selected Blocked ticket. Use its canonical factory `delivery.json`, current owner attempt and independently retained dispatch and outcome SHA-256 values. Only `check` admits this exception. It verifies the pin, repository and branch, current ownership, original launch claim, matched BLOCKED outcome, blocked report, run reconciliation and planning `ticket validate --resume`. It does not reserve capacity, prove inactivity, resolve a blocker or authorize a replacement.
+
+After success and independent authorization, publish the next numbered structured dispatch on that pin with a new assignment and orchestrator. Include `resume_outcome_sha256: "OUTCOME_SHA"` in its frontmatter (also `pi_authorized: true` only for separately authorized PI work). Inspection and handover recheck the predecessor against this digest and the dispatch digest retained in the brief. Stop on drift. Bind applicable answers to the replacement. Only resume In Progress after the Blocked Gate and preflight pass; never relabel Ready.
+
 ### Process feedback
 
 One original `<assignment>.md` per authorized assignment has YAML frontmatter `assignment`, `writer`, `run`, `ticket`, `role`, and a nonempty `entries` list. Each entry contains `id` (`<assignment>:<positive-sequence>`), `actor_role` (`<writer>/<role>`), `run`, `ticket`, `observation`, `impact`, `affected_tool`, and optional `suggestion`. Validation compares file identity to an assignments JSON object:

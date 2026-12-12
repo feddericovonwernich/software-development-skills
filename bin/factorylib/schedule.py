@@ -4,6 +4,8 @@ from itertools import combinations
 import json
 from pathlib import Path
 
+from ._layout import layout
+from .assignment import blocked_resume
 from .core import Failure, component, result
 
 
@@ -98,6 +100,22 @@ def inspect(args):
     active = [ticket for ticket in tickets if ticket[0]['active']]
     by_id = {ticket[0]['id']: ticket[0] for ticket in tickets}
     available = max(0, limit - len(active))
+    resumed = {}
+    judgments = ['Verify scope, dependency evidence, authorization, external holds and business priority independently.']
+    for record, attempt, dispatch_sha, outcome_sha in getattr(args, 'resume_blocked', ()):
+        opened = layout('open', record)
+        identifier = opened['ticket']
+        item = by_id.get(identifier)
+        if (opened['planning_root'] != str(args.root) or identifier not in args.ticket or identifier in resumed
+                or not item or item['status'] != 'Blocked'):
+            raise Failure('invalid_resume', 'Expected one matching selected Blocked ticket per planning pin')
+        prior, pending = blocked_resume(opened, outcome_sha, allow_pi=item['pi_authorized'])
+        if str(prior['attempt']) != attempt or prior['sha256'] != dispatch_sha:
+            raise Failure('invalid_resume', 'Attempt or dispatch digest differs from current ownership')
+        resumed[identifier] = prior
+        judgments.extend(pending)
+    if resumed:
+        judgments.append('Verify the old writer cannot act, the blocker is resolved and replacement is authorized.')
     held = {}
     eligible = []
     conflicts = []
@@ -113,7 +131,7 @@ def inspect(args):
             reasons.append('already active')
         elif available == 0:
             reasons.append('no available slots')
-        if item['status'] != 'Ready':
+        if item['status'] != 'Ready' and identifier not in resumed:
             reasons.append('ticket is not Ready')
         if not item['confirmed']:
             reasons.append('intake is not confirmed')
@@ -143,8 +161,8 @@ def inspect(args):
         else:
             eligible.append(identifier)
     return result({'limit': limit, 'active': [t[0]['id'] for t in active], 'available_slots': available,
-                   'eligible': eligible, 'held': held, 'conflicts': conflicts},
-                  judgment_required=('Verify scope, dependency evidence, authorization, external holds and business priority independently.',))
+                   'eligible': eligible, 'held': held, 'conflicts': conflicts,
+                   **({'resumed': resumed} if resumed else {})}, judgment_required=judgments)
 
 
 def check(args):
@@ -179,4 +197,6 @@ def register(parser):
     action = actions.add_parser('check')
     action.add_argument('manifest')
     action.add_argument('--ticket', action='append', required=True)
+    action.add_argument('--resume-blocked', action='append', nargs=4, default=[],
+                        metavar=('RECORD', 'ATTEMPT', 'DISPATCH_SHA', 'OUTCOME_SHA'))
     action.set_defaults(handler=check)

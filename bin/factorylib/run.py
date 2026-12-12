@@ -70,9 +70,10 @@ def handover(args):
         if args.attempt != max((row[0] for row in attempts), default=0):
             raise Failure('dispatch_identity', 'Use the latest ticket assignment')
         history = brief.get('ownership') or [owner_record(opened, 1, 0)]
+        if args.attempt <= history[-1]['attempt']:
+            raise Failure('dispatch_identity', 'Replacement attempt must advance current ownership')
         entry = owner_record(opened, args.attempt, len(brief['reports']))
-        if (entry['owner'] != args.owner or entry['sha256'] != args.dispatch_sha256
-                or args.attempt <= history[-1]['attempt']):
+        if entry['owner'] != args.owner or entry['sha256'] != args.dispatch_sha256:
             raise Failure('dispatch_identity', 'Replacement identity, digest or attempt mismatch')
         for link in brief['rounds']:
             ledger = writer_ledger(link, path.parent, opened['record'])

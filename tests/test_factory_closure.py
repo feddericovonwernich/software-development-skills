@@ -1908,7 +1908,7 @@ class FactoryClosureTest(HandoffFixture):
         self.assertEqual(list(metadata(original)['approved_inputs']), [rounds[-1]['path']])
         self.gate(docs)
 
-    def test_separate_planning_done_after_block_rejection_snapshot_and_checkpoint(self):
+    def blocked_factory(self):
         # A new delivery pin explicitly associates a different Git repository.
         planning = self.root / 'planning'
         folder = ticket_project(planning)
@@ -1925,12 +1925,12 @@ class FactoryClosureTest(HandoffFixture):
         directory.mkdir()
         branch = subprocess.check_output(['git', 'branch', '--show-current'], cwd=self.root, text=True).strip()
 
-        def assignment(attempt, owner):
+        def assignment(attempt, owner, **extra):
             dispatch = directory / ('ticket-dispatch.md' if attempt == 1 else f'ticket-dispatch-{attempt:02}.md')
             fields = dict(run='run-2', ticket='DEM-T-001', assignment=f'ticket-{attempt}', attempt=attempt,
                           writer='factory', orchestrator=owner, factory_run=str(index), repository=str(self.root),
                           record=str(directory / 'delivery.json'), outcome=str(directory / f'outcome-{attempt:02}.md'),
-                          branch=branch, base=self.base)
+                          branch=branch, base=self.base, **extra)
             dispatch.write_text('---\n' + yaml.safe_dump(fields) + '---\nDeliver summary counts.\n')
             return dispatch
 
@@ -1950,9 +1950,86 @@ class FactoryClosureTest(HandoffFixture):
         transition('In Progress')
         transition('Blocked')
         blocked = self.report(status='BLOCKED')
+        claim = Path(str(original) + '.launch.json')
+        outcome = directory / 'outcome-01.md'
+        claim.write_text(json.dumps(dict(dispatch=str(original), record=str(self.record),
+                                         name=self.owner, outcome=str(outcome))))
+        fields = dict(run='run-2', ticket='DEM-T-001', assignment='ticket-1', attempt=1,
+                      writer=self.owner, record=str(self.record), status='BLOCKED')
+        outcome.write_text('---\n' + yaml.safe_dump(fields) + '---\nWaiting for verification.\n')
+        return planning, ticket, original, blocked, outcome, assignment, transition
+
+    def test_schedule_blocked_requires_current_reconciled_pin_and_normal_gates(self):
+        planning, ticket, original, blocked, outcome, assignment, _ = self.blocked_factory()
+        manifest = planning / 'schedule.json'
+        item = dict(id='DEM-T-001', status='Blocked', queue=None, confirmed=True, planning_verified=True,
+                    active=False, pi_authorized=False, dependencies=[], writes=[str(ticket)], effects=['demo'])
+        resume = ['--resume-blocked', self.record, '1', digest(original), digest(outcome)]
+
+        def check(*flags, expected=1, holds=(), others=(), **changes):
+            manifest.write_text(json.dumps(dict(limit=2, tickets=[dict(item, **changes), *others], holds=holds)))
+            proc = subprocess.run([FACTORY, '--root', planning, 'schedule', 'check', manifest,
+                                   '--ticket', item['id'], *flags], capture_output=True, timeout=10)
+            self.assertEqual(proc.returncode, expected, proc.stdout + proc.stderr)
+            return json.loads(proc.stdout)['data']
+
+        check()
+        self.assertEqual(check(*resume, expected=0)['resumed'][item['id']]['record'], str(self.record))
+        check(*resume, *resume)
+        for changes in (dict(active=True), dict(confirmed=False), dict(planning_verified=False),
+                        dict(queue='process-improvement'), dict(dependencies=[dict(id='dep', verified=False)]),
+                        dict(holds=[dict(attempt='demo-1', state='unknown', effects=['demo'])]),
+                        dict(others=[dict(item, id='active', active=True)])):
+            with self.subTest(changes=changes):
+                self.assertIn(item['id'], check(*resume, **changes)['held'])
+        for state in ('Ready', 'In Progress', 'Draft', 'Done'):
+            check(*resume, status=state)
+        other = dict(item, id='other', status='Ready', writes=[], effects=[])
+        check(*resume, id='wrong')
+        check(*resume, others=[dict(other, active=True), dict(other, id='third', active=True)])
+        check(*resume, '--ticket', 'other', others=[dict(other, effects=['demo'])])
+        check(*resume, '--ticket', 'other', others=[other], expected=0)
+        for i, bad in enumerate((self.record.with_name('missing.json'), '2', '0' * 64, '1' * 64), 1):
+            check(*resume[:i], bad, *resume[i+1:])
+        claim = Path(str(original) + '.launch.json')
+        identity = json.loads(claim.read_text())
+        for path, changed in ((claim, json.dumps(dict(identity, state='unknown')).encode()),
+                              (claim, json.dumps(dict(identity, name='another')).encode()),
+                              (claim, b'{}'), (claim, None),
+                              (outcome, None), (original, original.read_bytes() + b'drift'),
+                              (blocked, blocked.read_bytes() + b'drift'),
+                              (ticket, ticket.read_bytes().replace(b'status: Blocked', b'status: Ready'))):
+            with self.subTest(path=path):
+                saved = path.read_bytes()
+                if changed is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(changed)
+                check(*resume)
+                path.write_bytes(saved)
+        saved = outcome.read_bytes()
+        for changed in (saved.replace(b'BLOCKED', b'COMPLETE'), saved.replace(b'ticket-1', b'ticket-2')):
+            outcome.write_bytes(changed)
+            check(*resume[:-1], digest(outcome))
+        outcome.write_bytes(saved)
+        self.factory('hold', 'record', self.record, 'unknown-demo', '--effect', 'demo')
+        check(*resume)
+        proof = self.retain('resolution.log', 'No submission occurred')
+        self.factory('hold', 'resolve', self.record, 'unknown-demo', '--authorized',
+                     '--evidence', proof['path'], '--sha256', proof['sha256'])
+        replacement = assignment(2, 'replacement')
+        check(*resume)
+        handover = ('run', 'handover', self.record, '--attempt', '2', '--owner', 'replacement', '--dispatch-sha256')
+        self.factory(*handover, digest(replacement), status=1, violation='invalid_resume')
+        assignment(2, 'replacement', resume_outcome_sha256=digest(outcome))
+        outcome.write_bytes(saved + b'drift')
+        self.factory(*handover, digest(replacement), status=1, violation='invalid_resume')
+
+    def test_separate_planning_done_after_block_rejection_snapshot_and_checkpoint(self):
+        _, ticket, original, blocked, outcome, assignment, transition = self.blocked_factory()
         retained = blocked.read_bytes()
         self.assertEqual(self.factory('run', 'resume-check', self.record)['report']['status'], 'BLOCKED')
-        replacement = assignment(2, 'replacement')
+        replacement = assignment(2, 'replacement', resume_outcome_sha256=digest(outcome))
         handover = ('run', 'handover', self.record, '--attempt', '2', '--owner', 'replacement', '--dispatch-sha256')
         self.factory(*handover, digest(original), status=1, violation='dispatch_identity')
         self.factory(*handover, digest(replacement))
