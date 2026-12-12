@@ -38,9 +38,8 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   writeFileSync(instructions, 'Implement AC1.\n');
   const data = (...args: string[]) => JSON.parse(command(cli, '--root', cwd, ...args)).data;
   data('run', 'init', run, ticket);
-  const [round_record, otherRound] = ['1', '2'].map(number =>
-    data('round', 'create', record, 'architecture', number, '--mode', 'full',
-      '--decision', 'Does the change satisfy AC1?', '--binding', 'a'.repeat(64)).round);
+  const production = ['--mode', 'full', '--decision', 'Does the change satisfy AC1?', '--binding', 'a'.repeat(64)];
+  const round_record = data('round', 'create', record, 'architecture', '1', ...production).round;
   const { dispatch, outcome } = data('dispatch', 'prepare', round_record, 'author', '--assignment', 'code-author',
     '--attempt', '1', '--writer', 'implementer', '--body', instructions, '--prerequisite', 'compile');
 
@@ -59,9 +58,9 @@ test('herdr_spawn checks structured identity and round before reserving a worker
     tool.execute('call', tool.parameters.parse({ dispatch, workflow_version: 'sdlc-v1', workflow_mode: 'full', ...params }),
       undefined, undefined, { cwd }));
 
-  const competing = data('dispatch', 'prepare', otherRound, 'author', '--assignment', 'duplicate',
-    '--attempt', '1', '--writer', 'other', '--body', instructions, '--prerequisite', 'compile');
-  const held = data('dispatch', 'prepare', otherRound, 'author', '--assignment', 'r2',
+  const stale = data('dispatch', 'prepare', round_record, 'fixer', '--assignment', 'obsolete',
+    '--attempt', '1', '--writer', 'fixer', '--body', instructions, '--prerequisite', 'repair');
+  const held = data('dispatch', 'prepare', round_record, 'verifier', '--assignment', 'r2',
     '--attempt', '2', '--writer', 'second', '--body', instructions, '--prerequisite', 'check');
   data('retry', 'record', record, 'check', '--assignment', 'r2', '--attempt', '2', '--disposition', 'unknown');
   const external: string[][] = [];
@@ -77,18 +76,23 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   }) as typeof Bun.spawn);
   const identity = { name: 'implementer', assignment_id: 'code-author', gate: 'architecture', round: '1',
     attempt: '1', assignment_role: 'planner' };
-  await expect(execute({ name: 'second', dispatch: held.dispatch, round_record: otherRound })).rejects.toThrow('retry_held');
+  await expect(execute({ name: 'second', dispatch: held.dispatch, round_record })).rejects.toThrow('retry_held');
   expect(existsSync(`${held.dispatch}.launch.json`)).toBe(false);
   await expect(execute({ ...identity, round_record, assignment_id: 'another-author' })).rejects.toThrow();
-  await expect(execute({ ...identity, round_record: otherRound })).rejects.toThrow();
+  await expect(execute({ ...identity, round_record: record })).rejects.toThrow();
   expect(external).toEqual([]);
   await expect(execute({ ...identity, round_record, workflow_version: 'round-first-v1' })).rejects.toThrow('workflow_version');
   await execute({ ...identity, round_record, role: 'planning' });
   const launched = external.length;
+  const otherRound = data('round', 'create', record, 'architecture', '2', ...production).round;
+  const competing = data('dispatch', 'prepare', otherRound, 'author', '--assignment', 'duplicate',
+    '--attempt', '1', '--writer', 'other', '--body', instructions, '--prerequisite', 'compile');
+  await expect(execute({ name: 'fixer', dispatch: stale.dispatch, round_record })).rejects.toThrow('dispatch_stale');
+  expect(existsSync(`${stale.dispatch}.launch.json`)).toBe(false);
   await expect(execute({ name: 'other', dispatch: competing.dispatch, round_record: otherRound })).rejects.toThrow('outcome_missing');
   expect(external.length).toBe(launched);
   expect(existsSync(`${competing.dispatch}.launch.json`)).toBe(false);
-  for (const attempt of [competing, held]) {
+  for (const attempt of [stale, competing, held]) {
     data('dispatch', 'settle', attempt.dispatch, '--authorized', '--never-launched', '--reason', 'Not submitted');
   }
   const capture = (name: string, text: string) => {

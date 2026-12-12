@@ -113,6 +113,41 @@ class FactoryHandoffTest(HandoffFixture):
             with self.subTest(command=command):
                 self.factory(command, 'check', round_file, '--binding', binding or metadata(round_file)['binding'], status=status)
 
+    def test_light_rejects_full_seats_before_dispatch(self):
+        self.check_seats(self.review_round(), 'contextual-a', 'fresh-b')
+
+    def test_full_rejects_independent_seat_before_dispatch(self):
+        self.check_seats(self.review_round('architecture', 'full'), 'independent')
+
+    def check_seats(self, review, *incompatible):
+        before = review.read_bytes()
+        for wrong in incompatible:
+            dispatch = review.parent / 'review' / wrong / 'attempt-01/dispatch.md'
+            self.factory('dispatch', 'prepare', review, wrong, '--assignment', 'wrong', '--attempt', '1',
+                         '--writer', 'other', '--body', self.root / 'body.md', status=1, violation='review_seats')
+            self.assertFalse(dispatch.exists())
+            self.assertEqual(review.read_bytes(), before)
+        self.approve_round(review, self.evidence, reserve=True)
+        self.check_round(review)
+
+        # Reconstruct a legacy registration from an actual dispatch in the same bound round.
+        fields = metadata(review)
+        source = fields['assignments'][0]
+        dispatch.parent.mkdir(parents=True)
+        dispatch.write_text(Path(source['dispatch']).read_text().replace(source['role'], wrong))
+        item = metadata(dispatch)
+        fields['assignments'].append({**{k: item[k] for k in ('assignment', 'writer', 'role', 'attempt',
+                                                             'prerequisite', 'outcome')},
+                                      'dispatch': str(dispatch), 'sha256': digest(dispatch)})
+        review.write_text('---\n' + yaml.safe_dump(fields) + '---\n')
+        self.factory('dispatch', 'inspect', dispatch, status=1, violation='review_seats')
+        self.factory('dispatch', 'reserve', dispatch, '--digest', digest(dispatch),
+                     status=1, violation='review_seats')
+        self.assertFalse(Path(str(dispatch) + '.launch.json').exists())
+        self.factory('dispatch', 'settle', dispatch, '--authorized', '--never-launched', '--reason', 'Invalid seat')
+        self.factory('review', 'check', review, '--binding', fields['binding'], status=1, violation='review_seats')
+        self.factory('gate', 'check', review, '--binding', fields['binding'], status=1)
+
     def test_dispatch_preserves_both_seats_and_rejects_overwrite(self):
         review = self.review_round('architecture', 'full')
         body = self.root / 'instructions.md'

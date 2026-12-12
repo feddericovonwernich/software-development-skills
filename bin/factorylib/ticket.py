@@ -15,6 +15,30 @@ from .intake import REPLAY_OWNER, field, linked, meaningful, resolve, section, v
 
 
 ROLES = ('Delivery', 'Integration checklist')
+_ID = re.compile(r'([A-Z][A-Z0-9]*)-([A-Z][A-Z0-9]*)-(\d{3,})')
+
+
+def _project(folder):
+    if (folder / 'project.md').is_symlink():
+        raise Failure('unsafe_path', 'Project metadata must not be a symlink')
+    return load_note(folder / 'project.md')[0]
+
+
+def _ticket_type(project, code):
+    types = project.get('ticketTypes')
+    definition = types.get(code) if isinstance(types, dict) else None
+    return code != 'R' and isinstance(definition, dict) and definition.get('level') == 'ticket'
+
+
+def _replay_tickets(owner, project):
+    # A wiki link identifies its target note, not its directories, slug, heading or alias.
+    def target(link):
+        match = re.match(_ID.pattern + r'(?=-|$)', Path(link[1]).stem)
+        return f' {match[0]} ' if match else ' '
+
+    text = re.sub(r'\[\[([^]|#]+)(?:[|#][^]]*)?\]\]', target, owner)
+    return {m[0] for m in re.finditer(r'(?<![A-Za-z0-9])' + _ID.pattern + r'(?![A-Za-z0-9])', text)
+            if m[1] == project.get('projectKey') and _ticket_type(project, m[2]) and m[3].strip('0')}
 
 
 def planning_requirements(opened):
@@ -34,8 +58,7 @@ def planning_requirements(opened):
     source = linked(folder, body, 'Source intake', '')
     _, intake = load_note(source)
     owner = field(section(intake, 'Demo contract (for delivery intake)'), REPLAY_OWNER)
-    # Match complete IDs, including wiki links and file slugs, never a numeric prefix.
-    owners = set(re.findall(r'(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-[A-Z][A-Z0-9]*-\d{3,}(?![A-Za-z0-9])', owner))
+    owners = _replay_tickets(owner, _project(folder))
     return {'path': str(path), 'role': role, 'source': str(source), 'replay_owner': owner,
             'replay_required': owners == {identifier}}
 
@@ -59,15 +82,11 @@ def validate(args, identity_only=False):
     def require(condition, message):
         if not condition:
             violations.append({'code': 'invalid_ticket', 'message': message})
-    if (folder / 'project.md').is_symlink():
-        raise Failure('unsafe_path', 'Project metadata must not be a symlink')
-    project_meta, _ = load_note(folder / 'project.md')
+    project_meta = _project(folder)
     key = project_meta.get('projectKey')
-    match = re.fullmatch(r'([A-Z][A-Z0-9]*)-([A-Z][A-Z0-9]*)-(\d{3,})', identifier)
+    match = _ID.fullmatch(identifier)
     require(bool(match and match.group(1) == key and int(match.group(3)) > 0), 'Ticket ID must be a padded positive ID belonging to this project')
-    types = project_meta.get('ticketTypes')
-    definition = types.get(match.group(2)) if isinstance(types, dict) and match else None
-    require(match is not None and match.group(2) != 'R' and isinstance(definition, dict) and definition.get('level') == 'ticket', 'Ticket type must be registered at ticket level')
+    require(match is not None and _ticket_type(project_meta, match.group(2)), 'Ticket type must be registered at ticket level')
     require(path.parent == folder / 'tickets' and bool(re.match(re.escape(identifier) + r'(?:-|$)', path.stem)), 'Ticket filename ID must match in the tickets folder')
     require(meta.get('projectKey') == key, 'Ticket projectKey must match project')
     require(meta.get('entity') == 'ticket', 'Expected ticket entity')

@@ -13,7 +13,8 @@ from .round import accepted_inputs, historical_inputs, locked, replace, validate
 
 
 _SHA = re.compile(r'[0-9a-f]{64}')
-_REVIEWERS = {'independent', 'contextual-a', 'fresh-b'}
+REVIEW_SEATS = {'light': {'independent'}, 'full': {'contextual-a', 'fresh-b'}}
+_REVIEWERS = set.union(*REVIEW_SEATS.values())
 
 
 def _round(path, worktree=None):
@@ -268,6 +269,8 @@ def require_mutable(brief, path, fields, role, writer, opened, *, launching=Fals
         raise Failure('invalid_round', 'Use separate production and bound review rounds')
     _independent(opened, brief, writer)
     if role in _REVIEWERS:
+        if launching and role not in REVIEW_SEATS[fields['mode']]:
+            raise Failure('review_seats', 'Reviewer seat does not match the selected mode')
         from .review import producers
         inputs = retained_inputs(fields, Path(root))['inputs']
         producers(fields, brief, brief['rounds'][:brief['rounds'].index(link)], Path(root), inputs)
@@ -280,14 +283,15 @@ def require_mutable(brief, path, fields, role, writer, opened, *, launching=Fals
     history = []
     for other in brief['rounds']:
         ledger = writer_ledger(other, root, fields['record'])
-        if (launching and role in _REVIEWERS and other != link and
+        if (launching and other != link and
                 (ledger['gate'], ledger['scope']) == (fields['gate'], fields['scope'])):
             if ledger['round'] >= fields['round']:
-                raise Failure('dispatch_stale', 'A newer round supersedes this review')
-            from .dispatch import launch_status
-            for item in ledger['assignments']:
-                if item.get('role') == role:
-                    launch_status(item)
+                raise Failure('dispatch_stale', 'A newer round supersedes this assignment')
+            if role in _REVIEWERS:
+                from .dispatch import launch_status
+                for item in ledger['assignments']:
+                    if item.get('role') == role:
+                        launch_status(item)
         history.extend((ledger['gate'], ledger['scope'], item)
                        for item in ledger['assignments'] if item.get('writer') == writer and
                        not (other == link and item.get('role') == role))

@@ -3,9 +3,9 @@
 from pathlib import Path
 import re
 
-from .dispatch import launch_status
+from .dispatch import LANES, launch_status
 from .core import Failure, load_note, result
-from .handoff import (_round, _validate, check_production_history, check_writer, contributes,
+from .handoff import (REVIEW_SEATS, _REVIEWERS, _round, _validate, check_production_history, check_writer, contributes,
                       plan_review, production_inputs, retained_inputs, writer_ledger)
 from .round import accepted_inputs, validate_history
 
@@ -88,7 +88,7 @@ def check_round(path: Path, expected_binding=None):
     for item in assignments:
         if (not isinstance(item, dict) or not isinstance(item.get('assignment'), str) or
                 not isinstance(item.get('writer'), str) or not item['writer'].strip() or
-                item.get('role') not in ('author', 'fixer', 'verifier', 'independent', 'contextual-a', 'fresh-b') or
+                item.get('role') not in LANES or
                 type(item.get('attempt')) is not int or item['attempt'] < 1):
             raise Failure('invalid_round', 'Malformed assignment ledger')
         launch_status(item)
@@ -99,8 +99,8 @@ def check_round(path: Path, expected_binding=None):
         lanes.add(lane)
         if item['role'] not in latest or item['attempt'] > latest[item['role']]['attempt']:
             latest[item['role']] = item
-    reviewers = {'independent'} if fields['mode'] == 'light' else {'contextual-a', 'fresh-b'}
-    if set(latest).intersection({'independent', 'contextual-a', 'fresh-b'}) != reviewers:
+    reviewers = REVIEW_SEATS[fields['mode']]
+    if _REVIEWERS.intersection(latest) != reviewers:
         raise Failure('review_seats', 'Review seats do not match the selected mode')
     inspection = retained_inputs(fields, Path(opened['delivery_root']))
     if set(latest) != reviewers or inspection is None:
