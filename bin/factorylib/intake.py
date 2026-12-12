@@ -109,7 +109,10 @@ def validate(args):
 
 
 def register(parser):
-    action = parser.add_subparsers(required=True).add_parser('validate')
+    from ._allocate import register_create
+    actions = parser.add_subparsers(required=True)
+    register_create(actions, 'intake')
+    action = actions.add_parser('validate')
     action.add_argument('slug')
     action.add_argument('id')
     action.set_defaults(handler=validate)

@@ -1,0 +1,220 @@
+from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+import yaml
+
+from test_factory_cli import FACTORY, project
+
+
+def frontmatter(path):
+    return yaml.safe_load(path.read_text().split('---', 2)[1])
+
+
+class FactoryAllocationTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix='factory allocation ')
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name) / 'planning'
+        self.folder = project(self.root)
+        self.note = self.folder / 'project.md'
+        policies = FACTORY.parents[1] / 'obsidian-vault/tickets-system'
+        for path in policies.glob('*.md'):
+            shutil.copy(path, self.folder.parent)
+        shutil.copytree(policies / 'templates', self.folder.parent / 'templates')
+        self.authorized = ('--authority', self.root, '--compatible')
+
+    def configure(self, metadata):
+        self.note.write_text('---\n' + yaml.safe_dump(metadata) + '---\n# Demo\n[[Keep this link]]\n')
+
+    def legacy(self, shared_r=False):
+        metadata = frontmatter(self.note)
+        del metadata['nextTicketNumbers']
+        metadata['nextTicketNumber'] = 80
+        if shared_r:
+            del metadata['nextIntakeNumber']
+            metadata['ticketTypes']['R'] = {'name': 'Request Intake', 'level': 'ticket'}
+            metadata['intakeFilingLocation'] = 'requests'
+            (self.folder / 'requests').mkdir()
+        return metadata
+
+    def snapshot(self):
+        return {p: p.read_bytes() for p in self.folder.rglob('*.md')}
+
+    def create(self, code, name='show-results', *extra, flags=None, reject=False):
+        args = ['intake'] if code is None else ['ticket']
+        args.extend(['create', 'demo', name])
+        if code is not None:
+            args.extend(['--type', code])
+        args.extend(self.authorized if flags is None else flags)
+        if reject:
+            before = self.snapshot()
+        result = subprocess.run([FACTORY, '--root', self.root, *args, *extra], cwd=self.root,
+                                capture_output=True, text=True, timeout=10)
+        report = json.loads(result.stdout)
+        self.assertIs(report['ok'], not reject, report)
+        if reject:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertTrue(report['violations'])
+            self.assertEqual(self.snapshot(), before)
+            return
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = report['data']
+        self.assertTrue((self.root / data['path']).is_file(), data)
+        return data
+
+    def test_requires_designated_checkout_and_compatibility(self):
+        other = self.root.parent / 'other'
+        project(other)
+        for code in ('T', None):
+            for flags in (('--compatible',), ('--authority', other, '--compatible'),
+                          ('--authority', self.root)):
+                with self.subTest(code=code, flags=flags):
+                    self.create(code, flags=flags, reject=True)
+
+    def test_drafts_use_their_own_templates_and_sequences(self):
+        evidence = {
+            'feedback_entry_ids': 'worker-1:1',
+            'actor_role': 'reviewer',
+            'run_ticket': 'run-1 DEM-T-001',
+            'observation': 'The handoff omitted a required path',
+            'impact': 'The reviewer could not locate the artifact',
+            'affected_tool': 'dispatch instructions',
+        }
+        evidence_path = self.root / 'sanitized-evidence.json'
+        evidence_path.write_text(json.dumps(evidence))
+        self.create('PI', reject=True)
+        for code, directory, entity, label, section in (
+            ('T', 'tickets', 'ticket', 'Ticket', 'Traceability:'),
+            ('E', 'epics', 'epic', 'Epic', 'Hypothesis:'),
+            ('PI', 'tickets', 'ticket', 'Ticket', 'User Story:'),
+            (None, 'intakes', 'request-intake', 'Request Intake', 'Conversation Evidence:'),
+        ):
+            with self.subTest(code=code):
+                extra = ('--evidence', evidence_path) if code == 'PI' else ()
+                data = self.create(code, 'show-results', *extra)
+                identifier = f'DEM-{code or "R"}-001'
+                self.assertEqual(data['id'], identifier)
+                path = self.root / data['path']
+                self.assertEqual(path, self.folder / directory / f'{identifier}-show-results.md')
+                metadata = frontmatter(path)
+                self.assertEqual(metadata['entity'], entity)
+                self.assertEqual(metadata['status'], 'Draft')
+                self.assertEqual(metadata['projectKey'], 'DEM')
+                if code == 'PI':
+                    self.assertEqual(metadata['queue'], 'process-improvement')
+                    content = path.read_text()
+                    for value in evidence.values():
+                        self.assertIn(value, content)
+                    self.assertIn('- [ ] Intake interpretation was explicitly confirmed', content)
+                    self.assertNotIn('Confirmation Evidence:', content)
+                body = path.read_text().splitlines()
+                self.assertIn(f'{label} ID: {identifier}', body)
+                self.assertIn(section, body)
+
+    def test_concurrent_allocations_do_not_lose_counter_updates(self):
+        codes = ('T', 'E', None, 'T', None, 'E')
+        with ThreadPoolExecutor(max_workers=len(codes)) as pool:
+            results = list(pool.map(self.create, codes))
+        self.assertCountEqual([item['id'] for item in results],
+                              [f'DEM-{code}-{n:03}' for code in 'TER' for n in (1, 2)])
+        metadata = frontmatter(self.note)
+        self.assertEqual(metadata['nextTicketNumbers'], {'T': 3, 'E': 3, 'PI': 1})
+        self.assertEqual(metadata['nextIntakeNumber'], 3)
+
+    def test_stale_counters_do_not_overwrite_published_notes_or_reuse_gaps(self):
+        original = self.note.read_bytes()
+        self.create('T')
+        self.create(None)
+        self.note.write_bytes(original)
+        existing = self.snapshot()
+        self.assertEqual(self.create('T')['id'], 'DEM-T-002')
+        self.assertEqual(self.create(None)['id'], 'DEM-R-002')
+        for path, content in existing.items():
+            if path != self.note:
+                self.assertEqual(path.read_bytes(), content)
+        (self.folder / 'tickets/DEM-T-999-old.md').write_text('Ticket ID: DEM-T-999\n')
+        (self.folder / 'tickets/DEM-T-1000-new.md').write_text('Ticket ID: DEM-T-1000\n')
+        (self.folder / 'DEM-R-015-archived.md').write_text('Earlier filename-only intake\n')
+        self.assertEqual(self.create('T')['id'], 'DEM-T-1001')
+        self.assertEqual(self.create(None)['id'], 'DEM-R-016')
+
+    def test_duplicate_issued_ids_block_publication(self):
+        for code in ('T', None):
+            with self.subTest(code=code):
+                path = self.root / self.create(code)['path']
+                duplicate = path.with_name(path.stem + '-copy.md')
+                shutil.copy(path, duplicate)
+                self.create(code, reject=True)
+                duplicate.unlink()
+
+    def test_mixed_metadata_blocks_both_allocators(self):
+        metadata = self.legacy(shared_r=True)
+        metadata['nextIntakeNumber'] = 1
+        self.configure(metadata)
+        for code in ('T', None):
+            self.create(code, reject=True)
+        del metadata['ticketTypes']['R']
+        metadata['nextTicketNumbers'] = {'E': 1, 'T': 1, 'PI': 1}
+        self.configure(metadata)
+        for code in ('T', None):
+            self.create(code, reject=True)
+
+    def test_legacy_migration_seeds_each_type_from_inventory_and_preserves_unknown_data(self):
+        metadata = self.legacy()
+        metadata['custom'] = {'owners': ['Taylor', 'Lee']}
+        metadata['nextIntakeNumber'] = 37
+        self.configure(metadata)
+        epic = self.folder / 'epics/DEM-E-013-launch.md'
+        epic.write_text('Epic ID: DEM-E-013\n')
+        self.assertEqual(self.create('T')['id'], 'DEM-T-001')
+        del metadata['nextTicketNumber']
+        metadata['nextTicketNumbers'] = {'E': 14, 'T': 2, 'PI': 1}
+        self.assertEqual(frontmatter(self.note), metadata)
+        self.assertIn('# Demo\n[[Keep this link]]\n', self.note.read_text())
+        self.assertEqual(epic.read_text(), 'Epic ID: DEM-E-013\n')
+        self.assertEqual(self.create(None)['id'], 'DEM-R-037')
+
+    def test_reserved_r_separates_only_on_intake_allocation(self):
+        self.create('R', reject=True)
+        metadata = self.legacy(shared_r=True)
+        self.configure(metadata)
+        (self.folder / 'requests/DEM-R-007-prior.md').write_text('Request Intake ID: DEM-R-007\n')
+        self.create('R', reject=True)
+        self.assertEqual(self.create('T')['id'], 'DEM-T-080')
+        metadata['nextTicketNumber'] = 81
+        self.assertEqual(frontmatter(self.note), metadata)
+        intake = self.create(None)
+        self.assertEqual(intake['id'], 'DEM-R-008')
+        self.assertEqual((self.root / intake['path']).parent, self.folder / 'requests')
+        del metadata['ticketTypes']['R']
+        metadata['nextIntakeNumber'] = 9
+        self.assertEqual(frontmatter(self.note), metadata)
+        self.assertEqual(self.create('E')['id'], 'DEM-E-001')
+        self.assertEqual(frontmatter(self.note)['nextTicketNumbers'], {'T': 81, 'E': 2, 'PI': 1})
+
+    def test_number_existing_intake_changes_only_unallocated_id_once(self):
+        path = self.folder / 'prior-request.md'
+        original = '''---
+entity: request-intake
+projectKey: DEM
+status: Confirmed
+custom: [one, two]
+---
+Request Intake ID: Unallocated
+Title: Original title
+Project Note: [[demo/project]]
+Confirmation Evidence:
+- Confirming phrase/event: "Yes, keep this scope."
+'''
+        path.write_text(original)
+        data = self.create(None, 'prior-request', '--existing', path)
+        self.assertEqual(data['id'], 'DEM-R-001')
+        self.assertEqual(self.root / data['path'], path)
+        self.assertEqual(path.read_text(), original.replace('Unallocated', 'DEM-R-001'))
+        self.assertEqual(frontmatter(self.note)['nextIntakeNumber'], 2)
+        self.create(None, 'prior-request', '--existing', path, reject=True)

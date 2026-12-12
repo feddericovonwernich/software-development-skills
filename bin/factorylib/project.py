@@ -91,3 +91,5 @@ def register(parser):
     action = actions.add_parser("inspect", help="inspect a project without modifying it")
     action.add_argument("slug")
     action.set_defaults(handler=inspect)
+    from ._bootstrap import register as register_bootstrap
+    register_bootstrap(actions)
