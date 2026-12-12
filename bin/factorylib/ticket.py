@@ -1,13 +1,17 @@
-"""Read-only delivery readiness inspection."""
+"""Ticket readiness inspection and authorized transitions."""
 
+import fcntl
+import os
+from pathlib import Path
 import re
+import tempfile
 
 from .core import Failure, component, load_note, result
 from .project import project_dir
 from .intake import field, linked, meaningful, resolve, section, validate_note
 
 
-def validate(args):
+def validate(args, identity_only=False):
     folder = project_dir(args.root, args.slug)
     identifier = component(args.id)
     path, meta, body = resolve(folder, identifier, 'Ticket ID')
@@ -34,6 +38,8 @@ def validate(args):
     if is_pi or meta.get('queue') == 'process-improvement':
         require(is_pi and meta.get('queue') == 'process-improvement', 'PI type and process-improvement queue must agree')
         require(getattr(args, 'allow_pi', False), 'Process improvement requires an explicit request')
+    if identity_only:
+        return result({'id': identifier, 'path': str(path)}, judgment_required=('Assess whether the recorded blocker accurately describes the impediment.',), violations=violations)
     for name in ('Title', 'Owner'):
         require(meaningful(field(body, name)), f'{name} is required')
     require(field(body, 'Project Note') == f'[[tickets-system/{folder.name}/project]]', 'Project Note must identify this project')
@@ -84,6 +90,64 @@ def validate(args):
     return result({'id': identifier, 'path': str(path), 'delivery_ready': not violations}, judgment_required=('Assess scenario coverage, scope ownership, sibling overlap, confirmation, demo replay ownership and verification target authorization.',), violations=violations)
 
 
+def transition(args):
+    if not args.authorize or not args.reason or not args.reason.strip():
+        raise Failure('authorization_required', 'Explicit authorization and a reason are required')
+    identifier = component(args.id)
+    folder = project_dir(args.root, args.slug)
+    path, _, _ = resolve(folder, identifier, 'Ticket ID')
+    if path.is_symlink() or path.absolute() != path.resolve():
+        raise Failure('unsafe_path', 'Ticket path must not contain symlinks')
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        original = path.read_bytes()
+        metadata, body = load_note(path)
+        old = metadata.get('status')
+        allowed = {('Ready', 'In Progress'), ('Blocked', 'In Progress'),
+                   ('In Progress', 'Blocked'), ('In Progress', 'Done')}
+        if (old, args.to) not in allowed:
+            raise Failure('invalid_transition', 'Requested ticket transition is not permitted')
+        if args.to == 'Blocked' and args.reason not in body:
+            raise Failure('blocker_missing', 'Record the blocker reason in the ticket body before blocking')
+        if args.to == 'In Progress' and not args.preflight:
+            raise Failure('preflight_required', 'Explicit capability preflight attestation is required')
+        args.resume = old in ('In Progress', 'Blocked')
+        checked = validate(args, identity_only=args.to == 'Blocked')
+        if checked['violations']:
+            return checked
+        if args.to == 'Done':
+            if not args.manifest:
+                raise Failure('closure_required', 'A verified closure manifest is required')
+            from .closure import inspect_manifest
+            inspect_manifest(args.manifest, args.root, identifier)
+        text = original.decode('utf-8')
+        parts = text.splitlines(keepends=True)
+        end = next(i for i in range(1, len(parts)) if parts[i].strip() == '---')
+        indexes = [i for i in range(1, end) if re.match(r'^status\s*:', parts[i])]
+        if len(indexes) != 1:
+            raise Failure('invalid_ticket', 'Ticket must have exactly one status field')
+        line = parts[indexes[0]]
+        ending = '\r\n' if line.endswith('\r\n') else '\n' if line.endswith('\n') else ''
+        parts[indexes[0]] = f'status: {args.to}{ending}'
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(mode='wb', dir=path.parent, delete=False) as out:
+                temporary = Path(out.name)
+                out.write(''.join(parts).encode('utf-8'))
+            os.chmod(temporary, path.stat().st_mode & 0o7777)
+            if path.read_bytes() != original:
+                raise Failure('stale_ticket', 'Ticket changed during transition')
+            os.replace(temporary, path)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+        return result({'id': identifier, 'path': str(path), 'from': old, 'to': args.to,
+                       'reason': args.reason}, judgment_required=checked['judgment_required'])
+    finally:
+        os.close(fd)
+
+
 def register(parser):
     from ._allocate import register_create
     actions = parser.add_subparsers(required=True)
@@ -94,3 +158,13 @@ def register(parser):
     action.add_argument('--resume', action='store_true')
     action.add_argument('--allow-pi', action='store_true')
     action.set_defaults(handler=validate)
+    action = actions.add_parser('transition')
+    action.add_argument('slug')
+    action.add_argument('id')
+    action.add_argument('--to', required=True, choices=('In Progress', 'Blocked', 'Done'))
+    action.add_argument('--authorize', action='store_true')
+    action.add_argument('--reason', required=True)
+    action.add_argument('--preflight', action='store_true')
+    action.add_argument('--allow-pi', action='store_true')
+    action.add_argument('--manifest')
+    action.set_defaults(handler=transition)

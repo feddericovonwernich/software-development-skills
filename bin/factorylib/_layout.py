@@ -1,22 +1,28 @@
-"""Use the canonical factory-run-layout helper."""
+"""Use the canonical factory-run-layout helper in process."""
 
-import json
+import argparse
 from pathlib import Path
+import runpy
 import subprocess
 
 from .core import Failure
 
 
-_HELPER = Path(__file__).resolve().parents[1] / "factory-run-layout"
+_helper = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'factory-run-layout'))
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise ValueError(message)
+
+
+_parser = _helper['build_parser'](_Parser)
 
 
 def layout(*args):
     try:
-        output = subprocess.run([str(_HELPER), *(str(arg) for arg in args)],
-                                capture_output=True, text=True, check=True)
-        result = json.loads(output.stdout)
-        if not isinstance(result, dict):
-            raise ValueError
-        return result
-    except (OSError, subprocess.CalledProcessError, ValueError):
-        raise Failure("invalid_layout", "Factory delivery layout is invalid") from None
+        parsed = _parser.parse_args([str(arg) for arg in args])
+        result = _helper['resolve'](parsed)
+        return {key: str(value) if isinstance(value, Path) else value for key, value in result.items()}
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.CalledProcessError):
+        raise Failure('invalid_layout', 'Factory delivery layout is invalid') from None

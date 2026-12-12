@@ -1,10 +1,16 @@
-"""Pin and inspect delivery runs."""
+"""Pin, inspect, and validate delivery runs on resume."""
 
+import hashlib
+import json
+import os
 from pathlib import Path
+import re
 
 from ._layout import layout
 from ._records import publish, render
-from .core import Failure, component
+from .core import Failure, component, load_note, result
+from .handoff import validate_one
+from .retry import _lock, _records, _state
 
 
 def init(args):
@@ -28,6 +34,165 @@ def inspect(args):
     return layout('open', str(Path(args.record).resolve()), '--worktree', str(args.root))
 
 
+def _round_layout(record, worktree, fields):
+    options = ['paths', record, fields['gate'], str(fields['round'])]
+    if fields['scope'] not in ('ticket', 'cumulative'):
+        options += ['--scope', fields['scope']]
+    return layout(*options, '--worktree', str(worktree))
+
+
+def _retry_status(root, judgments, violations):
+    directory = root / 'retries'
+    states = []
+    if directory.is_symlink():
+        violations.append({'code': 'retry_path_unsafe', 'message': 'Retry ledger root is a symlink'})
+    elif directory.exists() and not directory.is_dir():
+        violations.append({'code': 'retry_path_unsafe', 'message': 'Retry ledger root is not a directory'})
+    elif directory.is_dir():
+        for path in sorted(directory.iterdir()):
+            try:
+                component(path.name)
+                if path.is_symlink() or not path.is_dir():
+                    raise Failure('retry_invalid', 'Retry prerequisite path is unsafe')
+                with _lock(path):
+                    records = _records(path, path.name)
+                state = _state(records)
+                if state['unknown']:
+                    violations.append({'code': 'retry_unknown', 'message': f'Unresolved unknown retry state: {path.name}'})
+                if state['haltEquivalent']:
+                    judgments.append(f'Confirm a materially different action or resolution for {path.name}')
+                states.append({'prerequisite': path.name, **state})
+            except Failure as exc:
+                violations.append({'code': 'retry_invalid', 'message': str(exc)})
+    return states
+
+
+def resume_check(args):
+    record = str(Path(args.record).resolve())
+    opened = layout('open', record, '--worktree', str(args.root))
+    root = Path(opened['delivery_root'])
+    brief = Path(opened['ticket_run'])
+    if brief.is_symlink() or not brief.is_file():
+        raise Failure('brief_missing', 'Pinned ticket brief is missing or unsafe')
+    fields, _ = load_note(brief)
+    if (fields.get('record') != record or fields.get('run') != opened['run'] or
+            fields.get('ticket') != opened['ticket'] or not isinstance(fields.get('rounds'), list)):
+        raise Failure('brief_invalid', 'Ticket brief does not match the pinned run')
+
+    violations, judgments, checked_rounds = [], [], []
+    rounds_seen = set()
+    for reference in fields['rounds']:
+        round_path = Path(reference) if isinstance(reference, str) else Path()
+        if (not isinstance(reference, str) or not round_path.is_absolute() or round_path.is_symlink() or
+                round_path.resolve() != round_path or not round_path.is_relative_to(root) or
+                reference in rounds_seen):
+            violations.append({'code': 'round_link_invalid', 'message': 'Brief contains an invalid or duplicate round link'})
+            continue
+        rounds_seen.add(reference)
+        if not round_path.is_file():
+            violations.append({'code': 'round_missing', 'message': 'Brief links to a missing round'})
+            continue
+        round_fields, _ = load_note(round_path)
+        try:
+            paths = _round_layout(record, args.root, round_fields)
+        except (KeyError, TypeError, Failure):
+            violations.append({'code': 'round_invalid', 'message': 'Linked round has invalid layout metadata'})
+            continue
+        if (str(round_path) != paths['round'] or round_fields.get('record') != record or
+                round_fields.get('run') != opened['run'] or round_fields.get('ticket') != opened['ticket']):
+            violations.append({'code': 'round_identity', 'message': 'Linked round identity conflicts with the pinned run'})
+            continue
+        assignments = round_fields.get('assignments')
+        if not isinstance(assignments, list):
+            violations.append({'code': 'assignments_invalid', 'message': 'Round assignment ledger is malformed'})
+            continue
+        checked_assignments = []
+        for item in assignments:
+            if not isinstance(item, dict):
+                violations.append({'code': 'assignment_invalid', 'message': 'Round contains a malformed assignment'})
+                continue
+            assignment, attempt = item.get('assignment'), item.get('attempt')
+            role, writer = item.get('role'), item.get('writer')
+            try:
+                role_options = ['paths', record, round_fields['gate'], str(round_fields['round'])]
+                if round_fields['scope'] not in ('ticket', 'cumulative'):
+                    role_options += ['--scope', round_fields['scope']]
+                role_paths = layout(*role_options, '--role', role, '--attempt', str(attempt), '--worktree', str(args.root))
+            except (KeyError, TypeError, Failure):
+                violations.append({'code': 'assignment_invalid', 'message': 'Assignment has invalid role or attempt paths'})
+                continue
+            dispatch = Path(role_paths['dispatch'])
+            outcome = Path(role_paths['outcome'])
+            digest = item.get('sha256')
+            if (not isinstance(assignment, str) or not isinstance(writer, str) or type(attempt) is not int or
+                    item.get('dispatch') != str(dispatch) or item.get('outcome') != str(outcome) or
+                    not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest)):
+                violations.append({'code': 'assignment_identity', 'message': 'Assignment paths or identity are invalid'})
+                continue
+            if dispatch.is_symlink() or not dispatch.is_file() or hashlib.sha256(dispatch.read_bytes()).hexdigest() != digest:
+                violations.append({'code': 'dispatch_digest', 'message': 'Original dispatch is missing or its digest conflicts'})
+                continue
+            dispatch_fields, _ = load_note(dispatch)
+            identity = {'record': record, 'run': opened['run'], 'ticket': opened['ticket'],
+                        'gate': round_fields['gate'], 'scope': round_fields['scope'],
+                        'round': round_fields['round'], 'role': role, 'writer': writer,
+                        'assignment': assignment, 'attempt': attempt, 'outcome': str(outcome),
+                        'decision': round_fields['decision'], 'binding': round_fields['binding'],
+                        'mode': round_fields['mode']}
+            if any(dispatch_fields.get(key) != value for key, value in identity.items()):
+                violations.append({'code': 'dispatch_identity', 'message': 'Original dispatch conflicts with its round assignment'})
+                continue
+
+            launch_state = item.get('launch_state')
+            launch_claim = Path(str(dispatch) + '.launch.json')
+            claimed = launch_claim.is_symlink() or launch_claim.exists()
+            if launch_claim.is_symlink() or (claimed and not launch_claim.is_file()):
+                violations.append({'code': 'launch_claim_invalid', 'message': f'Launch claim is unsafe for {assignment}'})
+            elif claimed:
+                try:
+                    claim = json.loads(launch_claim.read_text(encoding='utf-8'))
+                    if not isinstance(claim, dict):
+                        raise ValueError
+                except (OSError, UnicodeError, ValueError):
+                    violations.append({'code': 'launch_claim_invalid', 'message': f'Launch claim is malformed for {assignment}'})
+            if launch_state == 'unknown' or (launch_state is not None and launch_state not in ('not_started', 'submitted', 'unknown')):
+                violations.append({'code': 'launch_state_unknown', 'message': f'Launch state is unknown for {assignment}'})
+            if outcome.is_symlink():
+                violations.append({'code': 'outcome_symlink', 'message': 'Outcome destination is a symlink'})
+            elif not outcome.is_file():
+                if item.get('outcome_sha256') is not None:
+                    violations.append({'code': 'accepted_outcome_missing', 'message': f'Accepted outcome is missing for {assignment}'})
+                elif claimed or launch_state == 'submitted':
+                    violations.append({'code': 'outcome_missing', 'message': f'Claimed assignment {assignment} has no outcome'})
+            else:
+                actual = hashlib.sha256(outcome.read_bytes()).hexdigest()
+                expected = item.get('outcome_sha256')
+                if expected is not None and expected != actual:
+                    violations.append({'code': 'outcome_digest', 'message': f'Original outcome digest conflicts for {assignment}'})
+                elif expected is None:
+                    judgments.append(f"Bind the original outcome digest for {assignment}")
+                try:
+                    outcome_fields = validate_one(round_path, assignment, attempt)
+                    if not isinstance(outcome_fields, dict):
+                        raise Failure('handoff_invalid', 'Outcome validation returned no metadata')
+                except Failure as exc:
+                    violations.append({'code': 'outcome_invalid', 'message': str(exc)})
+                else:
+                    status = outcome_fields.get('status', outcome_fields.get('Status'))
+                    if status not in ('COMPLETE', 'BLOCKED', 'APPROVED', 'REQUEST_CHANGES'):
+                        judgments.append(f"Assess unrecognized or missing outcome status for {assignment}")
+            if outcome.is_file() and launch_state == 'not_started':
+                violations.append({'code': 'launch_conflict', 'message': f'Outcome exists for unlaunched assignment {assignment}'})
+            checked_assignments.append({'assignment': assignment, 'attempt': attempt,
+                                        'dispatch': str(dispatch), 'outcome': str(outcome),
+                                        'launchState': launch_state or ('claimed' if claimed else 'unclaimed')})
+        checked_rounds.append({'path': str(round_path), 'assignments': checked_assignments})
+
+    retries = _retry_status(root, judgments, violations)
+    return result({'record': record, 'rounds': checked_rounds, 'retries': retries},
+                  judgment_required=judgments, violations=violations)
+
+
 def register(parser):
     actions = parser.add_subparsers(required=True)
     action = actions.add_parser('init')
@@ -40,3 +205,6 @@ def register(parser):
     action = actions.add_parser('inspect')
     action.add_argument('record')
     action.set_defaults(handler=inspect)
+    action = actions.add_parser('resume-check')
+    action.add_argument('record')
+    action.set_defaults(handler=resume_check)

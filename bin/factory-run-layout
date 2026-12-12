@@ -172,8 +172,8 @@ def verify(root, path, digest):
     return {"path": path, "sha256": digest}
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def build_parser(parser_class=argparse.ArgumentParser):
+    parser = parser_class(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     factory = sub.add_parser("factory")
     pin_run = sub.add_parser("pin")
@@ -199,18 +199,26 @@ def main():
     check.add_argument("root", type=Path)
     check.add_argument("path", type=Path)
     check.add_argument("digest")
+    return parser
+
+
+def resolve(args):
+    if args.command == "factory":
+        return factory_paths(args.run, args.ticket, args.brief, args.attempt)
+    if args.command == "pin":
+        return pin(args.run, args.ticket, args.worktree, args.factory_run)
+    if args.command == "open":
+        return open_run(args.record, args.worktree)
+    if args.command == "paths":
+        return round_paths(args.record, args.gate, args.round, args.scope, args.role, args.attempt, args.worktree)
+    return verify(args.root, args.path, args.digest)
+
+
+def main():
+    parser = build_parser()
     args = parser.parse_args()
     try:
-        if args.command == "factory":
-            result = factory_paths(args.run, args.ticket, args.brief, args.attempt)
-        elif args.command == "pin":
-            result = pin(args.run, args.ticket, args.worktree, args.factory_run)
-        elif args.command == "open":
-            result = open_run(args.record, args.worktree)
-        elif args.command == "paths":
-            result = round_paths(args.record, args.gate, args.round, args.scope, args.role, args.attempt, args.worktree)
-        else:
-            result = verify(args.root, args.path, args.digest)
+        result = resolve(args)
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"factory-run-layout: {error}\n")
     print(json.dumps(result, default=str))
