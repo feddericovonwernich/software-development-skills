@@ -249,8 +249,8 @@ def check_writer(fields, role, writer, history, correcting_light=False):
         if not (review_conflict or test_conflict):
             continue
         if 'outcome_sha256' not in item:
-            from .dispatch import launch_status
-            if launch_status(item) == 'settled' and not Path(item['dispatch'] + '.launch.json').exists():
+            from .dispatch import never_launched
+            if never_launched(item):
                 continue
         if review_conflict:
             raise Failure('review_independence', 'Keep reviewers distinct from producers and the other review seat')

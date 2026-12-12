@@ -243,7 +243,7 @@ By default, Milestones 2 and 3 run once for the whole ticket. Use [staged test-f
 
 ### Milestone 2: Tests Approved / Baseline Verified
 
-Open test author and fixer rounds only after architecture approval. Check generated `approved_inputs` before launch, including the approved plan and previous GREEN for dependent slices. Renew production on changed approvals. Bind the whole-ticket `baseline_revision` and `proof` as in [factory closure](../../../docs/factory-closure.md); implementation and closure must use that baseline.
+Open test author and fixer rounds only after architecture approval. Open slice rounds only for IDs in the current approved plan. Check generated `approved_inputs` before launch, including the approved plan and previous GREEN for dependent slices. Renew production on changed approvals. Bind the whole-ticket `baseline_revision` and `proof` as in [factory closure](../../../docs/factory-closure.md); implementation and closure must use that baseline.
 
 1. Dispatch the test author with the requirements, approved architecture handoff/living-doc bindings and pre-change production revision. Authorize only scoped tests and assigned outcome/evidence files.
 2. Require the per-round [test matrix](templates/test-matrix.md) as the outcome: exact test revision/diff, acceptance mappings and bound evidence under the [execution boundary check](#execution-boundary-check). Require observed RED for new or changed behavior, or passing prerequisite or supplemental evidence where the baseline already has the behavior. The sole exception to RED for new behavior is the [Full staged Not Applicable decision](#staged-test-first-gates-full-only), reviewed on the exact slice binding with successful predecessor setup and absence evidence. Setup failure cannot advance the gate. If rejected, route the original verdicts to the Test Fix Agent and retain the new matrix and its approvals separately.
@@ -298,7 +298,7 @@ Use a new `fixer` round after recording drift or correction, except for unchange
 
 ### Test Correction Gate
 
-From first review designate the retained test diff (including on light), plan or architecture handoff as `technical_artifact`. Keep it separate from requirements and logs. Replace the designated bytes on correction and bind fresh observations; unchanged plan-only reapproval is exempt.
+From first review designate the retained test diff (also on light), plan or architecture handoff as `technical_artifact`, separate from requirements and logs. Keep test bytes unchanged for implementation-only fixes. A changed test after rejection still needs a distinct test fixer and fresh baseline proof. Before first approval, do not record a superseded decision.
 
 Enter when an approved test or a test already used as RED evidence is suspected wrong. Stop affected implementation; do not bypass the gate by editing the test to make GREEN pass.
 

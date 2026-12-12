@@ -277,6 +277,12 @@ def create(args):
             fields['prerequisites'] = prior
             from .gate import verify_predecessors
             verify_predecessors(opened, fields)
+        elif args.scope.startswith('slice-'):
+            from .gate import verify
+            key = ('tests', 'plan')
+            plan = verify(opened, 'full', 'full', key, None, None, producing=True)[key]
+            if args.scope not in plan['inspection']['inputs']['slices']:
+                raise Failure('invalid_gate', 'Slice not in approved plan')
         publish_or_recover(Path(paths['round']), render(fields, '# Gate round\n'))
         brief_fields['rounds'].append(paths['round'])
         replace(brief, brief_fields, body)

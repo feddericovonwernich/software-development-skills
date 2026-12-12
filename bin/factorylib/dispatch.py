@@ -189,6 +189,10 @@ def launch_status(item):
     return state or 'unclaimed'
 
 
+def never_launched(item):
+    return launch_status(item) == 'settled' and not Path(item['dispatch'] + '.launch.json').exists()
+
+
 def _registered(args):
     from .artifact import _assignment
     path = Path(args.dispatch).absolute()

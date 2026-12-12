@@ -8,7 +8,7 @@ from .git import revision as commit_revision
 from .handoff import _round, contributes, retained_inputs, validate_one, writer_ledger
 from .dispatch import launch_status
 from .run import _retry_status
-from .review import check_round
+from .review import check_round, technical_digest
 from .ticket import check_planning
 from .round import accepted_inputs, check_ordinal, record_decision, validate_history
 
@@ -89,8 +89,8 @@ def renewed(old, replacement, event, checks=()):
     current = replacement['inspection']['inputs']
     direct = gate in ('architecture', 'final') or (gate == 'tests' and scope == event['correction_scope'])
     if direct:
-        original = next((a['sha256'] for a in prior['artifact'] if a['path'] == prior.get('technical_artifact')), None)
-        changed = next((a['sha256'] for a in current['artifact'] if a['path'] == current.get('technical_artifact')), None)
+        original = technical_digest(prior)
+        changed = technical_digest(current)
         if not original or not changed or any(a['sha256'] == original for a in current['artifact']):
             return False
         if any(changed == a['sha256'] for group in ('artifact', 'requirements', 'evidence', 'producers')
