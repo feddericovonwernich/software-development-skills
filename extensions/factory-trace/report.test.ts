@@ -68,7 +68,9 @@ test('projected native usage excludes conflicting sessions without leaking raw v
   const malformed = { ...conflict, id: 'unsafe', sessionId: '/private/session.json',
     input: 'private prompt', output: 'private response', metadata: { excerpt: 'private tool excerpt' } };
   const absent = { ...generation, id: 'legacy', sessionId: undefined };
-  const data = [expected, assignment, agent, generation, absent, conflict, malformed];
+  const explicitNull = { ...generation, id: 'null-session', sessionId: null };
+  const empty = { ...conflict, id: 'empty-session', sessionId: '' };
+  const data = [expected, assignment, agent, generation, absent, explicitNull, conflict, malformed, empty];
   const projection = fileURLToPath(new URL('./project-observations.jq', import.meta.url));
   const result = Bun.spawnSync(['jq', '-ce', '--argjson', 'cursor', 'null', '-f', projection],
     { stdin: Buffer.from(JSON.stringify({ data, meta: { cursor: null } })) });
@@ -78,5 +80,12 @@ test('projected native usage excludes conflicting sessions without leaking raw v
   expect(projected).not.toContain('private prompt');
   expect(projected).not.toContain('private response');
   expect(projected).not.toContain('private tool excerpt');
-  expect(compareReviews(JSON.parse(projected).data).pairs[0]?.seats[0]).toMatchObject({ tokens: 10, cost_usd: 1 });
+  const observations = JSON.parse(projected).data;
+  expect(observations).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: absent.id, sessionId: null }),
+    expect.objectContaining({ id: explicitNull.id, sessionId: null }),
+    expect.objectContaining({ id: malformed.id, sessionId: '!' }),
+    expect.objectContaining({ id: empty.id, sessionId: '!' }),
+  ]));
+  expect(compareReviews(observations).pairs[0]?.seats[0]).toMatchObject({ tokens: 15, cost_usd: 1.5 });
 });

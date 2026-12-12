@@ -1,6 +1,6 @@
 # Keep opaque session IDs; signal a malformed explicit value without disclosing it.
 def session_id:
-  if . == null or . == "" then null
+  if . == null then null
   elif type == "string" and test("\\A[A-Za-z0-9_-]{1,96}\\z") then .
   else "!" end;
 

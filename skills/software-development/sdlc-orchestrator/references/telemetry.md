@@ -28,15 +28,17 @@ Use `/api/public/v2/observations` with `fields=core,basic,metadata`; add `usage,
 
 Even without `io`, metadata may contain prompt, response, or tool-argument excerpts. Process the raw response locally without displaying or saving it. Pipe each page through this projection before passing it to an agent or saving it for analysis. Set `REQUEST_CURSOR_JSON` to JSON `null` for the first page and a JSON string containing the requested cursor on later pages.
 
+Run both the projection and report commands from the source checkout root if using the source checkout, or from `<project>/.software-factory` if using an installed copy.
+
 ```bash
 jq -ce --argjson cursor "${REQUEST_CURSOR_JSON:-null}" \
   -f extensions/factory-trace/project-observations.jq
 ```
 
-Run this command from the factory root. The projection retains opaque session IDs to detect attribution conflicts, including on descendants. It replaces malformed explicit IDs with a conflict marker without retaining the original value.
+The projection retains opaque session IDs to detect attribution conflicts, including on descendants. It replaces malformed explicit IDs (including empty strings) with a conflict marker without retaining the original value. Missing and JSON `null` IDs remain unattributed.
 
 Deduplicate identical `record_id`s and retain different rounds and bindings. Exclude stale verdicts from completed comparisons. Unknown usage or cost stays unknown; report gate timing separately from overlapping seat durations.
 
-For a review comparison, add `request_cursor` to each API response (`null` for the first request, the cursor sent in the GET for later requests). Pipe one compact response per line, in request order, to `bun extensions/factory-trace/report.ts` relative to the factory root. The report rejects gaps and nonterminal exports. Query the complete run when measuring review pairs across a time boundary; a date-filtered fragment cannot establish a missing seat.
+For a review comparison, add `request_cursor` to each API response (`null` for the first request, the cursor sent in the GET for later requests). Pipe one compact response per line, in request order, to `bun extensions/factory-trace/report.ts`. The report rejects gaps and nonterminal exports. Query the complete run when measuring review pairs across a time boundary; a date-filtered fragment cannot establish a missing seat.
 
 The report scopes seat costs and audit evidence to the selected launch attempt. It keeps Langfuse pricing separate from OMP estimates; Langfuse's zero total with empty cost details is unpriced. Conflicting adjudications are excluded from incremental value.
