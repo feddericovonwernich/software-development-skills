@@ -1,0 +1,86 @@
+import math
+import re
+
+try:
+    import yaml
+except ModuleNotFoundError:
+    raise SystemExit("factory requires PyYAML; install it with `python3 -m pip install PyYAML`") from None
+
+
+class Failure(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+class UniqueSafeLoader(yaml.SafeLoader):
+    def construct_mapping(self, node, deep=False):
+        self.flatten_mapping(node)
+        mapping = {}
+        for key_node, value_node in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            try:
+                duplicate = key in mapping
+            except TypeError as exc:
+                raise yaml.constructor.ConstructorError(None, None, "unhashable key", key_node.start_mark) from exc
+            if duplicate:
+                raise yaml.constructor.ConstructorError(None, None, f"duplicate key: {key}", key_node.start_mark)
+            mapping[key] = self.construct_object(value_node, deep=deep)
+        return mapping
+
+
+def component(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*', value):
+        raise Failure('invalid_component', f'Invalid path component: {value!r}')
+    return value
+
+
+def load_note(path):
+    try:
+        text = path.read_text(encoding='utf-8')
+        parts = text.splitlines(keepends=True)
+        if not parts or parts[0].strip() != '---':
+            raise Failure('invalid_frontmatter', f'Missing frontmatter in {path}')
+        end = next((i for i in range(1, len(parts)) if parts[i].strip() == '---'), None)
+        if end is None:
+            raise Failure('invalid_frontmatter', f'Unterminated frontmatter in {path}')
+        metadata = yaml.load(''.join(parts[1:end]), Loader=UniqueSafeLoader)
+        if not isinstance(metadata, dict):
+            raise Failure('invalid_frontmatter', f'Frontmatter must be a mapping in {path}')
+        return metadata, ''.join(parts[end + 1:])
+    except (ValueError, OverflowError, yaml.YAMLError):
+        raise Failure('invalid_frontmatter', f'Invalid frontmatter in {path}') from None
+
+
+def json_safe(value, active=None):
+    from datetime import date, datetime
+
+    if value is None or isinstance(value, (str, bool, int)):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("non-finite number")
+        return value
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    if isinstance(value, (list, tuple, dict)):
+        active = set() if active is None else active
+        identity = id(value)
+        if identity in active:
+            raise ValueError("cyclic data")
+        active.add(identity)
+        try:
+            if isinstance(value, dict):
+                if not all(isinstance(key, str) for key in value):
+                    raise ValueError("non-string mapping key")
+                return {key: json_safe(item, active) for key, item in value.items()}
+            return [json_safe(item, active) for item in value]
+        finally:
+            active.remove(identity)
+    raise ValueError("unsupported data")
+
+
+def result(data, judgment_required=(), violations=()):
+    violations = list(violations)
+    return {'ok': not violations, 'violations': violations,
+            'judgment_required': list(judgment_required), 'data': data}

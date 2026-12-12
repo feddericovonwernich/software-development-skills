@@ -1,0 +1,79 @@
+# Factory handoff records
+
+New machine-readable handoffs are Markdown with YAML mapping frontmatter between `---` delimiters and a human-readable body. Fields are case-sensitive. The shared codec uses PyYAML.
+
+| Field | Meaning |
+|---|---|
+| `run`, `ticket` | Pinned delivery run and ticket IDs. |
+| `record` | Absolute pinned delivery layout record. |
+| `gate`, `scope`, `round` | Canonical gate, reviewed scope, and round ordinal. |
+| `role`, `assignment`, `attempt`, `writer` | Authorized lane and exact assigned original. |
+| `decision`, `binding` | Named decision/criteria and content-bound requirements, artifact, and evidence. |
+| `status` | Outcome: `COMPLETE` or `BLOCKED`. |
+| `verdict` | Review: `APPROVED`, `REQUEST_CHANGES`, or `BLOCKED`. Approval also records matching `approved_decision` and `approved_binding`. |
+| `evidence` | Ordered `{path, sha256}` references to retained exact bytes. Captures add `factoryBuild` and `factorySourceRevision`. |
+
+`render(fields, body)` adds authoring-session provenance and overrides supplied provenance values. `publish(path, text)` atomically publishes complete UTF-8 bytes without replacing an existing file. Collisions fail; corrections use new originals. These helpers do not judge a gate. A digest proves byte identity, not authorship, approval, or semantic adequacy. Preserve historical originals and match assignment, attempt, decision, binding, and evidence before accepting handoff. Historical unstructured records remain readable, not machine-readable.
+
+## CLI
+
+From the project root, invoke `.software-factory/bin/factory`; from a source checkout, use `<factory-source>/bin/factory`. Always put `--root ROOT` before the domain. Commands return JSON `{ok, violations, judgment_required, data}` with exit 0 (no violations), 1 (validation/runtime failure), or 2 (usage error). A clean result does not establish approval or authorization.
+
+### Pin, bind, and dispatch
+
+Prepare the required files under the pinned delivery root before hashing. A binding manifest has ordered lists of retained `{ "path": "relative/to/delivery-root", "sha256": "lowercase SHA-256" }` objects:
+
+```json
+{"requirements":[{"path":"evidence/requirements.md","sha256":"<64-hex>"}],"artifact":[{"path":"code.patch","sha256":"<64-hex>"}],"evidence":[{"path":"code/round-01/evidence/test.log","sha256":"<64-hex>"}]}
+```
+
+Optional `revision` and `baseline_revision` are 40 lowercase hexadecimal commit IDs; both participate in the binding digest when present. Inspect validates each retained original and returns `.data.binding`:
+
+```sh
+F="$PWD/.software-factory/bin/factory" # source checkout: <factory-source>/bin/factory
+"$F" --root "$PWD" run init RUN-ID TICKET-ID
+"$F" --root "$PWD" binding inspect RECORD MANIFEST.json
+"$F" --root "$PWD" round create RECORD code 1 --scope ticket --mode full \
+  --decision 'Does the implementation satisfy the agreed criteria?' --binding BINDING_SHA
+"$F" --root "$PWD" dispatch prepare ROUND_FILE author \
+  --assignment author-1 --attempt 1 --writer AUTHOR --body dispatch.md
+"$F" --root "$PWD" dispatch inspect DISPATCH.md
+```
+
+Use the returned pinned record, round and dispatch paths. `round create` records a decision and digest; it does not decide whether either is adequate. `dispatch prepare` immutably registers the assignment and exact outcome destination. `dispatch inspect` verifies identity against the round ledger.
+
+Publish an assigned lane outcome only to the exact `outcome.md` or `verdict.md` destination reported by dispatch. `--fields` is a JSON object whose `writer` must match the assigned writer; verified dispatch identity is copied into frontmatter and conflicts/overwrites fail:
+
+```sh
+"$F" --root "$PWD" artifact publish RECORD RELATIVE_OUTCOME_PATH \
+  --fields outcome-fields.json --body outcome.md
+```
+
+This records an original; it does not attest that the writer performed the work or that evidence supports the result. Validate the outcome and evidence independently before an observed-writer `handoff accept`. Final-verification reports are the exact root `final-verification-report.md` destination; their writer must match the pinned ticket-run owner (default `orchestrator`).
+
+### Schedule a selected set
+
+The scheduling manifest requires `limit`, `tickets`, and `holds`. Each ticket has `id`, `status`, `queue`, Boolean `confirmed`, `planning_verified`, `active`, `pi_authorized`, plus `dependencies`, `writes`, and `effects` lists. Dependency entries are `{ "id": "...", "verified": true }`; `writes` are absolute literal paths. Holds are `{ "attempt": "...", "effects": [...], "state": "unknown|resolved" }`.
+
+```json
+{"limit":2,"tickets":[{"id":"ticket-a","status":"Ready","queue":null,"confirmed":true,"planning_verified":true,"active":false,"pi_authorized":false,"dependencies":[],"writes":["/work/a"],"effects":["preview-a"]}],"holds":[]}
+```
+
+```sh
+"$F" --root "$PWD" schedule inspect schedule.json
+"$F" --root "$PWD" schedule check schedule.json --ticket ticket-a
+```
+
+`inspect` reports candidates and conflicts; `check` validates only the supplied selected set. Neither chooses a business objective. Independently verify confirmation, planning evidence, scope, effect holds, priority, and every `judgment_required` item.
+
+### Process feedback
+
+One original `<assignment>.md` per authorized assignment has YAML frontmatter `assignment`, `writer`, `run`, `ticket`, `role`, and a nonempty `entries` list. Each entry contains `id` (`<assignment>:<positive-sequence>`), `actor_role` (`<writer>/<role>`), `run`, `ticket`, `observation`, `impact`, `affected_tool`, and optional `suggestion`. Validation compares file identity to an assignments JSON object:
+
+```json
+{"assignments":[{"assignment":"author-1","writer":"alice","run":"run-1","ticket":"PROJ-T-001","role":"author"}]}
+```
+
+`feedback collect ROOT` projects only allowlisted fields from existing originals; `feedback validate ROOT --assignments FILE` also checks authorized writer/assignment and duplicate IDs. It does not scan missing files or create entries. Sanitize originals before sharing; the validator rejects common credential patterns but cannot guarantee arbitrary text contains no secret.
+
+For closure fields, required round bindings, evidence, and explicit limitations, use the [factory closure guide](factory-closure.md). `closure check` validates structure, pinned revisions, retained inputs, and selected current rounds; it does not authorize `Done`, judge semantic coverage, or prove caller attestations. Keep ticket transition and commit/push/PR authorization separate.

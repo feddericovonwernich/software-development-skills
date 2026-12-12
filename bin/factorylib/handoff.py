@@ -1,0 +1,139 @@
+"""Validate and explicitly accept immutable assignment handoffs."""
+
+import hashlib
+from pathlib import Path, PurePosixPath
+import re
+
+from ._layout import layout
+from .artifact import _assignment
+from .core import Failure, component, load_note, result
+from .evidence import _reject_symlinks
+from .round import locked, replace
+
+
+_SHA = re.compile(r'[0-9a-f]{64}')
+_REVIEWERS = {'independent', 'contextual-a', 'fresh-b'}
+
+
+def _round(path, worktree=None):
+    path = Path(path).absolute()
+    _reject_symlinks(path, 'Round path contains a symlink')
+    if not path.is_file():
+        raise Failure('invalid_round', 'Round record is unavailable')
+    fields, body = load_note(path)
+    try:
+        record = Path(fields['record'])
+        options = ['open', str(record)]
+        if worktree is not None:
+            options += ['--worktree', str(worktree)]
+        opened = layout(*options)
+        tree = Path(opened['worktree'])
+        if worktree is not None and tree != Path(worktree).resolve():
+            raise Failure('invalid_round', 'Worktree differs from the delivery pin')
+        scope = fields['scope']
+        paths = ['paths', str(record), fields['gate'], str(fields['round'])]
+        if scope not in ('ticket', 'cumulative'):
+            paths += ['--scope', scope]
+        expected = layout(*paths, '--worktree', str(tree))
+        if (str(path) != expected['round'] or fields['run'] != opened['run'] or
+                fields['ticket'] != opened['ticket'] or not isinstance(fields['assignments'], list) or
+                fields.get('mode') not in ('light', 'full') or
+                not isinstance(fields.get('decision'), str) or not fields['decision'].strip() or
+                not isinstance(fields.get('binding'), str) or not _SHA.fullmatch(fields['binding'])):
+            raise Failure('invalid_round', 'Round identity or binding does not match the delivery pin')
+    except (KeyError, TypeError, ValueError) as exc:
+        raise Failure('invalid_round', 'Invalid round record') from exc
+    return fields, body, opened, tree
+
+
+def _evidence(items, root):
+    if not isinstance(items, list):
+        raise Failure('invalid_evidence', 'Evidence must be a list of relative paths and SHA-256 digests')
+    for entry in items:
+        if not isinstance(entry, dict) or not isinstance(entry.get('path'), str) or not isinstance(entry.get('sha256'), str) or not _SHA.fullmatch(entry['sha256']):
+            raise Failure('invalid_evidence', 'Malformed evidence reference')
+        relative = PurePosixPath(entry['path'])
+        if relative.is_absolute() or not relative.parts or any(p in ('', '.', '..') for p in relative.parts):
+            raise Failure('invalid_evidence', 'Evidence path must be relative to the delivery root')
+        path = root.joinpath(*relative.parts)
+        _reject_symlinks(path, 'Evidence path contains a symlink')
+        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != entry['sha256']:
+            raise Failure('invalid_evidence', 'Evidence is missing or its digest changed')
+
+
+def _validate(path, assignment, attempt, worktree=None):
+    component(assignment)
+    if type(attempt) is not int or attempt < 1:
+        raise Failure('invalid_attempt', 'Attempt must be positive')
+    fields, _, opened, tree = _round(path, worktree)
+    try:
+        identity, paths = _assignment(fields['record'], str(tree), fields['gate'], fields['scope'],
+                                      fields['round'], assignment_id=assignment, attempt=attempt)
+        outcome = Path(paths['outcome'])
+        _reject_symlinks(outcome, 'Outcome path contains a symlink')
+        if not outcome.is_file():
+            raise Failure('missing_outcome', 'Assigned outcome is unavailable')
+        raw = outcome.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        metadata, _ = load_note(outcome)
+        if any(metadata.get(key) != value for key, value in identity.items()):
+            raise Failure('outcome_identity', 'Outcome identity conflicts with its dispatch')
+        entry = next(item for item in fields['assignments'] if item.get('assignment') == assignment and item.get('attempt') == attempt)
+        if entry.get('outcome_sha256') is not None and entry['outcome_sha256'] != digest:
+            raise Failure('outcome_digest', 'Accepted outcome digest changed')
+        status = metadata.get('status')
+        if status not in ('COMPLETE', 'BLOCKED'):
+            raise Failure('invalid_outcome', 'Outcome status must be COMPLETE or BLOCKED')
+        if identity['role'] in _REVIEWERS:
+            verdict = metadata.get('verdict')
+            if verdict not in ('APPROVED', 'REQUEST_CHANGES', 'BLOCKED') or ((status == 'BLOCKED') != (verdict == 'BLOCKED')):
+                raise Failure('invalid_verdict', 'Review status and verdict are inconsistent')
+            if verdict == 'APPROVED' and (metadata.get('approved_decision') != identity['decision'] or metadata.get('approved_binding') != identity['binding']):
+                raise Failure('invalid_verdict', 'Approved content must match the assigned decision and binding')
+        _evidence(metadata.get('evidence', []), Path(opened['delivery_root']))
+        return metadata, digest
+    except (OSError, UnicodeError, KeyError, StopIteration, TypeError) as exc:
+        raise Failure('invalid_handoff', 'Cannot validate assignment handoff') from exc
+
+
+def validate_one(path: Path, assignment: str, attempt: int):
+    return _validate(path, assignment, attempt)[0]
+
+
+def validate(args):
+    metadata, digest = _validate(args.round_file, args.assignment, args.attempt, args.root)
+    return result({'outcome': metadata, 'sha256': digest}, judgment_required=('Verify actual writer attribution, allowed changes, technical meaning and fresh-context isolation.',))
+
+
+def accept(args):
+    component(args.writer)
+    if not _SHA.fullmatch(args.digest):
+        raise Failure('invalid_digest', 'Digest must be a lowercase SHA-256')
+    path = Path(args.round_file).absolute()
+    _round(path, args.root)
+    with locked(path.parent):
+        metadata, digest = _validate(path, args.assignment, args.attempt, args.root)
+        if args.writer != metadata['writer'] or args.digest != digest:
+            raise Failure('attestation_mismatch', 'Attested writer or digest does not match the outcome')
+        fields, body, _, _ = _round(path, args.root)
+        item = next(item for item in fields['assignments'] if item.get('assignment') == args.assignment and item.get('attempt') == args.attempt)
+        old = item.get('outcome_sha256')
+        if old is not None and old != digest:
+            raise Failure('outcome_digest', 'Accepted outcome cannot be replaced')
+        if old is None:
+            item['outcome_sha256'] = digest
+            replace(path, fields, body)
+    return {'assignment': args.assignment, 'attempt': args.attempt, 'outcome_sha256': digest}
+
+
+def register(parser):
+    actions = parser.add_subparsers(required=True)
+    for name, handler in (('validate', validate), ('accept', accept)):
+        action = actions.add_parser(name)
+        action.add_argument('round_file')
+        action.add_argument('assignment')
+        action.add_argument('attempt', type=int)
+        if name == 'accept':
+            action.add_argument('--digest', required=True)
+            action.add_argument('--writer', required=True)
+        action.set_defaults(handler=handler)

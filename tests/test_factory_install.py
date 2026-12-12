@@ -113,7 +113,7 @@ class FactoryInstallTest(unittest.TestCase):
 
         git('init', '-q')
         git('remote', 'add', 'origin', 'https://github.com/feddericovonwernich/software-development-skills.git')
-        git('add', 'bin', 'deploy', 'extensions', 'skills')
+        git('add', 'bin', 'deploy', 'docs', 'extensions', 'skills')
         tree = git('write-tree')
         revision = git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
                        'commit-tree', tree, '-m', 'Source fixture')
@@ -180,11 +180,17 @@ esac
 
     def test_plain_omp_discovers_installed_and_updated_skills(self):
         self.install()
-        before = {skill['name']: skill for skill in self.omp_skill_list()['skills']}
-        self.assertIn(SKILL.parent.name, before)
-        self.assertEqual(Path(before[SKILL.parent.name]['filePath']).resolve(),
-                         (self.factory / SKILL).resolve())
-        self.assertIn(REMOVED_SKILL.parent.name, before)
+        def discovered():
+            skills = {skill['name']: Path(skill['filePath']).resolve()
+                      for skill in self.omp_skill_list()['skills']}
+            expected = list((self.source / 'skills/software-development').glob('*/SKILL.md'))
+            self.assertEqual(len(expected), 9)
+            for path in expected:
+                self.assertEqual(skills.get(path.parent.name),
+                                 (self.factory / path.relative_to(self.source)).resolve())
+            return skills
+
+        discovered()
         added = self.source / 'skills/software-development/new-factory-skill'
         added.mkdir()
         (added / 'SKILL.md').write_text(
@@ -192,11 +198,7 @@ esac
         shutil.rmtree(self.source / REMOVED_SKILL.parent)
         result = self.update()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        after = {skill['name']: skill for skill in self.omp_skill_list()['skills']}
-        self.assertIn('new-factory-skill', after)
-        self.assertEqual(Path(after['new-factory-skill']['filePath']).resolve(),
-                         (self.factory / 'skills/software-development/new-factory-skill/SKILL.md').resolve())
-        self.assertNotIn(REMOVED_SKILL.parent.name, after)
+        self.assertNotIn(REMOVED_SKILL.parent.name, discovered())
 
     def test_install_refuses_existing_skill_directory_or_symlink(self):
         for kind in ('directory', 'symlink'):
@@ -298,7 +300,10 @@ esac
 
     def test_install_copies_required_assets_and_rerun_preserves_changes(self):
         self.install()
-        for path in (Path('bin/start-software-factory'),
+        modules = (path.relative_to(self.source) for path in (self.source / 'bin/factorylib').rglob('*.py'))
+        for path in (Path('bin/start-software-factory'), Path('bin/factory'),
+                     Path('bin/factory-run-layout'), *modules,
+                     Path('docs/factory-closure.md'), Path('docs/factory-records.md'),
                      Path('deploy/langfuse/compose.yml'),
                      Path('extensions/factory-trace/index.ts'), SKILL):
             with self.subTest(path=path):

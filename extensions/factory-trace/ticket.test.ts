@@ -2,7 +2,7 @@ import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { context, trace } from '@opentelemetry/api';
@@ -45,17 +45,45 @@ function setupLayout(attempt = 1) {
   return { planning, worktree, ticket, factory_run, dispatch, record, root: join(worktree, '.sdlc/orchestrations', run) };
 }
 
+type TicketFixture = { ticket: string; factory_run: string; record: string; dispatch: string };
+
+function writeTicketDispatch(fixture: TicketFixture, name: string, overrides: Record<string, string | number> = {}) {
+  const metadata: Record<string, string | number> = {
+    run: process.env.SOFTWARE_FACTORY_RUN_ID!,
+    ticket: fixture.ticket,
+    assignment: 'ticket-1',
+    attempt: 1,
+    orchestrator: name,
+    writer: 'factory',
+    factory_run: fixture.factory_run,
+    record: fixture.record,
+    outcome: join(dirname(fixture.record), 'outcome-01.md'),
+    question: join(dirname(fixture.record), 'question-01.md'),
+    answer: join(dirname(fixture.record), 'answer-01.md'),
+    branch: 'feature/pay',
+    base: 'main',
+    ...overrides,
+  };
+  writeFileSync(fixture.dispatch, ['---', ...Object.entries(metadata)
+    .map(([key, value]) => `${key}: ${typeof value === 'number' ? value : JSON.stringify(value)}`),
+  '---', 'Implement the assigned ticket.', ''].join('\n'));
+}
+
 function layoutProcess(args: string[], options?: { env?: typeof process.env }) {
   const child = Bun.spawnSync(args, { env: options?.env });
   return { stdout: child.stdout, stderr: child.stderr, exited: Promise.resolve(child.exitCode) };
 }
 
 test.each([
-  ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined],
-  ['herdr_ticket_spawn', true, 'openai-codex/gpt-6.1-terra', undefined],
-  ['herdr_spawn', false, 'openai-codex/gpt-6-luna', undefined],
-  ['herdr_spawn', false, 'openai-codex/gpt-6-luna', 'review'],
-] as const)('%s launches the selected model (prompt failure: %s)', async (name, failPrompt, model, role) => {
+  ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, undefined],
+  ['herdr_ticket_spawn', true, 'openai-codex/gpt-6.1-terra', undefined, undefined],
+  ['herdr_spawn', false, 'openai-codex/gpt-6-luna', undefined, undefined],
+  ['herdr_spawn', false, 'openai-codex/gpt-6-luna', 'review', undefined],
+  ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, { field: 'orchestrator', value: 'other-worker' }],
+  ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, { field: 'run', value: 'b'.repeat(32) }],
+  ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, { field: 'ticket', value: 'PAY-2' }],
+  ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, { field: 'attempt', value: 2 }],
+] as const)('%s launch (prompt failure: %s, dispatch mismatch: %s)', async (name, failPrompt, model, role, mismatch) => {
   process.env.HERDR_ENV = '1';
   process.env.SOFTWARE_FACTORY_RUN_ID = 'a'.repeat(32);
   process.env.SOFTWARE_FACTORY_BUILD = `sha256:${'b'.repeat(64)}`;
@@ -104,6 +132,8 @@ test.each([
   const span = provider.getTracer('test').startSpan('factory');
   const params = { name: 'ticket_a', ticket: fixture.ticket, repository: fixture.planning, branch: 'feature/pay', base: 'main', model,
     factory_run: fixture.factory_run, attempt: isTicket ? '1' : '2', workflow_version: 'sdlc-v1' };
+  if (isTicket) writeTicketDispatch(fixture, params.name,
+    mismatch ? { [mismatch.field]: mismatch.value } : {});
   const run = (workerName = params.name) => {
     if (isTicket) return tools.get(name)!.execute('call', { ...params, dispatch: fixture.dispatch }, undefined, undefined, { cwd: fixture.planning });
     const round = workerName === params.name ? '1' : '2';
@@ -119,6 +149,15 @@ test.each([
   };
   // Supply the active factory span to the tool.
   context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
+  if (mismatch) {
+    await expect(context.with(trace.setSpan(context.active(), span), () => run())).rejects.toThrow();
+    expect(calls).toEqual([]);
+    expect(existsSync(fixture.record)).toBe(false);
+    expect(existsSync(`${fixture.dispatch}.launch.json`)).toBe(false);
+    span.end();
+    await provider.shutdown();
+    return;
+  }
   if (failPrompt) {
     await expect(context.with(trace.setSpan(context.active(), span), () => run())).rejects.toThrow('inspect before retrying');
     expect(calls.some(call => call[1] === 'workspace' && call[2] === 'close')).toBe(false);
@@ -157,7 +196,7 @@ test.each([
         { name: 'reviewer_b', dispatch: path, role: 'review', assignment_role: 'reviewer', review_mode: 'fresh',
           assignment_id: 'test-review-b', gate: 'tests', round: '3', round_scope: 'slice-02', attempt: '1' },
         undefined, undefined, { cwd: pinned.worktree }));
-      await expect(submit(pinned.dispatch)).rejects.toThrow('does not match the pinned attempt');
+      await expect(submit(pinned.dispatch)).rejects.toThrow('Structured dispatch requires round_record');
       writeFileSync(dispatch, 'review assignment');
       await expect(submit(dispatch)).rejects.toThrow('Write the round record');
       writeFileSync(join(round, 'round.md'), 'recorded attempt');
@@ -385,3 +424,4 @@ test.each(['missing', 'mismatched', 'matched', 'ambiguous-create'])('standalone 
   span.end();
   await provider.shutdown();
 });
+

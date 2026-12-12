@@ -1,0 +1,98 @@
+import json
+import subprocess
+import unittest
+
+import test_factory_round
+from test_factory_cli import FACTORY
+
+
+class FactoryHoldTest(unittest.TestCase):
+    setUp = test_factory_round.FactoryRoundTest.setUp
+    factory = test_factory_round.FactoryRoundTest.factory
+
+    def holds(self):
+        return self.factory('hold', 'inspect', self.record)['holds']
+
+    def capture(self):
+        source = self.root / 'target.json'
+        source.write_text(json.dumps({'attempt': 'replay-1', 'target': 'ledger',
+                                      'observation': 'no outstanding transactions'}))
+        return self.factory('evidence', 'capture', self.record, source,
+                            'code/round-01/evidence/target.json')
+
+    def schedule(self):
+        manifest = self.root / 'schedule.json'
+        tickets = [{'id': ticket, 'status': 'Ready', 'confirmed': True, 'planning_verified': True,
+                    'dependencies': [], 'writes': [str(self.root / ticket)], 'effects': [effect],
+                    'active': False, 'queue': None, 'pi_authorized': False}
+                   for ticket, effect in [('DEM-T-002', 'ledger'), ('DEM-T-003', 'archive')]]
+        manifest.write_text(json.dumps({'limit': 2, 'tickets': tickets, 'holds': self.holds()}))
+        return self.factory('schedule', 'candidates', manifest)
+
+    def test_resume_keeps_conflicting_work_held_until_authorized_resolution(self):
+        self.factory('hold', 'record', self.record, 'replay-1', '--effect', 'ledger')
+        self.factory('hold', 'record', self.record, 'replay-2', '--effect', 'archive')
+        self.factory('run', 'resume-check', self.record)
+        held = self.schedule()
+        self.assertEqual(held['eligible'], [])
+        self.assertEqual(set(held['held']), {'DEM-T-002', 'DEM-T-003'})
+
+        evidence = self.capture()
+        resolve = ('hold', 'resolve', self.record, 'replay-1')
+        proof = ('--evidence', evidence['path'], '--sha256', evidence['sha256'])
+        for incomplete in (proof, ('--authorized',)):
+            with self.subTest(options=incomplete):
+                result = subprocess.run([FACTORY, '--root', self.root, *resolve, *incomplete],
+                                        cwd=self.root, capture_output=True, text=True, timeout=10)
+                self.assertIn(result.returncode, (1, 2), result.stdout + result.stderr)
+                self.assertTrue(json.loads(result.stdout)['violations'])
+        self.factory(*resolve, '--authorized', '--evidence', 'code/round-01/evidence/missing.json',
+                     '--sha256', evidence['sha256'], status=1)
+        self.factory(*resolve, '--authorized', '--evidence', evidence['path'], '--sha256', '0' * 64,
+                     status=1)
+        self.assertEqual(self.schedule()['eligible'], [])
+
+        self.factory(*resolve, *proof, '--authorized')
+        self.factory('run', 'resume-check', self.record)
+        self.assertCountEqual(self.holds(), [
+            {'attempt': 'replay-1', 'effects': ['ledger'], 'state': 'resolved'},
+            {'attempt': 'replay-2', 'effects': ['archive'], 'state': 'unknown'},
+        ])
+        released = self.schedule()
+        self.assertEqual(released['eligible'], ['DEM-T-002'])
+        self.assertIn('DEM-T-003', released['held'])
+        self.factory(*resolve, *proof, '--authorized', status=1)
+        self.factory('hold', 'record', self.record, 'replay-1', '--effect', 'archive', status=1)
+        self.assertEqual(self.schedule(), released)
+
+    def test_recreated_attempt_cannot_reset_or_narrow_unresolved_effects(self):
+        record = ('hold', 'record', self.record, 'replay-1', '--effect', 'archive')
+        self.factory(*record, '--effect', 'ledger')
+        self.factory(*record, '--effect', 'ledger', status=1)
+        self.factory(*record, status=1)
+        self.factory('run', 'resume-check', self.record)
+        hold, = self.holds()
+        self.assertEqual(hold['attempt'], 'replay-1')
+        self.assertEqual(hold['state'], 'unknown')
+        self.assertCountEqual(hold['effects'], ['archive', 'ledger'])
+
+    def test_resolution_rejects_matching_bytes_outside_pinned_delivery(self):
+        self.factory('hold', 'record', self.record, 'replay-1', '--effect', 'ledger')
+        evidence = self.capture()
+        retained = self.delivery / evidence['path']
+        retained.unlink()
+        retained.symlink_to(self.root / 'target.json')
+        for path in ('../../../target.json', str(self.root / 'target.json'), evidence['path']):
+            with self.subTest(path=path):
+                self.factory('hold', 'resolve', self.record, 'replay-1', '--authorized',
+                             '--evidence', path, '--sha256', evidence['sha256'], status=1)
+        self.assertEqual(self.holds(), [{'attempt': 'replay-1', 'effects': ['ledger'], 'state': 'unknown'}])
+
+    def test_record_requires_original_ignored_pin_and_safe_attempt(self):
+        copy = self.delivery / 'copy.json'
+        copy.write_bytes(self.record.read_bytes())
+        self.factory('hold', 'record', copy, 'replay-1', '--effect', 'ledger', status=1)
+        self.factory('hold', 'record', self.record, '../escape', '--effect', 'ledger', status=1)
+        self.assertEqual(self.holds(), [])
+        (self.root / '.gitignore').unlink()
+        self.factory('hold', 'record', self.record, 'replay-1', '--effect', 'ledger', status=1)
