@@ -18,20 +18,20 @@ The [audit](skills-determinism-audit.md) counted 39 deterministic, 32 hybrid and
 
 | Measure | Before | After |
 |---|---:|---:|
-| Nine SKILL.md files plus shared workflow, bytes | 155,503 | 118,030 |
-| All Markdown under skills/software-development, bytes | 239,576 | 215,927 |
+| Nine SKILL.md files plus shared workflow, bytes | 155,503 | 118,672 |
+| All Markdown under skills/software-development, bytes | 239,576 | 216,569 |
 | Readiness probe: tool calls | 12 | 9 |
 | Readiness probe: model turns | 6 | 7 |
 | Readiness probe: input tokens including cache reads | 79,853 | 41,503 |
 | Readiness probe: output tokens | 627 | 484 |
 | Readiness probe: OMP estimated USD | 0.004509 | 0.001812 |
 
-The entry files and workflow shrank **24.1%**, below the plan's 35–50% directional target. All skill Markdown shrank **9.9%**. Bytes include policy and examples, not just procedures. The second count includes references and templates but excludes the separately installed [record](factory-records.md) and closure guides.
+The entry files and workflow shrank **23.7%**, below the plan's 35–50% directional target. All skill Markdown shrank **9.6%**. Bytes include policy and examples, not just procedures. The second count includes references and templates but excludes the separately installed [record](factory-records.md) and closure guides.
 
-The reviewed commit `5cde5f61065a7e2dfc133dbf87da8905d7dbef01` measured 117,925 and 215,822 bytes respectively. “After” for bytes is the working tree after review 9 fixes on that commit, identified by the checksum-list SHA-256 `de32ed8b97582160946df68d73157d3f4fb6331255ffb940db644695d8aa1f3c`. Reproduce from the source root (outputs file count, entry bytes, all Markdown bytes):
+The reviewed commit `4de444985ed8bc9f22e5c1953162ade9291bda8b` measured 118,030 and 215,927 bytes respectively. “After” for bytes is the working tree after review 10 fixes on that commit, identified by the checksum-list SHA-256 `130ce9bbd20adcb0d4606c2f4a0631a735be72b67cbbd38ea79e462b7e7a77c9`. Reproduce from the source root (outputs file count, entry bytes, all Markdown bytes):
 
 ```sh
-for rev in 398b94e 5cde5f61065a7e2dfc133dbf87da8905d7dbef01; do
+for rev in 398b94e 4de444985ed8bc9f22e5c1953162ade9291bda8b; do
   git ls-tree -rl "$rev" skills/software-development |
     awk '/\.md$/ {all+=$4} /\/SKILL.md$|\/sdlc-orchestrator\/workflow.md$/ {n++;entry+=$4} END{print n,entry,all}'
 done

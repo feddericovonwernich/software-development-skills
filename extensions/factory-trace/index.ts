@@ -103,9 +103,8 @@ async function hasStructuredPrefix(path: string): Promise<boolean> {
   return (await Bun.file(path).slice(0, 3).text()) === '---';
 }
 
-async function inspectTicket(cwd: string, factoryRun: string, run: string, ticket: string, attempt: string, worktree?: string): Promise<Record<string, unknown>> {
-  const proc = Bun.spawn(['python3', factory, '--root', cwd, 'assignment', 'inspect-ticket', factoryRun, run, ticket, '--attempt', attempt,
-    ...(worktree ? ['--worktree', worktree] : [])],
+async function ticketCommand(cwd: string, ...args: string[]): Promise<Record<string, unknown>> {
+  const proc = Bun.spawn(['python3', factory, '--root', cwd, ...args],
     { env: process.env, stdout: 'pipe', stderr: 'pipe', signal: AbortSignal.timeout(10_000) });
   const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   if (code !== 0) throw new Error(`Ticket dispatch inspection failed: ${stderr.trim() || stdout.trim()}`);
@@ -525,15 +524,18 @@ export default function (pi: ExtensionAPI) {
             lstatSync(planned.outcome, { throwIfNoEntry: false })) throw new Error('Factory dispatch is missing, mismatched, or already has an outcome');
         const structured = await hasStructuredPrefix(planned.dispatch);
         const verifyTicket = async (tree?: string) => {
-          const inspected = await inspectTicket(ctx.cwd, params.factory_run, run, params.ticket, attempt, tree);
+          const inspected = await ticketCommand(ctx.cwd, 'assignment', 'inspect-ticket', params.factory_run, run,
+            params.ticket, '--attempt', attempt, ...(tree ? ['--worktree', tree] : []));
           if (inspected.dispatch !== planned.dispatch || inspected.record !== planned.record ||
               inspected.outcome !== planned.outcome || inspected.orchestrator !== params.name ||
               inspected.repository !== params.repository || inspected.branch !== params.branch || inspected.base !== params.base ||
               inspected.run !== run || inspected.ticket !== params.ticket || inspected.attempt !== Number(attempt)) {
             throw new Error('Structured ticket dispatch conflicts with launch identity or paths');
           }
+          if (typeof inspected.sha256 !== 'string') throw new Error('Missing ticket dispatch digest');
+          return inspected.sha256;
         };
-        if (structured) await verifyTicket();
+        const dispatchDigest = structured ? await verifyTicket() : undefined;
         if (params.worktree ? attempt === '1' : attempt !== '1' || lstatSync(planned.record, { throwIfNoEntry: false })) {
           throw new Error('Ticket delivery is already assigned or is a retry; inspect the recorded attempt and worktree before launching');
         }
@@ -562,6 +564,10 @@ export default function (pi: ExtensionAPI) {
           navigation = await layout<LayoutNavigation>('open', planned.record, '--worktree', worktree);
           if (navigation.run !== run || navigation.ticket !== params.ticket) throw new Error('Pinned delivery identity does not match the ticket');
           reserveAttempt(planned, params.name);
+          if (dispatchDigest && lstatSync(navigation.ticket_run, { throwIfNoEntry: false })) {
+            await ticketCommand(worktree, 'run', 'handover', planned.record, '--attempt', attempt,
+              '--owner', params.name, '--dispatch-sha256', dispatchDigest);
+          }
           const splitArgs = ['pane', 'split', '--pane', params.pane, '--direction', 'right', '--cwd', worktree];
           for (const value of env) splitArgs.push('--env', value);
           let split: { result: { pane: { pane_id: string, workspace_id: string } } };

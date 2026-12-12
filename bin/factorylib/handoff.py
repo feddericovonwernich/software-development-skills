@@ -100,9 +100,10 @@ def plan_review(fields):
     return (fields['gate'], fields['scope']) in (('architecture', 'ticket'), ('tests', 'plan'))
 
 
-def _independent(brief, writer):
-    if writer == brief['owner']:
-        raise Failure('review_independence', 'The ticket orchestrator cannot occupy a reviewer seat')
+def _independent(opened, brief, writer):
+    from .assignment import ownership
+    if any(writer == entry['owner'] for entry in ownership(opened, brief)):
+        raise Failure('review_independence', 'A ticket orchestrator cannot write an assigned handoff')
 
 
 def _validate(path, assignment, attempt, worktree=None):
@@ -131,9 +132,9 @@ def _validate(path, assignment, attempt, worktree=None):
         status = metadata.get('status')
         if status not in ('COMPLETE', 'BLOCKED'):
             raise Failure('invalid_outcome', 'Outcome status must be COMPLETE or BLOCKED')
+        brief, _ = load_note(Path(opened['ticket_run']))
+        _independent(opened, brief, identity['writer'])
         if identity['role'] in _REVIEWERS:
-            brief, _ = load_note(Path(opened['ticket_run']))
-            _independent(brief, identity['writer'])
             verdict = metadata.get('verdict')
             if verdict not in ('APPROVED', 'REQUEST_CHANGES', 'BLOCKED') or ((status == 'BLOCKED') != (verdict == 'BLOCKED')):
                 raise Failure('invalid_verdict', 'Review status and verdict are inconsistent')
@@ -170,7 +171,7 @@ def writer_ledger(link, root, record):
     if path.resolve() != path or not path.is_relative_to(root):
         raise Failure('invalid_brief', 'Unsafe writer history')
     ledger, _ = load_note(path)
-    if (ledger.get('record') != record or not isinstance(ledger.get('assignments'), list)
+    if (ledger.get('record') != record or type(ledger.get('round')) is not int or not isinstance(ledger.get('assignments'), list)
             or not isinstance(ledger.get('gate'), str) or not isinstance(ledger.get('scope'), str)
             or any(not isinstance(item, dict) for item in ledger['assignments'])):
         raise Failure('invalid_round', 'Malformed writer history')
@@ -255,7 +256,8 @@ def check_writer(fields, role, writer, history, correcting_light=False):
         raise Failure('review_independence', 'An implementer cannot correct tests')
 
 
-def require_mutable(brief, path, fields, role, writer, root):
+def require_mutable(brief, path, fields, role, writer, opened, *, launching=False):
+    root = opened['delivery_root']
     frozen = validate_history(brief)
     link = str(path)
     if link not in brief['rounds']:
@@ -264,8 +266,8 @@ def require_mutable(brief, path, fields, role, writer, root):
         raise Failure('invalid_route', 'Cannot change a frozen decision')
     if (role in _REVIEWERS) != ('manifest' in fields):
         raise Failure('invalid_round', 'Use separate production and bound review rounds')
+    _independent(opened, brief, writer)
     if role in _REVIEWERS:
-        _independent(brief, writer)
         from .review import producers
         inputs = retained_inputs(fields, Path(root))['inputs']
         producers(fields, brief, brief['rounds'][:brief['rounds'].index(link)], Path(root), inputs)
@@ -278,6 +280,14 @@ def require_mutable(brief, path, fields, role, writer, root):
     history = []
     for other in brief['rounds']:
         ledger = writer_ledger(other, root, fields['record'])
+        if (launching and role in _REVIEWERS and other != link and
+                (ledger['gate'], ledger['scope']) == (fields['gate'], fields['scope'])):
+            if ledger['round'] >= fields['round']:
+                raise Failure('dispatch_stale', 'A newer round supersedes this review')
+            from .dispatch import launch_status
+            for item in ledger['assignments']:
+                if item.get('role') == role:
+                    launch_status(item)
         history.extend((ledger['gate'], ledger['scope'], item)
                        for item in ledger['assignments'] if item.get('writer') == writer and
                        not (other == link and item.get('role') == role))
@@ -301,7 +311,7 @@ def accept(args):
             raise Failure('outcome_digest', 'Accepted outcome cannot be replaced')
         if old is None:
             brief, _ = load_note(Path(opened['ticket_run']))
-            require_mutable(brief, path, fields, item['role'], item['writer'], opened['delivery_root'])
+            require_mutable(brief, path, fields, item['role'], item['writer'], opened)
             item['outcome_sha256'] = digest
             replace(path, fields, body)
     return {'assignment': args.assignment, 'attempt': args.attempt, 'outcome_sha256': digest}

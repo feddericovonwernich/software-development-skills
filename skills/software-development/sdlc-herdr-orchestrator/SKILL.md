@@ -17,6 +17,8 @@ Before changing a ticket or controlling Herdr, verify `HERDR_ENV=1`, the `herdr`
 
 When dispatched by the factory, compare the assigned delivery locator with `SOFTWARE_FACTORY_DELIVERY_RECORD`; use `factory --root ROOT run inspect RECORD` to verify the worktree, run, ticket and factory backlink. For an already factory-pinned locator without a brief, use `run init RUN TICKET --record RECORD --owner ID`; never replace a pin or an existing brief. Standalone delivery uses `run init RUN TICKET --owner ID` or opens its recorded locator, then calls `factory_bind_delivery` with that absolute record once per orchestrator session, including resume, before telemetry or workers. Stop on conflicting or missing pins.
 
+On structured replacement check `run resume-check RECORD`: `owner` must match your assignment. Stop on incomplete handover. Publish subsequent reports under your own ID; preserve prior revisions and ownership.
+
 Only the factory contacts the user. For a factory ticket use `factory --root PLANNING_ROOT question create FACTORY_RUN RUN TICKET --assignment ID --writer ORCHESTRATOR --body FILE` for a question or blocker. Hold dependent work; continue only authorized work with independent scope/effects. At a settled turn boundary read the exact original answer, verify identity, scope and authority, and apply only that answer. Write the assigned original outcome when complete or blocked; chat is not a handoff.
 
 ## Dispatch and review

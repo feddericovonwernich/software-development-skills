@@ -147,6 +147,7 @@ def inspect_ticket(args):
     dispatch = Path(paths['dispatch'])
     if dispatch.resolve() != dispatch or not dispatch.is_file():
         raise Failure('dispatch_missing', 'Ticket dispatch is missing or unsafe')
+    digest = hashlib.sha256(dispatch.read_bytes()).hexdigest()
     fields, _ = load_note(dispatch)
     orchestrator = _orchestrator(fields)
     assignment = component(fields.get('assignment'))
@@ -172,9 +173,51 @@ def inspect_ticket(args):
         worktree = args.worktree
     if worktree and _repository(worktree, fields['branch']) != common:
         raise Failure('dispatch_identity', 'Delivery checkout belongs to another repository')
-    return {**identity, 'dispatch': str(dispatch), 'assignment': assignment,
+    return {**identity, 'dispatch': str(dispatch), 'assignment': assignment, 'sha256': digest,
             'writer': fields['writer'], 'orchestrator': orchestrator,
             'repository': repository, 'branch': fields['branch'], 'base': fields['base']}
+
+
+def owner_record(opened, attempt, after_reports):
+    """Bind the assignment only after checking the actual delivery checkout."""
+    if not opened['factory_run']:
+        raise Failure('dispatch_identity', 'A factory locator is required for ownership transfer')
+    ticket = inspect_ticket(SimpleNamespace(root=Path(opened['planning_root']), worktree=opened['worktree'],
+                                          attempt=attempt, **{k: opened[k] for k in ('factory_run', 'run', 'ticket')}))
+    if ticket['record'] != opened['record']:
+        raise Failure('dispatch_identity', 'Assignment does not own this delivery locator')
+    return {'attempt': attempt, 'owner': ticket['orchestrator'], 'after_reports': after_reports,
+            'dispatch': ticket['dispatch'], 'sha256': ticket['sha256']}
+
+
+def ownership(opened, brief):
+    """Validate retained ownership without requiring historical branches to be checked out."""
+    history = brief.get('ownership', [])
+    reports = brief.get('reports', [])
+    if not isinstance(history, list) or not isinstance(reports, list) or not brief.get('owner'):
+        raise Failure('invalid_brief', 'Invalid ownership or report history')
+    if not history:
+        return [{'owner': brief['owner'], 'after_reports': 0}]
+    attempt = boundary = 0
+    for entry in history:
+        if (not opened['factory_run'] or not isinstance(entry, dict) or type(entry.get('attempt')) is not int
+                or entry['attempt'] <= attempt or type(entry.get('after_reports')) is not int
+                or not boundary <= entry['after_reports'] <= len(reports)):
+            raise Failure('invalid_brief', 'Invalid ownership sequence')
+        attempt, boundary = entry['attempt'], entry['after_reports']
+        paths = layout('factory', opened['run'], opened['ticket'], opened['factory_run'], '--attempt', attempt)
+        path = Path(paths['dispatch'])
+        if (paths['record'] != opened['record'] or entry.get('dispatch') != str(path) or not path.is_file()
+                or hashlib.sha256(path.read_bytes()).hexdigest() != entry.get('sha256')):
+            raise Failure('dispatch_digest', 'Missing or changed ticket ownership dispatch')
+        fields, _ = load_note(path)
+        if (entry.get('owner') != _orchestrator(fields) or fields.get('attempt') != attempt
+                or any(fields.get(k) != opened[k] for k in ('run', 'ticket', 'factory_run', 'record'))
+                or fields.get('outcome') != paths['outcome']):
+            raise Failure('dispatch_identity', 'Ticket ownership conflicts with its assignment')
+    if history[0]['owner'] != brief['owner'] or history[0]['after_reports'] != 0:
+        raise Failure('invalid_brief', 'Original ticket owner changed')
+    return history
 
 
 def reconcile_ticket(args):

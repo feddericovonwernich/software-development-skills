@@ -63,6 +63,8 @@ def _assignment(record, worktree, gate, scope, round_number, assignment_id=None,
                 "gate": gate, "scope": actual_scope, "round": round_number, "role": item["role"],
                 "writer": item["writer"], "assignment": item["assignment"], "attempt": item["attempt"],
                 "outcome": paths["outcome"]}
+    if not isinstance(item.get('prerequisite'), str) or item['prerequisite'] != dispatch.get('prerequisite'):
+        raise Failure('dispatch_identity', 'Dispatch prerequisite differs from the assignment')
     if any(identity.get(key) != value for key, value in expected.items()):
         raise Failure("dispatch_identity", "Dispatch identity conflicts with the round assignment")
     for key in ("decision", "binding", "mode"):
@@ -85,15 +87,18 @@ def current_report(opened, brief, *, publishing=False):
     reports = brief.get('reports', [])
     if not isinstance(reports, list) or any(brief.get(k) != opened[k] for k in ('record', 'run', 'ticket')):
         raise Failure('invalid_report', 'Invalid ticket report index')
+    from .assignment import ownership
+    history = ownership(opened, brief)
     current = None
     for number, link in enumerate(reports, 1):
+        owner = next(entry['owner'] for entry in reversed(history) if entry['after_reports'] < number)
         path = root / _report_name(number)
         if not isinstance(link, dict) or link.get('path') != path.name or not isinstance(link.get('sha256'), str):
             raise Failure('invalid_report', 'Invalid report revision link')
         layout('verify', root, path, link['sha256'])
         current, body = load_note(path)
         if (any(current.get(k) != opened[k] for k in ('record', 'run', 'ticket')) or not body.strip()
-                or current.get('writer') != brief.get('owner') or current.get('status') not in ('COMPLETE', 'BLOCKED')):
+                or current.get('writer') != owner or current.get('status') not in ('COMPLETE', 'BLOCKED')):
             raise Failure('invalid_report', 'Invalid verification report identity or disposition')
         from .handoff import _evidence
         _evidence(current.get('evidence', []), root)
@@ -114,9 +119,7 @@ def _publish(args):
     if report:
         brief = Path(opened['ticket_run'])
         _reject_symlinks(brief, 'Unsafe ticket brief')
-        index, _ = load_note(brief)
         identity = {key: opened[key] for key in ('record', 'run', 'ticket')}
-        identity['writer'] = index.get('owner')
     else:
         parts = PurePosixPath(relative).parts
         index = next((i for i, part in enumerate(parts) if re.fullmatch(r"round-[0-9]{2,}", part)), -1)
@@ -151,7 +154,7 @@ def _publish(args):
         body = body_path.read_text(encoding="utf-8")
     except (OSError, UnicodeError, ValueError):
         raise Failure("invalid_source", "Cannot read artifact fields or body") from None
-    if not isinstance(fields, dict) or not isinstance(body, str) or fields.get("writer") != identity["writer"]:
+    if not isinstance(fields, dict) or not isinstance(body, str) or not report and fields.get("writer") != identity["writer"]:
         raise Failure("writer_mismatch", "Artifact writer must match the assigned or pinned writer")
     if any(key in fields and fields[key] != value for key, value in identity.items()):
         raise Failure("identity_conflict", "Artifact fields conflict with verified identity")
@@ -170,7 +173,10 @@ def _publish(args):
             index, brief_body = load_note(brief)
             current_report(opened, index, publishing=True)
             links = index.setdefault('reports', [])
-            if relative != _report_name(len(links) + 1) or fields['writer'] != index['owner']:
+            owner = index['ownership'][-1]['owner'] if index.get('ownership') else index['owner']
+            if fields.get('writer') != owner:
+                raise Failure('writer_mismatch', 'Report writer must be the active ticket orchestrator')
+            if relative != _report_name(len(links) + 1):
                 raise Failure('invalid_report', 'Use the next report revision and pinned writer')
             digest = publish_or_recover(target, render(fields, body))
             links.append({'path': relative, 'sha256': digest})

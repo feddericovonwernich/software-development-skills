@@ -34,13 +34,14 @@ class HandoffFixture(unittest.TestCase):
         return entry
 
     def publish(self, round_file, role, evidence, *, attempt=1, writer=None, verdict='APPROVED', accept=True,
-                reason=None, reserve=False):
+                reason=None, reserve=False, prerequisite='ac1'):
         writer = writer or f'worker-{role}'
         assignment = f'{role}-{attempt}'
         body = self.root / 'body.md'
         body.write_text('Check AC1 against the bound change.\n')
         prepared = self.factory('dispatch', 'prepare', round_file, role, '--assignment', assignment,
-                                '--attempt', str(attempt), '--writer', writer, '--body', body)
+                                '--attempt', str(attempt), '--writer', writer, '--body', body,
+                                '--prerequisite', prerequisite)
         if reserve:
             self.factory('dispatch', 'reserve', prepared['dispatch'], '--digest', prepared['sha256'])
         outcome = Path(prepared['outcome'])

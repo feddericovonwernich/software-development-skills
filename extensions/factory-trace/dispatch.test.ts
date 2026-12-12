@@ -109,8 +109,11 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   writeFileSync(manifest, JSON.stringify({ requirements: [requirement], artifact: [design], technical_artifact: design.path,
     evidence: [], producers: [{ path, sha256 }] }));
   const { binding } = data('binding', 'inspect', record, manifest);
-  const review = data('round', 'create', record, 'architecture', '3', '--decision', 'Approve design?',
-    '--binding', binding, '--manifest', manifest);
+  const reviewArgs = ['round', 'create', record, 'architecture', '3', '--decision', 'Approve design?',
+    '--binding', binding, '--manifest', manifest];
+  expect(() => data(...reviewArgs)).toThrow('invalid_gate');
+  data('retry', 'record', record, 'check', '--assignment', 'r2', '--attempt', '2', '--disposition', 'resolved');
+  const review = data(...reviewArgs);
   const reviewer = data('dispatch', 'prepare', review.round, 'fresh-b', '--assignment', 'code-b',
     '--attempt', '1', '--writer', 'reviewer-b', '--body', instructions, '--prerequisite', 'review');
   const audit_manifest = join(cwd, '.sdlc/orchestrations', run, 'audit.json');

@@ -8,6 +8,7 @@ from pathlib import Path
 from ._layout import layout
 from ._records import publish, render
 from .core import Failure, component, load_note
+from .round import locked
 
 
 @contextmanager
@@ -136,7 +137,7 @@ def record(args):
         raise Failure("upgrade_fields_required", "Record authorizer, policy, prior and intended models, reason and expected result")
     root = _root(args.record, args.root)
     directory = root / "retries" / prerequisite
-    with _lock(directory, create=True):
+    with locked(root), _lock(directory, create=True):
         records = _records(directory, prerequisite)
         pending = _state(records)["pending"]
         fields = {

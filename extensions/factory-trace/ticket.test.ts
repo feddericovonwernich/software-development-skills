@@ -41,7 +41,7 @@ function setupLayout(attempt = 1) {
   const factory_run = join(factoryDir, 'factory-run.md');
   const dispatch = join(ticketDir, attempt === 1 ? 'ticket-dispatch.md' : `ticket-dispatch-0${attempt}.md`);
   writeFileSync(factory_run, 'round-first-v1');
-  writeFileSync(dispatch, 'ticket instructions');
+  if (attempt === 1) writeFileSync(dispatch, 'ticket instructions');
   const record = join(ticketDir, 'delivery.json');
   if (attempt > 1) {
     const pin = Bun.spawnSync(['python3', fileURLToPath(new URL('../../bin/factory-run-layout', import.meta.url)),
@@ -275,6 +275,13 @@ test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'wrong-repository', '
     base: 'main', dispatch: fixture.dispatch, factory_run: fixture.factory_run, attempt: '2', workspace: 'w7', pane: 'w7:p1' };
   if (scenario !== 'partial') params.worktree = fixture.worktree;
   writeTicketDispatch({ ...fixture, dispatch: join(dirname(fixture.record), 'ticket-dispatch.md') }, 'ticket_a');
+  const cli = (action: string, ...args: string[]) => {
+    const proc = Bun.spawnSync(['python3', fileURLToPath(new URL('../../bin/factory', import.meta.url)),
+      '--root', fixture.worktree, 'run', action, ...args]);
+    if (!proc.success) throw new Error(proc.stdout.toString() + proc.stderr.toString());
+    return JSON.parse(proc.stdout.toString()).data;
+  };
+  cli('init', process.env.SOFTWARE_FACTORY_RUN_ID!, fixture.ticket, '--record', fixture.record, '--owner', 'ticket_a');
   if (scenario === 'wrong-repository') params.repository = fixture.planning;
   if (scenario === 'wrong-branch') Bun.spawnSync(['git', '-C', fixture.worktree, 'branch', '-m', 'unexpected']);
   writeTicketDispatch(fixture, 'ticket_b', { attempt: 2, outcome: join(dirname(fixture.record), 'outcome-02.md'),
@@ -288,6 +295,7 @@ test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'wrong-repository', '
     const success = results.find(result => result.status === 'fulfilled');
     const failure = results.find(result => result.status === 'rejected');
     expect(failure?.reason.message).toContain('already reserved');
+    expect(cli('resume-check', fixture.record).owner).toBe('ticket_b');
     const response = success!.value;
     expect(calls.filter(call => call[2] === 'split')).toHaveLength(1);
     expect(calls.filter(call => call[2] === 'prompt')).toHaveLength(1);

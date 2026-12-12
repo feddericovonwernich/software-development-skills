@@ -17,9 +17,9 @@ from .round import accepted_inputs, layout_args, locked, publish_or_recover, rep
 LANES = ('author', 'fixer', 'verifier', 'contextual-a', 'fresh-b', 'independent')
 
 
-def _active_brief(opened, fields, path, role, writer):
+def _active_brief(opened, fields, path, role, writer, prerequisite):
     brief, _ = load_note(Path(opened['ticket_run']))
-    require_mutable(brief, path, fields, role, writer, opened['delivery_root'])
+    require_mutable(brief, path, fields, role, writer, opened, launching=True)
     if (any(brief.get(k) != opened[k] for k in ('record', 'run', 'ticket'))
             or str(path) not in brief['rounds'] or not brief['routes']):
         raise Failure('invalid_brief', 'Unregistered dispatch round')
@@ -34,7 +34,7 @@ def _active_brief(opened, fields, path, role, writer):
         raise Failure('invalid_route', 'Round is outside the active delivery route')
     if 'manifest' in fields:
         from .gate import verify_predecessors
-        verify_predecessors(opened, fields)
+        verify_predecessors(opened, fields, prerequisite)
     return brief
 
 
@@ -50,16 +50,14 @@ def _approved_inputs(opened, fields, path, brief):
         raise Failure('invalid_gate', 'Open a producer round after its prerequisites')
     last = next(reversed(refs))
     key = next(key for key, (link, _) in ledgers.items() if link == last)
-    verify(opened, 'full', 'full', key, None, None, producing=True)
+    verify(opened, 'full', 'full', key, None, None, producing=True, slot=fields['prerequisite'])
     return refs
 
 
 def _implementation_inputs(opened, fields, path, brief):
     from .gate import verify
-    if fields['writer'] == brief['owner']:
-        raise Failure('implementation_owner', 'Full implementation requires a writer distinct from the orchestrator')
     key = 'tests', fields['scope']
-    tests = verify(opened, 'full', 'full', key, None, None, producing=True)[key]
+    tests = verify(opened, 'full', 'full', key, None, None, producing=True, slot=fields['prerequisite'])[key]
     if str(path) not in brief['rounds'] or tests['path'] not in brief['rounds'][:brief['rounds'].index(str(path))]:
         raise Failure('invalid_gate', 'Open a production round after its approved tests')
     return {'path': tests['path'], **accepted_inputs(tests)}
@@ -78,7 +76,7 @@ def prepare(args):
     _, _, opened, _ = _round(path, args.root)
     with locked(Path(opened['delivery_root'])), locked(path.parent):
         fields, round_body, opened, _ = _round(path, args.root)
-        brief = _active_brief(opened, fields, path, args.role, args.writer)
+        brief = _active_brief(opened, fields, path, args.role, args.writer, args.prerequisite)
         try:
             if fields['gate'] == 'inputs':
                 raise Failure('invalid_round', 'Preflight inputs cannot receive assignments')
@@ -110,14 +108,13 @@ def prepare(args):
         metadata = {key: fields[key] for key in ('record', 'run', 'ticket', 'gate', 'scope', 'round',
                                                   'decision', 'binding', 'mode')}
         metadata.update(role=args.role, writer=args.writer, assignment=args.assignment,
-                        attempt=args.attempt, outcome=target['outcome'])
+                        attempt=args.attempt, outcome=target['outcome'], prerequisite=args.prerequisite)
         if fields['gate'] in ('tests', 'documentation') and args.role in ('author', 'fixer'):
             metadata['approved_inputs'] = _approved_inputs(opened, metadata, path, brief)
         if fields['gate'] == 'code' and args.role in ('author', 'fixer'):
             metadata['approved_tests'] = _implementation_inputs(opened, metadata, path, brief)
         with dispatch_slot(Path(opened['delivery_root']), args.prerequisite, args.assignment,
                            args.attempt, target['dispatch']) as model:
-            metadata['prerequisite'] = args.prerequisite
             if model:
                 metadata['model'] = model
             digest = publish_or_recover(Path(target['dispatch']), render(metadata, body))
@@ -281,7 +278,7 @@ def inspect(args):
     root = Path(opened['delivery_root'])
     with locked(root), locked(Path(paths['round']).parent):
         ledger, _, _, _ = _round(paths['round'], args.root)
-        brief = _active_brief(opened, ledger, paths['round'], role, fields['writer'])
+        brief = _active_brief(opened, ledger, paths['round'], role, fields['writer'], fields.get('prerequisite'))
         if role in ('author', 'fixer'):
             _exclusive_writer(opened, fields, brief)
             if gate in ('tests', 'documentation') and fields.get('approved_inputs') != _approved_inputs(opened, fields, paths['round'], brief):

@@ -53,11 +53,8 @@ def producers(fields, brief, links, root, inputs):
                 check_production_history(outcome, ledgers, root)
                 if fields['gate'] in ('tests', 'documentation') and item['role'] in ('author', 'fixer'):
                     production = outcome['approved_inputs']
-                if fields['gate'] == 'code' and item['role'] in ('author', 'fixer'):
-                    if item['writer'] == brief['owner']:
-                        raise Failure('implementation_owner', 'Full implementation cannot be authored by the orchestrator')
-                    if same:
-                        production = outcome.get('approved_tests')
+                if same and fields['gate'] == 'code' and item['role'] in ('author', 'fixer'):
+                    production = outcome.get('approved_tests')
                 if same:
                     roles.add(item['role'])
                     if item['role'] in ('author', 'fixer'):
@@ -66,7 +63,6 @@ def producers(fields, brief, links, root, inputs):
     if fields.get('checklist'):
         if fields['gate'] != 'final' or roles - {'verifier'}:
             raise Failure('invalid_round', 'Verification-only review cannot substitute for implementation')
-        writers.add(brief['owner'])
     elif not roles.intersection({'author', 'fixer'}) and fields['scope'] != 'cumulative':
         raise Failure('unaccepted_handoff', 'Review requires an accepted producing round')
     if fields['gate'] in ('tests', 'documentation') and production != production_inputs(ledgers, fields, root):

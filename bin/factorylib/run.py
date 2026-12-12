@@ -34,11 +34,55 @@ def init(args):
     body = (body.replace('<run id>', data['run']).replace('<canonical ticket>', data['ticket'])
             .replace('<absolute root and exact record link>', f"{data['delivery_root']} ({data['record']})")
             .replace('<absolute factory-run.md link, or standalone>', data['factory_run'] or 'standalone'))
+    history = []
+    if data['factory_run']:
+        from .assignment import _dispatches, owner_record
+        first = Path(layout('factory', args.run, args.ticket, data['factory_run'])['dispatch'])
+        if first.is_file() and first.read_bytes().startswith(b'---'):
+            attempts = _dispatches(data['factory_run'], args.run, args.ticket)
+            latest = max(row[0] for row in attempts)
+            history.append(owner_record(data, 1, 0))
+            if latest > 1:
+                history.append(owner_record(data, latest, 0))
+            if history[-1]['owner'] != args.owner:
+                raise Failure('dispatch_identity', 'Use the assigned ticket orchestrator as owner')
     publish(Path(data['ticket_run']), render({'run': data['run'], 'ticket': data['ticket'],
-                                              'record': data['record'], 'owner': args.owner,
+                                              'record': data['record'], 'owner': history[0]['owner'] if history else args.owner,
+                                              'ownership': history,
                                               'planning': planning_requirements(data),
                                               'routes': [], 'renewals': [], 'rounds': [], 'reports': []}, body))
     return data
+
+
+def handover(args):
+    from .artifact import current_report
+    from .assignment import _dispatches, owner_record, ownership
+    from .handoff import writer_ledger
+    opened = layout('open', args.record, '--worktree', args.root)
+    path = Path(opened['ticket_run'])
+    if not opened['factory_run'] or path.resolve() != path or args.attempt <= 1:
+        raise Failure('dispatch_identity', 'Expected a pinned factory replacement')
+    with locked(path.parent):
+        brief, body = load_note(path)
+        validate_history(brief)
+        current_report(opened, brief)
+        attempts = _dispatches(opened['factory_run'], opened['run'], opened['ticket'])
+        if args.attempt != max((row[0] for row in attempts), default=0):
+            raise Failure('dispatch_identity', 'Use the latest ticket assignment')
+        history = brief.get('ownership') or [owner_record(opened, 1, 0)]
+        entry = owner_record(opened, args.attempt, len(brief['reports']))
+        if (entry['owner'] != args.owner or entry['sha256'] != args.dispatch_sha256
+                or args.attempt <= history[-1]['attempt']):
+            raise Failure('dispatch_identity', 'Replacement identity, digest or attempt mismatch')
+        for link in brief['rounds']:
+            ledger = writer_ledger(link, path.parent, opened['record'])
+            for item in ledger['assignments']:
+                if item.get('writer') == args.owner and launch_status(item) != 'settled':
+                    raise Failure('review_independence', 'Replacement conflicts with an existing assignment')
+        brief['ownership'] = [*history, entry]
+        ownership(opened, brief)
+        replace(path, brief, body)
+    return entry
 
 
 def set_route(args):
@@ -109,6 +153,8 @@ def resume_check(args):
     fields, _ = load_note(brief)
     frozen = validate_history(fields)
     check_planning(opened, fields)
+    from .assignment import ownership
+    history = ownership(opened, fields)
     latest, prior, ledgers = {}, {}, {}
     accepted = {}
     if (fields.get('record') != record or fields.get('run') != opened['run'] or
@@ -179,6 +225,8 @@ def resume_check(args):
             try:
                 check_production_history(dispatch_fields, ledgers, root)
                 launch_state = launch_status(item)
+                if launch_state != 'settled' and any(writer == entry['owner'] for entry in history):
+                    raise Failure('review_independence', 'Ticket orchestrator assigned to a handoff')
             except Failure as exc:
                 launch_state = 'unknown'
                 violations.append({'code': exc.code, 'message': str(exc)})
@@ -221,6 +269,7 @@ def resume_check(args):
         violations.append({'code': 'effect_unknown', 'message': 'Reconcile unresolved external effects'})
     retries = _retry_status(root, judgments, violations)
     return result({'record': record, 'rounds': checked_rounds, 'retries': retries, 'holds': holds, 'report': report,
+                   'owner': history[-1]['owner'], 'ownership': history,
                    'planning': fields.get('planning'), 'routes': fields.get('routes'), 'renewals': fields.get('renewals')},
                   judgment_required=judgments, violations=violations)
 
@@ -235,6 +284,12 @@ def register(parser):
     action.add_argument('--record')
     action.add_argument('--owner', default='orchestrator')
     action.set_defaults(handler=init)
+    action = actions.add_parser('handover')
+    action.add_argument('record')
+    action.add_argument('--owner', required=True)
+    action.add_argument('--attempt', type=int, required=True)
+    action.add_argument('--dispatch-sha256', required=True)
+    action.set_defaults(handler=handover)
     action = actions.add_parser('route')
     action.add_argument('record')
     action.add_argument('--mode', choices=('light', 'full'), required=True)

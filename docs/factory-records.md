@@ -55,7 +55,9 @@ Publish an assigned lane outcome only to the exact `outcome.md` or `verdict.md` 
   --fields outcome-fields.json --body outcome.md
 ```
 
-This records an original; it does not attest that the writer performed the work or that evidence supports the result. Validate the outcome and evidence independently before an observed-writer `handoff accept`. Final-verification reports use `final-verification-report.md` then `final-verification-report-02.md`, etc. The last brief link is current; their writer must match the pinned ticket-run owner (default `orchestrator`).
+This records an original; it does not attest that the writer performed the work or that evidence supports the result. Validate the outcome and evidence independently before an observed-writer `handoff accept`. Final-verification reports use `final-verification-report.md` then `final-verification-report-02.md`, etc. The last brief link is current; each writer must match the ticket owner at publication (standalone default `orchestrator`).
+
+For structured factory assignments initialize the pinned brief with `run init RUN TICKET --record RECORD --owner ID` using the assigned orchestrator. `assignment inspect-ticket` is read-only. After confirming the old writer cannot act, `herdr_ticket_spawn` reserves the replacement and transfers an existing brief before starting the agent. If interrupted, reconcile the claim, workspace, prior reports and `run resume-check RECORD` first. For a missing transfer only, use `factory --root DELIVERY run handover RECORD --attempt N --owner ID --dispatch-sha256 SHA` with the latest replacement and independently retained dispatch digest. Never resend a claim. The transfer checks the original repository, branch, base and locator and records the report boundary. `owner` in resume output is active; the brief retains the original owner and ordered `ownership` dispatch digests. Never edit old reports or assign a ticket orchestrator to any worker or reviewer lane.
 
 ### Reconcile attempts
 

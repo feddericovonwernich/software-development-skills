@@ -5,7 +5,7 @@ import re
 
 from .core import Failure, load_note, result
 from .git import revision as commit_revision
-from .handoff import _round, retained_inputs, validate_one
+from .handoff import _round, contributes, retained_inputs, validate_one, writer_ledger
 from .dispatch import launch_status
 from .run import _retry_status
 from .review import check_round
@@ -204,10 +204,36 @@ def completed_renewals(brief, active):
     return replacements
 
 
-def verify_predecessors(opened, fields):
+def _check_dependencies(opened, keys, review=None, slot=None):
+    """A pending retry holds consumers of its decision, not unrelated lanes."""
+    root = Path(opened['delivery_root'])
+    violations = []
+    states = _retry_status(root, [], violations)
+    if any(v['code'] != 'retry_unknown' for v in violations):
+        fail('Invalid retry ledger')
+    # dispatch_slot separately requires the exact non-ambiguous upgrade for this slot.
+    held = {s['prerequisite'] for s in states if s['held'] and (s['unknown'] or s['prerequisite'] != slot)}
+    if not held:
+        return
+    brief, _ = load_note(Path(opened['ticket_run']))
+    decisions = [{'gate': gate, 'scope': scope} for gate, scope in keys]
+    if review:
+        decisions.append(review)
+    for link in brief['rounds']:
+        prior = writer_ledger(link, root, opened['record'])
+        if 'manifest' in prior:
+            relevant = (prior['gate'], prior['scope']) in keys
+        else:
+            relevant = any(contributes(prior, decision) for decision in decisions)
+        if relevant and any(item.get('prerequisite') in held for item in prior['assignments']):
+            fail('Resolve the upstream retry before dependent work')
+
+
+def verify_predecessors(opened, fields, slot=None):
     """Check the active prefix without requiring verdicts for the review being staffed."""
     target = fields['gate'], fields['scope']
     if fields['gate'] in ('architecture', 'final'):
+        _check_dependencies(opened, (), fields, slot)
         return
     latest, active, renewals = current_rounds(opened, producing=True)
     if active['mode'] != 'full' or active['checklist']:
@@ -220,13 +246,14 @@ def verify_predecessors(opened, fields):
         if target not in keys:
             fail('Review is outside the active delivery sequence')
         keys = keys[:keys.index(target)]
+    _check_dependencies(opened, keys, fields, slot)
     _verify_sequence(opened, latest, renewals, keys, verified, 'full', 'full')
     previous = verified[keys[-1]]
     if fields['prerequisites'].get(previous['path']) != accepted_inputs(previous):
         fail('Review requires current predecessor approvals')
 
 
-def verify(opened, mode, review_mode, target, path, binding, *, producing=False):
+def verify(opened, mode, review_mode, target, path, binding, *, producing=False, slot=None):
     latest, active, renewals = current_rounds(opened, producing=producing)
     if active['mode'] != review_mode or active['checklist'] != (mode == 'checklist'):
         fail('Not the active delivery path')
@@ -234,7 +261,10 @@ def verify(opened, mode, review_mode, target, path, binding, *, producing=False)
     keys = sequence(latest, mode, target, verified, active['staged'], active['docs_required'])
     if target not in keys or target not in latest or (not producing and (latest[target][1], latest[target][3]) != (path, binding)):
         fail('Not the current round and binding for this delivery path')
-    return _verify_sequence(opened, latest, renewals, keys[:keys.index(target) + 1], verified, mode, review_mode)
+    keys = keys[:keys.index(target) + 1]
+    if producing:
+        _check_dependencies(opened, keys, slot=slot)
+    return _verify_sequence(opened, latest, renewals, keys, verified, mode, review_mode)
 
 
 def _verify_sequence(opened, latest, renewals, keys, verified, mode, review_mode):

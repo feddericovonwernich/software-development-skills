@@ -54,6 +54,8 @@ factorySourceRevision: "authoring-session-revision-or-unknown"
 
 `factory --root PLANNING_ROOT assignment inspect-ticket FACTORY_RUN RUN TICKET --attempt N` checks the original, canonical implementation repository and factory paths before a delivery pin exists. On replacement preserve repository, branch and base; the pinned checkout must still share the repository’s Git common directory and be on that branch. Call `herdr_ticket_spawn` with the same orchestrator name, ticket, repository, branch, base, absolute dispatch and factory run, attempt and telemetry fields. Validate returned workspace, pane, worktree and pinned delivery links; retain the exclusive launch claim even on ambiguity. Never resend a claimed attempt or start a second live writer.
 
+Structured replacement transfers an existing brief after reservation and before startup. Choose a writer independent of ticket handoffs. On interruption reconcile the claim and `run resume-check` ownership before [handover recovery](../../../docs/factory-records.md); inspection alone never transfers authority.
+
 Report the controlled functional proof separately from enablement and closure blockers. Keep capabilities disabled outside approved controlled boundaries until safeguards and enablement approvals pass. At each checkpoint link validated originals and report last verified behavior, blocker/layer, next observable result and owner; separate offline proof, replay and Git publication. At an increment checkpoint obtain the owner's decision before scheduling a new increment; a component checkpoint or unplayed preview is not a demonstrated outcome.
 
 ## Questions, holds and handoff
