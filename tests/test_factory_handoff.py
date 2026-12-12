@@ -45,19 +45,23 @@ class HandoffFixture(unittest.TestCase):
         if reserve:
             self.factory('dispatch', 'reserve', prepared['dispatch'], '--digest', prepared['sha256'])
         outcome = Path(prepared['outcome'])
-        fields = {'writer': writer, 'status': 'COMPLETE', 'evidence': [evidence] if evidence else []}
-        if reason:
-            fields['evidence_not_applicable'] = reason
-        if role in ('independent', 'contextual-a', 'fresh-b'):
-            fields['verdict'] = verdict
-            if verdict == 'APPROVED':
-                scope = metadata(round_file)
-                fields.update(approved_binding=scope['binding'], approved_decision=scope['decision'])
         source = self.root / 'fields.json'
-        source.write_text(json.dumps(fields))
-        body.write_text('AC1 needs correction.\n' if verdict == 'REQUEST_CHANGES' else 'AC1 verified.\n')
-        self.factory('artifact', 'publish', self.record, outcome.relative_to(self.delivery),
-                     '--fields', source, '--body', body)
+        body.write_text('AC1 verified.\n' if verdict == 'APPROVED' else 'AC1 needs correction.\n')
+        if role in ('independent', 'contextual-a', 'fresh-b'):
+            options = []
+            if evidence:
+                source.write_text(json.dumps([evidence]))
+                options += ['--evidence', source]
+            if reason:
+                options += ['--evidence-not-applicable', reason]
+            self.factory('artifact', 'verdict', prepared['dispatch'], '--verdict', verdict, '--body', body, *options)
+        else:
+            fields = {'writer': writer, 'status': 'COMPLETE', 'evidence': [evidence] if evidence else []}
+            if reason:
+                fields['evidence_not_applicable'] = reason
+            source.write_text(json.dumps(fields))
+            self.factory('artifact', 'publish', self.record, outcome.relative_to(self.delivery),
+                         '--fields', source, '--body', body)
         if accept:
             self.factory('handoff', 'accept', round_file, assignment, str(attempt),
                          '--digest', digest(outcome), '--writer', writer)
@@ -100,6 +104,8 @@ class HandoffFixture(unittest.TestCase):
         inputs = self.design_inputs(producer, self.evidence)
         if plan:
             inputs['evidence'] = []
+        if scope == 'plan':
+            inputs['slices'] = ['slice-01', 'slice-02']
         if gate == 'final':
             inputs['snapshot'] = {'design.md': {'mode': '100644', 'artifact': inputs['technical_artifact']}}
         return self.bound_review(gate, scope, 3, mode, inputs, originals)
@@ -186,16 +192,72 @@ class FactoryHandoffTest(HandoffFixture):
         body = self.root / 'artifact.md'
         body.write_text('Approved on the bound revision.\n')
         args = ('artifact', 'publish', self.record, destination, '--fields', fields, '--body', body)
-        fields.write_text(json.dumps({'writer': 'someone-else'}))
-        self.factory(*args, status=1)
-        self.assertFalse(output.exists())
+        assigned = metadata(review)
+        valid = dict(writer='reviewer-a', verdict='APPROVED', status='COMPLETE', evidence=[self.evidence],
+                     approved_binding=assigned['binding'], approved_decision=assigned['decision'])
         fields.write_text(json.dumps({'writer': 'reviewer-a'}))
+        self.factory(*args, status=1)
+        for key, value in [('writer', 'someone-else'), ('status', 'BLOCKED'), ('verdict', 'REQUEST_CHANGES'),
+                           ('approved_binding', 'a' * 64), ('approved_decision', 'Approve something else?'),
+                           ('evidence', []), ('evidence', [{**self.evidence, 'sha256': '0' * 64}])]:
+            with self.subTest(field=key, value=value):
+                fields.write_text(json.dumps({**valid, key: value}))
+                self.factory(*args, status=1)
+                self.assertFalse(output.exists())
+        fields.write_text(json.dumps(valid))
         self.assertEqual(self.factory(*args)['path'], destination)
         original = output.read_bytes()
         self.assertIn(b'writer: reviewer-a', original)
         self.assertIn(b'Approved on the bound revision.', original)
         self.factory(*args, status=1)
         self.assertEqual(output.read_bytes(), original)
+
+    def test_verdict_requires_original_dispatch_and_valid_evidence_before_publication(self):
+        review = self.review_round()
+        body = self.root / 'body.md'
+        prepared = self.factory('dispatch', 'prepare', review, 'independent', '--assignment', 'review',
+                                '--attempt', '1', '--writer', 'reviewer', '--body', body)
+        dispatch, output = Path(prepared['dispatch']), Path(prepared['outcome'])
+        args = ('artifact', 'verdict', dispatch, '--body', body)
+        self.factory(*args, status=2, violation='usage')
+        self.factory(*args, '--verdict', 'APPROVED', '--writer', 'other', status=2, violation='usage')
+        self.factory(*args, '--verdict', 'APPROVED', '--evidence-not-applicable', 'Plan only',
+                     status=1, violation='invalid_evidence')
+        evidence = self.root / 'evidence.json'
+        approve = (*args, '--verdict', 'APPROVED', '--evidence', evidence)
+        for invalid in (self.evidence, [], [{**self.evidence, 'sha256': '0' * 64}]):
+            evidence.write_text(json.dumps(invalid))
+            self.factory(*approve, status=1, violation='invalid_evidence')
+        evidence.write_text(json.dumps([self.evidence]))
+        copy = self.root / 'dispatch.md'
+        copy.write_bytes(dispatch.read_bytes())
+        self.factory('artifact', 'verdict', copy, *approve[3:], status=1, violation='invalid_dispatch')
+        dispatch.write_bytes(copy.read_bytes() + b'Changed instructions')
+        self.factory(*approve, status=1, violation='dispatch_digest')
+        dispatch.write_bytes(copy.read_bytes())
+        self.assertFalse(output.exists())
+        published = self.factory(*approve)
+        self.assertEqual(published['path'], str(output.relative_to(self.delivery)))
+        self.assertEqual(published['outcome'], str(output))
+        self.assertEqual((published['status'], published['verdict']), ('COMPLETE', 'APPROVED'))
+        self.assertEqual(published['sha256'], digest(output))
+        original = output.read_bytes()
+        self.factory(*args, '--verdict', 'BLOCKED', status=1, violation='already_exists')
+        self.assertEqual(output.read_bytes(), original)
+        self.check_round(review, status=1)
+
+    def test_scoped_plan_verdict_uses_registered_decision_and_destination(self):
+        architecture = self.review_round('architecture', 'full')
+        self.approve_round(architecture, self.evidence)
+        plan = self.review_round('tests', 'full', 'plan', plan=True)
+        assigned = metadata(plan)
+        for role, path in self.approve_round(plan, None, reason='Plan only').items():
+            self.assertEqual(path, plan.parent / 'review' / role / 'attempt-01/verdict.md')
+            fields = metadata(path)
+            self.assertEqual(fields['scope'], 'plan')
+            self.assertEqual(fields['approved_binding'], assigned['binding'])
+            self.assertEqual(fields['approved_decision'], assigned['decision'])
+        self.check_round(plan)
 
     def test_full_needs_both_reviews_accepted_for_the_current_binding(self):
         self.round = self.review_round('architecture', 'full')
@@ -229,11 +291,21 @@ class FactoryHandoffTest(HandoffFixture):
         evidence = self.evidence
         self.approve_round(light, evidence)
         self.check_round(light)
-        self.publish(light, 'independent', evidence, attempt=2, verdict='REQUEST_CHANGES')
-        self.factory('handoff', 'validate', light, 'independent-2', '2')
+        rejected = self.publish(light, 'independent', evidence, attempt=2, verdict='REQUEST_CHANGES')
+        fields = metadata(rejected)
+        self.assertEqual((fields['verdict'], fields['status']), ('REQUEST_CHANGES', 'COMPLETE'))
+        self.assertFalse({'approved_binding', 'approved_decision'} & fields.keys())
         self.check_round(light, status=1)
         self.publish(light, 'independent', evidence, attempt=3)
         self.check_round(light)
+
+    def test_blocked_review_is_not_approval(self):
+        review = self.review_round()
+        blocked = self.publish(review, 'independent', None, verdict='BLOCKED')
+        fields = metadata(blocked)
+        self.assertEqual((fields['verdict'], fields['status'], fields['evidence']), ('BLOCKED', 'BLOCKED', []))
+        self.assertFalse({'approved_binding', 'approved_decision'} & fields.keys())
+        self.check_round(review, status=1)
 
     def test_author_cannot_supply_independent_approval(self):
         light = self.review_round()
@@ -315,8 +387,12 @@ class FactoryHandoffTest(HandoffFixture):
         review = self.review_round('architecture', 'full', plan=True)
         self.approve_round(review, None, reason='Contract only; no executable behavior')
         self.check_round(review)
-        self.publish(review, 'fresh-b', None, attempt=2, accept=False)
-        self.factory('handoff', 'validate', review, 'fresh-b-2', '2', status=1)
+        body = self.root / 'body.md'
+        prepared = self.factory('dispatch', 'prepare', review, 'fresh-b', '--attempt', '2',
+                                '--assignment', 'fresh-b-2', '--writer', 'worker-fresh-b', '--body', body)
+        self.factory('artifact', 'verdict', prepared['dispatch'], '--verdict', 'APPROVED', '--body', body,
+                     status=1, violation='invalid_evidence')
+        self.assertFalse(Path(prepared['outcome']).exists())
 
     def test_retire_unsafe_evidence_not_unsafe_originals(self):
         evidence = self.capture_evidence(self.round)
@@ -367,7 +443,8 @@ class FactoryHandoffTest(HandoffFixture):
         for key, value in [('writer', 'other'), ('assignment', 'other'), ('attempt', 2),
                            ('decision', 'Different question'), ('binding', 'b' * 64),
                            ('approved_binding', 'b' * 64), ('approved_decision', 'Different question'),
-                           ('status', 'BLOCKED'), ('evidence', [{**evidence, 'sha256': '0' * 64}])]:
+                           ('status', 'BLOCKED'), ('verdict', 'REQUEST_CHANGES'), ('evidence', []),
+                           ('evidence', [{**evidence, 'sha256': '0' * 64}])]:
             with self.subTest(field=key):
                 outcome.write_text('---\n' + yaml.safe_dump({**fields, key: value}) + '---\n' + body)
                 self.factory('handoff', 'validate', *args, status=1)

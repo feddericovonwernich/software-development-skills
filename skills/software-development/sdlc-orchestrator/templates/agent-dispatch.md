@@ -9,7 +9,7 @@ factory --root "$WORKTREE" dispatch prepare "$ROUND_FILE" ROLE \
 
 The command derives frontmatter identity (`record`, `run`, `ticket`, `gate`, `scope`, `round`, `decision`, `binding`, `mode`, `role`, `writer`, `assignment`, `attempt`, `outcome`) from the round and its assignment arguments. It adds `factoryBuild` and `factorySourceRevision` from the dispatch author's session. Do not hand-write or copy these fields or legacy build-label prose. Use the returned dispatch path and digest; inspect with `factory --root "$WORKTREE" dispatch inspect "$DISPATCH"` before launch.
 
-Output producer: workers record their own provenance through `artifact publish`, not the dispatch's values. For raw evidence, capture bytes with `factory evidence capture`; list the retained relative path, SHA-256, and capture build/source revision in outcome `evidence`. Preserve original provenance on reuse.
+Workers publish with their own session provenance. Authors, fixers and verifiers use `artifact publish`; retain raw evidence with `factory evidence capture` and reuse complete capture records unchanged. Reviewers use the dispatch-generated `artifact verdict` command and [review verdict](review-verdict.md) instructions. Supply captured records as a JSON array, not hand-copied fields.
 
 ## Assignment body
 
@@ -47,7 +47,7 @@ Permitted effects: `<explicitly authorized effects and bounds, or none; a review
 
 Required checks: `<commands or review checks and expected evidence>`
 
-Outcome: `<exact absolute attempt path to outcome.md or verdict.md>`
+Outcome: `<assigned outcome.md for non-reviewers; reviewer destination comes from the generated command>`
 
 Outcome template: `<agent-outcome.md, test-matrix.md, or review-verdict.md>`
 
@@ -64,6 +64,6 @@ Stop conditions: `<completion criteria, missing inputs, failed checks or boundar
 - Architect: prepend the [common outcome body](agent-outcome.md#outcome-body) to the proposed handoff using the [existing architecture references template](../../project-architecture-design/references/templates/ticket-architecture-references.template.md). Bind the proposal and living docs to exact content; record implementation blockers, not an approved handoff.
 - Test author: [test matrix](test-matrix.md).
 - Implementer, fixer or documentation author: [agent outcome](agent-outcome.md).
-- Reviewer: [review verdict](review-verdict.md).
+- Reviewer: [review verdict](review-verdict.md). Independently assess criteria and evidence and choose a verdict explicitly. Never preselect approval, copy identity, paths or hashes, or write a helper script.
 
 Publish the assigned original and reply in chat with only its run-relative path and status. The receiving orchestrator validates it and independently checks attribution, allowed writes, completeness and evidence before accepting its exact original digest; authors and reviewers must not self-accept. If the outcome cannot be written, the handoff fails; chat does not substitute for the file.

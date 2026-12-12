@@ -1,6 +1,8 @@
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import subprocess
+import sys
 
 import yaml
 
@@ -518,8 +520,19 @@ class FactoryClosureTest(HandoffFixture):
         wrong = self.review('code', number=4, reserve=True)
         self.gate(wrong, 1)
         self.check('full', [architecture, tests, wrong], status=1)
-        correct = self.review('code', number=5, inputs=({**self.final[0], 'baseline_revision': self.first}, self.final[1]))
+        bound = {**self.final[0], 'baseline_revision': self.first}
+        stale = self.review('code', number=5, inputs=(bound, self.final[1]))
         checks = [{**c, 'revision': self.first} if c['name'] == 'baseline' else c for c in self.checks]
+        self.check('full', [architecture, tests, stale], baseline_revision=self.first, baseline='existing',
+                   checks=checks, status=1)
+        evidence = self.retain('existing.log', f'{self.first} baseline: nonempty counts passed\n'
+                                               f'{self.head} setup, behavior and replay passed\n')
+        bound = {**bound, 'evidence': [evidence]}
+        existing = {**self.baseline_proof(evidence), 'baseline': 'existing'}
+        tests = self.review('tests', number=7, inputs=({**bound, 'proof': existing}, evidence))
+        self.gate(tests)
+        correct = self.review('code', number=6, inputs=(bound, evidence))
+        checks = [{**c, 'evidence': evidence['path']} for c in checks]
         self.check('full', [architecture, tests, correct], baseline_revision=self.first, checks=checks, status=1)
         self.check('full', [architecture, tests, correct], baseline_revision=self.first, baseline='existing', checks=checks)
 
@@ -1948,23 +1961,138 @@ class FactoryClosureTest(HandoffFixture):
                                      '--to', target, *flags], capture_output=True)
             self.assertEqual(result.returncode, status, result.stdout)
         transition('In Progress')
-        transition('Blocked')
-        blocked = self.report(status='BLOCKED')
+        blocked = self.delivery / 'final-verification-report.md'
         claim = Path(str(original) + '.launch.json')
         outcome = directory / 'outcome-01.md'
         claim.write_text(json.dumps(dict(dispatch=str(original), record=str(self.record),
                                          name=self.owner, outcome=str(outcome))))
-        fields = dict(run='run-2', ticket='DEM-T-001', assignment='ticket-1', attempt=1,
-                      writer=self.owner, record=str(self.record), status='BLOCKED')
-        outcome.write_text('---\n' + yaml.safe_dump(fields) + '---\nWaiting for verification.\n')
+        self.block_body = self.root / 'verification.md'
+        self.block_body.write_text('Waiting for verification. Reconcile the missing baseline before retrying.\n')
+        self.block = ('assignment', 'block-ticket', self.record, '--attempt', '1', '--body', self.block_body)
         return planning, ticket, original, blocked, outcome, assignment, transition
 
+    def test_block_ticket_links_report_first_and_recovers_interrupted_publications(self):
+        _, ticket, original, report, outcome, _, _ = self.blocked_factory()
+        brief = self.delivery / 'ticket-run.md'
+        before = brief.read_bytes()
+        evidence = self.retain('unresolved.log', 'No submission response')
+        source = self.root / 'evidence.json'
+        source.write_text(json.dumps([evidence]))
+        args = (*self.block, '--evidence', source)
+        self.factory('hold', 'record', self.record, 'unknown-submit', '--effect', 'demo')
+        interrupt = '''
+from pathlib import Path
+import runpy, sys
+sys.argv.pop(0)
+sys.path.insert(0, str(Path(sys.argv[0]).parent))
+def interrupt(event, args):
+    if event == 'os.link' and Path(args[1]).name == 'outcome-01.md':
+        raise OSError('outcome publication interrupted')
+sys.addaudithook(interrupt)
+runpy.run_path(sys.argv[0], run_name='__main__')
+'''
+        result = subprocess.run([sys.executable, '-c', interrupt, FACTORY, '--root', self.root, *args],
+                                text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('outcome publication interrupted', result.stdout)
+        self.assertFalse(outcome.exists())
+        self.assertEqual(metadata(brief)['reports'], [{'path': report.name, 'sha256': digest(report), 'after_rounds': 1}])
+        self.factory(*self.block, status=1)  # Cannot replace the retained evidence with [].
+        self.assertFalse(outcome.exists())
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, retry = pool.map(lambda _: self.factory(*args), range(2))
+        self.assertEqual(first, retry)
+        self.assertEqual((first['outcome_sha256'], first['report_sha256']), (digest(outcome), digest(report)))
+        self.assertEqual(metadata(ticket)['status'], 'In Progress')
+        self.factory('run', 'resume-check', self.record, status=1, violation='effect_unknown')
+        for path in (outcome, report):
+            fields = metadata(path)
+            self.assertEqual((fields['status'], fields['writer'], fields['assignment'], fields['attempt']),
+                             ('BLOCKED', 'original', 'ticket-1', 1))
+            self.assertEqual(fields['evidence'], [evidence])
+            self.assertEqual(fields['dispatch_sha256'], digest(original))
+            self.assertIn('factoryBuild', fields)
+            self.assertIn('factorySourceRevision', fields)
+            self.assertTrue(path.read_bytes().endswith(self.block_body.read_bytes()))
+        self.assertEqual((metadata(outcome)['report'], metadata(outcome)['report_sha256']),
+                         (str(report), digest(report)))
+        retained = {p: (p.stat().st_ino, p.read_bytes()) for p in (report, outcome, brief)}
+        self.factory(*args)
+        self.factory(*self.block, status=1)
+        self.assertEqual({p: (p.stat().st_ino, p.read_bytes()) for p in retained}, retained)
+        for path in (report, outcome):
+            changed = retained[path][1] + b'Edited after publication'
+            path.write_bytes(changed)
+            self.factory(*args, status=1)
+            self.assertEqual(path.read_bytes(), changed)
+            path.write_bytes(retained[path][1])
+
+        # Interruption after publishing the report, before linking it in the brief.
+        outcome.unlink()
+        brief.write_bytes(before)
+        self.factory(*self.block, status=1)
+        self.assertEqual(brief.read_bytes(), before)
+        self.assertFalse(outcome.exists())
+        self.assertEqual(self.factory(*args), first)
+        self.assertEqual(brief.read_bytes(), retained[brief][1])
+        self.assertEqual((report.stat().st_ino, report.read_bytes()), retained[report])
+        self.assertEqual(outcome.read_bytes(), retained[outcome][1])
+        self.assertFalse((self.delivery / 'final-verification-report-02.md').exists())
+
+    def test_block_ticket_rejects_conflicts_before_creating_either_record(self):
+        planning, _, original, report, outcome, assignment, _ = self.blocked_factory()
+        wrong_tree = subprocess.run([FACTORY, '--root', planning, *self.block], capture_output=True, timeout=10)
+        self.assertEqual(wrong_tree.returncode, 1, wrong_tree.stdout + wrong_tree.stderr)
+        claim = Path(str(original) + '.launch.json')
+        identity = json.loads(claim.read_text())
+        brief = self.delivery / 'ticket-run.md'
+        before = brief.read_bytes()
+        self.factory(*self.block[:4], '2', *self.block[5:], status=1)
+        for path, change in ((claim, None), (claim, b'{}'),
+                             (claim, json.dumps(dict(identity, name='another')).encode()),
+                             (claim, json.dumps(dict(identity, attempt=2)).encode()),
+                             (original, original.read_bytes() + b'drift'), (self.block_body, b'  \n')):
+            with self.subTest(path=path):
+                saved = path.read_bytes()
+                if change is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(change)
+                self.factory(*self.block, status=1)
+                path.write_bytes(saved)
+        source = self.root / 'evidence.json'
+        item = self.retain('waiting.log', 'Missing baseline')
+        source.write_text(json.dumps([dict(item, sha256='0' * 64)]))
+        self.factory(*self.block, '--evidence', source, status=1, violation='invalid_evidence')
+        source.write_text('[]')
+        alias = self.root / 'alias'
+        for path, target, options in ((alias, source, ['--evidence', alias]), (report, self.block_body, []),
+                                      (outcome, self.block_body, [])):
+            path.symlink_to(target)
+            self.factory(*self.block, *options, status=1)
+            self.assertTrue(path.is_symlink())
+            path.unlink()
+        outcome.write_text('Existing original')
+        self.factory(*self.block, status=1)
+        self.assertEqual(outcome.read_text(), 'Existing original')
+        outcome.unlink()
+        assignment(2, 'replacement')
+        self.factory(*self.block, status=1)
+        self.assertEqual(brief.read_bytes(), before)
+        self.assertFalse(outcome.exists())
+        self.assertFalse(report.exists())
+
     def test_schedule_blocked_requires_current_reconciled_pin_and_normal_gates(self):
-        planning, ticket, original, blocked, outcome, assignment, _ = self.blocked_factory()
+        planning, ticket, original, blocked, outcome, assignment, transition = self.blocked_factory()
+        pending = self.factory('dispatch', 'prepare', self.round, 'author', '--assignment', 'pending',
+                               '--writer', 'worker', '--attempt', '1', '--body', self.block_body)
+        self.factory('dispatch', 'reserve', pending['dispatch'], '--digest', pending['sha256'])
+        transition('Blocked')
+        handoff = self.factory(*self.block)
         manifest = planning / 'schedule.json'
         item = dict(id='DEM-T-001', status='Blocked', queue=None, confirmed=True, planning_verified=True,
                     active=False, pi_authorized=False, dependencies=[], writes=[str(ticket)], effects=['demo'])
-        resume = ['--resume-blocked', self.record, '1', digest(original), digest(outcome)]
+        resume = ['--resume-blocked', self.record, '1', digest(original), handoff['outcome_sha256']]
 
         def check(*flags, expected=1, holds=(), others=(), **changes):
             manifest.write_text(json.dumps(dict(limit=2, tickets=[dict(item, **changes), *others], holds=holds)))
@@ -1974,6 +2102,8 @@ class FactoryClosureTest(HandoffFixture):
             return json.loads(proc.stdout)['data']
 
         check()
+        check(*resume)
+        self.factory('dispatch', 'settle', pending['dispatch'], '--authorized', '--reason', 'Worker confirmed gone')
         self.assertEqual(check(*resume, expected=0)['resumed'][item['id']]['record'], str(self.record))
         check(*resume, *resume)
         for changes in (dict(active=True), dict(confirmed=False), dict(planning_verified=False),
@@ -2008,7 +2138,8 @@ class FactoryClosureTest(HandoffFixture):
                 check(*resume)
                 path.write_bytes(saved)
         saved = outcome.read_bytes()
-        for changed in (saved.replace(b'BLOCKED', b'COMPLETE'), saved.replace(b'ticket-1', b'ticket-2')):
+        for changed in (saved.replace(b'BLOCKED', b'COMPLETE'), saved.replace(b'ticket-1', b'ticket-2'),
+                        saved.replace(digest(blocked).encode(), b'0' * 64)):
             outcome.write_bytes(changed)
             check(*resume[:-1], digest(outcome))
         outcome.write_bytes(saved)
@@ -2027,6 +2158,9 @@ class FactoryClosureTest(HandoffFixture):
 
     def test_separate_planning_done_after_block_rejection_snapshot_and_checkpoint(self):
         _, ticket, original, blocked, outcome, assignment, transition = self.blocked_factory()
+        self.factory(*self.block)
+        transition('Blocked')
+        self.reports = 1
         retained = blocked.read_bytes()
         self.assertEqual(self.factory('run', 'resume-check', self.record)['report']['status'], 'BLOCKED')
         replacement = assignment(2, 'replacement', resume_outcome_sha256=digest(outcome))
@@ -2036,6 +2170,8 @@ class FactoryClosureTest(HandoffFixture):
         self.factory(*handover, digest(replacement), status=1, violation='dispatch_identity')
         resumed = self.factory('run', 'resume-check', self.record)
         self.assertEqual((resumed['owner'], resumed['report']['writer']), ('replacement', 'original'))
+        self.factory(*self.block, status=1, violation='dispatch_identity')
+        (self.root / 'report.json').write_text(json.dumps(dict(writer=self.owner, status='BLOCKED')))
         self.factory('artifact', 'publish', self.record, 'final-verification-report-02.md',
                      '--fields', self.root / 'report.json', '--body', self.root / 'verification.md',
                      status=1, violation='writer_mismatch')

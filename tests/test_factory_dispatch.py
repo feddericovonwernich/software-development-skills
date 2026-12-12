@@ -1,7 +1,9 @@
 from pathlib import Path
+import shlex
 
 import yaml
 
+from test_factory_cli import FACTORY
 from test_factory_handoff import HandoffFixture, metadata
 
 
@@ -14,6 +16,10 @@ class FactoryDispatchTest(HandoffFixture):
         prepared = self.factory('dispatch', 'prepare', self.round, 'contextual-a',
                                 '--assignment', 'code-review-a', '--attempt', '2',
                                 '--writer', 'reviewer-a', '--body', body)
+        command = Path(prepared['dispatch']).read_text().split('```sh\n')[1].splitlines()[0]
+        self.assertEqual(shlex.split(command), [str(FACTORY), '--root', str(self.root), 'artifact', 'verdict',
+                                                prepared['dispatch'], '--verdict', '$VERDICT', '--body', '$BODY',
+                                                '--evidence', '$EVIDENCE'])
         data = self.factory('dispatch', 'inspect', prepared['dispatch'])
         expected = {
             'name': 'reviewer-a', 'assignment_id': 'code-review-a', 'gate': 'architecture',
@@ -83,6 +89,10 @@ class FactoryDispatchTest(HandoffFixture):
                                 '--assignment', 'code-author', '--attempt', '1',
                                 '--writer', 'implementer', '--body', body)
         dispatch = Path(prepared['dispatch'])
+        self.assertNotIn('artifact verdict', dispatch.read_text())
+        self.factory('artifact', 'verdict', dispatch, '--verdict', 'BLOCKED', '--body', body,
+                     status=1, violation='invalid_dispatch')
+        self.assertFalse(Path(prepared['outcome']).exists())
         copy = self.root / 'dispatch.md'
         copy.write_bytes(dispatch.read_bytes())
         self.factory('dispatch', 'inspect', copy, status=1)

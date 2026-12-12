@@ -101,6 +101,35 @@ def plan_review(fields):
     return (fields['gate'], fields['scope']) in (('architecture', 'ticket'), ('tests', 'plan'))
 
 
+def _validate_verdict(metadata, body, root):
+    role, mode = metadata['role'], metadata['mode']
+    if mode not in ('light', 'full') or role not in REVIEW_SEATS[mode]:
+        raise Failure('review_seats', 'Reviewer seat does not match the selected mode')
+    if (not isinstance(metadata.get('decision'), str) or not metadata['decision'].strip()
+            or not isinstance(metadata.get('binding'), str) or not _SHA.fullmatch(metadata['binding'])):
+        raise Failure('invalid_verdict', 'Review requires a valid assigned decision and binding')
+    verdict, status = metadata.get('verdict'), metadata.get('status')
+    if (not body.strip() or verdict not in ('APPROVED', 'REQUEST_CHANGES', 'BLOCKED')
+            or status != ('BLOCKED' if verdict == 'BLOCKED' else 'COMPLETE')):
+        raise Failure('invalid_verdict', 'Review requires a body and consistent status and verdict')
+    for key in ('decision', 'binding'):
+        approved = 'approved_' + key
+        if verdict == 'APPROVED':
+            if metadata.get(approved) != metadata[key]:
+                raise Failure('invalid_verdict', 'Approval must match the assigned decision and binding')
+        elif approved in metadata:
+            raise Failure('invalid_verdict', 'Only an approval may specify approved content')
+    evidence = metadata.get('evidence', [])
+    _evidence(evidence, root)
+    if 'evidence_not_applicable' in metadata:
+        reason = metadata['evidence_not_applicable']
+        if (not plan_review(metadata) or metadata.get('evidence') != []
+                or not isinstance(reason, str) or not reason.strip()):
+            raise Failure('invalid_evidence', 'Only a plan review with empty evidence may explain an exception')
+    elif status == 'COMPLETE' and not evidence:
+        raise Failure('invalid_evidence', 'Complete work requires retained evidence or an explained plan-review exception')
+
+
 def _independent(opened, brief, writer):
     from .assignment import ownership
     if any(writer == entry['owner'] for entry in ownership(opened, brief)):
@@ -124,7 +153,7 @@ def _validate(path, assignment, attempt, worktree=None):
             raise Failure('missing_outcome', 'Assigned outcome is unavailable')
         raw = outcome.read_bytes()
         digest = hashlib.sha256(raw).hexdigest()
-        metadata, _ = load_note(outcome)
+        metadata, body = load_note(outcome)
         if any(metadata.get(key) != value for key, value in identity.items()):
             raise Failure('outcome_identity', 'Outcome identity conflicts with its dispatch')
         entry = next(item for item in fields['assignments'] if item.get('assignment') == assignment and item.get('attempt') == attempt)
@@ -135,19 +164,14 @@ def _validate(path, assignment, attempt, worktree=None):
             raise Failure('invalid_outcome', 'Outcome status must be COMPLETE or BLOCKED')
         brief, _ = load_note(Path(opened['ticket_run']))
         _independent(opened, brief, identity['writer'])
+        root = Path(opened['delivery_root'])
         if identity['role'] in _REVIEWERS:
-            verdict = metadata.get('verdict')
-            if verdict not in ('APPROVED', 'REQUEST_CHANGES', 'BLOCKED') or ((status == 'BLOCKED') != (verdict == 'BLOCKED')):
-                raise Failure('invalid_verdict', 'Review status and verdict are inconsistent')
-            if verdict == 'APPROVED' and (metadata.get('approved_decision') != identity['decision'] or metadata.get('approved_binding') != identity['binding']):
-                raise Failure('invalid_verdict', 'Approved content must match the assigned decision and binding')
-        evidence = metadata.get('evidence', [])
-        _evidence(evidence, Path(opened['delivery_root']))
-        if status == 'COMPLETE' and not evidence:
-            reason = metadata.get('evidence_not_applicable')
-            if (identity['role'] not in _REVIEWERS or not plan_review(fields) or metadata.get('evidence') != []
-                    or not isinstance(reason, str) or not reason.strip()):
-                raise Failure('invalid_evidence', 'Complete work requires retained evidence or an explained plan-review exception')
+            _validate_verdict(metadata, body, root)
+        else:
+            evidence = metadata.get('evidence', [])
+            _evidence(evidence, root)
+            if status == 'COMPLETE' and not evidence:
+                raise Failure('invalid_evidence', 'Complete work requires retained evidence')
         return metadata, digest
     except (OSError, UnicodeError, KeyError, StopIteration, TypeError) as exc:
         raise Failure('invalid_handoff', 'Cannot validate assignment handoff') from exc

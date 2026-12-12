@@ -67,8 +67,9 @@ def _launch(path, expected=None):
         data = json.loads(claim.read_text(encoding='utf-8'))
         if not isinstance(data, dict) or data.get('state') == 'unknown' or data.get('status') == 'unknown':
             return True, True
-        return True, expected is not None and any(data.get(k) != v for k, v in expected.items()
-                                                  if k != 'assignment' or k in data)
+        return True, expected is not None and any(
+            data.get(k) != v or type(data[k]) is not type(v) for k, v in expected.items()
+            if k not in ('assignment', 'attempt', 'dispatch_sha256') or k in data)
     except (OSError, UnicodeError, ValueError):
         return True, True
 
@@ -139,24 +140,25 @@ def _repository(path, branch=None):
         raise Failure('dispatch_identity', 'Cannot verify implementation repository') from None
 
 
-def inspect_ticket(args):
-    ticket = _inspect_ticket(args)
+def inspect_ticket(args, *, draft_fields=None):
+    ticket = _inspect_ticket(args, draft_fields=draft_fields)
     if args.attempt > 1:
         from .ticket import planning_requirements
         opened = layout('open', ticket['record'])
-        fields, _ = load_note(Path(ticket['dispatch']))
+        fields = draft_fields if draft_fields is not None else load_note(Path(ticket['dispatch']))[0]
         planning = planning_requirements(opened)
         brief = Path(opened['ticket_run'])
         if brief.is_file() and load_note(brief)[0].get('planning') != planning:
             raise Failure('invalid_resume', 'Planning ticket differs from the pinned brief')
         if ('resume_outcome_sha256' in fields or
                 planning and load_note(Path(planning['path']))[0].get('status') == 'Blocked'):
-            blocked_resume(opened, fields.get('resume_outcome_sha256'), replacement=ticket,
+            blocked_resume(opened, fields.get('resume_outcome_sha256'),
+                           replacement=ticket if draft_fields is None else None,
                            allow_pi=fields.get('pi_authorized') is True)
     return ticket
 
 
-def _inspect_ticket(args):
+def _inspect_ticket(args, *, draft_fields=None):
     component(args.run)
     component(args.ticket)
     factory_run = str(Path(args.factory_run).absolute())
@@ -165,10 +167,14 @@ def _inspect_ticket(args):
     options = ['factory', args.run, args.ticket, factory_run, '--attempt', str(args.attempt)]
     paths = layout(*options)
     dispatch = Path(paths['dispatch'])
-    if dispatch.resolve() != dispatch or not dispatch.is_file():
-        raise Failure('dispatch_missing', 'Ticket dispatch is missing or unsafe')
-    digest = hashlib.sha256(dispatch.read_bytes()).hexdigest()
-    fields, _ = load_note(dispatch)
+    if draft_fields is None:
+        if dispatch.resolve() != dispatch or not dispatch.is_file():
+            raise Failure('dispatch_missing', 'Ticket dispatch is missing or unsafe')
+        raw = dispatch.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        fields, _ = load_note(dispatch, raw=raw)
+    else:
+        fields, digest = draft_fields, None
     orchestrator = _orchestrator(fields)
     assignment = component(fields.get('assignment'))
     for key in ('branch', 'base'):
@@ -188,8 +194,14 @@ def _inspect_ticket(args):
         original, _ = load_note(Path(layout('factory', args.run, args.ticket, factory_run)['dispatch']))
         if any(fields[key] != original.get(key) for key in ('repository', 'branch', 'base')):
             raise Failure('dispatch_identity', 'Replacement must preserve the original repository, branch and base')
-        worktree = layout('open', paths['record'])['worktree']
+        opened = layout('open', paths['record'])
+        worktree = opened['worktree']
+        if 'answer_binding' in fields:
+            from .question import validate_answer_binding
+            validate_answer_binding(fields, opened)
     else:
+        if 'answer_binding' in fields:
+            raise Failure('dispatch_identity', 'Only a replacement dispatch can bind an answer')
         worktree = args.worktree
     if worktree and _repository(worktree, fields['branch']) != common:
         raise Failure('dispatch_identity', 'Delivery checkout belongs to another repository')
@@ -227,14 +239,21 @@ def ownership(opened, brief):
         attempt, boundary = entry['attempt'], entry['after_reports']
         paths = layout('factory', opened['run'], opened['ticket'], opened['factory_run'], '--attempt', attempt)
         path = Path(paths['dispatch'])
-        if (paths['record'] != opened['record'] or entry.get('dispatch') != str(path) or not path.is_file()
-                or hashlib.sha256(path.read_bytes()).hexdigest() != entry.get('sha256')):
-            raise Failure('dispatch_digest', 'Missing or changed ticket ownership dispatch')
-        fields, _ = load_note(path)
+        if paths['record'] != opened['record'] or entry.get('dispatch') != str(path) or not path.is_file():
+            raise Failure('dispatch_digest', 'Missing ticket ownership dispatch')
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != entry.get('sha256'):
+            raise Failure('dispatch_digest', 'Changed ticket ownership dispatch')
+        fields, _ = load_note(path, raw=raw)
         if (entry.get('owner') != _orchestrator(fields) or fields.get('attempt') != attempt
                 or any(fields.get(k) != opened[k] for k in ('run', 'ticket', 'factory_run', 'record'))
                 or fields.get('outcome') != paths['outcome']):
             raise Failure('dispatch_identity', 'Ticket ownership conflicts with its assignment')
+        if 'answer_binding' in fields:
+            if attempt == 1:
+                raise Failure('dispatch_identity', 'Only a replacement dispatch can bind an answer')
+            from .question import validate_answer_binding
+            validate_answer_binding(fields, opened)
     if history[0]['owner'] != brief['owner'] or history[0]['after_reports'] != 0:
         raise Failure('invalid_brief', 'Original ticket owner changed')
     return history
@@ -261,7 +280,8 @@ def reconcile_ticket(args):
     expected = None
     if getattr(args, 'require_claim', False):
         expected = {'dispatch': str(dispatch), 'record': paths['record'], 'outcome': paths['outcome'],
-                    'name': writer, 'assignment': assignment}
+                    'name': writer, 'assignment': assignment, 'attempt': args.attempt,
+                    'dispatch_sha256': args.dispatch_sha256}
     claimed, claim_unknown = _launch(dispatch, expected)
     outcome = Path(paths['outcome'])
     data = {'run': args.run, 'ticket': args.ticket, 'attempt': args.attempt,
@@ -299,6 +319,24 @@ def reconcile_ticket(args):
     return result(data, judgment_required=('Verify live assignment state, original outcome meaning and delivery evidence; matching records do not establish authority or completion.',), violations=violations)
 
 
+def _current_scope(opened, owner, replacement=None):
+    scope = {k: opened[k] for k in ('factory_run', 'run', 'ticket')}
+    attempts = _dispatches(**scope)
+    latest = owner['attempt']
+    if replacement:
+        latest += 1
+        if replacement['attempt'] != latest or replacement['orchestrator'] == owner['owner']:
+            raise Failure('invalid_resume', 'Expected a distinct replacement on the next attempt')
+    directory = Path(opened['record']).parent
+    claims = {row[1].name + '.launch.json' for row in attempts}
+    outcomes = {Path(row[5]['outcome']).name for row in attempts if row[0] <= owner['attempt']}
+    if (max((row[0] for row in attempts), default=0) != latest or len({row[3] for row in attempts}) != len(attempts)
+            or any(p.name not in claims for p in directory.glob('ticket-dispatch*.md.launch.json'))
+            or any(p.name not in outcomes for p in directory.glob('outcome-*.md'))):
+        raise Failure('invalid_resume', 'Stale or ambiguous ticket assignment')
+    return scope
+
+
 def blocked_resume(opened, outcome_sha256, *, replacement=None, allow_pi=False):
     """Check the current owner before scheduling and again before transferring the pin."""
     from .ticket import validate
@@ -314,7 +352,7 @@ def blocked_resume(opened, outcome_sha256, *, replacement=None, allow_pi=False):
             or report['writer'] != owner['owner'] or 'attempt' not in owner
             or len(brief['reports']) <= owner['after_reports']
             or brief['reports'][-1].get('after_rounds') != len(data['rounds'])
-            or any(a['launchState'] not in ('accepted', 'settled') and Path(a['outcome']).exists()
+            or any(a['launchState'] not in ('accepted', 'settled')
                    for r in data['rounds'] for a in r['assignments'])):
         raise Failure('invalid_resume', 'Expected a reconciled run with a current owner and BLOCKED report')
     path = Path(data['planning']['path'])
@@ -326,20 +364,7 @@ def blocked_resume(opened, outcome_sha256, *, replacement=None, allow_pi=False):
     if not validation['ok'] or validation['data']['path'] != str(path):
         raise Failure('invalid_resume', 'Pinned planning ticket failed resume validation')
 
-    scope = {k: opened[k] for k in ('factory_run', 'run', 'ticket')}
-    attempts = _dispatches(**scope)
-    latest = owner['attempt']
-    if replacement:
-        latest += 1
-        if replacement['attempt'] != latest or replacement['orchestrator'] == owner['owner']:
-            raise Failure('invalid_resume', 'Expected a distinct replacement on the next attempt')
-    directory = Path(opened['record']).parent
-    claims = {row[1].name + '.launch.json' for row in attempts}
-    outcomes = {Path(row[5]['outcome']).name for row in attempts if row[0] <= owner['attempt']}
-    if (max((row[0] for row in attempts), default=0) != latest or len({row[3] for row in attempts}) != len(attempts)
-            or any(p.name not in claims for p in directory.glob('ticket-dispatch*.md.launch.json'))
-            or any(p.name not in outcomes for p in directory.glob('outcome-*.md'))):
-        raise Failure('invalid_resume', 'Stale or ambiguous ticket assignment')
+    scope = _current_scope(opened, owner, replacement)
     args = SimpleNamespace(**scope, root=root, attempt=owner['attempt'], worktree=opened['worktree'],
                            dispatch_sha256=owner['sha256'], outcome_sha256=outcome_sha256, require_claim=True)
     prior = _inspect_ticket(args)
@@ -347,6 +372,8 @@ def blocked_resume(opened, outcome_sha256, *, replacement=None, allow_pi=False):
     if (not matched['ok'] or not matched['data']['launch_claim_present']
             or matched['data'].get('outcome_status') != 'BLOCKED'):
         raise Failure('invalid_resume', 'Expected the original launch claim and matched BLOCKED outcome')
+    from ._blocked import validate_blocked_link
+    validate_blocked_link(opened, prior, brief['reports'][-1], report)
     return prior, checked['judgment_required'] + validation['judgment_required'] + matched['judgment_required']
 
 
@@ -365,6 +392,13 @@ def register(parser):
     action = actions.add_parser('reconcile')
     action.add_argument('round_file')
     action.set_defaults(handler=reconcile_round)
+    from ._blocked import block_ticket
+    action = actions.add_parser('block-ticket')
+    action.add_argument('record', type=Path)
+    action.add_argument('--attempt', type=_attempt, required=True)
+    action.add_argument('--body', type=Path, required=True)
+    action.add_argument('--evidence', type=Path)
+    action.set_defaults(handler=block_ticket)
     action = actions.add_parser('reconcile-ticket')
     action.add_argument('factory_run')
     action.add_argument('run')

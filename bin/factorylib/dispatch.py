@@ -4,13 +4,14 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shlex
 
 from ._layout import layout
 from ._records import publish, render
 from .retry import dispatch_slot
 from .ticket import check_planning
 from .core import Failure, component, load_note
-from .handoff import _round, _validate, production_inputs, require_mutable, writer_ledger
+from .handoff import _REVIEWERS, _round, _validate, production_inputs, require_mutable, writer_ledger
 from .round import accepted_inputs, layout_args, locked, publish_or_recover, replace
 
 
@@ -113,6 +114,15 @@ def prepare(args):
             metadata['approved_inputs'] = _approved_inputs(opened, metadata, path, brief)
         if fields['gate'] == 'code' and args.role in ('author', 'fixer'):
             metadata['approved_tests'] = _implementation_inputs(opened, metadata, path, brief)
+        if args.role in _REVIEWERS:
+            command = shlex.join([str(Path(__file__).resolve().parents[1] / 'factory'), '--root',
+                                  opened['worktree'], 'artifact', 'verdict', target['dispatch']])
+            body += ('\n\n## Publish your verdict\n\n'
+                     'Choose VERDICT (APPROVED, REQUEST_CHANGES or BLOCKED), BODY (your findings file) '
+                     'and EVIDENCE (a JSON array file of captured records). Omit --evidence if blocked '
+                     'without evidence; only architecture and tests/plan reviews may substitute '
+                     '--evidence-not-applicable REASON.\n\n'
+                     f'```sh\n{command} --verdict "$VERDICT" --body "$BODY" --evidence "$EVIDENCE"\n```\n')
         with dispatch_slot(Path(opened['delivery_root']), args.prerequisite, args.assignment,
                            args.attempt, target['dispatch']) as model:
             if model:
@@ -219,7 +229,7 @@ def _registered(args):
     if (identity['mode'] not in ('light', 'full') or not isinstance(identity['binding'], str) or
             not re.fullmatch(r'[0-9a-f]{64}', identity['binding'])):
         raise Failure('invalid_dispatch', 'Dispatch binding or workflow mode is invalid')
-    return {**fields, 'dispatch': str(path)}, paths, opened
+    return {**fields, **identity, 'dispatch': str(path)}, paths, opened
 
 
 def settle(args):

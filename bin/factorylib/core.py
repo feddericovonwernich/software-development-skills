@@ -35,9 +35,9 @@ def component(value):
     return value
 
 
-def load_note(path):
+def load_note(path, *, raw=None):
     try:
-        text = path.read_text(encoding='utf-8')
+        text = path.read_text(encoding='utf-8') if raw is None else raw.decode('utf-8')
         parts = text.splitlines(keepends=True)
         if not parts or parts[0].strip() != '---':
             raise Failure('invalid_frontmatter', f'Missing frontmatter in {path}')

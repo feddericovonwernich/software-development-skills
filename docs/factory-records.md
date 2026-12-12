@@ -48,7 +48,16 @@ Increase round numbers within each gate and scope, including producer rounds. Ga
 
 Verdict digests follow assignment order, not acceptance time. A late earlier attempt may insert a digest between retained approvals. Keep all of them for provenance, but count only the latest attempt per seat for approval and correction routing. Resume preserves historical `approved_inputs` and `approved_tests` if their bindings and ordered digests still match the retained originals. New production and advancement require the exact current approvals; renew affected work without rewriting history.
 
-Publish an assigned lane outcome only to the exact `outcome.md` or `verdict.md` destination reported by dispatch. `--fields` is a JSON object whose `writer` must match the assigned writer; verified dispatch identity is copied into frontmatter and conflicts/overwrites fail:
+As the assigned reviewer, inspect the dispatch and decide independently. Publish from that dispatch, not a guessed verdict path:
+
+```sh
+"$F" --root "$WORKTREE" artifact verdict "$DISPATCH" --verdict APPROVED \
+  --body findings.md --evidence captures.json
+```
+
+Choose `APPROVED`, `REQUEST_CHANGES` or `BLOCKED`. The command derives the exact `verdict.md` destination, assignment, decision and binding, including approval fields for `APPROVED`. Supply `--evidence FILE` as a JSON array assembled directly from `evidence capture` result records, not retyped hashes. Only architecture or tests/plan review may substitute `--evidence-not-applicable REASON` for technical evidence. Stop on an invalid dispatch, evidence mismatch or collision; never redirect the verdict.
+
+For a producer, publish only to the exact `outcome.md` destination reported by dispatch. `--fields` is a JSON object whose `writer` must match the assigned writer; verified dispatch identity is copied into frontmatter and conflicts/overwrites fail:
 
 ```sh
 "$F" --root "$PWD" artifact publish RECORD RELATIVE_OUTCOME_PATH \
@@ -71,6 +80,19 @@ Preparation, inspection and reservation require the active route. After escalati
 Preserve the dispatch, settlement, any claim and rejected original with their digests. Retirement prevents launch, publication and acceptance; it supplies no approval and does not settle retries or effect holds. Use a new attempt, in a new production round after renewed tests. If resolution evidence disappears, `hold resolve` requires fresh retained evidence and authorization; only the latest linked resolution counts.
 
 For factory ticket handoff use `assignment reconcile-ticket FACTORY_RUN RUN TICKET --attempt N --dispatch-sha256 SHA --outcome-sha256 SHA` against the planning root. Supply independently retained factory-index digests, not hashes inferred from current files. Omit the outcome digest only while awaiting an original. Require `status: COMPLETE` or `BLOCKED` and matching identity. A matched outcome is not a gate decision.
+
+### Blocked ticket handoff
+
+The current factory-assigned ticket owner names the blocker, impact, missing proof and next decision in the body. Use the pinned checkout and current attempt:
+
+```sh
+"$F" --root "$WORKTREE" assignment block-ticket "$RECORD" --attempt "$ATTEMPT" \
+  --body blocker.md --evidence captures.json
+```
+
+`--evidence` takes the same captured-record array; omission means `[]`. The command publishes and links the immutable BLOCKED verification report in delivery **before** publishing the assigned BLOCKED outcome in planning. It does not transition the ticket, clear holds or authorize replacement. A failed report must not be bypassed with a manual outcome.
+
+The two writes are not a transaction. On error or interruption inspect the brief, report, claim and exact outcome before retrying. If only the report step succeeded, resume with the same owner, attempt, body and evidence; preserve the original. Reconcile an existing outcome instead of overwriting it. Stop on conflicts or uncertain ownership. Verify both originals and retain the outcome digest independently before scheduling.
 
 ### Schedule a selected set
 
@@ -98,7 +120,16 @@ Before writing a replacement dispatch, refresh the snapshot and check the entire
 
 Repeat the option once per selected Blocked ticket. Use its canonical factory `delivery.json`, current owner attempt and independently retained dispatch and outcome SHA-256 values. Only `check` admits this exception. It verifies the pin, repository and branch, current ownership, original launch claim, matched BLOCKED outcome, blocked report, run reconciliation and planning `ticket validate --resume`. It does not reserve capacity, prove inactivity, resolve a blocker or authorize a replacement.
 
-After success and independent authorization, publish the next numbered structured dispatch on that pin with a new assignment and orchestrator. Include `resume_outcome_sha256: "OUTCOME_SHA"` in its frontmatter (also `pi_authorized: true` only for separately authorized PI work). Inspection and handover recheck the predecessor against this digest and the dispatch digest retained in the brief. Stop on drift. Bind applicable answers to the replacement. Only resume In Progress after the Blocked Gate and preflight pass; never relabel Ready.
+After success and independent authorization, prepare the next numbered structured dispatch on that pin with a new assignment and orchestrator. Include `resume_outcome_sha256: "OUTCOME_SHA"` from the retained index in its frontmatter (also `pi_authorized: true` only for separately authorized PI work). Inspection and handover recheck the predecessor against this digest and the dispatch digest retained in the brief. Stop on drift. Only resume In Progress after the Blocked Gate and preflight pass; never relabel Ready.
+
+For an applicable decision, select the exact authorized prior question/answer sequence, not simply the newest answer. `question create` and `question answer` return `file_sha256` for the complete original and `body_sha256` for its body. The answer also returns `question_file_sha256` for the original question. Do not copy these digests into the draft. Publish the complete replacement Markdown draft **once** via:
+
+```sh
+"$F" --root "$PLANNING" question bind-answer "$RECORD" "$SEQUENCE" --dispatch-draft replacement.md
+"$F" --root "$PLANNING" assignment inspect-ticket "$FACTORY_RUN" "$RUN" "$ID" --attempt "$NEXT"
+```
+
+Binding verifies the selected originals and generates the `answer_binding` object in dispatch frontmatter. Inspection rechecks that binding; it does not judge applicability, reserve a launch or transfer ownership. Stop on mismatch and obtain any missing decision. Retain the published dispatch digest in the index before reservation and handover.
 
 ### Process feedback
 

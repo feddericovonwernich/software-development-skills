@@ -115,18 +115,65 @@ def current_report(opened, brief, *, publishing=False, observations=None):
     return current
 
 
+def _read_body(path):
+    path = Path(path)
+    _reject_symlinks(path, "Artifact source contains a symlink")
+    if not path.is_file():
+        raise Failure("invalid_source", "Artifact source must be a regular file")
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        raise Failure("invalid_source", "Cannot read artifact source") from None
+
+
+def _read_json(path):
+    try:
+        return json.loads(_read_body(path))
+    except ValueError:
+        raise Failure('invalid_source', 'Artifact metadata must be JSON') from None
+
+
+def _read_evidence(path):
+    return [] if path is None else _read_json(path)
+
+
+def _publish_report(opened, relative, fields, body):
+    from .handoff import _evidence
+    from .round import validate_history
+    root = Path(opened['delivery_root'])
+    brief = Path(opened['ticket_run'])
+    _reject_symlinks(brief, 'Unsafe ticket brief')
+    _evidence(fields.get('evidence', []), root)
+    if not body.strip() or fields.get('status') not in ('COMPLETE', 'BLOCKED'):
+        raise Failure('invalid_report', 'Report requires a body and COMPLETE or BLOCKED status')
+    if fields['status'] == 'COMPLETE' and (not re.fullmatch(r'[0-9a-f]{64}', str(fields.get('closure_sha256', '')))
+                                            or not fields.get('checks') or not fields.get('revision')):
+        raise Failure('invalid_report', 'Completed report requires revision, checks and closure manifest SHA-256')
+    index, brief_body = load_note(brief)
+    validate_history(index)
+    current_report(opened, index, publishing=True)
+    links = index.setdefault('reports', [])
+    owner = index['ownership'][-1]['owner'] if index.get('ownership') else index['owner']
+    if fields.get('writer') != owner:
+        raise Failure('writer_mismatch', 'Report writer must be the active ticket orchestrator')
+    if relative != _report_name(len(links) + 1):
+        raise Failure('invalid_report', 'Use the next report revision and pinned writer')
+    target = root / relative
+    if target.is_symlink():
+        raise Failure("unsafe_path", "Artifact destination must not be a symlink")
+    digest = publish_or_recover(target, render(fields, body))
+    links.append({'path': relative, 'sha256': digest, 'after_rounds': len(index['rounds'])})
+    replace(brief, index, brief_body)
+    return links[-1]
+
+
 def _publish(args):
-    fields_path, body_path = Path(args.fields), Path(args.body)
-    _reject_symlinks(fields_path, "Artifact fields contain a symlink")
-    _reject_symlinks(body_path, "Artifact body contains a symlink")
     opened = layout("open", args.record, "--worktree", args.root)
     root = Path(opened['delivery_root'])
     relative = args.relative_dest
     target = root / relative
     report = re.fullmatch(r'final-verification-report(?:-[0-9]{2,})?\.md', relative)
     if report:
-        brief = Path(opened['ticket_run'])
-        _reject_symlinks(brief, 'Unsafe ticket brief')
         identity = {key: opened[key] for key in ('record', 'run', 'ticket')}
     else:
         parts = PurePosixPath(relative).parts
@@ -155,43 +202,42 @@ def _publish(args):
                                       role=role, attempt=int(attempt_part[8:]))
         if target != Path(paths["outcome"]):
             raise Failure("invalid_path", "Artifact is outside the assigned outcome path")
-    if not fields_path.is_file() or not body_path.is_file():
-        raise Failure("invalid_source", "Artifact fields and body must be regular files")
-    try:
-        fields = json.loads(fields_path.read_text(encoding="utf-8"))
-        body = body_path.read_text(encoding="utf-8")
-    except (OSError, UnicodeError, ValueError):
-        raise Failure("invalid_source", "Cannot read artifact fields or body") from None
-    if not isinstance(fields, dict) or not isinstance(body, str) or not report and fields.get("writer") != identity["writer"]:
+    fields = _read_json(args.fields)
+    body = _read_body(args.body)
+    if not isinstance(fields, dict) or not report and fields.get("writer") != identity["writer"]:
         raise Failure("writer_mismatch", "Artifact writer must match the assigned or pinned writer")
     if any(key in fields and fields[key] != value for key, value in identity.items()):
         raise Failure("identity_conflict", "Artifact fields conflict with verified identity")
     fields = {**fields, **identity}
+    if report:
+        with locked(root):
+            return _publish_report(opened, relative, fields, body)
+    return _publish_outcome(root, paths, fields, body)
+
+
+def _verdict(args):
+    from .dispatch import _registered
+    from .handoff import _REVIEWERS
+    dispatch, paths, opened = _registered(args)
+    if dispatch['role'] not in _REVIEWERS:
+        raise Failure('invalid_dispatch', 'Verdicts require a reviewer dispatch')
+    fields = {key: dispatch[key] for key in _IDENTITY}
+    fields.update(verdict=args.verdict, status='BLOCKED' if args.verdict == 'BLOCKED' else 'COMPLETE',
+                  evidence=_read_evidence(args.evidence))
+    if args.evidence_not_applicable is not None:
+        fields['evidence_not_applicable'] = args.evidence_not_applicable
+    if args.verdict == 'APPROVED':
+        fields.update(approved_binding=fields['binding'], approved_decision=fields['decision'])
+    return _publish_outcome(Path(opened['delivery_root']), paths, fields, _read_body(args.body))
+
+
+def _publish_outcome(root, paths, fields, body):
+    from .handoff import _REVIEWERS, _validate_verdict
+    target = Path(paths['outcome'])
+    if fields['role'] in _REVIEWERS:
+        _validate_verdict(fields, body, root)
     if target.is_symlink():
         raise Failure("unsafe_path", "Artifact destination must not be a symlink")
-    if report:
-        from .handoff import _evidence
-        _evidence(fields.get('evidence', []), root)
-        if not body.strip() or fields.get('status') not in ('COMPLETE', 'BLOCKED'):
-            raise Failure('invalid_report', 'Report requires a body and COMPLETE or BLOCKED status')
-        if fields['status'] == 'COMPLETE' and (not re.fullmatch(r'[0-9a-f]{64}', str(fields.get('closure_sha256', '')))
-                                                or not fields.get('checks') or not fields.get('revision')):
-            raise Failure('invalid_report', 'Completed report requires revision, checks and closure manifest SHA-256')
-        with locked(root):
-            index, brief_body = load_note(brief)
-            from .round import validate_history
-            validate_history(index)
-            current_report(opened, index, publishing=True)
-            links = index.setdefault('reports', [])
-            owner = index['ownership'][-1]['owner'] if index.get('ownership') else index['owner']
-            if fields.get('writer') != owner:
-                raise Failure('writer_mismatch', 'Report writer must be the active ticket orchestrator')
-            if relative != _report_name(len(links) + 1):
-                raise Failure('invalid_report', 'Use the next report revision and pinned writer')
-            digest = publish_or_recover(target, render(fields, body))
-            links.append({'path': relative, 'sha256': digest, 'after_rounds': len(index['rounds'])})
-            replace(brief, index, brief_body)
-        return links[-1]
     current = root
     for part in target.relative_to(root).parts[:-1]:
         current /= part
@@ -203,18 +249,32 @@ def _publish(args):
             settlement = Path(paths['dispatch'] + '.settled.md')
             if settlement.exists() or settlement.is_symlink():
                 raise Failure('launch_conflict', 'Cannot publish for a retired assignment')
-            publish(target, render(fields, body))
+            text = render(fields, body)
+            publish(target, text)
     except FileExistsError:
         raise Failure("already_exists", "Published artifacts are immutable") from None
     except OSError:
         raise Failure("artifact_write", "Artifact publication failed") from None
-    return {"path": target.relative_to(root).as_posix()}
+    result = {"path": target.relative_to(root).as_posix()}
+    if fields['role'] in _REVIEWERS:
+        result.update(outcome=str(target), status=fields['status'], verdict=fields['verdict'],
+                      sha256=hashlib.sha256(text.encode('utf-8')).hexdigest())
+    return result
 
 
 def register(parser):
-    action = parser.add_subparsers(required=True).add_parser("publish")
+    actions = parser.add_subparsers(required=True)
+    action = actions.add_parser("publish")
     action.add_argument("record", type=Path)
     action.add_argument("relative_dest")
     action.add_argument("--fields", required=True)
     action.add_argument("--body", required=True)
     action.set_defaults(handler=_publish)
+
+    action = actions.add_parser('verdict')
+    action.add_argument('dispatch', type=Path)
+    action.add_argument('--verdict', choices=('APPROVED', 'REQUEST_CHANGES', 'BLOCKED'), required=True)
+    action.add_argument('--body', required=True)
+    action.add_argument('--evidence', help='JSON array file of captured evidence records')
+    action.add_argument('--evidence-not-applicable', metavar='REASON')
+    action.set_defaults(handler=_verdict)
