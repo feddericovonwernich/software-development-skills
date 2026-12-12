@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path, PurePosixPath
+import re
 import shutil
 import stat
 import subprocess
@@ -15,7 +16,13 @@ import sys
 import tempfile
 import zipfile
 
-UPSTREAM = "repos/feddericovonwernich/software-development-skills/zipball/main"
+UPSTREAM = "repos/feddericovonwernich/software-development-skills"
+UPSTREAM_ORIGINS = {
+    "https://github.com/feddericovonwernich/software-development-skills",
+    "git@github.com:feddericovonwernich/software-development-skills",
+    "ssh://git@github.com/feddericovonwernich/software-development-skills",
+}
+COMMIT = re.compile(r"[0-9a-f]{40}")
 MANIFEST = ".software-factory/.install-manifest.json"
 RUNTIME = {"bin", "deploy", "extensions", "skills"}
 POLICIES = {
@@ -71,35 +78,73 @@ def local_files(source, bases):
                 yield destination(name), (path.read_bytes(), stat.S_IMODE(path.stat().st_mode) & 0o777)
 
 
-def snapshot(source):
+def archive_files(archive):
     files = {}
+    with zipfile.ZipFile(io.BytesIO(archive)) as z:
+        for entry in z.infolist():
+            parts = PurePosixPath(entry.filename).parts
+            if len(parts) < 2 or entry.is_dir():
+                continue
+            if any(p in (".", "..") for p in parts) or entry.filename.startswith("/") or "\\" in entry.filename:
+                raise InstallError("Unsafe path in source archive")
+            name = "/".join(parts[1:])
+            if not selected(name):
+                continue
+            mode = entry.external_attr >> 16
+            if stat.S_ISLNK(mode) or (stat.S_IFMT(mode) and not stat.S_ISREG(mode)):
+                raise InstallError(f"Unsafe archived file: {name}")
+            dest = destination(name)
+            if dest in files:
+                raise InstallError(f"Duplicate archived file: {name}")
+            files[dest] = (z.read(entry), stat.S_IMODE(mode) or 0o644)
+    return files
+
+
+def runtime_files(files):
+    return {name: value for name, value in files.items() if name.startswith(".software-factory/")}
+
+
+def checkout_revision(source, files):
+    def git(*args):
+        return subprocess.check_output(["git", "-C", source, *args], stderr=subprocess.DEVNULL, timeout=15)
+
+    try:
+        if git("rev-parse", "--show-prefix").strip():
+            return None
+        origin = git("remote", "get-url", "origin").decode().strip().removesuffix(".git")
+        if origin not in UPSTREAM_ORIGINS:
+            return None
+        revision = git("rev-parse", "HEAD").decode().strip()
+        if not COMMIT.fullmatch(revision):
+            return None
+        git("merge-base", "--is-ancestor", revision, "refs/remotes/origin/main")
+        committed = archive_files(git("archive", "--format=zip", "--prefix=source/", revision, "--", *sorted(RUNTIME)))
+        # Git tracks executability, not arbitrary Unix mode bits.
+        git_assets = lambda assets: {name: (data, bool(mode & 0o111)) for name, (data, mode) in runtime_files(assets).items()}
+        return revision if git_assets(committed) == git_assets(files) else None
+    except (InstallError, OSError, ValueError, subprocess.SubprocessError, zipfile.BadZipFile):
+        return None
+
+
+def snapshot(source):
     if source is not None:
-        files.update(local_files(Path(source).absolute(), RUNTIME | {"obsidian-vault"}))
+        source = Path(source).absolute()
+        files = dict(local_files(source, RUNTIME | {"obsidian-vault"}))
+        revision = checkout_revision(source, files)
     else:
         try:
-            archive = subprocess.run(
-                ["gh", "api", UPSTREAM], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                check=True, timeout=30,
-            ).stdout
+            api = ["gh", "api", "--hostname", "github.com"]
+            revision = subprocess.check_output(
+                [*api, UPSTREAM + "/commits/main", "--jq", ".sha"], stderr=subprocess.DEVNULL, timeout=30,
+            ).decode().strip()
+            if not COMMIT.fullmatch(revision):
+                raise InstallError("Invalid upstream source revision")
+            archive = subprocess.check_output(
+                [*api, UPSTREAM + "/zipball/" + revision], stderr=subprocess.DEVNULL, timeout=30,
+            )
         except (OSError, subprocess.SubprocessError) as exc:
             raise InstallError("Could not fetch updates; check GitHub CLI authentication and connectivity") from exc
-        with zipfile.ZipFile(io.BytesIO(archive)) as z:
-            for entry in z.infolist():
-                parts = PurePosixPath(entry.filename).parts
-                if len(parts) < 2 or entry.is_dir():
-                    continue
-                if any(p in (".", "..") for p in parts) or entry.filename.startswith("/") or "\\" in entry.filename:
-                    raise InstallError("Unsafe path in upstream archive")
-                name = "/".join(parts[1:])
-                if not selected(name):
-                    continue
-                mode = entry.external_attr >> 16
-                if stat.S_ISLNK(mode) or (stat.S_IFMT(mode) and not stat.S_ISREG(mode)):
-                    raise InstallError(f"Unsafe upstream file: {name}")
-                dest = destination(name)
-                if dest in files:
-                    raise InstallError(f"Duplicate upstream file: {name}")
-                files[dest] = (z.read(entry), stat.S_IMODE(mode) or 0o644)
+        files = archive_files(archive)
     required = {".software-factory/bin/install-software-factory", ".software-factory/bin/start-software-factory"}
     if not required.issubset(files) or not all(any(p.startswith(".software-factory/" + part + "/") for p in files) for part in RUNTIME) or not POLICIES.issubset(files):
         raise InstallError("Source is missing required factory or policy assets")
@@ -107,7 +152,7 @@ def snapshot(source):
         parts = name.split("/")
         if len(parts) == 5 and parts[:3] == [".software-factory", "skills", "software-development"] and parts[4] == "SKILL.md":
             files[".omp/skills/" + parts[3]] = ("../../.software-factory/skills/software-development/" + parts[3], None)
-    return files
+    return files, revision
 
 
 def digest(data):
@@ -121,17 +166,20 @@ def entries(files):
     }
 
 
-def factory_build(root):
+def factory_identity(root):
     try:
         installed = load_manifest(root)
         runtime = entries(dict(local_files(root / ".software-factory", RUNTIME)))
-        expected = {name for name in installed if name.startswith(".software-factory/")}
-        if not expected or not expected.issubset(runtime):
-            return "unknown"
-        # The actual packaged bytes and modes, not an install location or a Git ref.
-        return "sha256:" + digest(json.dumps(runtime, sort_keys=True, separators=(",", ":")).encode())
+        expected = runtime_files(installed["files"])
+        if expected and expected.keys() <= runtime.keys():
+            build = "sha256:" + digest(json.dumps(runtime, sort_keys=True, separators=(",", ":")).encode())
+            revision = installed.get("source_revision") if runtime == expected else None
+            if not isinstance(revision, str) or not COMMIT.fullmatch(revision):
+                revision = "unknown"
+            return build, revision
     except (InstallError, OSError, ValueError):
-        return "unknown"
+        pass
+    return "unknown", "unknown"
 
 
 def safe_path(root, name):
@@ -167,7 +215,7 @@ def load_manifest(root):
                 raise InstallError("Invalid factory installation manifest entry")
         elif set(value) != {"sha256", "mode"} or not isinstance(value["sha256"], str) or len(value["sha256"]) != 64 or not isinstance(value["mode"], int) or not 0 <= value["mode"] <= 0o777:
             raise InstallError("Invalid factory installation manifest entry")
-    return files
+    return data
 
 
 def verify(root, old):
@@ -199,17 +247,21 @@ def preserve_vault(root, files, old):
         print("Check that preserved policies and templates are compatible and available before using the factory.", file=sys.stderr)
 
 
-def apply(root, files, old):
+def apply(root, files, previous, revision):
+    old = previous["files"]
     new = entries(files)
     verify(root, old)
     for name in new.keys() - old.keys():
         path = safe_path(root, name)
         if path.exists() or path.is_symlink():
             raise InstallError(f"Target asset already exists: {name}")
-    if old == new:
+    if old == new and previous.get("source_revision") == revision:
         return False
-    manifest = (json.dumps({"version": 1, "files": new}, indent=2, sort_keys=True) + "\n").encode()
+    manifest = {"version": 1, "files": new}
+    if revision is not None:
+        manifest["source_revision"] = revision
     changes = {name: files[name] for name in new if old.get(name) != new[name]}
+    manifest = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
     changes[MANIFEST] = (manifest, 0o644)
     removed = old.keys() - new.keys()
     # Stage and keep backups on the same filesystem so replacement is atomic per file.
@@ -275,7 +327,8 @@ def apply(root, files, old):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("build-id", help="Print the installed runtime bundle identity")
+    identity = commands.add_parser("build-id", help="Print the installed runtime bundle identity")
+    identity.add_argument("--with-source", action="store_true", help="Also print its verified upstream commit")
     install = commands.add_parser("install")
     install.add_argument("target")
     install.add_argument("--source")
@@ -286,7 +339,8 @@ def main():
     update.add_argument("--source")
     args = parser.parse_args()
     if args.command == "build-id":
-        print(factory_build(Path(__file__).absolute().parent.parent.parent))
+        build, revision = factory_identity(Path(__file__).absolute().parent.parent.parent)
+        print(f"{build} {revision}" if args.with_source else build)
         return 0
     if args.command == "install":
         root = Path(args.target).absolute()
@@ -295,7 +349,7 @@ def main():
         root.mkdir(parents=True, exist_ok=True)
         manifest = safe_path(root, MANIFEST)
         if manifest.is_file():
-            installed = load_manifest(root)
+            installed = load_manifest(root)["files"]
             verify(root, {name: info for name, info in installed.items() if not name.startswith("obsidian-vault/")})
             try:
                 verify(root, {name: info for name, info in installed.items() if name.startswith("obsidian-vault/")})
@@ -306,15 +360,16 @@ def main():
         if (root / ".software-factory").exists() or (root / ".software-factory").is_symlink():
             raise InstallError("Factory directory exists without a valid installation manifest")
         source = args.source or str(Path(__file__).absolute().parent.parent)
-        files = snapshot(source)
+        files, revision = snapshot(source)
         preserve_vault(root, files, {})
-        apply(root, files, {})
+        apply(root, files, {"files": {}}, revision)
         print("Software factory installed.")
         return 0
     root = Path(__file__).absolute().parent.parent.parent
     try:
-        old = load_manifest(root)
-        files = snapshot(args.source)
+        previous = load_manifest(root)
+        old = previous["files"]
+        files, revision = snapshot(args.source)
     except (InstallError, OSError, ValueError, zipfile.BadZipFile) as exc:
         if args.startup:
             print(f"Software factory update check unavailable: {exc}", file=sys.stderr)
@@ -322,7 +377,7 @@ def main():
         raise
     preserve_vault(root, files, old)
     new = entries(files)
-    if new == old:
+    if new == old and previous.get("source_revision") == revision:
         if not args.startup:
             verify(root, old)
         print("Software factory is up to date.")
@@ -340,7 +395,7 @@ def main():
             return 0
         if answer.strip().lower() not in ("y", "yes"):
             return 0
-    apply(root, files, old)
+    apply(root, files, previous, revision)
     print("Software factory updated.")
     return 10 if args.startup else 0
 

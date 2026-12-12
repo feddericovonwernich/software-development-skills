@@ -7,6 +7,7 @@ Run / Ticket / Gate / Scope / Round / Seat / Assignment / Attempt: `<copy the re
 Author: `<independent reviewer identity and role>`
 
 Factory Build: `<reviewer's build from SOFTWARE_FACTORY_BUILD, or unknown>`
+Factory Source Revision: `<reviewer's SOFTWARE_FACTORY_SOURCE_REVISION, or unknown>`
 
 Status: `COMPLETE | BLOCKED`
 

@@ -77,17 +77,20 @@ extension="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../extensions/factory-trac
 
 # Installed skills must be discoverable from ticket worktrees as well as the project.
 root="$(cd -- "$extension/../.." && pwd)"
-build=unknown
+identity=unknown
 if [ -x "$root/bin/install-software-factory" ]; then
-    build="$("$root/bin/install-software-factory" build-id 2>/dev/null)" || build=unknown
+    identity="$("$root/bin/install-software-factory" build-id --with-source 2>/dev/null)" || identity=unknown
 fi
+read -r build revision <<< "$identity"
 [[ $build =~ ^sha256:[0-9a-f]{64}$ ]] || build=unknown
-if [[ -n ${SOFTWARE_FACTORY_PARENT_BUILD:-} && $SOFTWARE_FACTORY_PARENT_BUILD != "$build" ]]; then
-    printf '%s\n' 'software-factory-omp: factory build changed; start a new factory session before resuming' >&2
+[[ $build != unknown && $revision =~ ^[0-9a-f]{40}$ ]] || revision=unknown
+if [[ -n ${SOFTWARE_FACTORY_PARENT_BUILD:-} && $SOFTWARE_FACTORY_PARENT_BUILD != "$build" ]] ||
+   [[ -n ${SOFTWARE_FACTORY_PARENT_SOURCE_REVISION:-} && $SOFTWARE_FACTORY_PARENT_SOURCE_REVISION != "$revision" ]]; then
+    printf '%s\n' 'software-factory-omp: factory build or source revision changed; start a new factory session before resuming' >&2
     exit 1
 fi
-export SOFTWARE_FACTORY_BUILD="$build"
-export OTEL_RESOURCE_ATTRIBUTES="$OTEL_RESOURCE_ATTRIBUTES,software_factory.factory_build=$build"
+export SOFTWARE_FACTORY_BUILD="$build" SOFTWARE_FACTORY_SOURCE_REVISION="$revision"
+export OTEL_RESOURCE_ATTRIBUTES="$OTEL_RESOURCE_ATTRIBUTES,software_factory.factory_build=$build,software_factory.source_revision=$revision"
 skills_overlay=
 if [ -f "$root/.install-manifest.json" ]; then
     skills_overlay="$(python3 - "$root" "$(dirname -- "$config")" <<'PY'

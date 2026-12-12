@@ -175,7 +175,12 @@ const assignmentFields = ['assignment_id', 'gate', 'round', 'assignment_role', '
 const reviewPath = /^\/[^\x00-\x1f\x7f]+$/;
 
 function assignmentEnv(params: Partial<Record<typeof assignmentFields[number], string>>, component: string): string[] {
-  return [`SOFTWARE_FACTORY_COMPONENT=${component}`, `SOFTWARE_FACTORY_PARENT_BUILD=${process.env.SOFTWARE_FACTORY_BUILD ?? ''}`, ...assignmentFields.flatMap(key => params[key] ? [`SOFTWARE_FACTORY_${key.toUpperCase()}=${params[key]}`] : [])];
+  return [
+    `SOFTWARE_FACTORY_COMPONENT=${component}`,
+    `SOFTWARE_FACTORY_PARENT_BUILD=${process.env.SOFTWARE_FACTORY_BUILD ?? ''}`,
+    `SOFTWARE_FACTORY_PARENT_SOURCE_REVISION=${process.env.SOFTWARE_FACTORY_SOURCE_REVISION ?? ''}`,
+    ...assignmentFields.flatMap(key => params[key] ? [`SOFTWARE_FACTORY_${key.toUpperCase()}=${params[key]}`] : []),
+  ];
 }
 
 async function observeLaunch<T>(fields: Record<string, string | number>, launch: (prompting: () => void) => Promise<T>): Promise<T> {
