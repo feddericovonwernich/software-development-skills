@@ -32,7 +32,7 @@ class FactoryHoldTest(unittest.TestCase):
     def test_resume_keeps_conflicting_work_held_until_authorized_resolution(self):
         self.factory('hold', 'record', self.record, 'replay-1', '--effect', 'ledger')
         self.factory('hold', 'record', self.record, 'replay-2', '--effect', 'archive')
-        self.factory('run', 'resume-check', self.record)
+        self.factory('run', 'resume-check', self.record, status=1)
         held = self.schedule()
         self.assertEqual(held['eligible'], [])
         self.assertEqual(set(held['held']), {'DEM-T-002', 'DEM-T-003'})
@@ -53,7 +53,7 @@ class FactoryHoldTest(unittest.TestCase):
         self.assertEqual(self.schedule()['eligible'], [])
 
         self.factory(*resolve, *proof, '--authorized')
-        self.factory('run', 'resume-check', self.record)
+        self.factory('run', 'resume-check', self.record, status=1)
         self.assertCountEqual(self.holds(), [
             {'attempt': 'replay-1', 'effects': ['ledger'], 'state': 'resolved'},
             {'attempt': 'replay-2', 'effects': ['archive'], 'state': 'unknown'},
@@ -70,7 +70,7 @@ class FactoryHoldTest(unittest.TestCase):
         self.factory(*record, '--effect', 'ledger')
         self.factory(*record, '--effect', 'ledger', status=1)
         self.factory(*record, status=1)
-        self.factory('run', 'resume-check', self.record)
+        self.factory('run', 'resume-check', self.record, status=1)
         hold, = self.holds()
         self.assertEqual(hold['attempt'], 'replay-1')
         self.assertEqual(hold['state'], 'unknown')

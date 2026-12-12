@@ -12,6 +12,8 @@ from test_factory_cli import FACTORY
 
 class FactoryRoundTest(unittest.TestCase):
     def factory(self, *args, status=0):
+        if args[:2] == ('dispatch', 'prepare') and '--prerequisite' not in args:
+            args += ('--prerequisite', 'ac1')
         result = subprocess.run([FACTORY, '--root', self.root, *args], cwd=self.root,
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, status, result.stdout + result.stderr)
@@ -171,7 +173,7 @@ class FactoryRoundTest(unittest.TestCase):
     def test_final_verification_report_is_published_by_orchestrator(self):
         fields = self.root / 'report-fields.json'
         body = self.root / 'report.md'
-        fields.write_text(json.dumps({'writer': 'orchestrator'}))
+        fields.write_text(json.dumps({'writer': 'orchestrator', 'status': 'BLOCKED'}))
         body.write_text('Final checks passed.\\n')
         data = self.factory('artifact', 'publish', self.record, 'final-verification-report.md',
                             '--fields', fields, '--body', body)

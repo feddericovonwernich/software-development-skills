@@ -4,7 +4,7 @@ Prepare this body, then use the factory CLI to generate the immutable dispatch a
 
 ```sh
 factory --root "$WORKTREE" dispatch prepare "$ROUND_FILE" ROLE \
-  --assignment "$ASSIGNMENT" --attempt N --writer "$ASSIGNED_WRITER" --body "$BODY_FILE"
+  --prerequisite "$PREREQUISITE" --assignment "$ASSIGNMENT" --attempt N --writer "$ASSIGNED_WRITER" --body "$BODY_FILE"
 ```
 
 The command derives frontmatter identity (`record`, `run`, `ticket`, `gate`, `scope`, `round`, `decision`, `binding`, `mode`, `role`, `writer`, `assignment`, `attempt`, `outcome`) from the round and its assignment arguments. It adds `factoryBuild` and `factorySourceRevision` from the dispatch author's session. Do not hand-write or copy these fields or legacy build-label prose. Use the returned dispatch path and digest; inspect with `factory --root "$WORKTREE" dispatch inspect "$DISPATCH"` before launch.

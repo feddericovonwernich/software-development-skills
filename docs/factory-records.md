@@ -27,7 +27,7 @@ Prepare the required files under the pinned delivery root before hashing. A bind
 {"requirements":[{"path":"evidence/requirements.md","sha256":"<64-hex>"}],"artifact":[{"path":"code.patch","sha256":"<64-hex>"}],"evidence":[{"path":"code/round-01/evidence/test.log","sha256":"<64-hex>"}]}
 ```
 
-Optional `revision` and `baseline_revision` are 40 lowercase hexadecimal commit IDs; both participate in the binding digest when present. Inspect validates each retained original and returns `.data.binding`:
+Optional `revision` and `baseline_revision` identify exact commits or scoped snapshot digests; both participate in the binding digest when present. Inspect validates each retained original and returns `.data.binding`:
 
 ```sh
 F="$PWD/.software-factory/bin/factory" # source checkout: <factory-source>/bin/factory
@@ -36,11 +36,11 @@ F="$PWD/.software-factory/bin/factory" # source checkout: <factory-source>/bin/f
 "$F" --root "$PWD" round create RECORD code 1 --scope ticket --mode full \
   --decision 'Does the implementation satisfy the agreed criteria?' --binding BINDING_SHA
 "$F" --root "$PWD" dispatch prepare ROUND_FILE author \
-  --assignment author-1 --attempt 1 --writer AUTHOR --body dispatch.md
+  --prerequisite compile --assignment author-1 --attempt 1 --writer AUTHOR --body dispatch.md
 "$F" --root "$PWD" dispatch inspect DISPATCH.md
 ```
 
-Use the returned pinned record, round and dispatch paths. `round create` records a decision and digest; it does not decide whether either is adequate. `dispatch prepare` immutably registers the assignment and exact outcome destination. `dispatch inspect` verifies identity against the round ledger.
+Use the returned pinned record, round and dispatch paths. `round create` records a decision and digest; it does not decide whether either is adequate. `dispatch prepare` immutably registers the assignment and exact outcome destination. `dispatch inspect` verifies identity against the round ledger. For post-author review pass `--manifest MANIFEST` to `round create` with the accepted `producers` references; see [closure](factory-closure.md) for snapshot, staged proof and report contracts.
 
 Publish an assigned lane outcome only to the exact `outcome.md` or `verdict.md` destination reported by dispatch. `--fields` is a JSON object whose `writer` must match the assigned writer; verified dispatch identity is copied into frontmatter and conflicts/overwrites fail:
 
@@ -49,7 +49,7 @@ Publish an assigned lane outcome only to the exact `outcome.md` or `verdict.md` 
   --fields outcome-fields.json --body outcome.md
 ```
 
-This records an original; it does not attest that the writer performed the work or that evidence supports the result. Validate the outcome and evidence independently before an observed-writer `handoff accept`. Final-verification reports are the exact root `final-verification-report.md` destination; their writer must match the pinned ticket-run owner (default `orchestrator`).
+This records an original; it does not attest that the writer performed the work or that evidence supports the result. Validate the outcome and evidence independently before an observed-writer `handoff accept`. Final-verification reports use `final-verification-report.md` then `final-verification-report-02.md`, etc. The last brief link is current; their writer must match the pinned ticket-run owner (default `orchestrator`).
 
 ### Schedule a selected set
 

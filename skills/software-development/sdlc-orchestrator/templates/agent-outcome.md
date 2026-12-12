@@ -21,7 +21,7 @@ For a complete worker outcome:
 }
 ```
 
-When no evidence is applicable or available, use `"evidence": []` and explain why in the outcome body. Do not claim a successful check without retained evidence. For blocked work, including missing evidence that prevents the task, use:
+Every completed producer must cite retained evidence; for a design or plan, cite the retained document itself. Do not claim a successful check without retained evidence. For blocked work, including missing evidence that prevents the task, use:
 
 ```json
 {

@@ -116,6 +116,45 @@ class FactoryAllocationTest(unittest.TestCase):
                 self.assertIn(f'{label} ID: {identifier}', body)
                 self.assertIn(section, body)
 
+    def test_pi_allocation_serializes_feedback_and_authorized_template_is_ready(self):
+        from test_factory_vault import INTAKE, SOURCE, TICKET
+        evidence = self.root / 'pi.json'
+        fields = dict(feedback_entry_ids='alice:1, bob:2', actor_role='alice/author', run_ticket='run DEM-T-001',
+                      observation='Counts missing', impact='Cannot verify', affected_tool='summary')
+        evidence.write_text(json.dumps(fields))
+        command = [FACTORY, '--root', self.root, 'ticket', 'create', 'demo', 'Summary', '--type', 'PI',
+                   *self.authorized, '--evidence', evidence]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: subprocess.run(command, capture_output=True), range(2)))
+        self.assertCountEqual([r.returncode for r in results], [0, 1])
+        for ids in ('bob:2, charlie:1', 'alice:1', 'new:1, new:1', 'invalid'):
+            evidence.write_text(json.dumps(dict(fields, feedback_entry_ids=ids)))
+            self.create('PI', 'Retry', '--evidence', evidence, reject=True)
+        self.assertEqual(frontmatter(self.note)['nextTicketNumbers']['PI'], 2)
+        (self.folder / 'intakes').mkdir()
+        (self.folder / 'intakes/DEM-R-001-run-summary.md').write_text(INTAKE.replace('DEM-T-001', 'DEM-PI-001'))
+        path = self.folder / 'tickets/DEM-PI-001-summary.md'
+        draft = path.read_text()
+        ready = draft.replace('status: Draft', 'status: Ready').replace('Epic-Linked | Standalone', 'Standalone')
+        ready = ready.replace('Owner:\n', 'Owner: Sam\n').replace('Source intake:', SOURCE)
+        ready = (ready.split('- Standalone Rationale:')[0] + TICKET[TICKET.index('- Standalone Rationale:'):].split('## Definition')[0]
+                 + draft[draft.index('## Sanitized Evidence'):].replace('[ ]', '[x]'))
+        validate = [FACTORY, '--root', self.root, 'ticket', 'validate', 'demo', 'DEM-PI-001']
+        for text, flags, status in [(ready, [], 1), (ready, ['--allow-pi'], 0),
+                                    (ready.replace('Counts missing', ''), ['--allow-pi'], 1),
+                                    (ready.replace('[x]', '[ ]', 1), ['--allow-pi'], 1)]:
+            path.write_text(text)
+            result = subprocess.run([*validate, *flags], capture_output=True)
+            self.assertEqual(result.returncode, status, result.stdout)
+
+    def test_counter_patch_preserves_comments_flow_style_crlf_and_body(self):
+        original = self.note.read_text().replace('  T: 1', '  T: 1  # assigned locally').replace(
+            'name: Demo', 'name: "Demo"  # keep\nlocal: [one, two]')
+        raw = original.replace('\n', '\r\n').encode()
+        self.note.write_bytes(raw)
+        self.create('T')
+        self.assertEqual(self.note.read_bytes(), raw.replace(b'T: 1  #', b'T: 2  #'))
+
     def test_concurrent_allocations_do_not_lose_counter_updates(self):
         codes = ('T', 'E', None, 'T', None, 'E')
         with ThreadPoolExecutor(max_workers=len(codes)) as pool:
@@ -169,6 +208,8 @@ class FactoryAllocationTest(unittest.TestCase):
         metadata['custom'] = {'owners': ['Taylor', 'Lee']}
         metadata['nextIntakeNumber'] = 37
         self.configure(metadata)
+        local = 'custom: {owners: [Taylor, Lee]}  # maintained by planning\n# counter history\n'
+        self.note.write_text(self.note.read_text().replace('custom:\n  owners:\n  - Taylor\n  - Lee\n', local))
         epic = self.folder / 'epics/DEM-E-013-launch.md'
         epic.write_text('Epic ID: DEM-E-013\n')
         self.assertEqual(self.create('T')['id'], 'DEM-T-001')
@@ -177,6 +218,7 @@ class FactoryAllocationTest(unittest.TestCase):
         self.assertEqual(frontmatter(self.note), metadata)
         self.assertIn('# Demo\n[[Keep this link]]\n', self.note.read_text())
         self.assertEqual(epic.read_text(), 'Epic ID: DEM-E-013\n')
+        self.assertIn(local, self.note.read_text())
         self.assertEqual(self.create(None)['id'], 'DEM-R-037')
 
     def test_reserved_r_separates_only_on_intake_allocation(self):

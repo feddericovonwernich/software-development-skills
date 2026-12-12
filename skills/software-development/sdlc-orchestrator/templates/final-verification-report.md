@@ -1,10 +1,14 @@
 # Final Verification Report
 
-Publish this immutable report with `factory --root "$WORKTREE" artifact publish "$RECORD" final-verification-report.md --fields fields.json --body body.md`. `fields.json` must identify the pinned ticket-run owner; `artifact publish` adds the verified `run`, `ticket`, `writer`, `factoryBuild` and `factorySourceRevision` YAML frontmatter. Do not add producer values as prose or edit an already published report. For raw evidence retained by the final report, include the capture result in its `evidence` list:
+Publish this immutable report with `factory --root "$WORKTREE" artifact publish "$RECORD" final-verification-report.md --fields fields.json --body body.md`. For renewals use `final-verification-report-02.md`, `-03.md`, etc.; the publisher links each digest in the brief. For completion prepare [closure JSON](../../../../docs/factory-closure.md) first, copy its `checks` and `revision`, and hash its exact bytes. For blockage set `status` to `BLOCKED` and omit completion-only fields. `fields.json` must identify the pinned ticket-run owner; `artifact publish` adds the verified `run`, `ticket`, `writer`, `factoryBuild` and `factorySourceRevision` YAML frontmatter. Do not add producer values as prose or edit an already published report. For raw evidence retained by the final report, include the capture result in its `evidence` list:
 
 ```json
 {
   "writer": "<owner from ticket-run.md>",
+  "status": "COMPLETE",
+  "closure_sha256": "<SHA-256 of closure JSON>",
+  "revision": "<delivered revision>",
+  "checks": [{"name":"setup","status":"passed","revision":"<delivered revision>","evidence":"<bound log path>"}],
   "evidence": [
     {
       "path": "<delivery-root-relative retained path>",

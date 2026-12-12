@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import subprocess
 from types import SimpleNamespace
 
 from ._layout import layout
@@ -118,6 +119,21 @@ def reconcile_round(args):
                   violations=violations)
 
 
+def _repository(path, branch=None):
+    if not isinstance(path, str) or not Path(path).is_absolute() or str(Path(path).resolve()) != path:
+        raise Failure('dispatch_identity', 'A canonical absolute implementation checkout is required')
+    try:
+        def git(*args):
+            return subprocess.check_output(['git', '-C', path, *args], text=True, timeout=10,
+                                           stderr=subprocess.DEVNULL).rstrip('\n')
+        if git('rev-parse', '--show-toplevel') != path or (
+                branch and git('symbolic-ref', 'HEAD') != f'refs/heads/{branch}'):
+            raise Failure('dispatch_identity', 'Implementation checkout or branch differs from dispatch')
+        return git('rev-parse', '--path-format=absolute', '--git-common-dir')
+    except (OSError, subprocess.SubprocessError):
+        raise Failure('dispatch_identity', 'Cannot verify implementation repository') from None
+
+
 def inspect_ticket(args):
     component(args.run)
     component(args.ticket)
@@ -143,9 +159,20 @@ def inspect_ticket(args):
             any(fields.get(key) != value for key, value in identity.items()) or
             ('dispatch' in fields and fields['dispatch'] != paths['dispatch'])):
         raise Failure('dispatch_identity', 'Ticket dispatch identity does not match its factory paths')
+    repository = fields.get('repository')
+    common = _repository(repository)
+    if args.attempt > 1:
+        original, _ = load_note(Path(layout('factory', args.run, args.ticket, factory_run)['dispatch']))
+        if any(fields[key] != original.get(key) for key in ('repository', 'branch', 'base')):
+            raise Failure('dispatch_identity', 'Replacement must preserve the original repository, branch and base')
+        worktree = layout('open', paths['record'])['worktree']
+    else:
+        worktree = args.worktree
+    if worktree and _repository(worktree, fields['branch']) != common:
+        raise Failure('dispatch_identity', 'Delivery checkout belongs to another repository')
     return {**identity, 'dispatch': str(dispatch), 'assignment': assignment,
             'writer': fields['writer'], 'orchestrator': orchestrator,
-            'branch': fields['branch'], 'base': fields['base']}
+            'repository': repository, 'branch': fields['branch'], 'base': fields['base']}
 
 
 def reconcile_ticket(args):
@@ -217,4 +244,5 @@ def register(parser):
     action.add_argument('run')
     action.add_argument('ticket')
     action.add_argument('--attempt', type=_attempt, required=True)
+    action.add_argument('--worktree')
     action.set_defaults(handler=inspect_ticket)

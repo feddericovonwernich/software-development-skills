@@ -27,14 +27,27 @@ class FactoryRetryTest(unittest.TestCase):
         self.attempt(3, 'stalled', status=1)
         self.attempt(3, 'upgraded', status=1)
         self.assertEqual(self.inspect(), stopped)
-        target = ('--authorizer', 'orchestrator', '--expected', 'AC1 compiles without errors')
+        body = self.root / 'instructions.md'
+        body.write_text('Resolve compilation error')
+        dispatch = ('dispatch', 'prepare', self.round, 'author', '--prerequisite', 'compile',
+                    '--assignment', 'worker-3', '--attempt', '3', '--writer', 'worker', '--body', body)
+        self.factory(*dispatch, status=1)
+        self.assertEqual(self.factory('retry', 'inspect', self.record, 'documentation')['records'], [])
+        target = ('--authorizer', 'orchestrator', '--expected', 'AC1 compiles without errors',
+                  '--prior-model', 'small', '--reason', 'Diagnosis stalled', '--policy', 'approved')
         self.attempt(3, 'upgraded', '--model', 'reasoner-a', *target)
         upgraded = self.inspect()
         self.assertNotEqual(upgraded, stopped)
         self.attempt(4, 'upgraded', '--model', 'reasoner-b', *target, status=1)
         self.attempt(5, 'stalled', prerequisite='documentation')
         self.assertEqual(self.inspect(), upgraded)
-        self.attempt(6, 'resolved')
+        prepared = self.factory(*dispatch)
+        self.assertEqual(self.factory('dispatch', 'inspect', prepared['dispatch'])['model'], 'reasoner-a')
+        self.attempt(3, 'unknown')
+        self.attempt(6, 'resolved', '--actual-model', 'reasoner-a', status=1)
+        self.factory('run', 'resume-check', self.record, status=1)
+        self.attempt(3, 'resolved', '--actual-model', 'reasoner-a')
+        self.assertFalse(self.inspect()['held'])
         self.attempt(7, 'stalled')
 
     def test_duplicate_attempt_cannot_replace_history_or_consume_second_stall(self):
@@ -54,7 +67,7 @@ class FactoryRetryTest(unittest.TestCase):
                      '--expected', 'AC1 compiles without errors', status=1)
         self.assertEqual(self.inspect(), held)
         self.factory('run', 'resume-check', self.record, status=1)
-        self.attempt(3, 'resolved')
+        self.attempt(1, 'resolved')
         self.factory('run', 'resume-check', self.record)
 
     def test_resume_requires_original_brief_and_linked_round(self):

@@ -44,7 +44,7 @@ def _records(directory, prerequisite):
         fields, _ = load_note(path)
         if (fields.get("prerequisite") != prerequisite or fields.get("sequence") != sequence):
             raise Failure("retry_invalid", "Retry ledger sequence or prerequisite is inconsistent")
-        if (fields.get("disposition") not in ("stalled", "resolved", "upgraded", "unknown") or
+        if (fields.get("disposition") not in ("stalled", "resolved", "upgraded", "unknown", "prepared") or
                 not isinstance(fields.get("assignment"), str) or type(fields.get("attempt")) is not int or
                 fields["attempt"] < 1):
             raise Failure("retry_invalid", "Retry ledger contains an invalid record")
@@ -54,20 +54,59 @@ def _records(directory, prerequisite):
 
 def _state(records):
     stalls = upgrades = 0
-    unknown = False
+    pending = None
+    settled = set()
     for item in records:
         disposition = item["disposition"]
-        if disposition == "resolved":
-            stalls = upgrades = 0
-            unknown = False
-        elif disposition == "stalled":
-            stalls += 1
-        elif disposition == "upgraded":
+        key = item["assignment"], item["attempt"]
+        if key in settled or (pending and key != (pending["assignment"], pending["attempt"])):
+            raise Failure("retry_held", "Settle the exact pending attempt; settled identities cannot be reused")
+        if disposition == "upgraded":
+            if pending or stalls < 2 or upgrades:
+                raise Failure("upgrade_not_allowed", "One upgrade is allowed after two stalls and before resolution")
             upgrades += 1
+            pending = item
+        elif disposition == "prepared":
+            if not pending or pending["disposition"] != "upgraded" or not item.get("dispatch"):
+                raise Failure("retry_duplicate", "Upgrade was not reserved or is already dispatched")
+            pending = {**pending, **item}
         elif disposition == "unknown":
-            unknown = True
+            if pending and pending["disposition"] == "unknown":
+                raise Failure("retry_duplicate", "Ambiguity already recorded")
+            pending = {**(pending or {}), **item}
+        else:
+            if disposition == "stalled":
+                if stalls >= 2 and not pending:
+                    raise Failure("retry_halted", "Two stalls require a materially different action or resolution")
+                stalls += 1
+            else:
+                stalls = upgrades = 0
+            settled.add(key)
+            pending = None
+    unknown = bool(pending and pending["disposition"] == "unknown")
     return {"consecutiveStalls": stalls, "upgradesUsed": upgrades, "unknown": unknown,
-            "haltEquivalent": stalls >= 2, "held": unknown}
+            "haltEquivalent": stalls >= 2, "held": bool(pending), "pending": pending}
+
+
+@contextmanager
+def dispatch_slot(root, prerequisite, assignment, attempt, dispatch):
+    directory = root / "retries" / component(prerequisite)
+    with _lock(directory, create=True):
+        records = _records(directory, prerequisite)
+        state = _state(records)
+        pending = state["pending"]
+        if pending:
+            if (state["unknown"] or (pending["assignment"], pending["attempt"]) != (assignment, attempt)
+                    or pending.get("dispatch", dispatch) != dispatch):
+                raise Failure("retry_held", "A different or ambiguous upgrade attempt is pending")
+            if "dispatch" not in pending:
+                sequence = len(records) + 1
+                fields = dict(sequence=sequence, prerequisite=prerequisite, assignment=assignment,
+                              attempt=attempt, disposition="prepared", dispatch=dispatch)
+                publish(directory / f"record-{sequence:06}.md", render(fields, "# Upgrade dispatch\n"))
+        elif state["haltEquivalent"] or any((r["assignment"], r["attempt"]) == (assignment, attempt) for r in records):
+            raise Failure("retry_halted", "Prerequisite halted or attempt already settled")
+        yield pending and pending["model"]
 
 
 def inspect(args):
@@ -77,10 +116,8 @@ def inspect(args):
     parent = directory.parent
     if parent.is_symlink():
         raise Failure("unsafe_path", "Retry ledger parent is a symlink")
-    if not parent.exists() and not directory.exists():
+    if not directory.exists() and not directory.is_symlink() and (not parent.exists() or parent.is_dir()):
         records = []
-    elif not directory.exists():
-        raise Failure("retry_invalid", "Retry ledger parent exists without its prerequisite directory")
     else:
         with _lock(directory):
             records = _records(directory, prerequisite)
@@ -92,33 +129,30 @@ def record(args):
     if args.attempt < 1:
         raise Failure("invalid_attempt", "Attempt must be positive")
     upgraded = args.disposition == "upgraded"
-    if upgraded and not all(value and value.strip() for value in (args.authorizer, args.model, args.expected)):
-        raise Failure("upgrade_fields_required", "Upgraded retries require authorizer, intended model, and falsifiable expected result")
-    if args.disposition != "resolved" and args.disposition != "unknown" and args.disposition != "stalled" and not upgraded:
-        raise Failure("invalid_disposition", "Unknown retry disposition")
+    if upgraded and not all(value and value.strip() for value in
+                            (args.authorizer, args.model, args.expected, args.prior_model, args.reason, args.policy)):
+        raise Failure("upgrade_fields_required", "Record authorizer, policy, prior and intended models, reason and expected result")
     root = _root(args.record, args.root)
     directory = root / "retries" / prerequisite
     with _lock(directory, create=True):
         records = _records(directory, prerequisite)
-        state = _state(records)
-        if state["unknown"] and args.disposition != "resolved":
-            raise Failure("retry_held", "Unknown attempt state must be reconciled before another retry")
-        if any(item.get("assignment") == assignment and item.get("attempt") == args.attempt for item in records):
-            raise Failure("retry_duplicate", "Assignment and attempt are already recorded for this prerequisite")
-        if args.disposition == "stalled" and state["consecutiveStalls"] >= 2:
-            raise Failure("retry_halted", "Two stalls require a materially different action or resolution")
-        if upgraded and (state["consecutiveStalls"] < 2 or state["upgradesUsed"]):
-            raise Failure("upgrade_not_allowed", "One authorized upgrade is allowed only after two stalls and before resolution")
+        pending = _state(records)["pending"]
         fields = {
             "sequence": len(records) + 1, "prerequisite": prerequisite,
             "assignment": assignment, "attempt": args.attempt, "disposition": args.disposition,
         }
         if upgraded:
-            fields.update(authorizer=args.authorizer.strip(), model=args.model.strip(), expected=args.expected.strip())
-        destination = directory / f"record-{len(records) + 1:06}.md"
-        publish(destination, render(fields, "# Retry record\n"))
+            fields.update(authorizer=args.authorizer.strip(), model=args.model.strip(), expected=args.expected.strip(),
+                          prior_model=args.prior_model.strip(), policy=args.policy.strip(), reason=args.reason.strip())
+        if args.actual_model and args.actual_model.strip():
+            fields["actual_model"] = args.actual_model.strip()
+        if pending and pending.get("model") and args.disposition in ("resolved", "stalled") and not fields.get("actual_model"):
+            raise Failure("upgrade_fields_required", "Record the verified actual model on settlement")
         records.append(fields)
-    return {"path": str(destination), "prerequisite": prerequisite, **_state(records)}
+        state = _state(records)
+        destination = directory / f"record-{len(records):06}.md"
+        publish(destination, render(fields, "# Retry record\n"))
+    return {"path": str(destination), "prerequisite": prerequisite, **state}
 
 
 def register(parser):
@@ -136,4 +170,8 @@ def register(parser):
     action.add_argument("--authorizer")
     action.add_argument("--model")
     action.add_argument("--expected")
+    action.add_argument("--prior-model")
+    action.add_argument("--actual-model")
+    action.add_argument("--reason")
+    action.add_argument("--policy")
     action.set_defaults(handler=record)

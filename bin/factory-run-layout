@@ -93,9 +93,13 @@ def navigation(run, ticket, root, factory_run):
             "verification": root / "final-verification-report.md"}
 
 
-def pin(run, ticket, checkout, factory_run):
+def pin(run, ticket, checkout, factory_run, planning_root=None):
     root = checkout / RUNS / run
     links = navigation(run, ticket, root, factory_run)
+    planning = factory_run.parents[4] if factory_run else planning_root or checkout
+    if (planning_root and planning_root != planning) or not canonical(planning, exists=True).is_dir():
+        raise ValueError('Invalid planning checkout association')
+    links['planning_root'] = planning
     record = factory_paths(run, ticket, factory_run)["record"] if factory_run else root / "layout.json"
     # A nonempty delivery root is an existing run or an interruption, never a new layout.
     if os.path.lexists(root):
@@ -104,7 +108,7 @@ def pin(run, ticket, checkout, factory_run):
     else:
         root.mkdir(parents=True)
     record.parent.mkdir(parents=True, exist_ok=True)
-    data = {key: links[key] for key in ("layout", "run", "ticket", "delivery_root", "factory_run")}
+    data = {key: links[key] for key in ("layout", "run", "ticket", "delivery_root", "factory_run", "planning_root")}
     build = os.environ.get("SOFTWARE_FACTORY_BUILD", "")
     revision = os.environ.get("SOFTWARE_FACTORY_SOURCE_REVISION", "")
     data["factory_build"] = build if re.fullmatch(r"sha256:[0-9a-f]{64}", build) else "unknown"
@@ -131,6 +135,10 @@ def open_run(record, worktree=None):
     root = Path(data["delivery_root"])
     factory = Path(data["factory_run"]) if data["factory_run"] else None
     links = navigation(run, ticket, root, factory)
+    planning = factory.parents[4] if factory else links['worktree']
+    links['planning_root'] = canonical(Path(data.get('planning_root', planning)), exists=True)
+    if factory and links['planning_root'] != planning:
+        raise ValueError('Planning root does not match factory locator')
     if not root.is_dir():
         raise ValueError(f"Recorded delivery root is missing: {root}")
     expected = factory_paths(run, ticket, factory)["record"] if factory else root / "layout.json"
@@ -184,6 +192,7 @@ def build_parser(parser_class=argparse.ArgumentParser):
     factory.add_argument("--attempt", type=number, default=1)
     pin_run.add_argument("worktree", type=Path)
     pin_run.add_argument("--factory-run", type=Path)
+    pin_run.add_argument("--planning-root", type=Path)
     opened = sub.add_parser("open")
     opened.add_argument("record", type=Path)
     opened.add_argument("--worktree", type=Path)
@@ -206,7 +215,7 @@ def resolve(args):
     if args.command == "factory":
         return factory_paths(args.run, args.ticket, args.brief, args.attempt)
     if args.command == "pin":
-        return pin(args.run, args.ticket, args.worktree, args.factory_run)
+        return pin(args.run, args.ticket, args.worktree, args.factory_run, args.planning_root)
     if args.command == "open":
         return open_run(args.record, args.worktree)
     if args.command == "paths":

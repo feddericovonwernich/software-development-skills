@@ -16,6 +16,13 @@ HEADERS = {
 
 def inspect(args):
     slug = component(args.slug)
+    roots = {}
+    for spec in args.implementation_root:
+        name, _, value = spec.partition('=')
+        root = Path(value)
+        if component(name) in roots or not root.is_absolute() or root.resolve() != root or not root.is_dir():
+            raise Failure('invalid_root', 'Use unique NAME=/canonical/checkout implementation roots')
+        roots[name] = root
     vault = args.root / "obsidian-vault"
     directory = vault / "docs" / slug
     for path in (vault, vault / "docs", directory):
@@ -55,8 +62,13 @@ def inspect(args):
         section = re.search(r"(?ims)^#{1,6}\s+Implementation References\s*$([\s\S]*?)(?=^#{1,6}\s|\Z)", body)
         if section:
             for reference in re.findall(r"`([^`]+)`", section.group(1)):
-                relative = Path(reference)
-                target = args.root / relative
+                name, separator, value = reference.partition(':')
+                root = roots.get(name) if separator else args.root
+                if root is None:
+                    issues.append(f"Unknown implementation root: {name}")
+                    continue
+                relative = Path(value if separator else reference)
+                target = root / relative
                 unsafe = relative.is_absolute() or ".." in relative.parts or any(
                     parent.is_symlink() for parent in (target, *target.parents) if parent != args.root.parent
                 )
@@ -72,4 +84,5 @@ def register(parser):
     actions = parser.add_subparsers(required=True)
     action = actions.add_parser("validate", help="inspect project documentation")
     action.add_argument("slug")
+    action.add_argument("--implementation-root", action="append", default=[], metavar="NAME=PATH")
     action.set_defaults(handler=inspect)

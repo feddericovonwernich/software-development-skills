@@ -33,7 +33,7 @@ class HandoffFixture(unittest.TestCase):
         self.assertEqual((entry['factoryBuild'], entry['factorySourceRevision']), (build, revision))
         return entry
 
-    def publish(self, round_file, role, evidence, *, attempt=1, writer=None, verdict='APPROVED', accept=True):
+    def publish(self, round_file, role, evidence, *, attempt=1, writer=None, verdict='APPROVED', accept=True, reason=None):
         writer = writer or f'worker-{role}'
         assignment = f'{role}-{attempt}'
         body = self.root / 'body.md'
@@ -41,8 +41,10 @@ class HandoffFixture(unittest.TestCase):
         prepared = self.factory('dispatch', 'prepare', round_file, role, '--assignment', assignment,
                                 '--attempt', str(attempt), '--writer', writer, '--body', body)
         outcome = Path(prepared['outcome'])
-        fields = {'writer': writer, 'status': 'COMPLETE', 'evidence': [evidence]}
-        if role != 'author':
+        fields = {'writer': writer, 'status': 'COMPLETE', 'evidence': [evidence] if evidence else []}
+        if reason:
+            fields['evidence_not_applicable'] = reason
+        if role in ('independent', 'contextual-a', 'fresh-b'):
             fields['verdict'] = verdict
             if verdict == 'APPROVED':
                 scope = metadata(round_file)
@@ -57,28 +59,42 @@ class HandoffFixture(unittest.TestCase):
                          '--digest', digest(outcome), '--writer', writer)
         return outcome
 
-    def approve_round(self, round_file, evidence=None):
+    def approve_round(self, round_file, evidence, **options):
         round_file = Path(round_file)
-        if evidence is None:
-            evidence = self.capture_evidence(round_file)
         reviewers = ('independent',) if metadata(round_file)['mode'] == 'light' else ('contextual-a', 'fresh-b')
-        return {role: self.publish(round_file, role, evidence) for role in ('author', *reviewers)}
+        return {role: self.publish(round_file, role, evidence, **options) for role in reviewers}
+
+    def bound_review(self, gate, scope, number, mode, inputs, originals, *, checklist=False):
+        manifest = self.delivery / f'{gate}-{scope}-{number}.json'
+        manifest.write_text(json.dumps({**inputs, 'producers': [
+            {'path': p.relative_to(self.delivery).as_posix(), 'sha256': digest(p)} for p in originals]}))
+        inspected = self.factory('binding', 'inspect', self.record, manifest)
+        created = self.factory('round', 'create', self.record, gate, str(number), '--scope', scope, '--mode', mode,
+                               '--decision', f'Approve {gate} for {scope}?', '--binding', inspected['binding'],
+                               '--manifest', manifest, *(['--checklist'] if checklist else []))
+        return Path(created['round'])
 
 
 class FactoryHandoffTest(HandoffFixture):
-    def light_round(self):
-        created = self.factory('round', 'create', self.record, 'code', '2', '--mode', 'light',
-                               '--decision', 'Does the change satisfy AC1?', '--binding', 'a' * 64)
-        return Path(created['round'])
+    def review_round(self, gate='final', mode='light', scope='ticket', *, accept=True, fixer=False, plan=False):
+        producer = Path(self.factory('round', 'create', self.record, gate, '1', '--mode', mode, '--scope', scope,
+                                     '--decision', 'Produce AC1', '--binding', 'a' * 64)['round'])
+        self.evidence = self.capture_evidence(producer)
+        originals = [self.publish(producer, 'author', self.evidence, accept=accept)]
+        if fixer:
+            originals.append(self.publish(producer, 'fixer', self.evidence))
+        item = {k: self.evidence[k] for k in ('path', 'sha256')}
+        inputs = {'requirements': [item], 'artifact': [item], 'evidence': [] if plan else [item], 'revision': 'a' * 40}
+        return self.bound_review(gate, scope, 2, mode, inputs, originals)
 
-    def check_round(self, round_file, *, binding='a' * 64, status=0):
+    def check_round(self, round_file, *, binding=None, status=0):
         for command in ('review', 'gate'):
             with self.subTest(command=command):
-                self.factory(command, 'check', round_file, '--binding', binding, status=status)
+                self.factory(command, 'check', round_file, '--binding', binding or metadata(round_file)['binding'], status=status)
 
     def test_full_needs_both_reviews_accepted_for_the_current_binding(self):
-        evidence = self.capture_evidence(self.round)
-        self.publish(self.round, 'author', evidence)
+        self.round = self.review_round('architecture', 'full')
+        evidence = self.evidence
         self.publish(self.round, 'contextual-a', evidence)
         self.check_round(self.round, status=1)
 
@@ -102,8 +118,8 @@ class FactoryHandoffTest(HandoffFixture):
         self.check_round(self.round, status=1)
 
     def test_light_latest_completed_rejection_is_a_handoff_not_approval(self):
-        light = self.light_round()
-        evidence = self.capture_evidence(light)
+        light = self.review_round()
+        evidence = self.evidence
         self.approve_round(light, evidence)
         self.check_round(light)
         self.publish(light, 'independent', evidence, attempt=2, verdict='REQUEST_CHANGES')
@@ -113,11 +129,32 @@ class FactoryHandoffTest(HandoffFixture):
         self.check_round(light)
 
     def test_author_cannot_supply_independent_approval(self):
-        light = self.light_round()
-        evidence = self.capture_evidence(light)
-        self.publish(light, 'author', evidence)
+        light = self.review_round()
+        evidence = self.evidence
         self.publish(light, 'independent', evidence, writer='worker-author')
         self.check_round(light, status=1)
+
+    def test_post_author_pair_cannot_include_author_or_fixer(self):
+        review = self.review_round('architecture', 'full', fixer=True)
+        self.publish(review, 'fresh-b', self.evidence)
+        for attempt, writer in enumerate(('worker-author', 'worker-fixer', 'alice'), 1):
+            self.publish(review, 'contextual-a', self.evidence, writer=writer, attempt=attempt)
+            self.check_round(review, status=0 if writer == 'alice' else 1)
+
+    def test_unaccepted_original_is_not_a_producer(self):
+        review = self.review_round(accept=False)
+        self.approve_round(review, self.evidence)
+        self.check_round(review, status=1)
+
+    def test_plan_exception_is_explicit_and_not_executable_proof(self):
+        review = self.review_round('architecture', 'full', plan=True)
+        self.approve_round(review, None, reason='Contract only; no executable behavior')
+        self.check_round(review)
+        self.publish(review, 'fresh-b', None, attempt=2, accept=False)
+        self.factory('handoff', 'validate', review, 'fresh-b-2', '2', status=1)
+        for role in ('author', 'independent'):
+            self.publish(self.round, role, None, reason='No evidence', accept=False)
+            self.factory('handoff', 'validate', self.round, role + '-1', '1', status=1)
 
     def test_validation_checks_unaccepted_verdict_against_dispatch_and_evidence(self):
         evidence = self.capture_evidence(self.round)
@@ -138,8 +175,8 @@ class FactoryHandoffTest(HandoffFixture):
                                  '--digest', digest(outcome), status=1)
 
     def test_retained_changes_invalidate_approval_and_cannot_be_reaccepted(self):
-        light = self.light_round()
-        evidence = self.capture_evidence(light)
+        light = self.review_round()
+        evidence = self.evidence
         verdict = self.approve_round(light, evidence)['independent']
         args = (light, 'independent-1', '1')
         before = light.read_bytes()
@@ -148,7 +185,7 @@ class FactoryHandoffTest(HandoffFixture):
                 raw = original.read_bytes()
                 original.write_bytes(raw + b'Changed after acceptance.\n')
                 self.factory('handoff', 'validate', *args, status=1)
-                self.factory('gate', 'check', light, '--binding', 'a' * 64, status=1)
+                self.factory('gate', 'check', light, '--binding', metadata(light)['binding'], status=1)
                 if original == verdict:
                     self.factory('handoff', 'accept', *args, '--writer', 'worker-independent',
                                  '--digest', digest(verdict), status=1)

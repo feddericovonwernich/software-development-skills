@@ -23,7 +23,11 @@ def init(args):
             raise Failure('invalid_layout', 'Pinned factory run must match')
     else:
         options = ['--factory-run', str(Path(args.factory_run).absolute())] if args.factory_run else []
+        if args.planning_root:
+            options.extend(['--planning-root', args.planning_root])
         data = layout('pin', args.run, args.ticket, str(args.root), *options)
+    if args.planning_root and args.planning_root != data['planning_root']:
+        raise Failure('invalid_layout', 'Planning root differs from the delivery pin')
     publish(Path(data['ticket_run']), render({'run': data['run'], 'ticket': data['ticket'],
                                               'record': data['record'], 'owner': args.owner,
                                               'rounds': []}, '# Ticket run\n'))
@@ -102,6 +106,12 @@ def resume_check(args):
                 round_fields.get('run') != opened['run'] or round_fields.get('ticket') != opened['ticket']):
             violations.append({'code': 'round_identity', 'message': 'Linked round identity conflicts with the pinned run'})
             continue
+        if 'manifest' in round_fields:
+            from .binding import inspect_binding
+            manifest = round_fields['manifest']
+            if not isinstance(manifest, str) or not Path(manifest).is_relative_to(root) or Path(manifest).resolve() != Path(manifest):
+                raise Failure('invalid_manifest', 'Unsafe review manifest')
+            inspect_binding(record, manifest, round_fields.get('binding'))
         assignments = round_fields.get('assignments')
         if not isinstance(assignments, list):
             violations.append({'code': 'assignments_invalid', 'message': 'Round assignment ledger is malformed'})
@@ -188,8 +198,14 @@ def resume_check(args):
                                         'launchState': launch_state or ('claimed' if claimed else 'unclaimed')})
         checked_rounds.append({'path': str(round_path), 'assignments': checked_assignments})
 
+    from .artifact import current_report
+    from .hold import holds_at
+    report = current_report(opened, fields)
+    holds = holds_at(root)
+    if any(item['state'] == 'unknown' for item in holds):
+        violations.append({'code': 'effect_unknown', 'message': 'Reconcile unresolved external effects'})
     retries = _retry_status(root, judgments, violations)
-    return result({'record': record, 'rounds': checked_rounds, 'retries': retries},
+    return result({'record': record, 'rounds': checked_rounds, 'retries': retries, 'holds': holds, 'report': report},
                   judgment_required=judgments, violations=violations)
 
 
@@ -199,6 +215,7 @@ def register(parser):
     action.add_argument('run')
     action.add_argument('ticket')
     action.add_argument('--factory-run')
+    action.add_argument('--planning-root')
     action.add_argument('--record')
     action.add_argument('--owner', default='orchestrator')
     action.set_defaults(handler=init)

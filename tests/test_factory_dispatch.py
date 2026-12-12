@@ -20,9 +20,22 @@ class FactoryDispatchTest(unittest.TestCase):
             'round': '1', 'attempt': '2', 'dispatch': prepared['dispatch'],
             'assignment_role': 'reviewer', 'role': 'review', 'workflow_mode': 'full',
             'review_mode': 'contextual', 'review_scope': 'ticket',
+            'workflow_version': 'sdlc-v1', 'layout': 'round-first-v1',
             'review_binding_id': 'a' * 64, 'verdict': prepared['outcome'],
         }
         self.assertEqual({key: data[key] for key in expected}, expected)
+
+    def test_planning_tab_is_not_an_assignment_lane(self):
+        body = self.root / 'instructions.md'
+        body.write_text('Plan AC1.')
+        for gate, scope in [('architecture', 'ticket'), ('tests', 'plan')]:
+            record = self.factory('round', 'create', self.record, gate, '1', '--scope', scope,
+                                  '--decision', 'Plan?', '--binding', 'a' * 64)
+            for lane, role in [('author', 'planner'), ('fixer', 'fixer')]:
+                prepared = self.factory('dispatch', 'prepare', record['round'], lane, '--assignment', lane,
+                                        '--attempt', '1', '--writer', 'alice', '--body', body)
+                data = self.factory('dispatch', 'inspect', prepared['dispatch'])
+                self.assertEqual((data['assignment_role'], data['role']), (role, 'planning'))
 
     def test_inspect_rejects_unregistered_copied_and_modified_dispatches(self):
         body = self.root / 'instructions.md'

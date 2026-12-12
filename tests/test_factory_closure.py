@@ -2,7 +2,9 @@ import json
 from pathlib import Path
 import subprocess
 
-from test_factory_handoff import HandoffFixture
+from test_factory_handoff import HandoffFixture, digest, metadata
+from test_factory_cli import FACTORY, project
+from test_factory_vault import TICKET, INTAKE
 
 
 class FactoryClosureTest(HandoffFixture):
@@ -27,14 +29,13 @@ class FactoryClosureTest(HandoffFixture):
         inputs = {'revision': revision, 'baseline_revision': self.base,
                   'requirements': [self.requirements],
                   'artifact': [self.artifacts[revision]], 'evidence': [evidence]}
-        retained = self.retain(name + '.json', json.dumps(inputs))
-        manifest = self.delivery / retained['path']
-        binding = self.factory('binding', 'inspect', self.record, manifest)['binding']
-        return {'manifest': str(manifest), 'binding': binding}, evidence
+        return inputs, evidence
 
     def setUp(self):
         super().setUp()
         self.artifacts = {}
+        self.originals = {}
+        self.reports = 0
         self.base = self.commit_summary('No summary\n')
         self.first = self.commit_summary('Show nonempty run counts\n')
         self.head = self.commit_summary('Show all run counts, including zero\n')
@@ -45,18 +46,50 @@ class FactoryClosureTest(HandoffFixture):
                         'revision': self.base if name == 'baseline' else self.head}
                        for name in ('baseline', 'setup', 'behavior', 'replay')]
 
-    def review(self, gate, scope='ticket', *, mode='full', number=2, inputs=None, revision=None, approve=True):
+    def review(self, gate, scope='ticket', *, mode='full', number=2, inputs=None, revision=None, approve=True,
+               verdict='APPROVED', role='author', checklist=False):
         bound, evidence = inputs or self.final
-        created = self.factory('round', 'create', self.record, gate, str(number), '--scope', scope, '--mode', mode,
-                               '--decision', f'Approve {gate} for {scope}?', '--binding', bound['binding'])
+        bound = dict(bound)
+        if scope == 'plan':
+            bound.update(slices=['slice-01', 'slice-02'], evidence=[])
+        if scope.startswith('slice-'):
+            names = ('baseline', 'baseline_setup') if gate == 'tests' else ('setup', 'behavior')
+            proof = {name + '_status': 'passed' for name in names}
+            proof.update({name + '_evidence': evidence['path'] for name in names})
+            if gate == 'tests':
+                proof['baseline'] = 'red'
+            bound['proof'] = proof
+        originals = self.originals.setdefault((gate, scope), [])
+        if not checklist and scope != 'cumulative':
+            producer = Path(self.factory('round', 'create', self.record, gate, str(2 * number - 1), '--scope', scope,
+                                         '--mode', mode, '--decision', 'Produce inputs', '--binding', 'a' * 64)['round'])
+            originals.append(self.publish(producer, role, evidence))
+        path = self.bound_review(gate, scope, 2 * number, mode, bound, originals, checklist=checklist)
         if approve:
-            self.approve_round(created['round'], evidence=evidence)
-        entry = {**bound, 'path': created['round']}
+            if scope == 'plan':
+                self.approve_round(path, None, reason='Whole plan only')
+            else:
+                self.approve_round(path, evidence, verdict=verdict)
+        fields = metadata(path)
+        entry = {'manifest': fields['manifest'], 'binding': fields['binding'], 'path': str(path)}
         if gate in ('code', 'final'):
-            entry['revision'] = revision or self.head
+            entry['revision'] = revision or self.factory('binding', 'inspect', self.record, fields['manifest'])['inputs']['revision']
         return entry
 
-    def check(self, mode, rounds, *, status=0, **changes):
+    def report(self, **fields):
+        self.reports += 1
+        name = 'final-verification-report' + (f'-{self.reports:02}' if self.reports > 1 else '') + '.md'
+        source = self.root / 'report.json'
+        source.write_text(json.dumps(dict(writer='orchestrator', **fields)))
+        body = self.root / 'verification.md'
+        body.write_text('Observed setup and local summary counts. See bound logs and decisions.')
+        self.factory('artifact', 'publish', self.record, name, '--fields', source, '--body', body)
+        return self.delivery / name
+
+    def gate(self, entry, status=0):
+        return self.factory('gate', 'check', entry['path'], '--binding', entry['binding'], status=status)
+
+    def check(self, mode, rounds, *, status=0, publish=True, **changes):
         data = {'record': str(self.record), 'ticket': 'DEM-T-001', 'revision': self.head, 'mode': mode,
                 'rounds': rounds, 'replay_required': True, 'staged': False, 'architecture_drift': False,
                 'test_correction': False, 'checks': self.checks}
@@ -65,7 +98,10 @@ class FactoryClosureTest(HandoffFixture):
         else:
             data.update(baseline='red', baseline_revision=self.base)
         path = self.root / 'closure.json'
-        path.write_text(json.dumps({**data, **changes}))
+        data.update(changes)
+        path.write_text(json.dumps(data))
+        if publish:
+            self.report(status='COMPLETE', revision=data['revision'], checks=data['checks'], closure_sha256=digest(path))
         return self.factory('closure', 'check', path, status=status)
 
     def test_light_and_verification_only_checklist_require_current_final_approval(self):
@@ -74,10 +110,7 @@ class FactoryClosureTest(HandoffFixture):
         self.approve_round(final['path'], evidence=self.final[1])
         result = self.check('light', [final])
         self.assertEqual(result['rounds'][0]['inspection']['inputs']['evidence'], [self.final[1]])
-        checklist = self.check('checklist', [final])
-        self.assertEqual([c['name'] for c in checklist['checks']], ['setup', 'behavior', 'replay'])
-        self.check('checklist', [final], review_mode='full', status=1)
-        self.check('checklist', [final], test_correction=True, status=1)
+        self.check('checklist', [final], status=1)
         self.check('light', [final], architecture_drift=True, status=1)
         self.check('light', [final], replay_required='unknown', status=1)
         self.check('light', [final], checks=self.checks[:-1], status=1)
@@ -89,6 +122,39 @@ class FactoryClosureTest(HandoffFixture):
         self.check('light', [{**final, 'revision': self.base}], status=1)
         self.commit_summary('Changed after approval\n')
         self.check('light', [final], status=1)
+
+    def test_checklist_without_invented_worker(self):
+        final = self.review('final', mode='light', checklist=True)
+        checklist = self.check('checklist', [final])
+        self.assertEqual([c['name'] for c in checklist['checks']], ['setup', 'behavior', 'replay'])
+        self.check('checklist', [final], review_mode='full', status=1)
+        self.check('checklist', [final], test_correction=True, status=1)
+
+    def test_gate_requires_predecessors_and_current_approval_after_rejection(self):
+        code = self.review('code')
+        self.gate(code, 1)
+        architecture = self.review('architecture')
+        self.gate(architecture)
+        rejected = self.review('architecture', number=3, verdict='REQUEST_CHANGES')
+        self.gate(architecture, 1)
+        self.gate(rejected, 1)
+        self.gate(self.review('architecture', number=4, role='fixer'))
+        self.gate(self.review('tests', 'plan'))
+        self.gate(self.review('tests', 'slice-02'), 1)
+
+    def test_report_and_producer_originals_are_required(self):
+        final = self.review('final', mode='light')
+        self.check('light', [final], publish=False, status=1)
+        self.check('light', [final])
+        report = self.delivery / 'final-verification-report.md'
+        original = self.originals['final', 'ticket'][0]
+        for path in (report, original, original.with_name('dispatch.md')):
+            raw = path.read_bytes()
+            path.write_bytes(raw + b'changed')
+            self.check('light', [final], publish=False, status=1)
+            self.factory('run', 'resume-check', self.record, status=1)
+            path.write_bytes(raw)
+        self.check('light', [final], publish=False)
 
     def test_head_change_cannot_relabel_old_approval_or_binding_revision(self):
         final = self.review('final', mode='light')
@@ -139,6 +205,7 @@ class FactoryClosureTest(HandoffFixture):
             before = self.bind(scope + '-baseline', base, f'{base} setup passed; expected count missing\n')
             after = self.bind(scope + '-candidate', head, f'{head} setup and behavior passed\n')
             rounds.append(self.review('tests', scope, inputs=before))
+            after[0]['baseline_revision'] = base
             rounds.append(self.review('code', scope, inputs=after, revision=head))
             proofs[scope] = {
                 'baseline': 'red', 'baseline_revision': base, 'revision': head,
@@ -165,3 +232,73 @@ class FactoryClosureTest(HandoffFixture):
         staged['baseline_revision'] = self.base
         proofs['slice-02']['behavior_evidence'] = proofs['slice-01']['behavior_evidence']
         self.check('full', rounds, **staged, status=1)
+
+    def test_separate_planning_done_after_block_rejection_snapshot_and_checkpoint(self):
+        # A new delivery pin explicitly associates a different Git repository.
+        planning = self.root / 'planning'
+        folder = project(planning)
+        subprocess.run(['git', 'init', '-q'], cwd=planning, check=True)
+        (planning / '.gitignore').write_text('.sdlc/orchestrations/\n')
+        index = planning / '.sdlc/orchestrations/run-2/factory/factory-run.md'
+        index.parent.mkdir(parents=True)
+        index.write_text('# Factory run\n')
+        (folder / 'intakes').mkdir()
+        (folder / 'intakes/DEM-R-001-run-summary.md').write_text(INTAKE)
+        ticket = folder / 'tickets/DEM-T-001-run-summary.md'
+        ticket.write_text(TICKET + '\n## Notes\nWaiting for verification\n')
+        pin = self.factory('run', 'init', 'run-2', 'DEM-T-001', '--factory-run', index)
+        self.record, self.delivery = Path(pin['record']), Path(pin['delivery_root'])
+        self.round = Path(self.factory('round', 'create', self.record, 'final', '1', '--mode', 'light',
+                                       '--binding', 'a' * 64, '--decision', 'Capture baseline')['round'])
+        def transition(target, status=0):
+            flags = ['--preflight'] if target == 'In Progress' else ['--manifest', self.root / 'closure.json'] if target == 'Done' else []
+            result = subprocess.run([FACTORY, '--root', planning, 'ticket', 'transition', 'demo', 'DEM-T-001',
+                                     '--authorize', '--reason', 'Waiting for verification' if target == 'Blocked' else 'Verified',
+                                     '--to', target, *flags], capture_output=True)
+            self.assertEqual(result.returncode, status, result.stdout)
+        transition('In Progress')
+        transition('Blocked')
+        blocked = self.report(status='BLOCKED')
+        retained = blocked.read_bytes()
+        self.assertEqual(self.factory('run', 'resume-check', self.record)['report']['status'], 'BLOCKED')
+        transition('In Progress')
+        self.base = self.head
+        self.requirements = self.retain('ticket.txt', 'Display all runs')
+        def candidate(text, number, role, verdict):
+            (self.root / 'summary').write_text(text)
+            artifact = self.retain(f'candidate-{number}', text)
+            evidence = self.retain(f'log-{number}', 'Baseline RED; setup and behavior passed')
+            inputs = {'requirements': [self.requirements], 'artifact': [artifact], 'evidence': [evidence],
+                      'snapshot': {'summary': {'artifact': artifact['path'], 'mode': '100644'}, 'removed': None},
+                      'baseline_revision': self.base}
+            entry = self.review('final', mode='light', inputs=(inputs, evidence), number=number, role=role, verdict=verdict)
+            self.checks = [{'name': name, 'status': 'passed', 'evidence': evidence['path'],
+                            'revision': self.base if name == 'baseline' else entry['revision']}
+                           for name in ('baseline', 'setup', 'behavior', 'replay')]
+            return entry
+        rejected = candidate('Incorrect counts', 2, 'author', 'REQUEST_CHANGES')
+        self.gate(rejected, 1)
+        final = candidate('All counts', 3, 'fixer', 'APPROVED')
+        self.gate(final)
+        self.check('light', [final], revision=final['revision'], publish=False, status=1)
+        self.check('light', [final], revision=final['revision'])
+        (self.root / 'summary').write_text('post-review drift')
+        self.check('light', [final], revision=final['revision'], publish=False, status=1)
+        (self.root / 'removed').write_text('unexpected')
+        (self.root / 'summary').write_text('All counts')
+        self.check('light', [final], revision=final['revision'], publish=False, status=1)
+        (self.root / 'removed').unlink()
+        self.head = self.commit_summary('All counts')
+        for check in self.checks[1:]:
+            check['revision'] = self.head
+        self.factory('hold', 'record', self.record, 'replay-1', '--effect', 'summary')
+        self.check('light', [final], status=1)
+        transition('Done', 1)
+        self.factory('run', 'resume-check', self.record, status=1)
+        proof = self.retain('target.log', 'Independent local target observed replay-1 success')
+        self.factory('hold', 'resolve', self.record, 'replay-1', '--authorized', '--evidence', proof['path'], '--sha256', proof['sha256'])
+        self.factory('run', 'resume-check', self.record)
+        self.check('light', [final], publish=False)
+        transition('Done')
+        self.assertEqual(metadata(ticket)['status'], 'Done')
+        self.assertEqual(blocked.read_bytes(), retained)

@@ -85,6 +85,17 @@ def create(args):
     fields = {'record': str(record), 'gate': args.gate, 'scope': args.scope, 'round': args.number,
               'run': opened['run'], 'ticket': opened['ticket'], 'decision': args.decision,
               'binding': args.binding, 'mode': args.mode, 'assignments': []}
+    if args.manifest:
+        from .binding import inspect_binding
+        manifest = Path(args.manifest).absolute()
+        if manifest.resolve() != manifest or not manifest.is_relative_to(opened['delivery_root']):
+            raise Failure('invalid_manifest', 'Retain the review manifest under the pinned delivery root')
+        inspect_binding(record, manifest, args.binding)
+        fields['manifest'] = str(manifest)
+    if args.checklist:
+        if args.gate != 'final' or not args.manifest:
+            raise Failure('invalid_round', 'Checklist review requires a final manifest')
+        fields['checklist'] = True
     brief = Path(opened['ticket_run'])
     with locked(brief.parent):
         brief_fields, body = load_note(brief)
@@ -106,6 +117,8 @@ def register(parser):
     action.add_argument('number', type=int)
     action.add_argument('--decision', required=True)
     action.add_argument('--binding', required=True)
+    action.add_argument('--manifest')
+    action.add_argument('--checklist', action='store_true')
     action.add_argument('--scope', default='ticket')
     action.add_argument('--mode', choices=('light', 'full'), default='full')
     action.set_defaults(handler=create)

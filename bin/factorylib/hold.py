@@ -119,15 +119,18 @@ def resolve(args):
             "resolution_evidence": {"path": evidence, "sha256": args.sha256}}
 
 
-def inspect(args):
-    root = _root(args.record, args.root)
+def holds_at(root):
     directory = root / "holds"
     if directory.is_symlink():
         raise Failure("unsafe_path", "Hold ledger is a symlink")
     if not directory.exists():
-        return {"holds": []}
+        return []
     with _lock(directory):
-        return {"holds": _projection(_events(directory), root)}
+        return _projection(_events(directory), root)
+
+
+def inspect(args):
+    return {"holds": holds_at(_root(args.record, args.root))}
 
 
 def register(parser):

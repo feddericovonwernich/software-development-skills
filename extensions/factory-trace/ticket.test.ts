@@ -21,11 +21,17 @@ function setupLayout(attempt = 1) {
   scratch.push(directory);
   const planning = join(directory, 'planning checkout');
   const worktree = join(directory, 'delivery checkout');
-  for (const path of [planning, worktree]) {
+  const repository = join(directory, 'service');
+  for (const path of [planning, repository]) {
     mkdirSync(path);
     const git = Bun.spawnSync(['git', 'init', '-q', path]);
     if (!git.success) throw new Error(git.stderr.toString());
     writeFileSync(join(path, '.gitignore'), '/.sdlc/orchestrations/\n');
+  }
+  for (const args of [['add', '.gitignore'], ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+    'commit', '--no-gpg-sign', '-qm', 'fixture'], ['worktree', 'add', '-qb', 'feature/pay', worktree]]) {
+    const git = Bun.spawnSync(['git', '-C', repository, ...args]);
+    if (!git.success) throw new Error(git.stderr.toString());
   }
   const run = process.env.SOFTWARE_FACTORY_RUN_ID!;
   const factoryDir = join(planning, '.sdlc/orchestrations', run, 'factory');
@@ -42,10 +48,10 @@ function setupLayout(attempt = 1) {
       'pin', run, ticket, worktree, '--factory-run', factory_run]);
     if (!pin.success) throw new Error(pin.stderr.toString());
   }
-  return { planning, worktree, ticket, factory_run, dispatch, record, root: join(worktree, '.sdlc/orchestrations', run) };
+  return { planning, repository, worktree, ticket, factory_run, dispatch, record, root: join(worktree, '.sdlc/orchestrations', run) };
 }
 
-type TicketFixture = { ticket: string; factory_run: string; record: string; dispatch: string };
+type TicketFixture = { ticket: string; factory_run: string; record: string; dispatch: string; repository: string };
 
 function writeTicketDispatch(fixture: TicketFixture, name: string, overrides: Record<string, string | number> = {}) {
   const metadata: Record<string, string | number> = {
@@ -60,6 +66,7 @@ function writeTicketDispatch(fixture: TicketFixture, name: string, overrides: Re
     outcome: join(dirname(fixture.record), 'outcome-01.md'),
     question: join(dirname(fixture.record), 'question-01.md'),
     answer: join(dirname(fixture.record), 'answer-01.md'),
+    repository: fixture.repository,
     branch: 'feature/pay',
     base: 'main',
     ...overrides,
@@ -83,6 +90,7 @@ test.each([
   ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, { field: 'run', value: 'b'.repeat(32) }],
   ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, { field: 'ticket', value: 'PAY-2' }],
   ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, { field: 'attempt', value: 2 }],
+  ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, { field: 'repository', value: 'other' }],
 ] as const)('%s launch (prompt failure: %s, dispatch mismatch: %s)', async (name, failPrompt, model, role, mismatch) => {
   process.env.HERDR_ENV = '1';
   process.env.SOFTWARE_FACTORY_RUN_ID = 'a'.repeat(32);
@@ -130,10 +138,10 @@ test.each([
   const provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter })] });
   trace.setGlobalTracerProvider(provider);
   const span = provider.getTracer('test').startSpan('factory');
-  const params = { name: 'ticket_a', ticket: fixture.ticket, repository: fixture.planning, branch: 'feature/pay', base: 'main', model,
+  const params = { name: 'ticket_a', ticket: fixture.ticket, repository: fixture.repository, branch: 'feature/pay', base: 'main', model,
     factory_run: fixture.factory_run, attempt: isTicket ? '1' : '2', workflow_version: 'sdlc-v1' };
   if (isTicket) writeTicketDispatch(fixture, params.name,
-    mismatch ? { [mismatch.field]: mismatch.value } : {});
+    mismatch ? { [mismatch.field]: mismatch.field === 'repository' ? fixture.planning : mismatch.value } : {});
   const run = (workerName = params.name) => {
     if (isTicket) return tools.get(name)!.execute('call', { ...params, dispatch: fixture.dispatch }, undefined, undefined, { cwd: fixture.planning });
     const round = workerName === params.name ? '1' : '2';
@@ -237,7 +245,7 @@ test.each([
   await provider.shutdown();
 });
 
-test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'valid'])('retry verifies its existing workspace: %s', async (scenario) => {
+test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'wrong-repository', 'wrong-branch', 'valid'])('retry verifies its existing workspace: %s', async (scenario) => {
   process.env.HERDR_ENV = '1';
   process.env.SOFTWARE_FACTORY_RUN_ID = 'a'.repeat(32);
   delete process.env.SOFTWARE_FACTORY_TRACEPARENT;
@@ -263,10 +271,15 @@ test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'valid'])('retry veri
   trace.setGlobalTracerProvider(provider);
   context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
   const span = provider.getTracer('test').startSpan('factory');
-  const params: Record<string, string> = { name: 'ticket_b', ticket: fixture.ticket, repository: fixture.planning, branch: 'feature/pay',
+  const params: Record<string, string> = { name: 'ticket_b', ticket: fixture.ticket, repository: fixture.repository, branch: 'feature/pay',
     base: 'main', dispatch: fixture.dispatch, factory_run: fixture.factory_run, attempt: '2', workspace: 'w7', pane: 'w7:p1' };
   if (scenario !== 'partial') params.worktree = fixture.worktree;
-  const run = () => tools.get('herdr_ticket_spawn')!.execute('call', params);
+  writeTicketDispatch({ ...fixture, dispatch: join(dirname(fixture.record), 'ticket-dispatch.md') }, 'ticket_a');
+  if (scenario === 'wrong-repository') params.repository = fixture.planning;
+  if (scenario === 'wrong-branch') Bun.spawnSync(['git', '-C', fixture.worktree, 'branch', '-m', 'unexpected']);
+  writeTicketDispatch(fixture, 'ticket_b', { attempt: 2, outcome: join(dirname(fixture.record), 'outcome-02.md'),
+    repository: params.repository });
+  const run = () => tools.get('herdr_ticket_spawn')!.execute('call', params, undefined, undefined, { cwd: fixture.planning });
   if (scenario !== 'valid') {
     await expect(context.with(trace.setSpan(context.active(), span), run)).rejects.toThrow();
     expect(calls.some(call => call[1] === 'pane' && (call[2] === 'split' || call[2] === 'run'))).toBe(false);

@@ -61,6 +61,10 @@ def _evidence(items, root):
             raise Failure('invalid_evidence', 'Evidence is missing or its digest changed')
 
 
+def plan_review(fields):
+    return (fields['gate'], fields['scope']) in (('architecture', 'ticket'), ('tests', 'plan'))
+
+
 def _validate(path, assignment, attempt, worktree=None):
     component(assignment)
     if type(attempt) is not int or attempt < 1:
@@ -90,7 +94,13 @@ def _validate(path, assignment, attempt, worktree=None):
                 raise Failure('invalid_verdict', 'Review status and verdict are inconsistent')
             if verdict == 'APPROVED' and (metadata.get('approved_decision') != identity['decision'] or metadata.get('approved_binding') != identity['binding']):
                 raise Failure('invalid_verdict', 'Approved content must match the assigned decision and binding')
-        _evidence(metadata.get('evidence', []), Path(opened['delivery_root']))
+        evidence = metadata.get('evidence', [])
+        _evidence(evidence, Path(opened['delivery_root']))
+        if status == 'COMPLETE' and not evidence:
+            reason = metadata.get('evidence_not_applicable')
+            if (identity['role'] not in _REVIEWERS or not plan_review(fields) or metadata.get('evidence') != []
+                    or not isinstance(reason, str) or not reason.strip()):
+                raise Failure('invalid_evidence', 'Complete work requires retained evidence or an explained plan-review exception')
         return metadata, digest
     except (OSError, UnicodeError, KeyError, StopIteration, TypeError) as exc:
         raise Failure('invalid_handoff', 'Cannot validate assignment handoff') from exc

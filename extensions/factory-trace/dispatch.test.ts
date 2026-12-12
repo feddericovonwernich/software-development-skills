@@ -7,6 +7,7 @@ import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-ho
 import { context, trace } from '@opentelemetry/api';
 import { TracerProvider } from '@opentelemetry/sdk-trace';
 import factory from './index';
+import { z } from 'zod';
 
 const saved = { ...process.env };
 const bin = fileURLToPath(new URL('../../bin/', import.meta.url));
@@ -41,43 +42,56 @@ test('herdr_spawn checks structured identity and round before reserving a worker
     data('round', 'create', record, gate, '1', '--mode', 'full',
       '--decision', 'Does the change satisfy AC1?', '--binding', 'a'.repeat(64)).round);
   const { dispatch } = data('dispatch', 'prepare', round_record, 'author', '--assignment', 'code-author',
-    '--attempt', '1', '--writer', 'implementer', '--body', instructions);
+    '--attempt', '1', '--writer', 'implementer', '--body', instructions, '--prerequisite', 'compile');
+  const reviewer = data('dispatch', 'prepare', round_record, 'fresh-b', '--assignment', 'code-b',
+    '--attempt', '1', '--writer', 'reviewer-b', '--body', instructions, '--prerequisite', 'review');
 
   Object.assign(process.env, { HERDR_ENV: '1', HERDR_WORKSPACE_ID: 'w7', SOFTWARE_FACTORY_RUN_ID: run,
     SOFTWARE_FACTORY_TICKET_ID: ticket, SOFTWARE_FACTORY_DELIVERY_RECORD: record });
   delete process.env.SOFTWARE_FACTORY_TRACEPARENT;
-  type Tool = { name: string; execute: (id: string, params: Record<string, string>, signal: undefined,
+  type Tool = { name: string; parameters: z.ZodType<Record<string, string>>; execute: (id: string, params: Record<string, string>, signal: undefined,
     update: undefined, ctx: { cwd: string }) => Promise<unknown> };
   const tools = new Map<string, Tool>();
-  const stringSchema = { regex: () => stringSchema, min: () => stringSchema, optional: () => stringSchema };
-  const host = { on: () => {}, registerTool: (tool: Tool) => tools.set(tool.name, tool),
-    zod: { object: () => ({}), string: () => stringSchema } };
+  const host = { on: () => {}, registerTool: (tool: Tool) => tools.set(tool.name, tool), zod: z };
   factory(host as unknown as Parameters<typeof factory>[0]);
   context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
   const span = new TracerProvider().getTracer('test').startSpan('factory');
-  const execute = (params: Record<string, string>) => context.with(trace.setSpan(context.active(), span), () =>
-    tools.get('herdr_spawn')!.execute('call', { dispatch, ...params }, undefined, undefined, { cwd }));
+  const tool = tools.get('herdr_spawn')!;
+  const execute = async (params: Record<string, string>) => context.with(trace.setSpan(context.active(), span), () =>
+    tool.execute('call', tool.parameters.parse({ dispatch, workflow_version: 'sdlc-v1', workflow_mode: 'full', ...params }),
+      undefined, undefined, { cwd }));
 
-  // Run trusted helpers normally, but stop even a valid request at the first Herdr operation.
   const external: string[][] = [];
   const spawn = Bun.spawn;
   spyOn(Bun, 'spawn').mockImplementation(((args: string[], options: Bun.SpawnOptions) => {
     if (args[0] === cli || (args[0] === 'python3' && [cli, layout].includes(args[1]))) return spawn(args, options);
     external.push(args);
-    throw new Error('external operation blocked');
+    if (args[0] !== 'herdr') throw new Error('Unexpected external operation');
+    const cmd = args.slice(1, 3).join(' ');
+    const result = cmd === 'tab list' ? { tabs: [] } : cmd === 'tab create' ? { root_pane: { pane_id: 'w7:p2' } }
+      : cmd === 'agent get' ? { agent: { agent_status: 'idle' } } : {};
+    return { stdout: JSON.stringify({ result }), stderr: '', exited: Promise.resolve(0) };
   }) as typeof Bun.spawn);
   const identity = { name: 'implementer', assignment_id: 'code-author', gate: 'code', round: '1',
     attempt: '1', assignment_role: 'author' };
   await expect(execute({ ...identity, round_record, assignment_id: 'another-author' })).rejects.toThrow();
   await expect(execute({ ...identity, round_record: otherRound })).rejects.toThrow();
   expect(external).toEqual([]);
-  await expect(execute({ round_record })).rejects.toThrow('external operation blocked');
-  expect(external.map(args => args.slice(0, 3))).toEqual([['herdr', 'tab', 'list']]);
+  await expect(execute({ ...identity, round_record, workflow_version: 'round-first-v1' })).rejects.toThrow('workflow_version');
+  await execute({ ...identity, round_record, role: 'implementation' });
+  const audit_manifest = join(cwd, '.sdlc/orchestrations', run, 'audit.json');
+  writeFileSync(audit_manifest, JSON.stringify({ version: 'sdlc-v1', sources: [] }));
+  await execute({ ...identity, round_record, name: 'reviewer-b', dispatch: reviewer.dispatch,
+    assignment_id: 'code-b', assignment_role: 'reviewer', role: 'review', review_mode: 'fresh',
+    review_binding_id: 'a'.repeat(64), review_pair_id: 'b'.repeat(64), audit_manifest });
+  expect(external.filter(args => args[2] === 'prompt').map(args => args[4])).toEqual(
+    [dispatch, reviewer.dispatch].map(path => `Read and follow the dispatch file ${path}. Reply only with its assigned outcome path and status.`));
+  expect(existsSync(`${reviewer.dispatch}.launch.json`)).toBe(true);
   external.length = 0;
   appendFileSync(dispatch, 'Changed instructions.\n');
-  await expect(execute({ round_record })).rejects.toThrow();
+  await expect(execute({ ...identity, round_record })).rejects.toThrow();
   await expect(execute(identity)).rejects.toThrow();
   expect(external).toEqual([]);
-  expect(existsSync(`${dispatch}.launch.json`)).toBe(false);
+  expect(existsSync(`${dispatch}.launch.json`)).toBe(true);
   span.end();
 }, 10_000);

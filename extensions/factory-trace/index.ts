@@ -103,8 +103,9 @@ async function hasStructuredPrefix(path: string): Promise<boolean> {
   return (await Bun.file(path).slice(0, 3).text()) === '---';
 }
 
-async function inspectTicket(cwd: string, factoryRun: string, run: string, ticket: string, attempt: string): Promise<Record<string, unknown>> {
-  const proc = Bun.spawn(['python3', factory, '--root', cwd, 'assignment', 'inspect-ticket', factoryRun, run, ticket, '--attempt', attempt],
+async function inspectTicket(cwd: string, factoryRun: string, run: string, ticket: string, attempt: string, worktree?: string): Promise<Record<string, unknown>> {
+  const proc = Bun.spawn(['python3', factory, '--root', cwd, 'assignment', 'inspect-ticket', factoryRun, run, ticket, '--attempt', attempt,
+    ...(worktree ? ['--worktree', worktree] : [])],
     { env: process.env, stdout: 'pipe', stderr: 'pipe', signal: AbortSignal.timeout(10_000) });
   const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   if (code !== 0) throw new Error(`Ticket dispatch inspection failed: ${stderr.trim() || stdout.trim()}`);
@@ -422,6 +423,7 @@ export default function (pi: ExtensionAPI) {
         for (const key of keys) {
           if (params[key] !== undefined && params[key] !== inspected[key]) throw new Error(`Structured dispatch conflicts with ${key}`);
         }
+        if (inspected.model && inspected.model !== params.model) throw new Error('Upgrade requires the reserved model');
         if (!/^[a-z][a-z0-9_-]{0,31}$/.test(inspected.name)) throw new Error('Structured dispatch writer is not a valid worker name');
         if (inspected.assignment_role === 'reviewer' &&
             (!params.review_pair_id || !params.audit_manifest || !reviewPath.test(params.audit_manifest))) {
@@ -513,15 +515,17 @@ export default function (pi: ExtensionAPI) {
           'factory', run, params.ticket, params.factory_run, '--attempt', attempt);
         if (params.dispatch !== planned.dispatch || !await Bun.file(planned.dispatch).exists() ||
             lstatSync(planned.outcome, { throwIfNoEntry: false })) throw new Error('Factory dispatch is missing, mismatched, or already has an outcome');
-        if (await hasStructuredPrefix(planned.dispatch)) {
-          const inspected = await inspectTicket(ctx.cwd, params.factory_run, run, params.ticket, attempt);
+        const structured = await hasStructuredPrefix(planned.dispatch);
+        const verifyTicket = async (tree?: string) => {
+          const inspected = await inspectTicket(ctx.cwd, params.factory_run, run, params.ticket, attempt, tree);
           if (inspected.dispatch !== planned.dispatch || inspected.record !== planned.record ||
               inspected.outcome !== planned.outcome || inspected.orchestrator !== params.name ||
-              inspected.branch !== params.branch || inspected.base !== params.base ||
+              inspected.repository !== params.repository || inspected.branch !== params.branch || inspected.base !== params.base ||
               inspected.run !== run || inspected.ticket !== params.ticket || inspected.attempt !== Number(attempt)) {
             throw new Error('Structured ticket dispatch conflicts with launch identity or paths');
           }
-        }
+        };
+        if (structured) await verifyTicket();
         if (params.worktree ? attempt === '1' : attempt !== '1' || lstatSync(planned.record, { throwIfNoEntry: false })) {
           throw new Error('Ticket delivery is already assigned or is a retry; inspect the recorded attempt and worktree before launching');
         }
@@ -569,6 +573,7 @@ export default function (pi: ExtensionAPI) {
         }
         let promptAttempted = false;
         try {
+          if (structured && !navigation) await verifyTicket(worktree);
           navigation ??= await layout<LayoutNavigation>('pin', run, params.ticket, worktree, '--factory-run', params.factory_run);
           env.push(`SOFTWARE_FACTORY_DELIVERY_RECORD=${navigation.record}`);
           const instructions = `Use the sdlc-herdr-orchestrator skill. Read its instructions at ${skill} and follow them for this session.`;

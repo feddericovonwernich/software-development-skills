@@ -5,6 +5,7 @@ import re
 
 from ._layout import layout
 from ._records import render
+from .retry import dispatch_slot
 from .core import Failure, component, load_note
 from .round import layout_args, locked, publish_or_recover, replace
 
@@ -60,12 +61,16 @@ def prepare(args):
                                                   'decision', 'binding', 'mode')}
         metadata.update(role=args.role, writer=args.writer, assignment=args.assignment,
                         attempt=args.attempt, outcome=target['outcome'])
-        text = render(metadata, body)
-        digest = publish_or_recover(Path(target['dispatch']), text)
-        assignments.append({'assignment': args.assignment, 'role': args.role, 'attempt': args.attempt,
-                            'writer': args.writer, 'dispatch': target['dispatch'],
-                            'outcome': target['outcome'], 'sha256': digest})
-        replace(path, fields, round_body)
+        with dispatch_slot(Path(opened['delivery_root']), args.prerequisite, args.assignment,
+                           args.attempt, target['dispatch']) as model:
+            metadata['prerequisite'] = args.prerequisite
+            if model:
+                metadata['model'] = model
+            digest = publish_or_recover(Path(target['dispatch']), render(metadata, body))
+            assignments.append({'assignment': args.assignment, 'role': args.role, 'attempt': args.attempt,
+                                'prerequisite': args.prerequisite, 'writer': args.writer, 'dispatch': target['dispatch'],
+                                'outcome': target['outcome'], 'sha256': digest})
+            replace(path, fields, round_body)
     return {'dispatch': target['dispatch'], 'outcome': target['outcome'], 'sha256': assignments[-1]['sha256']}
 
 
@@ -96,13 +101,17 @@ def inspect(args):
             not re.fullmatch(r'[0-9a-f]{64}', identity['binding'])):
         raise Failure('invalid_dispatch', 'Dispatch binding or workflow mode is invalid')
     review = {'contextual-a': 'contextual', 'fresh-b': 'fresh', 'independent': 'independent'}.get(role)
+    planning = gate == 'architecture' or (gate == 'tests' and scope == 'plan')
+    assignment_role = 'planner' if planning and role == 'author' else role
     result = {'name': identity['writer'], 'dispatch': str(path), 'round_record': paths['round'],
               'record': record, 'run': identity['run'], 'ticket': identity['ticket'],
               'gate': gate, 'round': str(number), 'attempt': str(attempt),
-              'assignment_id': identity['assignment'], 'assignment_role': 'reviewer' if review else role,
-              'role': 'review' if review else 'implementation', 'workflow_mode': identity['mode'],
-              'workflow_version': opened['layout'], 'scope': scope, 'binding': identity['binding'],
+              'assignment_id': identity['assignment'], 'assignment_role': 'reviewer' if review else assignment_role,
+              'role': 'review' if review else 'planning' if planning else 'implementation', 'workflow_mode': identity['mode'],
+              'workflow_version': 'sdlc-v1', 'layout': opened['layout'], 'scope': scope, 'binding': identity['binding'],
               'outcome': paths['outcome']}
+    if 'model' in fields:
+        result['model'] = fields['model']
     if scope not in ('ticket', 'cumulative'):
         result['round_scope'] = scope
     if review:
@@ -118,6 +127,7 @@ def register(parser):
     action.add_argument('round_file')
     action.add_argument('role', choices=LANES)
     action.add_argument('--assignment', required=True)
+    action.add_argument('--prerequisite', required=True)
     action.add_argument('--attempt', type=int, required=True)
     action.add_argument('--writer', required=True)
     action.add_argument('--body', required=True)

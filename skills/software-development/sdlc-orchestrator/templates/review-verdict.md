@@ -22,7 +22,7 @@ Write `verdict.md` at the exact seat attempt path in the dispatch. Do not edit r
 }
 ```
 
-Approved fields must match the dispatched decision and binding exactly. If no technical evidence is applicable, use an empty `evidence` list and explain why in the body. For a completed change request use `status: COMPLETE`, `verdict: REQUEST_CHANGES`, and omit `approved_decision` and `approved_binding`. If missing or insufficient inputs prevent a merits decision, use `status: BLOCKED`, `verdict: BLOCKED`, omit the approval fields, and list available evidence (or `[]`); name the missing evidence/input and required access or decision in `Blockers`.
+Approved fields must match the dispatched decision and binding exactly. Only for architecture or tests/plan with no applicable technical evidence, use `"evidence": []` and `"evidence_not_applicable": "specific reason"`; explain why in the body. Cite the retained requirements and design or plan. Otherwise cite evidence from the reviewed binding. For a completed change request use `status: COMPLETE`, `verdict: REQUEST_CHANGES`, and omit `approved_decision` and `approved_binding`. If missing or insufficient inputs prevent a merits decision, use `status: BLOCKED`, `verdict: BLOCKED`, omit the approval fields, and list available evidence (or `[]`); name the missing evidence/input and required access or decision in `Blockers`.
 
 The assigned reviewer publishes the immutable original and replies with its path and status:
 

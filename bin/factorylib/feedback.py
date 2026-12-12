@@ -15,6 +15,13 @@ def _text(value):
             and "..." not in value and not _SECRET.search(value))
 
 
+def entry_ids(value):
+    ids = [item.strip() for item in value.split(',')]
+    if len(set(ids)) != len(ids) or any(not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*:[1-9][0-9]*', item) for item in ids):
+        raise Failure('invalid_feedback', 'Expected distinct comma-separated assignment:sequence IDs')
+    return set(ids)
+
+
 def _authorized(path):
     path = Path(path).absolute()
     if any(item.is_symlink() for item in reversed((path, *path.parents))) or not path.is_file():

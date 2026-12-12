@@ -8,6 +8,7 @@ import tempfile
 
 from .core import Failure, component, load_note, result
 from .project import project_dir
+from .feedback import entry_ids
 from .intake import field, linked, meaningful, resolve, section, validate_note
 
 
@@ -74,7 +75,17 @@ def validate(args, identity_only=False):
             require(bool(match and meaningful(match.group(1))), f'Each scenario requires a substantive {keyword}')
     checklist = section(body, 'Definition of Ready Checklist')
     checks = re.findall(r'(?m)^\s*-\s*\[([ xX])\]\s*(.+)$', checklist)
-    require(len(checks) >= (1 if resumed else 11) and all(mark.lower() == 'x' and meaningful(text) for mark, text in checks), 'Definition of Ready checklist must be complete')
+    if is_pi:
+        evidence = section(body, 'Sanitized Evidence')
+        entry_ids(field(evidence, 'Feedback entry IDs'))
+        for name in ('Actor/role', 'Run and ticket', 'Observation', 'Impact', 'Affected instruction or tool'):
+            require(meaningful(field(evidence, name)), f'Sanitized Evidence: {name} is required')
+        _, template = load_note(folder.parent / 'templates/process-improvement-template.md')
+        required = re.findall(r'(?m)^- \[ \] (.+)$', section(template, 'Definition of Ready Checklist'))
+        require(bool(required) and set(required) <= {text for _, text in checks}, 'Missing PI readiness items')
+    else:
+        require(len(checks) >= (1 if resumed else 11), 'Missing readiness items')
+    require(all(mark.lower() == 'x' and meaningful(text) for mark, text in checks), 'Definition of Ready checklist must be complete')
     try:
         source = linked(folder, body, 'Source intake', '')
         source_meta, source_body = load_note(source)

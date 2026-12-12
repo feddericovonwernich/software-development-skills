@@ -13,6 +13,7 @@ import yaml
 
 from .core import Failure, component, load_note
 from .project import project_dir, validate
+from .feedback import entry_ids
 from ._records import publish, render
 
 
@@ -51,9 +52,50 @@ def replace(path, text, expected):
             temporary.unlink(missing_ok=True)
 
 
-def save_project(path, metadata, body, expected):
-    text = '---\n' + yaml.safe_dump(metadata, allow_unicode=True, sort_keys=False) + '---\n' + body
-    replace(path, text, expected)
+def save_project(path, metadata, expected):
+    # Splice YAML node spans, not a reserialization of the user's document.
+    lines = expected.decode('utf-8').splitlines(keepends=True)
+    end = next(i for i in range(1, len(lines)) if lines[i].strip() == '---')
+    source = ''.join(lines[1:end])
+    newline = '\r\n' if lines[0].endswith('\r\n') else '\n'
+    edits = []
+
+    def update(node, old, new):
+        if old == new:
+            return
+        if isinstance(old, int):
+            edits.append((node.start_mark.index, node.end_mark.index, str(new)))
+            return
+        if not isinstance(node, yaml.MappingNode):
+            fail('Cannot safely update project counters')
+        entries = {k.value: (k, v) for k, v in node.value}
+        for key in old.keys() & new.keys():
+            if old[key] != new[key]:
+                update(entries[key][1], old[key], new[key])
+        for key in old.keys() - new.keys():
+            k, v = entries[key]
+            start, stop = k.start_mark.index, v.end_mark.index
+            if node.flow_style:
+                following = source[stop:].lstrip()
+                if following.startswith(','):
+                    stop = source.index(',', stop) + 1
+                else:
+                    start = source.rindex(',', node.start_mark.index, start)
+            else:
+                stop = len(source[:stop].rstrip())
+            edits.append((start, stop, ''))
+        for key in new.keys() - old.keys():
+            first = node.value[0][0].start_mark
+            value = json.dumps(new[key], ensure_ascii=False)
+            suffix = ', ' if node.flow_style else newline + ' ' * first.column
+            edits.append((first.index, first.index, f'{key}: {value}{suffix}'))
+
+    update(yaml.compose(source, Loader=yaml.SafeLoader), yaml.safe_load(source), metadata)
+    for start, stop, value in sorted(edits, reverse=True):
+        source = source[:start] + value + source[stop:]
+    if yaml.safe_load(source) != metadata:
+        fail('Cannot safely patch project metadata')
+    replace(path, lines[0] + source + ''.join(lines[end:]), expected)
     actual, _ = load_note(path)
     validate(actual)
     if actual != metadata:
@@ -75,6 +117,7 @@ def inventory(folder, key, issued, shared, managed_r, types):
     pattern = re.compile(re.escape(key) + r'-([A-Z][A-Z0-9]*)-(\d{3,})')
     found = {}
     suffixes = {}
+    consumed = set()
     def add(identifier, source, external=False):
         match = pattern.fullmatch(identifier)
         if not match or int(match.group(2)) < 1:
@@ -125,9 +168,12 @@ def inventory(folder, key, issued, shared, managed_r, types):
                 if fields and ids and code in types and code != 'R' and fields[0][0].lower() != types[code]['level']:
                     fail(f'ID field does not match type level: {path}')
                 add(identifier, path)
+                if code == 'PI':
+                    for value in re.findall(r'(?im)^[ \t]*-[ \t]+Feedback entry IDs:[ \t]*(.*)$', text):
+                        consumed.update(entry_ids(value))
     for identifier in issued:
         add(identifier, 'external', external=True)
-    return found
+    return found, consumed
 
 
 def allocate(args, kind):
@@ -155,7 +201,7 @@ def allocate(args, kind):
             fail('Governing policies do not support per-type tickets and separate intake numbering')
         types = metadata['ticketTypes']
         shared = 'nextTicketNumber' in metadata
-        found = inventory(folder, key, args.issued, shared, 'R' in types, types)
+        found, consumed = inventory(folder, key, args.issued, shared, 'R' in types, types)
         code = 'R' if kind == 'intake' else component(args.type)
         if kind == 'ticket' and code == 'R':
             fail('R is reserved for request intakes')
@@ -196,6 +242,9 @@ def allocate(args, kind):
             required = ('feedback_entry_ids', 'actor_role', 'run_ticket', 'observation', 'impact', 'affected_tool')
             if not isinstance(evidence, dict) or any(not isinstance(evidence.get(k), str) or not evidence[k].strip() or '\n' in evidence[k] or '\r' in evidence[k] or '...' in evidence[k] for k in required):
                 fail('PI evidence must contain substantive single-line feedback_entry_ids, actor_role, run_ticket, observation, impact and affected_tool')
+            duplicate = consumed & entry_ids(evidence['feedback_entry_ids'])
+            if duplicate:
+                fail(f'Feedback already filed: {", ".join(sorted(duplicate))}')
             for label, key_name in (('Feedback entry IDs', 'feedback_entry_ids'), ('Actor/role', 'actor_role'), ('Run and ticket', 'run_ticket'), ('Observation', 'observation'), ('Impact', 'impact'), ('Affected instruction or tool', 'affected_tool')):
                 template_body, count = re.subn(r'(?m)^([ \t]*- ' + re.escape(label) + r':)[^\n]*', lambda m: m.group(1) + ' ' + evidence[key_name], template_body)
                 if count != 1:
@@ -226,7 +275,7 @@ def allocate(args, kind):
         if project.read_bytes() != before:
             fail('Project counters changed during allocation; retry with a fresh inventory')
         if metadata != load_note(project)[0]:
-            before = save_project(project, metadata, body, before)
+            before = save_project(project, metadata, before)
         if project.read_bytes() != before:
             fail('Project counters changed during allocation; retry with a fresh inventory')
         if existing:
@@ -254,7 +303,7 @@ def allocate(args, kind):
         else:
             metadata['nextTicketNumbers'][code] = number + 1
         try:
-            save_project(project, metadata, body, before)
+            save_project(project, metadata, before)
         except (OSError, Failure) as exc:
             raise Failure('stale_counter', f'Published {path}; counter update failed: {exc}') from exc
         return {'id': identifier, 'path': str(path)}

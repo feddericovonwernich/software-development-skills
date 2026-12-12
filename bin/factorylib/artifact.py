@@ -9,6 +9,7 @@ from ._layout import layout
 from ._records import publish, render
 from .core import Failure, load_note
 from .evidence import _reject_symlinks
+from .round import locked, publish_or_recover, replace
 
 
 _IDENTITY = ("record", "run", "ticket", "gate", "scope", "round", "decision", "binding", "mode",
@@ -70,31 +71,49 @@ def _assignment(record, worktree, gate, scope, round_number, assignment_id=None,
     return {key: identity[key] for key in _IDENTITY}, paths
 
 
-def _final_report_identity(record, worktree):
-    opened = layout("open", record, "--worktree", worktree)
-    ticket_run = Path(opened["ticket_run"])
-    _reject_symlinks(ticket_run, "Pinned ticket run contains a symlink")
-    if not ticket_run.is_file():
-        raise Failure("invalid_run", "Pinned ticket run is unavailable")
-    fields, _ = load_note(ticket_run)
-    if (fields.get("record") != str(Path(record).resolve()) or fields.get("run") != opened["run"] or
-            fields.get("ticket") != opened["ticket"]):
-        raise Failure("invalid_run", "Pinned ticket run does not match the delivery record")
-    owner = fields.get("owner", "orchestrator")
-    if not isinstance(owner, str) or not owner.strip():
-        raise Failure("invalid_run", "Pinned ticket run owner is invalid")
-    return {"run": opened["run"], "ticket": opened["ticket"], "writer": owner}
+def _report_name(number):
+    suffix = '' if number == 1 else f'-{number:02}'
+    return f'final-verification-report{suffix}.md'
+
+
+def current_report(opened, brief, *, publishing=False):
+    root = Path(opened['delivery_root'])
+    reports = brief.get('reports', [])
+    if not isinstance(reports, list) or any(brief.get(k) != opened[k] for k in ('record', 'run', 'ticket')):
+        raise Failure('invalid_report', 'Invalid ticket report index')
+    current = None
+    for number, link in enumerate(reports, 1):
+        path = root / _report_name(number)
+        if not isinstance(link, dict) or link.get('path') != path.name or not isinstance(link.get('sha256'), str):
+            raise Failure('invalid_report', 'Invalid report revision link')
+        layout('verify', root, path, link['sha256'])
+        current, body = load_note(path)
+        if (any(current.get(k) != opened[k] for k in ('record', 'run', 'ticket')) or not body.strip()
+                or current.get('writer') != brief.get('owner') or current.get('status') not in ('COMPLETE', 'BLOCKED')):
+            raise Failure('invalid_report', 'Invalid verification report identity or disposition')
+    if current:
+        from .handoff import _evidence
+        _evidence(current.get('evidence', []), root)
+    if not publishing and (root / _report_name(len(reports) + 1)).exists():
+        raise Failure('invalid_report', 'Recover the unlinked report revision before proceeding')
+    return current
 
 
 def _publish(args):
     fields_path, body_path = Path(args.fields), Path(args.body)
     _reject_symlinks(fields_path, "Artifact fields contain a symlink")
     _reject_symlinks(body_path, "Artifact body contains a symlink")
-    root = Path(layout("open", args.record, "--worktree", args.root)["delivery_root"])
+    opened = layout("open", args.record, "--worktree", args.root)
+    root = Path(opened['delivery_root'])
     relative = args.relative_dest
     target = root / relative
-    if relative == "final-verification-report.md":
-        identity = _final_report_identity(args.record, args.root)
+    report = re.fullmatch(r'final-verification-report(?:-[0-9]{2,})?\.md', relative)
+    if report:
+        brief = Path(opened['ticket_run'])
+        _reject_symlinks(brief, 'Unsafe ticket brief')
+        index, _ = load_note(brief)
+        identity = {key: opened[key] for key in ('record', 'run', 'ticket')}
+        identity['writer'] = index.get('owner')
     else:
         parts = PurePosixPath(relative).parts
         index = next((i for i, part in enumerate(parts) if re.fullmatch(r"round-[0-9]{2,}", part)), -1)
@@ -136,6 +155,24 @@ def _publish(args):
     fields = {**fields, **identity}
     if target.is_symlink():
         raise Failure("unsafe_path", "Artifact destination must not be a symlink")
+    if report:
+        from .handoff import _evidence
+        _evidence(fields.get('evidence', []), root)
+        if not body.strip() or fields.get('status') not in ('COMPLETE', 'BLOCKED'):
+            raise Failure('invalid_report', 'Report requires a body and COMPLETE or BLOCKED status')
+        if fields['status'] == 'COMPLETE' and (not re.fullmatch(r'[0-9a-f]{64}', str(fields.get('closure_sha256', '')))
+                                                or not fields.get('checks') or not fields.get('revision')):
+            raise Failure('invalid_report', 'Completed report requires revision, checks and closure manifest SHA-256')
+        with locked(root):
+            index, brief_body = load_note(brief)
+            current_report(opened, index, publishing=True)
+            links = index.setdefault('reports', [])
+            if relative != _report_name(len(links) + 1) or fields['writer'] != index['owner']:
+                raise Failure('invalid_report', 'Use the next report revision and pinned writer')
+            digest = publish_or_recover(target, render(fields, body))
+            links.append({'path': relative, 'sha256': digest})
+            replace(brief, index, brief_body)
+        return links[-1]
     current = root
     for part in target.relative_to(root).parts[:-1]:
         current /= part

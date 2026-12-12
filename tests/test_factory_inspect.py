@@ -1,6 +1,7 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -83,6 +84,28 @@ class FactoryInspectionTest(unittest.TestCase):
         outside = self.root / 'outside.bin'
         outside.write_bytes(content)
         self.inspect('evidence', 'verify', run, outside, digest, status=1)
+
+    def test_architecture_templates_validate_service_references_and_headings(self):
+        templates = FACTORY.parents[1] / 'skills/software-development/project-architecture-design/references/templates'
+        docs = self.root / 'obsidian-vault/docs/demo'
+        docs.mkdir(parents=True)
+        service = self.base / 'service'
+        service.mkdir()
+        (service / 'api.py').write_text('def serve(): return 42')
+        args = ('docs', 'validate', 'demo', '--implementation-root', f'api={service}')
+        for name, heading in [('adr', 'Decision'), ('interface-contract', 'Provider'), ('flow-doc', 'Trigger'),
+                              ('module-readme', 'Interfaces'), ('project-architecture-overview', 'System Context')]:
+            path = docs / (name + '.md')
+            text = (templates / (name + '.template.md')).read_text()
+            text = re.sub(r'\[\[docs/<project>/[^\]]+\]\]', '[[docs/demo/adr]]', text)
+            text = re.sub(r'<path/to/[^>]+>', 'api:api.py', text)
+            path.write_text(text.replace('## ' + heading + '\n', ''))
+            self.assertIn('Missing ' + heading, json.dumps(self.inspect(*args, status=1)))
+            path.write_text(text)
+        self.inspect(*args)
+        self.inspect('docs', 'validate', 'demo', status=1)
+        (service / 'api.py').unlink()
+        self.inspect(*args, status=1)
 
     def test_docs_missing_then_broken_and_repaired_wikilink(self):
         project(self.root)

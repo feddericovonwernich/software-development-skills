@@ -42,6 +42,7 @@ orchestrator: "TICKET_ORCHESTRATOR_ID"
 factory_run: "/absolute/path/to/factory-run.md"
 record: "/absolute/path/to/delivery.json"
 outcome: "/absolute/path/to/outcome-01.md"
+repository: "/canonical/implementation/checkout"
 branch: "approved-ticket-branch"
 base: "agreed-base"
 factoryBuild: "authoring-session-build-or-unknown"
@@ -51,7 +52,7 @@ factorySourceRevision: "authoring-session-revision-or-unknown"
  
 `writer` is the factory author; `orchestrator` is a distinct named ticket worker and the expected outcome writer. `attempt` is a positive YAML integer; `record` and `outcome` must exactly match the layout's attempt paths, and `factory_run` the canonical factory index. Before publishing bind creation provenance from the factory session per the provenance contract. Include approved input versions, scope, authorizations, feedback and question/answer paths in the body; frontmatter alone is not an assignment. Preserve immutable originals.
  
-`factory --root PLANNING_ROOT assignment inspect-ticket FACTORY_RUN RUN TICKET --attempt N` checks the original and factory paths before a delivery pin exists. Call `herdr_ticket_spawn` with the same orchestrator name, ticket, repository, branch, base, absolute dispatch and factory run, attempt and telemetry fields. Validate returned workspace, pane, worktree and pinned delivery links; retain the exclusive launch claim even on ambiguity. Never resend a claimed attempt or start a second live writer.
+`factory --root PLANNING_ROOT assignment inspect-ticket FACTORY_RUN RUN TICKET --attempt N` checks the original, canonical implementation repository and factory paths before a delivery pin exists. On replacement preserve repository, branch and base; the pinned checkout must still share the repository’s Git common directory and be on that branch. Call `herdr_ticket_spawn` with the same orchestrator name, ticket, repository, branch, base, absolute dispatch and factory run, attempt and telemetry fields. Validate returned workspace, pane, worktree and pinned delivery links; retain the exclusive launch claim even on ambiguity. Never resend a claimed attempt or start a second live writer.
 
 Report the controlled functional proof separately from enablement and closure blockers. Keep capabilities disabled outside approved controlled boundaries until safeguards and enablement approvals pass. At each checkpoint link validated originals and report last verified behavior, blocker/layer, next observable result and owner; separate offline proof, replay and Git publication. At an increment checkpoint obtain the owner's decision before scheduling a new increment; a component checkpoint or unplayed preview is not a demonstrated outcome.
 
@@ -75,7 +76,7 @@ Give each assignment its own absolute ignored feedback path under `<planning-che
  
 `feedback collect FEEDBACK_ROOT` projects entries but does not establish assignment authorization. Verify attribution, group equivalent issues, preserve originals and sanitize before publishing: no secrets, identifying details, raw feedback or ignored paths. If uncertain, retain locally.
 
-The single authoritative allocator checks equivalent proposals and entry IDs under serialization. Merge newly validated evidence into an equivalent proposal or file one sanitized `PI` Draft per issue; `ticket create` for PI requires the sanitized evidence JSON. Do not promote or schedule it automatically. Human election precedes source intake; explicit confirmation and a separate implementation request precede execution. Feedback and triage authorize no Git action.
+The coordinator judges equivalent proposals. The allocator rejects already filed or repeated comma-separated `feedback_entry_ids` (`assignment:positive-sequence`) under the numbering lock. On interruption inspect the existing proposal before retrying. Merge newly validated evidence into an equivalent proposal or file one sanitized `PI` Draft per issue; `ticket create` for PI requires the sanitized evidence JSON. Do not promote or schedule it automatically. Human election precedes source intake; explicit confirmation and a separate implementation request precede execution. Feedback and triage authorize no Git action.
 
 On resume start with `factory-run.md`, the pinned locators and exact originals. Use `factory --root DELIVERY_CHECKOUT run resume-check RECORD`, `assignment reconcile ROUND_FILE`, `hold inspect RECORD`, and `retry inspect RECORD PREREQUISITE` in the relevant delivery checkout; reconcile factory ticket attempts with `assignment reconcile-ticket`. Reconcile questions, accepted handoffs, claims, external holds, branch/worktree and actual pane state before scheduling. Missing evidence, conflicting identity or ambiguous submission holds affected work; never repin, overwrite or blindly relaunch. A confirmed replacement gets a new attempt and the same recorded worktree; reopen it with `herdr worktree open` and pass verified workspace, pane and worktree together.
 

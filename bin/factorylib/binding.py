@@ -52,7 +52,7 @@ def _analyze(record, manifest_path, expected=None):
         except (OSError, UnicodeError, ValueError):
             manifest = None
             errors.append({"code": "invalid_manifest", "message": "Cannot read binding manifest"})
-    allowed_keys = set(_CATEGORIES) | {"revision", "baseline_revision"}
+    allowed_keys = set(_CATEGORIES) | {"revision", "baseline_revision", "snapshot", "producers", "slices", "proof"}
     if (not isinstance(manifest, dict) or not set(_CATEGORIES) <= set(manifest) or
             set(manifest) - allowed_keys):
         errors.append({"code": "invalid_manifest", "message": "Manifest must contain requirements, artifact, and evidence lists"})
@@ -63,12 +63,15 @@ def _analyze(record, manifest_path, expected=None):
         for field in ("revision", "baseline_revision"):
             if field in manifest:
                 value = manifest[field]
-                if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}", value):
-                    errors.append({"code": "invalid_revision", "message": f"Manifest {field} must be 40 lowercase hexadecimal characters"})
+                if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", value):
+                    errors.append({"code": "invalid_revision", "message": f"Manifest {field} must be a commit or snapshot digest"})
                     syntactically_valid = False
                 else:
                     inputs[field] = value
-        for category in _CATEGORIES:
+        for field in ('slices', 'proof'):
+            if field in manifest:
+                inputs[field] = manifest[field]
+        for category in (*_CATEGORIES, 'producers') if 'producers' in manifest else _CATEGORIES:
             entries = manifest[category]
             if not isinstance(entries, list):
                 errors.append({"code": "invalid_manifest", "message": f"{category} must be an ordered list"})
@@ -123,6 +126,28 @@ def _analyze(record, manifest_path, expected=None):
                 changes.append(change)
                 validated.append({"path": relative, "sha256": digest})
             inputs[category] = validated
+    if syntactically_valid and 'snapshot' in manifest:
+        snapshot = manifest['snapshot']
+        if not isinstance(snapshot, dict) or not snapshot:
+            raise Failure('invalid_snapshot', 'Expected a nonempty scoped checkout path map')
+        artifacts = {item['path']: item['sha256'] for item in inputs['artifact']}
+        content = {}
+        for name, entry in snapshot.items():
+            relative = PurePosixPath(name)
+            if (not relative.parts or relative.is_absolute() or relative.as_posix() != name or '..' in relative.parts
+                    or relative.parts[0] in ('.git', '.sdlc') or '\\' in name or '\x00' in name):
+                raise Failure('invalid_snapshot', 'Unsafe snapshot checkout path')
+            if entry is None:
+                content[name] = None
+            elif (isinstance(entry, dict) and set(entry) == {'artifact', 'mode'} and
+                  entry['mode'] in ('100644', '100755') and isinstance(entry['artifact'], str) and entry['artifact'] in artifacts):
+                content[name] = [entry['mode'], artifacts[entry['artifact']]]
+            else:
+                raise Failure('invalid_snapshot', 'Map each file to a retained artifact and Git mode, or null for deletion')
+        revision = hashlib.sha256(json.dumps(content, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        if inputs.get('revision', revision) != revision:
+            raise Failure('invalid_snapshot', 'Snapshot revision does not match retained content')
+        inputs.update(snapshot=snapshot, revision=revision)
     binding = None
     if syntactically_valid:
         encoded = json.dumps(inputs, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")

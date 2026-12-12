@@ -39,6 +39,7 @@ Reuse versioned intake. Missing planning prerequisites mean report the gap and l
 
 ## Checkpoints and handoff
 
+- For uncommitted reviews bind scoped snapshots, including additions and deletions, per [factory closure](../../../docs/factory-closure.md). Keep the approved snapshot digest across an authorized equivalent checkpoint; verify the delivered bytes independently.
 - Commit scoped tracked changes only after the applicable gate and with commit authorization. Light: reviewed GREEN change and closure. Full: start, approved architecture, approved tests/RED, reviewed GREEN implementation, material documentation decision if needed, closure. Skip empty checkpoints; record approval or waiver.
 - Keep `.sdlc/orchestrations/` out of commits. Commit ticket status and living docs in their owning repository/branch. Keep planning and code revisions separate; use a companion planning PR when authorized.
 - RED-only local commits require repository permission and must not be pushed. If every published commit must be green, retain RED evidence without a failing publication checkpoint and commit tests with the first reviewed GREEN implementation. Never rewrite shared history or force-push.
