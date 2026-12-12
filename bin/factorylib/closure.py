@@ -193,10 +193,10 @@ def inspect_manifest(path, root, ticket=None, ticket_path=None):
                                                                 'baseline_revision': previous, 'revision': code['revision']}:
                 fail('Slice proof differs from the reviewed baseline and GREEN observations')
             previous = code['revision']
-    if current[final]['initial_correction']:
-        old, event, end = current[final]['initial_correction']
-        corrected = {**current[final], 'production_evidence': current[final]['production_evidence'][:end]}
-        if not renewed(old, corrected, event, checks) or inputs['proof']['baseline'] != data['baseline']:
+    correction = current[final]['light_correction']
+    if correction and 'decisions' not in correction['event']:
+        if (not renewed(correction['original'], current[final], correction['event'], checks)
+                or inputs['proof']['baseline'] != data['baseline']):
             fail('Corrected light tests require matching fresh baseline and verification checks')
     renewals = brief['renewals']
     for flag in ('architecture_drift', 'test_correction'):

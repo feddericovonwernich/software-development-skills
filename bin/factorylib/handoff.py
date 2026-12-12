@@ -281,8 +281,21 @@ def require_mutable(brief, path, fields, role, writer, opened, *, launching=Fals
                 if contributes(fields, decision):
                     raise Failure('invalid_route', 'Cannot change producers of a frozen decision')
     history = []
-    for other in brief['rounds']:
+    position = brief['rounds'].index(link)
+    correction = None
+    if fields['gate'] == 'final' and role in ('author', 'fixer'):
+        correction = next((e for e in reversed(brief['renewals'])
+                           if e['test_correction'] and e['after_rounds'] <= position), None)
+    for index, other in enumerate(brief['rounds']):
         ledger = writer_ledger(other, root, fields['record'])
+        if (correction and correction['after_rounds'] <= index < position and
+                ledger['gate'] == 'final' and ledger.get('manifest')):
+            # A rejected correction can still establish the test bytes for implementation-only work.
+            from .review import technical_digest
+            old = writer_ledger(correction['decisions'][0]['path'], root, fields['record'])
+            current = technical_digest(retained_inputs(ledger, Path(root))['inputs'])
+            if current and current != technical_digest(retained_inputs(old, Path(root))['inputs']):
+                correction = None
         if (launching and other != link and
                 (ledger['gate'], ledger['scope']) == (fields['gate'], fields['scope'])):
             if ledger['round'] >= fields['round']:
@@ -295,7 +308,7 @@ def require_mutable(brief, path, fields, role, writer, opened, *, launching=Fals
         history.extend((ledger['gate'], ledger['scope'], item)
                        for item in ledger['assignments'] if item.get('writer') == writer and
                        not (other == link and item.get('role') == role))
-    check_writer(fields, role, writer, history, any(e['test_correction'] for e in brief['renewals']))
+    check_writer(fields, role, writer, history, correction is not None)
 
 
 def accept(args):

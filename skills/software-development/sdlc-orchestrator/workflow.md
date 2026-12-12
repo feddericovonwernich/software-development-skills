@@ -298,7 +298,7 @@ Use a new `fixer` round after recording drift or correction, except for unchange
 
 ### Test Correction Gate
 
-From first review designate the retained test diff (also on light), plan or architecture handoff as `technical_artifact`, separate from requirements and logs. Keep test bytes unchanged for implementation-only fixes. A changed test after rejection still needs a distinct test fixer and fresh baseline proof. Before first approval, do not record a superseded decision.
+Before creating the first review designate the retained test diff (also on light), plan or architecture handoff as `technical_artifact`, separate from requirements and logs. For a missing historical designation, rebind the unchanged candidate in a new round; never edit originals. Use only the latest attempt per seat. A rejected implementation does not erase an earlier approval of unchanged tests. Record that approval with `--test-correction` before replacing them. Before first approval, use an independent fixer and fresh baseline proof without claiming a superseded decision.
 
 Enter when an approved test or a test already used as RED evidence is suspected wrong. Stop affected implementation; do not bypass the gate by editing the test to make GREEN pass.
 
@@ -308,7 +308,7 @@ Rules:
 - Orchestrator records the contradiction.
 - Dispatch the Test Fix Agent with the recorded contradiction, bound tests, original baseline evidence and relevant verdicts. It evaluates the issue and changes tests only if valid, writing a new test matrix on full or a shared fix outcome on light.
 - Re-verify the corrected test against the exact pre-change inputs before resuming implementation. Require expected RED or the applicable passing predecessor evidence. For a Full staged Not Applicable decision, repeat the staged baseline decision against the corrected assertion, rebinding setup evidence and the exact test contract. If the corrected test can reach a regression assertion on an existing boundary, require observed RED. On full, both test reviewers must re-approve the new binding; do not reuse superseded verdicts.
-- Rerun GREEN after implementation and redo all affected approvals, including the final review on light or both code approvals on full.
+- The implementer may fix production code while retaining corrected tests. Rerun GREEN and renew final review on light or both code approvals on full. On light bind the test fixer's baseline proof and the latest producer's setup and behavior evidence for the final candidate; cite each for its own checks.
 
 ### Architecture Drift Gate
 

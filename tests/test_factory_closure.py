@@ -445,11 +445,10 @@ class FactoryClosureTest(HandoffFixture):
                 valid = self.review(gate, scope, mode=mode)
                 inputs = json.loads(Path(valid['manifest']).read_text())
                 del inputs['technical_artifact']
-                review = self.bound_review(gate, scope, 5, mode, inputs, self.originals[gate, scope])
-                self.approve_round(review, None if scope == 'plan' else self.final[1], reason='Plan only')
-                for command in ('review', 'gate'):
-                    self.factory(command, 'check', review, '--binding', metadata(review)['binding'],
-                                 status=1, violation='invalid_gate')
+                brief = self.delivery / 'ticket-run.md'
+                before = brief.read_bytes()
+                self.bound_review(gate, scope, 5, mode, inputs, self.originals[gate, scope], violation='invalid_gate')
+                self.assertEqual(brief.read_bytes(), before)
                 self.gate(self.review(gate, scope, mode=mode, number=4))
 
     def test_documentation_requires_current_implementation_before_work_and_done(self):
@@ -526,18 +525,43 @@ class FactoryClosureTest(HandoffFixture):
     def test_light_rejected_tests_need_independent_fix_and_baseline_before_done(self):
         self.light_test_change('REQUEST_CHANGES')
 
-    def light_test_change(self, verdict):
+    def test_legacy_undesignated_rejection_cannot_hide_test_replacement(self):
+        self.light_test_change('REQUEST_CHANGES', legacy=True)
+
+    def snapshot(self, test, evidence, implementation=None):
+        files = {'summary': implementation or self.artifacts[self.head], 'test_summary.py': test}
+        for name, entry in files.items():
+            (self.root / name).write_bytes((self.delivery / entry['path']).read_bytes())
+        return dict(requirements=[self.requirements], artifact=list(files.values()), evidence=[evidence],
+                    baseline_revision=self.base, technical_artifact=test['path'],
+                    snapshot={k: dict(mode='100644', artifact=v['path']) for k, v in files.items()}), evidence
+
+    def light_test_change(self, verdict, legacy=False):
         ticket, _ = self.tracked('Delivery', 'DEM-T-002')
         self.factory('run', 'route', self.record, '--mode', 'light', '--reason', 'Local')
-        def snapshot(test, evidence):
-            (self.root / 'test_summary.py').write_bytes((self.delivery / test['path']).read_bytes())
-            files = {'summary': self.artifacts[self.head], 'test_summary.py': test}
-            return dict(requirements=[self.requirements], artifact=list(files.values()), evidence=[evidence],
-                        baseline_revision=self.base, technical_artifact=test['path'],
-                        snapshot={k: dict(mode='100644', artifact=v['path']) for k, v in files.items()}), evidence
-
+        snapshot = self.snapshot
         old = self.review('final', mode='light', writer='impl', reserve=True, verdict=verdict,
                           inputs=snapshot(self.test_file, self.final[1]))
+        if legacy:
+            # Reconstruct the former CLI's accepted rejection with its actual undesignated binding.
+            path, manifest = Path(old['path']), Path(old['manifest'])
+            inputs = json.loads(manifest.read_text())
+            del inputs['technical_artifact']
+            manifest.write_text(json.dumps(inputs))
+            binding = self.factory('binding', 'inspect', self.record, manifest)['binding']
+            fields = metadata(path)
+            item, = fields['assignments']
+            for key, checksum in [('dispatch', 'sha256'), ('outcome', 'outcome_sha256')]:
+                original = Path(item[key])
+                original.write_text(original.read_text().replace(old['binding'], binding))
+                item[checksum] = digest(original)
+            fields['binding'] = old['binding'] = binding
+            path.write_text('---\n' + yaml.safe_dump(fields) + '---\n')
+            retained = path.read_bytes()
+            self.factory('handoff', 'validate', path, item['assignment'], '1')
+            self.factory('dispatch', 'prepare', path, 'independent', '--writer', 'other', '--attempt', '2',
+                         '--assignment', 'retry', '--body', self.root / 'body.md', status=1, violation='invalid_gate')
+            self.factory('gate', 'check', path, '--binding', binding, status=1, violation='invalid_gate')
         weak = self.retain('weak.py', 'assert summary([]) >= 0\n')
         rerun = self.retain('weak.log', 'New baseline and GREEN observations')
         self.review('final', mode='light', number=3, role='fixer', writer='impl', reserve=True,
@@ -578,6 +602,82 @@ class FactoryClosureTest(HandoffFixture):
         self.check('light', [final], revision=final['revision'], checks=checks, baseline='existing', status=1, **flags)
         self.done(ticket, 1)
         self.check('light', [final], revision=final['revision'], checks=checks, **flags)
+        self.done(ticket, 0)
+        if legacy:
+            self.assertEqual(path.read_bytes(), retained)
+
+    def test_corrected_rejected_light_tests_keep_baseline_but_need_current_green(self):
+        self.correct_then_implement(False)
+
+    def test_approved_light_tests_remain_protected_after_implementation_rejection(self):
+        self.correct_then_implement(True)
+
+    def correct_then_implement(self, approved):
+        ticket, _ = self.tracked('Delivery', 'DEM-T-002')
+        route = ('run', 'route', self.record, '--mode', 'light', '--reason', 'Check empty count')
+        self.factory(*route)
+        first = self.review('final', mode='light', writer='impl', reserve=True,
+                            verdict='APPROVED' if approved else 'REQUEST_CHANGES',
+                            inputs=self.snapshot(self.test_file, self.final[1]))
+        flags = dict(replay_required=False)
+        implementation = self.retain('off-by-one', 'Count includes the header\n')
+        if approved:
+            rejected = self.review('final', mode='light', writer='impl', role='fixer', number=3,
+                                   inputs=self.snapshot(self.test_file, self.retain('off.log', 'Count incorrect'), implementation),
+                                   verdict='REQUEST_CHANGES')
+            self.gate(rejected, 1)
+            event, = self.factory(*route, '--test-correction')['renewals']
+            self.assertEqual([d['path'] for d in event['decisions']], [first['path']])
+            flags.update(test_correction=True, superseded_rounds=[dict(path=first['path'], binding=first['binding'])])
+            producer = self.factory('round', 'create', self.record, 'final', '7', '--mode', 'light',
+                                    '--decision', 'Repair test', '--binding', first['binding'])['round']
+            self.factory('dispatch', 'prepare', producer, 'fixer', '--writer', 'impl', '--assignment', 'wrong',
+                         '--attempt', '1', '--body', self.root / 'body.md', status=1, violation='review_independence')
+        fixed = self.retain('empty.py', 'assert summary([]) == 0 and summary([1]) == 1\n')
+        baseline = self.retain('red.log', f'{self.base}: setup passed, empty count missing\n')
+        corrected = self.review('final', mode='light', writer='test-fixer', role='fixer', number=5, reserve=True,
+                                inputs=self.snapshot(fixed, baseline, implementation), verdict='REQUEST_CHANGES')
+        self.gate(corrected, 1)
+        wrong = self.retain('wrong.py', 'assert summary([]) >= 0\n')
+        self.review('final', mode='light', writer='impl', role='fixer', number=6,
+                    inputs=self.snapshot(wrong, self.retain('wrong.log', 'New baseline and GREEN')),
+                    violation='review_independence')
+        green = self.retain('green.log', 'Setup passed, empty and nonempty counts correct\n')
+        inputs, _ = self.snapshot(fixed, green)
+        inputs.update(proof=self.baseline_proof(baseline), evidence=[baseline, green])
+        final = self.review('final', mode='light', writer='impl', role='fixer', number=7, reserve=True,
+                            inputs=(inputs, green))
+        self.assertNotEqual(corrected['revision'], final['revision'])
+        self.gate(final)
+        self.factory('run', 'resume-check', self.record)
+        checks = [{**c, 'revision': self.base if c['name'] == 'baseline' else final['revision'],
+                   'evidence': (baseline if c['name'] == 'baseline' else green)['path']} for c in self.checks]
+        for stale in (baseline, green):
+            self.check('light', [final], revision=final['revision'], status=1,
+                       checks=[{**c, 'evidence': stale['path']} for c in checks], **flags)
+            self.done(ticket, 1)
+        self.check('light', [final], revision=final['revision'], checks=checks, **flags)
+        self.done(ticket, 0)
+
+    def test_split_verdict_attempts_do_not_approve_tests(self):
+        ticket, _ = self.tracked('Delivery', 'DEM-T-002')
+        route = ('run', 'route', self.record, '--mode', 'full', '--reason', 'Review count contract')
+        self.factory(*route)
+        architecture = self.review('architecture')
+        rejected = self.review('tests', approve=False)
+        path = Path(rejected['path'])
+        for attempt, approving in [(1, 'contextual-a'), (2, 'fresh-b')]:
+            for role in ('contextual-a', 'fresh-b'):
+                self.publish(path, role, self.final[1], attempt=attempt, reserve=True,
+                             verdict='APPROVED' if role == approving else 'REQUEST_CHANGES')
+            self.factory('gate', 'check', path, '--binding', rejected['binding'],
+                         status=1, violation='review_not_approved')
+        self.factory(*route, '--test-correction', status=1, violation='invalid_gate')
+        fixed = self.review('tests', role='fixer', number=3, inputs=self.corrected('matrix'), reserve=True)
+        self.gate(fixed)
+        code = self.review('code', reserve=True)
+        self.factory('run', 'resume-check', self.record)
+        self.check('full', [architecture, fixed, code], replay_required=False)
         self.done(ticket, 0)
 
     def test_full_and_staged_test_replacements_require_correction(self):

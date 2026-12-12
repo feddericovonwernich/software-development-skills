@@ -8,7 +8,7 @@ from .git import revision as commit_revision
 from .handoff import _round, contributes, retained_inputs, validate_one, writer_ledger
 from .dispatch import launch_status
 from .run import _retry_status
-from .review import check_round, technical_digest
+from .review import approved_seats, check_round, technical_digest
 from .ticket import check_planning
 from .round import accepted_inputs, check_ordinal, record_decision, validate_history
 
@@ -91,7 +91,7 @@ def renewed(old, replacement, event, checks=()):
     if direct:
         original = technical_digest(prior)
         changed = technical_digest(current)
-        if not original or not changed or any(a['sha256'] == original for a in current['artifact']):
+        if not changed or (not original and 'decisions' in event) or any(a['sha256'] == original for a in current['artifact']):
             return False
         if any(changed == a['sha256'] for group in ('artifact', 'requirements', 'evidence', 'producers')
                for a in prior.get(group, [])):
@@ -104,7 +104,10 @@ def renewed(old, replacement, event, checks=()):
     previous = {e['sha256'] for e in prior['evidence']}
     fresh = {e['path']: e['sha256'] for e in current['evidence'] if e['sha256'] not in previous}
     if scope != 'cumulative':
-        producers = [evidence for index, role, evidence in replacement['production_evidence']
+        production = replacement['production_evidence']
+        if gate == 'final' and replacement.get('light_correction'):
+            production = production[:replacement['light_correction']['baseline_count']]
+        producers = [evidence for index, role, evidence in production
                      if index >= event['after_rounds'] and (not direct or role == 'fixer')]
         if not producers:
             return False
@@ -117,6 +120,11 @@ def renewed(old, replacement, event, checks=()):
         names = ('baseline_setup', 'baseline') if baseline else ('setup', 'behavior')
         if any(current['proof'][name + '_evidence'] not in fresh for name in names):
             return False
+    if gate == 'final' and checks:
+        correction = replacement.get('light_correction')
+        return (correction is not None and
+                all(c['evidence'] == current['proof']['baseline_evidence'] for c in checks if c['name'] == 'baseline') and
+                all(c['evidence'] in correction['green'] for c in checks if c['name'] in ('setup', 'behavior')))
     required = ('setup', 'behavior') if scope == 'cumulative' else ('baseline', 'setup', 'behavior')
     return bool(fresh) and all(c['evidence'] in fresh for c in checks if c['name'] in required)
 
@@ -148,10 +156,29 @@ def sequence(latest, mode, target, verified, staged=False, docs=False):
     return keys
 
 
+def _test_approval(opened, key, renewals):
+    """Find the approval protecting these bytes, not an approval for the latest implementation."""
+    brief, _ = load_note(Path(opened['ticket_run']))
+    start = max((event['after_rounds'] for _, event in renewals.get(key, ())), default=0)
+    digest = None
+    for index in reversed(range(start, len(brief['rounds']))):
+        link = brief['rounds'][index]
+        fields, _ = load_note(Path(link))
+        if (fields['gate'], fields['scope']) != key or not fields.get('manifest'):
+            continue
+        current = technical_digest(retained_inputs(fields, Path(opened['delivery_root']))['inputs'])
+        if not current or digest and current != digest:
+            break
+        digest = current
+        if approved_seats(link, fields):
+            return fields['round'], link, index, fields['binding']
+    fail('No approved decision to renew; distinguish initial production from correction')
+
+
 def affected_decisions(opened, active, drift, scope, correction):
     if active['checklist'] or (drift and active['mode'] != 'full'):
         fail('Correction and drift require applicable implementation decisions')
-    latest, _, _ = current_rounds(opened)
+    latest, _, renewals = current_rounds(opened)
     keys = [('architecture', 'ticket')] if drift else []
     if correction:
         ordered = sequence(latest, active['mode'], None, {}, active['staged'], active['docs_required'])
@@ -159,6 +186,8 @@ def affected_decisions(opened, active, drift, scope, correction):
         if target not in ordered:
             fail('Specify --correction-scope with the affected reviewed plan, slice or ticket')
         keys.extend(ordered[ordered.index(target):])
+        if scope != 'plan':
+            latest[target] = _test_approval(opened, target, renewals)
     affected = []
     approved = set()
     for key in keys:
@@ -179,7 +208,10 @@ def affected_decisions(opened, active, drift, scope, correction):
         last = key
     if (drift and ('architecture', 'ticket') not in approved or correction and target not in approved):
         fail('No approved decision to renew; distinguish initial production from correction')
-    verify(opened, active['mode'], active['mode'], last, affected[-1]['path'], affected[-1]['binding'])
+    verified = {}
+    mode = active['mode']
+    sequence_keys = sequence(latest, mode, last, verified, active['staged'], active['docs_required'])
+    _verify_sequence(opened, latest, renewals, sequence_keys[:sequence_keys.index(last) + 1], verified, mode, mode)
     return affected
 
 
