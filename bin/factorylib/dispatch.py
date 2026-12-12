@@ -32,6 +32,9 @@ def _active_brief(opened, fields, path, role, writer):
             or (gate in ('tests', 'code') and (scope != 'ticket') != active['staged'])
             or (gate == 'documentation' and not active['docs_required'])):
         raise Failure('invalid_route', 'Round is outside the active delivery route')
+    if 'manifest' in fields:
+        from .gate import verify_predecessors
+        verify_predecessors(opened, fields)
     return brief
 
 
@@ -241,7 +244,7 @@ def settle(args):
                 _validate(paths['round'], fields['assignment'], fields['attempt'], args.root)
             except Failure as exc:
                 if exc.code not in ('invalid_frontmatter', 'outcome_identity', 'invalid_outcome',
-                                    'invalid_verdict', 'invalid_evidence'):
+                                    'invalid_verdict', 'invalid_evidence', 'review_independence'):
                     raise
                 rejection = {'rejected_sha256': digest, 'violation': exc.code}
             else:

@@ -50,19 +50,14 @@ def producers(fields, brief, links, root, inputs):
                 raise Failure('unaccepted_handoff', 'Producer original was never accepted')
             outcome, digest = _validate(link, item['assignment'], item['attempt'], tree)
             if outcome['status'] == 'COMPLETE':
+                check_production_history(outcome, ledgers, root)
                 if fields['gate'] in ('tests', 'documentation') and item['role'] in ('author', 'fixer'):
-                    check_production_history(outcome, ledgers, root)
                     production = outcome['approved_inputs']
                 if fields['gate'] == 'code' and item['role'] in ('author', 'fixer'):
                     if item['writer'] == brief['owner']:
                         raise Failure('implementation_owner', 'Full implementation cannot be authored by the orchestrator')
                     if same:
                         production = outcome.get('approved_tests')
-                        if (not tests or not isinstance(production, dict) or production.get('path') != tests['path']
-                                or production.get('binding') != tests['binding']
-                                or not isinstance(production.get('verdicts'), list) or len(production['verdicts']) < 2
-                                or production['verdicts'] != tests['verdicts'][:len(production['verdicts'])]):
-                            raise Failure('invalid_gate', 'Implementation lacks its prior approved test decision')
                 if same:
                     roles.add(item['role'])
                     if item['role'] in ('author', 'fixer'):
@@ -147,8 +142,10 @@ def check_round(path: Path, expected_binding=None):
 
 
 def check(args):
-    _round(args.round_file, args.root)
+    from .gate import verify_predecessors
+    _, _, opened, _ = _round(args.round_file, args.root)
     fields = check_round(Path(args.round_file), args.binding)
+    verify_predecessors(opened, fields)
     return result(fields, judgment_required=('Verify actual attribution, evidence meaning, review scope and fresh-context isolation independently.',))
 
 

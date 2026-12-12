@@ -193,6 +193,103 @@ class FactoryClosureTest(HandoffFixture):
         else:
             self.assertEqual(metadata(ticket)['status'], 'Done')
 
+    def owner_review(self, ticket, rounds, mode, role, **options):
+        review = rounds[-1]
+        path = Path(review['path'])
+        brief = self.delivery / 'ticket-run.md'
+        owner = metadata(brief)['owner']
+        prepare = ('dispatch', 'prepare', path, role, '--writer', owner, '--assignment', 'owner',
+                   '--attempt', '1', '--body', self.root / 'body.md')
+        self.factory(*prepare, status=1, violation='review_independence')
+
+        # Reconstruct a pre-fix dispatch and original with authentic identity and digests.
+        pinned = brief.read_bytes()
+        alternate = pinned.replace(b'owner: orchestrator\n', b'owner: coordinator\n')
+        brief.write_bytes(alternate)
+        pending = self.factory(*prepare)
+        brief.write_bytes(pinned)
+        self.factory('dispatch', 'reserve', pending['dispatch'], '--digest', pending['sha256'],
+                     status=1, violation='review_independence')
+        self.assertFalse(Path(pending['dispatch'] + '.launch.json').exists())
+        self.factory('dispatch', 'settle', pending['dispatch'], '--authorized', '--never-launched', '--reason', 'Conflict')
+        brief.write_bytes(alternate)
+        original = self.publish(path, role, self.final[1], attempt=2, writer=owner, accept=False, reserve=True)
+        brief.write_bytes(pinned)
+        accept = ('handoff', 'accept', path, role + '-2', '2', '--writer', owner, '--digest', digest(original))
+        self.factory(*accept, status=1, violation='review_independence')
+        brief.write_bytes(alternate)
+        self.factory(*accept)
+        brief.write_bytes(pinned)
+        self.factory('review', 'check', path, '--binding', review['binding'], status=1, violation='review_independence')
+        self.gate(review, 1)
+        self.check(mode, rounds, replay_required=False, status=1, **options)
+        self.done(ticket, 1)
+
+    def test_tracked_light_owner_cannot_accept_own_verdict(self):
+        ticket, _ = self.tracked('Delivery', 'DEM-T-002')
+        self.factory('run', 'route', self.record, '--mode', 'light', '--reason', 'Local')
+        final = self.review('final', mode='light', approve=False, reserve=True)
+        self.owner_review(ticket, [final], 'light', 'independent')
+
+    def test_tracked_staged_owner_cannot_review_cumulative_evidence(self):
+        ticket, _ = self.tracked('Delivery', 'DEM-T-002')
+        self.factory('run', 'route', self.record, '--mode', 'full', '--staged', '--reason', 'Two boundaries')
+        for revision in (self.base, self.first):
+            text = subprocess.check_output(['git', 'show', revision + ':summary'], cwd=self.root, text=True)
+            self.artifacts[revision] = self.retain(revision + '.txt', text)
+        self.review('code', 'cumulative', number=1, violation='invalid_gate')
+        rounds, staged = self.staged_rounds(self.review('architecture'))
+        rounds.append(self.review('code', 'cumulative', number=3, approve=False))
+        self.publish(Path(rounds[-1]['path']), 'fresh-b', self.final[1], reserve=True)
+        self.owner_review(ticket, rounds, 'full', 'contextual-a', **staged)
+
+    def test_late_earlier_attempt_preserves_history_but_requires_fresh_production(self):
+        ticket, _ = self.tracked('Delivery', 'DEM-T-002')
+        self.factory('run', 'route', self.record, '--mode', 'full', '--docs-required', '--reason', 'Operator policy')
+        rounds = []
+        current = self.review('architecture', approve=False)
+        for gate in ('tests', 'code', 'documentation'):
+            path = Path(current['path'])
+            early = self.publish(path, 'contextual-a', self.final[1], accept=False)
+            self.publish(path, 'fresh-b', self.final[1], reserve=True)
+            self.publish(path, 'contextual-a', self.final[1], attempt=2)
+            self.gate(current)
+            rounds.append(current)
+            stale = self.review(gate)
+            self.gate(stale)
+            self.factory('handoff', 'accept', path, 'contextual-a-1', '1',
+                         '--writer', 'worker-contextual-a', '--digest', digest(early))
+            self.factory('run', 'resume-check', self.record)
+            self.gate(stale, 1)
+            self.bound_review(gate, 'ticket', 5, 'full', json.loads(Path(stale['manifest']).read_text()),
+                              self.originals[gate, 'ticket'], violation='invalid_gate')
+            current = self.review(gate, number=3, approve=False, reserve=True)
+        self.approve_round(current['path'], self.final[1], reserve=True)
+        self.factory('run', 'resume-check', self.record)
+        self.check('full', [*rounds, current], replay_required=False, docs_required=True)
+        self.done(ticket, 0)
+
+    def test_code_review_launch_waits_for_test_correction(self):
+        self.review('architecture')
+        self.review('tests')
+        code = self.review('code', approve=False)
+        prepare = ('dispatch', 'prepare', code['path'], 'fresh-b', '--writer', 'reader',
+                   '--assignment', 'review', '--attempt', '1', '--body', self.root / 'body.md')
+        pending = self.factory(*prepare)
+        self.factory('dispatch', 'inspect', pending['dispatch'])
+        self.factory('run', 'route', self.record, '--mode', 'full', '--test-correction', '--reason', 'Bad assertion')
+        self.factory('dispatch', 'reserve', pending['dispatch'], '--digest', pending['sha256'],
+                     status=1, violation='invalid_gate')
+        self.assertFalse(Path(pending['dispatch'] + '.launch.json').exists())
+        self.bound_review('code', 'ticket', 5, 'full', self.final[0], self.originals['code', 'ticket'],
+                          violation='invalid_gate')
+        self.review('tests', number=3, role='fixer', inputs=self.corrected('matrix'))
+        self.factory('dispatch', 'inspect', pending['dispatch'], status=1, violation='invalid_gate')
+        self.factory('dispatch', 'settle', pending['dispatch'], '--authorized', '--never-launched', '--reason', 'Stale')
+        fresh = self.review('code', number=3, approve=False)
+        self.approve_round(fresh['path'], self.final[1], reserve=True)
+        self.gate(fresh)
+
     def test_delivery_owner_requires_implementation_and_replay_even_without_flag(self):
         ticket, intake = self.tracked('Delivery', '[[tickets-system/demo/tickets/DEM-T-001-run-summary|Summary]]')
         route = ('run', 'route', self.record, '--mode', 'light', '--reason', 'Local')

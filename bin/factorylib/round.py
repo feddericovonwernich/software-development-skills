@@ -184,6 +184,13 @@ def check_ordinal(latest, fields):
     latest[key] = fields['round']
 
 
+def historical_inputs(ref, current):
+    """Late acceptances can insert digests anywhere in assignment order."""
+    accepted = iter(current['verdicts'])
+    return (ref.keys() == current.keys() and ref['binding'] == current['binding']
+            and all(v in accepted for v in ref['verdicts']))
+
+
 def record_decision(prior, frozen, link, fields):
     """A snapshot can predate later acceptances, but cannot invent or reorder verdicts."""
     if 'manifest' not in fields:
@@ -194,8 +201,7 @@ def record_decision(prior, frozen, link, fields):
     if refs.keys() != prior.keys():
         raise Failure('invalid_round', 'Prerequisites must reference the preceding review rounds')
     for path, ref in refs.items():
-        accepted = iter(prior[path]['verdicts'])
-        if ref['binding'] != prior[path]['binding'] or any(v not in accepted for v in ref['verdicts']):
+        if not historical_inputs(ref, prior[path]):
             raise Failure('invalid_round', 'Prerequisite differs from retained review inputs')
     inputs = accepted_inputs(fields)
     if link in frozen and frozen[link] != {'path': link, **inputs}:
@@ -269,6 +275,8 @@ def create(args):
             producers(fields, brief_fields, brief_fields['rounds'], brief.parent, inputs)
             fields['accepted_producers'] = inputs.get('producers', [])
             fields['prerequisites'] = prior
+            from .gate import verify_predecessors
+            verify_predecessors(opened, fields)
         publish_or_recover(Path(paths['round']), render(fields, '# Gate round\n'))
         brief_fields['rounds'].append(paths['round'])
         replace(brief, brief_fields, body)

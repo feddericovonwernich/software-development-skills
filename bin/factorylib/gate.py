@@ -204,6 +204,28 @@ def completed_renewals(brief, active):
     return replacements
 
 
+def verify_predecessors(opened, fields):
+    """Check the active prefix without requiring verdicts for the review being staffed."""
+    target = fields['gate'], fields['scope']
+    if fields['gate'] in ('architecture', 'final'):
+        return
+    latest, active, renewals = current_rounds(opened, producing=True)
+    if active['mode'] != 'full' or active['checklist']:
+        fail('Not the active delivery path')
+    verified = {}
+    if target == ('tests', 'plan'):
+        keys = [('architecture', 'ticket')]
+    else:
+        keys = sequence(latest, 'full', target, verified, active['staged'], active['docs_required'])
+        if target not in keys:
+            fail('Review is outside the active delivery sequence')
+        keys = keys[:keys.index(target)]
+    _verify_sequence(opened, latest, renewals, keys, verified, 'full', 'full')
+    previous = verified[keys[-1]]
+    if fields['prerequisites'].get(previous['path']) != accepted_inputs(previous):
+        fail('Review requires current predecessor approvals')
+
+
 def verify(opened, mode, review_mode, target, path, binding, *, producing=False):
     latest, active, renewals = current_rounds(opened, producing=producing)
     if active['mode'] != review_mode or active['checklist'] != (mode == 'checklist'):
@@ -212,6 +234,10 @@ def verify(opened, mode, review_mode, target, path, binding, *, producing=False)
     keys = sequence(latest, mode, target, verified, active['staged'], active['docs_required'])
     if target not in keys or target not in latest or (not producing and (latest[target][1], latest[target][3]) != (path, binding)):
         fail('Not the current round and binding for this delivery path')
+    return _verify_sequence(opened, latest, renewals, keys[:keys.index(target) + 1], verified, mode, review_mode)
+
+
+def _verify_sequence(opened, latest, renewals, keys, verified, mode, review_mode):
     previous_index = -1
     previous = None
     predecessor = None
@@ -260,8 +286,6 @@ def verify(opened, mode, review_mode, target, path, binding, *, producing=False)
             if revision != predecessor or any(item['writer'] in slice_writers for item in current['assignments']):
                 fail('Cumulative review must independently approve the last GREEN candidate')
         verified[key] = current
-        if key == target:
-            break
     return verified
 
 

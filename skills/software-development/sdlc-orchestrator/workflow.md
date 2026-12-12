@@ -38,7 +38,7 @@ This skill owns ticket delivery status, architecture handoff, verification, revi
 
 Core principle:
 
-> No author approves their own work. Independent reviewers do not modify the work under review. A non-reviewer applies requested fixes; approval applies only to the artifact and evidence actually reviewed.
+> The brief owner accepts handoffs and never takes a review seat. No author approves their own work. Reviewers do not modify the work under review. A non-reviewer applies fixes; approval covers only the reviewed artifact and evidence.
 
 ## When to Use
 
@@ -162,7 +162,7 @@ Each verdict names its decision and exact inputs. After a material change record
 
 Increase round numbers per gate and scope; never backfill. Preserve `accepted_producers` and `prerequisites`. Accept every contributing original before review creation. A later acceptance cannot repair an earlier review; renew it. Never invent producers for orchestrator-owned checklist or cumulative evidence.
 
-Create each dependent review only **after** accepting all predecessor approvals and passing their gate. It freezes the accepted verdict digests; a late or replaced verdict needs a new dependent review. Include preserved light `final/ticket` contributors in every full code binding and whole-ticket code contributors in staged code bindings, in brief order. They cannot review the carried implementation. Never put these historical links in fresh packets.
+Create dependent reviews only **after** predecessor gates pass. Creation and reviewer launch check those gates, including pending corrections. Reconcile late originals in place; changed verdicts require fresh dependent production where applicable and a new review, not a retry. Include preserved light `final/ticket` contributors in every full code binding and whole-ticket code contributors in staged code bindings, in brief order. They cannot review the carried implementation. Never put these historical links in fresh packets.
 
 ### Dispatch, receive, validate
 

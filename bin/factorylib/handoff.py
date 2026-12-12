@@ -9,7 +9,7 @@ from .artifact import _assignment
 from .binding import inspect_binding
 from .core import Failure, component, load_note, result
 from .evidence import _reject_symlinks
-from .round import accepted_inputs, locked, replace, validate_history
+from .round import accepted_inputs, historical_inputs, locked, replace, validate_history
 
 
 _SHA = re.compile(r'[0-9a-f]{64}')
@@ -100,6 +100,11 @@ def plan_review(fields):
     return (fields['gate'], fields['scope']) in (('architecture', 'ticket'), ('tests', 'plan'))
 
 
+def _independent(brief, writer):
+    if writer == brief['owner']:
+        raise Failure('review_independence', 'The ticket orchestrator cannot occupy a reviewer seat')
+
+
 def _validate(path, assignment, attempt, worktree=None):
     component(assignment)
     if type(attempt) is not int or attempt < 1:
@@ -127,6 +132,8 @@ def _validate(path, assignment, attempt, worktree=None):
         if status not in ('COMPLETE', 'BLOCKED'):
             raise Failure('invalid_outcome', 'Outcome status must be COMPLETE or BLOCKED')
         if identity['role'] in _REVIEWERS:
+            brief, _ = load_note(Path(opened['ticket_run']))
+            _independent(brief, identity['writer'])
             verdict = metadata.get('verdict')
             if verdict not in ('APPROVED', 'REQUEST_CHANGES', 'BLOCKED') or ((status == 'BLOCKED') != (verdict == 'BLOCKED')):
                 raise Failure('invalid_verdict', 'Review status and verdict are inconsistent')
@@ -183,6 +190,9 @@ def production_inputs(ledgers, fields, root):
         refs[link] = accepted_inputs(fields)
         return fields
 
+    if fields['gate'] == 'code':
+        include('tests', scope)
+        return refs
     if fields['gate'] == 'documentation':
         include('code', 'cumulative' if ('tests', 'plan') in ledgers else 'ticket')
         return refs
@@ -202,16 +212,21 @@ def production_inputs(ledgers, fields, root):
 
 
 def check_production_history(fields, ledgers, root):
-    if fields['gate'] not in ('tests', 'documentation') or fields['role'] not in ('author', 'fixer'):
+    if fields['gate'] not in ('tests', 'code', 'documentation') or fields['role'] not in ('author', 'fixer'):
         return
     expected = production_inputs(ledgers, fields, root)
     actual = fields.get('approved_inputs')
+    if fields['gate'] == 'code':
+        tests = fields.get('approved_tests')
+        if not isinstance(tests, dict) or tests.get('path') != next(iter(expected)):
+            raise Failure('invalid_gate', 'Implementation lacks its prior approved test decision')
+        actual = {tests['path']: {k: v for k, v in tests.items() if k != 'path'}}
     if not isinstance(actual, dict) or actual.keys() != expected.keys():
         raise Failure('invalid_gate', 'Missing prior approvals for production')
     for link, ref in actual.items():
         verdicts = ref.get('verdicts') if isinstance(ref, dict) else None
         if (not isinstance(verdicts, list) or len(verdicts) < 2 or
-                ref != {**expected[link], 'verdicts': expected[link]['verdicts'][:len(verdicts)]}):
+                not historical_inputs(ref, expected[link])):
             raise Failure('invalid_gate', 'Production conflicts with historical approvals')
 
 
@@ -250,6 +265,7 @@ def require_mutable(brief, path, fields, role, writer, root):
     if (role in _REVIEWERS) != ('manifest' in fields):
         raise Failure('invalid_round', 'Use separate production and bound review rounds')
     if role in _REVIEWERS:
+        _independent(brief, writer)
         from .review import producers
         inputs = retained_inputs(fields, Path(root))['inputs']
         producers(fields, brief, brief['rounds'][:brief['rounds'].index(link)], Path(root), inputs)
