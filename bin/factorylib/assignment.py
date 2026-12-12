@@ -1,0 +1,220 @@
+"""Reconcile pinned worker rounds and factory ticket handoffs."""
+
+import hashlib
+import json
+from pathlib import Path
+import re
+from types import SimpleNamespace
+
+from ._layout import layout
+from .core import Failure, component, load_note, result
+from .handoff import validate_one
+from .run import resume_check
+
+
+def _factory_paths(factory_run, run, ticket, attempt=1):
+    factory_run = str(Path(factory_run).absolute())
+    options = ['factory', run, ticket, factory_run]
+    if attempt != 1:
+        options += ['--attempt', str(attempt)]
+    paths = layout(*options)
+    record = Path(paths['record'])
+    if record.is_symlink() or not record.is_file():
+        raise Failure('delivery_missing', 'Pinned ticket delivery locator is missing or unsafe')
+    opened = layout('open', str(record))
+    if opened['run'] != run or opened['ticket'] != ticket or opened.get('factory_run') != factory_run:
+        raise Failure('delivery_mismatch', 'Pinned ticket locator does not match the requested factory run')
+    return paths, opened
+
+
+def _orchestrator(fields):
+    writer = component(fields.get('writer'))
+    orchestrator = component(fields.get('orchestrator'))
+    if writer == orchestrator:
+        raise Failure('dispatch_identity', 'Dispatch author and ticket orchestrator must be distinct')
+    return orchestrator
+
+
+def _dispatches(factory_run, run, ticket):
+    paths, opened = _factory_paths(factory_run, run, ticket)
+    directory = Path(paths['record']).parent
+    found = []
+    for path in directory.iterdir():
+        match = re.fullmatch(r'ticket-dispatch(?:-([0-9]{2,}))?\.md', path.name)
+        if not match:
+            continue
+        attempt = int(match.group(1) or 1)
+        expected, _ = _factory_paths(factory_run, run, ticket, attempt)
+        if path != Path(expected['dispatch']) or path.is_symlink() or not path.is_file():
+            raise Failure('dispatch_invalid', 'Ticket dispatch path is unsafe or inconsistent with layout')
+        fields, _ = load_note(path)
+        if (fields.get('run') != run or fields.get('ticket') != ticket or fields.get('attempt') != attempt):
+            raise Failure('dispatch_identity', 'Ticket dispatch identity does not match its pinned path')
+        assignment = component(fields.get('assignment'))
+        orchestrator = _orchestrator(fields)
+        found.append((attempt, path, fields, assignment, orchestrator, expected, opened))
+    return found
+
+
+def _launch(path):
+    claim = Path(str(path) + '.launch.json')
+    if not (claim.is_symlink() or claim.exists()):
+        return False, False
+    if claim.is_symlink() or not claim.is_file():
+        return True, True
+    try:
+        data = json.loads(claim.read_text(encoding='utf-8'))
+        return True, not isinstance(data, dict) or data.get('state') == 'unknown' or data.get('status') == 'unknown'
+    except (OSError, UnicodeError, ValueError):
+        return True, True
+
+
+def reconcile_round(args):
+    path = Path(args.round_file).absolute()
+    if path.is_symlink() or not path.is_file() or path.resolve() != path:
+        raise Failure('invalid_round', 'Round file is missing, unsafe or noncanonical')
+    fields, _ = load_note(path)
+    record = fields.get('record')
+    if not isinstance(record, str) or not Path(record).is_absolute():
+        raise Failure('invalid_round', 'Round has no absolute delivery record')
+    checked = resume_check(SimpleNamespace(record=record, root=args.root))
+    round_data = next((item for item in checked['data']['rounds'] if item['path'] == str(path)), None)
+    violations = list(checked['violations'])
+    if round_data is None:
+        violations.append({'code': 'round_not_linked', 'message': 'Round is not linked from its pinned ticket brief'})
+        return result({'round': str(path), 'assignments': []},
+                      judgment_required=('Determine whether unobserved work remains active before replacement.',),
+                      violations=violations)
+    assignments = []
+    for item in round_data['assignments']:
+        outcome = Path(item['outcome'])
+        dispatch = Path(item['dispatch'])
+        claimed, claim_unknown = _launch(dispatch)
+        assignment, attempt = item['assignment'], item['attempt']
+        expected = next((entry.get('outcome_sha256') for entry in fields.get('assignments', [])
+                         if isinstance(entry, dict) and entry.get('assignment') == assignment and
+                         entry.get('attempt') == attempt), None)
+        record_item = {'assignment': assignment, 'attempt': attempt, 'dispatch': str(dispatch),
+                       'outcome': str(outcome), 'launch_claim_present': claimed}
+        if item.get('launchState') == 'unknown' or claim_unknown:
+            record_item.update(status='unknown', held=True)
+        elif outcome.is_symlink():
+            record_item.update(status='invalid_outcome', held=True)
+        elif not outcome.is_file():
+            record_item.update(status='active_claim' if claimed else 'missing_outcome', held=claimed)
+        else:
+            try:
+                metadata = validate_one(path, assignment, attempt)
+                digest = hashlib.sha256(outcome.read_bytes()).hexdigest()
+                if expected is not None and expected != digest:
+                    raise Failure('outcome_digest', 'Accepted outcome digest changed')
+                record_item.update(status='validated_outcome', held=False,
+                                   accepted=expected is not None, outcome_status=metadata.get('status', metadata.get('Status')))
+            except (Failure, OSError) as exc:
+                record_item.update(status='invalid_outcome', held=True, error=str(exc))
+        assignments.append(record_item)
+    return result({'round': str(path), 'assignments': assignments},
+                  judgment_required=('Inspect live worker state before treating a launch claim as inactive; validate authorship and outcome meaning.',),
+                  violations=violations)
+
+
+def inspect_ticket(args):
+    component(args.run)
+    component(args.ticket)
+    factory_run = str(Path(args.factory_run).absolute())
+    if Path(factory_run).parent.parent.parent.parent.parent != args.root:
+        raise Failure('invalid_factory_run', 'Factory run must belong to the requested planning checkout')
+    options = ['factory', args.run, args.ticket, factory_run, '--attempt', str(args.attempt)]
+    paths = layout(*options)
+    dispatch = Path(paths['dispatch'])
+    if dispatch.resolve() != dispatch or not dispatch.is_file():
+        raise Failure('dispatch_missing', 'Ticket dispatch is missing or unsafe')
+    fields, _ = load_note(dispatch)
+    orchestrator = _orchestrator(fields)
+    assignment = component(fields.get('assignment'))
+    for key in ('branch', 'base'):
+        value = fields.get(key)
+        if (not isinstance(value, str) or not value.strip() or value != value.strip() or
+                any(ord(char) < 32 or ord(char) == 127 for char in value)):
+            raise Failure('dispatch_identity', f'Ticket dispatch requires a valid {key}')
+    identity = {'run': args.run, 'ticket': args.ticket, 'attempt': args.attempt,
+                'factory_run': factory_run, 'record': paths['record'], 'outcome': paths['outcome']}
+    if (type(fields.get('attempt')) is not int or
+            any(fields.get(key) != value for key, value in identity.items()) or
+            ('dispatch' in fields and fields['dispatch'] != paths['dispatch'])):
+        raise Failure('dispatch_identity', 'Ticket dispatch identity does not match its factory paths')
+    return {**identity, 'dispatch': str(dispatch), 'assignment': assignment,
+            'writer': fields['writer'], 'orchestrator': orchestrator,
+            'branch': fields['branch'], 'base': fields['base']}
+
+
+def reconcile_ticket(args):
+    component(args.run)
+    component(args.ticket)
+    paths, opened = _factory_paths(args.factory_run, args.run, args.ticket, args.attempt)
+    dispatch = Path(paths['dispatch'])
+    if dispatch.is_symlink() or not dispatch.is_file():
+        raise Failure('dispatch_missing', 'Pinned ticket dispatch is missing or unsafe')
+    dispatch_fields, _ = load_note(dispatch)
+    assignment = component(dispatch_fields.get('assignment'))
+    writer = _orchestrator(dispatch_fields)
+    if (dispatch_fields.get('run') != args.run or dispatch_fields.get('ticket') != args.ticket or
+            dispatch_fields.get('attempt') != args.attempt):
+        raise Failure('dispatch_identity', 'Ticket dispatch identity does not match its pinned path')
+    claimed, claim_unknown = _launch(dispatch)
+    outcome = Path(paths['outcome'])
+    data = {'run': args.run, 'ticket': args.ticket, 'attempt': args.attempt,
+            'assignment': assignment, 'writer': writer, 'dispatch': str(dispatch),
+            'outcome': str(outcome), 'launch_claim_present': claimed,
+            'delivery_record': str(paths['record']), 'delivery_root': opened['delivery_root']}
+    violations = []
+    if claim_unknown:
+        status = 'unknown'
+        violations.append({'code': 'launch_claim_unknown', 'message': 'Launch claim is malformed or explicitly unknown'})
+    elif outcome.is_symlink():
+        status = 'invalid_outcome'
+        violations.append({'code': 'outcome_unsafe', 'message': 'Ticket outcome is a symlink'})
+    elif not outcome.is_file():
+        status = 'active_claim' if claimed else 'missing_outcome'
+    else:
+        outcome_fields, _ = load_note(outcome)
+        outcome_writer = component(outcome_fields.get('writer'))
+        identity = {'run': args.run, 'ticket': args.ticket, 'assignment': assignment,
+                    'attempt': args.attempt}
+        if any(outcome_fields.get(key) != value for key, value in identity.items()) or outcome_writer != writer:
+            status = 'invalid_outcome'
+            violations.append({'code': 'outcome_identity', 'message': 'Ticket outcome conflicts with its dispatch'})
+        else:
+            status = 'matched_outcome'
+            data['outcome_status'] = outcome_fields.get('status', outcome_fields.get('Status'))
+    data['status'] = status
+    return result(data, judgment_required=('Verify live assignment state, original outcome meaning and delivery evidence; matching records do not establish authority or completion.',), violations=violations)
+
+
+def _attempt(value):
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        raise Failure('invalid_attempt', 'Attempt must be a positive integer') from None
+    if number < 1 or number > 999999:
+        raise Failure('invalid_attempt', 'Attempt must be between 1 and 999999')
+    return number
+
+
+def register(parser):
+    actions = parser.add_subparsers(required=True)
+    action = actions.add_parser('reconcile')
+    action.add_argument('round_file')
+    action.set_defaults(handler=reconcile_round)
+    action = actions.add_parser('reconcile-ticket')
+    action.add_argument('factory_run')
+    action.add_argument('run')
+    action.add_argument('ticket')
+    action.add_argument('--attempt', type=_attempt, required=True)
+    action.set_defaults(handler=reconcile_ticket)
+    action = actions.add_parser('inspect-ticket')
+    action.add_argument('factory_run')
+    action.add_argument('run')
+    action.add_argument('ticket')
+    action.add_argument('--attempt', type=_attempt, required=True)
+    action.set_defaults(handler=inspect_ticket)

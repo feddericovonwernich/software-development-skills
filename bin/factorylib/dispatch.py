@@ -69,6 +69,49 @@ def prepare(args):
     return {'dispatch': target['dispatch'], 'outcome': target['outcome'], 'sha256': assignments[-1]['sha256']}
 
 
+def inspect(args):
+    from .artifact import _assignment
+    path = Path(args.dispatch).absolute()
+    if path.resolve() != path or not path.is_file():
+        raise Failure('unsafe_path', 'Dispatch must be a canonical original')
+    fields, _ = load_note(path)
+    try:
+        record, gate, scope = fields['record'], fields['gate'], fields['scope']
+        number, role, attempt = fields['round'], fields['role'], fields['attempt']
+        if (not isinstance(record, str) or not isinstance(gate, str) or not isinstance(scope, str) or
+                type(number) is not int or number < 1 or role not in LANES or
+                type(attempt) is not int or attempt < 1 or
+                not isinstance(fields['assignment'], str) or not isinstance(fields['writer'], str)):
+            raise Failure('invalid_dispatch', 'Dispatch identity is malformed')
+        component(fields['assignment'])
+        component(fields['writer'])
+        identity, paths = _assignment(record, str(args.root), gate, scope, number,
+                                      assignment_id=fields['assignment'], role=role, attempt=attempt)
+    except (KeyError, TypeError) as exc:
+        raise Failure('invalid_dispatch', 'Dispatch identity is incomplete') from exc
+    if paths['dispatch'] != str(path):
+        raise Failure('invalid_dispatch', 'Dispatch path does not match the pinned assignment')
+    opened = layout('open', record, '--worktree', str(args.root))
+    if (identity['mode'] not in ('light', 'full') or not isinstance(identity['binding'], str) or
+            not re.fullmatch(r'[0-9a-f]{64}', identity['binding'])):
+        raise Failure('invalid_dispatch', 'Dispatch binding or workflow mode is invalid')
+    review = {'contextual-a': 'contextual', 'fresh-b': 'fresh', 'independent': 'independent'}.get(role)
+    result = {'name': identity['writer'], 'dispatch': str(path), 'round_record': paths['round'],
+              'record': record, 'run': identity['run'], 'ticket': identity['ticket'],
+              'gate': gate, 'round': str(number), 'attempt': str(attempt),
+              'assignment_id': identity['assignment'], 'assignment_role': 'reviewer' if review else role,
+              'role': 'review' if review else 'implementation', 'workflow_mode': identity['mode'],
+              'workflow_version': opened['layout'], 'scope': scope, 'binding': identity['binding'],
+              'outcome': paths['outcome']}
+    if scope not in ('ticket', 'cumulative'):
+        result['round_scope'] = scope
+    if review:
+        result.update(review_mode=review, review_binding_id=identity['binding'])
+        if review == 'contextual':
+            result.update(review_scope=scope, verdict=paths['outcome'])
+    return result
+
+
 def register(parser):
     actions = parser.add_subparsers(required=True)
     action = actions.add_parser('prepare')
@@ -79,3 +122,6 @@ def register(parser):
     action.add_argument('--writer', required=True)
     action.add_argument('--body', required=True)
     action.set_defaults(handler=prepare)
+    action = actions.add_parser('inspect')
+    action.add_argument('dispatch')
+    action.set_defaults(handler=inspect)

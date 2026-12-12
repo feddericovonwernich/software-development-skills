@@ -14,6 +14,7 @@ import type { Reservation, ReviewParams } from './continuation';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const wrapper = `${root}bin/software-factory-omp`;
 const layoutHelper = `${root}bin/factory-run-layout`;
+const factory = `${root}bin/factory`;
 const skill = `${root}skills/software-development/sdlc-herdr-orchestrator/SKILL.md`;
 const quote = (value: string) => {
   if (/[\x00-\x1f\x7f]/.test(value)) throw new Error('Control characters cannot be sent to a Herdr pane');
@@ -97,6 +98,30 @@ type LayoutNavigation = { layout: string; run: string; ticket: string; record: s
   factory_run: string | null; ticket_run: string; verification: string };
 
 type DispatchPaths = { dispatch: string; outcome: string };
+
+async function hasStructuredPrefix(path: string): Promise<boolean> {
+  return (await Bun.file(path).slice(0, 3).text()) === '---';
+}
+
+async function inspectTicket(cwd: string, factoryRun: string, run: string, ticket: string, attempt: string): Promise<Record<string, unknown>> {
+  const proc = Bun.spawn(['python3', factory, '--root', cwd, 'assignment', 'inspect-ticket', factoryRun, run, ticket, '--attempt', attempt],
+    { env: process.env, stdout: 'pipe', stderr: 'pipe', signal: AbortSignal.timeout(10_000) });
+  const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  if (code !== 0) throw new Error(`Ticket dispatch inspection failed: ${stderr.trim() || stdout.trim()}`);
+  const response = JSON.parse(stdout);
+  if (!response.ok || !response.data || typeof response.data !== 'object') throw new Error('Invalid ticket dispatch inspection result');
+  return response.data;
+}
+
+async function inspectDispatch(cwd: string, dispatch: string): Promise<Record<string, string>> {
+  const proc = Bun.spawn(['python3', factory, '--root', cwd, 'dispatch', 'inspect', dispatch],
+    { env: process.env, stdout: 'pipe', stderr: 'pipe', signal: AbortSignal.timeout(10_000) });
+  const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  if (code !== 0) throw new Error(`Structured dispatch inspection failed: ${stderr.trim() || stdout.trim()}`);
+  const response = JSON.parse(stdout);
+  if (!response.ok || !response.data || typeof response.data !== 'object') throw new Error('Invalid structured dispatch inspection result');
+  return response.data;
+}
 
 function reserveAttempt(paths: DispatchPaths, name: string, assignment?: string) {
   const claim = `${paths.dispatch}.launch.json`;
@@ -333,6 +358,16 @@ export default function (pi: ExtensionAPI) {
       async execute(_toolCallId, params, _signal, _update, ctx) {
         parentTrace();
         const expected = await checkRoundDispatch(ctx.cwd, { ...params, assignment_role: 'reviewer', review_mode: 'contextual' });
+        if (await hasStructuredPrefix(expected.round) || await hasStructuredPrefix(params.dispatch)) {
+          const inspected = await inspectDispatch(ctx.cwd, params.dispatch);
+          if (inspected.round_record !== expected.round || inspected.record !== process.env.SOFTWARE_FACTORY_DELIVERY_RECORD ||
+              inspected.run !== process.env.SOFTWARE_FACTORY_RUN_ID || inspected.ticket !== process.env.SOFTWARE_FACTORY_TICKET_ID ||
+              inspected.assignment_role !== 'reviewer' || inspected.review_mode !== 'contextual' ||
+              ['name', 'dispatch', 'assignment_id', 'gate', 'round', 'attempt', 'review_scope', 'review_binding_id', 'verdict']
+                .some(key => inspected[key] !== params[key as keyof typeof params])) {
+            throw new Error('Structured continuation conflicts with the verified dispatch');
+          }
+        }
         const result = await continueReview(ctx.cwd, params,
           async () => JSON.parse(await herdr(['agent', 'get', params.pane])).result.agent,
           async assignment => observeLaunch(reviewAttributes(assignment), async prompting => {
@@ -353,6 +388,7 @@ export default function (pi: ExtensionAPI) {
     parameters: pi.zod.object({
       name: pi.zod.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),
       dispatch: pi.zod.string().min(1),
+      round_record: pi.zod.string().regex(reviewPath).optional(),
       model: pi.zod.string().regex(/^[\w.-]+\/[^\s\x00-\x1f\x7f]+$/).optional(),
       role: pi.zod.string().regex(/^(planning|implementation|review)$/).optional(),
       assignment_id: pi.zod.string().regex(id).optional(),
@@ -374,9 +410,31 @@ export default function (pi: ExtensionAPI) {
       workflow_version: pi.zod.string().regex(id).optional(),
     }),
     async execute(_toolCallId, params, _signal, _update, ctx) {
+      if (await hasStructuredPrefix(params.dispatch) && !params.round_record) throw new Error('Structured dispatch requires round_record and verified inspection');
+      if (params.round_record) {
+        const inspected = await inspectDispatch(ctx.cwd, params.dispatch);
+        if (inspected.round_record !== params.round_record || inspected.record !== process.env.SOFTWARE_FACTORY_DELIVERY_RECORD ||
+            inspected.run !== process.env.SOFTWARE_FACTORY_RUN_ID || inspected.ticket !== process.env.SOFTWARE_FACTORY_TICKET_ID) {
+          throw new Error('Structured dispatch does not match the active round, run and delivery pin');
+        }
+        const keys = ['name', 'dispatch', 'role', 'assignment_id', 'gate', 'round', 'assignment_role', 'attempt',
+          'review_mode', 'review_binding_id', 'review_scope', 'round_scope', 'verdict', 'workflow_mode', 'workflow_version'] as const;
+        for (const key of keys) {
+          if (params[key] !== undefined && params[key] !== inspected[key]) throw new Error(`Structured dispatch conflicts with ${key}`);
+        }
+        if (!/^[a-z][a-z0-9_-]{0,31}$/.test(inspected.name)) throw new Error('Structured dispatch writer is not a valid worker name');
+        if (inspected.assignment_role === 'reviewer' &&
+            (!params.review_pair_id || !params.audit_manifest || !reviewPath.test(params.audit_manifest))) {
+          throw new Error('Structured review requires an explicit review pair and absolute audit manifest');
+        }
+        params = { ...params, ...Object.fromEntries(keys.filter(key => inspected[key] !== undefined).map(key => [key, inspected[key]])) };
+      }
       const fields = Object.fromEntries(assignmentFields.flatMap(key => params[key] ? [[key, key === 'round' || key === 'attempt' ? Number(params[key]) : params[key]]] : []));
       const traceparent = parentTrace();
       const expected = await checkRoundDispatch(ctx.cwd, params);
+      if (await hasStructuredPrefix(expected.round) && !params.round_record) {
+        throw new Error('Structured round requires round_record and verified dispatch inspection');
+      }
       const ticket = process.env.SOFTWARE_FACTORY_TICKET_ID;
       if (ticket) fields['ticket.id'] = ticket;
       const managed = params.review_mode === 'contextual';
@@ -444,7 +502,7 @@ export default function (pi: ExtensionAPI) {
       workflow_mode: pi.zod.string().regex(/^(light|full)$/).optional(),
       workflow_version: pi.zod.string().regex(id).optional(),
     }),
-    async execute(_toolCallId, params) {
+    async execute(_toolCallId, params, _signal, _update, ctx) {
       const identifiers = [params.workspace, params.pane, params.worktree];
       if (identifiers.some(value => value !== undefined) && identifiers.some(value => !value)) throw new Error('Retry requires workspace, pane and worktree together');
       return observeLaunch({ 'ticket.id': params.ticket, ...(params.attempt ? { attempt: Number(params.attempt) } : {}) }, async prompting => {
@@ -455,6 +513,15 @@ export default function (pi: ExtensionAPI) {
           'factory', run, params.ticket, params.factory_run, '--attempt', attempt);
         if (params.dispatch !== planned.dispatch || !await Bun.file(planned.dispatch).exists() ||
             lstatSync(planned.outcome, { throwIfNoEntry: false })) throw new Error('Factory dispatch is missing, mismatched, or already has an outcome');
+        if (await hasStructuredPrefix(planned.dispatch)) {
+          const inspected = await inspectTicket(ctx.cwd, params.factory_run, run, params.ticket, attempt);
+          if (inspected.dispatch !== planned.dispatch || inspected.record !== planned.record ||
+              inspected.outcome !== planned.outcome || inspected.orchestrator !== params.name ||
+              inspected.branch !== params.branch || inspected.base !== params.base ||
+              inspected.run !== run || inspected.ticket !== params.ticket || inspected.attempt !== Number(attempt)) {
+            throw new Error('Structured ticket dispatch conflicts with launch identity or paths');
+          }
+        }
         if (params.worktree ? attempt === '1' : attempt !== '1' || lstatSync(planned.record, { throwIfNoEntry: false })) {
           throw new Error('Ticket delivery is already assigned or is a retry; inspect the recorded attempt and worktree before launching');
         }
