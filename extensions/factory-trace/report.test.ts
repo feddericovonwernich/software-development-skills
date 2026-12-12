@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { fileURLToPath } from 'node:url';
 import { compareReviews } from './report';
 
 const at = (ms: number) => new Date(ms).toISOString();
@@ -54,4 +55,28 @@ test('fresh usage includes only descendants of the review assignment', () => {
   const rows = [expected, handoff('fresh', 90), assignment, generation, later];
   expect(compareReviews(rows).pairs[0]?.seats[1]).toMatchObject({ elapsed_ms: 30, tokens: null, cost_usd: null });
   expect(compareReviews([...rows, agent]).pairs[0]?.seats[1]).toMatchObject({ elapsed_ms: 30, tokens: 5, cost_usd: 0.5 });
+});
+
+test('projected native usage excludes conflicting sessions without leaking raw values', () => {
+  const assignment = { ...row('contextual', 'factory.assignment', {
+    ...seat('contextual'), review_series_id: 'series', host_session_id: 'host',
+  }, 20, 50), traceId: 'trace' };
+  const agent = { id: 'agent', type: 'AGENT', traceId: 'trace', parentObservationId: assignment.id, sessionId: 'host' };
+  const generation = { id: 'matching', type: 'GENERATION', traceId: 'trace', parentObservationId: agent.id,
+    sessionId: 'host', usageDetails: { total: 5 }, costDetails: { total: 0.5 }, totalCost: 0.5 };
+  const conflict = { ...generation, id: 'wrong-host', sessionId: 'different-host', usageDetails: { total: 90 }, totalCost: 9 };
+  const malformed = { ...conflict, id: 'unsafe', sessionId: '/private/session.json',
+    input: 'private prompt', output: 'private response', metadata: { excerpt: 'private tool excerpt' } };
+  const absent = { ...generation, id: 'legacy', sessionId: undefined };
+  const data = [expected, assignment, agent, generation, absent, conflict, malformed];
+  const projection = fileURLToPath(new URL('./project-observations.jq', import.meta.url));
+  const result = Bun.spawnSync(['jq', '-ce', '--argjson', 'cursor', 'null', '-f', projection],
+    { stdin: Buffer.from(JSON.stringify({ data, meta: { cursor: null } })) });
+  expect(result.exitCode).toBe(0);
+  const projected = result.stdout.toString();
+  expect(projected).not.toContain('/private/session.json');
+  expect(projected).not.toContain('private prompt');
+  expect(projected).not.toContain('private response');
+  expect(projected).not.toContain('private tool excerpt');
+  expect(compareReviews(JSON.parse(projected).data).pairs[0]?.seats[0]).toMatchObject({ tokens: 10, cost_usd: 1 });
 });
