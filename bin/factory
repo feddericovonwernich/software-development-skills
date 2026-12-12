@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+import sys
+sys.dont_write_bytecode = True
+
+import argparse
+import importlib
+import json
+from pathlib import Path
+import pkgutil
+
+import factorylib
+from factorylib.core import Failure, json_safe, result
+
+
+class Parser(argparse.ArgumentParser):
+    def __init__(self, *args, **kwargs):
+        kwargs['allow_abbrev'] = False
+        super().__init__(*args, **kwargs)
+
+    def error(self, message):
+        raise Failure('usage', message)
+
+
+def main():
+    try:
+        parser = Parser(prog='factory', allow_abbrev=False)
+        parser.add_argument('--root', type=Path, default=Path.cwd())
+        domains = parser.add_subparsers(dest='domain', required=True)
+        for module in pkgutil.iter_modules(factorylib.__path__):
+            if module.name != 'core' and not module.name.startswith('_'):
+                importlib.import_module(f'factorylib.{module.name}').register(
+                    domains.add_parser(module.name, allow_abbrev=False))
+        args = parser.parse_args()
+        args.root = args.root.resolve()
+        data = args.handler(args)
+        report = data if isinstance(data, dict) and {'ok', 'violations', 'judgment_required', 'data'} <= data.keys() else result(data)
+        status = 0 if report['ok'] and not report['violations'] else 1
+    except Failure as exc:
+        status = 2 if exc.code == 'usage' else 1
+        report = result({}, violations=[{'code': exc.code, 'message': str(exc)}])
+    except OSError as exc:
+        status = 1
+        report = result({}, violations=[{'code': 'filesystem_error', 'message': str(exc)}])
+    try:
+        output = json.dumps(json_safe(report), ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError):
+        status = 1
+        output = json.dumps(result({}, violations=[{'code': 'invalid_output', 'message': 'Factory result contains unsupported data'}]))
+    print(output)
+    return status
+
+
+if __name__ == '__main__':
+    sys.exit(main())
