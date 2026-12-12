@@ -82,7 +82,7 @@ def _report_name(number):
     return f'final-verification-report{suffix}.md'
 
 
-def current_report(opened, brief, *, publishing=False):
+def current_report(opened, brief, *, publishing=False, observations=None):
     root = Path(opened['delivery_root'])
     reports = brief.get('reports', [])
     if not isinstance(reports, list) or any(brief.get(k) != opened[k] for k in ('record', 'run', 'ticket')):
@@ -90,6 +90,7 @@ def current_report(opened, brief, *, publishing=False):
     from .assignment import ownership
     history = ownership(opened, brief)
     current = None
+    boundary = 0
     for number, link in enumerate(reports, 1):
         owner = next(entry['owner'] for entry in reversed(history) if entry['after_reports'] < number)
         path = root / _report_name(number)
@@ -102,6 +103,12 @@ def current_report(opened, brief, *, publishing=False):
             raise Failure('invalid_report', 'Invalid verification report identity or disposition')
         from .handoff import _evidence
         _evidence(current.get('evidence', []), root)
+        position = link.get('after_rounds', 0)
+        if type(position) is not int or not boundary <= position <= len(brief['rounds']):
+            raise Failure('invalid_report', 'Invalid report round history')
+        boundary = position
+        if observations is not None:
+            observations.append((position, current))
     if not publishing and (root / _report_name(len(reports) + 1)).exists():
         raise Failure('invalid_report', 'Recover the unlinked report revision before proceeding')
     return current
@@ -179,7 +186,7 @@ def _publish(args):
             if relative != _report_name(len(links) + 1):
                 raise Failure('invalid_report', 'Use the next report revision and pinned writer')
             digest = publish_or_recover(target, render(fields, body))
-            links.append({'path': relative, 'sha256': digest})
+            links.append({'path': relative, 'sha256': digest, 'after_rounds': len(index['rounds'])})
             replace(brief, index, brief_body)
         return links[-1]
     current = root

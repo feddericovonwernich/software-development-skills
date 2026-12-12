@@ -273,7 +273,7 @@ def require_mutable(brief, path, fields, role, writer, opened, *, launching=Fals
             raise Failure('review_seats', 'Reviewer seat does not match the selected mode')
         from .review import producers
         inputs = retained_inputs(fields, Path(root))['inputs']
-        producers(fields, brief, brief['rounds'][:brief['rounds'].index(link)], Path(root), inputs)
+        producers(fields, brief, brief['rounds'][:brief['rounds'].index(link)], opened, inputs)
     if frozen and role not in _REVIEWERS:
         for later in brief['rounds'][brief['rounds'].index(link) + 1:]:
             if later in frozen:

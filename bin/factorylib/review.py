@@ -121,8 +121,9 @@ def _candidate_evidence(fields, inputs, reviews, production, first_seen, boundar
     return current, green
 
 
-def producers(fields, brief, links, root, inputs):
+def producers(fields, brief, links, opened, inputs):
     """Check the same ordered producer history before publication, launch and approval."""
+    root = Path(opened['delivery_root'])
     if any(brief.get(key) != fields[key] for key in ('record', 'run', 'ticket')):
         raise Failure('invalid_brief', 'Review is not linked to its ticket brief')
     if fields['gate'] in ('architecture', 'tests', 'final') and not fields.get('checklist') and not technical_digest(inputs):
@@ -154,7 +155,8 @@ def producers(fields, brief, links, root, inputs):
                 for entry in before['evidence']:
                     first_seen.setdefault(entry['sha256'], index)
                 if fields['gate'] == 'code':
-                    if prior['gate'] in ('code', 'final') and before.get('revision') != inputs.get('revision'):
+                    if (prior['gate'] in ('code', 'final', 'tests') and prior['scope'] != 'plan'
+                            and before.get('revision') != inputs.get('revision')):
                         boundary = index + 1
                     if (prior['gate'] == 'tests' and prior['scope'] != 'plan'
                             and fields['scope'] in (prior['scope'], 'cumulative')):
@@ -222,6 +224,18 @@ def producers(fields, brief, links, root, inputs):
         raise Failure('invalid_gate', 'Implementation must consume the current test decision and both verdicts')
     if inputs.get('producers', []) != originals:
         raise Failure('unaccepted_handoff', 'Binding must link the accepted producing originals in brief order')
+    if executable and brief.get('reports'):
+        from .artifact import current_report
+        reports = []
+        current_report(opened, brief, observations=reports)
+        for position, report in reports:
+            if position > len(links):
+                break  # Later closure attempts cannot rewrite this review's history.
+            for entry in report.get('evidence', []):
+                digest = entry['sha256']
+                if first_seen.get(digest, len(links)) >= position:
+                    first_seen[digest] = (-1 if report.get('revision', inputs.get('revision')) != inputs.get('revision')
+                                          else position)
     for entry in inputs['evidence']:
         first_seen.setdefault(entry['sha256'], len(links))
     correction = current = green = None
@@ -279,7 +293,7 @@ def check_round(path: Path, expected_binding=None):
     if str(path) not in links:
         raise Failure('invalid_brief', 'Review is not linked to its ticket brief')
     authors, history, provenance = producers(
-        fields, brief, links[:links.index(str(path))], Path(opened['delivery_root']), inputs)
+        fields, brief, links[:links.index(str(path))], opened, inputs)
     reviewer_writers = [latest[role]['writer'] for role in reviewers]
     if len(set(reviewer_writers)) != len(reviewer_writers) or authors.intersection(reviewer_writers):
         raise Failure('review_independence', 'Reviewers must be distinct and independent of authors, fixers and verifiers')

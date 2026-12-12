@@ -696,6 +696,26 @@ class FactoryClosureTest(HandoffFixture):
         self.check('light', [final], revision=final['revision'], checks=checks, **flags)
         self.done(ticket, 0)
 
+    def test_full_replay_excludes_preimplementation_baseline(self):
+        ticket, _ = self.tracked('Delivery', 'DEM-T-001')
+        self.base = self.head
+        before = self.bind('before', self.base, 'Pre-change count missing')
+        rounds = [self.review('architecture', inputs=before), self.review('tests', inputs=before)]
+        self.head = self.commit_summary('Display zero for empty runs\n')
+        inputs, log = self.bind('offline', self.head, 'Setup and count passed')
+        replay = self.retain('demo.log', f'{self.head}: displayed zero')
+        inputs['evidence'].extend([before[1], replay])
+        rounds.append(self.review('code', inputs=(inputs, log)))
+        self.gate(rounds[-1])
+        self.factory('run', 'resume-check', self.record)
+        checks = [dict(name='baseline', revision=self.base, status='passed', evidence=before[1]['path'])]
+        checks.extend(dict(name=name, revision=self.head, status='passed', evidence=log['path'])
+                      for name in ('setup', 'behavior'))
+        for observation, status in ((before[1], 1), (replay, 0)):
+            demo = dict(name='replay', revision=self.head, status='passed', evidence=observation['path'])
+            self.check('full', rounds, checks=[*checks, demo], status=status)
+            self.done(ticket, status)
+
     def test_light_green_tracks_candidate_not_filename_or_latest_binding(self):
         self.replacement_green('light')
 
@@ -711,6 +731,10 @@ class FactoryClosureTest(HandoffFixture):
         old = self.snapshot(self.test_file, bad, self.retain('bad.txt', 'Count includes header'))
         rejected = self.review(gate, mode=mode, inputs=old, writer='impl', reserve=True, verdict='REQUEST_CHANGES')
         self.gate(rejected, 1)
+        historical = self.retain('demo-old.log', 'Rejected summary displayed one')
+        self.report(status='BLOCKED', revision=rejected['revision'], evidence=[historical],
+                    checks=[dict(name='replay', revision=rejected['revision'], status='passed',
+                                 evidence=historical['path'])])
         copied = self.retain('recaptured.log', (self.delivery / bad['path']).read_text())
         stale = self.review(gate, mode=mode, inputs=self.snapshot(self.test_file, copied),
                             writer='impl', role='fixer', number=3)
@@ -718,7 +742,7 @@ class FactoryClosureTest(HandoffFixture):
         log = self.retain('new.log', 'Header excluded; setup and empty count passed')
         inputs, _ = self.snapshot(self.test_file, log)
         replay = self.retain('replay.log', 'Corrected summary on demo target: empty run displayed zero')
-        inputs['evidence'].extend([bad, copied, replay])
+        inputs['evidence'].extend([bad, copied, historical, replay])
         final = self.review(gate, mode=mode, inputs=(inputs, log), writer='impl', role='fixer', number=4)
         self.assertNotEqual(rejected['revision'], final['revision'])
         self.gate(final)
@@ -728,7 +752,8 @@ class FactoryClosureTest(HandoffFixture):
         self.check(mode, [*rounds, final], revision=final['revision'], checks=checks, status=1)
         self.done(ticket, 1)
         checks.append(dict(name='replay', status='passed', revision=final['revision'], evidence=replay['path']))
-        for name, observation in [('setup', bad), ('behavior', copied), ('replay', bad), ('replay', copied)]:
+        for name, observation in [('setup', bad), ('behavior', copied), ('replay', bad), ('replay', copied),
+                                  ('replay', historical)]:
             self.check(mode, [*rounds, final], revision=final['revision'], status=1,
                        checks=[{**c, 'evidence': observation['path']} if c['name'] == name else c for c in checks])
             self.done(ticket, 1)

@@ -272,7 +272,7 @@ def create(args):
             from .binding import inspect_binding
             from .review import producers
             inputs = inspect_binding(record, manifest, args.binding)['inputs']
-            producers(fields, brief_fields, brief_fields['rounds'], brief.parent, inputs)
+            producers(fields, brief_fields, brief_fields['rounds'], opened, inputs)
             fields['accepted_producers'] = inputs.get('producers', [])
             fields['prerequisites'] = prior
             from .gate import verify_predecessors
