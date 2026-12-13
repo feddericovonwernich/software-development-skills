@@ -1,0 +1,194 @@
+"""Evaluate retained run evidence without consulting the candidate checkout."""
+
+import json
+import math
+from collections import Counter
+from datetime import datetime
+from itertools import count
+from pathlib import Path
+
+from verification.core import event, events
+
+
+STATUSES = ("PASS", "FAIL", "BLOCKED", "INCONCLUSIVE", "INVALID")
+JUDGED_DIMENSIONS = ("environment", "process", "integrity", "recovery")
+
+
+def _retained_file(run, reference):
+    if not isinstance(reference, str) or not reference:
+        return None
+    relative = Path(reference)
+    if relative.is_absolute() or ".." in relative.parts:
+        return None
+    path = run / relative
+    try:
+        if path.resolve(strict=True) == run / relative and path.is_file():
+            return relative.as_posix()
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return None
+
+
+def _elapsed(launch, acceptance):
+    if not launch or not acceptance:
+        return None
+    try:
+        start, end = (datetime.fromisoformat(record["time"]) for record in (launch, acceptance))
+        if start.utcoffset() is not None and end.utcoffset() is not None and end >= start:
+            return (end - start).total_seconds()
+    except (KeyError, TypeError, ValueError):
+        pass
+    return None
+
+
+def _session_usage(path, session, project):
+    """Read only usage numbers from a retained, launch-bound OMP snapshot."""
+    try:
+        with path.open(encoding="utf-8") as source:
+            header = json.loads(source.readline())
+            if not isinstance(header, dict) or (header.get("type"), header.get("id"), header.get("cwd")) != (
+                "session", session, project
+            ):
+                return None
+            tokens, cost, assistants = 0, 0.0, 0
+            for line in source:
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                if row.get("type") != "message" or row["message"].get("role") != "assistant":
+                    continue
+                assistants += 1
+                usage = row["message"].get("usage") or {}
+                total = usage.get("totalTokens")
+                dollars = (usage.get("cost") or {}).get("total")
+                if tokens is not None:
+                    tokens = tokens + total if type(total) is int and total >= 0 else None
+                if cost is not None:
+                    if type(dollars) in (int, float) and 0 <= dollars < math.inf:
+                        cost += dollars
+                    else:
+                        cost = None
+            return (tokens if assistants else None,
+                    cost if assistants and cost is not None and math.isfinite(cost) else None)
+    except (OSError, ValueError, KeyError, AttributeError, OverflowError):
+        return None
+
+
+def _usage_metrics(run, references, launch, project):
+    unknown = {"omp_session_tokens": None, "omp_session_cost_usd": None, "omp_session_evidence": None}
+    session = launch.get("session") if launch and launch.get("project") == project else None
+    if not session:
+        return unknown
+    match = None
+    for reference in references:
+        if Path(reference).suffix != ".jsonl":
+            continue
+        usage = _session_usage(run / reference, session, project)
+        if usage is not None:
+            if match is not None:
+                return unknown  # Do not sum or guess between overlapping snapshots.
+            match = {
+                "omp_session_tokens": usage[0],
+                "omp_session_cost_usd": usage[1],
+                "omp_session_evidence": reference,
+            }
+    return match if match is not None else unknown
+
+
+def report(run, manifest, assessment):
+    """Record an independent assessment; refuse unsupported PASS claims."""
+    run = run.resolve()
+    if not isinstance(assessment, dict) or assessment.get("verdict") not in STATUSES:
+        raise ValueError("assessment verdict is required")
+    verdict = assessment["verdict"]
+    summary = assessment.get("summary")
+    if not isinstance(summary, str) or not summary.strip():
+        raise ValueError("assessment summary is required")
+    dimensions = {key: assessment.get(key) for key in JUDGED_DIMENSIONS}
+    for key, value in dimensions.items():
+        if value not in STATUSES and not (key == "recovery" and value == "NOT_EXERCISED"):
+            raise ValueError(f"invalid assessment dimension: {key}")
+    references = assessment.get("evidence")
+    if not isinstance(references, list) or not references:
+        raise ValueError("assessment evidence must be a nonempty list of retained relative files")
+    evidence = dict.fromkeys(_retained_file(run, reference) for reference in references)
+    if None in evidence:
+        raise ValueError("assessment evidence must reference retained relative files")
+
+    ledger = events(run)
+    latest = {entry["kind"]: entry for entry in ledger}
+    acceptance, launch = latest.get("acceptance"), latest.get("launch")
+    tally = Counter(entry["kind"] for entry in ledger)
+    assisted = bool(tally["intervention"] or tally["intervention_intent"])
+    dimensions["product"] = "INCONCLUSIVE"
+    accepted = None
+    if acceptance:
+        reference = _retained_file(run, acceptance.get("evidence"))
+        passed, revision = acceptance.get("passed"), acceptance.get("revision")
+        if reference and type(passed) is bool and isinstance(revision, str) and revision:
+            dimensions["product"] = "PASS" if passed else "FAIL"
+            accepted = {"passed": passed, "revision": revision, "evidence": reference}
+    dimensions["autonomy"] = "FAIL" if assisted else "PASS" if launch else "INCONCLUSIVE"
+
+    if verdict == "PASS":
+        required = ["environment", "process", "integrity", "product"]
+        if manifest["mode"] == "qualification":
+            required.append("autonomy")
+        unsupported = [key for key in required if dimensions[key] != "PASS"]
+        if dimensions["recovery"] not in ("PASS", "NOT_EXERCISED"):
+            unsupported.append("recovery")
+        if unsupported:
+            raise ValueError(f"PASS requires positive evidence for: {', '.join(unsupported)}")
+
+    metrics = {
+        "launch_to_acceptance_seconds": _elapsed(launch, acceptance),
+        "observations": tally["observation"],
+        "customer_messages": tally["customer"],
+        "intervention_intents": tally["intervention_intent"],
+        "interventions": tally["intervention"],
+        **_usage_metrics(run, evidence, launch, manifest["project"]),
+    }
+    # Measurements describe the run; they do not establish efficiency without a comparison.
+    dimensions["efficiency"] = "MEASURED" if any(metrics[key] is not None for key in (
+        "launch_to_acceptance_seconds", "omp_session_tokens", "omp_session_cost_usd"
+    )) else "INCONCLUSIVE"
+    if accepted:
+        evidence[accepted["evidence"]] = None
+    for entry in ledger:
+        if entry["kind"] == "observation":
+            reference = _retained_file(run, entry.get("evidence"))
+            if reference:
+                evidence[reference] = None
+    payload = {
+        "manifest": manifest,
+        "installed_build": latest.get("installed", {}).get("build"),
+        "verdict": verdict,
+        "summary": summary,
+        "dimensions": dimensions,
+        "acceptance": accepted,
+        "evidence": list(evidence),
+        "findings": assessment.get("findings", []),
+    }
+
+    # Exclusive versions also preserve incomplete writes if an earlier report was interrupted.
+    root = run / "reports"
+    root.mkdir(exist_ok=True)
+    if root.is_symlink():
+        raise ValueError("reports directory cannot be a symlink")
+    for version in count(1):
+        directory = root / f"{version:04d}"
+        try:
+            directory.mkdir()
+            break
+        except FileExistsError:
+            continue
+    payload.update(version=version, path=(directory / "report.json").relative_to(run).as_posix(),
+                   metrics_path=(directory / "metrics.json").relative_to(run).as_posix())
+    metrics_json = json.dumps(metrics, indent=2, allow_nan=False) + "\n"
+    report_json = json.dumps(payload, indent=2, allow_nan=False) + "\n"
+    with (directory / "metrics.json").open("x", encoding="utf-8") as output:
+        output.write(metrics_json)
+    with (directory / "report.json").open("x", encoding="utf-8") as output:
+        output.write(report_json)
+    event(run, "report", verdict=verdict, path=payload["path"])
+    return payload
