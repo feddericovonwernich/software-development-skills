@@ -38,8 +38,23 @@ class ExerciseTest(unittest.TestCase):
         self.assertEqual(ex.build(self.project), installed['build'])
         with self.assertRaisesRegex(ValueError, 'already attempted'):
             self.command('install')
+        with self.assertRaisesRegex(ValueError, 'observe'):
+            self.command('accept', checkout=self.project)
+        event(self.run, 'launch', workspace='unused', pane='unused')
+        event(self.run, 'observation', identity_verified=True)
+        event(self.run, 'customer')
+        event(self.run, 'started')
+        with self.assertRaisesRegex(ValueError, 'observe'):
+            self.command('accept', checkout=self.project)
+        event(self.run, 'observation', identity_verified=True)
         with self.assertRaisesRegex(ValueError, 'checkout'):
             self.command('accept', checkout=self.root)
+        stale = self.root / 'stale'
+        ex.git(self.project, 'worktree', 'add', '-q', '--detach', str(stale))
+        stale.rename(self.root / 'original')
+        ex.git(self.root, 'init', '-q', str(stale))
+        with self.assertRaisesRegex(ValueError, 'checkout'):
+            self.command('accept', checkout=stale)
         (self.project / 'wordcount.py').write_text('import sys\nprint(len(sys.stdin.read().split()))\n')
         ex.git(self.project, 'add', 'wordcount.py')
         ex.git(self.project, 'commit', '-qm', 'Wordcount')
@@ -47,12 +62,20 @@ class ExerciseTest(unittest.TestCase):
         assessment = self.run / 'assessment.json'
         assessment.write_text(json.dumps(dict(verdict='PASS', process='PASS', recovery='NOT_EXERCISED',
                                                environment='PASS', integrity='PASS', evidence=['manifest.json'],
-                                               summary='Product only, no observed factory execution')))
-        with self.assertRaisesRegex(ValueError, 'missing launch'):
-            self.command('report', assessment=assessment)
-        assessment.write_text(assessment.read_text().replace('PASS', 'INCONCLUSIVE'))
+                                               summary='Verified request and observed delivery')))
         report = self.command('report', assessment=assessment)
         self.assertEqual(report['dimensions']['product'], 'PASS')
+        (self.project / 'wordcount.py').write_text('print(0)')
+        with self.assertRaisesRegex(ValueError, 'changed since acceptance'):
+            self.command('report', assessment=assessment)
+
+    def test_cleanup_preserves_report(self):
+        self.command('install')
+        assessment = self.run / 'assessment.json'
+        assessment.write_text(json.dumps(dict(verdict='INCONCLUSIVE', process='INCONCLUSIVE', recovery='NOT_EXERCISED',
+                                               environment='PASS', integrity='INCONCLUSIVE', evidence=['manifest.json'],
+                                               summary='No factory execution')))
+        report = self.command('report', assessment=assessment)
         self.command('cleanup')
         self.assertFalse(self.project.exists())
         self.assertTrue((self.run / report['path']).is_file())
@@ -72,7 +95,13 @@ class ExerciseTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'reconcile'):
             self.command('launch')
         event(self.run, 'launch', workspace='unused', pane='unused')
-        event(self.run, 'start_intent')
+        with patch('verification.live.send', side_effect=ValueError('not ready')):
+            with self.assertRaisesRegex(ValueError, 'not ready'):
+                self.command('start')
+        with patch('verification.live.send', side_effect=ValueError('still not ready')):
+            with self.assertRaisesRegex(ValueError, 'still not ready'):
+                self.command('start')
+        event(self.run, 'customer_intent', message='possibly-sent')
         with self.assertRaisesRegex(ValueError, 'already attempted'):
             self.command('start')
         event(self.run, 'started')

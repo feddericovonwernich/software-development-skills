@@ -53,7 +53,8 @@ class ReportTests(unittest.TestCase):
         self.launch()
         event(self.run_dir, "customer_intent")
         event(self.run_dir, "customer")
-        event(self.run_dir, "observation", evidence=self.retain("observation.json", "{}"))
+        event(self.run_dir, "started")
+        event(self.run_dir, "observation", identity_verified=True, evidence=self.retain("observation.json", "{}"))
         self.accept()
         result = self.write_report(findings=["Retained a predefined customer answer."])
         metrics = self.read_json(result["metrics_path"])
@@ -78,7 +79,9 @@ class ReportTests(unittest.TestCase):
                 {"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall"}],
                  "usage": {"input": 12, "cacheRead": 4, "output": 2, "cost": {"total": 0.01}}}}]
         (folder / "session.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
-        metrics = self.read_json(self.write_report(verdict="BLOCKED")["metrics_path"])
+        report_data = self.write_report(verdict="BLOCKED")
+        self.assertEqual(report_data["dimensions"]["autonomy"], "INCONCLUSIVE")
+        metrics = self.read_json(report_data["metrics_path"])
         self.assertEqual([metrics["coordinator_" + key] for key in ("turns", "tool_calls", "input", "cache_read", "output", "cost_usd")],
                          [1, 1, 12, 4, 2, 0.01])
         self.assertNotIn("private title", json.dumps(metrics))
@@ -132,6 +135,9 @@ class ReportTests(unittest.TestCase):
 
     def test_omp_usage_requires_one_retained_snapshot_bound_to_launch(self):
         self.launch()
+        event(self.run_dir, "customer")
+        event(self.run_dir, "started")
+        event(self.run_dir, "observation", identity_verified=True)
         self.accept()
         project = self.manifest["project"]
         usage = {"totalTokens": 4, "cost": {"total": 0.125}}

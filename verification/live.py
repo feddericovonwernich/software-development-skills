@@ -233,7 +233,7 @@ def _git(checkout, *args):
     return result.stdout
 
 
-def _checkouts(project):
+def checkouts(project):
     top, common = _git(project, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir').splitlines()
     if top != str(project) or project.resolve() != project:
         raise ValueError('Assigned project is not a canonical Git checkout')
@@ -268,7 +268,7 @@ def _snapshot(run, project, run_id, observation):
     records = []
     skipped = []
     try:
-        for checkout in _checkouts(project):
+        for checkout in checkouts(project):
             source = checkout / '.sdlc/orchestrations' / run_id
             if source.resolve() != source or not source.is_dir():
                 continue

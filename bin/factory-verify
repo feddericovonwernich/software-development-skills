@@ -14,7 +14,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from verification import exercise as ex, live, report, wordcount
-from verification.core import event
+from verification.core import event, observed_delivery
 
 
 def arguments():
@@ -66,11 +66,11 @@ def execute(args, run):
                 raise ValueError('acceptance not bound to this checkout')
             if hashlib.sha256((run / accepted['evidence']).read_bytes()).hexdigest() != accepted['evidence_sha256']:
                 raise ValueError('acceptance evidence changed')
-            if not any(e['kind'] == 'observation' and e.get('identity_verified') for e in history):
-                raise ValueError('no verified observation of the launched agent')
+            if not observed_delivery(history[:history.index(final)]):
+                raise ValueError('acceptance must follow observed delivery')
             if m['tooling'] != ex.fingerprint():
                 raise ValueError('verification tooling changed')
-            if checkout not in ex.checkouts(project) or ex.git(checkout, 'rev-parse', 'HEAD') != accepted['revision'] or ex.git(checkout, 'status', '--porcelain'):
+            if checkout not in live.checkouts(project) or ex.git(checkout, 'rev-parse', 'HEAD') != accepted['revision'] or ex.git(checkout, 'status', '--porcelain'):
                 raise ValueError('delivery changed since acceptance')
             verify_build(project, history)
         return report.report(run, m, assessment)
@@ -95,7 +95,9 @@ def execute(args, run):
         return ex.cleanup(run, project, history)
     if action == 'accept':
         checkout = args.checkout.resolve(strict=True)
-        if checkout not in ex.checkouts(project) or (checkout / 'wordcount.py').is_symlink():
+        if not observed_delivery(history):
+            raise ValueError('observe the submitted customer request before acceptance')
+        if checkout not in live.checkouts(project) or (checkout / 'wordcount.py').is_symlink():
             raise ValueError('expected original delivery checkout and local script')
         if ex.git(checkout, 'status', '--porcelain'):
             raise ValueError('accept the committed delivery on a clean worktree')
@@ -117,9 +119,8 @@ def execute(args, run):
     if 'launch' not in kinds:
         raise ValueError('launch first')
     if action == 'start':
-        if 'start_intent' in kinds:
+        if 'customer_intent' in kinds or 'started' in kinds:
             raise ValueError('initial submission already attempted')
-        event(run, 'start_intent')
         result = live.send(run, m, wordcount.prompt())
         event(run, 'started')
         return result

@@ -7,7 +7,7 @@ from datetime import datetime
 from itertools import count
 from pathlib import Path
 
-from verification.core import event, events
+from verification.core import event, events, observed_delivery
 
 
 STATUSES = ("PASS", "FAIL", "BLOCKED", "INCONCLUSIVE", "INVALID")
@@ -164,7 +164,7 @@ def report(run, manifest, assessment):
         if reference and type(passed) is bool and isinstance(revision, str) and revision:
             dimensions["product"] = "PASS" if passed else "FAIL"
             accepted = {"passed": passed, "revision": revision, "evidence": reference}
-    dimensions["autonomy"] = "FAIL" if assisted else "PASS" if launch else "INCONCLUSIVE"
+    dimensions["autonomy"] = "FAIL" if assisted else "PASS" if observed_delivery(ledger) else "INCONCLUSIVE"
 
     if verdict == "PASS":
         required = ["environment", "process", "integrity", "product"]
