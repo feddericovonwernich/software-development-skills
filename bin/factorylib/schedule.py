@@ -240,7 +240,12 @@ def inspect(args):
     available = max(0, limit - len(active))
     resumed = {}
     judgments = ['Verify scope, dependency evidence, authorization, external holds and business priority independently.']
-    for record, attempt, dispatch_sha, outcome_sha in getattr(args, 'resume_blocked', ()):
+    resumes = list(getattr(args, 'resume_blocked', ()))
+    for ticket in getattr(args, 'resume_journal', ()):
+        from .journal import _accepted
+        prior = _accepted(args.root, ticket)
+        resumes.append((prior['delivery_record'], str(prior['attempt']), prior['dispatch_sha256'], prior['outcome_sha256']))
+    for record, attempt, dispatch_sha, outcome_sha in resumes:
         opened = layout('open', record)
         identifier = opened['ticket']
         item = by_id.get(identifier)
@@ -341,6 +346,7 @@ def register(parser):
     action = actions.add_parser('check')
     action.add_argument('manifest')
     action.add_argument('--ticket', action='append', required=True)
+    action.add_argument('--resume-journal', action='append', default=[], metavar='TICKET')
     action.add_argument('--resume-blocked', action='append', nargs=4, default=[],
                         metavar=('RECORD', 'ATTEMPT', 'DISPATCH_SHA', 'OUTCOME_SHA'))
     action.set_defaults(handler=check)

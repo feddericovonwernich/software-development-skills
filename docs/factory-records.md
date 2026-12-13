@@ -114,6 +114,23 @@ The current factory-assigned ticket owner names the blocker, impact, missing pro
 
 The two writes are not a transaction. On error or interruption inspect the brief, report, claim and exact outcome before retrying. If only the report step succeeded, resume with the same owner, attempt, body and evidence; preserve the original. Reconcile an existing outcome instead of overwriting it. Stop on conflicts or uncertain ownership. Verify both originals and retain the outcome digest independently before scheduling.
 
+### Coordinator journal
+
+Only the `schedule acquire` owner in the planning checkout can use `journal`. Keep distinct saved results per attempt in ignored coordinator scratch. Supply a Markdown body without frontmatter describing the approved checkpoint, scope, constraints and separate commit, push, PR and external-effect authorities. Initialize only a new run. Never overwrite a prior index; continue its existing `assignment reconcile-ticket` procedure with independently retained digests.
+
+```sh
+"$F" --root "$PLANNING" journal init --body "$SCOPE"
+# Save successful assignment prepare-ticket or prepare-replacement stdout as PREPARED.
+"$F" --root "$PLANNING" journal pin "$PREPARED"
+# Only now reserve and launch. After the original arrives:
+"$F" --root "$PLANNING" journal inspect "$ID" --attempt "$ATTEMPT" > "$INSPECTION"
+# Read the snapshot and independently verify authorship, meaning, rounds, report and evidence.
+"$F" --root "$PLANNING" journal accept "$INSPECTION" --accept
+"$F" --root "$PLANNING" journal reconcile "$ID" --attempt "$ATTEMPT" > "$RECONCILIATION"
+```
+
+Stop on any failure. Pinning compares the original against the saved preparation before recording its identity, paths and digest. Inspection does not accept anything. Acceptance rechecks the saved observation against the pinned dispatch, claim, delivery locator, brief, linked report and outcome. Reconciliation uses the retained digests and returns the `assignment reconcile-ticket` result for blocked replacement. Neither acceptance nor reconciliation frees capacity, resolves effects or authorizes further work. Retry unchanged inputs only; never replace a pin or refresh a suspect observation to make it match.
+
 ### Schedule a selected set
 
 The scheduling manifest requires `limit`, `tickets`, and `holds`. For each fresh candidate give the `project` slug and ticket `id`. The CLI reads status, queue and confirmation and compares the ticket, intake and project note with the planning checkout's HEAD. `prepare-ticket` repeats this even if the project was omitted. Check approval and any required merge proof separately. Supply Boolean `active`, `pi_authorized`, plus `dependencies`, `writes`, and `effects` lists. Dependency entries are `{ "id": "...", "verified": true }`; `writes` are absolute literal paths. Holds are `{ "attempt": "...", "effects": [...], "state": "unknown|resolved" }`. For external state or blocked recovery without `project`, provide the reconciled `status`, `queue`, `confirmed` and `planning_verified` values.
@@ -131,7 +148,9 @@ The scheduling manifest requires `limit`, `tickets`, and `holds`. For each fresh
 
 ### Blocked replacement
 
-Refresh the scheduling snapshot. Save the successful reconciliation JSON in ignored factory scratch using independently retained factory-index digests. Check the entire selection against the planning checkout:
+Refresh the scheduling snapshot. With the managed journal, save `journal reconcile` as above and run `schedule check MANIFEST --ticket ID --resume-journal ID` against the planning checkout. Repeat `--resume-journal` for each selected Blocked ticket. This reads the latest accepted attempt and applies the same blocked checks without copying digests.
+
+For a prior unmanaged index, save the following `assignment reconcile-ticket` result in ignored factory scratch and check the entire selection against the planning checkout:
 
 ```sh
 "$F" --root "$PLANNING" assignment reconcile-ticket "$FACTORY_RUN" "$RUN" "$ID" \
@@ -159,7 +178,7 @@ The command repeats the selected ticket's scheduling and blocked checks against 
 "$F" --root "$PLANNING" assignment inspect-ticket "$FACTORY_RUN" "$RUN" "$ID" --attempt "$NEXT"
 ```
 
-Binding verifies the selected originals and generates the `answer_binding` object in dispatch frontmatter. Inspection rechecks that binding; it does not judge applicability, reserve a launch or transfer ownership. Stop on mismatch and obtain any missing decision. Retain the published dispatch digest in the index before reservation and handover.
+Binding verifies the selected originals and generates the `answer_binding` object in dispatch frontmatter. Inspection rechecks that binding; it does not judge applicability, reserve a launch or transfer ownership. Stop on mismatch and obtain any missing decision. For this exception verify the inspection digest against the saved binding result and use the successful `assignment inspect-ticket` JSON as `journal pin` input before reservation and handover.
 
 ### Process feedback
 
