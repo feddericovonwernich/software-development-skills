@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""External installed-factory verification. Run from a development checkout."""
+import argparse
+from datetime import datetime, timezone
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from verification import exercise as ex, live, report, wordcount
+from verification.core import event
+
+
+def arguments():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest='action', required=True)
+    commands.add_parser('preflight')
+    create = commands.add_parser('create')
+    create.add_argument('--candidate', default='HEAD')
+    create.add_argument('--scenario', choices=['wordcount'], default='wordcount')
+    create.add_argument('--mode', choices=['qualification', 'diagnostic', 'regression'], default='qualification')
+    create.add_argument('--regression', type=Path)
+    create.add_argument('--limit-seconds', type=int, default=3600)
+    for name in ('install', 'inspect', 'launch', 'start', 'observe', 'resume', 'answer', 'intervene', 'accept', 'report', 'cleanup'):
+        p = commands.add_parser(name)
+        p.add_argument('run')
+        if name == 'observe':
+            p.add_argument('--seconds', type=int, default=0)
+        if name in ('answer', 'intervene'):
+            p.add_argument('text')
+        if name == 'accept':
+            p.add_argument('--checkout', type=Path, required=True)
+        if name == 'report':
+            p.add_argument('--assessment', type=Path, required=True)
+        if name == 'cleanup':
+            p.add_argument('--confirm', action='store_true', required=True, help='all participants stopped; originals retained; deletion authorized')
+    return parser.parse_args()
+
+
+def execute(args, run):
+    m, history = ex.load(run)
+    project = Path(m['project'])
+    kinds = {e['kind'] for e in history}
+    action = args.action
+    if action == 'inspect':
+        return dict(manifest=m, events=history)
+    if action == 'report':
+        assessment = json.loads(args.assessment.read_text())
+        if not isinstance(assessment, dict):
+            raise ValueError('expected assessment object')
+        if assessment.get('verdict') == 'PASS':
+            if not {'launch', 'started', 'observation', 'accepted_checkout'} <= kinds:
+                raise ValueError('missing launch, customer request, observation or acceptance')
+            accepted = next(e for e in reversed(history) if e['kind'] == 'accepted_checkout')
+            checkout = Path(accepted['checkout'])
+            final = next((e for e in reversed(history) if e['kind'] == 'acceptance'), None)
+            if not final:
+                raise ValueError('missing original acceptance')
+            if not accepted['passed'] or any(accepted[k] != final[k] for k in ('revision', 'passed', 'evidence')):
+                raise ValueError('acceptance not bound to this checkout')
+            if hashlib.sha256((run / accepted['evidence']).read_bytes()).hexdigest() != accepted['evidence_sha256']:
+                raise ValueError('acceptance evidence changed')
+            if not any(e['kind'] == 'observation' and e.get('identity_verified') for e in history):
+                raise ValueError('no verified observation of the launched agent')
+            if m['tooling'] != ex.fingerprint():
+                raise ValueError('verification tooling changed')
+            if checkout not in ex.checkouts(project) or ex.git(checkout, 'rev-parse', 'HEAD') != accepted['revision'] or ex.git(checkout, 'status', '--porcelain'):
+                raise ValueError('delivery changed since acceptance')
+            verify_build(project, history)
+        return report.report(run, m, assessment)
+    if 'cleanup_intent' in kinds:
+        raise ValueError('cleanup attempted; inspect retained evidence')
+    if action == 'resume':
+        result = dict(manifest=m, events=history, tooling_matches=ex.fingerprint() == m['tooling'])
+        if 'installed' in kinds:
+            verify_build(project, history)
+            result['worktrees'] = list(map(str, ex.checkouts(project)))
+        if 'launch' in kinds:
+            result['current'] = live.observe(run, m, 0)
+        return result
+    if ex.fingerprint() != m['tooling']:
+        raise ValueError('verifier changed; resume with original version')
+    if action == 'install':
+        if 'install_intent' in kinds:
+            raise ValueError('installation already attempted; inspect before proceeding')
+        return ex.install(run, m)
+    verify_build(project, history)
+    if action == 'cleanup':
+        return ex.cleanup(run, project, history)
+    if action == 'accept':
+        checkout = args.checkout.resolve(strict=True)
+        if checkout not in ex.checkouts(project) or (checkout / 'wordcount.py').is_symlink():
+            raise ValueError('expected original delivery checkout and local script')
+        if ex.git(checkout, 'status', '--porcelain'):
+            raise ValueError('accept the committed delivery on a clean worktree')
+        ex.git(checkout, 'ls-files', '--error-unmatch', 'wordcount.py')
+        result = wordcount.accept(run, m, checkout)
+        event(run, 'accepted_checkout', checkout=str(checkout), evidence_sha256=hashlib.sha256((run / result['evidence']).read_bytes()).hexdigest(), **result)
+        return result
+    if action == 'observe':
+        if 'launch' not in kinds or not 0 <= args.seconds <= 300:
+            raise ValueError('launch first; observation wait must be 0..300 seconds')
+        return live.observe(run, m, args.seconds)
+    if (datetime.now(timezone.utc) - datetime.fromisoformat(m['created'])).total_seconds() >= m['limit_seconds']:
+        raise ValueError('exercise input deadline reached; inspect and report')
+    if action == 'launch':
+        if 'launch_intent' in kinds or 'launch' in kinds:
+            raise ValueError('launch already attempted; reconcile instead of relaunching')
+        event(run, 'preflight', **ex.prerequisites(m['models']))
+        return live.launch(run, m)
+    if 'launch' not in kinds:
+        raise ValueError('launch first')
+    if action == 'start':
+        if 'start_intent' in kinds:
+            raise ValueError('initial submission already attempted')
+        event(run, 'start_intent')
+        result = live.send(run, m, wordcount.prompt())
+        event(run, 'started')
+        return result
+    if 'started' not in kinds or not args.text.strip():
+        raise ValueError('need a submitted request and nonempty response')
+    if action == 'intervene' and m['mode'] != 'diagnostic':
+        if not any(e['kind'] == 'report' and e['verdict'] != 'PASS' for e in history):
+            raise ValueError('record non-PASS before diagnostic assistance')
+    return live.send(run, m, args.text, intervention=action == 'intervene')
+
+
+def verify_build(project, history):
+    installed = next((e for e in history if e['kind'] == 'installed'), None)
+    if not installed or ex.build(project) != installed['build']:
+        raise ValueError('missing or changed installed build')
+
+
+def main(args):
+    if args.action == 'create':
+        return ex.create(args)
+    if args.action == 'preflight':
+        models = json.loads((ex.ROOT / 'bin/factory-models.json').read_text())
+        return {**live.preflight(models['factoryOrchestrator']), **ex.prerequisites(models)}
+    if not re.fullmatch('[0-9a-f]{32}', args.run):
+        raise ValueError('expected verification ID')
+    run = ex.RUNS / args.run
+    if run.is_symlink():
+        raise ValueError('invalid verification root')
+    with (run / '.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return execute(args, run)
+
+
+if __name__ == '__main__':
+    os.umask(0o077)
+    try:
+        result = main(arguments())
+        print(json.dumps(result))
+        if isinstance(result, dict) and result.get('passed') is False:
+            sys.exit(1)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        sys.exit(json.dumps({'error': str(error)}))

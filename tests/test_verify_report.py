@@ -69,6 +69,20 @@ class ReportTests(unittest.TestCase):
         final = events(self.run_dir)[-1]
         self.assertEqual((final["kind"], final["verdict"], final["path"]), ("report", "PASS", result["path"]))
 
+    def test_coordinator_metrics_ignore_title_and_never_export_content(self):
+        self.launch()
+        folder = Path(self.manifest["project"]) / ".software-factory/verification-sessions" / self.manifest["id"]
+        folder.mkdir(parents=True)
+        rows = [{"type": "title", "title": "private title"},
+                {"type": "session", "id": "launched-session", "cwd": self.manifest["project"]},
+                {"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall"}],
+                 "usage": {"input": 12, "cacheRead": 4, "output": 2, "cost": {"total": 0.01}}}}]
+        (folder / "session.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+        metrics = self.read_json(self.write_report(verdict="BLOCKED")["metrics_path"])
+        self.assertEqual([metrics["coordinator_" + key] for key in ("turns", "tool_calls", "input", "cache_read", "output", "cost_usd")],
+                         [1, 1, 12, 4, 2, 0.01])
+        self.assertNotIn("private title", json.dumps(metrics))
+
     def test_pass_requires_acceptance_and_each_applicable_judgment(self):
         self.launch()
         with self.assertRaisesRegex(ValueError, "product"):

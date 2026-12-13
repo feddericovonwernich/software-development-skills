@@ -95,6 +95,42 @@ def _usage_metrics(run, references, launch, project):
     return match if match is not None else unknown
 
 
+def _coordinator_metrics(run, manifest, launch, ledger):
+    """Snapshot numeric coordinator usage only; never copy prompts or tool output."""
+    project = Path(manifest["project"])
+    result = dict(coordinator_turns=None, coordinator_tool_calls=None, coordinator_input=None,
+                  coordinator_cache_read=None, coordinator_output=None, coordinator_cost_usd=None,
+                  wall_seconds=_elapsed({"time": manifest["created"]}, ledger[-1]) if ledger else None)
+    if not launch or launch.get("project") != str(project):
+        return result
+    root = project / ".software-factory/verification-sessions" / manifest["id"]
+    if root.resolve() != root or not root.is_dir():
+        return result
+    files = list(root.rglob("*.jsonl"))
+    if len(files) != 1 or files[0].resolve() != files[0]:
+        return result
+    try:
+        with files[0].open() as stream:
+            rows = (json.loads(line) for line in stream if line.strip())
+            header = next(row for row in rows if row["type"] == "session")
+            if header["id"] != launch["session"] or header["cwd"] != str(project):
+                return result
+            messages = [r["message"] for r in rows if r["type"] == "message" and r["message"]["role"] == "assistant"]
+        if not messages:
+            return result
+        result["coordinator_turns"] = len(messages)
+        result["coordinator_tool_calls"] = sum(c["type"] == "toolCall" for m in messages for c in m["content"])
+        for field, key in (("input", "input"), ("cache_read", "cacheRead"), ("output", "output"), ("cost_usd", "cost")):
+            values = [m.get("usage", {}).get(key) for m in messages]
+            if key == "cost":
+                values = [(v or {}).get("total") for v in values]
+            if all(type(v) in (int, float) and math.isfinite(v) and v >= 0 for v in values):
+                result["coordinator_" + field] = sum(values)
+    except (OSError, StopIteration, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return result
+
+
 def report(run, manifest, assessment):
     """Record an independent assessment; refuse unsupported PASS claims."""
     run = run.resolve()
@@ -147,10 +183,11 @@ def report(run, manifest, assessment):
         "intervention_intents": tally["intervention_intent"],
         "interventions": tally["intervention"],
         **_usage_metrics(run, evidence, launch, manifest["project"]),
+        **_coordinator_metrics(run, manifest, launch, ledger),
     }
     # Measurements describe the run; they do not establish efficiency without a comparison.
     dimensions["efficiency"] = "MEASURED" if any(metrics[key] is not None for key in (
-        "launch_to_acceptance_seconds", "omp_session_tokens", "omp_session_cost_usd"
+        "launch_to_acceptance_seconds", "omp_session_tokens", "omp_session_cost_usd", "coordinator_turns"
     )) else "INCONCLUSIVE"
     if accepted:
         evidence[accepted["evidence"]] = None

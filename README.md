@@ -72,6 +72,10 @@ Use the planning workspace for vault checks and the exact implementation checkou
 
 Commands return JSON with `ok`, `violations`, `judgment_required` and `data`. Exit 0 means structural success, 1 a failed check or operation, and 2 a usage error. Resolve violations and independently assess confirmation, evidence and review scope. A pass never grants approval or authorizes a transition, commit, push, PR or merge.
 
+## Verify the factory itself
+
+From a factory development checkout, load [software-factory-verification](skills/factory-maintenance/software-factory-verification/SKILL.md) before a live exercise. `bin/factory-verify --help` lists the external verifier's commands. Its private acceptance cases, skill and tooling are not installed in customer projects. Keep `.sdlc/verifications/` local: it may contain customer decisions, agent output and operational evidence.
+
 ## Process feedback
 
 The [Software Factory Engineering Constitution](skills/software-development/software-factory-orchestrator/references/engineering-constitution.md) guides factory changes and blocker diagnosis. It explains which decisions belong to agents and which operations the factory should enforce.

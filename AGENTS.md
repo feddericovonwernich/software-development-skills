@@ -4,6 +4,8 @@ This repository contains reusable software-development skills and a local softwa
 
 Before changing the factory or diagnosing a blocker, read the [Software Factory Engineering Constitution](skills/software-development/software-factory-orchestrator/references/engineering-constitution.md). Keep judgment with people and models. Move repeatable mechanics into shared tooling, enforce invariants and design safe recovery rather than relying on longer prompts.
 
+**External verifier:** before planning, conducting, resuming or diagnosing live factory verification, always load [software-factory-verification](skills/factory-maintenance/software-factory-verification/SKILL.md), including after compaction or session replacement. Work from this development checkout, not the customer repository.
+
 ## Where to look
 
 - `skills/software-development/`: canonical skills, with each skill's `SKILL.md` and supporting templates or references.

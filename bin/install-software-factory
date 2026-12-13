@@ -42,6 +42,8 @@ def selected(name):
         return False
     if any(p.lower().endswith((".env", ".pem", ".key")) or p.lower().startswith((".env", "secret", "credential")) for p in parts):
         return False
+    if parts[:2] == ("skills", "factory-maintenance") or name == "bin/factory-verify":
+        return False
     if parts[0] == "docs":
         return name in GUIDES
     return (parts[0] in RUNTIME and len(parts) > 1 or name in POLICIES or

@@ -1,2 +1,4 @@
 /.sdlc/orchestrations/
+/.sdlc/verifications/
+/verification/__pycache__/
 /extensions/factory-trace/node_modules/

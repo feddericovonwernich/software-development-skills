@@ -180,9 +180,13 @@ esac
 
     def test_plain_omp_discovers_installed_and_updated_skills(self):
         self.install()
+        self.assertFalse((self.factory / 'bin/factory-verify').exists())
+        self.assertFalse((self.factory / 'skills/factory-maintenance').exists())
+        self.assertFalse((self.factory / 'verification').exists())
         def discovered():
             skills = {skill['name']: Path(skill['filePath']).resolve()
                       for skill in self.omp_skill_list()['skills']}
+            self.assertNotIn('software-factory-verification', skills)
             expected = list((self.source / 'skills/software-development').glob('*/SKILL.md'))
             self.assertEqual(len(expected), 9)
             for path in expected:
