@@ -67,6 +67,15 @@ class TicketSubmissionTest(unittest.TestCase):
                                 '--outcome-sha256', result['outcome_sha256'])
         self.assertEqual((matched['status'], matched['outcome_status']), ('matched_outcome', 'COMPLETE'))
 
+    def test_done_does_not_authorize_a_later_report(self):
+        self.complete()
+        f = self.fixture
+        report = metadata(self.report)
+        (f.root / 'closure.json').unlink()
+        f.report(status='COMPLETE', revision=report['revision'], checks=report['checks'], closure_sha256='0' * 64)
+        self.submit('invalid_report')
+        self.assertFalse(self.outcome.exists())
+
     def test_rejects_wrong_actor_unsafe_body_and_ambiguous_assignment(self):
         self.submit('invalid_report')
         for key in self.actor:

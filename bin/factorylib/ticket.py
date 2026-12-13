@@ -206,7 +206,7 @@ def transition(args):
             if not args.manifest:
                 raise Failure('closure_required', 'A verified closure manifest is required')
             from .closure import inspect_manifest
-            inspect_manifest(args.manifest, args.root, identifier, path)
+            closure = inspect_manifest(args.manifest, args.root, identifier, path)
         text = original.decode('utf-8')
         parts = text.splitlines(keepends=True)
         end = next(i for i in range(1, len(parts)) if parts[i].strip() == '---')
@@ -223,6 +223,10 @@ def transition(args):
             start += len(header[start:stop]) - len(header[start:stop].lstrip())
             stop = len(header[:stop].rstrip())
         proposed = header[:start] + args.to + header[stop:]
+        if args.to == 'Done':
+            metadata['verificationReportSha256'] = closure['report_sha256']
+            newline = '\r\n' if header.endswith('\r\n') else '\n'
+            proposed += f"verificationReportSha256: '{closure['report_sha256']}'{newline}"
         try:
             updated = yaml.load(proposed, Loader=UniqueSafeLoader)
         except yaml.YAMLError:

@@ -420,8 +420,7 @@ def blocked_resume(opened, outcome_sha256, *, replacement=None, allow_pi=False):
 
 
 def _completed_report(opened, data, owner):
-    from .closure import _delivery
-    from .gate import current_rounds, sequence, _verify_sequence
+    from .closure import inspect_manifest
 
     brief, _ = load_note(Path(opened['ticket_run']))
     report = data['report']
@@ -432,43 +431,15 @@ def _completed_report(opened, data, owner):
             or any(a['launchState'] not in ('accepted', 'settled')
                    for r in data['rounds'] for a in r['assignments'])):
         raise Failure('invalid_report', 'Expected settled work and a current COMPLETE report; use block-ticket for blockers')
-    # Only the Done transition checks the original closure manifest. Its path is not retained.
-    if not data['planning'] or load_note(Path(data['planning']['path']))[0].get('status') != 'Done':
+    ticket = load_note(Path(data['planning']['path']))[0] if data['planning'] else {}
+    if ticket.get('status') != 'Done':
         raise Failure('invalid_ticket', 'Complete the authorized planning ticket transition before submitting')
-
-    latest, route, renewals = current_rounds(opened)
-    mode = 'checklist' if route['checklist'] else route['mode']
-    verified = {}
-    keys = sequence(latest, mode, None, verified, route['staged'], route['docs_required'])
-    _verify_sequence(opened, latest, renewals, keys, verified, mode, route['mode'])
-    final = verified[keys[-2] if route['docs_required'] else keys[-1]]
-    inputs = final['inspection']['inputs']
-    _delivery(Path(opened['worktree']), inputs, report.get('revision'))
-    if route['docs_required']:
-        docs = verified[keys[-1]]['inspection']['inputs']
-        _delivery(Path(opened['worktree']), docs, docs['revision'])
-    checks = report.get('checks')
-    required = {'setup', 'behavior'}
-    if mode != 'checklist':
-        required.add('baseline')
-    if route['replay_required']:
-        required.add('replay')
-    if not isinstance(checks, list):
-        raise Failure('invalid_report', 'Expected final verification checks')
-    for check in checks:
-        if not isinstance(check, dict) or not isinstance(check.get('name'), str) or not check['name'].strip():
-            raise Failure('invalid_report', 'Expected a named verification check')
-        name = check['name']
-        revision = inputs.get('baseline_revision') if name == 'baseline' else report['revision']
-        evidence = (final['green'] if name in ('setup', 'behavior') else final['candidate_evidence'])
-        if name == 'baseline':
-            evidence = [item['path'] for item in inputs['evidence']]
-        if (check.get('status') != 'passed' or check.get('revision') != revision
-                or not isinstance(check.get('evidence'), str) or check['evidence'] not in evidence):
-            raise Failure('invalid_report', 'Expected passing checks on the reviewed revisions and evidence')
-        required.discard(name)
-    if required:
-        raise Failure('invalid_report', 'Missing required final verification checks')
+    if ticket.get('verificationReportSha256') != links[-1]['sha256']:
+        raise Failure('invalid_report', 'The current report differs from the report that authorized Done')
+    manifest = Path(opened['delivery_root']) / f"closure-{report['closure_sha256']}.json"
+    verified = inspect_manifest(manifest, Path(opened['worktree']))
+    if verified['record'] != opened['record'] or verified['report_sha256'] != links[-1]['sha256']:
+        raise Failure('invalid_report', 'Closure does not match the assigned report')
     return links[-1]
 
 

@@ -241,7 +241,19 @@ def inspect_manifest(path, root, ticket=None, ticket_path=None):
             expected.append({'path': link, 'binding': old['binding']})
     if data.get('superseded_rounds', []) != expected:
         fail('Superseded decisions must match the recorded approved originals in order')
+    if ticket_path and opened['factory_run']:
+        # A ticket handoff must replay the exact closure, not a mutable scratch manifest.
+        from ._records import publish
+        snapshot = delivery / f"closure-{report['closure_sha256']}.json"
+        try:
+            publish(snapshot, raw.decode('utf-8'))
+        except FileExistsError:
+            if snapshot.is_symlink() or not snapshot.is_file() or snapshot.read_bytes() != raw:
+                fail('Conflicting retained closure manifest')
+        except UnicodeError:
+            fail('Expected a UTF-8 closure manifest')
     return {'ticket': identifier, 'record': record, 'revision': revision, 'mode': mode,
+            'report_sha256': brief['reports'][-1]['sha256'],
             'rounds': verified, 'checks': checks, 'replay_required': data['replay_required']}
 
 
