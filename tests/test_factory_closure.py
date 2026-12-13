@@ -1353,6 +1353,13 @@ class FactoryClosureTest(HandoffFixture):
         green = self.review('code', number=3, writer='impl')
         self.check('full', [architecture, fixed, green], test_correction=True,
                    superseded_rounds=[{'path': r['path'], 'binding': r['binding']} for r in (tests, code)])
+        brief = self.delivery / 'ticket-run.md'
+        before = brief.read_bytes()
+        prepared = self.prepare_closure(self.checks)
+        brief.write_bytes(before)
+        self.assertEqual(self.prepare_closure(self.checks), prepared)
+        checked = self.factory('closure', 'check', prepared['manifest'])
+        self.assertEqual(checked['rounds'][-1]['binding'], green['binding'])
 
     def test_rejecting_reviewer_cannot_fix_even_with_a_new_review_seat(self):
         rejected = self.review('final', mode='light', verdict='REQUEST_CHANGES')

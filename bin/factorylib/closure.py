@@ -103,7 +103,7 @@ def inspect_manifest(path, root, ticket=None, ticket_path=None):
             'rounds': verified, 'checks': checks, 'replay_required': data['replay_required']}
 
 
-def _validate(data, opened, brief, current=None):
+def _validate(data, opened, brief, current=None, reports=None):
     root, delivery = Path(opened['worktree']), Path(opened['delivery_root'])
     revision, checks = data.get('revision'), data.get('checks')
     mode = data.get('mode')
@@ -225,7 +225,7 @@ def _validate(data, opened, brief, current=None):
             link = original['path']
             if link not in brief['rounds'][:event['after_rounds']]:
                 fail('Prior decision is not linked before the renewal')
-            old = check_round(Path(link), original['binding'])
+            old = check_round(Path(link), original['binding'], reports=reports)
             key = old['gate'], old['scope']
             replacement = current.get(key)
             if replacement is None:
@@ -235,7 +235,7 @@ def _validate(data, opened, brief, current=None):
                         continue
                     if ref['path'] not in brief['rounds'][event['after_rounds']:route['after_rounds']]:
                         fail('Correction was not completed before escalation')
-                    replacement = check_round(Path(ref['path']), ref['binding'])
+                    replacement = check_round(Path(ref['path']), ref['binding'], reports=reports)
                     if ((replacement['gate'], replacement['scope']) != key or
                             ref != {'path': ref['path'], **accepted_inputs(replacement)}):
                         fail('Historical replacement approval changed')
@@ -314,7 +314,7 @@ def _prepare(args, opened, brief, reports):
     data['checks'] = [dict(name=name, evidence=path, status='passed',
                            revision=data.get('baseline_revision') if name == 'baseline' else revision)
                       for name, path in args.passed]
-    _validate(data, opened, brief, current)
+    _validate(data, opened, brief, current, reports)
     return data
 
 
