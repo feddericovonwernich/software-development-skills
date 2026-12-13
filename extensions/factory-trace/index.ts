@@ -610,9 +610,14 @@ export default function (pi: ExtensionAPI) {
         }
         let promptAttempted = false;
         try {
-          const checked = await ticketCommand(ctx.cwd, ...inspection, '--worktree', worktree);
-          if (checked.sha256 !== dispatchDigest) throw new Error('Ticket dispatch changed during launch');
-          navigation ??= await layout<LayoutNavigation>('pin', run, params.ticket, worktree, '--factory-run', params.factory_run);
+          if (!navigation) {
+            const checked = await ticketCommand(ctx.cwd, ...inspection, '--worktree', worktree);
+            if (checked.sha256 !== dispatchDigest) throw new Error('Ticket dispatch changed during launch');
+            navigation = await layout<LayoutNavigation>('pin', run, params.ticket, worktree, '--factory-run', params.factory_run);
+          } else if (Bun.SHA256.hash(await Bun.file(params.dispatch).arrayBuffer(), 'hex') !== dispatchDigest) {
+            // Handover already verified the prior blocked owner, who no longer owns this run.
+            throw new Error('Ticket dispatch changed during handover');
+          }
           const delivery = await ticketCommand(worktree, 'run', 'inspect', navigation.record, '--attempt', attempt);
           if (delivery.planning_root !== original.planning_root || delivery.factory_run !== params.factory_run ||
               delivery.record !== planned.record || delivery.worktree !== worktree) {
