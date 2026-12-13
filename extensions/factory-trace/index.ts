@@ -241,6 +241,13 @@ export default function (pi: ExtensionAPI) {
   let workerSpan: Span | undefined;
   const component = process.env.SOFTWARE_FACTORY_COMPONENT ?? (traceparent ? 'worker' : 'factory_orchestrator');
   installWriteGuard(pi, component);
+  if (component === 'factory_orchestrator' && process.env.SOFTWARE_FACTORY_CUSTOMER_CHANNEL === 'message') {
+    pi.on('tool_call', event => {
+      if (event.toolName === 'ask') {
+        return { block: true, reason: 'Message-only customer. Ask in your final reply and wait for their response.' };
+      }
+    });
+  }
   const dispatch = process.env.SOFTWARE_FACTORY_DISPATCH;
   let activeDispatch: () => string | undefined = () => dispatch;
   const assignment = Object.fromEntries(assignmentFields.flatMap(key => {

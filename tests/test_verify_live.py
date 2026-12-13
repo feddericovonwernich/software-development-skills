@@ -68,6 +68,7 @@ class LiveVerificationTests(unittest.TestCase):
                 self.assertIn('--no-focus', args)
                 self.assertIn(f'SOFTWARE_FACTORY_RUN_ID={self.run_id}', args)
                 self.assertIn('SOFTWARE_FACTORY_PARENT_BUILD=pinned-build', args)
+                self.assertIn('SOFTWARE_FACTORY_CUSTOMER_CHANNEL=message', args)
                 self.assertEqual(events(self.run_dir)[-1]['kind'], 'launch_intent')
                 return {'workspace': {'workspace_id': 'w7'}, 'root_pane': {
                     'workspace_id': 'w7', 'pane_id': 'w7:p2', 'terminal_id': 'terminal-7'}}

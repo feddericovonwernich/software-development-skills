@@ -156,7 +156,8 @@ def launch(run, manifest):
     event(run, 'launch_intent', project=str(project), label=label, session=session)
     state = os.environ.get('XDG_STATE_HOME') or str(Path.home() / '.local/state')
     env = {'XDG_STATE_HOME': state, 'SOFTWARE_FACTORY_RUN_ID': run_id,
-           'SOFTWARE_FACTORY_COMPONENT': 'factory_orchestrator', 'SOFTWARE_FACTORY_PARENT_BUILD': installed[0]}
+           'SOFTWARE_FACTORY_COMPONENT': 'factory_orchestrator', 'SOFTWARE_FACTORY_PARENT_BUILD': installed[0],
+           'SOFTWARE_FACTORY_CUSTOMER_CHANNEL': 'message'}
     for key in ('parent_source_revision', 'traceparent', 'worker_name', 'ticket_id', 'assignment_id',
                 'gate', 'round', 'assignment_role', 'attempt', 'review_mode', 'review_pair_id',
                 'workflow_version', 'workflow_mode', 'review_start', 'audit_manifest'):
@@ -177,7 +178,9 @@ def launch(run, manifest):
     event(run, 'launch', **pin)
     command = shlex.join(['exec', str(wrapper), f"--model={manifest['model']}",
                           f'--session-id={session}', f'--session-dir={sessions}',
-                          '--append-system-prompt', f'Use the software-factory-orchestrator skill. Read and follow {skill}.'])
+                          '--append-system-prompt', f'Use the software-factory-orchestrator skill. Read and follow {skill}. '
+                          'The customer uses asynchronous messages. Ask customer questions in your final reply '
+                          'and wait for an explicit response. Interactive forms are unavailable.'])
     _herdr('pane', 'run', pin['pane'], command)
     deadline = time.monotonic() + min(30, manifest['limit_seconds'])
     while (remaining := deadline - time.monotonic()) > 0:
