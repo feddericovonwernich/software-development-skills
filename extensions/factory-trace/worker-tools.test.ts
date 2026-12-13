@@ -28,7 +28,13 @@ function worker(role: string, dispatch = pin, worktree = cwd) {
   factory({ zod: z, on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => hooks.set(name, handler),
     registerTool: (tool: Tool) => tools.set(tool.name, tool) } as unknown as Parameters<typeof factory>[0]);
   let temporary: string | undefined;
-  spyOn(Bun, 'spawn').mockImplementation(((argv: string[]) => {
+  const spawn = Bun.spawn;
+  spyOn(Bun, 'spawn').mockImplementation(((argv: string[], options: Bun.SpawnOptions) => {
+    if (process.env.SOFTWARE_FACTORY_REVIEW_START) {
+      return spawn(['python3', '-c', `import os, json, sys
+assert os.environ['SOFTWARE_FACTORY_DISPATCH'] == sys.argv[3]
+print(json.dumps(dict(ok=True, data=sys.argv[1:], assignment=os.environ['SOFTWARE_FACTORY_ASSIGNMENT_ID'])))`, ...argv.slice(4)], options);
+    }
     expect(argv.slice(0, 4)).toEqual(['python3', join(import.meta.dir, '../../bin/factory'), '--root', worktree]);
     expect(argv[6]).toBe(process.env.SOFTWARE_FACTORY_DISPATCH);
     if (argv.includes('--body')) {
@@ -42,7 +48,9 @@ function worker(role: string, dispatch = pin, worktree = cwd) {
   async function call(name: string, input = {}) {
     const tool = tools.get(`factory_${name}`)!;
     const result = await tool.execute('id', tool.parameters.parse(input), undefined, undefined, { cwd: worktree });
-    return JSON.parse(result.content[0]!.text).data;
+    const value = JSON.parse(result.content[0]!.text);
+    if (process.env.SOFTWARE_FACTORY_REVIEW_START) expect(value.assignment).toBe(process.env.SOFTWARE_FACTORY_ASSIGNMENT_ID);
+    return value.data;
   }
   return { names: [...tools.keys()].sort(), hooks, call, cleaned: () => temporary && !existsSync(temporary) };
 }

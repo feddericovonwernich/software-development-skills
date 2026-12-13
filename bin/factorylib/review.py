@@ -6,7 +6,7 @@ import re
 from .dispatch import LANES, launch_status, never_launched
 from .core import Failure, load_note, result
 from .handoff import (REVIEW_SEATS, _REVIEWERS, _round, _validate, check_production_history, check_writer, contributes,
-                      plan_review, production_inputs, retained_inputs, writer_ledger)
+                      check_approval_evidence, plan_review, production_inputs, retained_inputs, writer_ledger)
 from .round import accepted_inputs, renewal_boundary, validate_history
 
 
@@ -338,9 +338,7 @@ def check_round(path: Path, expected_binding=None):
             raise Failure('unaccepted_handoff', 'Latest handoff must be explicitly accepted')
         if outcome['status'] != 'COMPLETE' or (role in reviewers and outcome.get('verdict') != 'APPROVED'):
             raise Failure('review_not_approved', 'Latest handoff does not approve advancing this gate')
-        for item in outcome.get('evidence', []):
-            if {'path': item['path'], 'sha256': item['sha256']} not in inputs['evidence']:
-                raise Failure('invalid_evidence', 'Reviewer evidence is outside the reviewed binding')
+        check_approval_evidence(outcome, inputs['evidence'])
     return {**fields, 'inspection': inspection, 'producer_writers': sorted(authors), **provenance}
 
 

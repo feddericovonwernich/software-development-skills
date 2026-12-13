@@ -83,6 +83,21 @@ def retained_inputs(fields, root):
     return inspection
 
 
+def bound_evidence(paths, root):
+    fields, _ = load_note(Path(paths['round']))
+    inspection = retained_inputs(fields, root)
+    if inspection is None:
+        raise Failure('invalid_round', 'Approval requires a retained review binding')
+    return inspection['inputs']['evidence']
+
+
+def check_approval_evidence(outcome, bound):
+    for item in outcome.get('evidence', []):
+        if {'path': item['path'], 'sha256': item['sha256']} not in bound:
+            raise Failure('invalid_evidence', 'Cite only bound_evidence from assignment context for approval; '
+                          'for a plan without applicable evidence explain why with --evidence-not-applicable')
+
+
 def _evidence(items, root):
     if not isinstance(items, list):
         raise Failure('invalid_evidence', 'Evidence must be a list of relative paths and SHA-256 digests')

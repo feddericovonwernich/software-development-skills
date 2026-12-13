@@ -256,6 +256,9 @@ def _publish_outcome(root, paths, fields, body, *, retry=False):
     try:
         with locked(Path(paths['round']).parent):
             _submission.active(paths)
+            if fields['role'] in _REVIEWERS and fields['verdict'] == 'APPROVED':
+                from .handoff import bound_evidence, check_approval_evidence
+                check_approval_evidence(fields, bound_evidence(paths, root))
             text = render(fields, body)
             from ._publication import publish_outcome
             if not retry and target.exists():

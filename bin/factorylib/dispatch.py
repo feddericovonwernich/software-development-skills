@@ -121,7 +121,8 @@ def prepare(args):
             body += ('\n\n## Publish your verdict\n\n'
                      'Use factory_submit_verdict. For CLI fallback choose VERDICT (APPROVED, REQUEST_CHANGES '
                      'or BLOCKED), BODY (your findings file) and EVIDENCE (a retained relative path). '
-                     'Use --evidence-file for raw observations. Omit --evidence-ref if blocked '
+                     'For APPROVED cite only paths from factory_assignment_context bound_evidence. '
+                     'Use --evidence-file for observations supporting changes or blockers. Omit --evidence-ref if blocked '
                      'without evidence; only architecture and tests/plan reviews may substitute '
                      '--evidence-not-applicable REASON.\n\n'
                      f'```sh\n{command} --verdict "$VERDICT" --body "$BODY" --evidence-ref "$EVIDENCE"\n```\n')

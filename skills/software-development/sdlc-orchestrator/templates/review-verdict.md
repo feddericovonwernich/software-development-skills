@@ -14,7 +14,7 @@ Choose explicitly; there is no default:
 - `REQUEST_CHANGES`: review is complete but corrections are required. This is not approval.
 - `BLOCKED`: inputs prevent a merits decision. Identify the missing evidence, access or decision in Blockers.
 
-Cite retained files from the reviewed binding with `--evidence-ref PATH` (delivery-root-relative) or attach raw observations with `--evidence-file FILE`; repeat either as needed. If blocked, include available evidence or omit it if none. Only for architecture or tests/plan with no applicable technical evidence, substitute `--evidence-not-applicable "specific reason"`; explain why and cite retained requirements and design or plan.
+For approval, use `evidence_refs` from `factory_assignment_context` → `bound_evidence` (`--evidence-ref PATH`); a new capture is not part of the reviewed binding. For changes or blockers you can also attach raw observations with `--evidence-file FILE`. If blocked without evidence, omit it. Only for architecture or tests/plan with no applicable technical evidence, substitute `--evidence-not-applicable "specific reason"`; explain why and cite retained requirements and design or plan.
 
 The CLI derives the immutable destination, identity, status, approval fields and session provenance. Never transcribe paths, hashes or identity into publication fields or body. Reply with the returned path and status only.
 

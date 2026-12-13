@@ -96,8 +96,13 @@ class FactorySubmissionTest(HandoffFixture):
         args = ('artifact', 'verdict', dispatch, '--verdict', 'APPROVED', '--body', self.body,
                 '--evidence-ref', self.evidence['path'], '--evidence-ref', prior['path'],
                 '--evidence-file', self.body, '--evidence-file', log)
+        self.factory(*args, status=1, violation='invalid_evidence')
+        self.assertFalse(self.outcome.exists())
+        context = self.factory('assignment', 'context', dispatch)
+        self.assertEqual([item['path'] for item in context['bound_evidence']], [self.evidence['path']])
+        args = (*args[:4], 'REQUEST_CHANGES', *args[5:])
         result = self.factory(*args)
-        self.assertEqual(result['verdict'], 'APPROVED')
+        self.assertEqual(result['verdict'], 'REQUEST_CHANGES')
         self.assertEqual(self.factory(*args), result)
         checked = self.factory('handoff', 'validate', review, 'inspect', '1')['outcome']
         self.assertCountEqual([e['sha256'] for e in checked['evidence']],

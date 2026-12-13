@@ -33,7 +33,8 @@ export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unkn
       }
       const group = action === 'verdict' ? 'artifact' : 'assignment';
       const proc = Bun.spawn(['python3', factory, '--root', cwd, group, action, dispatch, ...args],
-        { cwd, signal, stdout: 'pipe', stderr: 'pipe' });
+        // Bun otherwise inherits the host's startup dispatch even on a resumed review.
+        { cwd, signal, env: { ...process.env }, stdout: 'pipe', stderr: 'pipe' });
       const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
       if (code !== 0 || JSON.parse(stdout).ok !== true) throw new Error(stderr.trim() || stdout.trim() || `Factory ${action} failed`);
       return { content: [{ type: 'text' as const, text: stdout.trim() }] };
@@ -66,7 +67,7 @@ export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unkn
   if (reviewer) {
     pi.registerTool({
       name: 'factory_submit_verdict', label: 'Submit review verdict',
-      description: 'Publish findings and a verdict with evidence files, retained references or a reason evidence is not applicable.',
+      description: 'For APPROVED use evidence_refs from assignment context bound_evidence, or explain inapplicability for a plan. New observations are for REQUEST_CHANGES or BLOCKED.',
       parameters: z.object({ ...submission, verdict: z.enum(['APPROVED', 'REQUEST_CHANGES', 'BLOCKED']),
         evidence_not_applicable: z.string().min(1).optional() }).strict(),
       execute: (_id, params, signal, _update, ctx) => run(ctx.cwd, signal, 'verdict', ['--verdict', params.verdict, ...evidence(params)], params.body, params.evidence_content),
