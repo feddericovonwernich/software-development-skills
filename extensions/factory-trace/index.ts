@@ -12,7 +12,7 @@ import { lstatSync, writeFileSync } from 'node:fs';
 import { continueReview, installReviewWorker, prepareReview, recordReviewNotSubmitted, reviewAttributes, reviewPrompt, verifyReviewHost } from './continuation';
 import type { Reservation, ReviewParams } from './continuation';
 import { installWorkerTools } from './worker-tools';
-import { installRetirement } from './retirement';
+import { installRetirement, workerPrompt } from './retirement';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const wrapper = `${root}bin/software-factory-omp`;
@@ -529,8 +529,9 @@ export default function (pi: ExtensionAPI) {
           if (review) verifyReviewHost(review, target, JSON.parse(await herdr(['agent', 'get', pane])).result.agent);
           promptAttempted = true;
           prompting();
-          const guidance = dispatchDigest ? ' Use factory_assignment_context and your assigned submission tool, not direct writes.' : '';
-          await herdr(['agent', 'prompt', pane, review ? reviewPrompt(review.assignment) : prompt(params.dispatch) + guidance]);
+          const message = review ? reviewPrompt(review.assignment) :
+            dispatchDigest ? workerPrompt(params.dispatch, params.assignment_role === 'reviewer') : prompt(params.dispatch);
+          await herdr(['agent', 'prompt', pane, message]);
           return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, pane,
             ...(params.review_pair_id ? { review_pair_id: params.review_pair_id } : {}),
             ...(review ? { host_session_id: session, review_series_id: review.assignment.series, review_reservation: review.path } : {}) }) }] };

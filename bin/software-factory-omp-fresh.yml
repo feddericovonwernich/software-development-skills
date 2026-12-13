@@ -1,0 +1,3 @@
+# Fresh reviewers cannot use the shell command bridge.
+tools:
+  commands: false

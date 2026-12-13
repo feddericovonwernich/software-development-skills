@@ -156,8 +156,10 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   const commands = external.filter(args => args[2] === 'run');
   expect(commands[0]![4]).not.toContain('--model=');
   expect(commands[1]![4]).toContain('--model=local/reasoner');
-  expect(external.filter(args => args[2] === 'prompt').map(args => args[4])).toEqual(
-    [dispatch, reviewer.dispatch].map(path => `Read and follow the dispatch file ${path}. Reply only with its assigned outcome path and status. Use factory_assignment_context and your assigned submission tool, not direct writes.`));
+  const messages = external.filter(args => args[2] === 'prompt').map(args => args[4]);
+  expect(messages[0]).toContain(`factory_assignment_context for ${dispatch}. Create or edit the work files`);
+  expect(messages[1]).toContain(`factory_assignment_context for ${reviewer.dispatch}. Review only`);
+  expect(messages[1]).toContain('factory_submit_verdict');
   expect(existsSync(`${reviewer.dispatch}.launch.json`)).toBe(true);
   external.length = 0;
   appendFileSync(dispatch, 'Changed instructions.\n');

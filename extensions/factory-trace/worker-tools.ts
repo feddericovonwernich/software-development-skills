@@ -6,15 +6,17 @@ import { join } from 'node:path';
 export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unknown, activeDispatch: () => string | undefined,
   submitted?: (path: string, digest: string) => void) {
   const reviewer = role === 'reviewer';
+  const fresh = reviewer && process.env.SOFTWARE_FACTORY_REVIEW_MODE === 'fresh';
   if (!reviewer && !['author', 'planner', 'fixer', 'verifier'].includes(String(role))) throw new Error('Invalid worker role');
   const z = pi.zod;
   const file = z.string().min(1).regex(/^[^-]/);
+  const refs = z.array(file.refine(path => !path.startsWith('/') && !path.split('/').includes('..'),
+    'Expected a relative evidence reference'));
   const submission = {
     body: z.string().min(1).describe('Markdown text, not a file path'),
     evidence_files: z.array(file).min(1).optional(),
     evidence_content: z.string().regex(/\S/).optional().describe('Exact authored Markdown or text to retain, e.g. the staged plan. No file write needed.'),
-    evidence_refs: z.array(file.refine(path => !path.startsWith('/') && !path.split('/').includes('..'),
-      'Expected a relative evidence reference')).min(1).optional(),
+    evidence_refs: refs.min(1).optional(),
   };
 
   async function run(cwd: string, signal: AbortSignal | undefined, action: string, args: string[], body?: string, content?: string) {
@@ -53,7 +55,7 @@ export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unkn
     description: 'Read the current assignment, constraints and publication context.', parameters: z.object({}).strict(),
     execute: (_id, _params, signal, _update, ctx) => run(ctx.cwd, signal, 'context', []),
   });
-  pi.registerTool({
+  if (!fresh) pi.registerTool({
     name: 'factory_capture_evidence', label: 'Capture assignment evidence',
     description: 'Retain an existing file (evidence) or authored text (content) for this assignment and return its reference.',
     parameters: z.object({ evidence: file.optional(), content: z.string().regex(/\S/).optional() }).strict()
@@ -69,11 +71,23 @@ export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unkn
     const flag = refs ? '--evidence-ref' : reviewer ? '--evidence-file' : '--evidence';
     return (refs ?? files ?? []).flatMap(path => [flag, path]);
   }
-  if (reviewer) {
+  const verdict = z.enum(['APPROVED', 'REQUEST_CHANGES', 'BLOCKED']);
+  if (fresh) {
     pi.registerTool({
       name: 'factory_submit_verdict', label: 'Submit review verdict',
-      description: 'For APPROVED use evidence_refs from assignment context bound_evidence, or explain inapplicability for a plan. New observations are for REQUEST_CHANGES or BLOCKED.',
-      parameters: z.object({ ...submission, verdict: z.enum(['APPROVED', 'REQUEST_CHANGES', 'BLOCKED']),
+      description: 'Cite relative bound_evidence paths. Use [] for a blocker without evidence, or for an architecture or test plan exception explained in evidence_not_applicable. Otherwise set that field to an empty string.',
+      parameters: z.object({ body: submission.body, verdict, evidence_refs: refs, evidence_not_applicable: z.string() }).strict(),
+      execute: (_id, params, signal, _update, ctx) => {
+        const args = evidence({ evidence_refs: params.evidence_refs.length ? params.evidence_refs : undefined,
+          evidence_not_applicable: params.evidence_not_applicable });
+        return run(ctx.cwd, signal, 'verdict', ['--verdict', params.verdict, ...args], params.body);
+      },
+    });
+  } else if (reviewer) {
+    pi.registerTool({
+      name: 'factory_submit_verdict', label: 'Submit review verdict',
+      description: 'Use relative paths from bound_evidence in evidence_refs. Omit unused fields. For architecture or a test plan without applicable evidence, give evidence_not_applicable instead. Put new findings in body.',
+      parameters: z.object({ ...submission, verdict,
         evidence_not_applicable: z.string().min(1).optional() }).strict(),
       execute: (_id, params, signal, _update, ctx) => run(ctx.cwd, signal, 'verdict', ['--verdict', params.verdict, ...evidence(params)], params.body, params.evidence_content),
     });

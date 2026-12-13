@@ -46,7 +46,7 @@ function protectedPath(path: string, cwd: string, component: string): boolean {
   const [run, ...parts] = path.slice(position + marker.length + 1).split('/');
   if (!run || run !== process.env.SOFTWARE_FACTORY_RUN_ID) return true;
   const local = path.slice(0, position) === cwd;
-  const [area, owner, leaf] = parts;
+  const [area, owner] = parts;
   const assignment = process.env.SOFTWARE_FACTORY_ASSIGNMENT_ID;
   if (local && area === 'scratch' && parts.length >= 3 && owner === (assignment || component)) return false;
   if (area === 'feedback' && parts.length === 2 && assignment && owner === `${assignment}.md`) {
@@ -54,12 +54,7 @@ function protectedPath(path: string, cwd: string, component: string): boolean {
     return pinned ? dirname(path) !== pinned : !local || component === 'ticket_orchestrator';
   }
   if (area !== 'factory') return true;
-  // First dispatches are published by assignment prepare-ticket.
-  if (component === 'factory_orchestrator' && local) {
-    if (parts.length === 2 && owner === 'factory-run.md') return false;
-    if (parts.length === 3 && /^ticket-dispatch-\d{2,}\.md$/.test(leaf!)) return !!lstatSync(path, { throwIfNoEntry: false });
-  }
-  return true;
+  return !(component === 'factory_orchestrator' && local && parts.length === 2 && owner === 'factory-run.md');
 }
 
 function denied(raw: string, cwd: string, component: string): boolean {

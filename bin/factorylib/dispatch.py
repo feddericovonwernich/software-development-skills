@@ -151,18 +151,17 @@ def prepare(args):
         if fields['gate'] == 'code' and args.role in ('author', 'fixer'):
             metadata['approved_tests'] = _implementation_inputs(opened, metadata, path, brief)
         if args.role in _REVIEWERS:
-            command = shlex.join([str(Path(__file__).resolve().parents[1] / 'factory'), '--root',
-                                  opened['worktree'], 'artifact', 'verdict', target['dispatch']])
             body += ('\n\n## Publish your verdict\n\n'
                      'Use factory_assignment_context for review_sources. Read only those exact absolute paths; '
-                     'use :raw or :N-M:raw for omitted content. Fresh review cannot use shell or search. '
-                     'Use factory_submit_verdict. For CLI fallback choose VERDICT (APPROVED, REQUEST_CHANGES '
-                     'or BLOCKED), BODY (your findings file) and EVIDENCE (a retained relative path). '
-                     'For APPROVED cite only paths from factory_assignment_context bound_evidence. '
-                     'Use --evidence-file for observations supporting changes or blockers. Omit --evidence-ref if blocked '
-                     'without evidence; only architecture and tests/plan reviews may substitute '
-                     '--evidence-not-applicable REASON.\n\n'
-                     f'```sh\n{command} --verdict "$VERDICT" --body "$BODY" --evidence-ref "$EVIDENCE"\n```\n')
+                     'use :raw or :N-M:raw for omitted content. Call factory_submit_verdict with verdict '
+                     '(APPROVED, REQUEST_CHANGES or BLOCKED) and body (your findings). For APPROVED cite '
+                     'only bound_evidence paths in evidence_refs. Only architecture and tests/plan reviews '
+                     'may substitute evidence_not_applicable with a reason.\n')
+            if args.role != 'fresh-b':
+                command = shlex.join([str(Path(__file__).resolve().parents[1] / 'factory'), '--root',
+                                      opened['worktree'], 'artifact', 'verdict', target['dispatch']])
+                body += ('\nCLI fallback: BODY is a findings file and EVIDENCE a retained relative path.\n'
+                         f'```sh\n{command} --verdict "$VERDICT" --body "$BODY" --evidence-ref "$EVIDENCE"\n```\n')
         with dispatch_slot(Path(opened['delivery_root']), args.prerequisite, args.assignment,
                            args.attempt, target['dispatch']) as model:
             if model:

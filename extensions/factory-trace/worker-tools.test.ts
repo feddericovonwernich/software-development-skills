@@ -87,6 +87,18 @@ test('reviewers publish only verdicts; evidence sources are exclusive', async ()
   await expect(submit({ evidence_refs: ['../other'] })).rejects.toThrow();
 });
 
+test('fresh verdicts expose no file capture parameters or tools', async () => {
+  process.env.SOFTWARE_FACTORY_REVIEW_MODE = 'fresh';
+  const { names, call } = worker('reviewer');
+  expect(names).not.toContain('factory_capture_evidence');
+  const decision = { body, verdict: 'APPROVED', evidence_refs: ['evidence/setup.log'], evidence_not_applicable: '' };
+  expect(await call('submit_verdict', { ...decision, evidence_refs: [], evidence_not_applicable: 'Design only' }))
+    .toContain('--evidence-not-applicable');
+  await expect(call('submit_verdict', { ...decision, evidence_not_applicable: 'Design only' })).rejects.toThrow('only one');
+  expect(await call('submit_verdict', decision)).toContain('evidence/setup.log');
+  await expect(call('submit_verdict', { ...decision, evidence_files: ['other'] })).rejects.toThrow();
+});
+
 test('unbound workers cannot submit or launch other assignments', () => {
   expect(worker('author', '').names).toEqual([]);
 });

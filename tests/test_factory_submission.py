@@ -102,6 +102,14 @@ class FactorySubmissionTest(HandoffFixture):
         self.factory(*args, item['path'])
         self.assertEqual(metadata(self.outcome)['evidence'], [item])
 
+    def test_fresh_rejection_cannot_import_unbound_evidence(self):
+        review = self.review_round('architecture', 'full')
+        dispatch = self.prepare('fresh-b', review)
+        args = ('artifact', 'verdict', dispatch, '--verdict', 'REQUEST_CHANGES', '--body', self.body, '--evidence-ref')
+        self.factory(*args, self.capture_evidence(review)['path'], status=1, violation='invalid_evidence')
+        self.assertFalse(self.outcome.exists())
+        self.assertEqual(self.factory(*args, self.evidence['path'])['verdict'], 'REQUEST_CHANGES')
+
     def test_reviewer_uses_verdict_with_retained_and_raw_evidence(self):
         review = self.review_round()
         dispatch = self.prepare('independent', review)

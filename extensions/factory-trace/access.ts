@@ -45,7 +45,7 @@ export function installAccessAudit(pi: ExtensionAPI) {
         (toolName === 'factory_submit_verdict' && input?.evidence_files === undefined)) return;
 
     let source: Source | undefined;
-    let reason = 'Use factory_assignment_context and factory_submit_verdict with bound evidence_refs or authored text, not file capture.';
+    let reason = 'Call factory_assignment_context and factory_submit_verdict directly. Put findings in body; cite bound evidence_refs only.';
     if (toolName === 'read') {
       const requested = input?.path;
       const path = typeof requested === 'string' ? requested.replace(/:(?:raw|[1-9]\d*(?:-[1-9]\d*)?(?::raw)?)$/, '') : undefined;

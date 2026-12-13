@@ -69,6 +69,7 @@ test('planning handoffs and scheduling ownership require the CLI even before pub
   const outcome = `${dir}/outcome-02.md`;
   expect(factory({ path: `${state}/factory/factory-run.md` })).toBeUndefined();
   expect(factory({ path: dispatch })?.block).toBe(true);
+  expect(factory({ path: `${dir}/ticket-dispatch-02.md` })?.block).toBe(true);
   expect(ticket({ path: dispatch })?.block).toBe(true);
   expect(ticket({ path: outcome })?.block).toBe(true);
   expect(factory({ path: `${state}/factory/owner.lock/owner.json` })?.block).toBe(true);

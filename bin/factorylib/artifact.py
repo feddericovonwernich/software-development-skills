@@ -248,6 +248,11 @@ def _verdict(args):
     if not isinstance(evidence, list) or (args.evidence_not_applicable is not None and
                                          (evidence or args.evidence_file or args.evidence_ref)):
         raise Failure('invalid_evidence', 'Supply evidence records or an exception, not both')
+    if dispatch['role'] == 'fresh-b' and args.evidence_ref:
+        from .handoff import bound_evidence
+        allowed = {item['path'] for item in bound_evidence(paths, root)}
+        if not allowed.issuperset(args.evidence_ref):
+            raise Failure('invalid_evidence', 'Fresh verdict references must come from bound_evidence')
     evidence.extend(_submission.collect(args, root, paths))
     fields = {key: dispatch[key] for key in _IDENTITY}
     fields.update(verdict=args.verdict, status='BLOCKED' if args.verdict == 'BLOCKED' else 'COMPLETE',

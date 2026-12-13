@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { installRetirement } from './retirement';
+import { installRetirement, workerPrompt } from './retirement';
 
 const env = { ...process.env }, argv = process.argv;
 let dir: string;
@@ -56,7 +56,7 @@ function worker(options: { mode?: string; component?: string; resumed?: boolean;
   const submitted = installRetirement(pi, dispatch);
   hooks.session_start({}, ctx);
   hooks.before_agent_start({ reason: 'prompt', prompt: options.wrongPrompt ? 'other work' :
-    `Read and follow the dispatch file ${dispatch}. Reply only with its assigned outcome path and status. Use factory_assignment_context and your assigned submission tool, not direct writes.` }, ctx);
+    workerPrompt(dispatch, !!options.mode) }, ctx);
   publish();
   const end = async (flags = {}, stopReason = 'stop') => {
     hooks.agent_end({ messages: [{ role: 'assistant', stopReason, content: [] }], ...flags }, ctx);

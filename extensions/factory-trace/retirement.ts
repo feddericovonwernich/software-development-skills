@@ -10,6 +10,13 @@ function read(path: string) {
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const absent = (path: string) => !lstatSync(path, { throwIfNoEntry: false });
 
+export function workerPrompt(dispatch: string, reviewer: boolean) {
+  const task = reviewer
+    ? 'Review only the assigned packet. Submit your decision with factory_submit_verdict.'
+    : 'Create or edit the work files authorized by the dispatch. Publish evidence and outcomes only through the factory submission tools.';
+  return `Call factory_assignment_context for ${dispatch}. ${task} Reply only with the assigned outcome path and status.`;
+}
+
 // Only the successful native complete/block/verdict operation may call the returned function.
 export function installRetirement(pi: ExtensionAPI, dispatch: string) {
   const { HERDR_PANE_ID: pane, HERDR_WORKSPACE_ID: workspace, SOFTWARE_FACTORY_WORKER_NAME: name,
@@ -53,8 +60,8 @@ export function installRetirement(pi: ExtensionAPI, dispatch: string) {
   });
   pi.on('before_agent_start', (event, ctx) => {
     if (disabled) return;
-    if (!file || prompted || event.reason !== 'prompt' || event.images?.length || event.prompt !==
-        `Read and follow the dispatch file ${dispatch}. Reply only with its assigned outcome path and status. Use factory_assignment_context and your assigned submission tool, not direct writes.`) return disable();
+    if (!file || prompted || event.reason !== 'prompt' || event.images?.length ||
+        event.prompt !== workerPrompt(dispatch, reviewer)) return disable();
     // Observe only; never consume or send terminal input.
     ctx.ui.onTerminalInput(() => { disable(); return undefined; });
     prompted = true;
