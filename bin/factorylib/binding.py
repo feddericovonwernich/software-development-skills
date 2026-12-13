@@ -35,6 +35,18 @@ def _safe_original(root, relative):
     return candidate, "safe"
 
 
+def checkout_entry(root, name):
+    path = root / name
+    if path.resolve() != path or path.is_symlink():
+        raise Failure('invalid_snapshot', 'Unsafe checkout snapshot path')
+    if not path.exists():
+        return None
+    if not path.is_file():
+        raise Failure('invalid_snapshot', 'Scoped checkout path is not a regular file')
+    mode = '100755' if path.stat().st_mode & 0o100 else '100644'
+    return mode, hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def binding_digest(inputs):
     encoded = json.dumps(inputs, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
@@ -163,13 +175,19 @@ def _analyze(record, manifest_path, expected=None, *, draft=False):
             if (not relative.parts or relative.is_absolute() or relative.as_posix() != name or '..' in relative.parts
                     or relative.parts[0] in ('.git', '.sdlc') or '\\' in name or '\x00' in name):
                 raise Failure('invalid_snapshot', 'Unsafe snapshot checkout path')
+            if draft:
+                actual = checkout_entry(Path(opened['worktree']), name)
+                if isinstance(entry, str) and actual:
+                    entry = snapshot[name] = {'artifact': entry, 'mode': actual[0]}
             if entry is None:
                 content[name] = None
             elif (isinstance(entry, dict) and set(entry) == {'artifact', 'mode'} and
                   entry['mode'] in ('100644', '100755') and isinstance(entry['artifact'], str) and entry['artifact'] in artifacts):
-                content[name] = [entry['mode'], artifacts[entry['artifact']]]
+                content[name] = (entry['mode'], artifacts[entry['artifact']])
             else:
                 raise Failure('invalid_snapshot', 'Map each file to a retained artifact and Git mode, or null for deletion')
+            if draft and actual != content[name]:
+                raise Failure('invalid_snapshot', f'Checkout differs from selected snapshot: {name}')
         revision = hashlib.sha256(json.dumps(content, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
         if inputs.get('revision', revision) != revision:
             raise Failure('invalid_snapshot', 'Snapshot revision does not match retained content')

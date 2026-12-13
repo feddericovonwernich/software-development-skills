@@ -13,6 +13,31 @@ from test_factory_handoff import HandoffFixture, digest, metadata
 
 class FactoryDispatchTest(HandoffFixture):
 
+    def test_snapshot_draft_uses_checkout_mode_and_rejects_stale_inputs(self):
+        artifact = self.capture_evidence(self.round)['path']
+        target = self.root / 'launcher'
+        target.write_bytes((self.delivery / artifact).read_bytes())
+        target.chmod(0o711)
+        draft = self.root / 'selection.json'
+        args = ('round', 'create', self.record, 'architecture', '1', '--decision', 'Inspect launcher', '--inputs', draft)
+
+        def select(entry):
+            draft.write_text(json.dumps(dict(requirements=[], artifact=[artifact], evidence=[],
+                                             snapshot={'launcher': entry, 'removed': None})))
+
+        for entry in (None, {'artifact': artifact, 'mode': '100644'}):
+            select(entry)
+            self.factory(*args, status=1, violation='invalid_snapshot')
+        select(artifact)
+        target.write_text('drift')
+        self.factory(*args, status=1, violation='invalid_snapshot')
+        target.write_bytes((self.delivery / artifact).read_bytes())
+        created = self.factory(*args)
+        target.chmod(0o600)
+        manifest = Path(created['round']).with_name('binding.json')
+        inspected = self.factory('binding', 'inspect', self.record, manifest, '--expected', created['binding'])
+        self.assertEqual(inspected['inputs']['snapshot']['launcher'], {'artifact': artifact, 'mode': '100755'})
+
     def test_review_draft_binds_accepted_producers_and_current_bytes(self):
         evidence = self.capture_evidence(self.round)
         draft = self.root / 'selection.json'

@@ -52,13 +52,15 @@ From the first review, set `technical_artifact` to the path of the retained arch
 
 Creation and staffing enforce this designation. For a legacy omission, retain the malformed review and verdicts. Open a new review designating the original artifact with unchanged artifacts, revision and baseline, or use an independent test fixer with new test bytes and fresh baseline evidence. An undesignated review never supplies approval. Verification-only checklists need no test designation.
 
-For code, final and separate documentation decisions either bind a full lowercase commit `revision` or include `snapshot` and omit `revision`. Each gate resolves the commit in the pinned implementation checkout before dependent work, including each slice GREEN. For implementation include `baseline_revision` (full baseline commit for whole delivery). Retain the exact scoped diff plus every changed file, including untracked inputs, as artifacts. Map checkout paths to retained artifacts and Git modes; use null for deletions:
+For code, final and separate documentation decisions either bind a full lowercase commit `revision` or include `snapshot` and omit `revision`. Each gate resolves the commit in the pinned implementation checkout before dependent work, including each slice GREEN. For implementation include `baseline_revision` (full baseline commit for whole delivery). Retain the exact scoped diff plus every changed file, including untracked inputs, as artifacts. In a draft, map checkout paths to retained artifact paths, or null for deletions:
 
 ```json
-{"snapshot":{"src/app.py":{"artifact":"code/round-01/evidence/app.py","mode":"100644"},"old.py":null}}
+{"snapshot":{"src/app.py":"code/round-01/evidence/app.py","old.py":null}}
 ```
 
 `binding inspect` returns `inputs.revision` as a SHA-256 of scoped paths, modes and content digests for snapshots. Use that identity through staged handoffs. No commit is required. After approval, if separately authorized, a content-preserving checkpoint can be used as the final closure revision without editing reviewed inputs. Closure compares each scoped regular file (100644 or 100755) or deletion against the checkout and, for a checkpoint, HEAD blobs. Commit-only review requires the exact HEAD and no tracked drift. Check completeness of the declared scope, untracked inputs and unrelated changes yourself.
+
+Draft creation checks the checkout bytes and deletions and derives each Git mode (`100755` when owner-executable, otherwise `100644`). The retained manifest stores `{ "artifact": "...", "mode": "..." }` per file. Git tracks executability, not every permission bit.
 
 Separate documentation must also bind a commit or snapshot. Closure verifies its checkout bytes, modes and deletions independently, including untracked files. A documentation snapshot may remain uncommitted; for a later documentation checkpoint use a scoped implementation snapshot whose paths still match HEAD. A commit-only decision pins the whole tracked tree: changing HEAD or tracked files requires renewed review. No documentation decision overrides an implementation path.
 

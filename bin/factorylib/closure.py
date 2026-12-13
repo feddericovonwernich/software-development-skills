@@ -8,6 +8,7 @@ import subprocess
 
 from ._layout import layout
 from .artifact import check_report_fields, current_report
+from .binding import checkout_entry
 from .core import Failure, component, load_note, result
 from .gate import matches_baseline, renewed, verify
 from .hold import holds_at
@@ -46,16 +47,8 @@ def _delivery(root, inputs, revision):
         fail('Expected the approved snapshot or its content-preserving checkpoint')
     artifacts = {item['path']: item['sha256'] for item in inputs['artifact']}
     for name, entry in inputs['snapshot'].items():
-        path = root / name
-        if path.resolve() != path or path.is_symlink():
-            fail('Unsafe checkout snapshot path')
         expected = None if entry is None else (entry['mode'], artifacts[entry['artifact']])
-        actual = None
-        if path.exists():
-            if not path.is_file():
-                fail('Scoped checkout path is not a regular file')
-            actual = ('100755' if path.stat().st_mode & 0o100 else '100644', hashlib.sha256(path.read_bytes()).hexdigest())
-        if actual != expected:
+        if checkout_entry(root, name) != expected:
             fail(f'Checkout differs from approved snapshot: {name}')
         if revision == head:
             tree = _git(root, 'ls-tree', '-z', head, '--', name)
