@@ -136,7 +136,8 @@ def record(args):
     if upgraded and not all(value and value.strip() for value in
                             (args.authorizer, args.model, args.expected, args.prior_model, args.reason, args.policy)):
         raise Failure("upgrade_fields_required", "Record authorizer, policy, prior and intended models, reason and expected result")
-    if upgraded and not re.fullmatch(r'[a-zA-Z0-9_.-]+/[^\s\x00-\x1f\x7f]+', args.model):
+    # JavaScript also treats the byte-order mark as whitespace at launch.
+    if upgraded and not re.fullmatch(r'[a-zA-Z0-9_.-]+/[^\s\x00-\x1f\x7f\ufeff]+', args.model):
         raise Failure("invalid_model", "Reserve an exact provider/model")
     root = _root(args.record, args.root)
     directory = root / "retries" / prerequisite

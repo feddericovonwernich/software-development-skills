@@ -36,8 +36,9 @@ class FactoryRetryTest(unittest.TestCase):
         self.assertEqual(self.factory('retry', 'inspect', self.record, 'documentation')['records'], [])
         target = ('--authorizer', 'orchestrator', '--expected', 'AC1 compiles without errors',
                   '--prior-model', 'small', '--reason', 'Diagnosis stalled', '--policy', 'approved')
-        self.attempt(3, 'upgraded', '--model', 'reasoner-a', *target, status=1)
-        self.assertEqual(self.inspect(), stopped)
+        for invalid in ('reasoner-a', 'local/\ufeffreasoner'):
+            self.attempt(3, 'upgraded', '--model', invalid, *target, status=1)
+            self.assertEqual(self.inspect(), stopped)
         self.attempt(3, 'upgraded', '--model', 'local/reasoner-a', *target)
         upgraded = self.inspect()
         self.assertNotEqual(upgraded, stopped)
