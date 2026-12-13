@@ -1,0 +1,79 @@
+import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unknown, activeDispatch: () => string | undefined) {
+  const reviewer = role === 'reviewer';
+  if (!reviewer && !['author', 'planner', 'fixer', 'verifier'].includes(String(role))) throw new Error('Invalid worker role');
+  const z = pi.zod;
+  const file = z.string().min(1).regex(/^[^-]/);
+  const submission = {
+    body: z.string().min(1).describe('Markdown text, not a file path'),
+    evidence_files: z.array(file).min(1).optional(),
+    evidence_refs: z.array(file.refine(path => !path.startsWith('/') && !path.split('/').includes('..'),
+      'Expected a relative evidence reference')).min(1).optional(),
+  };
+
+  async function run(cwd: string, signal: AbortSignal | undefined, action: string, args: string[], body?: string) {
+    const dispatch = activeDispatch();
+    if (!dispatch || dispatch !== process.env.SOFTWARE_FACTORY_DISPATCH) throw new Error('No active pinned worker dispatch');
+    const dir = body === undefined ? undefined : mkdtempSync(join(tmpdir(), 'factory-body-'));
+    try {
+      if (dir) {
+        const path = join(dir, 'body.md');
+        writeFileSync(path, body!, { mode: 0o600 });
+        args.push('--body', path);
+      }
+      const group = action === 'verdict' ? 'artifact' : 'assignment';
+      const proc = Bun.spawn(['python3', factory, '--root', cwd, group, action, dispatch, ...args],
+        { cwd, signal, stdout: 'pipe', stderr: 'pipe' });
+      const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      if (code !== 0 || JSON.parse(stdout).ok !== true) throw new Error(stderr.trim() || stdout.trim() || `Factory ${action} failed`);
+      return { content: [{ type: 'text' as const, text: stdout.trim() }] };
+    } finally {
+      if (dir) rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  pi.registerTool({
+    name: 'factory_assignment_context', label: 'Read assignment context',
+    description: 'Read the current assignment, constraints and publication context.', parameters: z.object({}).strict(),
+    execute: (_id, _params, signal, _update, ctx) => run(ctx.cwd, signal, 'context', []),
+  });
+  pi.registerTool({
+    name: 'factory_capture_evidence', label: 'Capture assignment evidence',
+    description: 'Retain an evidence file for this assignment and return its reference.', parameters: z.object({ evidence: file }).strict(),
+    execute: (_id, params, signal, _update, ctx) => run(ctx.cwd, signal, 'capture', ['--evidence', params.evidence]),
+  });
+
+  function evidence(params: { evidence_files?: string[]; evidence_refs?: string[]; evidence_not_applicable?: string }) {
+    const { evidence_files: files, evidence_refs: refs, evidence_not_applicable: reason } = params;
+    if ((files && refs) || (reason && (files || refs))) throw new Error('Choose only one evidence source');
+    if (reason) return ['--evidence-not-applicable', reason];
+    const flag = refs ? '--evidence-ref' : reviewer ? '--evidence-file' : '--evidence';
+    return (refs ?? files ?? []).flatMap(path => [flag, path]);
+  }
+  if (reviewer) {
+    pi.registerTool({
+      name: 'factory_submit_verdict', label: 'Submit review verdict',
+      description: 'Publish findings and a verdict with evidence files, retained references or a reason evidence is not applicable.',
+      parameters: z.object({ ...submission, verdict: z.enum(['APPROVED', 'REQUEST_CHANGES', 'BLOCKED']),
+        evidence_not_applicable: z.string().min(1).optional() }).strict(),
+      execute: (_id, params, signal, _update, ctx) => run(ctx.cwd, signal, 'verdict', ['--verdict', params.verdict, ...evidence(params)], params.body),
+    });
+  } else {
+    for (const [name, action, label] of [['factory_submit_outcome', 'complete', 'Submit assignment outcome'],
+      ['factory_report_blocker', 'block', 'Report assignment blocker']] as const) {
+      pi.registerTool({
+        name, label, description: `${label} with evidence files or retained references. Evidence is optional for blockers.`,
+        parameters: z.object(submission).strict(),
+        async execute(_id, params, signal, _update, ctx) {
+          const args = evidence(params);
+          if (action === 'complete' && !args.length) throw new Error('Completion requires evidence');
+          return run(ctx.cwd, signal, action, args, params.body);
+        },
+      });
+    }
+  }
+}

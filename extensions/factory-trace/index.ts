@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { lstatSync, writeFileSync } from 'node:fs';
 import { continueReview, installReviewWorker, prepareReview, recordReviewNotSubmitted, reviewAttributes, reviewPrompt, verifyReviewHost } from './continuation';
 import type { Reservation, ReviewParams } from './continuation';
+import { installWorkerTools } from './worker-tools';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const wrapper = `${root}bin/software-factory-omp`;
@@ -238,6 +239,8 @@ export default function (pi: ExtensionAPI) {
   let installed = false;
   let workerSpan: Span | undefined;
   const component = process.env.SOFTWARE_FACTORY_COMPONENT ?? (traceparent ? 'worker' : 'factory_orchestrator');
+  const dispatch = process.env.SOFTWARE_FACTORY_DISPATCH;
+  let activeDispatch: () => string | undefined = () => dispatch;
   const assignment = Object.fromEntries(assignmentFields.flatMap(key => {
     const value = process.env[`SOFTWARE_FACTORY_${key.toUpperCase()}`];
     return value ? [[key, key === 'round' || key === 'attempt' ? Number(value) : value]] : [];
@@ -270,7 +273,7 @@ export default function (pi: ExtensionAPI) {
     const startRecord = process.env.SOFTWARE_FACTORY_REVIEW_START;
     const audit = component === 'worker' && typeof assignment.review_mode === 'string' ? installAccessAudit(pi) : undefined;
     if (startRecord) {
-      installReviewWorker(pi, startRecord, (fields, manifest, manifestDigest) => {
+      activeDispatch = installReviewWorker(pi, startRecord, (fields, manifest, manifestDigest) => {
         const span = startSpan(fields);
         setParent(span);
         context.with(fallback, () => audit?.(fields, manifest, manifestDigest));
@@ -386,6 +389,11 @@ export default function (pi: ExtensionAPI) {
     });
   }
 
+  if (component === 'worker') {
+    if (dispatch && traceparent) installWorkerTools(pi, factory, assignment.assignment_role, activeDispatch);
+    return;
+  }
+
   pi.registerTool({
     name: 'herdr_spawn',
     label: 'Start traced Herdr worker',
@@ -459,6 +467,7 @@ export default function (pi: ExtensionAPI) {
         const env = ['--env', `XDG_STATE_HOME=${state}`, '--env', `SOFTWARE_FACTORY_RUN_ID=${process.env.SOFTWARE_FACTORY_RUN_ID}`, '--env', `SOFTWARE_FACTORY_TRACEPARENT=${traceparent}`, '--env', `SOFTWARE_FACTORY_WORKER_NAME=${params.name}`];
         if (process.env.SOFTWARE_FACTORY_TICKET_ID) env.push('--env', `SOFTWARE_FACTORY_TICKET_ID=${process.env.SOFTWARE_FACTORY_TICKET_ID}`);
         for (const value of assignmentEnv(params, 'worker')) env.push('--env', value);
+        if (dispatchDigest) env.push('--env', `SOFTWARE_FACTORY_DISPATCH=${params.dispatch}`);
         if (params.audit_manifest) env.push('--env', `SOFTWARE_FACTORY_AUDIT_MANIFEST=${params.audit_manifest}`);
         const pane = await reserveWorkerPane(params.role, ctx.cwd, async () => {
           review = managed ? await prepareReview(ctx.cwd, params as ReviewParams, reviewPaneLost) : undefined;

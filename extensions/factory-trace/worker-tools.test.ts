@@ -1,0 +1,124 @@
+import { afterEach, expect, mock, spyOn, test } from 'bun:test';
+import { context } from '@opentelemetry/api';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { z } from 'zod';
+import factory from './index';
+import { continueReview, prepareReview, reviewPrompt, type Reservation } from './continuation';
+
+const saved = { ...process.env };
+const cwd = process.cwd();
+const pin = join(cwd, 'my dispatch.md');
+const body = '## Findings\n$HOME; not a command';
+afterEach(() => {
+  mock.restore();
+  context.disable();
+  process.env = { ...saved };
+});
+
+function worker(role: string, dispatch = pin, worktree = cwd) {
+  Object.assign(process.env, { SOFTWARE_FACTORY_COMPONENT: 'worker', SOFTWARE_FACTORY_WORKER_NAME: 'worker',
+    SOFTWARE_FACTORY_TRACEPARENT: '00-1234567890abcdef1234567890abcdef-1234567890abcdef-01',
+    SOFTWARE_FACTORY_ASSIGNMENT_ROLE: role, SOFTWARE_FACTORY_DISPATCH: dispatch });
+  type Tool = { name: string; parameters: z.ZodType; execute: (...args: unknown[]) => Promise<{ content: { text: string }[] }> };
+  const tools = new Map<string, Tool>();
+  const hooks = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+  factory({ zod: z, on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => hooks.set(name, handler),
+    registerTool: (tool: Tool) => tools.set(tool.name, tool) } as unknown as Parameters<typeof factory>[0]);
+  let temporary: string | undefined;
+  spyOn(Bun, 'spawn').mockImplementation(((argv: string[]) => {
+    expect(argv.slice(0, 4)).toEqual(['python3', join(import.meta.dir, '../../bin/factory'), '--root', worktree]);
+    expect(argv[6]).toBe(process.env.SOFTWARE_FACTORY_DISPATCH);
+    if (argv.includes('--body')) {
+      temporary = argv[argv.indexOf('--body') + 1];
+      expect(readFileSync(temporary!, 'utf8')).toBe(body);
+    }
+    const failed = argv.includes('missing');
+    return { stdout: JSON.stringify({ ok: !failed, data: argv.slice(4).filter(arg => arg !== temporary && arg !== '--body') }),
+      stderr: failed ? 'missing evidence' : '', exited: Promise.resolve(failed ? 1 : 0) };
+  }) as typeof Bun.spawn);
+  async function call(name: string, input = {}) {
+    const tool = tools.get(`factory_${name}`)!;
+    const result = await tool.execute('id', tool.parameters.parse(input), undefined, undefined, { cwd: worktree });
+    return JSON.parse(result.content[0]!.text).data;
+  }
+  return { names: [...tools.keys()].sort(), hooks, call, cleaned: () => temporary && !existsSync(temporary) };
+}
+
+test.each(['author', 'fixer', 'planner', 'verifier'])('%s only gets assignment operations on its own dispatch', async role => {
+  const { names, call, cleaned } = worker(role);
+  expect(names).toEqual(['factory_assignment_context', 'factory_capture_evidence', 'factory_report_blocker', 'factory_submit_outcome']);
+  await expect(call('assignment_context', { dispatch: '/other' })).rejects.toThrow();
+  expect(await call('assignment_context')).toEqual(['assignment', 'context', pin]);
+  expect(await call('capture_evidence', { evidence: 'test log' })).toEqual(['assignment', 'capture', pin, '--evidence', 'test log']);
+  expect(await call('submit_outcome', { body, evidence_files: ['a', 'b'] })).toEqual(['assignment', 'complete', pin, '--evidence', 'a', '--evidence', 'b']);
+  expect(cleaned()).toBe(true);
+  expect(await call('report_blocker', { body })).toEqual(['assignment', 'block', pin]);
+  expect(await call('report_blocker', { body, evidence_refs: ['logs/a', 'logs/b'] })).toEqual(['assignment', 'block', pin, '--evidence-ref', 'logs/a', '--evidence-ref', 'logs/b']);
+  await expect(call('submit_outcome', { body })).rejects.toThrow('requires evidence');
+  await expect(call('submit_outcome', { body, evidence_files: ['missing'] })).rejects.toThrow('missing evidence');
+  expect(cleaned()).toBe(true);
+  process.env.SOFTWARE_FACTORY_DISPATCH = '/other';
+  await expect(call('assignment_context')).rejects.toThrow('No active');
+});
+
+test('reviewers publish only verdicts; evidence sources are exclusive', async () => {
+  const { names, call } = worker('reviewer');
+  expect(names).toEqual(['factory_assignment_context', 'factory_capture_evidence', 'factory_submit_verdict']);
+  const submit = (params: object) => call('submit_verdict', { body, verdict: 'REQUEST_CHANGES', ...params });
+  const prefix = ['artifact', 'verdict', pin, '--verdict', 'REQUEST_CHANGES'];
+  expect(await submit({ evidence_files: ['a', 'b'] })).toEqual([...prefix, '--evidence-file', 'a', '--evidence-file', 'b']);
+  expect(await submit({ evidence_refs: ['a', 'b'] })).toEqual([...prefix, '--evidence-ref', 'a', '--evidence-ref', 'b']);
+  expect(await submit({ evidence_not_applicable: 'text only' })).toEqual([...prefix, '--evidence-not-applicable', 'text only']);
+  await expect(submit({ evidence_files: ['a'], evidence_refs: ['b'] })).rejects.toThrow('only one');
+  await expect(submit({ evidence_refs: ['../other'] })).rejects.toThrow();
+});
+
+test('unbound workers cannot submit or launch other assignments', () => {
+  expect(worker('author', '').names).toEqual([]);
+});
+
+test('managed reviewer follows the verified reservation only during its active turn', async () => {
+  const worktree = mkdtempSync(join(tmpdir(), 'worker-review-'));
+  try {
+    const run = 'run-1', session = 'session-1', pane = 'w1:p1', name = 'worker';
+    const root = join(worktree, '.sdlc/orchestrations', run);
+    mkdirSync(root, { recursive: true });
+    Object.assign(process.env, { SOFTWARE_FACTORY_RUN_ID: run, SOFTWARE_FACTORY_TICKET_ID: 'TASK-1', HERDR_WORKSPACE_ID: 'w1',
+      HERDR_PANE_ID: pane, SOFTWARE_FACTORY_REVIEW_SESSION: session, SOFTWARE_FACTORY_REVIEW_MODE: 'contextual' });
+    const make = (round: string) => {
+      const dispatch = join(root, `dispatch-${round}`);
+      writeFileSync(dispatch, `---\nround: ${round}\n---\n`);
+      return { name, assignment_id: `review-${round}`, attempt: '1', gate: 'code', round, review_scope: 'ticket',
+        review_pair_id: 'a'.repeat(64), review_binding_id: 'b'.repeat(64), dispatch, verdict: join(root, `verdict-${round}`) };
+    };
+    const first = await prepareReview(worktree, make('1'));
+    process.env.SOFTWARE_FACTORY_REVIEW_START = first.path;
+    const { hooks, call } = worker('reviewer', first.assignment.dispatch, worktree);
+    const journal: unknown[] = [];
+    const fire = (key: string, event = {}) => hooks.get(key)!(event, { cwd: worktree, isIdle: () => true,
+      sessionManager: { getSessionId: () => session, getSessionFile: () => first.path + '.session', getBranch: () => journal } });
+    fire('session_start');
+    const turn = async (a: Reservation['assignment']) => {
+      await expect(call('assignment_context')).rejects.toThrow('No active');
+      const prompt = reviewPrompt(a);
+      fire('input', { text: prompt, source: 'interactive' });
+      fire('before_agent_start', { reason: 'prompt', prompt });
+      journal.push({ type: 'message', id: a.assignment_id, message: { role: 'user', content: prompt } });
+      expect(process.env.SOFTWARE_FACTORY_ASSIGNMENT_ID).toBe(a.assignment_id);
+      expect(await call('assignment_context')).toEqual(['assignment', 'context', a.dispatch]);
+      writeFileSync(a.verdict, 'findings');
+      fire('agent_end');
+    };
+    await turn(first.assignment);
+    await continueReview(worktree, { ...make('2'), pane, host_session_id: session, preceding_assignment_id: 'review-1',
+      preceding_attempt: '1', preceding_verdict_digest: createHash('sha256').update('findings').digest('hex') },
+      async () => ({ name, pane_id: pane, workspace_id: 'w1', agent_status: 'idle',
+        agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: session } }), turn);
+    await expect(call('assignment_context')).rejects.toThrow('No active');
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});

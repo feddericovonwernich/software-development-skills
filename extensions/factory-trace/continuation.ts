@@ -304,6 +304,8 @@ export function installReviewWorker(pi: ExtensionAPI, startPath: string,
   const name = process.env.SOFTWARE_FACTORY_WORKER_NAME;
   const workspace = process.env.HERDR_WORKSPACE_ID;
   const session = process.env.SOFTWARE_FACTORY_REVIEW_SESSION;
+  const pin = process.env.SOFTWARE_FACTORY_DISPATCH;
+  if (pin && pin !== a.dispatch) throw new Error('Contextual worker dispatch does not match its reservation');
   if (!pane || !workspace || !name || name !== a.name || !session || !id.test(session) ||
       a.host_start !== startPath || a.run !== process.env.SOFTWARE_FACTORY_RUN_ID || a.ticket !== process.env.SOFTWARE_FACTORY_TICKET_ID) {
     throw new Error('Invalid contextual worker identity');
@@ -376,6 +378,15 @@ export function installReviewWorker(pi: ExtensionAPI, startPath: string,
   pi.on('before_agent_start', (event, ctx) => {
     if (!pending || finish || event.reason !== 'prompt' || event.prompt !== reviewPrompt(pending.assignment)) return;
     const a = pending.assignment;
+    if (pin) {
+      Object.assign(process.env, {
+        SOFTWARE_FACTORY_DISPATCH: a.dispatch, SOFTWARE_FACTORY_ASSIGNMENT_ID: a.assignment_id,
+        SOFTWARE_FACTORY_ROUND: a.round, SOFTWARE_FACTORY_ATTEMPT: a.attempt,
+        SOFTWARE_FACTORY_REVIEW_PAIR_ID: a.review_pair_id,
+      });
+      if (a.audit_manifest) process.env.SOFTWARE_FACTORY_AUDIT_MANIFEST = a.audit_manifest;
+      else delete process.env.SOFTWARE_FACTORY_AUDIT_MANIFEST;
+    }
     finish = start({ ...reviewAttributes(a), host_session_id: ctx.sessionManager.getSessionId(),
       session_start_mode: last ? 'resumed' : a.restart_reason ? 'restarted' : 'new' }, a.audit_manifest, a.audit_digest);
   });
@@ -400,4 +411,5 @@ export function installReviewWorker(pi: ExtensionAPI, startPath: string,
       finish = undefined; pending = undefined;
     }
   });
+  return () => finish ? pending?.assignment.dispatch : undefined;
 }
