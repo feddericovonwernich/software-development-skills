@@ -2,7 +2,7 @@
 
 Independently examine the assigned requirements, exact artifact and technical evidence. Decide whether each criterion holds and explain why. Do not edit reviewed artifacts, evidence, round records, other outcomes or feedback. Light uses one independent reviewer per round.
 
-Use `factory_assignment_context` to inspect the assignment and `factory_submit_verdict` to record your decision, including when blocked. Use `factory_capture_evidence` for observations that must survive teardown. CLI fallback:
+Use `factory_assignment_context` to inspect the assignment and `factory_submit_verdict` to record your decision, including when blocked. Pass literal Markdown in `body`, not a shell command. Use `factory_capture_evidence` where available for observations that must survive teardown. Only in runtimes without native submission tools, supply a findings file:
 
 ```sh
 factory --root "$WORKTREE" artifact verdict "$DISPATCH" --verdict "$VERDICT" --body body.md --evidence-ref "$RETAINED_PATH"

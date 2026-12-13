@@ -213,7 +213,7 @@ function validateApproval(root: string, path: string, a: Assignment, previous: R
 }
 
 export function reviewPrompt(a: Assignment) {
-  return `${marker}${a.assignment_id}/${a.attempt}. Read and follow the dispatch file ${a.dispatch}. Reply only with its assigned outcome path and status.`;
+  return `${marker}${a.assignment_id}/${a.attempt}. Call factory_assignment_context for ${a.dispatch}. Submit findings as literal Markdown in factory_submit_verdict, not via shell. Reply only with the assigned outcome path and status.`;
 }
 
 export function reviewAttributes(a: Assignment): Attributes {

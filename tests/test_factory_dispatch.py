@@ -1,7 +1,6 @@
 import hashlib
 import json
 from pathlib import Path
-import shlex
 import sys
 from unittest.mock import patch
 
@@ -92,10 +91,6 @@ class FactoryDispatchTest(HandoffFixture):
         prepared = self.factory('dispatch', 'prepare', self.round, 'contextual-a',
                                 '--assignment', 'code-review-a', '--attempt', '2',
                                 '--writer', 'reviewer-a', '--body', body)
-        command = Path(prepared['dispatch']).read_text().split('```sh\n')[1].splitlines()[0]
-        self.assertEqual(shlex.split(command), [str(FACTORY), '--root', str(self.root), 'artifact', 'verdict',
-                                                prepared['dispatch'], '--verdict', '$VERDICT', '--body', '$BODY',
-                                                '--evidence-ref', '$EVIDENCE'])
         data = self.factory('dispatch', 'inspect', prepared['dispatch'])
         expected = {
             'name': 'reviewer-a', 'assignment_id': 'code-review-a', 'gate': 'architecture',

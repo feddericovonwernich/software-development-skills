@@ -4,7 +4,6 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import shlex
 
 from ._layout import layout
 from ._publication import receipt_bytes, receipt_path, verify_receipt
@@ -157,11 +156,6 @@ def prepare(args):
                      '(APPROVED, REQUEST_CHANGES or BLOCKED) and body (your findings). For APPROVED cite '
                      'only bound_evidence paths in evidence_refs. Only architecture and tests/plan reviews '
                      'may substitute evidence_not_applicable with a reason.\n')
-            if args.role != 'fresh-b':
-                command = shlex.join([str(Path(__file__).resolve().parents[1] / 'factory'), '--root',
-                                      opened['worktree'], 'artifact', 'verdict', target['dispatch']])
-                body += ('\nCLI fallback: BODY is a findings file and EVIDENCE a retained relative path.\n'
-                         f'```sh\n{command} --verdict "$VERDICT" --body "$BODY" --evidence-ref "$EVIDENCE"\n```\n')
         with dispatch_slot(Path(opened['delivery_root']), args.prerequisite, args.assignment,
                            args.attempt, target['dispatch']) as model:
             if model:

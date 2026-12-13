@@ -11,7 +11,7 @@ import { continueReview, prepareReview, reviewPrompt, type Reservation } from '.
 const saved = { ...process.env };
 const cwd = process.cwd();
 const pin = join(cwd, 'my dispatch.md');
-const body = '## Findings\n$HOME; not a command';
+const body = '## Findings\n\nUse `python3 wordcount.py`, not `sys.executable`.\n$HOME; not a command';
 afterEach(() => {
   mock.restore();
   context.disable();
@@ -33,6 +33,9 @@ function worker(role: string, dispatch = pin, worktree = cwd) {
     if (process.env.SOFTWARE_FACTORY_REVIEW_START) {
       return spawn(['python3', '-c', `import os, json, sys
 assert os.environ['SOFTWARE_FACTORY_DISPATCH'] == sys.argv[3]
+if '--body' in sys.argv:
+    with open(sys.argv[-1]) as f:
+        sys.argv[-1] = f.read()
 print(json.dumps(dict(ok=True, data=sys.argv[1:], assignment=os.environ['SOFTWARE_FACTORY_ASSIGNMENT_ID'])))`, ...argv.slice(4)], options);
     }
     expect(argv.slice(0, 4)).toEqual(['python3', join(import.meta.dir, '../../bin/factory'), '--root', worktree]);
@@ -132,6 +135,8 @@ test('managed reviewer follows the verified reservation only during its active t
       journal.push({ type: 'message', id: a.assignment_id, message: { role: 'user', content: prompt } });
       expect(process.env.SOFTWARE_FACTORY_ASSIGNMENT_ID).toBe(a.assignment_id);
       expect(await call('assignment_context')).toEqual(['assignment', 'context', a.dispatch]);
+      expect(await call('submit_verdict', { body, verdict: 'REQUEST_CHANGES' }))
+        .toEqual(['artifact', 'verdict', a.dispatch, '--verdict', 'REQUEST_CHANGES', '--body', body]);
       writeFileSync(a.verdict, 'findings');
       fire('agent_end');
     };
