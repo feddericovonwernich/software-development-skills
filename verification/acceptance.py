@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import uuid
@@ -26,11 +27,13 @@ def accept(run, scenario, checkout, *, baseline=False):
     except OSError:
         digest = None
     results = []
+    overrides = getattr(scenario, 'ENV', None)
+    env = {**os.environ, **overrides} if overrides else None
     for name, text, expected in scenario.CASES:
         try:
             result = subprocess.run(
                 ["python3", scenario.SCRIPT], cwd=checkout, input=text.encode("utf-8"),
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5, env=env,
             )
             stdout, stderr = result.stdout, result.stderr
             status = result.returncode

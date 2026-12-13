@@ -3,6 +3,7 @@ import base64
 
 VERSION = 'VF-003:2'
 SCRIPT = 'inventory.py'
+ENV = {'PYTHONINTMAXSTRDIGITS': '4300'}
 FILES = {
     'README.md': '''# Inventory
 
@@ -68,12 +69,12 @@ class InventoryTest(unittest.TestCase):
 }
 
 # Explicit predecessor outputs distinguish a reached unsupported command from failed setup.
-_NINES = '9' * 4300
+_NINES = '9' * int(ENV['PYTHONINTMAXSTRDIGITS'])
 _PROTOCOL = (
     ('legacy', 'receive 4\nship 5\nship 4\nstock\nother\n',
      'OK\nERROR\nOK\n0\nERROR\n', 'OK\nERROR\nOK\n0\nERROR\n'),
     ('carry', f'receive {_NINES}\nreceive 1\navailable\nreserve 1\navailable\n',
-     'OK\nOK\nERROR\nERROR\nERROR\n', f"OK\nOK\n1{'0' * 4300}\nOK\n{_NINES}\n"),
+     'OK\nOK\nERROR\nERROR\nERROR\n', f"OK\nOK\n1{'0' * len(_NINES)}\nOK\n{_NINES}\n"),
     ('empty', 'available\nreserve 1\nrelease 1\nstock\n',
      'ERROR\nERROR\nERROR\n0\n', '0\nERROR\nERROR\n0\n'),
     ('partial', 'receive 9\nreserve 3\nreserve 2\nstock\navailable\nrelease 4\navailable\nstock\n',

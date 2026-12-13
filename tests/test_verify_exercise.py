@@ -108,7 +108,8 @@ class ExerciseTest(unittest.TestCase):
                               regression=None, limit_seconds=3600)
         run = ex.RUNS / self.m['id']
         project = Path(self.m['project'])
-        self.command('install')
+        with patch.dict(os.environ, {'PYTHONINTMAXSTRDIGITS': '1000'}):
+            self.command('install')
         subprocess.run(['python3', '-m', 'unittest'], cwd=project, check=True, capture_output=True)
         baseline, = [e for e in self.command('inspect')['events'] if e['kind'] == 'baseline_check']
         cases = json.loads((run / baseline['evidence']).read_text())['cases']
@@ -151,7 +152,7 @@ for line in sys.stdin:
         self.assertTrue(self.command('accept', checkout=project)['passed'])
         script.write_text(candidate.replace('print(Decimal(', 'print(str('))
         ex.git(project, 'commit', '-qam', 'Use default integer formatting for large balances')
-        with patch.dict(os.environ, {'PYTHONINTMAXSTRDIGITS': '4300'}):
+        with patch.dict(os.environ, {'PYTHONINTMAXSTRDIGITS': '0'}):
             result = self.command('accept', checkout=project)
         self.assertFalse(result['passed'])
         cases = json.loads((run / result['evidence']).read_text())['cases']
