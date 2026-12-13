@@ -105,6 +105,8 @@ test('two corrections retain one verified session and isolate execution, audit, 
   await expect(continueReview(cwd, params(2), live, submit)).rejects.toThrow('canonical');
   rmSync(first.assignment.verdict);
   renameSync(retained, first.assignment.verdict);
+  await expect(continueReview(cwd, params(2), live, submit, async () => { throw new Error('reserve timeout'); }))
+    .rejects.toThrow('reserve timeout');
   expect(submitted).toBe(1);
   expect((await continueReview(cwd, params(2), live, submit)).review_pair_id).toBe(params(2).review_pair_id);
   const next = { ...rounds[2]!, name };
@@ -147,6 +149,14 @@ function assignment(root: string, n: number, name: string) {
   return { name, assignment_id: `review-${n}`, attempt: '1', gate: 'code', round: String(n), review_scope: 'ticket',
     review_pair_id: sha(`pair-${n}`), review_binding_id: sha(`binding-${n}`), dispatch, verdict: join(root, `verdict-${n}.md`) };
 }
+
+test('failed claim leaves no hostless reservation blocking an unsubmitted review', async () => {
+  const params = assignment(fixture(), 1, 'reviewer_a');
+  await expect(prepareReview(cwd, params, undefined, async () => { throw new Error('reserve timeout'); }))
+    .rejects.toThrow('reserve timeout');
+  const first = await prepareReview(cwd, params);
+  expect(JSON.parse(readFileSync(first.path, 'utf8')).assignment_id).toBe(params.assignment_id);
+});
 
 function approvalFor(first: Reservation, replacement: ReviewParams) {
   return { decision: 'approve_contextual_restart', run, ticket, series: first.assignment.series,

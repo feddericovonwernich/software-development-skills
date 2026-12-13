@@ -213,7 +213,7 @@ function validateApproval(root: string, path: string, a: Assignment, previous: R
 }
 
 export function reviewPrompt(a: Assignment) {
-  return `${marker}${a.assignment_id}/${a.attempt}. Call factory_assignment_context for ${a.dispatch}. Submit findings as literal Markdown in factory_submit_verdict, not via shell. Reply only with the assigned outcome path and status.`;
+  return `${marker}${a.assignment_id}/${a.attempt}. Read and follow the dispatch file ${a.dispatch}. Where available, use factory_assignment_context and submit literal Markdown via factory_submit_verdict, not via shell. Reply only with the assigned outcome path and status.`;
 }
 
 export function reviewAttributes(a: Assignment): Attributes {
@@ -226,7 +226,8 @@ export function reviewAttributes(a: Assignment): Attributes {
     ...(a.restart_approval_digest ? { restart_approval_digest: a.restart_approval_digest } : {}) };
 }
 
-export async function prepareReview(cwd: string, params: ReviewParams, paneLost?: (pane: string, workspace: string) => Promise<boolean>): Promise<Reservation> {
+export async function prepareReview(cwd: string, params: ReviewParams, paneLost?: (pane: string, workspace: string) => Promise<boolean>,
+  claim?: () => Promise<unknown>): Promise<Reservation> {
   const { assignment: a, dir, root } = review(cwd, params);
   checkUnwritten(dir, a);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -267,10 +268,18 @@ export async function prepareReview(cwd: string, params: ReviewParams, paneLost?
   } else if (params.restart_approval || params.preceding_verdict_digest) {
     throw new Error('Replacement evidence requires the exact latest reservation');
   }
+  // A failed CLI reservation must not create a hostless review series.
+  if (claim) {
+    if (!absent(path)) throw new Error('Contextual reservation already exists; reconcile before retrying');
+    await claim();
+    checkInputs(root, a);
+    checkUnwritten(dir, a);
+  }
   return { path, assignment: a, digest: hash(reserve(path, a)) };
 }
 
-export async function continueReview(cwd: string, params: NextParams, getAgent: (pane: string) => Promise<Identity>, submit: (a: Assignment, pane: string) => Promise<void>) {
+export async function continueReview(cwd: string, params: NextParams, getAgent: (pane: string) => Promise<Identity>,
+  submit: (a: Assignment, pane: string) => Promise<void>, claim?: () => Promise<unknown>) {
   const { assignment: a, dir, root } = review(cwd, params);
   checkUnwritten(dir, a);
   const { previous, start } = latest(dir, a);
@@ -294,6 +303,12 @@ export async function continueReview(cwd: string, params: NextParams, getAgent: 
   a.host_start = start.path;
   // A predecessor is single-use. Keep this reservation even if prompt acceptance is ambiguous.
   const reservation = linkPredecessor(a, previous, receipt.verdictDigest);
+  if (claim) {
+    await claim();
+    checkInputs(root, a);
+    checkUnwritten(dir, a);
+    checkPredecessor(root, previous, receipt.verdictDigest);
+  }
   reserve(reservation, a);
   await submit(a, host.pane);
   return { name: host.name, pane: host.pane, host_session_id: host.session, review_series_id: a.series,

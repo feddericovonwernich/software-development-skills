@@ -399,11 +399,10 @@ export default function (pi: ExtensionAPI) {
           review_binding_id, dispatch, verdict, ...reviewPacket(inspected, {}) },
           async pane => JSON.parse(await herdr(['agent', 'get', pane])).result.agent,
           async (assignment, pane) => observeLaunch(reviewAttributes(assignment), async prompting => {
-            await inspectDispatch(ctx.cwd, dispatch, inspected.sha256);
             prompting();
             try { await herdr(['agent', 'prompt', pane, reviewPrompt(assignment)]); }
             catch (error) { throw new Error(`Contextual reviewer ${name}: ${detail(error)}; inspect before retrying`); }
-          }));
+          }), () => inspectDispatch(ctx.cwd, dispatch, inspected.sha256));
         return { content: [{ type: 'text', text: JSON.stringify(result) }] };
       },
     });
@@ -498,10 +497,14 @@ export default function (pi: ExtensionAPI) {
         if (params.audit_manifest) env.push('--env', `SOFTWARE_FACTORY_AUDIT_MANIFEST=${params.audit_manifest}`);
         if (auditDigest) env.push('--env', `SOFTWARE_FACTORY_AUDIT_SHA256=${auditDigest}`);
         const pane = await reserveWorkerPane(params.role, ctx.cwd, async () => {
-          review = managed ? await prepareReview(ctx.cwd, params as ReviewParams, reviewPaneLost) : undefined;
-          if (review) Object.assign(fields, reviewAttributes(review.assignment));
-          if (dispatchDigest) await inspectDispatch(ctx.cwd, params.dispatch, dispatchDigest);
-          else reserveAttempt(expected, params.name, params.assignment_id);
+          const claim = async () => {
+            if (dispatchDigest) await inspectDispatch(ctx.cwd, params.dispatch, dispatchDigest);
+            else reserveAttempt(expected, params.name, params.assignment_id);
+          };
+          if (managed) {
+            review = await prepareReview(ctx.cwd, params as ReviewParams, reviewPaneLost, claim);
+            Object.assign(fields, reviewAttributes(review.assignment));
+          } else await claim();
           if (review) env.push('--env', `SOFTWARE_FACTORY_REVIEW_START=${review.path}`, '--env', `SOFTWARE_FACTORY_REVIEW_SESSION=${session}`);
           return env;
         });
