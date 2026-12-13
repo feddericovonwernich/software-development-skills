@@ -102,6 +102,17 @@ def inspect_manifest(path, root, ticket=None, ticket_path=None):
             report.get('checks') != checks or report.get('closure_sha256') != hashlib.sha256(raw).hexdigest()):
         fail('Current completed verification report must bind this closure, revision and checks')
     check_report_fields(report, brief)
+    verified = _validate(data, opened, brief)
+    if ticket_path and opened['factory_run']:
+        _retain(delivery, report['closure_sha256'], raw)
+    return {'ticket': identifier, 'record': record, 'revision': revision, 'mode': data['mode'],
+            'report_sha256': brief['reports'][-1]['sha256'],
+            'rounds': verified, 'checks': checks, 'replay_required': data['replay_required']}
+
+
+def _validate(data, opened, brief, current=None):
+    root, delivery = Path(opened['worktree']), Path(opened['delivery_root'])
+    revision, checks = data.get('revision'), data.get('checks')
     mode = data.get('mode')
     review_mode = data.get('review_mode') if mode == 'checklist' else mode
     if review_mode not in ('light', 'full'):
@@ -144,7 +155,8 @@ def inspect_manifest(path, root, ticket=None, ticket_path=None):
         selected[key] = entry
     if last not in selected:
         fail('Missing final decision')
-    current = verify(opened, mode, review_mode, last, selected[last]['path'], selected[last].get('binding'))
+    if current is None:
+        current = verify(opened, mode, review_mode, last, selected[last]['path'], selected[last].get('binding'))
     if selected.keys() != current.keys() or final not in current:
         fail('Expected exactly the current required decisions')
     verified = []
@@ -242,20 +254,112 @@ def inspect_manifest(path, root, ticket=None, ticket_path=None):
             expected.append({'path': link, 'binding': old['binding']})
     if data.get('superseded_rounds', []) != expected:
         fail('Superseded decisions must match the recorded approved originals in order')
-    if ticket_path and opened['factory_run']:
-        # A ticket handoff must replay the exact closure, not a mutable scratch manifest.
-        from ._records import publish
-        snapshot = delivery / f"closure-{report['closure_sha256']}.json"
-        try:
-            publish(snapshot, raw.decode('utf-8'))
-        except FileExistsError:
-            if snapshot.is_symlink() or not snapshot.is_file() or snapshot.read_bytes() != raw:
-                fail('Conflicting retained closure manifest')
-        except UnicodeError:
-            fail('Expected a UTF-8 closure manifest')
-    return {'ticket': identifier, 'record': record, 'revision': revision, 'mode': mode,
-            'report_sha256': brief['reports'][-1]['sha256'],
-            'rounds': verified, 'checks': checks, 'replay_required': data['replay_required']}
+    return verified
+
+
+def _retain(delivery, digest, raw):
+    from ._records import publish
+    snapshot = delivery / f'closure-{digest}.json'
+    try:
+        publish(snapshot, raw.decode('utf-8'))
+    except FileExistsError:
+        if snapshot.is_symlink() or not snapshot.is_file() or snapshot.read_bytes() != raw:
+            fail('Conflicting retained closure manifest')
+    except UnicodeError:
+        fail('Expected a UTF-8 closure manifest')
+    return snapshot
+
+
+def _prepare(args, opened, brief):
+    if not brief.get('routes'):
+        fail('Record the delivery route before closure')
+    route = brief['routes'][-1]
+    mode = 'checklist' if route['checklist'] else route['mode']
+    final = ('code', 'cumulative' if route['staged'] else 'ticket') if mode == 'full' else ('final', 'ticket')
+    last = ('documentation', 'ticket') if route['docs_required'] else final
+    for link in reversed(brief['rounds']):
+        fields, _ = load_note(Path(link))
+        if (fields.get('gate'), fields.get('scope')) == last:
+            current = verify(opened, mode, route['mode'], last, link, fields.get('binding'))
+            break
+    else:
+        fail('Missing final decision')
+
+    inputs = {key: entry['inspection']['inputs'] for key, entry in current.items()}
+    revision = inputs[final]['revision']
+    rounds = []
+    for key, entry in current.items():
+        item = {name: entry[name] for name in ('path', 'manifest', 'binding')}
+        if key[0] in ('code', 'final'):
+            item['revision'] = inputs[key]['revision']
+        rounds.append(item)
+    data = dict(record=opened['record'], ticket=opened['ticket'], revision=revision, mode=mode, rounds=rounds)
+    for key in ('staged', 'replay_required', 'docs_required'):
+        data[key] = route[key]
+    for key in ('architecture_drift', 'test_correction'):
+        data[key] = any(event[key] for event in brief['renewals'])
+    data['superseded_rounds'] = [{'path': ref['path'], 'binding': ref['binding']}
+                                 for event in brief['renewals'] for ref in event['decisions']]
+    if mode == 'checklist':
+        data['review_mode'] = route['mode']
+    else:
+        data['baseline_revision'] = inputs[final].get('baseline_revision')
+        if route['staged']:
+            slices = data['slices'] = inputs['tests', 'plan']['slices']
+            data['slice_proofs'] = {}
+            for scope in slices:
+                tests, code = inputs['tests', scope], inputs['code', scope]
+                data['slice_proofs'][scope] = {**tests['proof'], **code['proof'],
+                                               'baseline_revision': tests['revision'], 'revision': code['revision']}
+            data['baseline'] = inputs['tests', slices[0]]['proof']['baseline']
+        elif mode == 'full':
+            data['baseline'] = inputs['tests', 'ticket']['proof']['baseline']
+        else:
+            data['baseline'] = inputs[final].get('proof', {}).get('baseline') or args.baseline
+    if args.baseline and data.get('baseline') != args.baseline:
+        fail('Baseline differs from the approved decision')
+    data['checks'] = [dict(name=name, evidence=path, status='passed',
+                           revision=data.get('baseline_revision') if name == 'baseline' else revision)
+                      for name, path in args.passed]
+    _validate(data, opened, brief, current)
+    return data
+
+
+def prepare(args):
+    from contextlib import nullcontext
+    from .artifact import _publish_report, _read_body, _report_name
+    from ._records import render
+    from .round import locked, publish_or_recover
+    from .run import _brief_owner
+
+    opened = layout('open', args.record, '--worktree', args.root)
+    root = Path(opened['delivery_root'])
+    body = _read_body(args.body)
+    if not body.strip() or body.lstrip('\ufeff \t\n').splitlines()[:1] == ['---']:
+        fail('Supply a verification narrative without frontmatter')
+    assignment_lock = locked(Path(opened['record']).parent) if opened['factory_run'] else nullcontext()
+    with assignment_lock, locked(root):
+        brief, _ = load_note(Path(opened['ticket_run']))
+        validate_history(brief)
+        owner = _brief_owner(opened, brief)
+        if any(item['state'] == 'unknown' for item in holds_at(root)):
+            fail('Unresolved external effect hold')
+        previous = current_report(opened, brief, publishing=True)
+        data = _prepare(args, opened, brief)
+        raw = json.dumps(data, sort_keys=True, ensure_ascii=False).encode() + b'\n'
+        digest = hashlib.sha256(raw).hexdigest()
+        manifest = _retain(root, digest, raw)
+        fields = {key: data[key] for key in ('record', 'ticket', 'revision', 'checks')}
+        fields.update(run=opened['run'], writer=owner['owner'], status='COMPLETE', closure_sha256=digest)
+        links = brief['reports']
+        if (previous and previous.get('closure_sha256') == digest and previous['writer'] == owner['owner']
+                and previous['status'] == 'COMPLETE' and len(links) > owner['after_reports']
+                and links[-1]['after_rounds'] == len(brief['rounds'])):
+            link = links[-1]
+            publish_or_recover(root / link['path'], render(fields, body))
+        else:
+            link = _publish_report(opened, _report_name(len(links) + 1), fields, body)
+    return {'manifest': str(manifest), 'report': str(root / link['path']), 'report_sha256': link['sha256']}
 
 
 def check(args):
@@ -264,6 +368,13 @@ def check(args):
 
 
 def register(parser):
-    action = parser.add_subparsers(required=True).add_parser('check')
+    actions = parser.add_subparsers(required=True)
+    action = actions.add_parser('prepare')
+    action.add_argument('record', type=Path)
+    action.add_argument('--body', type=Path, required=True)
+    action.add_argument('--passed', nargs=2, action='append', required=True, metavar=('CHECK', 'EVIDENCE'))
+    action.add_argument('--baseline', choices=('red', 'existing', 'not_applicable'))
+    action.set_defaults(handler=prepare)
+    action = actions.add_parser('check')
     action.add_argument('manifest')
     action.set_defaults(handler=check)

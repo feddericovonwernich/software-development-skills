@@ -70,7 +70,17 @@ After recording a correction, open a new `fixer` round for the affected architec
 
 ## Closure JSON and retained report
 
-Prepare the closure JSON **before** publishing the completed report:
+After reviewing the actual results, give the CLI a Markdown narrative and the final bound evidence path for each check you judged passed. Include `--passed replay PATH` when required. Omit baseline for checklists. For light delivery without an approved baseline classification, add `--baseline red` or `--baseline existing` as supported by the observations.
+
+```sh
+factory --root WORKTREE closure prepare RECORD --body FINDINGS \
+  --passed baseline BASELINE_LOG --passed setup SETUP_LOG \
+  --passed behavior BEHAVIOR_LOG --passed replay REPLAY_LOG
+```
+
+The CLI derives the approved route, current decisions, reviewed revisions, slice proofs, renewal history and report identity. It verifies the selected evidence and publishes an immutable manifest and matching report. Reuse the returned `manifest` path for `closure check` and the separately authorized Done transition. Repeating the same submission returns the original. Do not mark an unrun check passed or manufacture RED for missing setup.
+
+For inspection, the retained closure JSON contains:
 
 - `ticket`, absolute `record`, `mode` (`light`, `full`, `checklist`; checklist also needs `review_mode` light or full), `revision` (approved commit, snapshot digest or subsequent equivalent HEAD).
 - Explicit booleans `replay_required`, `staged`, `architecture_drift`, `test_correction`; optional `docs_required`. Implementation requires `baseline` and `baseline_revision`; `not_applicable` is only for full staged work.

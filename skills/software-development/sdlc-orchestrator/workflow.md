@@ -374,4 +374,4 @@ Keep dispatches, outcomes, immutable artifact/evidence captures, brief, round re
 
 ## Final checks
 
-Use `closure check` with the current manifest before an authorized `ticket transition ... --to Done --manifest MANIFEST`; see [factory closure](../../../docs/factory-closure.md). Recheck semantic coverage, independence and actual replay yourself. Record durable changes once at run closure; do not treat a verified ticket as merged or as authorization for Git publication.
+Recheck semantic coverage, independence and actual replay yourself. Use `closure prepare RECORD --body FILE --passed CHECK EVIDENCE_PATH ...` for the [completed report and closure manifest](../../../docs/factory-closure.md#closure-json-and-retained-report); do not assemble hashes or gate history. Use `closure check` with the returned manifest before an authorized `ticket transition ... --to Done --manifest MANIFEST`. Record durable changes once at run closure; verification is not a merge or authorization for Git publication.

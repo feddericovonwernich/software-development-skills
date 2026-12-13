@@ -145,6 +145,28 @@ class FactoryClosureTest(HandoffFixture):
             self.report(status='COMPLETE', revision=data['revision'], checks=data['checks'], closure_sha256=digest(path))
         return self.factory('closure', 'check', path, status=status)
 
+    def prepare_closure(self, checks, *flags, status=0):
+        body = self.root / 'verification-narrative.md'
+        body.write_text('Replayed the approved summary command locally and verified the empty count.')
+        return self.factory('closure', 'prepare', self.record, '--body', body, *flags,
+                            *(arg for check in checks for arg in ('--passed', check['name'], check['evidence'])),
+                            status=status)
+
+    def test_prepare_uses_approved_rounds_and_requires_explicit_evidence(self):
+        final = self.review('final', mode='light')
+        flags = ('--baseline', 'red')
+        self.prepare_closure(self.checks[:-1], *flags, status=1)
+        self.prepare_closure(self.checks, status=1)
+        self.assertFalse((self.delivery / 'final-verification-report.md').exists())
+        prepared = self.prepare_closure(self.checks, *flags)
+        self.assertEqual(prepared, self.prepare_closure(self.checks, *flags))
+        checked = self.factory('closure', 'check', prepared['manifest'])
+        self.assertEqual(checked['rounds'][0]['binding'], final['binding'])
+        self.assertEqual(checked['checks'], self.checks)
+        self.assertEqual(checked['report_sha256'], digest(Path(prepared['report'])))
+        self.commit_summary('Changed after approval\n')
+        self.prepare_closure(self.checks, *flags, status=1)
+
     def test_light_and_verification_only_checklist_require_current_final_approval(self):
         final = self.review('final', mode='light', approve=False)
         self.check('light', [final], status=1)
@@ -167,6 +189,9 @@ class FactoryClosureTest(HandoffFixture):
     def test_checklist_without_invented_worker(self):
         final = self.review('final', mode='light', checklist=True)
         checklist = self.check('checklist', [final])
+        prepared = self.prepare_closure(self.checks[1:])
+        self.assertEqual(self.factory('closure', 'check', prepared['manifest'])['mode'], 'checklist')
+        self.reports += 1
         self.assertEqual([c['name'] for c in checklist['checks']], ['setup', 'behavior', 'replay'])
         self.check('checklist', [final], review_mode='full', status=1)
         self.check('checklist', [final], test_correction=True, status=1)
@@ -471,8 +496,12 @@ class FactoryClosureTest(HandoffFixture):
         self.done(ticket, 1)
         self.final[0]['evidence'].append(replay)
         rounds[-1] = self.review('code', 'cumulative', number=3)
-        self.check('full', rounds, **staged)
-        self.done(ticket, 0)
+        prepared = self.prepare_closure(self.checks)
+        generated = json.loads(Path(prepared['manifest']).read_bytes())
+        self.assertEqual(generated['slice_proofs'], staged['slice_proofs'])
+        self.factory('ticket', 'transition', 'demo', 'DEM-T-001', '--to', 'Done', '--authorize',
+                     '--reason', 'Verified', '--manifest', prepared['manifest'])
+        self.assertEqual(metadata(ticket)['status'], 'Done')
 
     def test_full_checklist_for_nonowner_closes_only_its_own_verification(self):
         ticket, _ = self.tracked('Integration checklist', 'DEM-T-0010')
