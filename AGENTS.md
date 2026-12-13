@@ -2,6 +2,10 @@
 
 This repository contains reusable software-development skills and a local software factory that coordinates OMP agents through Herdr. See [README.md](README.md) for installation, updates, startup, and Langfuse access.
 
+Before changing the factory or diagnosing a blocker, read the [Software Factory Engineering Constitution](skills/software-development/software-factory-orchestrator/references/engineering-constitution.md). Keep judgment with people and models. Move repeatable mechanics into shared tooling, enforce invariants and design safe recovery rather than relying on longer prompts.
+
+**External verifier:** before planning, conducting, resuming or diagnosing live factory verification, always load [software-factory-verification](skills/factory-maintenance/software-factory-verification/SKILL.md), including after compaction or session replacement. Work from this development checkout, not the customer repository.
+
 ## Where to look
 
 - `skills/software-development/`: canonical skills, with each skill's `SKILL.md` and supporting templates or references.
@@ -11,18 +15,19 @@ This repository contains reusable software-development skills and a local softwa
 - `obsidian-vault/tickets-system/`: requirements and ticket constitutions and templates. `obsidian-vault/docs/` contains the project documentation guide.
 - `bin/install-software-factory`, `bin/start-software-factory`, and `bin/software-factory-omp`: installation and updates, factory startup, and the OMP telemetry wrapper.
 - `extensions/factory-trace/`: Herdr-spawn tools and OpenTelemetry context propagation; `deploy/langfuse/compose.yml` defines local Langfuse.
-- `tests/`: installer and wrapper tests; extension tests live in `extensions/factory-trace/`.
+- `bin/factory` and `bin/factorylib/`: JSON CLI and command modules. Use `./bin/factory --root CHECKOUT …` in source or `./.software-factory/bin/factory --root CHECKOUT …` after installation. Keep `bin/factory-run-layout` authoritative for pinned run paths.
+- [Closure checks](docs/factory-closure.md) and [handoff records](docs/factory-records.md) are installed under `.software-factory/docs/`. Structural success never substitutes for judgment or authorization.
+- `tests/`: Python CLI, workflow, installation and wrapper tests. Extension tests and the review report (`report.ts`) live in `extensions/factory-trace/`.
 
 ## Checks
 
-Run the checks relevant to the changed files:
+From the source root with Python 3.11+ and PyYAML, run the checks relevant to the changed files. Narrow discovery to a filename for a targeted check:
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_factory_install.py'
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_software_factory_omp.py'
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_factory_run_layout.py'
-bash -n bin/start-software-factory bin/software-factory-omp
-(cd extensions/factory-trace && bun test worker.test.ts ticket.test.ts records.test.ts continuation.test.ts)
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py'
+bash -n bin/start-software-factory
+bash -n bin/software-factory-omp
+(cd extensions/factory-trace && bun test worker.test.ts worker-tools.test.ts write-guard.test.ts ticket.test.ts records.test.ts continuation.test.ts dispatch.test.ts report.test.ts)
 ```
 
 The installer test for native skill discovery uses OMP when available. The extension tests require its Bun dependencies; install them with `bun install --cwd extensions/factory-trace --frozen-lockfile --ignore-scripts` if needed.

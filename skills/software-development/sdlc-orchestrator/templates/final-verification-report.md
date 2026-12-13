@@ -1,8 +1,36 @@
 # Final Verification Report
 
+**Factory-owned blockage:** Before returning `BLOCKED` after taking ownership, even if preflight fails before ticket start, publish both the mandatory report and ticket outcome with `factory --root WORKTREE assignment block-ticket RECORD --attempt N --body FILE [--evidence FILE]`. Use the assigned attempt and describe the blocker, last verified behavior, missing checks and concrete next action below. Supply a JSON array of captured evidence records (default `[]`). Do not publish a separate report or claim a handoff if publication fails.
+
+## Completion or standalone blockage
+
+Publish this immutable report with `factory --root "$WORKTREE" artifact publish "$RECORD" final-verification-report.md --fields fields.json --body body.md`. For renewals use `final-verification-report-02.md`, `-03.md`, etc.; the publisher links each digest in the brief. For completion prepare [closure JSON](../../../../docs/factory-closure.md) first, copy its `checks` and `revision`, and hash its exact bytes. For blockage set `status` to `BLOCKED` and omit completion-only fields. `fields.json` must identify the pinned ticket-run owner; `artifact publish` adds the verified `run`, `ticket`, `writer`, `factoryBuild` and `factorySourceRevision` YAML frontmatter. Do not add producer values as prose or edit an already published report. For raw evidence retained by the final report, include the capture result in its `evidence` list:
+
+```json
+{
+  "writer": "<owner from ticket-run.md>",
+  "status": "COMPLETE",
+  "closure_sha256": "<SHA-256 of closure JSON>",
+  "revision": "<delivered revision>",
+  "checks": [{"name":"setup","status":"passed","revision":"<delivered revision>","evidence":"<bound log path>"}],
+  "evidence": [
+    {
+      "path": "<delivery-root-relative retained path>",
+      "sha256": "<64 lowercase hex characters>",
+      "factoryBuild": "<capturing build or unknown>",
+      "factorySourceRevision": "<capturing commit or unknown>"
+    }
+  ]
+}
+```
+
+Use `"evidence": []` if the report contains no raw evidence; explain gaps in the body. The published frontmatter is the machine-readable record; this body is its human-readable verification report.
+
 Run ID: `<run id>`
 Project: `<project>`
-Path: `<light | full>`
+Path: `<active brief route, checklist/review mode, staged, documentation and replay requirements>`
+Renewals: `<recorded drift/correction decisions and superseded path/binding pairs, or none>`
+Separate documentation: `<reviewed commit or snapshot and checkout comparison, if required>`
 Ticket brief: `<link>`
 Review evidence: `<round links and accepted original outcome/verdict paths with expected SHA-256 and exact artifact/evidence bindings>`
 Durable closure decision: `<log entry reference, or none>`

@@ -108,6 +108,16 @@ class WrapperTest(unittest.TestCase):
             ),
         })
 
+    def test_structured_fresh_tools_do_not_require_the_shell_bridge(self):
+        self.configure(VALID)
+        self.env.update(SOFTWARE_FACTORY_COMPONENT='worker', SOFTWARE_FACTORY_DISPATCH='/assigned/dispatch.md',
+                        SOFTWARE_FACTORY_REVIEW_MODE='fresh')
+        args, _ = json.loads(self.run_wrapper().stdout)
+        self.assertEqual(args[-1], '--tools=read,todo,factory_assignment_context,factory_review_source,factory_submit_verdict')
+        self.assertIn('commands: false', Path(args[-2].removeprefix('--config=')).read_text())
+        self.env['SOFTWARE_FACTORY_REVIEW_MODE'] = 'contextual'
+        self.assertNotIn(args[-1], json.loads(self.run_wrapper().stdout)[0])
+
     def test_wrapper_rejects_different_pinned_parent_build(self):
         self.configure(VALID)
         self.env['SOFTWARE_FACTORY_PARENT_BUILD'] = 'sha256:' + 'a' * 64

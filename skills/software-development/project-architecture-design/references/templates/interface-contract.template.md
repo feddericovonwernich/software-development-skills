@@ -1,3 +1,7 @@
+---
+kind: interface-contract
+---
+
 # <Interface Name> Contract
 
 ## Summary

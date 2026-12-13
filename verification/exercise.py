@@ -1,0 +1,136 @@
+"""Provision a disposable installed project, never the development checkout."""
+import hashlib
+import http.client
+import os
+import json
+import re
+import secrets
+import shutil
+import subprocess
+import tarfile
+import tempfile
+from pathlib import Path
+
+from verification.core import event, events, now
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNS = ROOT / '.sdlc/verifications'
+SKILL = ROOT / 'skills/factory-maintenance/software-factory-verification'
+
+
+def git(root, *args):
+    return subprocess.check_output(['git', '-C', root, *args], text=True).strip()
+
+
+def fingerprint():
+    digest = hashlib.sha256()
+    for path in sorted([ROOT / 'bin/factory-verify', *Path(__file__).parent.glob('*.py'), *SKILL.rglob('*.md')]):
+        digest.update(str(path.relative_to(ROOT)).encode() + b'\0')
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def prerequisites(models):
+    config = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'software-factory/telemetry.env'
+    if not config.is_file() or config.is_symlink() or config.stat().st_uid != os.getuid() or config.stat().st_mode & 0o777 != 0o600:
+        raise ValueError('initialize private local factory telemetry before launching')
+    client = http.client.HTTPConnection('localhost', 3037, timeout=4)
+    try:
+        client.request('GET', '/api/public/health')
+        if client.getresponse().status != 200:
+            raise ValueError('Langfuse health check failed')
+    finally:
+        client.close()
+    catalog = json.loads(subprocess.check_output(['omp', 'models', 'ls', '--json', '--no-extensions'], timeout=20))
+    available = {item['provider'] + '/' + item['id'] for item in catalog['models']}
+    missing = set(models.values()) - available
+    if missing:
+        raise ValueError('missing OMP model(s): ' + ', '.join(sorted(missing)))
+    return {'models': models, 'telemetry_health': 'reachable'}
+
+
+def create(args):
+    revision = git(ROOT, 'rev-parse', '--verify', '--end-of-options', args.candidate + '^{commit}')
+    models = json.loads(git(ROOT, 'show', revision + ':bin/factory-models.json'))
+    if args.limit_seconds <= 0:
+        raise ValueError('limit must be positive')
+    regression = args.regression.read_text().strip() if args.regression else None
+    if (args.mode == 'regression') != bool(regression) or regression == '':
+        raise ValueError('only regression mode requires a nonempty --regression FILE')
+    rid = secrets.token_hex(16)
+    run = RUNS / rid
+    run.mkdir(parents=True, mode=0o700)
+    project = Path(tempfile.mkdtemp(prefix=f'wordcount-{rid}-'))
+    manifest = dict(id=rid, project=str(project), candidate=revision, scenario=args.scenario,
+                    version='VF-001:1', mode=args.mode, model=models['factoryOrchestrator'], models=models,
+                    created=now(), limit_seconds=args.limit_seconds, tool_revision=git(ROOT, 'rev-parse', 'HEAD'),
+                    tooling=fingerprint(), regression=regression, authority='Disposable local commits only; no publication')
+    manifest['project_inode'] = [project.stat().st_dev, project.stat().st_ino]
+    (run / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+    event(run, 'created', manifest_sha256=hashlib.sha256((run / 'manifest.json').read_bytes()).hexdigest())
+    return manifest
+
+
+def load(run):
+    raw = (run / 'manifest.json').read_bytes()
+    m = json.loads(raw)
+    history = events(run)
+    if not history or history[0].get('manifest_sha256') != hashlib.sha256(raw).hexdigest() or m['id'] != run.name:
+        raise ValueError('missing or conflicting original manifest')
+    return m, history
+
+
+def build(project):
+    result = subprocess.check_output([project / '.software-factory/bin/install-software-factory', 'build-id'], text=True).strip()
+    if not re.fullmatch(r'sha256:[0-9a-f]{64}', result):
+        raise ValueError('unknown installation identity')
+    return result
+
+
+def install(run, m):
+    project = Path(m['project'])
+    if project.is_symlink() or any(project.iterdir()):
+        raise ValueError('expected an empty disposable project')
+    event(run, 'install_intent')
+    with tempfile.TemporaryDirectory() as tmp:
+        archive = Path(tmp) / 'snapshot.tar'
+        subprocess.run(['git', '-C', ROOT, 'archive', '-o', archive, m['candidate'], 'bin', 'deploy', 'extensions',
+                        'docs', 'skills/software-development', 'obsidian-vault'], check=True)
+        with tarfile.open(archive) as snapshot:
+            snapshot.extractall(tmp, filter='data')
+        subprocess.run([Path(tmp) / 'bin/install-software-factory', 'install', project, '--source', tmp],
+                       check=True, stdout=subprocess.DEVNULL)
+    git(project, 'init', '-q', '-b', 'main')
+    (project / '.gitignore').write_text('/.sdlc/\n/.software-factory/\n/.omp/\n__pycache__/\n')
+    git(project, 'add', '.gitignore', 'obsidian-vault')
+    git(project, 'commit', '-qm', 'Install planning policies for disposable Wordcount exercise')
+    return event(run, 'installed', build=build(project), baseline=git(project, 'rev-parse', 'HEAD'))
+
+
+def checkouts(project):
+    return [Path(line[9:]) for line in git(project, 'worktree', 'list', '--porcelain', '-z').split('\0') if line.startswith('worktree ')]
+
+
+def cleanup(run, project, history):
+    if not any(x['kind'] == 'report' for x in history):
+        raise ValueError('retain a report before cleanup')
+    if any(x['kind'] == 'launch' for x in history):
+        if os.environ.get('HERDR_ENV') != '1':
+            raise ValueError('check workspaces from Herdr before cleanup')
+        workspaces = json.loads(subprocess.check_output(['herdr', 'workspace', 'list']))['result']['workspaces']
+        if any(w['workspace_id'] == e['workspace'] for e in history if e['kind'] == 'launch' for w in workspaces):
+            raise ValueError('close the exercise workspace after settlement first')
+    m, _ = load(run)
+    if m['project_inode'] != [project.stat().st_dev, project.stat().st_ino]:
+        raise ValueError('original disposable directory was replaced')
+    if any(x['kind'] == 'launch_intent' for x in history) and not any(x['kind'] == 'launch' for x in history):
+        raise ValueError('unresolved workspace creation; retain project')
+    if project.is_symlink() or not project.name.startswith(f'wordcount-{run.name}-') or checkouts(project) != [project]:
+        raise ValueError('unexpected project identity or outstanding linked worktrees')
+    baseline = next(e['baseline'] for e in history if e['kind'] == 'installed')
+    git(project, 'cat-file', '-e', baseline + '^{commit}')
+    if git(project, 'status', '--porcelain'):
+        raise ValueError('preserve uncommitted changes before cleanup')
+    event(run, 'cleanup_intent')
+    shutil.rmtree(project)
+    return event(run, 'cleaned')

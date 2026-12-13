@@ -1,31 +1,18 @@
 # Test Matrix
 
-Write the test outcome at the path assigned in the dispatch. Preserve approved baseline records; subsequent GREEN evidence belongs in the implementation outcome. For a staged plan-only submission, use the staged plan section instead of the test table and execution evidence below; record the plan binding and mark execution not run.
-
-Assignment: `<gate>-<round>-<role>[-<seat>]`
-
-Author: `<assigned test author identity and role>`
-
-Factory Build: `<test author's build from SOFTWARE_FACTORY_BUILD, or unknown>`
-Factory Source Revision: `<test author's SOFTWARE_FACTORY_SOURCE_REVISION, or unknown>`
-
-Status: `COMPLETE | BLOCKED`
+Submit this [worker outcome](agent-outcome.md) with `factory_submit_outcome` and raw evidence files, or report missing inputs via `factory_report_blocker`. Never self-accept. Preserve approved baseline records; subsequent GREEN evidence belongs in the implementation outcome. For a staged plan-only submission, use the staged plan section instead of the test table and execution evidence below; attach the plan itself, record the plan binding and mark execution not run.
 
 For a staged test outcome: `<slice ID; exact pre-slice production commit or immutable binding; prerequisite exercised; approved plan binding>`.
 
-Artifact: `<exact test commit SHA and scope, or scoped test snapshot/diff paths and digests; if unavailable, none + reason>`
-
-Evidence: `<retained relative baseline output paths + SHA-256 + producer factory build and source revision, or none + reason>`. Give both reviewers the same bound technical inputs and evidence without prior verdicts or orchestration history.
-
-For a Full staged **Not Applicable** decision, retain revision-bound successful setup output (commands, loaded revision, build/configuration and applicable prerequisites) and observations showing the executable boundary is absent and no legitimate broader entrypoint can reach the assertion. Bind the exact scoped test contract and the candidate build/setup, invocation, isolation and evidence plan. Mark predecessor setup **passed** and behavior **not run**; do not put candidate GREEN here.
-
-Blockers: `<unresolved condition and required decision/input, or none>`
+## Test coverage
 
 | Requirement ID | Ticket ID | Acceptance Criterion / Scenario | Test File | Test Name | Type | Baseline Evidence |
 |---|---|---|---|---|---|---|
 | `REQ-001` | `<ticket>` | `<scenario>` | `tests/...` | `<test>` | `<type>` | `<classification, retained output path + hash>` |
 
 ## Execution evidence
+
+Identify the retained test diff separately from logs. Supply the exact pre-change production revision and setup and baseline references for the [review binding](../../../../docs/factory-closure.md), including on the initial whole-ticket run.
 
 Loaded inputs: `<observed production and test identities, built entry point and relevant runtime/dependencies or fixtures; none + reason if not run>`.
 
@@ -50,6 +37,8 @@ Actual output excerpt:
 ```text
 <output>
 ```
+
+For a staged Full **Not Applicable** decision, retain revision-bound successful setup output (commands, loaded revision, build/configuration and applicable prerequisites) and observations showing the executable boundary is absent and no legitimate broader entrypoint can reach the assertion. Bind the exact scoped test contract and the candidate build/setup, invocation, isolation and evidence plan. Mark predecessor setup **passed** and behavior **not run**; do not put candidate GREEN here.
 
 ## Staged plan (plan-only review; omit from slice outcomes)
 

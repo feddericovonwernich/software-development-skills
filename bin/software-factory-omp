@@ -152,4 +152,7 @@ done
 export SOFTWARE_FACTORY_STARTUP_MODEL="$model"
 args+=("--model=$model" "-e" "$extension/index.ts" "--config=$overlay")
 [ -z "$skills_overlay" ] || args+=("--config=$skills_overlay")
+if [[ $component == worker && ${SOFTWARE_FACTORY_REVIEW_MODE:-} == fresh && -n ${SOFTWARE_FACTORY_DISPATCH:-} ]]; then
+    args+=("--config=$root/bin/software-factory-omp-fresh.yml" --tools=read,todo,factory_assignment_context,factory_review_source,factory_submit_verdict)
+fi
 exec omp "${args[@]}" "$@"

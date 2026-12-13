@@ -6,20 +6,32 @@ import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import { fileURLToPath } from 'node:url';
 import { digest, emit, emitWorkflowRecord, fingerprint, id, ordinal } from './records';
 import { installAccessAudit } from './access';
+import { installWriteGuard } from './write-guard';
 import { randomUUID } from 'node:crypto';
 import { lstatSync, writeFileSync } from 'node:fs';
 import { continueReview, installReviewWorker, prepareReview, recordReviewNotSubmitted, reviewAttributes, reviewPrompt, verifyReviewHost } from './continuation';
 import type { Reservation, ReviewParams } from './continuation';
+import { installWorkerTools } from './worker-tools';
+import { installRetirement, workerPrompt } from './retirement';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const wrapper = `${root}bin/software-factory-omp`;
 const layoutHelper = `${root}bin/factory-run-layout`;
+const factory = `${root}bin/factory`;
 const skill = `${root}skills/software-development/sdlc-herdr-orchestrator/SKILL.md`;
 const quote = (value: string) => {
   if (/[\x00-\x1f\x7f]/.test(value)) throw new Error('Control characters cannot be sent to a Herdr pane');
   return `'${value.replaceAll("'", "'\\''")}'`;
 };
 const modelArg = (model?: string) => model === undefined ? '' : ` ${quote(`--model=${model}`)}`;
+const modelId = /^[\w.-]+\/[^\s\x00-\x1f\x7f]+$/;
+
+async function checkModel(requested: string | undefined, seat: string, reserved?: string) {
+  if (reserved !== undefined && !modelId.test(reserved)) throw new Error('Invalid reserved provider/model');
+  if (requested === undefined) return;
+  const expected = reserved ?? (await Bun.file(`${root}bin/factory-models.json`).json())[seat];
+  if (requested !== expected) throw new Error('Model conflicts with factory routing. Omit model; the factory selects the configured seat or reserved upgrade.');
+}
 
 function parentTrace(): string {
   if (process.env.HERDR_ENV !== '1' || !process.env.SOFTWARE_FACTORY_RUN_ID) throw new Error('Factory Herdr session and run ID are required');
@@ -98,6 +110,47 @@ type LayoutNavigation = { layout: string; run: string; ticket: string; record: s
 
 type DispatchPaths = { dispatch: string; outcome: string };
 
+async function hasStructuredPrefix(path: string): Promise<boolean> {
+  return (await Bun.file(path).slice(0, 3).text()) === '---';
+}
+
+async function ticketCommand(cwd: string, ...args: string[]): Promise<Record<string, unknown>> {
+  const proc = Bun.spawn(['python3', factory, '--root', cwd, ...args],
+    { env: process.env, stdout: 'pipe', stderr: 'pipe', signal: AbortSignal.timeout(10_000) });
+  const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  if (code !== 0) throw new Error(`Ticket dispatch inspection failed: ${stderr.trim() || stdout.trim()}`);
+  const response = JSON.parse(stdout);
+  if (!response.ok || !response.data || typeof response.data !== 'object') throw new Error('Invalid ticket dispatch inspection result');
+  return response.data;
+}
+
+async function inspectDispatch(cwd: string, dispatch: string, reserveDigest?: string): Promise<Record<string, string>> {
+  const args = reserveDigest ? ['reserve', dispatch, '--digest', reserveDigest] : ['inspect', dispatch];
+  const signal = AbortSignal.timeout(60_000);
+  const proc = Bun.spawn(['python3', factory, '--root', cwd, 'dispatch', ...args],
+    { env: process.env, stdout: 'pipe', stderr: 'pipe', signal });
+  const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  if (signal.aborted) throw new Error(`Dispatch ${args[0]} timed out after 60s. ${reserveDigest
+    ? 'Reservation uncertain; reconcile the launch claim before retrying.' : 'Inspection did not reserve this attempt.'}`);
+  if (code !== 0) throw new Error(`Structured dispatch ${args[0]} failed: ${stderr.trim() || stdout.trim() || `exit ${code}`}`);
+  const response = JSON.parse(stdout);
+  if (!response.ok || !response.data || typeof response.data !== 'object') throw new Error('Invalid structured dispatch inspection result');
+  return response.data;
+}
+
+function reviewPacket(inspected: Record<string, string>, supplied: { review_pair_id?: string; audit_manifest?: string }) {
+  const { run, ticket, gate, round, review_binding_id, audit_manifest } = inspected;
+  const pair = fingerprint(run, ticket, gate, round, review_binding_id);
+  if ((supplied.review_pair_id && supplied.review_pair_id !== pair) ||
+      (supplied.audit_manifest && supplied.audit_manifest !== audit_manifest)) {
+    throw new Error('Use the generated review pair and access manifest; omit review_pair_id and audit_manifest');
+  }
+  emitWorkflowRecord('review_pair', JSON.stringify({ gate, round, review_binding_id,
+    expected_modes: inspected.workflow_mode === 'light' ? 'independent' : 'contextual,fresh',
+    review_policy_version: 'sdlc-v1' }), run, ticket);
+  return { review_pair_id: pair, audit_manifest };
+}
+
 function reserveAttempt(paths: DispatchPaths, name: string, assignment?: string) {
   const claim = `${paths.dispatch}.launch.json`;
   try {
@@ -114,7 +167,7 @@ async function checkRoundDispatch(cwd: string, params: {
 }) {
   const record = process.env.SOFTWARE_FACTORY_DELIVERY_RECORD;
   const ticket = process.env.SOFTWARE_FACTORY_TICKET_ID;
-  if (!record || !ticket) throw new Error('A verified delivery pin is required for worker dispatch; bind standalone runs with factory_bind_delivery');
+  if (!record || !ticket) throw new Error('A verified delivery pin is required. Dispatched tickets must recover the original assignment; only standalone sessions may use factory_bind_delivery.');
   const reviewLanes: Record<string, string> = { contextual: 'contextual-a', fresh: 'fresh-b', independent: 'independent' };
   const role = params.assignment_role === 'reviewer' ? reviewLanes[params.review_mode ?? ''] : params.assignment_role === 'planner' ? 'author' : params.assignment_role;
   if (!role || !params.assignment_id || !params.gate || !params.round || !params.attempt) throw new Error('Pinned runs require an assignment, gate, round, role and attempt');
@@ -132,6 +185,7 @@ async function checkRoundDispatch(cwd: string, params: {
 
 // A workspace has one ticket orchestrator. Serialize its parallel launches through
 // pane creation so a pending agent counts toward the limit before it starts.
+const preparingReplacement = new Set<string>();
 let workerLayout = Promise.resolve();
 function reserveWorkerPane(role: string | undefined, cwd: string, beforeCreate: () => Promise<string[]>): Promise<string> {
   const reserve = workerLayout.then(async () => {
@@ -212,10 +266,22 @@ export default function (pi: ExtensionAPI) {
   let installed = false;
   let workerSpan: Span | undefined;
   const component = process.env.SOFTWARE_FACTORY_COMPONENT ?? (traceparent ? 'worker' : 'factory_orchestrator');
+  installWriteGuard(pi, component);
+  if (component === 'factory_orchestrator' && process.env.SOFTWARE_FACTORY_CUSTOMER_CHANNEL === 'message') {
+    pi.on('tool_call', event => {
+      if (event.toolName === 'ask') {
+        return { block: true, reason: 'Message-only customer. Ask in your final reply and wait for their response.' };
+      }
+    });
+  }
+  const dispatch = process.env.SOFTWARE_FACTORY_DISPATCH;
+  let activeDispatch: () => string | undefined = () => dispatch;
   const assignment = Object.fromEntries(assignmentFields.flatMap(key => {
     const value = process.env[`SOFTWARE_FACTORY_${key.toUpperCase()}`];
     return value ? [[key, key === 'round' || key === 'attempt' ? Number(value) : value]] : [];
   }));
+  const audit = traceparent && component === 'worker' && typeof assignment.review_mode === 'string'
+    ? installAccessAudit(pi) : undefined;
   if (traceparent) {
     const workerName = process.env.SOFTWARE_FACTORY_WORKER_NAME;
     if (!workerName || !/^[a-z][a-z0-9_-]{0,31}$/.test(workerName)) throw new Error('Invalid software factory worker name');
@@ -242,9 +308,8 @@ export default function (pi: ExtensionAPI) {
         attributes: { 'gen_ai.agent.name': workerName, 'software_factory.worker.name': workerName, ...(process.env.SOFTWARE_FACTORY_TICKET_ID ? { 'software_factory.ticket.id': process.env.SOFTWARE_FACTORY_TICKET_ID } : {}), ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [`software_factory.${key}`, value])) },
       }, parent);
     const startRecord = process.env.SOFTWARE_FACTORY_REVIEW_START;
-    const audit = component === 'worker' && typeof assignment.review_mode === 'string' ? installAccessAudit(pi) : undefined;
     if (startRecord) {
-      installReviewWorker(pi, startRecord, (fields, manifest, manifestDigest) => {
+      activeDispatch = installReviewWorker(pi, startRecord, (fields, manifest, manifestDigest) => {
         const span = startSpan(fields);
         setParent(span);
         context.with(fallback, () => audit?.(fields, manifest, manifestDigest));
@@ -261,7 +326,8 @@ export default function (pi: ExtensionAPI) {
         if (installed) return;
         workerSpan = startSpan(assignment);
         setParent(workerSpan);
-        context.with(fallback, () => audit?.({ ...assignment, session_start_mode: 'new' }, process.env.SOFTWARE_FACTORY_AUDIT_MANIFEST));
+        context.with(fallback, () => audit?.({ ...assignment, session_start_mode: 'new' },
+          process.env.SOFTWARE_FACTORY_AUDIT_MANIFEST, process.env.SOFTWARE_FACTORY_AUDIT_SHA256));
       });
       if (component === 'worker' && assignment.assignment_role === 'reviewer') {
         pi.on('agent_end', event => {
@@ -277,7 +343,7 @@ export default function (pi: ExtensionAPI) {
     }
   }
 
-  if (component !== 'worker') {
+  if (component === 'factory_orchestrator') {
     pi.registerTool({
       name: 'factory_bind_delivery',
       label: 'Bind standalone delivery run',
@@ -296,6 +362,8 @@ export default function (pi: ExtensionAPI) {
         return { content: [{ type: 'text', text: JSON.stringify(delivery) }] };
       },
     });
+  }
+  if (component !== 'worker') {
     pi.registerTool({
       name: 'factory_telemetry',
       label: 'Record factory workflow telemetry',
@@ -311,39 +379,41 @@ export default function (pi: ExtensionAPI) {
     pi.registerTool({
       name: 'herdr_review_continue',
       label: 'Continue verified contextual reviewer',
-      description: 'Submit the next Reviewer A assignment to its recorded, settled OMP session. Validate the predecessor verdict first. An ambiguous submission requires inspection, never resubmission.',
-      parameters: pi.zod.object({
-        name: pi.zod.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),
-        pane: pi.zod.string().min(1),
-        host_session_id: pi.zod.string().regex(id),
-        preceding_assignment_id: pi.zod.string().regex(id),
-        preceding_attempt: pi.zod.string().regex(ordinal),
-        preceding_verdict_digest: pi.zod.string().regex(digest),
-        assignment_id: pi.zod.string().regex(id),
-        attempt: pi.zod.string().regex(ordinal),
-        gate: pi.zod.string().regex(id),
-        round: pi.zod.string().regex(ordinal),
-        review_scope: pi.zod.string().regex(id),
-        review_pair_id: pi.zod.string().regex(digest),
-        review_binding_id: pi.zod.string().regex(digest),
-        dispatch: pi.zod.string().regex(reviewPath),
-        verdict: pi.zod.string().regex(reviewPath),
-        audit_manifest: pi.zod.string().regex(reviewPath).optional(),
-      }),
-      async execute(_toolCallId, params, _signal, _update, ctx) {
+      description: 'Continue contextual Reviewer A using only the new dispatch path. The factory verifies the settled predecessor and live session. Never repeat an ambiguous submission.',
+      parameters: pi.zod.object({ dispatch: pi.zod.string().regex(reviewPath) }),
+      async execute(_toolCallId, { dispatch }, _signal, _update, ctx) {
         parentTrace();
-        const expected = await checkRoundDispatch(ctx.cwd, { ...params, assignment_role: 'reviewer', review_mode: 'contextual' });
-        const result = await continueReview(ctx.cwd, params,
-          async () => JSON.parse(await herdr(['agent', 'get', params.pane])).result.agent,
-          async assignment => observeLaunch(reviewAttributes(assignment), async prompting => {
-            reserveAttempt(expected, params.name, params.assignment_id);
+        const record = process.env.SOFTWARE_FACTORY_DELIVERY_RECORD;
+        if (!record) throw new Error('A verified delivery pin is required');
+        const inspected = await inspectDispatch(ctx.cwd, dispatch);
+        if (inspected.model) throw new Error('An upgrade requires a new worker with the reserved model');
+        if (inspected.record !== record || inspected.dispatch !== dispatch ||
+            inspected.run !== process.env.SOFTWARE_FACTORY_RUN_ID || inspected.ticket !== process.env.SOFTWARE_FACTORY_TICKET_ID ||
+            inspected.assignment_role !== 'reviewer' || inspected.review_mode !== 'contextual') {
+          throw new Error('Expected a contextual review dispatch for this delivery pin');
+        }
+        const { name, assignment_id, attempt, gate, round, review_scope, review_binding_id, verdict } = inspected;
+        const expected = await checkRoundDispatch(ctx.cwd, { ...inspected, dispatch });
+        if (expected.round !== inspected.round_record) throw new Error('Unexpected contextual round');
+        const result = await continueReview(ctx.cwd, { name, assignment_id, attempt, gate, round, review_scope,
+          review_binding_id, dispatch, verdict, ...reviewPacket(inspected, {}) },
+          async pane => JSON.parse(await herdr(['agent', 'get', pane])).result.agent,
+          async (assignment, pane) => observeLaunch(reviewAttributes(assignment), async prompting => {
             prompting();
-            try { await herdr(['agent', 'prompt', params.pane, reviewPrompt(assignment)]); }
-            catch (error) { throw new Error(`Contextual reviewer ${params.name}: ${detail(error)}; inspect before retrying`); }
-          }));
+            try { await herdr(['agent', 'prompt', pane, reviewPrompt(assignment)]); }
+            catch (error) { throw new Error(`Contextual reviewer ${name}: ${detail(error)}; inspect before retrying`); }
+          }), () => inspectDispatch(ctx.cwd, dispatch, inspected.sha256));
         return { content: [{ type: 'text', text: JSON.stringify(result) }] };
       },
     });
+  }
+
+  if (component === 'worker') {
+    if (dispatch && traceparent) {
+      const submitted = assignment.review_mode === 'contextual' ? undefined : installRetirement(pi, dispatch);
+      installWorkerTools(pi, factory, assignment.assignment_role, activeDispatch, submitted, audit?.readSource);
+    }
+    return;
   }
 
   pi.registerTool({
@@ -353,7 +423,8 @@ export default function (pi: ExtensionAPI) {
     parameters: pi.zod.object({
       name: pi.zod.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),
       dispatch: pi.zod.string().min(1),
-      model: pi.zod.string().regex(/^[\w.-]+\/[^\s\x00-\x1f\x7f]+$/).optional(),
+      round_record: pi.zod.string().regex(reviewPath).optional(),
+      model: pi.zod.string().regex(modelId).optional(),
       role: pi.zod.string().regex(/^(planning|implementation|review)$/).optional(),
       assignment_id: pi.zod.string().regex(id).optional(),
       gate: pi.zod.string().regex(id).optional(),
@@ -374,9 +445,36 @@ export default function (pi: ExtensionAPI) {
       workflow_version: pi.zod.string().regex(id).optional(),
     }),
     async execute(_toolCallId, params, _signal, _update, ctx) {
+      if (await hasStructuredPrefix(params.dispatch) && !params.round_record) throw new Error('Structured dispatch requires round_record and verified inspection');
+      let dispatchDigest: string | undefined;
+      let auditDigest: string | undefined;
+      if (params.round_record) {
+        const inspected = await inspectDispatch(ctx.cwd, params.dispatch);
+        dispatchDigest = inspected.sha256;
+        if (inspected.round_record !== params.round_record || inspected.record !== process.env.SOFTWARE_FACTORY_DELIVERY_RECORD ||
+            inspected.run !== process.env.SOFTWARE_FACTORY_RUN_ID || inspected.ticket !== process.env.SOFTWARE_FACTORY_TICKET_ID) {
+          throw new Error('Structured dispatch does not match the active round, run and delivery pin');
+        }
+        const keys = ['name', 'dispatch', 'role', 'assignment_id', 'gate', 'round', 'assignment_role', 'attempt',
+          'review_mode', 'review_binding_id', 'review_scope', 'round_scope', 'verdict', 'workflow_mode', 'workflow_version'] as const;
+        for (const key of keys) {
+          if (params[key] !== undefined && params[key] !== inspected[key]) throw new Error(`Structured dispatch conflicts with ${key}`);
+        }
+        await checkModel(params.model, inspected.gate === 'architecture' ? 'architecture' : 'worker', inspected.model);
+        params.model = inspected.model;
+        if (!/^[a-z][a-z0-9_-]{0,31}$/.test(inspected.name)) throw new Error('Structured dispatch writer is not a valid worker name');
+        if (inspected.assignment_role === 'reviewer') {
+          params = { ...params, ...reviewPacket(inspected, params) };
+          auditDigest = inspected.audit_sha256;
+        }
+        params = { ...params, ...Object.fromEntries(keys.filter(key => inspected[key] !== undefined).map(key => [key, inspected[key]])) };
+      }
       const fields = Object.fromEntries(assignmentFields.flatMap(key => params[key] ? [[key, key === 'round' || key === 'attempt' ? Number(params[key]) : params[key]]] : []));
       const traceparent = parentTrace();
       const expected = await checkRoundDispatch(ctx.cwd, params);
+      if (await hasStructuredPrefix(expected.round) && !params.round_record) {
+        throw new Error('Structured round requires round_record and verified dispatch inspection');
+      }
       const ticket = process.env.SOFTWARE_FACTORY_TICKET_ID;
       if (ticket) fields['ticket.id'] = ticket;
       const managed = params.review_mode === 'contextual';
@@ -393,11 +491,20 @@ export default function (pi: ExtensionAPI) {
         const env = ['--env', `XDG_STATE_HOME=${state}`, '--env', `SOFTWARE_FACTORY_RUN_ID=${process.env.SOFTWARE_FACTORY_RUN_ID}`, '--env', `SOFTWARE_FACTORY_TRACEPARENT=${traceparent}`, '--env', `SOFTWARE_FACTORY_WORKER_NAME=${params.name}`];
         if (process.env.SOFTWARE_FACTORY_TICKET_ID) env.push('--env', `SOFTWARE_FACTORY_TICKET_ID=${process.env.SOFTWARE_FACTORY_TICKET_ID}`);
         for (const value of assignmentEnv(params, 'worker')) env.push('--env', value);
+        if (dispatchDigest) env.push('--env', `SOFTWARE_FACTORY_DISPATCH=${params.dispatch}`);
+        const feedback = process.env.SOFTWARE_FACTORY_FEEDBACK_ROOT;
+        if (feedback) env.push('--env', `SOFTWARE_FACTORY_FEEDBACK_ROOT=${feedback}`);
         if (params.audit_manifest) env.push('--env', `SOFTWARE_FACTORY_AUDIT_MANIFEST=${params.audit_manifest}`);
+        if (auditDigest) env.push('--env', `SOFTWARE_FACTORY_AUDIT_SHA256=${auditDigest}`);
         const pane = await reserveWorkerPane(params.role, ctx.cwd, async () => {
-          review = managed ? await prepareReview(ctx.cwd, params as ReviewParams, reviewPaneLost) : undefined;
-          if (review) Object.assign(fields, reviewAttributes(review.assignment));
-          reserveAttempt(expected, params.name, params.assignment_id);
+          const claim = async () => {
+            if (dispatchDigest) await inspectDispatch(ctx.cwd, params.dispatch, dispatchDigest);
+            else reserveAttempt(expected, params.name, params.assignment_id);
+          };
+          if (managed) {
+            review = await prepareReview(ctx.cwd, params as ReviewParams, reviewPaneLost, claim);
+            Object.assign(fields, reviewAttributes(review.assignment));
+          } else await claim();
           if (review) env.push('--env', `SOFTWARE_FACTORY_REVIEW_START=${review.path}`, '--env', `SOFTWARE_FACTORY_REVIEW_SESSION=${session}`);
           return env;
         });
@@ -408,8 +515,11 @@ export default function (pi: ExtensionAPI) {
           if (review) verifyReviewHost(review, target, JSON.parse(await herdr(['agent', 'get', pane])).result.agent);
           promptAttempted = true;
           prompting();
-          await herdr(['agent', 'prompt', pane, review ? reviewPrompt(review.assignment) : prompt(params.dispatch)]);
+          const message = review ? reviewPrompt(review.assignment) :
+            dispatchDigest ? workerPrompt(params.dispatch, params.assignment_role === 'reviewer') : prompt(params.dispatch);
+          await herdr(['agent', 'prompt', pane, message]);
           return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, pane,
+            ...(params.review_pair_id ? { review_pair_id: params.review_pair_id } : {}),
             ...(review ? { host_session_id: session, review_series_id: review.assignment.series, review_reservation: review.path } : {}) }) }] };
         } catch (error) {
           if (!promptAttempted) {
@@ -429,14 +539,14 @@ export default function (pi: ExtensionAPI) {
     label: 'Start traced ticket orchestrator',
     description: 'Pin a round-first delivery worktree before launching. A replacement requires the original worktree, its workspace and pane, and a new attempt.',
     parameters: pi.zod.object({
-      name: pi.zod.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),
+      name: pi.zod.string().regex(/^[a-z][a-z0-9_-]{0,31}$/).optional(),
       ticket: pi.zod.string().min(1),
-      repository: pi.zod.string().min(1),
-      branch: pi.zod.string().min(1),
-      base: pi.zod.string().min(1),
-      dispatch: pi.zod.string().regex(reviewPath),
+      repository: pi.zod.string().min(1).optional(),
+      branch: pi.zod.string().min(1).optional(),
+      base: pi.zod.string().min(1).optional(),
+      dispatch: pi.zod.string().regex(reviewPath).optional(),
       factory_run: pi.zod.string().regex(reviewPath),
-      model: pi.zod.string().regex(/^[\w.-]+\/[^\s\x00-\x1f\x7f]+$/).optional(),
+      model: pi.zod.string().regex(modelId).optional(),
       workspace: pi.zod.string().min(1).optional(),
       pane: pi.zod.string().min(1).optional(),
       worktree: pi.zod.string().min(1).optional(),
@@ -444,17 +554,32 @@ export default function (pi: ExtensionAPI) {
       workflow_mode: pi.zod.string().regex(/^(light|full)$/).optional(),
       workflow_version: pi.zod.string().regex(id).optional(),
     }),
-    async execute(_toolCallId, params) {
-      const identifiers = [params.workspace, params.pane, params.worktree];
+    async execute(_toolCallId, request, _signal, _update, ctx) {
+      const identifiers = [request.workspace, request.pane, request.worktree];
       if (identifiers.some(value => value !== undefined) && identifiers.some(value => !value)) throw new Error('Retry requires workspace, pane and worktree together');
-      return observeLaunch({ 'ticket.id': params.ticket, ...(params.attempt ? { attempt: Number(params.attempt) } : {}) }, async prompting => {
+      const attempt = request.attempt ?? '1';
+      if (attempt === '1') await checkModel(request.model, 'ticketOrchestrator');
+      return observeLaunch({ 'ticket.id': request.ticket, attempt: Number(attempt) }, async prompting => {
         const traceparent = parentTrace();
         const run = process.env.SOFTWARE_FACTORY_RUN_ID!;
-        const attempt = params.attempt ?? '1';
-        const planned = await layout<DispatchPaths & { record: string }>(
-          'factory', run, params.ticket, params.factory_run, '--attempt', attempt);
-        if (params.dispatch !== planned.dispatch || !await Bun.file(planned.dispatch).exists() ||
-            lstatSync(planned.outcome, { throwIfNoEntry: false })) throw new Error('Factory dispatch is missing, mismatched, or already has an outcome');
+        const inspection = ['assignment', 'inspect-ticket', request.factory_run, run, request.ticket, '--attempt', attempt, '--launch'];
+        const original = await ticketCommand(ctx.cwd, ...inspection);
+        const required = (key: string) => {
+          const value = original[key];
+          if (typeof value !== 'string' || !value) throw new Error(`Missing ticket ${key}`);
+          return value;
+        };
+        const pinned = { name: required('orchestrator'), repository: required('repository'), branch: required('branch'),
+          base: required('base'), dispatch: required('dispatch') };
+        for (const field of Object.keys(pinned) as (keyof typeof pinned)[]) {
+          if (request[field] !== undefined && request[field] !== pinned[field]) throw new Error(`Conflicting ticket ${field}`);
+        }
+        const params = { ...request, ...pinned, attempt };
+        const dispatchDigest = required('sha256');
+        const ticketAssignment = required('assignment');
+        if (!id.test(ticketAssignment) || !/^[a-z][a-z0-9_-]{0,31}$/.test(params.name)) throw new Error('Invalid ticket assignment');
+        const planned = { dispatch: params.dispatch, record: required('record'), outcome: required('outcome'), feedback: required('feedback') };
+        if (lstatSync(planned.outcome, { throwIfNoEntry: false })) throw new Error('Ticket already has an outcome');
         if (params.worktree ? attempt === '1' : attempt !== '1' || lstatSync(planned.record, { throwIfNoEntry: false })) {
           throw new Error('Ticket delivery is already assigned or is a retry; inspect the recorded attempt and worktree before launching');
         }
@@ -482,17 +607,29 @@ export default function (pi: ExtensionAPI) {
           }
           navigation = await layout<LayoutNavigation>('open', planned.record, '--worktree', worktree);
           if (navigation.run !== run || navigation.ticket !== params.ticket) throw new Error('Pinned delivery identity does not match the ticket');
-          reserveAttempt(planned, params.name);
-          const splitArgs = ['pane', 'split', '--pane', params.pane, '--direction', 'right', '--cwd', worktree];
-          for (const value of env) splitArgs.push('--env', value);
-          let split: { result: { pane: { pane_id: string, workspace_id: string } } };
+          // A shell is not a launch. Serialize preparation without claiming or transferring the ticket.
+          if (preparingReplacement.has(planned.dispatch)) throw new Error('Ticket split already reserved; inspect before retrying');
+          preparingReplacement.add(planned.dispatch);
           try {
-            split = JSON.parse(await herdr([...splitArgs, '--no-focus']));
+            if (lstatSync(`${planned.dispatch}.launch.json`, { throwIfNoEntry: false })) throw new Error('Ticket already reserved');
+            const splitArgs = ['pane', 'split', '--pane', params.pane, '--direction', 'right', '--cwd', worktree];
+            for (const value of env) splitArgs.push('--env', value);
+            const split = JSON.parse(await herdr([...splitArgs, '--no-focus'])).result.pane;
+            pane = split.pane_id;
+            if (!pane || split.workspace_id !== workspace || pane === params.pane) throw new Error('Unexpected split pane');
+            const checked = await ticketCommand(ctx.cwd, ...inspection, '--worktree', worktree);
+            if (checked.sha256 !== dispatchDigest) throw new Error('Ticket dispatch changed during split');
+            if (lstatSync(navigation.ticket_run, { throwIfNoEntry: false })) {
+              await ticketCommand(worktree, 'run', 'handover', planned.record, '--attempt', attempt,
+                '--owner', params.name, '--dispatch-sha256', dispatchDigest, '--reserve');
+            } else {
+              reserveAttempt(planned, params.name, ticketAssignment);
+            }
           } catch (error) {
-            throw new Error(`Could not confirm split in workspace ${workspace}: ${detail(error)}; inspect before retrying`);
+            throw new Error(`Could not prepare replacement in workspace ${workspace}: ${detail(error)}; inspect before retrying`);
+          } finally {
+            preparingReplacement.delete(planned.dispatch);
           }
-          pane = split.result.pane.pane_id;
-          if (split.result.pane.workspace_id !== workspace || pane === params.pane) throw new Error(`Unexpected split pane ${pane}; workspace ${workspace} preserved; inspect before retrying`);
         } else {
           reserveAttempt(planned, params.name);
           const created: { result: { workspace: { workspace_id: string }, root_pane: { pane_id: string }, worktree: { path: string } } } = JSON.parse(await herdr(['worktree', 'create', '--cwd', params.repository, '--branch', params.branch, '--base', params.base, '--label', params.name, '--no-focus']));
@@ -502,14 +639,30 @@ export default function (pi: ExtensionAPI) {
         }
         let promptAttempted = false;
         try {
-          navigation ??= await layout<LayoutNavigation>('pin', run, params.ticket, worktree, '--factory-run', params.factory_run);
-          env.push(`SOFTWARE_FACTORY_DELIVERY_RECORD=${navigation.record}`);
-          const instructions = `Use the sdlc-herdr-orchestrator skill. Read its instructions at ${skill} and follow them for this session.`;
+          if (!navigation) {
+            const checked = await ticketCommand(ctx.cwd, ...inspection, '--worktree', worktree);
+            if (checked.sha256 !== dispatchDigest) throw new Error('Ticket dispatch changed during launch');
+            navigation = await layout<LayoutNavigation>('pin', run, params.ticket, worktree, '--factory-run', params.factory_run);
+          }
+          const delivery = await ticketCommand(worktree, 'run', 'inspect', navigation.record, '--attempt', attempt);
+          if (delivery.planning_root !== original.planning_root || delivery.factory_run !== params.factory_run ||
+              delivery.record !== planned.record || delivery.worktree !== worktree) {
+            throw new Error('Delivery checkout or planning association differs from the dispatch');
+          }
+          env.push(`SOFTWARE_FACTORY_DELIVERY_RECORD=${navigation.record}`, `SOFTWARE_FACTORY_FEEDBACK_ROOT=${planned.feedback}`);
+          env.push(`SOFTWARE_FACTORY_ASSIGNMENT_ID=${ticketAssignment}`);
+          const instructions = `Use the sdlc-herdr-orchestrator skill. Read its instructions at ${skill} and follow them for this session. ` +
+            `Factory dispatch: use ${factory} with --root for the operation below. Open the existing pin with run inspect; ` +
+            `if the brief is absent use run init RUN TICKET --record RECORD --owner ${params.name}. Never initialize or bind standalone. ` +
+            `Record preflight and proof judgments with run brief RECORD --body FILE, not direct edits. ` +
+            `After Done use assignment submit-ticket RECORD --body FILE; for blockers use assignment block-ticket. Never write the outcome directly. ` +
+            `Other planning writes only: authorized assigned ticket updates, question create and own assignment feedback file. ` +
+            `Do not edit factory records or other tickets. Checkout access: ${JSON.stringify(delivery.access)}`;
           await startAgent(pane, params.name, `exec env ${env.map(quote).join(' ')} ${quote(wrapper)}${model} --append-system-prompt ${quote(instructions)}`);
           promptAttempted = true;
           prompting();
           await herdr(['agent', 'prompt', params.name, prompt(params.dispatch)]);
-          return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, ticket: params.ticket, workspace, pane, worktree, delivery: navigation }) }] };
+          return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, ticket: params.ticket, workspace, pane, worktree, delivery }) }] };
         } catch (error) {
           throw new Error(`Ticket ${params.ticket} in workspace ${workspace}, pane ${pane}, worktree ${worktree}: ${detail(error)}${promptAttempted ? '; inspect before retrying' : '; workspace and worktree preserved'}`);
         }

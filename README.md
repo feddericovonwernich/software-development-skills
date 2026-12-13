@@ -16,7 +16,9 @@ The skills use the ticket workflow documents under `obsidian-vault/tickets-syste
 
 ## Install the software factory
 
-Requirements: Python 3, Git, GitHub CLI (`gh`) authenticated with access to this repository, Docker with Compose and a running daemon, Herdr, OMP with a configured model, Bun, OpenSSL, curl, jq, flock, base64 and GNU `stat`. The launcher currently targets Linux.
+Use Python 3.11+ (`python3`) and Git. The installer uses the standard library, but the `factory` CLI also needs PyYAML in the same Python environment. Install your distribution's `python3-yaml` package or run `python3 -m pip install PyYAML` in a virtual environment and keep it active when starting the factory. The installer and updater do not install Python dependencies.
+
+For the full Linux launcher, also provide Bash, GitHub CLI (`gh`) authenticated with access to this repository for updates, Docker with Compose and a running daemon, Herdr, OMP with a configured model, Bun, OpenSSL, curl, jq, flock, base64 and GNU `stat`.
 
 Clone this repository once, then install into an existing project repository:
 
@@ -40,13 +42,43 @@ Updates come from this repository's `main` branch using the authenticated GitHub
 
 New factory artifacts record the verified upstream commit separately from a digest of the actual installed runtime. `./.software-factory/bin/install-software-factory build-id --with-source` prints both. Updates fetch a GitHub archive pinned to a full commit and record that revision in the manifest. Local installs have a bundle digest but an `unknown` upstream revision: local Git refs do not prove what GitHub served. Run a normal update with the new updater to record verified source metadata. Generated dependency/cache directories, project contents, and private runtime state are not part of the runtime digest. Start a fresh session after changing the installation; originals keep their provenance. See the [artifact provenance contract](skills/software-development/sdlc-orchestrator/references/artifact-provenance.md).
 
-Factory startup models are versioned in [`bin/factory-models.json`](bin/factory-models.json) and installed at `.software-factory/bin/factory-models.json`. The factory orchestrator uses `openai-codex/gpt-6.2-sol`; ticket orchestrators and all architecture seats (authors, revisions and both reviewers) use `openai-codex/gpt-6.1-terra`; other SDLC workers use `openai-codex/gpt-6-luna`. Architecture routing uses the workflow gate, not the pane role. An explicit `model` on a spawn overrides the default. Startup fails rather than accepting a different model when the requested one is unavailable.
+Factory startup models are versioned in [`bin/factory-models.json`](bin/factory-models.json) and installed at `.software-factory/bin/factory-models.json`. The factory orchestrator uses `openai-codex/gpt-6.2-sol`; ticket orchestrators and all architecture seats (authors, revisions and both reviewers) use `openai-codex/gpt-6.1-terra`; other SDLC workers use `openai-codex/gpt-6-luna`. Architecture routing uses the workflow gate, not the pane role. Omit `model` on first ticket launches and structured worker launches. The factory rejects conflicting selections before reservation and applies an authorized worker upgrade from the retry record automatically. Startup fails rather than accepting a different model when the requested one is unavailable.
 
 The demo-first workflow uses a Demo contract in confirmed intake. Fresh installs include the matching vault policy and templates. If an existing vault preserves customized or unmanaged copies, reconcile the upstream `REQUIREMENTS-CONSTITUTION.md`, `request-intake-template.md`, and `ticket-template.md` changes with the vault owner before using the new readiness rule. Do not bulk-edit tickets. Finish any active runs using the installation before running `update` or accepting the launcher update prompt, then start a fresh factory session.
 
+Ticket validation and starting or resuming delivery require the checked items from the applicable vault template, not a checkbox count. Keep each Gherkin step and its substantive text on the same line. Invalid frontmatter statuses return `invalid_ticket` without changing the ticket.
+
 If the factory was installed before native OMP skill links were added, run `update` twice: the first update installs the newer updater, and the second creates the links.
 
+Older updaters that do not copy runtime guides also need a second `update` to install `.software-factory/docs/factory-records.md` and `.software-factory/docs/factory-closure.md`.
+
+## Check a workflow from the command line
+
+The installer and updater package `bin/factory`, its adjacent `bin/factorylib/` modules and the `bin/factory-run-layout` helper together. Use `./bin/factory` from the source checkout or `./.software-factory/bin/factory` from an installed project. Neither requires a global command. `--root` goes before the command and defaults to the current directory, not the installation directory.
+
+For an existing project, substitute its vault slug and IDs. These checks do not start OMP or change ticket status:
+
+```sh
+factory=./.software-factory/bin/factory
+"$factory" project inspect demo
+"$factory" intake validate demo DEM-R-001
+"$factory" ticket validate demo DEM-T-001
+"$factory" docs validate demo
+"$factory" --root /absolute/path/to/implementation git inspect
+"$factory" --root /absolute/path/to/implementation closure check /absolute/path/to/closure.json
+```
+
+Use the planning workspace for vault checks and the exact implementation checkout for closure. The installer and updater copy only two references from the source repository's `docs/` into `.software-factory/docs/`: [closure manifest and gate checks](docs/factory-closure.md) and [handoff records](docs/factory-records.md). Use `"$factory" ticket transition --help` for write options. Only perform writes under the workflow's separate authorization rules.
+
+Commands return JSON with `ok`, `violations`, `judgment_required` and `data`. Exit 0 means structural success, 1 a failed check or operation, and 2 a usage error. Resolve violations and independently assess confirmation, evidence and review scope. A pass never grants approval or authorizes a transition, commit, push, PR or merge.
+
+## Verify the factory itself
+
+From a factory development checkout, load [software-factory-verification](skills/factory-maintenance/software-factory-verification/SKILL.md) before a live exercise. `bin/factory-verify --help` lists the external verifier's commands. Its private acceptance cases, skill and tooling are not installed in customer projects. Keep `.sdlc/verifications/` local: it may contain customer decisions, agent output and operational evidence.
+
 ## Process feedback
+
+The [Software Factory Engineering Constitution](skills/software-development/software-factory-orchestrator/references/engineering-constitution.md) guides factory changes and blocker diagnosis. It explains which decisions belong to agents and which operations the factory should enforce.
 
 Agents record process friction in their own local `.sdlc/orchestrations/<run-id>/feedback/` files as they work. The orchestrator turns actionable observations into `PI` process-improvement proposals in the planning project's ticket system. Proposals start as `Draft` and are excluded from the normal development queue; a human must elect to pursue a proposal before an intake is created, then confirm the requirements and explicitly request implementation before work can begin. Feedback files remain local, and proposals contain sanitized summaries rather than secrets.
 
@@ -63,6 +95,8 @@ Keep the state directory and both environment files private: existing database v
 The factory captures full prompt, system instruction, model response and tool input/output content through OMP's native OTLP exporter. This can include source code, secrets and personal data; restrict local machine access and protect backups. OMP and Langfuse may impose payload or content-type limits. Each factory launch generates a `SOFTWARE_FACTORY_RUN_ID` shared by its orchestrators and workers; Langfuse records it in observation metadata as `resourceAttributes.langfuse.trace.metadata.factory_run_id`. Ticket processes also carry `resourceAttributes.langfuse.trace.metadata.ticket_id`. Each ticket orchestrator and worker has a named lifetime span under its dispatch span, with its turns beneath it. Workers replace their process-global OpenTelemetry context manager to preserve that parent; later turns can outlive the dispatch span. The lifetime span ends on clean session shutdown and may not be exported after a crash or forced pane close. Restart existing factory sessions to enable these changes.
 
 Factory telemetry v1 adds structured assignment, review-pair and context-audit records. See the [workflow and read-only query contract](skills/software-development/sdlc-orchestrator/references/telemetry.md). Context audit coverage is partial for direct local file-tool results; absence of a flagged read does not verify isolation.
+
+From an installed project, use `./.software-factory/bin/factory telemetry summary --run "$SOFTWARE_FACTORY_RUN_ID"` for a run summary. Replace `summary` with `reviews` for the Bun review report. Supply `--pages /absolute/path/to/pages.jsonl` for a complete cursor-linked export instead of live local access. The report script is `extensions/factory-trace/report.ts` in source and `.software-factory/extensions/factory-trace/report.ts` after installation. Keep exports private; unknown costs are not zero.
 
 The stack retains data in Docker volumes when stopped. From the project repository, stop it without deleting data with:
 

@@ -9,8 +9,8 @@ export type ReviewParams = {
   review_pair_id: string; review_binding_id: string; dispatch: string; verdict: string; audit_manifest?: string;
   restart_from?: string; restart_approval?: string; preceding_verdict_digest?: string;
 };
-type NextParams = ReviewParams & { pane: string; host_session_id: string;
-  preceding_assignment_id: string; preceding_attempt: string; preceding_verdict_digest: string };
+type NextParams = ReviewParams & { pane?: string; host_session_id?: string;
+  preceding_assignment_id?: string; preceding_attempt?: string };
 type Assignment = ReviewParams & { run: string; ticket: string; series: string; dispatch_digest: string; host_start: string;
   audit_digest?: string; preceding_assignment_id?: string; preceding_attempt?: string; preceding_reservation_digest?: string;
   restart_reason?: 'pane_lost' | 'owner_approved'; restart_approval_digest?: string };
@@ -118,12 +118,13 @@ function latest(dir: string, a: Assignment) {
   }
 }
 
-function checkPredecessor(root: string, previous: Reservation, verdictDigest?: string, allowUnsettledOriginal = false) {
+function checkPredecessor(root: string, previous: Reservation, verdictDigest?: string, allowUnsettledOriginal = false, useSettlement = false) {
   const p = previous.assignment;
   checkInputs(root, p);
   const path = settledPath(dirname(previous.path), p.assignment_id, p.attempt);
   const receipt = absent(path) ? undefined : read<Receipt>(fileIn(dirname(path), path));
   if (receipt && receipt.reservationDigest !== previous.digest) throw new Error('Contextual predecessor reservation did not verify');
+  if (useSettlement && verdictDigest === undefined) verdictDigest = receipt?.verdictDigest;
   if (receipt?.verdictDigest || verdictDigest || !absent(p.verdict)) {
     if (!verdictDigest || (receipt ? receipt.verdictDigest !== verdictDigest : !allowUnsettledOriginal) ||
         sha(fileIn(root, p.verdict)) !== verdictDigest) {
@@ -212,7 +213,7 @@ function validateApproval(root: string, path: string, a: Assignment, previous: R
 }
 
 export function reviewPrompt(a: Assignment) {
-  return `${marker}${a.assignment_id}/${a.attempt}. Read and follow the dispatch file ${a.dispatch}. Reply only with its assigned outcome path and status.`;
+  return `${marker}${a.assignment_id}/${a.attempt}. Read and follow the dispatch file ${a.dispatch}. Where available, use factory_assignment_context and submit literal Markdown via factory_submit_verdict, not via shell. Reply only with the assigned outcome path and status.`;
 }
 
 export function reviewAttributes(a: Assignment): Attributes {
@@ -225,7 +226,8 @@ export function reviewAttributes(a: Assignment): Attributes {
     ...(a.restart_approval_digest ? { restart_approval_digest: a.restart_approval_digest } : {}) };
 }
 
-export async function prepareReview(cwd: string, params: ReviewParams, paneLost?: (pane: string, workspace: string) => Promise<boolean>): Promise<Reservation> {
+export async function prepareReview(cwd: string, params: ReviewParams, paneLost?: (pane: string, workspace: string) => Promise<boolean>,
+  claim?: () => Promise<unknown>): Promise<Reservation> {
   const { assignment: a, dir, root } = review(cwd, params);
   checkUnwritten(dir, a);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -266,33 +268,51 @@ export async function prepareReview(cwd: string, params: ReviewParams, paneLost?
   } else if (params.restart_approval || params.preceding_verdict_digest) {
     throw new Error('Replacement evidence requires the exact latest reservation');
   }
+  // A failed CLI reservation must not create a hostless review series.
+  if (claim) {
+    if (!absent(path)) throw new Error('Contextual reservation already exists; reconcile before retrying');
+    await claim();
+    checkInputs(root, a);
+    checkUnwritten(dir, a);
+  }
   return { path, assignment: a, digest: hash(reserve(path, a)) };
 }
 
-export async function continueReview(cwd: string, params: NextParams, getAgent: () => Promise<Identity>, submit: (a: Assignment) => Promise<void>) {
+export async function continueReview(cwd: string, params: NextParams, getAgent: (pane: string) => Promise<Identity>,
+  submit: (a: Assignment, pane: string) => Promise<void>, claim?: () => Promise<unknown>) {
   const { assignment: a, dir, root } = review(cwd, params);
   checkUnwritten(dir, a);
-  const agent = await getAgent();
   const { previous, start } = latest(dir, a);
   const p = previous.assignment;
-  if (p.assignment_id !== params.preceding_assignment_id || p.attempt !== params.preceding_attempt || !digest.test(params.preceding_verdict_digest) ||
+  if ((params.preceding_assignment_id !== undefined && p.assignment_id !== params.preceding_assignment_id) ||
+      (params.preceding_attempt !== undefined && p.attempt !== params.preceding_attempt) ||
       a.name !== p.name || p.assignment_id === a.assignment_id || Number(p.round) >= Number(a.round) || !follows(a, p)) {
     throw new Error('Latest contextual predecessor did not verify');
   }
-  const receipt = checkPredecessor(root, previous, params.preceding_verdict_digest);
   const host = reviewHost(start);
-  if (!receipt || !host || receipt.hostDigest !== hash(JSON.stringify(host)) || host.pane !== params.pane || host.session !== params.host_session_id ||
-      host.workspace !== process.env.HERDR_WORKSPACE_ID || !agentMatches(host, agent) ||
+  const agent = host && await getAgent(host.pane);
+  const receipt = checkPredecessor(root, previous, params.preceding_verdict_digest, false, true);
+  if (!receipt?.verdictDigest || !digest.test(receipt.verdictDigest) || !host || receipt.hostDigest !== hash(JSON.stringify(host)) ||
+      (params.pane !== undefined && host.pane !== params.pane) ||
+      (params.host_session_id !== undefined && host.session !== params.host_session_id) ||
+      host.workspace !== process.env.HERDR_WORKSPACE_ID || !agent || !agentMatches(host, agent) ||
       processState(host.instance) !== 'live' || !absent(`${start.path}.invalidated`)) {
     throw new Error('Contextual reviewer is not the recorded settled host session');
   }
   checkUnwritten(dir, a);
   a.host_start = start.path;
   // A predecessor is single-use. Keep this reservation even if prompt acceptance is ambiguous.
-  const reservation = linkPredecessor(a, previous, params.preceding_verdict_digest);
+  const reservation = linkPredecessor(a, previous, receipt.verdictDigest);
+  if (claim) {
+    await claim();
+    checkInputs(root, a);
+    checkUnwritten(dir, a);
+    checkPredecessor(root, previous, receipt.verdictDigest);
+  }
   reserve(reservation, a);
-  await submit(a);
-  return { name: host.name, pane: host.pane, host_session_id: host.session, review_series_id: a.series, review_reservation: reservation };
+  await submit(a, host.pane);
+  return { name: host.name, pane: host.pane, host_session_id: host.session, review_series_id: a.series,
+    review_pair_id: a.review_pair_id, review_reservation: reservation };
 }
 
 export function installReviewWorker(pi: ExtensionAPI, startPath: string,
@@ -304,6 +324,8 @@ export function installReviewWorker(pi: ExtensionAPI, startPath: string,
   const name = process.env.SOFTWARE_FACTORY_WORKER_NAME;
   const workspace = process.env.HERDR_WORKSPACE_ID;
   const session = process.env.SOFTWARE_FACTORY_REVIEW_SESSION;
+  const pin = process.env.SOFTWARE_FACTORY_DISPATCH;
+  if (pin && pin !== a.dispatch) throw new Error('Contextual worker dispatch does not match its reservation');
   if (!pane || !workspace || !name || name !== a.name || !session || !id.test(session) ||
       a.host_start !== startPath || a.run !== process.env.SOFTWARE_FACTORY_RUN_ID || a.ticket !== process.env.SOFTWARE_FACTORY_TICKET_ID) {
     throw new Error('Invalid contextual worker identity');
@@ -376,6 +398,15 @@ export function installReviewWorker(pi: ExtensionAPI, startPath: string,
   pi.on('before_agent_start', (event, ctx) => {
     if (!pending || finish || event.reason !== 'prompt' || event.prompt !== reviewPrompt(pending.assignment)) return;
     const a = pending.assignment;
+    if (pin) {
+      Object.assign(process.env, {
+        SOFTWARE_FACTORY_DISPATCH: a.dispatch, SOFTWARE_FACTORY_ASSIGNMENT_ID: a.assignment_id,
+        SOFTWARE_FACTORY_ROUND: a.round, SOFTWARE_FACTORY_ATTEMPT: a.attempt,
+        SOFTWARE_FACTORY_REVIEW_PAIR_ID: a.review_pair_id,
+      });
+      if (a.audit_manifest) process.env.SOFTWARE_FACTORY_AUDIT_MANIFEST = a.audit_manifest;
+      else delete process.env.SOFTWARE_FACTORY_AUDIT_MANIFEST;
+    }
     finish = start({ ...reviewAttributes(a), host_session_id: ctx.sessionManager.getSessionId(),
       session_start_mode: last ? 'resumed' : a.restart_reason ? 'restarted' : 'new' }, a.audit_manifest, a.audit_digest);
   });
@@ -400,4 +431,5 @@ export function installReviewWorker(pi: ExtensionAPI, startPath: string,
       finish = undefined; pending = undefined;
     }
   });
+  return () => finish ? pending?.assignment.dispatch : undefined;
 }

@@ -1,19 +1,17 @@
 # Agent Dispatch
 
-Write `dispatch.md` at the exact role/seat attempt path chosen by the orchestrator. Use the same assignment key and attempt in the dispatch and original outcome. Label absolute input and output paths with their repository where applicable.
+Prepare this body, then use the factory CLI to generate the immutable dispatch and register its exact digest in the round:
 
-Run / Ticket: `<run ID> / <canonical ticket ID>`
+```sh
+factory --root "$WORKTREE" dispatch prepare "$ROUND_FILE" ROLE \
+  --prerequisite "$PREREQUISITE" --assignment "$ASSIGNMENT" --attempt N --writer "$ASSIGNED_WRITER" --body "$BODY_FILE"
+```
 
-Factory Build: `<dispatch author's build from SOFTWARE_FACTORY_BUILD, or unknown>`
-Factory Source Revision: `<dispatch author's SOFTWARE_FACTORY_SOURCE_REVISION, or unknown>`
+The command derives frontmatter identity (`record`, `run`, `ticket`, `gate`, `scope`, `round`, `decision`, `binding`, `mode`, `role`, `writer`, `assignment`, `attempt`, `outcome`) from the round and its assignment arguments. It adds `factoryBuild` and `factorySourceRevision` from the dispatch author's session. Do not hand-write or copy these fields or legacy build-label prose. Use the returned dispatch path and digest; inspect with `factory --root "$WORKTREE" dispatch inspect "$DISPATCH"` before launch.
 
-Output producer: record your own `SOFTWARE_FACTORY_BUILD` and `SOFTWARE_FACTORY_SOURCE_REVISION`, using `unknown` for either unavailable value, not the dispatch's provenance. For retained raw evidence, record its relative path, SHA-256, and capturing build and source revision in the output's evidence list; do not edit raw bytes. Preserve original provenance on reuse.
+Workers use `factory_assignment_context` and submit their own [outcome](agent-outcome.md) or [verdict](review-verdict.md) through the assigned native tool or dispatch-bound CLI. Give workers authorized source and scratch paths, not permission to edit original handoffs. The factory derives capture records and publishes the receipt.
 
-Assignment: `<gate>-<round>-<role>[-<seat>]`
-
-Gate / Scope / Round / Role / Attempt: `<canonical gate> / <scope> / <round> / <role or seat> / <attempt>`
-
-Assigned to: `<worker or independent reviewer identity>`
+## Assignment body
 
 Ticket and acceptance criteria: `<ticket path + version; criterion IDs and required behavior>`
 
@@ -27,12 +25,17 @@ Milestone this decision or check blocks and why: `<earliest existing milestone a
 
 Application lifecycle: `<recorded stage, core outcome, agreed operating boundaries and application lifecycle policy reference>`
 
-
 ## Inputs and versions
+
+Full tests (including plan and fixes): verify generated `approved_inputs` against architecture and any required plan and preceding GREEN decisions before work.
+
+Separate documentation authors and fixers: check `approved_inputs` against the whole-ticket or cumulative code approval, revision and outcomes before work.
+
+Full implementation: use a non-owner author or fixer. Check generated `approved_tests` against the whole or slice decision, matrix binding and both accepted verdict originals before editing. Stop on drift.
 
 - `<allowed path + exact revision or digest; why needed>`
 
-For a fresh reviewer, include only current requirements, scoped artifact, current technical evidence, and the shared lifecycle policy with the current stage, core outcome and operating boundaries. For scope and ownership review, explicitly allowlist version-bound relevant sibling acceptance criteria and ownership as current requirements and relevant existing implementation evidence; if no siblings apply, record that determination. Use clean excerpts bound to their sources when complete files or links expose review history. Supply clean, version-bound lifecycle context without links to review history. Explicitly allowlist any clean packet files reached through links. Check links and attachments transitively; exclude orchestration indexes, earlier verdicts, fix narratives, and any route to them. A contextual reviewer may receive prior findings and fixes as original files.
+For a fresh reviewer, include only current requirements, scoped artifact, current technical evidence, and the shared lifecycle policy with the current stage, core outcome and operating boundaries. For scope and ownership review, explicitly allowlist version-bound relevant sibling acceptance criteria and ownership as current requirements and relevant existing implementation evidence; if no siblings apply, record that determination. Use clean excerpts bound to their sources when complete files or links expose review history. Supply clean, version-bound lifecycle context without links to review history. Explicitly allowlist any clean packet files reached through links. Check links and attachments transitively; exclude orchestration indexes, earlier verdicts, findings, old dispatches, and feedback. Fresh reviewers receive identical inputs and technical evidence; omit prior verdicts and history.
 
 ## Write scope and checks
 
@@ -44,9 +47,9 @@ Permitted effects: `<explicitly authorized effects and bounds, or none; a review
 
 Required checks: `<commands or review checks and expected evidence>`
 
-Outcome: `<exact absolute attempt path to outcome.md or verdict.md>`
+Outcome: `<assigned outcome.md for non-reviewers; reviewer destination comes from the generated command>`
 
-Outcome template: `<choose the applicable template below>`
+Outcome template: `<agent-outcome.md, test-matrix.md, or review-verdict.md>`
 
 Feedback assignment ID: `<ticket ID>-<assignment key>-<attempt>` (unique in the run).
 
@@ -58,9 +61,9 @@ Stop conditions: `<completion criteria, missing inputs, failed checks or boundar
 
 ## Choosing an outcome template
 
-- Architect: prepend the [common outcome header](agent-outcome.md#common-header) to the proposed handoff using the [existing architecture references template](../../project-architecture-design/references/templates/ticket-architecture-references.template.md). Bind the proposal and living docs to exact content; record implementation blockers, not an approved handoff.
+- Architect: prepend the [common outcome body](agent-outcome.md#outcome-body) to the proposed handoff using the [existing architecture references template](../../project-architecture-design/references/templates/ticket-architecture-references.template.md). Bind the proposal and living docs to exact content; record implementation blockers, not an approved handoff.
 - Test author: [test matrix](test-matrix.md).
 - Implementer, fixer or documentation author: [agent outcome](agent-outcome.md).
-- Reviewer: [review verdict](review-verdict.md).
+- Reviewer: [review verdict](review-verdict.md). Independently assess criteria and evidence and choose a verdict explicitly. Never preselect approval, copy identity, paths or hashes, or write a helper script.
 
-After writing the outcome, reply in chat with only its run-relative path and status. If it cannot be written, the handoff fails; chat does not substitute for the file.
+Publish the assigned original and reply in chat with only its run-relative path and status. The receiving orchestrator validates it and independently checks attribution, allowed writes, completeness and evidence before accepting its exact original digest; authors and reviewers must not self-accept. If the outcome cannot be written, the handoff fails; chat does not substitute for the file.

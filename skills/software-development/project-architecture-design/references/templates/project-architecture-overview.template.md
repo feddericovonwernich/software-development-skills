@@ -1,3 +1,7 @@
+---
+kind: architecture-overview
+---
+
 # <Project Name> Architecture Overview
 
 ## Purpose

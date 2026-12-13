@@ -1,29 +1,32 @@
 # Review Verdict
 
-Write `verdict.md` to the exact seat attempt path in the dispatch. Do not edit the reviewed artifact, evidence, round record or other outcomes or feedback. Light uses this same template with one independent reviewer per round.
+Independently examine the assigned requirements, exact artifact and technical evidence. Decide whether each criterion holds and explain why. Do not edit reviewed artifacts, evidence, round records, other outcomes or feedback. Light uses one independent reviewer per round.
 
-Run / Ticket / Gate / Scope / Round / Seat / Assignment / Attempt: `<copy the recorded dispatch values>`
+Use `factory_assignment_context` to inspect the assignment and `factory_submit_verdict` to record your decision, including when blocked. Pass literal Markdown in `body`, not a shell command. Use `factory_capture_evidence` where available for observations that must survive teardown. Only in runtimes without native submission tools, supply a findings file:
 
-Author: `<independent reviewer identity and role>`
+```sh
+factory --root "$WORKTREE" artifact verdict "$DISPATCH" --verdict "$VERDICT" --body body.md --evidence-ref "$RETAINED_PATH"
+```
 
-Factory Build: `<reviewer's build from SOFTWARE_FACTORY_BUILD, or unknown>`
-Factory Source Revision: `<reviewer's SOFTWARE_FACTORY_SOURCE_REVISION, or unknown>`
+Choose explicitly; there is no default:
 
-Status: `COMPLETE | BLOCKED`
+- `APPROVED`: the exact dispatched decision and binding are supported.
+- `REQUEST_CHANGES`: review is complete but corrections are required. This is not approval.
+- `BLOCKED`: inputs prevent a merits decision. Identify the missing evidence, access or decision in Blockers.
 
-Decision and binding: `<decision named in the dispatch, criteria, and exact bound requirements, artifact and technical evidence reviewed>`
+Read each assigned source with `factory_review_source` using its ID from `factory_assignment_context`. For approval cite `current_evidence` IDs in `evidence_refs` (CLI: `--evidence-ref PATH` from `bound_evidence`); a new capture is not part of the reviewed binding. For changes or blockers you can also attach raw observations where allowed. If blocked without evidence, omit it. Only for architecture or tests/plan with no applicable technical evidence, substitute `evidence_not_applicable` with a specific reason; explain why and cite retained requirements and design or plan.
 
-Artifact: `<exact reviewed commit SHA and scope, or reviewed snapshot/diff paths and digests; if unavailable, none + reason>`
+The CLI derives the immutable destination, identity, status, approval fields and session provenance. Never transcribe paths, hashes or identity into publication fields or body. Reply with the returned path and status only.
 
-Evidence: `<reviewed technical evidence paths and hashes, or none + reason>`
+The receiving orchestrator saves `handoff validate ROUND_FILE ASSIGNMENT ATTEMPT > "$SCRATCH/validation.json"` in the assigned `scratch_dir` and inspects the complete successful JSON and `judgment_required`, including verdict/status, decision, binding and evidence. After independently examining the actual writer, allowed changes, original and completeness, only the orchestrator runs `handoff accept ROUND_FILE ASSIGNMENT ATTEMPT --writer OBSERVED_WRITER --validation "$SCRATCH/validation.json"`. Acceptance is not approval. No author, reviewer or worker may accept their own handoff.
+
+## Verdict body
+
+Decision: `<criteria reviewed and reasoning for your verdict>`
+
+Artifact and evidence: `<scope examined, observations, limitations and gaps; refer to dispatched inputs by name>`
 
 Blockers: `<what prevents review from completing, or none>`
-
-Verdict: `APPROVED | REQUEST_CHANGES | BLOCKED`
-
-Approved content: `<decision and exact binding above, only for APPROVED; otherwise none>`
-
-`COMPLETE` with `REQUEST_CHANGES` records a completed review, not approval. Use `BLOCKED` for both fields if missing or insufficient inputs prevent a verdict on the merits.
 
 ## Findings
 
@@ -35,4 +38,4 @@ For a proposed blocker, name the exact criterion, demo step, gate or safeguard, 
 
 - `<finding ID; criterion, gate, or safeguard; what cannot advance; required correction and observable result that resolves it, or none>`.
 
-Ticket status recommendation: `<keep In Progress | mark Blocked | ready for next gate or closure>`
+Ticket status recommendation: `<keep In Progress | mark Blocked | ready for next gate or closure>`.

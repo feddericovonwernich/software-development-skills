@@ -1,0 +1,171 @@
+import { afterEach, expect, mock, spyOn, test } from 'bun:test';
+import { appendFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
+import { context, trace } from '@opentelemetry/api';
+import { TracerProvider } from '@opentelemetry/sdk-trace';
+import factory from './index';
+import { z } from 'zod';
+
+const saved = { ...process.env };
+const bin = fileURLToPath(new URL('../../bin/', import.meta.url));
+const cli = join(bin, 'factory');
+const layout = join(bin, 'factory-run-layout');
+const cwd = mkdtempSync(join(tmpdir(), 'factory dispatch '));
+
+afterEach(() => {
+  mock.restore();
+  context.disable();
+  process.env = { ...saved };
+  rmSync(cwd, { recursive: true, force: true });
+});
+
+function command(...args: string[]) {
+  const child = Bun.spawnSync(args, { cwd });
+  if (!child.success) throw new Error(child.stdout.toString() + child.stderr.toString());
+  return child.stdout.toString();
+}
+
+test('herdr_spawn checks structured identity and round before reserving a worker', async () => {
+  const run = 'run-1';
+  const ticket = 'DEM-T-001';
+  const record = join(cwd, '.sdlc/orchestrations', run, 'layout.json');
+  const instructions = join(cwd, 'instructions.md');
+  command('git', 'init', '-q');
+  writeFileSync(join(cwd, '.gitignore'), '.sdlc/orchestrations/\n');
+  writeFileSync(instructions, 'Implement AC1.\n');
+  const data = (...args: string[]) => JSON.parse(command(cli, '--root', cwd, ...args)).data;
+  data('run', 'init', run, ticket);
+  const production = ['--mode', 'full', '--decision', 'Does the change satisfy AC1?', '--binding', 'a'.repeat(64)];
+  const round_record = data('round', 'create', record, 'architecture', '1', ...production).round;
+  const { dispatch, outcome } = data('dispatch', 'prepare', round_record, 'author', '--assignment', 'code-author',
+    '--attempt', '1', '--writer', 'implementer', '--body', instructions, '--prerequisite', 'compile');
+
+  Object.assign(process.env, { HERDR_ENV: '1', HERDR_WORKSPACE_ID: 'w7', SOFTWARE_FACTORY_RUN_ID: run,
+    SOFTWARE_FACTORY_TICKET_ID: ticket, SOFTWARE_FACTORY_DELIVERY_RECORD: record });
+  delete process.env.SOFTWARE_FACTORY_TRACEPARENT;
+  type Tool = { name: string; parameters: z.ZodType<Record<string, string>>; execute: (id: string, params: Record<string, string>, signal: undefined,
+    update: undefined, ctx: { cwd: string }) => Promise<unknown> };
+  const tools = new Map<string, Tool>();
+  const host = { on: () => {}, registerTool: (tool: Tool) => tools.set(tool.name, tool), zod: z };
+  factory(host as unknown as Parameters<typeof factory>[0]);
+  context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
+  const span = new TracerProvider().getTracer('test').startSpan('factory');
+  const tool = tools.get('herdr_spawn')!;
+  const execute = async (params: Record<string, string>) => context.with(trace.setSpan(context.active(), span), () =>
+    tool.execute('call', tool.parameters.parse({ dispatch, workflow_version: 'sdlc-v1', workflow_mode: 'full', ...params }),
+      undefined, undefined, { cwd }));
+
+  const stale = data('dispatch', 'prepare', round_record, 'fixer', '--assignment', 'obsolete',
+    '--attempt', '1', '--writer', 'fixer', '--body', instructions, '--prerequisite', 'repair');
+  const held = data('dispatch', 'prepare', round_record, 'verifier', '--assignment', 'r2',
+    '--attempt', '2', '--writer', 'second', '--body', instructions, '--prerequisite', 'check');
+  data('retry', 'record', record, 'check', '--assignment', 'r2', '--attempt', '2', '--disposition', 'unknown');
+  const external: string[][] = [];
+  const spawn = Bun.spawn;
+  spyOn(Bun, 'spawn').mockImplementation(((args: string[], options: Bun.SpawnOptions) => {
+    if (args[0] === cli || (args[0] === 'python3' && [cli, layout].includes(args[1]))) return spawn(args, options);
+    external.push(args);
+    if (args[0] !== 'herdr') throw new Error('Unexpected external operation');
+    const cmd = args.slice(1, 3).join(' ');
+    const result = cmd === 'tab list' ? { tabs: [] } : cmd === 'tab create' ? { root_pane: { pane_id: 'w7:p2' } }
+      : cmd === 'agent get' ? { agent: { agent_status: 'idle' } } : {};
+    return { stdout: JSON.stringify({ result }), stderr: '', exited: Promise.resolve(0) };
+  }) as typeof Bun.spawn);
+  const identity = { name: 'implementer', assignment_id: 'code-author', gate: 'architecture', round: '1',
+    attempt: '1', assignment_role: 'planner' };
+  await expect(execute({ name: 'second', dispatch: held.dispatch, round_record })).rejects.toThrow('retry_held');
+  expect(existsSync(`${held.dispatch}.launch.json`)).toBe(false);
+  await expect(execute({ ...identity, round_record, assignment_id: 'another-author' })).rejects.toThrow();
+  await expect(execute({ ...identity, round_record: record })).rejects.toThrow();
+  expect(external).toEqual([]);
+  await expect(execute({ ...identity, round_record, workflow_version: 'round-first-v1' })).rejects.toThrow('workflow_version');
+  await expect(execute({ ...identity, round_record, model: 'openai-codex/gpt-5.6-terra' })).rejects.toThrow('factory routing');
+  expect(existsSync(`${dispatch}.launch.json`)).toBe(false);
+  expect(external).toEqual([]);
+  await execute({ ...identity, round_record, role: 'planning' });
+  const launched = external.length;
+  const otherRound = data('round', 'create', record, 'architecture', '2', ...production).round;
+  const competing = data('dispatch', 'prepare', otherRound, 'author', '--assignment', 'duplicate',
+    '--attempt', '1', '--writer', 'other', '--body', instructions, '--prerequisite', 'compile');
+  await expect(execute({ name: 'fixer', dispatch: stale.dispatch, round_record })).rejects.toThrow('dispatch_stale');
+  expect(existsSync(`${stale.dispatch}.launch.json`)).toBe(false);
+  await expect(execute({ name: 'other', dispatch: competing.dispatch, round_record: otherRound })).rejects.toThrow('outcome_missing');
+  expect(external.length).toBe(launched);
+  expect(existsSync(`${competing.dispatch}.launch.json`)).toBe(false);
+  for (const attempt of [stale, competing, held]) {
+    data('dispatch', 'settle', attempt.dispatch, '--authorized', '--never-launched', '--reason', 'Not submitted');
+  }
+  const capture = (name: string, text: string) => {
+    const file = join(cwd, name);
+    writeFileSync(file, text);
+    const { path, sha256 } = data('evidence', 'capture', record, file, `architecture/round-01/evidence/${name}`);
+    return { path, sha256 };
+  };
+  const requirement = capture('requirement.md', 'AC1: show empty counts.');
+  const content = 'Render zero when the run list is empty.\nUnicode: 東京';
+  let design: { path: string; sha256: string };
+  const path = relative(dirname(record), outcome);
+  const parent = { ...process.env };
+  try {
+    Object.assign(process.env, { SOFTWARE_FACTORY_COMPONENT: 'worker', SOFTWARE_FACTORY_DISPATCH: dispatch,
+      SOFTWARE_FACTORY_WORKER_NAME: 'implementer', SOFTWARE_FACTORY_ASSIGNMENT_ID: 'code-author',
+      SOFTWARE_FACTORY_ASSIGNMENT_ROLE: 'planner', SOFTWARE_FACTORY_ATTEMPT: '1',
+      SOFTWARE_FACTORY_TRACEPARENT: '00-1234567890abcdef1234567890abcdef-1234567890abcdef-01' });
+    const assigned = new Map<string, Tool>();
+    factory({ ...host, registerTool: (tool: Tool) => assigned.set(tool.name, tool) } as unknown as Parameters<typeof factory>[0]);
+    const retain = assigned.get('factory_capture_evidence')!;
+    const captured = await retain.execute('capture', retain.parameters.parse({ content }), undefined, undefined, { cwd }) as { content: { text: string }[] };
+    design = JSON.parse(captured.content[0].text).data;
+    expect(await Bun.file(join(dirname(record), design.path)).text()).toBe(content);
+    const submit = assigned.get('factory_submit_outcome')!;
+    await submit.execute('submit', submit.parameters.parse({ body: 'Design ready.', evidence_content: content }), undefined, undefined, { cwd });
+  } finally {
+    process.env = parent;
+  }
+  const { sha256, outcome: validated } = data('handoff', 'validate', round_record, 'code-author', '1');
+  expect(validated.evidence).toEqual([design]);
+  data('handoff', 'accept', round_record, 'code-author', '1', '--writer', 'implementer', '--digest', sha256);
+  const manifest = join(dirname(record), 'design.json');
+  writeFileSync(manifest, JSON.stringify({ requirements: [requirement], artifact: [design], technical_artifact: design.path,
+    evidence: [], producers: [{ path, sha256 }] }));
+  const { binding } = data('binding', 'inspect', record, manifest);
+  const reviewArgs = ['round', 'create', record, 'architecture', '3', '--decision', 'Approve design?',
+    '--binding', binding, '--manifest', manifest];
+  expect(() => data(...reviewArgs)).toThrow('invalid_gate');
+  data('retry', 'record', record, 'check', '--assignment', 'r2', '--attempt', '2', '--disposition', 'resolved');
+  const review = data(...reviewArgs);
+  for (const n of ['1', '2']) {
+    data('retry', 'record', record, 'review', '--assignment', `prior-${n}`, '--attempt', n, '--disposition', 'stalled');
+  }
+  data('retry', 'record', record, 'review', '--assignment', 'code-b', '--attempt', '1', '--disposition', 'upgraded',
+    '--model', 'local/reasoner', '--prior-model', 'local/small', '--authorizer', 'owner', '--policy', 'approved',
+    '--reason', 'Two inconclusive reviews', '--expected', 'Identify the missing criterion');
+  const reviewer = data('dispatch', 'prepare', review.round, 'fresh-b', '--assignment', 'code-b',
+    '--attempt', '1', '--writer', 'reviewer-b', '--body', instructions, '--prerequisite', 'review');
+  const seat = { round_record: review.round, name: 'reviewer-b', dispatch: reviewer.dispatch };
+  await expect(execute({ ...seat, review_pair_id: 'b'.repeat(64) })).rejects.toThrow('generated review pair');
+  expect(existsSync(`${reviewer.dispatch}.launch.json`)).toBe(false);
+  const packet = data('dispatch', 'inspect', reviewer.dispatch);
+  await execute(seat);
+  const environment = external.flat();
+  expect(environment).toContain(`SOFTWARE_FACTORY_AUDIT_MANIFEST=${packet.audit_manifest}`);
+  expect(environment).toContain(`SOFTWARE_FACTORY_AUDIT_SHA256=${packet.audit_sha256}`);
+  const commands = external.filter(args => args[2] === 'run');
+  expect(commands[0]![4]).not.toContain('--model=');
+  expect(commands[1]![4]).toContain('--model=local/reasoner');
+  const messages = external.filter(args => args[2] === 'prompt').map(args => args[4]);
+  expect(messages[0]).toContain(`factory_assignment_context for ${dispatch}. Create or edit the work files`);
+  expect(messages[1]).toContain(`factory_assignment_context for ${reviewer.dispatch}. Review only`);
+  expect(messages[1]).toContain('factory_submit_verdict');
+  expect(existsSync(`${reviewer.dispatch}.launch.json`)).toBe(true);
+  external.length = 0;
+  appendFileSync(dispatch, 'Changed instructions.\n');
+  await expect(execute({ ...identity, round_record })).rejects.toThrow();
+  await expect(execute(identity)).rejects.toThrow();
+  expect(external).toEqual([]);
+  expect(existsSync(`${dispatch}.launch.json`)).toBe(true);
+  span.end();
+}, 10_000);

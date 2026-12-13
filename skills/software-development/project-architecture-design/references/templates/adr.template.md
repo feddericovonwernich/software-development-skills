@@ -1,3 +1,6 @@
+---
+kind: adr
+---
 # ADR-001-short-title
 
 File name: `ADR-001-short-title.md`

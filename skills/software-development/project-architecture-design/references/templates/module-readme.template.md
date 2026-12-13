@@ -1,3 +1,7 @@
+---
+kind: module
+---
+
 # <Module Name>
 
 ## Purpose

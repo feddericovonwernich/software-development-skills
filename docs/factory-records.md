@@ -1,0 +1,197 @@
+# Factory handoff records
+
+New machine-readable handoffs are Markdown with YAML mapping frontmatter between `---` delimiters and a human-readable body. Fields are case-sensitive. The shared codec uses PyYAML.
+
+| Field | Meaning |
+|---|---|
+| `run`, `ticket` | Pinned delivery run and ticket IDs. |
+| `record` | Absolute pinned delivery layout record. |
+| `gate`, `scope`, `round` | Canonical gate, reviewed scope, and round ordinal. |
+| `role`, `assignment`, `attempt`, `writer` | Authorized lane and exact assigned original. |
+| `decision`, `binding` | Named decision/criteria and content-bound requirements, artifact, and evidence. |
+| `status` | Outcome: `COMPLETE` or `BLOCKED`. |
+| `verdict` | Review: `APPROVED`, `REQUEST_CHANGES`, or `BLOCKED`. Approval also records matching `approved_decision` and `approved_binding`. |
+| `evidence` | Ordered `{path, sha256}` references to retained exact bytes. Captures add `factoryBuild` and `factorySourceRevision`. |
+
+`render(fields, body)` adds authoring-session provenance and overrides supplied provenance values. `publish(path, text)` atomically publishes complete UTF-8 bytes without replacing an existing file. Collisions fail; corrections use new originals. These helpers do not judge a gate. A digest proves byte identity, not authorship, approval, or semantic adequacy. Preserve historical originals and match assignment, attempt, decision, binding, and evidence before accepting handoff. Historical unstructured records remain readable, not machine-readable.
+
+## CLI
+
+From the project root, invoke `.software-factory/bin/factory`; from a source checkout, use `<factory-source>/bin/factory`. Always put `--root ROOT` before the domain. Commands return JSON `{ok, violations, judgment_required, data}` with exit 0 (no violations), 1 (validation/runtime failure), or 2 (usage error). A clean result does not establish approval or authorization.
+
+### Pin, bind, and dispatch
+
+For `round create`, supply `--inputs DRAFT` for production or `--review-inputs DRAFT` for review instead of `--binding` and `--manifest`. Write the draft in assigned scratch space. Choose ordered retained paths relative to the delivery root and any decision-specific fields (snapshot, revision, proof, slices, technical artifact). For example:
+
+```json
+{"requirements":["inputs/round-01/evidence/ticket.md"],"artifact":["architecture/round-01/evidence/design.md"],"technical_artifact":"architecture/round-01/evidence/design.md","evidence":[]}
+```
+
+Omit `producers`. The CLI verifies the selected files and retains `binding.json` beside the round. Review creation includes the accepted producer originals in brief order. Use the returned `binding` and review `manifest` to check the gate and close the ticket. For preflight capture before inputs exist, create an `inputs` round with an empty selection (`requirements`, `artifact` and `evidence` each `[]`).
+
+Prepare the required files under the pinned delivery root before hashing. A binding manifest has ordered lists of retained `{ "path": "relative/to/delivery-root", "sha256": "lowercase SHA-256" }` objects:
+
+```json
+{"requirements":[{"path":"evidence/requirements.md","sha256":"<64-hex>"}],"artifact":[{"path":"code.patch","sha256":"<64-hex>"}],"evidence":[{"path":"code/round-01/evidence/test.log","sha256":"<64-hex>"}]}
+```
+
+Optional `revision` and `baseline_revision` identify exact commits or scoped snapshot digests; both participate in the binding digest when present. Inspect validates each retained original and returns `.data.binding`:
+
+```sh
+F="$PWD/.software-factory/bin/factory" # source checkout: <factory-source>/bin/factory
+"$F" --root "$PWD" run init RUN-ID TICKET-ID
+"$F" --root "$PWD" run route RECORD --mode full --predecessor present --reason 'Shared interface change'
+"$F" --root "$PWD" binding inspect RECORD MANIFEST.json
+# After architecture and whole-ticket test gates pass, with a non-owner author:
+"$F" --root "$PWD" round create RECORD code 1 --scope ticket --mode full \
+  --decision 'Does the implementation satisfy the agreed criteria?' --binding BINDING_SHA
+"$F" --root "$PWD" dispatch prepare ROUND_FILE author \
+  --prerequisite compile --assignment author-1 --attempt 1 --writer AUTHOR --body dispatch.md
+"$F" --root "$PWD" dispatch inspect DISPATCH.md
+```
+
+Use the returned pinned record, round and dispatch paths. `round create` records a decision and digest; it does not decide whether either is adequate. `dispatch prepare` immutably registers the assignment and exact outcome destination. `dispatch inspect` verifies identity against the round ledger. For post-author review pass `--manifest MANIFEST` to `round create` with the accepted `producers` references; see [closure](factory-closure.md) for snapshot, staged proof and report contracts.
+
+Increase round numbers within each gate and scope, including producer rounds. Gaps are allowed; backfilling is not. A review's `prerequisites` maps each earlier review path to its binding and ordered verdict digests at creation. A later acceptance does not rewrite this snapshot; renew stale dependent reviews. Malformed references or decreasing ordinals stop resume with `invalid_round`. Decisions pinned by correction or drift and replacement approvals pinned at escalation are frozen: no new assignment, reservation or acceptance.
+
+Verdict digests follow assignment order, not acceptance time. A late earlier attempt may insert a digest between retained approvals. Keep all of them for provenance, but count only the latest attempt per seat for approval and correction routing. Resume preserves historical `approved_inputs` and `approved_tests` if their bindings and ordered digests still match the retained originals. New production and advancement require the exact current approvals; renew affected work without rewriting history.
+
+As the assigned reviewer, inspect the dispatch and decide independently. Publish from that dispatch, not a guessed verdict path:
+
+```sh
+"$F" --root "$WORKTREE" artifact verdict "$DISPATCH" --verdict APPROVED \
+  --body findings.md --evidence-file check-output.txt
+```
+
+Choose `APPROVED`, `REQUEST_CHANGES` or `BLOCKED`. The command derives the exact `verdict.md` destination, assignment, decision and binding, including approval fields for `APPROVED`. Supply raw `--evidence-file FILE` or retained `--evidence-ref RELATIVE_PATH` entries instead of retyping hashes. Only architecture or tests/plan review may substitute `--evidence-not-applicable REASON` for technical evidence. Stop on an invalid dispatch, evidence mismatch or collision; never redirect the verdict.
+
+Use `factory_assignment_context` in a dispatched OMP worker. Producers submit Markdown and evidence with `factory_submit_outcome` or explain a blocker with `factory_report_blocker`. For early capture use `factory_capture_evidence`; pass its retained relative path in `evidence_refs`.
+
+Reviewers call `factory_review_source` with a `review_sources` ID (for example `S3`) and cite `current_evidence` IDs in `factory_submit_verdict` → `evidence_refs`. IDs apply only to that dispatch; refresh context on continuation. The CLI equivalents below use retained paths:
+
+```sh
+"$F" --root "$WORKTREE" assignment context "$DISPATCH"
+"$F" --root "$WORKTREE" assignment complete "$DISPATCH" --body result.md --evidence check-output.txt
+# Instead of completion when blocked:
+"$F" --root "$WORKTREE" assignment block "$DISPATCH" --body blocker.md
+```
+
+### Publication integrity
+
+The CLI retains a sibling `.receipt.json` before publishing each worker outcome or verdict. Handoff checks compare assignment, producer, operation, dispatch digest, original digest and evidence. After interruption the assigned writer can retry the same dispatch and identical submission. Never amend an original, adopt an unreceipted file or regenerate historical receipts. Finish existing runs on their original installed version.
+
+For unsupported or partial publication, hold dependent work. Inspect the actual writer and original, rule out any remaining ability to publish, and obtain retirement authority. Use `dispatch settle DISPATCH --authorized --writer-inactive --digest SHA --reason TEXT` with the verified outcome SHA-256, or the receipt SHA-256 when no outcome exists. Retain the rejected bytes and settlement. A valid or accepted handoff cannot be discarded this way.
+
+The OMP write guard blocks direct file-tool mutations of `.software-factory/` and managed `.sdlc/orchestrations/` records. Use the CLI, not shell workarounds. Keep temporary inputs outside managed paths or in the current run's `scratch/<assignment-id>/` (component name if no assignment). Optional feedback belongs only in the authorized assignment file. The planning coordinator can maintain its index and create new ticket dispatches; the assigned ticket owner can create its completion handoff. Use `assignment block-ticket` for a blocked ticket. These controls prevent mistakes, not arbitrary shell or subprocess writes. Receipts are consistency checks, not signatures or proof against an unrestricted same-user writer.
+
+This records an original; it does not attest that the writer performed the work or that evidence supports the result. Validate the outcome and evidence independently before an observed-writer `handoff accept`. Final-verification reports use `final-verification-report.md` then `final-verification-report-02.md`, etc. The last brief link is current; each writer must match the ticket owner at publication (standalone default `orchestrator`).
+
+For structured factory assignments initialize the pinned brief with `run init RUN TICKET --record RECORD --owner ID` using the assigned orchestrator. `assignment inspect-ticket` is read-only. After confirming the old writer cannot act, `herdr_ticket_spawn` reserves the replacement and transfers an existing brief before starting the agent. If interrupted, reconcile the claim, workspace, prior reports and `run resume-check RECORD` first. For a missing transfer only, use `factory --root DELIVERY run handover RECORD --attempt N --owner ID --dispatch-sha256 SHA` with the latest replacement and independently retained dispatch digest. Never resend a claim. The transfer checks the original repository, branch, base and locator and records the report boundary. `owner` in resume output is active; the brief retains the original owner and ordered `ownership` dispatch digests. Never edit old reports or assign a ticket orchestrator to any worker or reviewer lane.
+
+### Reconcile attempts
+
+`dispatch inspect` is read-only. Structured startup and continuation use `dispatch reserve DISPATCH --digest SHA` to recheck the original and retry ledger and claim the attempt. Keep one stable prerequisite per exclusive work item: unresolved author and fixer claims exclude equivalent writers across rounds, not separate reviewer seats. Unknown, halted, settled or conflicting retries cannot launch; upgrades must match the prepared dispatch and model.
+
+Preparation, inspection and reservation require the active route. After escalation or corrected tests, retire obsolete assignments explicitly with `dispatch settle DISPATCH --authorized --reason TEXT`:
+
+- Add `--never-launched` only after confirming the dispatch was never submitted. Any claim, outcome, acceptance or ambiguous launch state prevents this cancellation. Absence of files alone does not establish inactivity. Only this verified cancellation removes the assignment from reviewer conflicts. A claimed producer remains excluded even after retirement.
+- For a claimed assignment, confirm the writer cannot act and the unaccepted outcome is missing or invalid. Reconcile valid originals instead. A symlink in an evidence reference invalidates the handoff without reading its target; it does not prevent retirement of the safely retained original. Unsafe dispatch, claim or outcome paths still block settlement.
+
+Preserve the dispatch, settlement, any claim and rejected original with their digests. Retirement prevents launch, publication and acceptance; it supplies no approval and does not settle retries or effect holds. Use a new attempt, in a new production round after renewed tests. If resolution evidence disappears, `hold resolve` requires fresh retained evidence and authorization; only the latest linked resolution counts.
+
+For factory ticket handoff use `assignment reconcile-ticket FACTORY_RUN RUN TICKET --attempt N --dispatch-sha256 SHA --outcome-sha256 SHA` against the planning root. Supply independently retained factory-index digests, not hashes inferred from current files. Omit the outcome digest only while awaiting an original. Require `status: COMPLETE` or `BLOCKED` and matching identity. A matched outcome is not a gate decision.
+
+The Done transition pins the verified report digest on the ticket and retains the factory closure manifest. After Done, the dispatched ticket owner runs `factory --root WORKTREE assignment submit-ticket RECORD --body FILE` with a Markdown summary without frontmatter. The CLI rechecks that same closure and report before publishing the assigned planning outcome. Retry only the same summary after an interrupted publication; reconcile any conflicting original.
+
+### Blocked ticket handoff
+
+The current factory-assigned ticket owner names the blocker, impact, missing proof and next decision in the body. Use the pinned checkout and current attempt:
+
+```sh
+"$F" --root "$WORKTREE" assignment block-ticket "$RECORD" --attempt "$ATTEMPT" \
+  --body blocker.md --evidence captures.json
+```
+
+`--evidence` takes the same captured-record array; omission means `[]`. The command publishes and links the immutable BLOCKED verification report in delivery **before** publishing the assigned BLOCKED outcome in planning. It does not transition the ticket, clear holds or authorize replacement. A failed report must not be bypassed with a manual outcome.
+
+The two writes are not a transaction. On error or interruption inspect the brief, report, claim and exact outcome before retrying. If only the report step succeeded, resume with the same owner, attempt, body and evidence; preserve the original. Reconcile an existing outcome instead of overwriting it. Stop on conflicts or uncertain ownership. Verify both originals and retain the outcome digest independently before scheduling.
+
+### Coordinator journal
+
+If initialization is interrupted, retry `journal init` with the same body. Publication leaves either no index or one complete index. Stop on unexpected files or extra links; never remove them to force initialization. For managed runs, `assignment inspect-ticket --launch` requires the current unaccepted pin and exact dispatch bytes, including for replacements.
+
+Only the `schedule acquire` owner in the planning checkout can use `journal`. Keep distinct saved results per attempt in ignored coordinator scratch. Supply a Markdown body without frontmatter describing the approved checkpoint, scope, constraints and separate commit, push, PR and external-effect authorities. Initialize only a new run. Never overwrite a prior index; continue its existing `assignment reconcile-ticket` procedure with independently retained digests.
+
+```sh
+"$F" --root "$PLANNING" journal init --body "$SCOPE"
+# Save successful assignment prepare-ticket or prepare-replacement stdout as PREPARED.
+"$F" --root "$PLANNING" journal pin "$PREPARED"
+# Only now reserve and launch. After the original arrives:
+"$F" --root "$PLANNING" journal inspect "$ID" --attempt "$ATTEMPT" > "$INSPECTION"
+# Read the snapshot and independently verify authorship, meaning, rounds, report and evidence.
+"$F" --root "$PLANNING" journal accept "$INSPECTION" --accept
+"$F" --root "$PLANNING" journal reconcile "$ID" --attempt "$ATTEMPT" > "$RECONCILIATION"
+```
+
+Stop on any failure. Pinning compares the original against the saved preparation before recording its identity, paths and digest. Inspection does not accept anything. Acceptance rechecks the saved observation against the pinned dispatch, claim, delivery locator, brief, linked report and outcome. Reconciliation uses the retained digests and returns the `assignment reconcile-ticket` result for blocked replacement. Neither acceptance nor reconciliation frees capacity, resolves effects or authorizes further work. Retry unchanged inputs only; never replace a pin or refresh a suspect observation to make it match.
+
+### Schedule a selected set
+
+The scheduling manifest requires `limit`, `tickets`, and `holds`. For each fresh candidate give the `project` slug and ticket `id`. The CLI reads status, queue and confirmation and compares the ticket, intake and project note with the planning checkout's HEAD. `prepare-ticket` repeats this even if the project was omitted. Check approval and any required merge proof separately. Supply Boolean `active`, `pi_authorized`, plus `dependencies`, `writes`, and `effects` lists. Dependency entries are `{ "id": "...", "verified": true }`; `writes` are absolute literal paths. Holds are `{ "attempt": "...", "effects": [...], "state": "unknown|resolved" }`. For external state or blocked recovery without `project`, provide the reconciled `status`, `queue`, `confirmed` and `planning_verified` values.
+
+```json
+{"limit":2,"tickets":[{"project":"demo","id":"DEM-T-001","active":false,"pi_authorized":false,"dependencies":[],"writes":["/work/a"],"effects":["preview-a"]}],"holds":[]}
+```
+
+```sh
+"$F" --root "$PWD" schedule inspect schedule.json
+"$F" --root "$PWD" schedule check schedule.json --ticket DEM-T-001
+```
+
+`inspect` reports candidates and conflicts; `check` validates only the supplied selected set. Neither chooses a business objective. Independently verify confirmation, planning evidence, scope, effect holds, priority, and every `judgment_required` item.
+
+### Blocked replacement
+
+Refresh the scheduling snapshot. With the managed journal, save `journal reconcile` as above and run `schedule check MANIFEST --ticket ID --resume-journal ID` against the planning checkout. Repeat `--resume-journal` for each selected Blocked ticket. This reads the latest accepted attempt and applies the same blocked checks without copying digests.
+
+For a prior unmanaged index, save the following `assignment reconcile-ticket` result in ignored factory scratch and check the entire selection against the planning checkout:
+
+```sh
+"$F" --root "$PLANNING" assignment reconcile-ticket "$FACTORY_RUN" "$RUN" "$ID" \
+  --attempt "$ATTEMPT" --dispatch-sha256 "$DISPATCH_SHA" --outcome-sha256 "$OUTCOME_SHA" \
+  > "$RECONCILIATION"
+"$F" --root "$PLANNING" schedule check "$MANIFEST" --ticket "$ID" \
+  --resume-blocked "$RECORD" "$ATTEMPT" "$DISPATCH_SHA" "$OUTCOME_SHA"
+```
+
+Repeat `--resume-blocked` once per selected Blocked ticket. Use its canonical factory `delivery.json`, current owner attempt and independently retained dispatch and outcome SHA-256 values. The check verifies the pin, repository and branch, current ownership, original launch claim, matched BLOCKED outcome, blocked report, run reconciliation and planning `ticket validate --resume`. It does not reserve capacity, prove inactivity, resolve a blocker or authorize a replacement.
+
+After success and independent authorization, use the scheduling owner's pane and a Markdown instructions body **without frontmatter**. Do not draft or write the dispatch.
+
+```sh
+"$F" --root "$PLANNING" assignment prepare-replacement "$ID" \
+  --reconciliation "$RECONCILIATION" --manifest "$MANIFEST" --orchestrator "$NEW_OWNER" --body "$BODY"
+```
+
+The command repeats the selected ticket's scheduling and blocked checks against the saved reconciliation and linked `block-ticket` report. It preserves the factory writer, pin, repository, branch and base, and publishes the next assignment with the verified predecessor outcome digest. Retain the returned dispatch digest before launch. Publication neither claims the launch nor transfers ownership. After interruption retry identical inputs only while unclaimed; a conflicting original, claim, outcome or drift requires reconciliation. Inspection and handover recheck the predecessor. Only resume In Progress after the Blocked Gate and preflight pass; never relabel Ready.
+
+**Prior-answer exception only:** Instead of `prepare-replacement`, select the exact authorized prior question/answer sequence that still applies, not simply the newest answer. For a Blocked replacement include `resume_outcome_sha256` from the retained index (and `pi_authorized: true` only for separately authorized PI work). Do not copy question or answer digests into the draft. Publish the complete replacement Markdown draft **once** via:
+
+```sh
+"$F" --root "$PLANNING" question bind-answer "$RECORD" "$SEQUENCE" --dispatch-draft replacement.md
+"$F" --root "$PLANNING" assignment inspect-ticket "$FACTORY_RUN" "$RUN" "$ID" --attempt "$NEXT"
+```
+
+Binding verifies the selected originals and generates the `answer_binding` object in dispatch frontmatter. Inspection rechecks that binding; it does not judge applicability, reserve a launch or transfer ownership. Stop on mismatch and obtain any missing decision. For this exception verify the inspection digest against the saved binding result and use the successful `assignment inspect-ticket` JSON as `journal pin` input before reservation and handover.
+
+### Process feedback
+
+One original `<assignment>.md` per authorized assignment has YAML frontmatter `assignment`, `writer`, `run`, `ticket`, `role`, and a nonempty `entries` list. Each entry contains `id` (`<assignment>:<positive-sequence>`), `actor_role` (`<writer>/<role>`), `run`, `ticket`, `observation`, `impact`, `affected_tool`, and optional `suggestion`. Validation compares file identity to an assignments JSON object:
+
+```json
+{"assignments":[{"assignment":"author-1","writer":"alice","run":"run-1","ticket":"PROJ-T-001","role":"author"}]}
+```
+
+`feedback collect ROOT` projects only allowlisted fields from existing originals; `feedback validate ROOT --assignments FILE` also checks authorized writer/assignment and duplicate IDs. It does not scan missing files or create entries. Sanitize originals before sharing; the validator rejects common credential patterns but cannot guarantee arbitrary text contains no secret.
+
+For closure fields, required round bindings, evidence, and explicit limitations, use the [factory closure guide](factory-closure.md). `closure check` validates structure, pinned revisions, retained inputs, and selected current rounds; it does not authorize `Done`, judge semantic coverage, or prove caller attestations. Keep ticket transition and commit/push/PR authorization separate.

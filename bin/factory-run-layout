@@ -2,6 +2,8 @@
 """Resolve ignored factory and delivery paths without searching or rewriting a run."""
 
 import argparse
+from contextlib import contextmanager
+from contextvars import ContextVar
 import hashlib
 import json
 import os
@@ -47,16 +49,34 @@ def original(path, root):
     return path
 
 
+_checked_roots = ContextVar("checked_roots", default=None)
+
+
+@contextmanager
+def validation_pass():
+    """Share Git membership checks, never path or content checks, within one validation."""
+    token = _checked_roots.set(set())
+    try:
+        yield
+    finally:
+        _checked_roots.reset(token)
+
+
 def ignored(checkout, root):
     if not canonical(checkout, exists=True).is_dir():
         raise ValueError(f"Checkout is not a directory: {checkout}")
     relative = canonical(root).relative_to(checkout)
+    checked = _checked_roots.get()
+    if checked is not None and (checkout, root) in checked:
+        return
     git = ["git", "-C", str(checkout)]
     top = subprocess.check_output([*git, "rev-parse", "--show-toplevel"], text=True).rstrip("\n")
     tracked = subprocess.check_output([*git, "ls-files", "-z", "--", str(relative)])
     status = subprocess.run([*git, "check-ignore", "-q", "--", f"{relative}/"], check=False).returncode
     if top != str(checkout) or tracked or status != 0:
         raise ValueError(f"Run root must be Git-ignored and untracked in its own checkout: {root}")
+    if checked is not None:
+        checked.add((checkout, root))
 
 
 def factory_paths(run, ticket, brief, attempt=1):
@@ -93,10 +113,18 @@ def navigation(run, ticket, root, factory_run):
             "verification": root / "final-verification-report.md"}
 
 
-def pin(run, ticket, checkout, factory_run):
+def pin(run, ticket, checkout, factory_run, planning_root=None):
+    if os.environ.get("SOFTWARE_FACTORY_COMPONENT") == "ticket_orchestrator" or os.environ.get("SOFTWARE_FACTORY_DELIVERY_RECORD"):
+        raise ValueError("Delivery already assigned; open the assigned record instead of pinning")
     root = checkout / RUNS / run
     links = navigation(run, ticket, root, factory_run)
+    planning = factory_run.parents[4] if factory_run else planning_root or checkout
+    if (planning_root and planning_root != planning) or not canonical(planning, exists=True).is_dir():
+        raise ValueError('Invalid planning checkout association')
+    links['planning_root'] = planning
     record = factory_paths(run, ticket, factory_run)["record"] if factory_run else root / "layout.json"
+    if factory_run and os.path.lexists(record):
+        raise FileExistsError(f"File exists: {record}")
     # A nonempty delivery root is an existing run or an interruption, never a new layout.
     if os.path.lexists(root):
         if not root.is_dir() or any(root.iterdir()):
@@ -104,7 +132,12 @@ def pin(run, ticket, checkout, factory_run):
     else:
         root.mkdir(parents=True)
     record.parent.mkdir(parents=True, exist_ok=True)
-    data = {key: links[key] for key in ("layout", "run", "ticket", "delivery_root", "factory_run")}
+    if factory_run:
+        # The pin lives in planning. Reserve the empty worktree before publishing it,
+        # even for a later CLI session without the original launch environment.
+        with (root / "factory-record").open("x") as reservation:
+            reservation.write(str(record) + "\n")
+    data = {key: links[key] for key in ("layout", "run", "ticket", "delivery_root", "factory_run", "planning_root")}
     build = os.environ.get("SOFTWARE_FACTORY_BUILD", "")
     revision = os.environ.get("SOFTWARE_FACTORY_SOURCE_REVISION", "")
     data["factory_build"] = build if re.fullmatch(r"sha256:[0-9a-f]{64}", build) else "unknown"
@@ -130,7 +163,15 @@ def open_run(record, worktree=None):
     run, ticket = data["run"], data["ticket"]
     root = Path(data["delivery_root"])
     factory = Path(data["factory_run"]) if data["factory_run"] else None
+    if os.environ.get("SOFTWARE_FACTORY_COMPONENT") == "ticket_orchestrator":
+        if (not factory or str(record) != os.environ.get("SOFTWARE_FACTORY_DELIVERY_RECORD")
+                or run != os.environ.get("SOFTWARE_FACTORY_RUN_ID") or ticket != os.environ.get("SOFTWARE_FACTORY_TICKET_ID")):
+            raise ValueError("Expected the dispatched factory record, run and ticket")
     links = navigation(run, ticket, root, factory)
+    planning = factory.parents[4] if factory else links['worktree']
+    links['planning_root'] = canonical(Path(data.get('planning_root', planning)), exists=True)
+    if factory and links['planning_root'] != planning:
+        raise ValueError('Planning root does not match factory locator')
     if not root.is_dir():
         raise ValueError(f"Recorded delivery root is missing: {root}")
     expected = factory_paths(run, ticket, factory)["record"] if factory else root / "layout.json"
@@ -172,8 +213,8 @@ def verify(root, path, digest):
     return {"path": path, "sha256": digest}
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def build_parser(parser_class=argparse.ArgumentParser):
+    parser = parser_class(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     factory = sub.add_parser("factory")
     pin_run = sub.add_parser("pin")
@@ -184,6 +225,7 @@ def main():
     factory.add_argument("--attempt", type=number, default=1)
     pin_run.add_argument("worktree", type=Path)
     pin_run.add_argument("--factory-run", type=Path)
+    pin_run.add_argument("--planning-root", type=Path)
     opened = sub.add_parser("open")
     opened.add_argument("record", type=Path)
     opened.add_argument("--worktree", type=Path)
@@ -199,18 +241,26 @@ def main():
     check.add_argument("root", type=Path)
     check.add_argument("path", type=Path)
     check.add_argument("digest")
+    return parser
+
+
+def resolve(args):
+    if args.command == "factory":
+        return factory_paths(args.run, args.ticket, args.brief, args.attempt)
+    if args.command == "pin":
+        return pin(args.run, args.ticket, args.worktree, args.factory_run, args.planning_root)
+    if args.command == "open":
+        return open_run(args.record, args.worktree)
+    if args.command == "paths":
+        return round_paths(args.record, args.gate, args.round, args.scope, args.role, args.attempt, args.worktree)
+    return verify(args.root, args.path, args.digest)
+
+
+def main():
+    parser = build_parser()
     args = parser.parse_args()
     try:
-        if args.command == "factory":
-            result = factory_paths(args.run, args.ticket, args.brief, args.attempt)
-        elif args.command == "pin":
-            result = pin(args.run, args.ticket, args.worktree, args.factory_run)
-        elif args.command == "open":
-            result = open_run(args.record, args.worktree)
-        elif args.command == "paths":
-            result = round_paths(args.record, args.gate, args.round, args.scope, args.role, args.attempt, args.worktree)
-        else:
-            result = verify(args.root, args.path, args.digest)
+        result = resolve(args)
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"factory-run-layout: {error}\n")
     print(json.dumps(result, default=str))

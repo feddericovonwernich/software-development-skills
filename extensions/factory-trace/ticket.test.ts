@@ -2,7 +2,7 @@ import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { context, trace } from '@opentelemetry/api';
@@ -16,16 +16,45 @@ afterEach(() => {
   for (const path of scratch.splice(0)) rmSync(path, { recursive: true, force: true });
 });
 
+test('message-only customer sessions reject forms without answering or blocking normal tools', () => {
+  process.env.SOFTWARE_FACTORY_COMPONENT = 'factory_orchestrator';
+  delete process.env.SOFTWARE_FACTORY_TRACEPARENT;
+  const schema = { regex: () => schema, min: () => schema, optional: () => schema };
+  for (const channel of ['message', 'interactive']) {
+    process.env.SOFTWARE_FACTORY_CUSTOMER_CHANNEL = channel;
+    const hooks: ((event: { toolName: string; input: object }) => { block: boolean } | undefined)[] = [];
+    factory({ on: (name: string, fn: typeof hooks[number]) => { if (name === 'tool_call') hooks.push(fn); },
+      registerTool: () => {}, zod: { object: () => ({}), string: () => schema } } as unknown as Parameters<typeof factory>[0]);
+    const blocked = (toolName: string) => hooks.some(hook => hook({ toolName, input: {} })?.block);
+    expect(blocked('ask')).toBe(channel === 'message');
+    expect(blocked('read')).toBe(false);
+  }
+});
+
+function acquireSchedule(planning: string) {
+  Object.assign(process.env, { HERDR_WORKSPACE_ID: 'w7', HERDR_PANE_ID: 'w7:p1',
+    SOFTWARE_FACTORY_COMPONENT: 'factory_orchestrator', SOFTWARE_FACTORY_TICKET_ID: '', SOFTWARE_FACTORY_WORKER_NAME: '' });
+  const result = Bun.spawnSync(['python3', fileURLToPath(new URL('../../bin/factory', import.meta.url)),
+    '--root', planning, 'schedule', 'acquire'], { env: process.env });
+  if (!result.success) throw new Error(result.stdout.toString() + result.stderr.toString());
+}
+
 function setupLayout(attempt = 1) {
   const directory = mkdtempSync(join(tmpdir(), 'factory-launch-'));
   scratch.push(directory);
   const planning = join(directory, 'planning checkout');
   const worktree = join(directory, 'delivery checkout');
-  for (const path of [planning, worktree]) {
+  const repository = join(directory, 'service');
+  for (const path of [planning, repository]) {
     mkdirSync(path);
     const git = Bun.spawnSync(['git', 'init', '-q', path]);
     if (!git.success) throw new Error(git.stderr.toString());
     writeFileSync(join(path, '.gitignore'), '/.sdlc/orchestrations/\n');
+  }
+  for (const args of [['add', '.gitignore'], ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+    'commit', '--no-gpg-sign', '-qm', 'fixture'], ['worktree', 'add', '-qb', 'feature/pay', worktree]]) {
+    const git = Bun.spawnSync(['git', '-C', repository, ...args]);
+    if (!git.success) throw new Error(git.stderr.toString());
   }
   const run = process.env.SOFTWARE_FACTORY_RUN_ID!;
   const factoryDir = join(planning, '.sdlc/orchestrations', run, 'factory');
@@ -35,14 +64,39 @@ function setupLayout(attempt = 1) {
   const factory_run = join(factoryDir, 'factory-run.md');
   const dispatch = join(ticketDir, attempt === 1 ? 'ticket-dispatch.md' : `ticket-dispatch-0${attempt}.md`);
   writeFileSync(factory_run, 'round-first-v1');
-  writeFileSync(dispatch, 'ticket instructions');
+  if (attempt === 1) writeFileSync(dispatch, 'ticket instructions');
   const record = join(ticketDir, 'delivery.json');
   if (attempt > 1) {
     const pin = Bun.spawnSync(['python3', fileURLToPath(new URL('../../bin/factory-run-layout', import.meta.url)),
       'pin', run, ticket, worktree, '--factory-run', factory_run]);
     if (!pin.success) throw new Error(pin.stderr.toString());
   }
-  return { planning, worktree, ticket, factory_run, dispatch, record, root: join(worktree, '.sdlc/orchestrations', run) };
+  return { planning, repository, worktree, ticket, factory_run, dispatch, record, root: join(worktree, '.sdlc/orchestrations', run) };
+}
+
+type TicketFixture = { ticket: string; factory_run: string; record: string; dispatch: string; repository: string };
+
+function writeTicketDispatch(fixture: TicketFixture, name: string, overrides: Record<string, string | number> = {}) {
+  const metadata: Record<string, string | number> = {
+    run: process.env.SOFTWARE_FACTORY_RUN_ID!,
+    ticket: fixture.ticket,
+    assignment: 'ticket-1',
+    attempt: 1,
+    orchestrator: name,
+    writer: 'factory',
+    factory_run: fixture.factory_run,
+    record: fixture.record,
+    outcome: join(dirname(fixture.record), 'outcome-01.md'),
+    question: join(dirname(fixture.record), 'question-01.md'),
+    answer: join(dirname(fixture.record), 'answer-01.md'),
+    repository: fixture.repository,
+    branch: 'feature/pay',
+    base: 'main',
+    ...overrides,
+  };
+  writeFileSync(fixture.dispatch, ['---', ...Object.entries(metadata)
+    .map(([key, value]) => `${key}: ${typeof value === 'number' ? value : JSON.stringify(value)}`),
+  '---', 'Implement the assigned ticket.', ''].join('\n'));
 }
 
 function layoutProcess(args: string[], options?: { env?: typeof process.env }) {
@@ -51,11 +105,17 @@ function layoutProcess(args: string[], options?: { env?: typeof process.env }) {
 }
 
 test.each([
-  ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined],
-  ['herdr_ticket_spawn', true, 'openai-codex/gpt-6.1-terra', undefined],
-  ['herdr_spawn', false, 'openai-codex/gpt-6-luna', undefined],
-  ['herdr_spawn', false, 'openai-codex/gpt-6-luna', 'review'],
-] as const)('%s launches the selected model (prompt failure: %s)', async (name, failPrompt, model, role) => {
+  ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, undefined],
+  ['herdr_ticket_spawn', true, 'openai-codex/gpt-6.1-terra', undefined, undefined],
+  ['herdr_spawn', false, 'openai-codex/gpt-6-luna', undefined, undefined],
+  ['herdr_spawn', false, 'openai-codex/gpt-6-luna', 'review', undefined],
+  ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, { field: 'orchestrator', value: 'other-worker' }],
+  ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, { field: 'assignment', value: 'a'.repeat(97) }],
+  ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, { field: 'run', value: 'b'.repeat(32) }],
+  ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, { field: 'ticket', value: 'PAY-2' }],
+  ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, { field: 'attempt', value: 2 }],
+  ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, { field: 'repository', value: 'other' }],
+] as const)('%s launch (prompt failure: %s, dispatch mismatch: %s)', async (name, failPrompt, model, role, mismatch) => {
   process.env.HERDR_ENV = '1';
   process.env.SOFTWARE_FACTORY_RUN_ID = 'a'.repeat(32);
   process.env.SOFTWARE_FACTORY_BUILD = `sha256:${'b'.repeat(64)}`;
@@ -66,6 +126,7 @@ test.each([
   process.env.HERDR_WORKSPACE_ID = 'w7';
   const isTicket = name === 'herdr_ticket_spawn';
   const fixture = setupLayout(isTicket ? 1 : 2);
+  if (isTicket) acquireSchedule(fixture.planning);
   if (!isTicket) {
     process.env.SOFTWARE_FACTORY_DELIVERY_RECORD = fixture.record;
     process.env.SOFTWARE_FACTORY_TICKET_ID = fixture.ticket;
@@ -102,10 +163,13 @@ test.each([
   const provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter })] });
   trace.setGlobalTracerProvider(provider);
   const span = provider.getTracer('test').startSpan('factory');
-  const params = { name: 'ticket_a', ticket: fixture.ticket, repository: fixture.planning, branch: 'feature/pay', base: 'main', model,
+  const params = { name: 'ticket_a', ticket: fixture.ticket, repository: fixture.repository, branch: 'feature/pay', base: 'main', model,
     factory_run: fixture.factory_run, attempt: isTicket ? '1' : '2', workflow_version: 'sdlc-v1' };
+  if (isTicket) writeTicketDispatch(fixture, params.name,
+    mismatch ? { [mismatch.field]: mismatch.field === 'repository' ? fixture.planning : mismatch.value } : {});
   const run = (workerName = params.name) => {
-    if (isTicket) return tools.get(name)!.execute('call', { ...params, dispatch: fixture.dispatch }, undefined, undefined, { cwd: fixture.planning });
+    if (isTicket) return tools.get(name)!.execute('call', mismatch || failPrompt ? { ...params, dispatch: fixture.dispatch }
+      : { factory_run: fixture.factory_run, ticket: fixture.ticket, model }, undefined, undefined, { cwd: fixture.planning });
     const round = workerName === params.name ? '1' : '2';
     const directory = join(fixture.root, `code/round-0${round}`);
     const attempt = join(directory, role ? 'review/fresh-b' : 'author', 'attempt-02');
@@ -119,6 +183,21 @@ test.each([
   };
   // Supply the active factory span to the tool.
   context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
+  if (mismatch) {
+    await expect(context.with(trace.setSpan(context.active(), span), () => run())).rejects.toThrow();
+    expect(calls).toEqual([]);
+    expect(existsSync(fixture.record)).toBe(false);
+    expect(existsSync(`${fixture.dispatch}.launch.json`)).toBe(false);
+    span.end();
+    await provider.shutdown();
+    return;
+  }
+  if (isTicket) {
+    await expect(context.with(trace.setSpan(context.active(), span), () =>
+      tools.get(name)!.execute('call', { ...params, model: 'local/unreserved' }, undefined, undefined, { cwd: fixture.planning }))).rejects.toThrow('factory routing');
+    expect(calls).toEqual([]);
+    expect(existsSync(`${fixture.dispatch}.launch.json`)).toBe(false);
+  }
   if (failPrompt) {
     await expect(context.with(trace.setSpan(context.active(), span), () => run())).rejects.toThrow('inspect before retrying');
     expect(calls.some(call => call[1] === 'workspace' && call[2] === 'close')).toBe(false);
@@ -136,6 +215,12 @@ test.each([
         pane: 'w7:p1', worktree: fixture!.worktree, delivery: { record: fixture!.record, delivery_root: fixture!.root,
           ticket_run: join(fixture!.root, 'ticket-run.md'), verification: join(fixture!.root, 'final-verification-report.md') } });
       expect(launch.delivery).not.toHaveProperty('ledger');
+      expect(launch.delivery.access).toMatchObject({
+        planning: { root: fixture.planning, writes: { outcome: join(dirname(fixture.record), 'outcome-01.md') } },
+        delivery: { root: fixture.worktree }, dispatch: fixture.dispatch,
+      });
+      expect(command).toContain(JSON.stringify(launch.delivery.access));
+      expect(command).toContain('Never initialize or bind standalone');
       expect(calls[0]).toEqual(['herdr', 'worktree', 'create', '--cwd', params.repository, '--branch', params.branch, '--base', params.base, '--label', params.name, '--no-focus']);
       expect(command).toContain("/state with '\\''quote");
       expect(command).toContain(`SOFTWARE_FACTORY_DELIVERY_RECORD=${fixture!.record}`);
@@ -157,7 +242,7 @@ test.each([
         { name: 'reviewer_b', dispatch: path, role: 'review', assignment_role: 'reviewer', review_mode: 'fresh',
           assignment_id: 'test-review-b', gate: 'tests', round: '3', round_scope: 'slice-02', attempt: '1' },
         undefined, undefined, { cwd: pinned.worktree }));
-      await expect(submit(pinned.dispatch)).rejects.toThrow('does not match the pinned attempt');
+      await expect(submit(pinned.dispatch)).rejects.toThrow('Structured dispatch requires round_record');
       writeFileSync(dispatch, 'review assignment');
       await expect(submit(dispatch)).rejects.toThrow('Write the round record');
       writeFileSync(join(round, 'round.md'), 'recorded attempt');
@@ -198,17 +283,27 @@ test.each([
   await provider.shutdown();
 });
 
-test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'valid'])('retry verifies its existing workspace: %s', async (scenario) => {
+test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'wrong-repository', 'wrong-branch', 'split-failure', 'branch-drift', 'handover-drift', 'valid'])('retry verifies its existing workspace: %s', async (scenario) => {
   process.env.HERDR_ENV = '1';
   process.env.SOFTWARE_FACTORY_RUN_ID = 'a'.repeat(32);
   delete process.env.SOFTWARE_FACTORY_TRACEPARENT;
   delete process.env.SOFTWARE_FACTORY_WORKER_NAME;
   const fixture = setupLayout(2);
+  acquireSchedule(fixture.planning);
   const calls: string[][] = [];
+  let drift = scenario === 'handover-drift';
   spyOn(Bun, 'spawn').mockImplementation(((args: string[], options?: { env?: typeof process.env }) => {
+    if (drift && args.includes('handover')) {
+      drift = false;
+      Bun.spawnSync(['git', '-C', fixture.worktree, 'branch', '-m', 'unexpected']);
+    }
     if (args[0] === 'python3') return layoutProcess(args, options);
     calls.push(args);
     const cmd = args.slice(1, 3).join(' ');
+    if (cmd === 'pane split' && calls.filter(call => call[2] === 'split').length === 1) {
+      if (scenario === 'split-failure') return { stdout: '', stderr: 'split failed', exited: Promise.resolve(1) };
+      if (scenario === 'branch-drift') Bun.spawnSync(['git', '-C', fixture.worktree, 'branch', '-m', 'unexpected']);
+    }
     const result = cmd === 'workspace get' ? { workspace: { workspace_id: 'w7', worktree: { checkout_path: scenario === 'wrong-worktree' ? '/other' : fixture.worktree, is_linked_worktree: true } } }
       : cmd === 'pane get' ? { pane: { pane_id: 'w7:p1', workspace_id: scenario === 'wrong-workspace' ? 'w8' : 'w7' } }
       : cmd === 'pane split' ? { pane: { pane_id: 'w7:p2', workspace_id: 'w7' } }
@@ -224,11 +319,32 @@ test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'valid'])('retry veri
   trace.setGlobalTracerProvider(provider);
   context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
   const span = provider.getTracer('test').startSpan('factory');
-  const params: Record<string, string> = { name: 'ticket_b', ticket: fixture.ticket, repository: fixture.planning, branch: 'feature/pay',
+  const params: Record<string, string> = { name: 'ticket_b', ticket: fixture.ticket, repository: fixture.repository, branch: 'feature/pay',
     base: 'main', dispatch: fixture.dispatch, factory_run: fixture.factory_run, attempt: '2', workspace: 'w7', pane: 'w7:p1' };
   if (scenario !== 'partial') params.worktree = fixture.worktree;
-  const run = () => tools.get('herdr_ticket_spawn')!.execute('call', params);
-  if (scenario !== 'valid') {
+  writeTicketDispatch({ ...fixture, dispatch: join(dirname(fixture.record), 'ticket-dispatch.md') }, 'ticket_a');
+  const cli = (action: string, ...args: string[]) => {
+    const proc = Bun.spawnSync(['python3', fileURLToPath(new URL('../../bin/factory', import.meta.url)),
+      '--root', fixture.worktree, 'run', action, ...args]);
+    if (!proc.success) throw new Error(proc.stdout.toString() + proc.stderr.toString());
+    return JSON.parse(proc.stdout.toString()).data;
+  };
+  cli('init', process.env.SOFTWARE_FACTORY_RUN_ID!, fixture.ticket, '--record', fixture.record, '--owner', 'ticket_a');
+  if (scenario === 'wrong-repository') params.repository = fixture.planning;
+  if (scenario === 'wrong-branch') Bun.spawnSync(['git', '-C', fixture.worktree, 'branch', '-m', 'unexpected']);
+  writeTicketDispatch(fixture, 'ticket_b', { attempt: 2, outcome: join(dirname(fixture.record), 'outcome-02.md'),
+    repository: params.repository });
+  const run = () => tools.get('herdr_ticket_spawn')!.execute('call', params, undefined, undefined, { cwd: fixture.planning });
+  if (scenario === 'split-failure' || scenario === 'branch-drift' || scenario === 'handover-drift') {
+    await expect(context.with(trace.setSpan(context.active(), span), run)).rejects.toThrow('prepare replacement');
+    expect(existsSync(`${fixture.dispatch}.launch.json`)).toBe(false);
+    expect(calls.some(call => call[2] === 'run' || call[2] === 'prompt')).toBe(false);
+    if (scenario !== 'split-failure') Bun.spawnSync(['git', '-C', fixture.worktree, 'branch', '-m', 'feature/pay']);
+    expect(cli('resume-check', fixture.record).owner).toBe('ticket_a');
+    await context.with(trace.setSpan(context.active(), span), run);
+    expect(cli('resume-check', fixture.record).owner).toBe('ticket_b');
+    expect(calls.filter(call => call[2] === 'prompt')).toHaveLength(1);
+  } else if (scenario !== 'valid') {
     await expect(context.with(trace.setSpan(context.active(), span), run)).rejects.toThrow();
     expect(calls.some(call => call[1] === 'pane' && (call[2] === 'split' || call[2] === 'run'))).toBe(false);
   } else {
@@ -236,21 +352,37 @@ test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'valid'])('retry veri
     const success = results.find(result => result.status === 'fulfilled');
     const failure = results.find(result => result.status === 'rejected');
     expect(failure?.reason.message).toContain('already reserved');
+    expect(cli('resume-check', fixture.record).owner).toBe('ticket_b');
     const response = success!.value;
     expect(calls.filter(call => call[2] === 'split')).toHaveLength(1);
     expect(calls.filter(call => call[2] === 'prompt')).toHaveLength(1);
     expect(JSON.parse(response.content[0].text)).toMatchObject({ name: 'ticket_b', ticket: 'PAY-1', workspace: 'w7',
-      pane: 'w7:p2', worktree: fixture.worktree, delivery: { record: fixture.record } });
+      pane: 'w7:p2', worktree: fixture.worktree, delivery: { record: fixture.record,
+        access: { dispatch: fixture.dispatch, planning: { writes: { outcome: join(dirname(fixture.record), 'outcome-02.md') } } } } });
     const split = calls.find(call => call[1] === 'pane' && call[2] === 'split')!;
     expect(split).toContain('w7:p1');
     expect(split).toContain(fixture.worktree);
     expect(split).toContain('SOFTWARE_FACTORY_TICKET_ID=PAY-1');
     expect(calls.find(call => call[1] === 'pane' && call[2] === 'run')![3]).toBe('w7:p2');
+    expect(calls.find(call => call[1] === 'pane' && call[2] === 'run')![4]).toContain('SOFTWARE_FACTORY_ASSIGNMENT_ID=ticket-1');
+    expect(calls.find(call => call[1] === 'pane' && call[2] === 'run')![4]).toContain(`SOFTWARE_FACTORY_FEEDBACK_ROOT=${dirname(dirname(fixture.factory_run))}/feedback`);
     expect(calls.find(call => call[1] === 'pane' && call[2] === 'run')![4]).not.toContain('--model=');
     expect(calls.some(call => call[1] === 'worktree' && call[2] === 'create')).toBe(false);
   }
   span.end();
   await provider.shutdown();
+});
+
+test('dispatched ticket sessions cannot bind standalone, even if the locator is missing', () => {
+  process.env.SOFTWARE_FACTORY_COMPONENT = 'ticket_orchestrator';
+  delete process.env.SOFTWARE_FACTORY_DELIVERY_RECORD;
+  delete process.env.SOFTWARE_FACTORY_TRACEPARENT;
+  const names = new Set<string>();
+  const schema = { regex: () => schema, min: () => schema, optional: () => schema };
+  factory({ on: () => {}, registerTool: ({ name }: { name: string }) => names.add(name),
+    zod: { object: () => ({}), string: () => schema } } as unknown as Parameters<typeof factory>[0]);
+  expect(names.has('factory_telemetry')).toBe(true);
+  expect(names.has('factory_bind_delivery')).toBe(false);
 });
 
 test.each(['missing', 'mismatched', 'matched', 'ambiguous-create'])('standalone contextual dispatch handles %s startup', async acknowledgment => {

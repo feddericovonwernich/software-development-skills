@@ -1,3 +1,7 @@
+---
+kind: flow
+---
+
 # <Flow Name>
 
 ## Purpose
