@@ -227,7 +227,8 @@ def resume_check(args):
 
             try:
                 check_production_history(dispatch_fields, ledgers, root)
-                launch_state = launch_status(item)
+                # validate_one checks the receipt after the original outcome violations.
+                launch_state = launch_status(item, validating_handoff=True)
                 if launch_state != 'settled' and any(writer == entry['owner'] for entry in history):
                     raise Failure('review_independence', 'Ticket orchestrator assigned to a handoff')
             except Failure as exc:
@@ -245,8 +246,6 @@ def resume_check(args):
                 expected = item.get('outcome_sha256')
                 if expected is not None and expected != actual:
                     violations.append({'code': 'outcome_digest', 'message': f'Original outcome digest conflicts for {assignment}'})
-                elif expected is None and reference not in frozen:
-                    judgments.append(f"Bind the original outcome digest for {assignment}")
                 try:
                     outcome_fields = validate_one(round_path, assignment, attempt)
                     if not isinstance(outcome_fields, dict):
@@ -254,6 +253,8 @@ def resume_check(args):
                 except Failure as exc:
                     violations.append({'code': 'outcome_invalid', 'message': str(exc)})
                 else:
+                    if expected is None and reference not in frozen:
+                        judgments.append(f"Bind the original outcome digest for {assignment}")
                     status = outcome_fields.get('status', outcome_fields.get('Status'))
                     if expected == actual and status == 'COMPLETE' and role in ('author', 'fixer', 'verifier'):
                         accepted[str(outcome)] = actual

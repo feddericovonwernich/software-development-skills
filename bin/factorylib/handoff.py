@@ -5,6 +5,7 @@ from pathlib import Path, PurePosixPath
 import re
 
 from ._layout import layout
+from ._publication import verify_receipt
 from .artifact import _assignment
 from .binding import inspect_binding
 from .core import Failure, component, load_note, result
@@ -153,7 +154,7 @@ def _validate(path, assignment, attempt, worktree=None):
             raise Failure('missing_outcome', 'Assigned outcome is unavailable')
         raw = outcome.read_bytes()
         digest = hashlib.sha256(raw).hexdigest()
-        metadata, body = load_note(outcome)
+        metadata, body = load_note(outcome, raw=raw)
         if any(metadata.get(key) != value for key, value in identity.items()):
             raise Failure('outcome_identity', 'Outcome identity conflicts with its dispatch')
         entry = next(item for item in fields['assignments'] if item.get('assignment') == assignment and item.get('attempt') == attempt)
@@ -172,6 +173,7 @@ def _validate(path, assignment, attempt, worktree=None):
             _evidence(evidence, root)
             if status == 'COMPLETE' and not evidence:
                 raise Failure('invalid_evidence', 'Complete work requires retained evidence')
+        verify_receipt(entry, metadata, digest)
         return metadata, digest
     except (OSError, UnicodeError, KeyError, StopIteration, TypeError) as exc:
         raise Failure('invalid_handoff', 'Cannot validate assignment handoff') from exc

@@ -7,6 +7,7 @@ import re
 import shlex
 
 from ._layout import layout
+from ._publication import receipt_bytes, receipt_path, verify_receipt
 from ._records import publish, render
 from .retry import dispatch_slot
 from .ticket import check_planning
@@ -154,7 +155,7 @@ def _claim(item):
     return hashlib.sha256(raw).hexdigest()
 
 
-def launch_status(item):
+def launch_status(item, *, validating_handoff=False):
     if not isinstance(item, dict) or not all(isinstance(item.get(k), str) for k in
                                              ('dispatch', 'outcome', 'assignment', 'writer', 'sha256')):
         raise Failure('invalid_assignment', 'Malformed launch identity')
@@ -175,12 +176,17 @@ def launch_status(item):
                 hashlib.sha256(dispatch.read_bytes()).hexdigest() != item['sha256']):
             raise Failure('dispatch_digest', 'Settled dispatch no longer matches its ledger')
         fields, _ = load_note(settlement)
-        never_launched = claim is None
+        receipt = receipt_bytes(outcome)
+        receipt_digest = hashlib.sha256(receipt).hexdigest() if receipt is not None else None
+        never_launched = claim is None and rejected is None and receipt is None
         if (fields.get('never_launched', False) is not never_launched
-                or (never_launched and (state not in (None, 'not_started') or rejected is not None))
+                or (never_launched and state not in (None, 'not_started'))
                 or fields.get('claim_sha256') != claim or fields.get('dispatch_sha256') != item['sha256']
                 or fields.get('dispatch') != item['dispatch'] or fields.get('authorized') is not True
                 or not isinstance(fields.get('reason'), str) or not fields['reason'].strip()
+                or fields.get('receipt_sha256') != receipt_digest
+                or ((fields.get('violation') in ('missing_receipt', 'invalid_receipt', 'incomplete_publication')
+                     or (not never_launched and claim is None)) and fields.get('writer_inactive') is not True)
                 or fields.get('rejected_sha256') != rejected or 'outcome_sha256' in item):
             raise Failure('launch_conflict', 'Launch settlement conflicts with the original attempt')
         return 'settled'
@@ -189,18 +195,30 @@ def launch_status(item):
     if claim or state == 'submitted' or 'outcome_sha256' in item:
         if not item.get('outcome_sha256') or outcome.resolve() != outcome or not outcome.is_file():
             raise Failure('outcome_missing', f"Reconcile claimed assignment {item['assignment']} before advancement")
-        if hashlib.sha256(outcome.read_bytes()).hexdigest() != item['outcome_sha256']:
+        raw = outcome.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != item['outcome_sha256']:
             raise Failure('outcome_digest', 'Original outcome changed after acceptance')
         dispatch = Path(item['dispatch'])
         if (dispatch.resolve() != dispatch or not dispatch.is_file() or
                 hashlib.sha256(dispatch.read_bytes()).hexdigest() != item['sha256']):
             raise Failure('dispatch_digest', 'Original dispatch changed after acceptance')
+        if not validating_handoff:
+            verify_receipt(item, load_note(outcome, raw=raw)[0], item['outcome_sha256'])
         return 'accepted'
+    if outcome.is_file() and outcome.resolve() == outcome:
+        if not validating_handoff:
+            raw = outcome.read_bytes()
+            verify_receipt(item, load_note(outcome, raw=raw)[0], hashlib.sha256(raw).hexdigest())
+    elif receipt_bytes(outcome) is not None:
+        raise Failure('incomplete_publication', 'Retry the original publication before advancement')
     return state or 'unclaimed'
 
 
 def never_launched(item):
-    return launch_status(item) == 'settled' and not Path(item['dispatch'] + '.launch.json').exists()
+    if launch_status(item) != 'settled':
+        return False
+    fields, _ = load_note(Path(item['dispatch'] + '.settled.md'))
+    return fields.get('never_launched') is True
 
 
 def _registered(args):
@@ -240,26 +258,47 @@ def settle(args):
         ledger, _ = load_note(Path(paths['round']))
         item = next(row for row in ledger['assignments'] if row['dispatch'] == paths['dispatch'])
         if (not args.reason.strip() or outcome.is_symlink() or outcome.resolve() != outcome
-                or 'outcome_sha256' in item or args.never_launched != (claim is None)):
+                or 'outcome_sha256' in item or not args.authorized):
             raise Failure('launch_conflict', 'Retirement must match an inactive, unaccepted assignment')
+        receipt = receipt_bytes(outcome)
         rejection = {}
+        unsupported = False
+        if receipt is not None:
+            rejection['receipt_sha256'] = hashlib.sha256(receipt).hexdigest()
         if args.never_launched:
-            if item.get('launch_state') not in (None, 'not_started') or outcome.exists():
+            if (claim or item.get('launch_state') not in (None, 'not_started') or outcome.exists()
+                    or receipt is not None or args.writer_inactive or args.digest is not None):
                 raise Failure('launch_conflict', 'Cannot rule out a prior launch')
             rejection['never_launched'] = True
         elif outcome.exists():
             if not outcome.is_file():
                 raise Failure('launch_conflict', 'Unsafe outcome')
-            digest = hashlib.sha256(outcome.read_bytes()).hexdigest()
+            raw = outcome.read_bytes()
+            digest = hashlib.sha256(raw).hexdigest()
             try:
                 _validate(paths['round'], fields['assignment'], fields['attempt'], args.root)
             except Failure as exc:
                 if exc.code not in ('invalid_frontmatter', 'outcome_identity', 'invalid_outcome',
-                                    'invalid_verdict', 'invalid_evidence', 'review_independence'):
+                                    'invalid_verdict', 'invalid_evidence', 'review_independence',
+                                    'missing_receipt', 'invalid_receipt'):
                     raise
-                rejection = {'rejected_sha256': digest, 'violation': exc.code}
+                rejection.update(rejected_sha256=digest, violation=exc.code)
+                try:
+                    verify_receipt(item, load_note(outcome, raw=raw)[0], digest)
+                except Failure:
+                    unsupported = True
             else:
                 raise Failure('launch_conflict', 'Reconcile the valid original instead of retiring it')
+        elif receipt is not None:
+            unsupported = True
+            rejection['violation'] = 'incomplete_publication'
+        elif not claim:
+            raise Failure('launch_conflict', 'Confirm the assignment was never launched')
+        if not args.never_launched and (unsupported or not claim or args.writer_inactive or args.digest is not None):
+            expected = rejection.get('rejected_sha256', rejection.get('receipt_sha256'))
+            if not args.writer_inactive or args.digest != expected:
+                raise Failure('launch_conflict', 'Confirm inactive writer and the exact retained digest')
+            rejection['writer_inactive'] = True
         settlement = Path(paths['dispatch'] + '.settled.md')
         publish(settlement, render({'dispatch': paths['dispatch'], 'dispatch_sha256': item['sha256'],
                                     'claim_sha256': claim, 'authorized': args.authorized, 'reason': args.reason,
@@ -315,6 +354,7 @@ def inspect(args):
                            str(path), preparing=False) as model:
             outcome = Path(paths['outcome'])
             if (fields.get('model') != model or _claim(fields) or outcome.exists() or outcome.is_symlink()
+                    or receipt_path(outcome).exists() or receipt_path(outcome).is_symlink()
                     or Path(str(path) + '.settled.md').exists() or Path(str(path) + '.settled.md').is_symlink()):
                 raise Failure('dispatch_held', 'Dispatch is reserved, settled or conflicts with the retry ledger')
             if args.reserve:
@@ -367,5 +407,8 @@ def register(parser):
     action.add_argument('--authorized', action='store_true', required=True)
     action.add_argument('--never-launched', action='store_true',
                         help='Attest that the obsolete assignment was never submitted to a writer')
+    action.add_argument('--writer-inactive', action='store_true',
+                        help='Confirm the writer is inactive before rejecting an unsupported original')
+    action.add_argument('--digest', help='SHA-256 of the rejected outcome, or the receipt if interrupted before output')
     action.add_argument('--reason', required=True)
     action.set_defaults(handler=settle)
