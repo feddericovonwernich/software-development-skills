@@ -44,6 +44,21 @@ class FactoryRunLayoutTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
+    def test_validation_pass_rechecks_git_tracking_and_never_caches_originals(self):
+        import runpy
+        helper = runpy.run_path(str(HELPER))
+        record = Path(self.layout("pin", RUN, TICKET, self.worktree, "--factory-run", self.factory)["record"])
+        with helper["validation_pass"]():
+            helper["open_run"](record)
+            original = self.factory.read_bytes()
+            self.factory.unlink()
+            with self.assertRaises((ValueError, OSError)):
+                helper["open_run"](record)
+            self.factory.write_bytes(original)
+        self.git('add', '-f', self.factory)
+        with helper["validation_pass"](), self.assertRaisesRegex(ValueError, 'untracked'):
+            helper["open_run"](record)
+
     def test_factory_to_round_originals_without_search(self):
         ticket = self.layout("factory", RUN, TICKET, self.factory)
         record = Path(ticket["record"])

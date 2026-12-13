@@ -9,6 +9,7 @@ from .core import Failure
 
 
 _helper = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'factory-run-layout'))
+validation_pass = _helper['validation_pass']
 
 
 class _Parser(argparse.ArgumentParser):

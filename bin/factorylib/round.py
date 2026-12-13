@@ -11,7 +11,7 @@ import tempfile
 
 import yaml
 
-from ._layout import layout
+from ._layout import layout, validation_pass
 from ._records import publish, render
 from .core import Failure, UniqueSafeLoader, load_note
 
@@ -21,7 +21,8 @@ def locked(directory):
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
+        with validation_pass():
+            yield
     finally:
         os.close(fd)
 

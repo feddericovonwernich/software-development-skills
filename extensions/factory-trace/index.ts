@@ -126,10 +126,13 @@ async function ticketCommand(cwd: string, ...args: string[]): Promise<Record<str
 
 async function inspectDispatch(cwd: string, dispatch: string, reserveDigest?: string): Promise<Record<string, string>> {
   const args = reserveDigest ? ['reserve', dispatch, '--digest', reserveDigest] : ['inspect', dispatch];
+  const signal = AbortSignal.timeout(60_000);
   const proc = Bun.spawn(['python3', factory, '--root', cwd, 'dispatch', ...args],
-    { env: process.env, stdout: 'pipe', stderr: 'pipe', signal: AbortSignal.timeout(10_000) });
+    { env: process.env, stdout: 'pipe', stderr: 'pipe', signal });
   const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-  if (code !== 0) throw new Error(`Structured dispatch inspection failed: ${stderr.trim() || stdout.trim()}`);
+  if (signal.aborted) throw new Error(`Dispatch ${args[0]} timed out after 60s. ${reserveDigest
+    ? 'Reservation uncertain; reconcile the launch claim before retrying.' : 'Inspection did not reserve this attempt.'}`);
+  if (code !== 0) throw new Error(`Structured dispatch ${args[0]} failed: ${stderr.trim() || stdout.trim() || `exit ${code}`}`);
   const response = JSON.parse(stdout);
   if (!response.ok || !response.data || typeof response.data !== 'object') throw new Error('Invalid structured dispatch inspection result');
   return response.data;

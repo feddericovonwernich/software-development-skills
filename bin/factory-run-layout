@@ -2,6 +2,8 @@
 """Resolve ignored factory and delivery paths without searching or rewriting a run."""
 
 import argparse
+from contextlib import contextmanager
+from contextvars import ContextVar
 import hashlib
 import json
 import os
@@ -47,16 +49,34 @@ def original(path, root):
     return path
 
 
+_checked_roots = ContextVar("checked_roots", default=None)
+
+
+@contextmanager
+def validation_pass():
+    """Share Git membership checks, never path or content checks, within one validation."""
+    token = _checked_roots.set(set())
+    try:
+        yield
+    finally:
+        _checked_roots.reset(token)
+
+
 def ignored(checkout, root):
     if not canonical(checkout, exists=True).is_dir():
         raise ValueError(f"Checkout is not a directory: {checkout}")
     relative = canonical(root).relative_to(checkout)
+    checked = _checked_roots.get()
+    if checked is not None and (checkout, root) in checked:
+        return
     git = ["git", "-C", str(checkout)]
     top = subprocess.check_output([*git, "rev-parse", "--show-toplevel"], text=True).rstrip("\n")
     tracked = subprocess.check_output([*git, "ls-files", "-z", "--", str(relative)])
     status = subprocess.run([*git, "check-ignore", "-q", "--", f"{relative}/"], check=False).returncode
     if top != str(checkout) or tracked or status != 0:
         raise ValueError(f"Run root must be Git-ignored and untracked in its own checkout: {root}")
+    if checked is not None:
+        checked.add((checkout, root))
 
 
 def factory_paths(run, ticket, brief, attempt=1):

@@ -3,6 +3,7 @@
 from pathlib import Path
 import re
 
+from ._layout import validation_pass
 from .core import Failure, load_note, result
 from .git import revision as commit_revision
 from .handoff import _round, contributes, retained_inputs, validate_one, writer_ledger
@@ -295,6 +296,7 @@ def verify_predecessors(opened, fields, slot=None):
         fail('Review requires current predecessor approvals')
 
 
+@validation_pass()
 def verify(opened, mode, review_mode, target, path, binding, *, producing=False, slot=None, reports=None):
     latest, active, renewals = current_rounds(opened, producing=producing)
     if active['mode'] != review_mode or active['checklist'] != (mode == 'checklist'):

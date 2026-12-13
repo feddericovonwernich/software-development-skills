@@ -13,7 +13,7 @@ class Failure(Exception):
         self.code = code
 
 
-class UniqueSafeLoader(yaml.SafeLoader):
+class UniqueSafeLoader(getattr(yaml, 'CSafeLoader', yaml.SafeLoader)):
     def construct_mapping(self, node, deep=False):
         self.flatten_mapping(node)
         mapping = {}
