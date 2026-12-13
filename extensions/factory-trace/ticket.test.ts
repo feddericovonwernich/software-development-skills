@@ -87,6 +87,7 @@ test.each([
   ['herdr_spawn', false, 'openai-codex/gpt-6-luna', undefined, undefined],
   ['herdr_spawn', false, 'openai-codex/gpt-6-luna', 'review', undefined],
   ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, { field: 'orchestrator', value: 'other-worker' }],
+  ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, { field: 'assignment', value: 'a'.repeat(97) }],
   ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, { field: 'run', value: 'b'.repeat(32) }],
   ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, { field: 'ticket', value: 'PAY-2' }],
   ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, { field: 'attempt', value: 2 }],
@@ -314,6 +315,7 @@ test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'wrong-repository', '
     expect(split).toContain('SOFTWARE_FACTORY_TICKET_ID=PAY-1');
     expect(calls.find(call => call[1] === 'pane' && call[2] === 'run')![3]).toBe('w7:p2');
     expect(calls.find(call => call[1] === 'pane' && call[2] === 'run')![4]).toContain('SOFTWARE_FACTORY_ASSIGNMENT_ID=ticket-1');
+    expect(calls.find(call => call[1] === 'pane' && call[2] === 'run')![4]).toContain(`SOFTWARE_FACTORY_FEEDBACK_ROOT=${dirname(dirname(fixture.factory_run))}/feedback`);
     expect(calls.find(call => call[1] === 'pane' && call[2] === 'run')![4]).not.toContain('--model=');
     expect(calls.some(call => call[1] === 'worktree' && call[2] === 'create')).toBe(false);
   }

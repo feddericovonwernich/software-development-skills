@@ -49,7 +49,10 @@ function protectedPath(path: string, cwd: string, component: string): boolean {
   const [area, owner, leaf] = parts;
   const assignment = process.env.SOFTWARE_FACTORY_ASSIGNMENT_ID;
   if (local && area === 'scratch' && parts.length >= 3 && owner === (assignment || component)) return false;
-  if (area === 'feedback' && parts.length === 2 && assignment && owner === `${assignment}.md`) return false;
+  if (area === 'feedback' && parts.length === 2 && assignment && owner === `${assignment}.md`) {
+    const pinned = process.env.SOFTWARE_FACTORY_FEEDBACK_ROOT;
+    return pinned ? dirname(path) !== pinned : !local || component === 'ticket_orchestrator';
+  }
   if (area !== 'factory') return true;
   // The factory index and new ticket dispatches still have human-authored contracts.
   if (component === 'factory_orchestrator' && local) {

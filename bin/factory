@@ -39,11 +39,13 @@ def main():
             pin = layout('open', os.environ.get('SOFTWARE_FACTORY_DELIVERY_RECORD', ''))
             if str(args.root) != pin['planning_root']:
                 raise Failure('invalid_layout', 'Use the pinned planning checkout for this operation')
+            from factorylib import intake, project, question, ticket
+            if args.handler not in (project.inspect, intake.validate, ticket.validate, ticket.transition, question.create):
+                raise Failure('dispatch_identity', 'This planning operation belongs to the factory coordinator')
             if args.domain == 'ticket' and args.id != pin['ticket']:
                 raise Failure('dispatch_identity', 'Use the assigned planning ticket')
             if args.domain == 'question':
-                from factorylib.question import create
-                if args.handler is not create or any(getattr(args, key) != pin[key] for key in ('factory_run', 'run', 'ticket')):
+                if any(getattr(args, key) != pin[key] for key in ('factory_run', 'run', 'ticket')):
                     raise Failure('dispatch_identity', 'Only question create for the assigned ticket is permitted')
         data = args.handler(args)
         report = data if isinstance(data, dict) and {'ok', 'violations', 'judgment_required', 'data'} <= data.keys() else result(data)

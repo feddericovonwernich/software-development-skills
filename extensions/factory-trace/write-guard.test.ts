@@ -9,6 +9,7 @@ const state = '.sdlc/orchestrations/run';
 const env = {
   SOFTWARE_FACTORY_RUN_ID: 'run', SOFTWARE_FACTORY_ASSIGNMENT_ID: 'author1',
   SOFTWARE_FACTORY_TICKET_ID: 'WCT-1', SOFTWARE_FACTORY_ATTEMPT: '2', SOFTWARE_FACTORY_DELIVERY_RECORD: '',
+  SOFTWARE_FACTORY_FEEDBACK_ROOT: '',
 };
 let cwd: string;
 let previous: Record<string, string | undefined>;
@@ -45,6 +46,17 @@ test('block any protected target in a patch before mutation, including aliases a
   expect(check({ path: `${state}/ticket-run.md` }, 'read')).toBeUndefined();
   for (const path of ['wordcount.py', 'obsidian-vault/docs/guide.md', `${state}/scratch/author1/log`, `${state}/feedback/author1.md`]) {
     expect(check({ path })).toBeUndefined();
+  }
+});
+
+test('a shared feedback exception is bound to the authorized planning checkout', () => {
+  const root = join(cwd, 'planning', state, 'feedback');
+  process.env.SOFTWARE_FACTORY_FEEDBACK_ROOT = root;
+  for (const role of ['worker', 'ticket_orchestrator']) {
+    const check = policy(role);
+    expect(check({ path: join(root, 'author1.md') })).toBeUndefined();
+    expect(check({ path: `${state}/feedback/author1.md` })?.block).toBe(true);
+    expect(check({ path: join(cwd, 'other', state, 'feedback/author1.md') })?.block).toBe(true);
   }
 });
 

@@ -105,6 +105,11 @@ def _original(path, kind, expected):
 def create(args):
     paths, assignment, writer, attempt, _ = _context(
         args.factory_run, args.run, args.ticket, args.assignment, args.writer)
+    if os.environ.get('SOFTWARE_FACTORY_COMPONENT') == 'ticket_orchestrator' and (
+            str(attempt) != os.environ.get('SOFTWARE_FACTORY_ATTEMPT', '1')
+            or assignment != os.environ.get('SOFTWARE_FACTORY_ASSIGNMENT_ID')
+            or writer != os.environ.get('SOFTWARE_FACTORY_WORKER_NAME')):
+        raise Failure('dispatch_identity', 'Use the active ticket assignment, attempt and writer')
     body = _body(args.body)
     digest = _digest(body)
     directory = _questions(paths)

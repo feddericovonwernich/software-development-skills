@@ -20,6 +20,7 @@ class CheckoutAccessTest(unittest.TestCase):
         self.env = {'SOFTWARE_FACTORY_COMPONENT': 'ticket_orchestrator',
                     'SOFTWARE_FACTORY_DELIVERY_RECORD': str(self.record),
                     'SOFTWARE_FACTORY_RUN_ID': layout.RUN, 'SOFTWARE_FACTORY_TICKET_ID': layout.TICKET,
+                    'SOFTWARE_FACTORY_ASSIGNMENT_ID': 'ticket-1', 'SOFTWARE_FACTORY_WORKER_NAME': 'worker-1',
                     'SOFTWARE_FACTORY_ATTEMPT': '1'}
 
     def test_dispatch_uses_only_the_assigned_pin_and_planning_checkout(self):
@@ -49,10 +50,21 @@ class CheckoutAccessTest(unittest.TestCase):
             self.cli('ticket', 'validate', 'demo', layout.TICKET, status=1, violation='invalid_layout')
             self.root = self.planning
             self.cli('ticket', 'validate', 'demo', 'OTHER', status=1, violation='dispatch_identity')
+            self.cli('project', 'init', 'other', '--name', 'Other', '--key', 'OTH', '--workspace', self.root,
+                     status=1, violation='dispatch_identity')
+            for domain, extra in [('ticket', ['--type', 'T']), ('intake', [])]:
+                self.cli(domain, 'create', 'demo', 'Unassigned', '--authority', self.root, '--compatible',
+                         *extra, status=1, violation='dispatch_identity')
             body = self.root / 'question.md'
             body.write_text('Which base?')
             scope = (self.factory, layout.RUN, layout.TICKET)
             args = ('--assignment', 'ticket-1', '--body', body)
+            question.FactoryQuestionTest.dispatch(self, 2)
+            with patch.dict(os.environ, SOFTWARE_FACTORY_ASSIGNMENT_ID='ticket-2',
+                            SOFTWARE_FACTORY_WORKER_NAME='worker-2', SOFTWARE_FACTORY_ATTEMPT='2'):
+                self.cli('question', 'create', *scope, '--writer', 'worker-1', *args,
+                         status=1, violation='dispatch_identity')
+                self.assertFalse((self.record.parent / 'question-01.md').exists())
             self.cli('question', 'create', *scope, '--writer', 'worker-1', *args)
             self.cli('question', 'answer', *scope, '1', '--writer', 'factory', *args, status=1, violation='dispatch_identity')
             self.assertFalse((self.record.parent / 'answer-01.md').exists())

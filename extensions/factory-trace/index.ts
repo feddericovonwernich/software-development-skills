@@ -472,6 +472,8 @@ export default function (pi: ExtensionAPI) {
         if (process.env.SOFTWARE_FACTORY_TICKET_ID) env.push('--env', `SOFTWARE_FACTORY_TICKET_ID=${process.env.SOFTWARE_FACTORY_TICKET_ID}`);
         for (const value of assignmentEnv(params, 'worker')) env.push('--env', value);
         if (dispatchDigest) env.push('--env', `SOFTWARE_FACTORY_DISPATCH=${params.dispatch}`);
+        const feedback = process.env.SOFTWARE_FACTORY_FEEDBACK_ROOT;
+        if (feedback) env.push('--env', `SOFTWARE_FACTORY_FEEDBACK_ROOT=${feedback}`);
         if (params.audit_manifest) env.push('--env', `SOFTWARE_FACTORY_AUDIT_MANIFEST=${params.audit_manifest}`);
         const pane = await reserveWorkerPane(params.role, ctx.cwd, async () => {
           review = managed ? await prepareReview(ctx.cwd, params as ReviewParams, reviewPaneLost) : undefined;
@@ -532,7 +534,7 @@ export default function (pi: ExtensionAPI) {
         const traceparent = parentTrace();
         const run = process.env.SOFTWARE_FACTORY_RUN_ID!;
         const attempt = params.attempt ?? '1';
-        const planned = await layout<DispatchPaths & { record: string }>(
+        const planned = await layout<DispatchPaths & { record: string; feedback: string }>(
           'factory', run, params.ticket, params.factory_run, '--attempt', attempt);
         if (params.dispatch !== planned.dispatch || !await Bun.file(planned.dispatch).exists() ||
             lstatSync(planned.outcome, { throwIfNoEntry: false })) throw new Error('Factory dispatch is missing, mismatched, or already has an outcome');
@@ -548,7 +550,7 @@ export default function (pi: ExtensionAPI) {
             throw new Error('Structured ticket dispatch conflicts with launch identity or paths');
           }
           if (typeof inspected.sha256 !== 'string') throw new Error('Missing ticket dispatch digest');
-          if (typeof inspected.assignment !== 'string' || !inspected.assignment) throw new Error('Missing ticket assignment');
+          if (typeof inspected.assignment !== 'string' || !id.test(inspected.assignment)) throw new Error('Invalid ticket assignment');
           ticketAssignment = inspected.assignment;
           return inspected.sha256;
         };
@@ -611,7 +613,7 @@ export default function (pi: ExtensionAPI) {
               delivery.record !== planned.record || delivery.worktree !== worktree) {
             throw new Error('Delivery checkout or planning association differs from the dispatch');
           }
-          env.push(`SOFTWARE_FACTORY_DELIVERY_RECORD=${navigation.record}`);
+          env.push(`SOFTWARE_FACTORY_DELIVERY_RECORD=${navigation.record}`, `SOFTWARE_FACTORY_FEEDBACK_ROOT=${planned.feedback}`);
           if (ticketAssignment) env.push(`SOFTWARE_FACTORY_ASSIGNMENT_ID=${ticketAssignment}`);
           const instructions = `Use the sdlc-herdr-orchestrator skill. Read its instructions at ${skill} and follow them for this session. ` +
             `Factory dispatch: use ${factory} with --root for the operation below. Open the existing pin with run inspect; ` +
