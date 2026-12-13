@@ -72,9 +72,22 @@ class TicketSubmissionTest(unittest.TestCase):
         f = self.fixture
         report = metadata(self.report)
         (f.root / 'closure.json').unlink()
-        f.report(status='COMPLETE', revision=report['revision'], checks=report['checks'], closure_sha256='0' * 64)
-        self.submit('invalid_report')
-        self.assertFalse(self.outcome.exists())
+        fields = f.root / 'report.json'
+        fields.write_text(json.dumps({**report, 'closure_sha256': '0' * 64}))
+        f.factory('artifact', 'publish', f.record, 'final-verification-report-02.md',
+                  '--fields', fields, '--body', self.body, status=1, violation='invalid_report')
+        self.assertEqual(self.submit()['report_sha256'], digest(self.report))
+
+    def test_report_cannot_preempt_ticket_identity(self):
+        f = self.fixture
+        fields = f.root / 'report.json'
+        fields.write_text(json.dumps(dict(writer='original', status='COMPLETE', attempt=99,
+                                          revision=f.head, checks=f.checks, closure_sha256='0' * 64)))
+        f.factory('artifact', 'publish', f.record, self.report.name,
+                  '--fields', fields, '--body', self.body, status=1, violation='invalid_report')
+        self.assertFalse(self.report.exists())
+        self.complete()
+        self.assertEqual(self.submit()['attempt'], 1)
 
     def test_rejects_wrong_actor_unsafe_body_and_ambiguous_assignment(self):
         self.submit('invalid_report')

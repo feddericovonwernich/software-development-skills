@@ -7,7 +7,7 @@ import re
 import subprocess
 
 from ._layout import layout
-from .artifact import current_report
+from .artifact import check_report_fields, current_report
 from .core import Failure, component, load_note, result
 from .gate import matches_baseline, renewed, verify
 from .hold import holds_at
@@ -101,6 +101,7 @@ def inspect_manifest(path, root, ticket=None, ticket_path=None):
     if (not report or report['status'] != 'COMPLETE' or report.get('revision') != revision or
             report.get('checks') != checks or report.get('closure_sha256') != hashlib.sha256(raw).hexdigest()):
         fail('Current completed verification report must bind this closure, revision and checks')
+    check_report_fields(report)
     mode = data.get('mode')
     review_mode = data.get('review_mode') if mode == 'checklist' else mode
     if review_mode not in ('light', 'full'):

@@ -138,6 +138,12 @@ def _read_evidence(path):
     return [] if path is None else _read_json(path)
 
 
+def check_report_fields(fields):
+    if fields.get('status') == 'COMPLETE' and fields.keys() & {
+            'attempt', 'assignment', 'dispatch', 'dispatch_sha256', 'claim_sha256', 'outcome', 'report', 'report_sha256'}:
+        raise Failure('invalid_report', 'Omit ticket handoff fields; submit-ticket derives them from the assignment')
+
+
 def _publish_report(opened, relative, fields, body):
     from .handoff import _evidence
     from .round import validate_history
@@ -152,6 +158,7 @@ def _publish_report(opened, relative, fields, body):
         raise Failure('invalid_report', 'Completed report requires revision, checks and closure manifest SHA-256')
     index, brief_body = load_note(brief)
     validate_history(index)
+    check_report_fields(fields)
     current_report(opened, index, publishing=True)
     links = index.setdefault('reports', [])
     owner = index['ownership'][-1]['owner'] if index.get('ownership') else index['owner']
@@ -162,9 +169,17 @@ def _publish_report(opened, relative, fields, body):
     target = root / relative
     if target.is_symlink():
         raise Failure("unsafe_path", "Artifact destination must not be a symlink")
-    digest = publish_or_recover(target, render(fields, body))
-    links.append({'path': relative, 'sha256': digest, 'after_rounds': len(index['rounds'])})
-    replace(brief, index, brief_body)
+    from contextlib import nullcontext
+    from .ticket import planning_requirements
+    planning = planning_requirements(opened)
+    ticket = Path(planning['path']) if planning else None
+    # Serialize the final status check and report revision with ticket transition.
+    with locked(ticket.parent.parent) if ticket else nullcontext():
+        if ticket and load_note(ticket)[0].get('status') == 'Done':
+            raise Failure('invalid_report', 'Done freezes the authorized verification report')
+        digest = publish_or_recover(target, render(fields, body))
+        links.append({'path': relative, 'sha256': digest, 'after_rounds': len(index['rounds'])})
+        replace(brief, index, brief_body)
     return links[-1]
 
 
