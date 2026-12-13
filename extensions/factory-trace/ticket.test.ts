@@ -31,6 +31,14 @@ test('message-only customer sessions reject forms without answering or blocking 
   }
 });
 
+function acquireSchedule(planning: string) {
+  Object.assign(process.env, { HERDR_WORKSPACE_ID: 'w7', HERDR_PANE_ID: 'w7:p1',
+    SOFTWARE_FACTORY_COMPONENT: 'factory_orchestrator', SOFTWARE_FACTORY_TICKET_ID: '', SOFTWARE_FACTORY_WORKER_NAME: '' });
+  const result = Bun.spawnSync(['python3', fileURLToPath(new URL('../../bin/factory', import.meta.url)),
+    '--root', planning, 'schedule', 'acquire'], { env: process.env });
+  if (!result.success) throw new Error(result.stdout.toString() + result.stderr.toString());
+}
+
 function setupLayout(attempt = 1) {
   const directory = mkdtempSync(join(tmpdir(), 'factory-launch-'));
   scratch.push(directory);
@@ -118,6 +126,7 @@ test.each([
   process.env.HERDR_WORKSPACE_ID = 'w7';
   const isTicket = name === 'herdr_ticket_spawn';
   const fixture = setupLayout(isTicket ? 1 : 2);
+  if (isTicket) acquireSchedule(fixture.planning);
   if (!isTicket) {
     process.env.SOFTWARE_FACTORY_DELIVERY_RECORD = fixture.record;
     process.env.SOFTWARE_FACTORY_TICKET_ID = fixture.ticket;
@@ -280,6 +289,7 @@ test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'wrong-repository', '
   delete process.env.SOFTWARE_FACTORY_TRACEPARENT;
   delete process.env.SOFTWARE_FACTORY_WORKER_NAME;
   const fixture = setupLayout(2);
+  acquireSchedule(fixture.planning);
   const calls: string[][] = [];
   let drift = scenario === 'handover-drift';
   spyOn(Bun, 'spawn').mockImplementation(((args: string[], options?: { env?: typeof process.env }) => {

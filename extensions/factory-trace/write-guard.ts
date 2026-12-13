@@ -59,12 +59,6 @@ function protectedPath(path: string, cwd: string, component: string): boolean {
     if (parts.length === 2 && owner === 'factory-run.md') return false;
     if (parts.length === 3 && /^ticket-dispatch-\d{2,}\.md$/.test(leaf!)) return !!lstatSync(path, { throwIfNoEntry: false });
   }
-  const record = process.env.SOFTWARE_FACTORY_DELIVERY_RECORD;
-  const attempt = process.env.SOFTWARE_FACTORY_ATTEMPT || '1';
-  if (component === 'ticket_orchestrator' && record && owner === process.env.SOFTWARE_FACTORY_TICKET_ID &&
-      dirname(path) === dirname(record) && leaf === `outcome-${attempt.padStart(2, '0')}.md` && parts.length === 3) {
-    return !!lstatSync(path, { throwIfNoEntry: false });
-  }
   return true;
 }
 
@@ -89,7 +83,7 @@ export function installWriteGuard(pi: ExtensionAPI, component: string) {
     emit('write_denied', { component, tool: event.toolName, reason_code: 'managed_or_unresolved_path' });
     const remedy = component === 'worker'
       ? 'Use factory_assignment_context, factory_capture_evidence and your assigned submission tool (factory_submit_outcome, factory_report_blocker or factory_submit_verdict).'
-      : 'Use the installed factory CLI for run, dispatch, evidence, handoff and report operations.';
+      : 'Use the installed factory CLI for scheduling, runs and reports; use assignment submit-ticket or block-ticket for the ticket handoff.';
     return { block: true, reason: `Protected factory state or unresolved write target. ${remedy} Keep drafts outside managed paths; do not bypass the guard with a shell.` };
   });
 }

@@ -60,7 +60,7 @@ test('a shared feedback exception is bound to the authorized planning checkout',
   }
 });
 
-test('only owners may create planning handoffs and none can replace an original', () => {
+test('planning handoffs and scheduling ownership require the CLI even before publication', () => {
   const factory = policy('factory_orchestrator');
   const ticket = policy('ticket_orchestrator');
   const dir = `${state}/factory/WCT-1`;
@@ -70,7 +70,8 @@ test('only owners may create planning handoffs and none can replace an original'
   expect(factory({ path: `${state}/factory/factory-run.md` })).toBeUndefined();
   expect(factory({ path: dispatch })?.block).toBe(true);
   expect(ticket({ path: dispatch })?.block).toBe(true);
-  expect(ticket({ path: outcome })).toBeUndefined();
+  expect(ticket({ path: outcome })?.block).toBe(true);
+  expect(factory({ path: `${state}/factory/owner.lock/owner.json` })?.block).toBe(true);
   expect(ticket({ path: `${dir}/outcome-01.md` })?.block).toBe(true);
   expect(factory({ path: outcome })?.block).toBe(true);
   for (const path of [dispatch, outcome]) {

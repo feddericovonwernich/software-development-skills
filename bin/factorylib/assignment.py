@@ -148,10 +148,8 @@ def prepare_ticket(args):
     from ._records import render
     from .round import publish_or_recover
 
-    if os.environ.get('SOFTWARE_FACTORY_COMPONENT', 'factory_orchestrator') != 'factory_orchestrator':
-        raise Failure('dispatch_identity', 'Only the factory coordinator prepares ticket assignments')
+    factory_run = str(schedule.require_owner(args.root))
     run = component(os.environ.get('SOFTWARE_FACTORY_RUN_ID'))
-    factory_run = str(args.root / '.sdlc/orchestrations' / run / 'factory/factory-run.md')
     paths = layout('factory', run, args.ticket, factory_run)
     if not re.fullmatch(r'[a-z][a-z0-9_-]{0,31}', args.orchestrator):
         raise Failure('dispatch_identity', 'Expected a valid Herdr orchestrator name')
@@ -203,6 +201,10 @@ def _inspect_ticket(args, *, draft_fields=None):
             raise Failure('invalid_factory_run', 'Factory run must belong to the requested planning checkout')
         if _repository(str(args.root)) != _repository(str(planning)):
             raise Failure('dispatch_identity', 'Launch only from the planning checkout or a linked worktree')
+    if getattr(args, 'launch', False):
+        from .schedule import require_owner
+        if str(require_owner(planning)) != factory_run:
+            raise Failure('schedule_owner', 'Launch requires ownership of this factory run')
     options = ['factory', args.run, args.ticket, factory_run, '--attempt', str(args.attempt)]
     paths = layout(*options)
     dispatch = Path(paths['dispatch'])

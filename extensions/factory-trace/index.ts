@@ -645,7 +645,8 @@ export default function (pi: ExtensionAPI) {
             `Factory dispatch: use ${factory} with --root for the operation below. Open the existing pin with run inspect; ` +
             `if the brief is absent use run init RUN TICKET --record RECORD --owner ${params.name}. Never initialize or bind standalone. ` +
             `Record preflight and proof judgments with run brief RECORD --body FILE, not direct edits. ` +
-            `Planning writes only: authorized assigned ticket updates, question create, assigned outcome and own assignment feedback file. ` +
+            `After Done use assignment submit-ticket RECORD --body FILE; for blockers use assignment block-ticket. Never write the outcome directly. ` +
+            `Other planning writes only: authorized assigned ticket updates, question create and own assignment feedback file. ` +
             `Do not edit factory records or other tickets. Checkout access: ${JSON.stringify(delivery.access)}`;
           await startAgent(pane, params.name, `exec env ${env.map(quote).join(' ')} ${quote(wrapper)}${model} --append-system-prompt ${quote(instructions)}`);
           promptAttempted = true;

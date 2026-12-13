@@ -21,7 +21,7 @@ Load the [lifecycle policy](../socratic-requirements-intake/references/applicati
 
 Verify `HERDR_ENV=1`, Herdr and its release-matched skill, `herdr_ticket_spawn`, telemetry, repository access, ignored run storage and distinct ticket workspaces using the Herdr orchestrator prerequisites. Stop before ticket changes if missing. Record commit, push and each PR authorization separately; absent means disabled. Implementation is not authorization to publish, merge or deploy. Establish one `SOFTWARE_FACTORY_RUN_ID`, preserve it on resume, and propagate it and telemetry through traced tools; do not claim export without backend evidence.
 
-Before scheduling, atomically create `<factory-root>/owner.lock` as a directory and record owner identity and pane. Existing lock means stop and inspect. Release only your own after scheduling stops and state is recorded; stale-lock removal needs separate authorization after reconciling the old pane and outstanding launches. Never overwrite user work or treat a worktree as a security boundary.
+Before scheduling, run `factory --root PLANNING_ROOT schedule acquire` once. Use the returned `factory_run` for the index. Keep drafts and manifests under `.sdlc/orchestrations/$SOFTWARE_FACTORY_RUN_ID/scratch/factory_orchestrator/`. An existing lock means stop and inspect; never create or edit a lock by hand. After scheduling stops and state is recorded, run `factory --root PLANNING_ROOT schedule release` in the owning pane. Stale-lock removal needs separate authorization after reconciling the old pane and outstanding launches.
 
 ## Plan and schedule
 

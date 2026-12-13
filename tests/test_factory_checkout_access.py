@@ -86,7 +86,12 @@ class CheckoutAccessTest(unittest.TestCase):
         body.write_text('Implement the approved local summary and verify it offline.')
         args = ('assignment', 'prepare-ticket', 'demo', 'DEM-T-001', '--manifest', manifest, '--body', body,
                 '--writer', 'factory', '--orchestrator', 'owner', '--branch', 'delivery', '--base', 'HEAD')
-        with patch.dict(os.environ, SOFTWARE_FACTORY_RUN_ID=layout.RUN, SOFTWARE_FACTORY_COMPONENT='factory_orchestrator'):
+        owner = dict(SOFTWARE_FACTORY_RUN_ID=layout.RUN, SOFTWARE_FACTORY_COMPONENT='factory_orchestrator',
+                     HERDR_ENV='1', HERDR_WORKSPACE_ID='w1T', HERDR_PANE_ID='w1T:pA',
+                     SOFTWARE_FACTORY_TICKET_ID='', SOFTWARE_FACTORY_WORKER_NAME='')
+        with patch.dict(os.environ, owner):
+            self.cli(*args, status=1, violation='schedule_owner')
+            self.cli('schedule', 'acquire')
             ticket.write_text(TICKET.replace('status: Ready', 'status: Draft'))
             self.cli(*args, status=1, violation='invalid_ticket')
             ticket.write_text(TICKET)
@@ -97,7 +102,14 @@ class CheckoutAccessTest(unittest.TestCase):
         self.root = self.worktree
         inspect = ('assignment', 'inspect-ticket', self.factory, layout.RUN, 'DEM-T-001', '--attempt', '1')
         self.cli(*inspect, status=1, violation='invalid_factory_run')
-        self.assertEqual(self.cli(*inspect, '--launch'), prepared)
+        with patch.dict(os.environ, owner):
+            self.assertEqual(self.cli(*inspect, '--launch'), prepared)
+            with patch.dict(os.environ, HERDR_PANE_ID='w1T:pB'):
+                self.cli(*inspect, '--launch', status=1, violation='schedule_owner')
+            self.root = self.planning
+            self.cli('schedule', 'release')
+            self.cli(*inspect, '--launch', status=1, violation='schedule_owner')
+            self.assertEqual(self.cli(*inspect), prepared)
         self.assertEqual(prepared['planning_root'], str(self.planning))
         self.assertEqual(prepared['outcome'], str(self.factory.parent / 'DEM-T-001/outcome-01.md'))
         self.root = self.base / 'unrelated'

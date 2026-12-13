@@ -91,6 +91,8 @@ Preserve the dispatch, settlement, any claim and rejected original with their di
 
 For factory ticket handoff use `assignment reconcile-ticket FACTORY_RUN RUN TICKET --attempt N --dispatch-sha256 SHA --outcome-sha256 SHA` against the planning root. Supply independently retained factory-index digests, not hashes inferred from current files. Omit the outcome digest only while awaiting an original. Require `status: COMPLETE` or `BLOCKED` and matching identity. A matched outcome is not a gate decision.
 
+After the authorized Done transition, the dispatched ticket owner runs `factory --root WORKTREE assignment submit-ticket RECORD --body FILE` with a Markdown summary without frontmatter. The CLI links the current COMPLETE report and publishes the assigned planning outcome. Retry only the same summary after an interrupted publication; reconcile any conflicting original.
+
 ### Blocked ticket handoff
 
 The current factory-assigned ticket owner names the blocker, impact, missing proof and next decision in the body. Use the pinned checkout and current attempt:

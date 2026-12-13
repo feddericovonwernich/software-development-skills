@@ -38,7 +38,7 @@ def _ownership(root, *, acquire=False):
     pane = env.get('HERDR_PANE_ID', '')
     workspace = pane.partition(':')[0]
     if (env.get('SOFTWARE_FACTORY_COMPONENT') != 'factory_orchestrator'
-            or env.get('HERDR_ENV') != '1' or not re.fullmatch(r'w[0-9]+:p[0-9]+', pane)
+            or env.get('HERDR_ENV') != '1' or not re.fullmatch(r'w[0-9A-Za-z]+:p[0-9A-Za-z]+', pane)
             or env.get('HERDR_WORKSPACE_ID', workspace) != workspace
             or env.get('SOFTWARE_FACTORY_WORKER_NAME') or env.get('SOFTWARE_FACTORY_TICKET_ID')):
         raise Failure('schedule_identity', 'Expected the factory coordinator in its Herdr pane')
