@@ -268,7 +268,7 @@ test.each([
   await provider.shutdown();
 });
 
-test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'wrong-repository', 'wrong-branch', 'valid'])('retry verifies its existing workspace: %s', async (scenario) => {
+test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'wrong-repository', 'wrong-branch', 'split-failure', 'branch-drift', 'valid'])('retry verifies its existing workspace: %s', async (scenario) => {
   process.env.HERDR_ENV = '1';
   process.env.SOFTWARE_FACTORY_RUN_ID = 'a'.repeat(32);
   delete process.env.SOFTWARE_FACTORY_TRACEPARENT;
@@ -279,6 +279,10 @@ test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'wrong-repository', '
     if (args[0] === 'python3') return layoutProcess(args, options);
     calls.push(args);
     const cmd = args.slice(1, 3).join(' ');
+    if (cmd === 'pane split' && calls.filter(call => call[2] === 'split').length === 1) {
+      if (scenario === 'split-failure') return { stdout: '', stderr: 'split failed', exited: Promise.resolve(1) };
+      if (scenario === 'branch-drift') Bun.spawnSync(['git', '-C', fixture.worktree, 'branch', '-m', 'unexpected']);
+    }
     const result = cmd === 'workspace get' ? { workspace: { workspace_id: 'w7', worktree: { checkout_path: scenario === 'wrong-worktree' ? '/other' : fixture.worktree, is_linked_worktree: true } } }
       : cmd === 'pane get' ? { pane: { pane_id: 'w7:p1', workspace_id: scenario === 'wrong-workspace' ? 'w8' : 'w7' } }
       : cmd === 'pane split' ? { pane: { pane_id: 'w7:p2', workspace_id: 'w7' } }
@@ -310,7 +314,16 @@ test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'wrong-repository', '
   writeTicketDispatch(fixture, 'ticket_b', { attempt: 2, outcome: join(dirname(fixture.record), 'outcome-02.md'),
     repository: params.repository });
   const run = () => tools.get('herdr_ticket_spawn')!.execute('call', params, undefined, undefined, { cwd: fixture.planning });
-  if (scenario !== 'valid') {
+  if (scenario === 'split-failure' || scenario === 'branch-drift') {
+    await expect(context.with(trace.setSpan(context.active(), span), run)).rejects.toThrow('prepare replacement');
+    expect(existsSync(`${fixture.dispatch}.launch.json`)).toBe(false);
+    expect(calls.some(call => call[2] === 'run' || call[2] === 'prompt')).toBe(false);
+    if (scenario === 'branch-drift') Bun.spawnSync(['git', '-C', fixture.worktree, 'branch', '-m', 'feature/pay']);
+    expect(cli('resume-check', fixture.record).owner).toBe('ticket_a');
+    await context.with(trace.setSpan(context.active(), span), run);
+    expect(cli('resume-check', fixture.record).owner).toBe('ticket_b');
+    expect(calls.filter(call => call[2] === 'prompt')).toHaveLength(1);
+  } else if (scenario !== 'valid') {
     await expect(context.with(trace.setSpan(context.active(), span), run)).rejects.toThrow();
     expect(calls.some(call => call[1] === 'pane' && (call[2] === 'split' || call[2] === 'run'))).toBe(false);
   } else {

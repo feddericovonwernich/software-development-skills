@@ -8,7 +8,7 @@ import { digest, emit, emitWorkflowRecord, fingerprint, id, ordinal } from './re
 import { installAccessAudit } from './access';
 import { installWriteGuard } from './write-guard';
 import { randomUUID } from 'node:crypto';
-import { lstatSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, rmdirSync, writeFileSync } from 'node:fs';
 import { continueReview, installReviewWorker, prepareReview, recordReviewNotSubmitted, reviewAttributes, reviewPrompt, verifyReviewHost } from './continuation';
 import type { Reservation, ReviewParams } from './continuation';
 import { installWorkerTools } from './worker-tools';
@@ -586,21 +586,29 @@ export default function (pi: ExtensionAPI) {
           }
           navigation = await layout<LayoutNavigation>('open', planned.record, '--worktree', worktree);
           if (navigation.run !== run || navigation.ticket !== params.ticket) throw new Error('Pinned delivery identity does not match the ticket');
-          reserveAttempt(planned, params.name);
-          if (lstatSync(navigation.ticket_run, { throwIfNoEntry: false })) {
-            await ticketCommand(worktree, 'run', 'handover', planned.record, '--attempt', attempt,
-              '--owner', params.name, '--dispatch-sha256', dispatchDigest);
-          }
-          const splitArgs = ['pane', 'split', '--pane', params.pane, '--direction', 'right', '--cwd', worktree];
-          for (const value of env) splitArgs.push('--env', value);
-          let split: { result: { pane: { pane_id: string, workspace_id: string } } };
+          // A shell is not a launch. Serialize preparation without claiming or transferring the ticket.
+          const pending = `${planned.dispatch}.split.lock`;
           try {
-            split = JSON.parse(await herdr([...splitArgs, '--no-focus']));
+            mkdirSync(pending);
           } catch (error) {
-            throw new Error(`Could not confirm split in workspace ${workspace}: ${detail(error)}; inspect before retrying`);
+            if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('Ticket split already reserved; inspect before retrying');
+            throw error;
           }
-          pane = split.result.pane.pane_id;
-          if (split.result.pane.workspace_id !== workspace || pane === params.pane) throw new Error(`Unexpected split pane ${pane}; workspace ${workspace} preserved; inspect before retrying`);
+          try {
+            if (lstatSync(`${planned.dispatch}.launch.json`, { throwIfNoEntry: false })) throw new Error('Ticket already reserved');
+            const splitArgs = ['pane', 'split', '--pane', params.pane, '--direction', 'right', '--cwd', worktree];
+            for (const value of env) splitArgs.push('--env', value);
+            const split = JSON.parse(await herdr([...splitArgs, '--no-focus'])).result.pane;
+            pane = split.pane_id;
+            if (!pane || split.workspace_id !== workspace || pane === params.pane) throw new Error('Unexpected split pane');
+            const checked = await ticketCommand(ctx.cwd, ...inspection, '--worktree', worktree);
+            if (checked.sha256 !== dispatchDigest) throw new Error('Ticket dispatch changed during split');
+            reserveAttempt(planned, params.name);
+          } catch (error) {
+            throw new Error(`Could not prepare replacement in workspace ${workspace}: ${detail(error)}; inspect before retrying`);
+          } finally {
+            rmdirSync(pending);
+          }
         } else {
           reserveAttempt(planned, params.name);
           const created: { result: { workspace: { workspace_id: string }, root_pane: { pane_id: string }, worktree: { path: string } } } = JSON.parse(await herdr(['worktree', 'create', '--cwd', params.repository, '--branch', params.branch, '--base', params.base, '--label', params.name, '--no-focus']));
@@ -614,14 +622,15 @@ export default function (pi: ExtensionAPI) {
             const checked = await ticketCommand(ctx.cwd, ...inspection, '--worktree', worktree);
             if (checked.sha256 !== dispatchDigest) throw new Error('Ticket dispatch changed during launch');
             navigation = await layout<LayoutNavigation>('pin', run, params.ticket, worktree, '--factory-run', params.factory_run);
-          } else if (Bun.SHA256.hash(await Bun.file(params.dispatch).arrayBuffer(), 'hex') !== dispatchDigest) {
-            // Handover already verified the prior blocked owner, who no longer owns this run.
-            throw new Error('Ticket dispatch changed during handover');
           }
           const delivery = await ticketCommand(worktree, 'run', 'inspect', navigation.record, '--attempt', attempt);
           if (delivery.planning_root !== original.planning_root || delivery.factory_run !== params.factory_run ||
               delivery.record !== planned.record || delivery.worktree !== worktree) {
             throw new Error('Delivery checkout or planning association differs from the dispatch');
+          }
+          if (params.worktree && lstatSync(navigation.ticket_run, { throwIfNoEntry: false })) {
+            await ticketCommand(worktree, 'run', 'handover', planned.record, '--attempt', attempt,
+              '--owner', params.name, '--dispatch-sha256', dispatchDigest);
           }
           env.push(`SOFTWARE_FACTORY_DELIVERY_RECORD=${navigation.record}`, `SOFTWARE_FACTORY_FEEDBACK_ROOT=${planned.feedback}`);
           env.push(`SOFTWARE_FACTORY_ASSIGNMENT_ID=${ticketAssignment}`);
