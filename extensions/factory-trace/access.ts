@@ -32,7 +32,12 @@ function exactFile(path: string): boolean {
   return stat.isFile() && stat.nlink === 1;
 }
 
-export function installAccessAudit(pi: ExtensionAPI) {
+export type AccessAudit = {
+  (scope?: Record<string, string | number>, path?: string, expectedDigest?: string): void;
+  readSource(path: string): string;
+};
+
+export function installAccessAudit(pi: ExtensionAPI): AccessAudit {
   let audit: { scope: Record<string, string | number>; manifest?: AuditManifest } | undefined;
   let restricted = !!process.env.SOFTWARE_FACTORY_DISPATCH && process.env.SOFTWARE_FACTORY_REVIEW_MODE === 'fresh';
   // OMP reopens the path after this check. This hook cannot isolate inherited context or concurrent filesystem changes.
@@ -41,7 +46,7 @@ export function installAccessAudit(pi: ExtensionAPI) {
     if (!audit) return { block: true, reason: 'No active fresh review. Request a new dispatch.' };
     const { scope, manifest } = audit;
     const { toolName, input } = event;
-    if (toolName === 'factory_assignment_context' || toolName === 'todo' ||
+    if (toolName === 'factory_assignment_context' || toolName === 'factory_review_source' || toolName === 'todo' ||
         (toolName === 'factory_submit_verdict' && input?.evidence_files === undefined)) return;
 
     let source: Source | undefined;
@@ -94,7 +99,7 @@ export function installAccessAudit(pi: ExtensionAPI) {
       result: event.isError ? 'failed' : details?.displayContent?.text || rawText ? 'delivered' : 'unknown',
     });
   });
-  return (scope?: Record<string, string | number>, path?: string, expectedDigest?: string) => {
+  function activate(scope?: Record<string, string | number>, path?: string, expectedDigest?: string) {
     if (!scope) { audit = undefined; return; }
     restricted = !!process.env.SOFTWARE_FACTORY_DISPATCH && scope.review_mode === 'fresh';
     let manifest: AuditManifest | undefined;
@@ -113,5 +118,26 @@ export function installAccessAudit(pi: ExtensionAPI) {
       ...scope, context_policy_mode: restricted ? 'tool_allowlist' : 'instructions_only', audit_coverage: manifest ? 'partial' : 'unknown',
       ...(manifest ? { context_policy_version: manifest.version, allowed_manifest_ref: manifest.ref } : {}),
     });
-  };
+  }
+
+  function readSource(path: string) {
+    if (!audit) throw new Error('No active review');
+    const source = audit.manifest?.sources.get(createHash('sha256').update(path).digest('hex'));
+    let delivered = false;
+    try {
+      if (!source?.allowed || !freshKinds.includes(source.source_kind) || !exactFile(path)) {
+        throw new Error('Not a current packet source');
+      }
+      const bytes = readFileSync(path);
+      if (createHash('sha256').update(bytes).digest('hex') !== source.source_ref) throw new Error('Packet source changed');
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      delivered = true;
+      return text;
+    } finally {
+      emit('context_access', { ...audit.scope, channel: 'file_tool', source_kind: source?.source_kind ?? 'unknown',
+        ...(source ? { source_ref: source.source_ref } : {}), policy_decision: delivered ? 'allow' : 'deny',
+        result: delivered ? 'delivered' : 'denied' });
+    }
+  }
+  return Object.assign(activate, { readSource });
 }

@@ -18,14 +18,20 @@ afterEach(() => {
   process.env = { ...saved };
 });
 
-function worker(role: string, dispatch = pin, worktree = cwd) {
+function worker(role: string, dispatch = pin, worktree = cwd, sources?: { kind: string; path: string }[]) {
   Object.assign(process.env, { SOFTWARE_FACTORY_COMPONENT: 'worker', SOFTWARE_FACTORY_WORKER_NAME: 'worker',
     SOFTWARE_FACTORY_TRACEPARENT: '00-1234567890abcdef1234567890abcdef-1234567890abcdef-01',
     SOFTWARE_FACTORY_ASSIGNMENT_ROLE: role, SOFTWARE_FACTORY_DISPATCH: dispatch });
   type Tool = { name: string; parameters: z.ZodType; execute: (...args: unknown[]) => Promise<{ content: { text: string }[] }> };
   const tools = new Map<string, Tool>();
   const hooks = new Map<string, (event: unknown, ctx: unknown) => unknown>();
-  factory({ zod: z, on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => hooks.set(name, handler),
+  factory({ zod: z, on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => {
+    const prior = hooks.get(name);
+    hooks.set(name, (event, ctx) => {
+      prior?.(event, ctx);
+      return handler(event, ctx);
+    });
+  },
     registerTool: (tool: Tool) => tools.set(tool.name, tool) } as unknown as Parameters<typeof factory>[0]);
   let temporary: string | undefined;
   const spawn = Bun.spawn;
@@ -44,6 +50,10 @@ print(json.dumps(dict(ok=True, data=sys.argv[1:], assignment=os.environ['SOFTWAR
       temporary = argv[argv.indexOf('--body') + 1];
       expect(readFileSync(temporary!, 'utf8')).toBe(body);
     }
+    if (sources && argv[5] === 'context') {
+      return { stdout: JSON.stringify({ ok: true, data: { review_sources: sources, delivery_root: worktree } }),
+        stderr: '', exited: Promise.resolve(0) };
+    }
     const failed = argv.includes('missing');
     return { stdout: JSON.stringify({ ok: !failed, data: argv.slice(4).filter(arg => arg !== temporary && arg !== '--body') }),
       stderr: failed ? 'missing evidence' : '', exited: Promise.resolve(failed ? 1 : 0) };
@@ -51,6 +61,7 @@ print(json.dumps(dict(ok=True, data=sys.argv[1:], assignment=os.environ['SOFTWAR
   async function call(name: string, input = {}) {
     const tool = tools.get(`factory_${name}`)!;
     const result = await tool.execute('id', tool.parameters.parse(input), undefined, undefined, { cwd: worktree });
+    if (name === 'review_source') return result.content[0]!.text;
     const value = JSON.parse(result.content[0]!.text);
     if (process.env.SOFTWARE_FACTORY_REVIEW_START) expect(value.assignment).toBe(process.env.SOFTWARE_FACTORY_ASSIGNMENT_ID);
     return value.data;
@@ -88,6 +99,41 @@ test('reviewers publish only verdicts; evidence sources are exclusive', async ()
   await expect(submit({ evidence_files: ['a'], evidence_refs: ['b'] })).rejects.toThrow('only one');
   await expect(submit({ evidence_content: body, evidence_not_applicable: 'none' })).rejects.toThrow('only one');
   await expect(submit({ evidence_refs: ['../other'] })).rejects.toThrow();
+});
+
+test('packet IDs read hashed paths and cite only evidence for the active dispatch', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'packet-'));
+  try {
+    const name = `evidence/${'a'.repeat(64)}/test_wordcount.py`;
+    const path = join(root, name);
+    mkdirSync(join(root, 'evidence', 'a'.repeat(64)), { recursive: true });
+    writeFileSync(path, body);
+    const policy = join(root, 'audit.json');
+    const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+    const manifest = JSON.stringify({ version: 'sdlc-v1', sources: [
+      { allowed: true, source_kind: 'current_evidence', source_ref: sha(body), path_ref: sha(path) },
+    ] });
+    writeFileSync(policy, manifest);
+    Object.assign(process.env, { SOFTWARE_FACTORY_REVIEW_MODE: 'fresh', SOFTWARE_FACTORY_AUDIT_MANIFEST: policy,
+      SOFTWARE_FACTORY_AUDIT_SHA256: sha(manifest) });
+    const { call, hooks } = worker('reviewer', pin, root, [
+      { kind: 'requirements', path: join(root, 'requirement') }, { kind: 'current_evidence', path },
+    ]);
+    hooks.get('before_agent_start')!({}, {});
+    const read = () => call('review_source', { source: 'S2' });
+    await expect(read()).rejects.toThrow('context');
+    const context = await call('assignment_context');
+    expect(context.review_sources[1].id).toBe('S2');
+    expect(await read()).toBe(body);
+    await expect(call('review_source', { source: 'S1' })).rejects.toThrow('Not a current');
+    const cite = (id: string) => call('submit_verdict', { body, verdict: 'APPROVED', evidence_refs: [id], evidence_not_applicable: '' });
+    await expect(cite('S1')).rejects.toThrow('current_evidence');
+    expect(await cite('S2')).toContain(name);
+    process.env.SOFTWARE_FACTORY_DISPATCH = '/next';
+    await expect(read()).rejects.toThrow('context');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('fresh verdicts expose no file capture parameters or tools', async () => {

@@ -277,6 +277,8 @@ export default function (pi: ExtensionAPI) {
     const value = process.env[`SOFTWARE_FACTORY_${key.toUpperCase()}`];
     return value ? [[key, key === 'round' || key === 'attempt' ? Number(value) : value]] : [];
   }));
+  const audit = traceparent && component === 'worker' && typeof assignment.review_mode === 'string'
+    ? installAccessAudit(pi) : undefined;
   if (traceparent) {
     const workerName = process.env.SOFTWARE_FACTORY_WORKER_NAME;
     if (!workerName || !/^[a-z][a-z0-9_-]{0,31}$/.test(workerName)) throw new Error('Invalid software factory worker name');
@@ -303,7 +305,6 @@ export default function (pi: ExtensionAPI) {
         attributes: { 'gen_ai.agent.name': workerName, 'software_factory.worker.name': workerName, ...(process.env.SOFTWARE_FACTORY_TICKET_ID ? { 'software_factory.ticket.id': process.env.SOFTWARE_FACTORY_TICKET_ID } : {}), ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [`software_factory.${key}`, value])) },
       }, parent);
     const startRecord = process.env.SOFTWARE_FACTORY_REVIEW_START;
-    const audit = component === 'worker' && typeof assignment.review_mode === 'string' ? installAccessAudit(pi) : undefined;
     if (startRecord) {
       activeDispatch = installReviewWorker(pi, startRecord, (fields, manifest, manifestDigest) => {
         const span = startSpan(fields);
@@ -408,7 +409,7 @@ export default function (pi: ExtensionAPI) {
   if (component === 'worker') {
     if (dispatch && traceparent) {
       const submitted = assignment.review_mode === 'contextual' ? undefined : installRetirement(pi, dispatch);
-      installWorkerTools(pi, factory, assignment.assignment_role, activeDispatch, submitted);
+      installWorkerTools(pi, factory, assignment.assignment_role, activeDispatch, submitted, audit?.readSource);
     }
     return;
   }

@@ -151,10 +151,11 @@ def prepare(args):
             metadata['approved_tests'] = _implementation_inputs(opened, metadata, path, brief)
         if args.role in _REVIEWERS:
             body += ('\n\n## Publish your verdict\n\n'
-                     'Use factory_assignment_context for review_sources. Read only those exact absolute paths; '
-                     'use :raw or :N-M:raw for omitted content. Call factory_submit_verdict with verdict '
+                     'Use factory_assignment_context for review_sources. Call factory_review_source with each '
+                     'source ID (for example S3) instead of copying paths. For omitted content use the exact '
+                     'packet path with :N-M:raw. Call factory_submit_verdict with verdict '
                      '(APPROVED, REQUEST_CHANGES or BLOCKED) and body (your findings). For APPROVED cite '
-                     'only bound_evidence paths in evidence_refs. Only architecture and tests/plan reviews '
+                     'only current_evidence source IDs in evidence_refs. Only architecture and tests/plan reviews '
                      'may substitute evidence_not_applicable with a reason.\n')
         with dispatch_slot(Path(opened['delivery_root']), args.prerequisite, args.assignment,
                            args.attempt, target['dispatch']) as model:

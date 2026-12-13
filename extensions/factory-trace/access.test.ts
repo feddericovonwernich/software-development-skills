@@ -5,14 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trace } from '@opentelemetry/api';
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
-import { installAccessAudit } from './access';
+import { installAccessAudit, type AccessAudit } from './access';
 
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 const fresh = { review_mode: 'fresh', assignment_id: 'review-b' };
 const grant = (path: string, source_kind = 'current_artifact', allowed = true) =>
   ({ path_ref: sha(path), source_ref: sha('current'), source_kind, allowed });
 let root: string, file: string, policy: string;
-let audit: (scope?: Record<string, string>, path?: string, digest?: string) => void;
+let audit: AccessAudit;
 let guard: (event: { toolName: string; input: object }) => { block: boolean; reason: string } | undefined;
 const call = (toolName: string, input = {}) => guard({ toolName, input });
 const read = (path: unknown) => call('read', { path });
@@ -43,6 +43,19 @@ function start(sources: object[], version = 'sdlc-v1') {
   writeFileSync(policy, JSON.stringify({ version, sources }));
   audit(fresh, policy);
 }
+
+test('native packet reads check current grants, bytes and settlement', () => {
+  start([grant(file, 'current_artifact')]);
+  expect(call('factory_review_source', { source: 'S1' })).toBeUndefined();
+  expect(audit.readSource(file)).toBe('current');
+  writeFileSync(file, 'different');
+  expect(() => audit.readSource(file)).toThrow('changed');
+  writeFileSync(file, 'current');
+  start([grant(file, 'prior_verdict')]);
+  expect(() => audit.readSource(file)).toThrow('Not a current');
+  audit();
+  expect(() => audit.readSource(file)).toThrow('No active');
+});
 
 test('fresh reads require a positive current grant and matching bytes on every call', () => {
   for (const kind of ['dispatch', 'requirements', 'current_artifact', 'current_evidence', 'lifecycle_policy']) {

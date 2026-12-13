@@ -1,10 +1,22 @@
 import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 
 export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unknown, activeDispatch: () => string | undefined,
-  submitted?: (path: string, digest: string) => void) {
+  submitted?: (path: string, digest: string) => void, readSource?: (path: string) => string) {
+  type Source = { path: string; evidence?: string };
+  let packet: { dispatch: string; sources: Map<string, Source> } | undefined;
+
+  function packetSource(id: string) {
+    const dispatch = activeDispatch();
+    if (!packet || packet.dispatch !== dispatch || dispatch !== process.env.SOFTWARE_FACTORY_DISPATCH) {
+      throw new Error('Call factory_assignment_context for this review first');
+    }
+    const source = packet.sources.get(id);
+    if (!source) throw new Error('Unknown source ID for this review');
+    return source;
+  }
   const reviewer = role === 'reviewer';
   const fresh = reviewer && process.env.SOFTWARE_FACTORY_REVIEW_MODE === 'fresh';
   if (!reviewer && !['author', 'planner', 'fixer', 'verifier'].includes(String(role))) throw new Error('Invalid worker role');
@@ -41,6 +53,16 @@ export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unkn
       const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
       const response = code === 0 && JSON.parse(stdout);
       if (response.ok !== true) throw new Error(stderr.trim() || stdout.trim() || `Factory ${action} failed`);
+      if (action === 'context' && readSource && Array.isArray(response.data.review_sources)) {
+        const sources = new Map<string, Source>();
+        for (const item of response.data.review_sources) {
+          item.id = `S${sources.size + 1}`;
+          const evidence = item.kind === 'current_evidence' ? relative(response.data.delivery_root, item.path) : undefined;
+          sources.set(item.id, { path: item.path, evidence });
+        }
+        packet = { dispatch, sources };
+        return { content: [{ type: 'text' as const, text: JSON.stringify(response) }] };
+      }
       if (action === 'complete' || action === 'block' || action === 'verdict') {
         submitted?.(response.data.outcome, response.data.sha256);
       }
@@ -54,6 +76,14 @@ export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unkn
     name: 'factory_assignment_context', label: 'Read assignment context',
     description: 'Read the current assignment, constraints and publication context.', parameters: z.object({}).strict(),
     execute: (_id, _params, signal, _update, ctx) => run(ctx.cwd, signal, 'context', []),
+  });
+  if (reviewer && readSource) pi.registerTool({
+    name: 'factory_review_source', label: 'Read verified review source',
+    description: 'Read the full UTF-8 text for a review_sources ID from factory_assignment_context, e.g. S3. Do not copy the path.',
+    parameters: z.object({ source: z.string().regex(/^S[1-9]\d*$/) }).strict(),
+    async execute(_id, { source }) {
+      return { content: [{ type: 'text' as const, text: readSource(packetSource(source).path) }] };
+    },
   });
   if (!fresh) pi.registerTool({
     name: 'factory_capture_evidence', label: 'Capture assignment evidence',
@@ -69,13 +99,18 @@ export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unkn
     if ((files && refs) || (reason && (files || refs || params.evidence_content))) throw new Error('Choose only one evidence source');
     if (reason) return ['--evidence-not-applicable', reason];
     const flag = refs ? '--evidence-ref' : reviewer ? '--evidence-file' : '--evidence';
-    return (refs ?? files ?? []).flatMap(path => [flag, path]);
+    return (refs ?? files ?? []).flatMap(path => {
+      if (!reviewer || !refs || !/^S[1-9]\d*$/.test(path)) return [flag, path];
+      const evidence = packetSource(path).evidence;
+      if (!evidence) throw new Error('Cite only current_evidence IDs');
+      return [flag, evidence];
+    });
   }
   const verdict = z.enum(['APPROVED', 'REQUEST_CHANGES', 'BLOCKED']);
   if (fresh) {
     pi.registerTool({
       name: 'factory_submit_verdict', label: 'Submit review verdict',
-      description: 'Cite relative bound_evidence paths. Use [] for a blocker without evidence, or for an architecture or test plan exception explained in evidence_not_applicable. Otherwise set that field to an empty string.',
+      description: 'Cite current_evidence IDs in evidence_refs. Use [] for a blocker without evidence, or for an architecture or test plan exception explained in evidence_not_applicable. Otherwise set that field to an empty string.',
       parameters: z.object({ body: submission.body, verdict, evidence_refs: refs, evidence_not_applicable: z.string() }).strict(),
       execute: (_id, params, signal, _update, ctx) => {
         const args = evidence({ evidence_refs: params.evidence_refs.length ? params.evidence_refs : undefined,
@@ -86,7 +121,7 @@ export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unkn
   } else if (reviewer) {
     pi.registerTool({
       name: 'factory_submit_verdict', label: 'Submit review verdict',
-      description: 'Use relative paths from bound_evidence in evidence_refs. Omit unused fields. For architecture or a test plan without applicable evidence, give evidence_not_applicable instead. Put new findings in body.',
+      description: 'Cite current_evidence IDs in evidence_refs. Omit unused fields. For architecture or a test plan without applicable evidence, give evidence_not_applicable instead. Put new findings in body.',
       parameters: z.object({ ...submission, verdict,
         evidence_not_applicable: z.string().min(1).optional() }).strict(),
       execute: (_id, params, signal, _update, ctx) => run(ctx.cwd, signal, 'verdict', ['--verdict', params.verdict, ...evidence(params)], params.body, params.evidence_content),

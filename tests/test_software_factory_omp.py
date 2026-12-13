@@ -113,7 +113,7 @@ class WrapperTest(unittest.TestCase):
         self.env.update(SOFTWARE_FACTORY_COMPONENT='worker', SOFTWARE_FACTORY_DISPATCH='/assigned/dispatch.md',
                         SOFTWARE_FACTORY_REVIEW_MODE='fresh')
         args, _ = json.loads(self.run_wrapper().stdout)
-        self.assertEqual(args[-1], '--tools=read,todo,factory_assignment_context,factory_submit_verdict')
+        self.assertEqual(args[-1], '--tools=read,todo,factory_assignment_context,factory_review_source,factory_submit_verdict')
         self.assertIn('commands: false', Path(args[-2].removeprefix('--config=')).read_text())
         self.env['SOFTWARE_FACTORY_REVIEW_MODE'] = 'contextual'
         self.assertNotIn(args[-1], json.loads(self.run_wrapper().stdout)[0])
