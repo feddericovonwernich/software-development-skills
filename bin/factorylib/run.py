@@ -224,6 +224,7 @@ def set_route(args):
             raise Failure('invalid_brief', 'Brief does not match the delivery pin')
         check_planning(opened, brief)
         active = route(brief, args.mode, args.checklist, args.reason, staged=args.staged,
+                       factory_run=opened['factory_run'], predecessor=args.predecessor,
                        docs_required=args.docs_required, replay_required=args.replay_required)
         if args.correction_scope is not None and not args.test_correction:
             raise Failure('invalid_route', 'Use --correction-scope only with --test-correction')
@@ -429,6 +430,8 @@ def register(parser):
     action = actions.add_parser('route')
     action.add_argument('record')
     action.add_argument('--mode', choices=('light', 'full'), required=True)
+    action.add_argument('--predecessor', choices=('present', 'absent'),
+                        help='Can an existing executable boundary reach the assertion? Absent selects full staged.')
     action.add_argument('--reason', required=True)
     for flag in ('checklist', 'staged', 'docs-required', 'replay-required', 'architecture-drift', 'test-correction'):
         action.add_argument('--' + flag, action='store_true')

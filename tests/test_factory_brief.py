@@ -45,7 +45,8 @@ class BriefTest(unittest.TestCase):
         first = self.cli(*args, self.body)
         self.assertEqual(first['owner'], 'lead')
         self.assertTrue(brief.read_text().startswith(original))
-        self.cli('run', 'route', pin['record'], '--mode', 'full', '--reason', 'cross-cutting', '--replay-required')
+        self.cli('run', 'route', pin['record'], '--mode', 'full', '--predecessor', 'present',
+                 '--reason', 'cross-cutting', '--replay-required')
         fields = metadata(brief)
         followup = self.base / 'changed.md'
         followup.write_text('Add independent replay before release.')
@@ -83,6 +84,14 @@ class BriefTest(unittest.TestCase):
         brief.symlink_to(saved)
         self.cli(*args, status=1, violation='brief_missing')
         self.assertEqual(saved.read_bytes(), original)
+
+    def test_factory_pin_without_planning_still_requires_a_route(self):
+        pin = self.cli('run', 'init', layout.RUN, layout.TICKET, '--factory-run', self.factory)
+        self.cli('round', 'create', pin['record'], 'final', '1', '--mode', 'light',
+                 '--decision', 'Implement', '--binding', 'a' * 64, status=1, violation='invalid_route')
+        route = self.cli('run', 'route', pin['record'], '--mode', 'full', '--predecessor', 'absent',
+                         '--reason', 'No executable or broader boundary')['route']
+        self.assertTrue(route['staged'])
 
     def test_only_current_assignment_can_append_across_handover(self):
         self.record.parent.mkdir()

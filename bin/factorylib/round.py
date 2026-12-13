@@ -135,6 +135,12 @@ def validate_history(brief):
 
     previous = {}
     for event in routes:
+        predecessor = event.get('predecessor')
+        if ('predecessor' in event and (predecessor not in ('present', 'absent') or event['checklist'])
+                or predecessor == 'absent' and not event['staged']
+                or 'predecessor' in previous and 'predecessor' not in event
+                or previous.get('predecessor') == 'absent' and predecessor != 'absent'):
+            raise Failure('invalid_route', 'Invalid or lost predecessor assessment')
         if (event.get('mode') not in ('light', 'full')
                 or (event['staged'] or event['docs_required']) and (event['mode'] != 'full' or event['checklist'])
                 or previous and (previous['checklist'] != event['checklist']
@@ -173,7 +179,8 @@ def validate_history(brief):
     return frozen
 
 
-def route(brief, mode, checklist, reason, *, staged=False, docs_required=False, replay_required=False):
+def route(brief, mode, checklist, reason, *, factory_run, predecessor=None,
+          staged=False, docs_required=False, replay_required=False):
     """Routing can escalate, never silently drop a decision or change ticket kind."""
     planning = brief.get('planning')
     if planning:
@@ -182,6 +189,17 @@ def route(brief, mode, checklist, reason, *, staged=False, docs_required=False, 
         replay_required |= planning['replay_required']
     history = brief['routes']
     previous = history[-1] if history else {}
+    if predecessor == 'absent':
+        mode, staged = 'full', True
+    predecessor = predecessor or previous.get('predecessor')
+    if checklist and predecessor:
+        raise Failure('invalid_route', 'Checklist verification has no implementation predecessor')
+    if previous.get('predecessor') == 'absent' and predecessor != 'absent':
+        raise Failure('invalid_route', 'Cannot reverse an absent predecessor assessment')
+    # Legacy runs with production rounds keep their history; inputs alone are preflight.
+    if not checklist and (planning or factory_run) and not predecessor and all(
+            Path(link).parent.parent.name == 'inputs' for link in brief['rounds']):
+        raise Failure('invalid_route', 'Before production use run route with --predecessor present or absent')
     if (previous and (previous['checklist'] != checklist or
                       (previous['mode'] == 'full' and mode != 'full'))):
         raise Failure('invalid_route', 'Cannot downgrade delivery or switch checklist ownership')
@@ -189,6 +207,8 @@ def route(brief, mode, checklist, reason, *, staged=False, docs_required=False, 
                'staged': staged or previous.get('staged', False),
                'docs_required': docs_required or previous.get('docs_required', False),
                'replay_required': replay_required or previous.get('replay_required', False)}
+    if predecessor:
+        current['predecessor'] = predecessor
     if (current['staged'] or current['docs_required']) and (mode != 'full' or checklist):
         raise Failure('invalid_route', 'Staging and documentation require full implementation')
     if any(previous.get(k) != v for k, v in current.items()):
@@ -285,6 +305,7 @@ def create(args):
             from .ticket import check_planning
             check_planning(opened, brief_fields)
             active = route(brief_fields, args.mode, args.checklist, args.decision,
+                           factory_run=opened['factory_run'],
                            staged=args.scope != 'ticket', docs_required=args.gate == 'documentation')
             if active['staged'] and args.scope == 'ticket' and args.gate in ('tests', 'code'):
                 raise Failure('invalid_route', 'Use the staged plan, slice and cumulative decisions')

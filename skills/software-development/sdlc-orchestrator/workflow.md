@@ -13,7 +13,7 @@ High-value commands (use actual pinned paths, verified digests and explicitly au
 ```sh
 factory --root ROOT ticket validate SLUG ID                 # add --resume or --allow-pi only when applicable
 factory --root ROOT run resume-check RECORD
-factory --root ROOT run route RECORD --mode full --reason TEXT # add applicable flags below
+factory --root ROOT run route RECORD --mode full --predecessor present --reason TEXT # existing boundary
 factory --root ROOT binding inspect RECORD BINDING_MANIFEST
 factory --root ROOT handoff validate ROUND ASSIGNMENT ATTEMPT
 factory --root ROOT handoff accept ROUND ASSIGNMENT ATTEMPT --digest SHA --writer WRITER
@@ -94,7 +94,9 @@ If readiness fails, leave unstarted `Draft`/`Ready` unchanged unless the user ex
 
 `run init` pins the tracked `Role` (Delivery or Integration checklist) and linked intake's replay owner. Use `--checklist` exactly for Integration checklist. A sole matching ticket ID forces replay. Count wiki targets, not aliases; ignore intake and epic IDs. Resolve prose or competing tickets yourself and add `--replay-required` when applicable. Stop on planning drift.
 
-After pinning and before dispatch record the chosen path with `run route RECORD --mode light|full --reason TEXT` and applicable `--checklist`, `--staged`, `--docs-required`, `--replay-required`. Record escalation or a later requirement the same way **before** affected work. The brief retains each switch. The route can only strengthen: no downgrade, checklist substitution, or omission of an opened documentation decision. A staged switch supersedes whole-ticket tests/code with the reviewed plan, slices and cumulative review, never with fewer approvals.
+Before production, assess the executable boundary on the predecessor. Use `run route RECORD --mode light|full --predecessor present|absent --reason TEXT` for Delivery. Choose `present` if the intended or a legitimate broader existing entrypoint can reach the assertion, even if the behavior is new. Choose `absent` only for a genuinely new boundary with no such entrypoint. Explain the observation in the reason. Unknown or failed setup is not absence: resolve it before routing. Use `inputs/ticket` for preflight evidence. For Integration checklist use `--checklist` instead of `--predecessor`.
+
+`absent` selects **full staged** regardless of requested mode. Staff and dispatch for the returned route. This does not grant a Not Applicable baseline; apply the [staged proof and review rules](#staged-test-first-gates-full-only). Add `--staged`, `--docs-required`, `--replay-required` as applicable. On resume inspect `run resume-check RECORD`; retain prior decisions, reassess legacy work before continuing and record newly discovered absence before affected work. Never rewrite history. The route can only strengthen: no downgrade, checklist substitution, or omission of an opened documentation decision. A staged switch supersedes whole-ticket tests/code with the reviewed plan, slices and cumulative review, never with fewer approvals.
 
 At initial routing, choose **light** only for a single confirmed, `Ready` ticket with an independently verifiable, local, reversible change that does not alter shared interfaces, permissions, sensitive data, or persistence/migrations. Epic linkage does not affect routing. Deployment changes require **full**, with one narrow exception: the ticket owns replay and its deployment change only packages or configures the confirmed disposable private preview, with trusted participants, synthetic data, no public exposure, no production credentials or state, and no shared deployment changes. Establish every light condition before using the exception; a POC label or deadline is not evidence. Use **full** otherwise. On resume, recover the recorded path and recheck scope and risk; `In Progress` or a resolved `Blocked` status alone does not disqualify light. Use full if prior light eligibility cannot be established.
 

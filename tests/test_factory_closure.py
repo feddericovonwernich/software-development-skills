@@ -73,9 +73,11 @@ class FactoryClosureTest(HandoffFixture):
     def review(self, gate, scope='ticket', *, mode='full', number=2, inputs=None, revision=None, approve=True,
                verdict='APPROVED', role='author', checklist=False, writer=None, reserve=False, violation=None,
                prerequisite='ac1'):
-        if not metadata(self.delivery / 'ticket-run.md')['routes']:
+        brief = metadata(self.delivery / 'ticket-run.md')
+        if not brief['routes']:
+            flags = ['--checklist'] if checklist else ['--predecessor', 'present'] if brief['planning'] else []
             self.factory('run', 'route', self.record, '--mode', mode, '--replay-required',
-                         '--reason', 'Demo replay owner', *(['--checklist'] if checklist else []))
+                         '--reason', 'Demo replay owner', *flags)
         bound, evidence = inputs or self.final
         bound = dict(bound)
         if gate == 'architecture' and inputs is None:
@@ -234,15 +236,68 @@ class FactoryClosureTest(HandoffFixture):
         self.check(mode, rounds, replay_required=False, status=1, **options)
         self.done(ticket, 1)
 
+    def test_absent_boundary_requires_staged_production_not_light_or_whole_ticket(self):
+        self.tracked('Delivery', 'DEM-T-001')
+        route = ('run', 'route', self.record, '--mode', 'light', '--reason', 'No executable or broader entrypoint')
+        create = ('round', 'create', self.record)
+        flags = ('1', '--decision', 'Produce', '--binding', 'a' * 64)
+        self.factory(*route, status=1, violation='invalid_route')
+        self.factory(*create, 'final', *flags, '--mode', 'light', status=1, violation='invalid_route')
+        self.factory(*create, 'architecture', *flags, status=1, violation='invalid_route')
+        self.assertEqual(self.factory('run', 'resume-check', self.record)['routes'], [])
+        active = self.factory(*route, '--predecessor', 'absent')['route']
+        self.assertEqual((active['mode'], active['predecessor']), ('full', 'absent'))
+        self.assertTrue(active['staged'] and active['replay_required'])
+        self.factory(*route, '--predecessor', 'absent')
+        self.factory(*create, 'final', *flags, '--mode', 'light', status=1, violation='invalid_route')
+        self.factory(*create, 'tests', *flags, status=1, violation='invalid_route')
+        self.factory(*create, 'architecture', *flags)
+        self.assertEqual(self.factory('run', 'resume-check', self.record)['routes'], [active])
+        update = ('run', 'route', self.record, '--mode', 'full', '--reason', 'Operator docs', '--docs-required')
+        self.assertEqual(self.factory(*update)['route']['predecessor'], 'absent')
+        self.factory(*update, '--predecessor', 'present', status=1, violation='invalid_route')
+        brief = self.delivery / 'ticket-run.md'
+        fields = metadata(brief)
+        fields['routes'][0]['staged'] = False
+        brief.write_text('---\n' + yaml.safe_dump(fields) + '---\n')
+        self.factory('run', 'resume-check', self.record, status=1, violation='invalid_route')
+
+    def test_legacy_route_requires_assessment_until_production_and_can_escalate(self):
+        self.tracked('Delivery', 'DEM-T-002')
+        route = ('run', 'route', self.record, '--mode', 'light', '--reason', 'Check summary')
+        create = ('round', 'create', self.record, 'final', '1', '--mode', 'light',
+                  '--decision', 'Produce', '--binding', 'a' * 64)
+        self.factory(*route, '--predecessor', 'present')
+        brief = self.delivery / 'ticket-run.md'
+
+        def legacy():
+            fields = metadata(brief)
+            for event in fields['routes']:
+                event.pop('predecessor', None)
+            brief.write_text('---\n' + yaml.safe_dump(fields) + '---\n')
+
+        legacy()
+        self.factory(*create, status=1, violation='invalid_route')
+        self.factory(*route, '--predecessor', 'present')
+        self.factory(*create)
+        legacy()
+        history = self.factory('run', 'resume-check', self.record)['routes']
+        self.assertNotIn('predecessor', self.factory(*route)['route'])
+        self.factory(*route, '--predecessor', 'absent')
+        resumed = self.factory('run', 'resume-check', self.record)['routes']
+        self.assertEqual(resumed[:-1], history)
+        self.assertTrue(resumed[-1]['staged'])
+
     def test_tracked_light_owner_cannot_accept_own_verdict(self):
         ticket, _ = self.tracked('Delivery', 'DEM-T-002')
-        self.factory('run', 'route', self.record, '--mode', 'light', '--reason', 'Local')
+        self.factory('run', 'route', self.record, '--mode', 'light', '--predecessor', 'present', '--reason', 'Local')
         final = self.review('final', mode='light', approve=False, reserve=True)
         self.owner_review(ticket, [final], 'light', 'independent')
 
     def test_tracked_staged_owner_cannot_review_cumulative_evidence(self):
         ticket, _ = self.tracked('Delivery', 'DEM-T-002')
-        self.factory('run', 'route', self.record, '--mode', 'full', '--staged', '--reason', 'Two boundaries')
+        self.factory('run', 'route', self.record, '--mode', 'full', '--predecessor', 'present',
+                     '--staged', '--reason', 'Two boundaries')
         for revision in (self.base, self.first):
             text = subprocess.check_output(['git', 'show', revision + ':summary'], cwd=self.root, text=True)
             self.artifacts[revision] = self.retain(revision + '.txt', text)
@@ -254,7 +309,8 @@ class FactoryClosureTest(HandoffFixture):
 
     def test_late_earlier_attempt_preserves_history_but_requires_fresh_production(self):
         ticket, _ = self.tracked('Delivery', 'DEM-T-002')
-        self.factory('run', 'route', self.record, '--mode', 'full', '--docs-required', '--reason', 'Operator policy')
+        self.factory('run', 'route', self.record, '--mode', 'full', '--predecessor', 'present',
+                     '--docs-required', '--reason', 'Operator policy')
         rounds = []
         current = self.review('architecture', approve=False)
         for gate in ('tests', 'code', 'documentation'):
@@ -342,7 +398,7 @@ class FactoryClosureTest(HandoffFixture):
     def require_owner_replay(self, owner):
         ticket, intake = self.tracked('Delivery', owner)
         self.assertTrue(metadata(self.delivery / 'ticket-run.md')['planning']['replay_required'])
-        route = ('run', 'route', self.record, '--mode', 'light', '--reason', 'Local')
+        route = ('run', 'route', self.record, '--mode', 'light', '--predecessor', 'present', '--reason', 'Local')
         self.factory(*route, '--checklist', status=1, violation='invalid_route')
         self.assertTrue(self.factory(*route)['route']['replay_required'])
         final = self.review('final', mode='light')
@@ -377,12 +433,14 @@ class FactoryClosureTest(HandoffFixture):
             with self.subTest(owner=owner):
                 intake.write_text(INTAKE.replace('DEM-T-001', owner))
                 pin = self.factory('run', 'init', f'owner-{n}', 'DEM-T-001')
-                route = self.factory('run', 'route', pin['record'], '--mode', 'full', '--staged', '--reason', 'Slices')
+                route = self.factory('run', 'route', pin['record'], '--mode', 'full', '--predecessor', 'present',
+                                     '--staged', '--reason', 'Slices')
                 self.assertIs(route['route']['replay_required'], required)
 
     def test_staged_owner_needs_replay_in_cumulative_review(self):
         ticket, _ = self.tracked('Delivery', '[[DEM-T-001-run-summary|DEM-T-002]] (intake DEM-R-001)')
-        self.factory('run', 'route', self.record, '--mode', 'full', '--staged', '--reason', 'Two boundaries')
+        self.factory('run', 'route', self.record, '--mode', 'light', '--predecessor', 'absent',
+                     '--reason', 'No summary executable or broader entrypoint')
         for revision in (self.base, self.first):
             text = subprocess.check_output(['git', 'show', revision + ':summary'], cwd=self.root, text=True)
             self.artifacts[revision] = self.retain(revision + '.txt', text)
@@ -420,6 +478,7 @@ class FactoryClosureTest(HandoffFixture):
         ticket, _ = self.tracked('Integration checklist', 'DEM-T-0010')
         route = ('run', 'route', self.record, '--mode', 'full', '--reason', 'Integrated proof')
         self.factory(*route, status=1, violation='invalid_route')
+        self.factory(*route, '--checklist', '--predecessor', 'absent', status=1, violation='invalid_route')
         self.factory(*route, '--checklist')
         final = self.review('final', checklist=True, approve=False)
         self.factory('dispatch', 'prepare', final['path'], 'independent', '--assignment', 'invalid',
@@ -436,7 +495,7 @@ class FactoryClosureTest(HandoffFixture):
 
     def test_late_acceptance_cannot_recover_an_unpinned_light_approval(self):
         ticket, _ = self.tracked('Delivery', 'DEM-T-002')
-        self.factory('run', 'route', self.record, '--mode', 'light', '--reason', 'Local')
+        self.factory('run', 'route', self.record, '--mode', 'light', '--predecessor', 'present', '--reason', 'Local')
         final = self.review('final', mode='light', reserve=True)
         path = Path(final['path'])
         producer = self.originals['final', 'ticket'][0].parents[2] / 'round.md'
@@ -472,7 +531,8 @@ class FactoryClosureTest(HandoffFixture):
 
     def test_documentation_requires_current_implementation_before_work_and_done(self):
         ticket, _ = self.tracked('Delivery', 'DEM-T-002')
-        self.factory('run', 'route', self.record, '--mode', 'full', '--docs-required', '--reason', 'Operator policy')
+        self.factory('run', 'route', self.record, '--mode', 'full', '--predecessor', 'present',
+                     '--docs-required', '--reason', 'Operator policy')
         body = self.root / 'docs-task.md'
         body.write_text('Document zero-count behavior for operators.')
         def prepare(number, role, status):
@@ -568,7 +628,7 @@ class FactoryClosureTest(HandoffFixture):
 
     def light_test_change(self, verdict, legacy=False):
         ticket, _ = self.tracked('Delivery', 'DEM-T-002')
-        self.factory('run', 'route', self.record, '--mode', 'light', '--reason', 'Local')
+        self.factory('run', 'route', self.record, '--mode', 'light', '--predecessor', 'present', '--reason', 'Local')
         snapshot = self.snapshot
         old = self.review('final', mode='light', writer='impl', reserve=True, verdict=verdict,
                           inputs=snapshot(self.test_file, self.final[1]))
@@ -644,7 +704,7 @@ class FactoryClosureTest(HandoffFixture):
 
     def correct_then_implement(self, approved):
         ticket, _ = self.tracked('Delivery', 'DEM-T-002')
-        route = ('run', 'route', self.record, '--mode', 'light', '--reason', 'Check empty count')
+        route = ('run', 'route', self.record, '--mode', 'light', '--predecessor', 'present', '--reason', 'Check empty count')
         self.factory(*route)
         first = self.review('final', mode='light', writer='impl', reserve=True,
                             verdict='APPROVED' if approved else 'REQUEST_CHANGES',
@@ -745,7 +805,7 @@ class FactoryClosureTest(HandoffFixture):
 
     def replacement_green(self, mode):
         ticket, _ = self.tracked('Delivery', 'DEM-T-001')
-        self.factory('run', 'route', self.record, '--mode', mode, '--reason', 'Verify summary')
+        self.factory('run', 'route', self.record, '--mode', mode, '--predecessor', 'present', '--reason', 'Verify summary')
         gate = 'final' if mode == 'light' else 'code'
         rounds = [] if mode == 'light' else [self.review('architecture'), self.review('tests')]
         bad = self.retain('bad.log', 'Header counted as a run')
@@ -804,7 +864,7 @@ class FactoryClosureTest(HandoffFixture):
 
     def test_split_verdict_attempts_do_not_approve_tests(self):
         ticket, _ = self.tracked('Delivery', 'DEM-T-002')
-        route = ('run', 'route', self.record, '--mode', 'full', '--reason', 'Review count contract')
+        route = ('run', 'route', self.record, '--mode', 'full', '--predecessor', 'present', '--reason', 'Review count contract')
         self.factory(*route)
         architecture = self.review('architecture')
         rejected = self.review('tests', approve=False)
@@ -1603,6 +1663,7 @@ class FactoryClosureTest(HandoffFixture):
 
     def test_only_verified_never_launched_producer_can_review(self):
         ticket, _ = self.tracked('Delivery', 'DEM-T-002')
+        self.factory('run', 'route', self.record, '--mode', 'light', '--predecessor', 'present', '--reason', 'Local')
         producer = self.factory('round', 'create', self.record, 'final', '1', '--mode', 'light',
                                 '--decision', 'Implement', '--binding', 'a' * 64)['round']
         for attempt, writer in enumerate(('worker-independent', 'exited'), 1):
@@ -1644,7 +1705,7 @@ class FactoryClosureTest(HandoffFixture):
 
     def test_tracked_light_owner_cannot_accept_own_work_or_carry_it_into_full(self):
         ticket, _ = self.tracked('Delivery', 'DEM-T-002')
-        self.factory('run', 'route', self.record, '--mode', 'light', '--reason', 'Local')
+        self.factory('run', 'route', self.record, '--mode', 'light', '--predecessor', 'present', '--reason', 'Local')
         path = Path(self.factory('round', 'create', self.record, 'final', '3', '--mode', 'light',
                                  '--decision', 'Implement', '--binding', 'a' * 64)['round'])
         for role in ('author', 'fixer', 'verifier'):
@@ -1951,7 +2012,8 @@ class FactoryClosureTest(HandoffFixture):
         self.owner = 'original'
         pin = self.factory('run', 'init', 'run-2', 'DEM-T-001', '--factory-run', index, '--owner', self.owner)
         self.record, self.delivery = Path(pin['record']), Path(pin['delivery_root'])
-        self.factory('run', 'route', self.record, '--mode', 'light', '--replay-required', '--reason', 'Replay owner')
+        self.factory('run', 'route', self.record, '--mode', 'light', '--predecessor', 'present',
+                     '--replay-required', '--reason', 'Replay owner')
         self.round = Path(self.factory('round', 'create', self.record, 'final', '1', '--mode', 'light',
                                        '--binding', 'a' * 64, '--decision', 'Capture baseline')['round'])
         def transition(target, status=0):
