@@ -1,15 +1,18 @@
 """Pin, inspect, and validate delivery runs on resume."""
 
+from contextlib import nullcontext
 import hashlib
 import os
 from pathlib import Path
 import re
+from types import SimpleNamespace
 
 from ._layout import layout
 from ._records import publish, render
 from .core import Failure, component, load_note, result
 from .handoff import _round, check_production_history, retained_inputs, validate_one
 from .dispatch import launch_status
+from .git import git
 from .ticket import check_planning, planning_requirements
 from .retry import _lock, _records, _state
 from .round import check_ordinal, locked, record_decision, replace, route, validate_history
@@ -43,6 +46,35 @@ def _access(data, planning, attempt=None):
     return {**data, 'access': access}
 
 
+def _git_snapshot(root):
+    branch = git(root, 'symbolic-ref', '--quiet', '--short', 'HEAD', check=False).stdout.strip()
+    head = git(root, 'rev-parse', '--verify', 'HEAD', check=False).stdout.strip()
+    return f"branch `{branch or 'detached or unavailable'}`, HEAD `{head or 'unavailable'}`"
+
+
+def _brief_body(data, planning, history):
+    template = Path(__file__).resolve().parents[2] / 'skills/software-development/sdlc-orchestrator/templates/orchestration-brief.md'
+    root = Path(data['planning_root'])
+    delivery = _git_snapshot(data['worktree'])
+    missing = 'not pinned'
+    slug = ticket_root = docs_root = revision = assignment = missing
+    if planning:
+        ticket_root = Path(planning['path']).parent
+        slug = ticket_root.parent.name
+        docs_root = root / 'obsidian-vault/docs' / slug
+        revision = git(root, 'log', '-1', '--format=%H', '--', planning['source'],
+                       check=False).stdout.strip() or 'unavailable'
+    if history:
+        dispatch, _ = load_note(Path(history[-1]['dispatch']))
+        assignment = f"`{dispatch['repository']}` at `{dispatch['base']}`"
+    return template.read_text(encoding='utf-8').format(
+        **data, factory_index=data['factory_run'] or 'standalone', delivery_git=delivery,
+        planning_git=delivery if data['planning_root'] == data['worktree'] else _git_snapshot(root),
+        assignment=assignment, slug=slug, ticket_root=ticket_root, docs_root=docs_root,
+        intake_revision=revision, ticket_path=planning['path'] if planning else missing,
+        **{key: planning[key] if planning else missing for key in ('source', 'role', 'replay_owner', 'replay_required')})
+
+
 def init(args):
     component(args.owner)
     assigned = os.environ.get('SOFTWARE_FACTORY_DELIVERY_RECORD')
@@ -62,11 +94,6 @@ def init(args):
         data = layout('pin', args.run, args.ticket, str(args.root), *options)
     if args.planning_root and args.planning_root != data['planning_root']:
         raise Failure('invalid_layout', 'Planning root differs from the delivery pin')
-    template = Path(__file__).resolve().parents[2] / 'skills/software-development/sdlc-orchestrator/templates/orchestration-brief.md'
-    _, body = load_note(template)
-    body = (body.replace('<run id>', data['run']).replace('<canonical ticket>', data['ticket'])
-            .replace('<absolute root and exact record link>', f"{data['delivery_root']} ({data['record']})")
-            .replace('<absolute factory-run.md link, or standalone>', data['factory_run'] or 'standalone'))
     history = []
     if data['factory_run']:
         from .assignment import _dispatches, owner_record
@@ -81,6 +108,7 @@ def init(args):
                 raise Failure('dispatch_identity', 'Use the assigned ticket orchestrator as owner')
     planning = planning_requirements(data)
     opened = _access(data, planning, str(latest) if history else None)
+    body = _brief_body(data, planning, history)
     publish(Path(data['ticket_run']), render({'run': data['run'], 'ticket': data['ticket'],
                                               'record': data['record'], 'owner': history[0]['owner'] if history else args.owner,
                                               'ownership': history,
@@ -119,6 +147,61 @@ def handover(args):
         ownership(opened, brief)
         replace(path, brief, body)
     return entry
+
+
+def _brief_owner(opened, brief):
+    from .assignment import _current_scope, _inspect_ticket, ownership
+    owner = ownership(opened, brief)[-1]
+    name = component(owner['owner'])
+    env = os.environ
+    role = env.get('SOFTWARE_FACTORY_COMPONENT')
+    if opened['factory_run']:
+        if role != 'ticket_orchestrator' or not owner.get('attempt'):
+            raise Failure('dispatch_identity', 'Expected the assigned ticket orchestrator')
+        scope = _current_scope(opened, owner)
+        ticket = _inspect_ticket(SimpleNamespace(**scope, root=Path(opened['planning_root']),
+                                                 worktree=opened['worktree'], attempt=owner['attempt']))
+        if (ticket['sha256'] != owner['sha256'] or ticket['orchestrator'] != name
+                or env.get('SOFTWARE_FACTORY_WORKER_NAME') != name
+                or env.get('SOFTWARE_FACTORY_ASSIGNMENT_ID') != ticket['assignment']
+                or env.get('SOFTWARE_FACTORY_ATTEMPT', '1') != str(owner['attempt'])
+                or os.path.lexists(ticket['outcome'])):
+            raise Failure('dispatch_identity', 'Expected the active ticket owner, assignment and attempt')
+    elif (role not in (None, 'factory_orchestrator')
+          or env.get('SOFTWARE_FACTORY_WORKER_NAME') not in (None, '', name)
+          or any(env.get('SOFTWARE_FACTORY_' + key) not in (None, '', opened[field])
+                 for key, field in (('DELIVERY_RECORD', 'record'), ('RUN_ID', 'run'), ('TICKET_ID', 'ticket')))):
+        raise Failure('dispatch_identity', 'Expected the standalone run owner')
+    return owner
+
+
+def append_brief(args):
+    from .artifact import _read_body
+    opened = layout('open', args.record, '--worktree', args.root)
+    path = Path(opened['ticket_run'])
+    text = _read_body(args.body)
+    content = text.lstrip('\ufeff \t\n')
+    if not content.strip() or re.search(r'[\x00-\x08\x0b-\x1f\x7f]', text) or content.splitlines()[0].strip() == '---':
+        raise Failure('invalid_body', 'Supply nonempty Markdown judgments without frontmatter')
+    # Match replacement publication and handover lock order. Standalone pins live in the delivery root.
+    assignment_lock = locked(Path(opened['record']).parent) if opened['factory_run'] else nullcontext()
+    with assignment_lock, locked(path.parent):
+        if path.resolve() != path or not path.is_file():
+            raise Failure('brief_missing', 'Pinned ticket brief is missing or unsafe')
+        brief, body = load_note(path)
+        validate_history(brief)
+        if not body.strip() or any(brief.get(k) != opened[k] for k in ('record', 'run', 'ticket')):
+            raise Failure('invalid_brief', 'Brief does not match the delivery pin')
+        check_planning(opened, brief)
+        owner = _brief_owner(opened, brief)
+        attempt = owner.get('attempt')
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        heading = f"### Judgments by `{owner['owner']}` ({'attempt ' + str(attempt) if attempt else 'standalone'})"
+        entry = f'\n\n{heading}\n\n<!-- sha256:{digest} -->\n' + ''.join(
+            f'> {line}\n' for line in text.splitlines())
+        if entry not in body:
+            replace(path, brief, body + entry)
+    return {'ticket_run': str(path), 'owner': owner['owner'], 'attempt': attempt, 'body_sha256': digest}
 
 
 def set_route(args):
@@ -324,6 +407,10 @@ def register(parser):
     action.add_argument('--record')
     action.add_argument('--owner', default='orchestrator')
     action.set_defaults(handler=init)
+    action = actions.add_parser('brief')
+    action.add_argument('record')
+    action.add_argument('--body', required=True)
+    action.set_defaults(handler=append_brief)
     action = actions.add_parser('handover')
     action.add_argument('record')
     action.add_argument('--owner', required=True)

@@ -222,7 +222,14 @@ For each affected full gate obtain both verdicts on the same corrected decision 
 
 ## Start and Light Path
 
-After intake and preflight pass use `factory --root ROOT run init RUN TICKET` for a standalone pin (add `--planning-root PLANNING` for separate planning; run all ticket commands against PLANNING), or `run init RUN TICKET --record RECORD` to open the factory-pinned locator. Write the [ticket brief](templates/orchestration-brief.md), capabilities, Git branches, intake revision and authorizations before `factory --root ROOT ticket transition SLUG ID --to 'In Progress' --authorize --reason TEXT --preflight` (include `--allow-pi` when separately authorized). Keep run evidence local and project changes tracked.
+After intake and preflight pass use `factory --root ROOT run init RUN TICKET` for a standalone pin (add `--planning-root PLANNING` for separate planning), or `run init RUN TICKET --record RECORD --owner ID` for a factory pin with no brief yet. Check the generated [ticket brief](templates/orchestration-brief.md) against the intended checkouts, branches and versioned intake. Never edit `ticket-run.md` directly or reinitialize an existing brief.
+
+**Both light and full:** before moving to `In Progress`, starting work or dispatching, the current owner runs `factory --root ROOT run brief RECORD --body FILE`. Use a scratch UTF-8 Markdown file outside the guarded records, without frontmatter. Supply only judgments:
+- Preflight: readiness, planning gate, write/test capabilities and independent review availability.
+- Authority: confirmed scope and separate commit, push and PR permissions with targets or explicitly disabled.
+- Acceptance/proof plan: targeted checks for light; for full, map requirements and scenarios to blocking milestones, rationale and smallest proving observations or link the staged plan.
+
+Then use `factory --root PLANNING ticket transition SLUG ID --to 'In Progress' --authorize --reason TEXT --preflight` (include `--allow-pi` when separately authorized; use ROOT for shared planning). Keep run evidence local and project changes tracked. For follow-up decisions or after handover, the current owner appends changed judgments with the same `run brief` command before affected work. An identical retry for that owner and attempt adds nothing. Use `run route` separately for routing decisions.
 
 On resume, verify the recorded root and original dispatches, outcomes and bindings before reusing any approval. Repair links to a validated original rather than dispatch again; stop for inspection on ambiguous submission or a missing or changed required original.
 
