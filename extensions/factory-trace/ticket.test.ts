@@ -183,6 +183,12 @@ test.each([
     await provider.shutdown();
     return;
   }
+  if (isTicket) {
+    await expect(context.with(trace.setSpan(context.active(), span), () =>
+      tools.get(name)!.execute('call', { ...params, model: 'local/unreserved' }, undefined, undefined, { cwd: fixture.planning }))).rejects.toThrow('factory routing');
+    expect(calls).toEqual([]);
+    expect(existsSync(`${fixture.dispatch}.launch.json`)).toBe(false);
+  }
   if (failPrompt) {
     await expect(context.with(trace.setSpan(context.active(), span), () => run())).rejects.toThrow('inspect before retrying');
     expect(calls.some(call => call[1] === 'workspace' && call[2] === 'close')).toBe(false);

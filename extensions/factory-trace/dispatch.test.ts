@@ -82,6 +82,9 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   await expect(execute({ ...identity, round_record: record })).rejects.toThrow();
   expect(external).toEqual([]);
   await expect(execute({ ...identity, round_record, workflow_version: 'round-first-v1' })).rejects.toThrow('workflow_version');
+  await expect(execute({ ...identity, round_record, model: 'openai-codex/gpt-5.6-terra' })).rejects.toThrow('factory routing');
+  expect(existsSync(`${dispatch}.launch.json`)).toBe(false);
+  expect(external).toEqual([]);
   await execute({ ...identity, round_record, role: 'planning' });
   const launched = external.length;
   const otherRound = data('round', 'create', record, 'architecture', '2', ...production).round;
@@ -134,6 +137,12 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   expect(() => data(...reviewArgs)).toThrow('invalid_gate');
   data('retry', 'record', record, 'check', '--assignment', 'r2', '--attempt', '2', '--disposition', 'resolved');
   const review = data(...reviewArgs);
+  for (const n of ['1', '2']) {
+    data('retry', 'record', record, 'review', '--assignment', `prior-${n}`, '--attempt', n, '--disposition', 'stalled');
+  }
+  data('retry', 'record', record, 'review', '--assignment', 'code-b', '--attempt', '1', '--disposition', 'upgraded',
+    '--model', 'local/reasoner', '--prior-model', 'local/small', '--authorizer', 'owner', '--policy', 'approved',
+    '--reason', 'Two inconclusive reviews', '--expected', 'Identify the missing criterion');
   const reviewer = data('dispatch', 'prepare', review.round, 'fresh-b', '--assignment', 'code-b',
     '--attempt', '1', '--writer', 'reviewer-b', '--body', instructions, '--prerequisite', 'review');
   const audit_manifest = join(cwd, '.sdlc/orchestrations', run, 'audit.json');
@@ -141,6 +150,9 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   await execute({ ...identity, round_record: review.round, round: '3', name: 'reviewer-b', dispatch: reviewer.dispatch,
     assignment_id: 'code-b', assignment_role: 'reviewer', role: 'review', review_mode: 'fresh',
     review_binding_id: binding, review_pair_id: 'b'.repeat(64), audit_manifest });
+  const commands = external.filter(args => args[2] === 'run');
+  expect(commands[0]![4]).not.toContain('--model=');
+  expect(commands[1]![4]).toContain('--model=local/reasoner');
   expect(external.filter(args => args[2] === 'prompt').map(args => args[4])).toEqual(
     [dispatch, reviewer.dispatch].map(path => `Read and follow the dispatch file ${path}. Reply only with its assigned outcome path and status. Use factory_assignment_context and your assigned submission tool, not direct writes.`));
   expect(existsSync(`${reviewer.dispatch}.launch.json`)).toBe(true);

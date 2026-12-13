@@ -23,6 +23,14 @@ const quote = (value: string) => {
   return `'${value.replaceAll("'", "'\\''")}'`;
 };
 const modelArg = (model?: string) => model === undefined ? '' : ` ${quote(`--model=${model}`)}`;
+const modelId = /^[\w.-]+\/[^\s\x00-\x1f\x7f]+$/;
+
+async function checkModel(requested: string | undefined, seat: string, reserved?: string) {
+  if (reserved !== undefined && !modelId.test(reserved)) throw new Error('Invalid reserved provider/model');
+  if (requested === undefined) return;
+  const expected = reserved ?? (await Bun.file(`${root}bin/factory-models.json`).json())[seat];
+  if (requested !== expected) throw new Error('Model conflicts with factory routing. Omit model; the factory selects the configured seat or reserved upgrade.');
+}
 
 function parentTrace(): string {
   if (process.env.HERDR_ENV !== '1' || !process.env.SOFTWARE_FACTORY_RUN_ID) throw new Error('Factory Herdr session and run ID are required');
@@ -414,7 +422,7 @@ export default function (pi: ExtensionAPI) {
       name: pi.zod.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),
       dispatch: pi.zod.string().min(1),
       round_record: pi.zod.string().regex(reviewPath).optional(),
-      model: pi.zod.string().regex(/^[\w.-]+\/[^\s\x00-\x1f\x7f]+$/).optional(),
+      model: pi.zod.string().regex(modelId).optional(),
       role: pi.zod.string().regex(/^(planning|implementation|review)$/).optional(),
       assignment_id: pi.zod.string().regex(id).optional(),
       gate: pi.zod.string().regex(id).optional(),
@@ -449,7 +457,8 @@ export default function (pi: ExtensionAPI) {
         for (const key of keys) {
           if (params[key] !== undefined && params[key] !== inspected[key]) throw new Error(`Structured dispatch conflicts with ${key}`);
         }
-        if (inspected.model && inspected.model !== params.model) throw new Error('Upgrade requires the reserved model');
+        await checkModel(params.model, inspected.gate === 'architecture' ? 'architecture' : 'worker', inspected.model);
+        params.model = inspected.model;
         if (!/^[a-z][a-z0-9_-]{0,31}$/.test(inspected.name)) throw new Error('Structured dispatch writer is not a valid worker name');
         if (inspected.assignment_role === 'reviewer' &&
             (!params.review_pair_id || !params.audit_manifest || !reviewPath.test(params.audit_manifest))) {
@@ -527,7 +536,7 @@ export default function (pi: ExtensionAPI) {
       base: pi.zod.string().min(1).optional(),
       dispatch: pi.zod.string().regex(reviewPath).optional(),
       factory_run: pi.zod.string().regex(reviewPath),
-      model: pi.zod.string().regex(/^[\w.-]+\/[^\s\x00-\x1f\x7f]+$/).optional(),
+      model: pi.zod.string().regex(modelId).optional(),
       workspace: pi.zod.string().min(1).optional(),
       pane: pi.zod.string().min(1).optional(),
       worktree: pi.zod.string().min(1).optional(),
@@ -539,6 +548,7 @@ export default function (pi: ExtensionAPI) {
       const identifiers = [request.workspace, request.pane, request.worktree];
       if (identifiers.some(value => value !== undefined) && identifiers.some(value => !value)) throw new Error('Retry requires workspace, pane and worktree together');
       const attempt = request.attempt ?? '1';
+      if (attempt === '1') await checkModel(request.model, 'ticketOrchestrator');
       return observeLaunch({ 'ticket.id': request.ticket, attempt: Number(attempt) }, async prompting => {
         const traceparent = parentTrace();
         const run = process.env.SOFTWARE_FACTORY_RUN_ID!;
