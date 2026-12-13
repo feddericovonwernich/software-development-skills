@@ -5,7 +5,7 @@ description: Always load as external verifier before planning, running, resuming
 
 # External factory verification
 
-Read the [engineering constitution](../../software-development/software-factory-orchestrator/references/engineering-constitution.md) and the selected customer contract first: [VF-001 `wordcount`](scenarios/wordcount.md) or [VF-002 `bugfix`](scenarios/bugfix.md). Load `herdr` before controlling Herdr. Work in the development checkout **outside** the installed candidate. This skill is the customer, observer and evaluator, never a ticket worker. Use the [existing coverage inventory](../../software-development/sdlc-orchestrator/references/skill-verification-checklist.md) to select checks, not as proof they passed.
+Read the [engineering constitution](../../software-development/software-factory-orchestrator/references/engineering-constitution.md) and the selected customer contract first: [VF-001 `wordcount`](scenarios/wordcount.md), [VF-002 `bugfix`](scenarios/bugfix.md) or [VF-003 `feature`](scenarios/feature.md). Load `herdr` before controlling Herdr. Work in the development checkout **outside** the installed candidate. This skill is the customer, observer and evaluator, never a ticket worker. Use the [existing coverage inventory](../../software-development/sdlc-orchestrator/references/skill-verification-checklist.md) to select checks, not as proof they passed.
 
 ## Select the exercise
 
@@ -17,7 +17,7 @@ Use `v=bin/factory-verify` from the development checkout. Use an approved, trust
 
 ## Start or resume
 
-1. `$v preflight`, then `$v create --scenario "$scenario" --candidate HEAD` with `scenario=wordcount` or `scenario=bugfix`. Select `--mode` and `--limit-seconds` at creation. Retain the returned `id` as `r`. Never start a second exercise to resolve ambiguous activity. `$v install "$r"` installs the committed candidate, not working-tree edits. Check the recorded baseline and build.
+1. `$v preflight`, then `$v create --scenario "$scenario" --candidate HEAD` using the selected contract's scenario name. Select `--mode` and `--limit-seconds` at creation. Retain the returned `id` as `r`. Never start a second exercise to resolve ambiguous activity. `$v install "$r"` installs the committed candidate, not working-tree edits. Check the recorded baseline and build.
 2. `$v launch "$r"` starts the installed coordinator without sending requirements. Inspect readiness and exact model. `$v start "$r"` sends the public request once. Use `$v observe "$r" --seconds 60` for bounded observation. Do not repeatedly spend turns polling. A timeout is not proof of failure or consent to retry.
 3. On replacement or compaction, reload this skill. `$v resume "$r"` reads the original pins, actions and current observations. Reconcile pane, worktrees, original handoffs and any pending submission against actual activity before acting. An uncertain send or launch must not be repeated; hold and report ambiguity. Never infer completion from an idle pane. A time limit stops new inputs, not existing agents; report active work and arrange an authorized stop.
 4. The coordinator uses a message-only customer channel. Use `$v answer "$r" 'decision'` only for an actual customer question within scope at a settled prompt. Check the exact intake before confirmation. Use `$v intervene "$r" 'assistance'` for explicitly authorized operational help. Never use raw pane input to bypass the ledger. A blocked dialog is not a customer message; preserve it and report the blocker, never accept an unexpected approval on the user's behalf.

@@ -11,10 +11,10 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from verification import acceptance, bugfix, wordcount
+from verification import acceptance, bugfix, feature, wordcount
 from verification.core import event, events, now
 
-SCENARIOS = {'wordcount': wordcount, 'bugfix': bugfix}
+SCENARIOS = {'wordcount': wordcount, 'bugfix': bugfix, 'feature': feature}
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / '.sdlc/verifications'
 SKILL = ROOT / 'skills/factory-maintenance/software-factory-verification'
@@ -101,7 +101,7 @@ def install(run, m):
         for name, text in scenario.FILES.items():
             (project / name).write_text(text, encoding='utf-8')
         git(project, 'add', *scenario.FILES)
-        git(project, 'commit', '-qm', 'Add CSV report generator and unit tests')
+        git(project, 'commit', '-qm', f'Add {scenario.SCRIPT} and unit tests')
     with tempfile.TemporaryDirectory() as tmp:
         archive = Path(tmp) / 'snapshot.tar'
         subprocess.run(['git', '-C', ROOT, 'archive', '-o', archive, m['candidate'], 'bin', 'deploy', 'extensions',

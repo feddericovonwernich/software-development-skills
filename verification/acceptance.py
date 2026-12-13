@@ -61,5 +61,5 @@ def accept(run, scenario, checkout, *, baseline=False):
         output.write("\n")
     event(run, "baseline_check" if baseline else "acceptance", passed=passed, revision=revision, evidence=str(evidence))
     if baseline and (not unchanged or not scenario.reproduced(results)):
-        raise ValueError("Expected defect not reproduced; inspect baseline evidence")
+        raise ValueError("Unexpected predecessor behavior; inspect baseline evidence")
     return {"passed": passed, "revision": revision, "evidence": str(evidence)}

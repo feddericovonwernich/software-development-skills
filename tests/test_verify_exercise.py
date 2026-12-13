@@ -103,6 +103,58 @@ class ExerciseTest(unittest.TestCase):
         ex.git(project, 'commit', '-qam', 'Count only data records')
         self.assertTrue(self.command('accept', checkout=project)['passed'])
 
+    def test_feature_distinguishes_predecessor_from_reservations_and_overship(self):
+        self.m = self.command('create', candidate='HEAD', mode='qualification', scenario='feature',
+                              regression=None, limit_seconds=3600)
+        run = ex.RUNS / self.m['id']
+        project = Path(self.m['project'])
+        self.command('install')
+        subprocess.run(['python3', '-m', 'unittest'], cwd=project, check=True, capture_output=True)
+        baseline, = [e for e in self.command('inspect')['events'] if e['kind'] == 'baseline_check']
+        cases = json.loads((run / baseline['evidence']).read_text())['cases']
+        self.assertEqual([c['case'] for c in cases if c['passed']], ['legacy'])
+        event(run, 'launch', workspace='unused', pane='unused')
+        with patch('verification.live.send', side_effect=lambda *args: event(run, 'customer')) as send:
+            self.command('start')
+            self.assertIn('reserve N', send.call_args.args[2])
+        event(run, 'observation', identity_verified=True)
+        script = project / 'inventory.py'
+        candidate = '''import sys
+free = held = 0
+for line in sys.stdin:
+    cmd, *args = line.split()
+    if not args and cmd in ('stock', 'available'):
+        print(free + held if cmd == 'stock' else free)
+        continue
+    n = int(args[0]) if len(args) == 1 and args[0].isdecimal() else 0
+    if not n:
+        print('ERROR')
+        continue
+    if cmd == 'receive':
+        free += n
+    elif cmd == 'ship' and n <= free:
+        free -= n
+    elif cmd == 'reserve' and n <= free:
+        held += n
+        free -= n
+    elif cmd == 'release' and n <= held:
+        free += n
+        held -= n
+    else:
+        print('ERROR')
+        continue
+    print('OK')
+'''
+        script.write_text(candidate)
+        ex.git(project, 'commit', '-qam', 'Add reservations')
+        self.assertTrue(self.command('accept', checkout=project)['passed'])
+        script.write_text(candidate.replace("'ship' and n <= free", "'ship' and n <= free + held"))
+        ex.git(project, 'commit', '-qam', 'Allow shipping reserved stock')
+        result = self.command('accept', checkout=project)
+        self.assertFalse(result['passed'])
+        cases = json.loads((run / result['evidence']).read_text())['cases']
+        self.assertEqual([c['case'] for c in cases if not c['passed']], ['protected'])
+
     def test_cleanup_preserves_report(self):
         self.command('install')
         assessment = self.run / 'assessment.json'
