@@ -67,9 +67,11 @@ def _launch(path, expected=None):
         data = json.loads(claim.read_text(encoding='utf-8'))
         if not isinstance(data, dict) or data.get('state') == 'unknown' or data.get('status') == 'unknown':
             return True, True
-        return True, expected is not None and any(
+        if expected is None:
+            return True, False
+        return True, bool(data.keys() - expected.keys() - {'feedback'}) or any(
             data.get(k) != v or type(data[k]) is not type(v) for k, v in expected.items()
-            if k not in ('assignment', 'attempt', 'dispatch_sha256') or k in data)
+            if k not in ('assignment', 'attempt', 'dispatch_sha256', 'feedback') or k in data)
     except (OSError, UnicodeError, ValueError):
         return True, True
 
@@ -172,6 +174,66 @@ def prepare_ticket(args):
         raise Failure('launch_conflict', 'Assignment already launched or settled; reconcile the original')
     inspected['sha256'] = publish_or_recover(Path(paths['dispatch']), render(fields, body))
     return result(inspected, judgment_required=readiness['judgment_required'] + selection['judgment_required'])
+
+
+def _handoff_body(path):
+    from .artifact import _read_body
+    body = _read_body(path)
+    content = body.lstrip('\ufeff \t\n')
+    if not content.strip() or content.splitlines()[0].strip() == '---' or re.search(r'[\x00-\x08\x0b-\x1f\x7f]', body):
+        raise Failure('invalid_body', 'Supply a nonempty Markdown handoff without frontmatter')
+    return body
+
+
+def _prepare_replacement(args):
+    from . import schedule
+    from ._records import render
+    from .artifact import _read_json
+    from .round import locked, publish_or_recover
+
+    saved = _read_json(args.reconciliation)
+    prior = saved.get('data') if isinstance(saved, dict) else None
+    if (not isinstance(prior, dict) or saved.get('ok') is not True or saved.get('violations') != []
+            or prior.get('status') != 'matched_outcome' or prior.get('outcome_status') != 'BLOCKED'
+            or prior.get('launch_claim_present') is not True or type(prior.get('attempt')) is not int
+            or not prior.get('dispatch_sha256') or not prior.get('outcome_sha256')):
+        raise Failure('invalid_resume', 'Expected saved reconciliation of a claimed BLOCKED handoff')
+    body = _handoff_body(args.body)
+    if not re.fullmatch(r'[a-z][a-z0-9_-]{0,31}', args.orchestrator):
+        raise Failure('dispatch_identity', 'Expected a valid Herdr orchestrator name')
+
+    with schedule._ownership(args.root) as (owner, _, _):
+        run, factory_run = owner['run'], owner['factory_run']
+        attempt = _attempt(prior['attempt'] + 1)
+        paths, opened = _factory_paths(factory_run, run, args.ticket, attempt)
+        if (prior.get('run'), prior.get('ticket'), prior.get('delivery_record')) != (run, args.ticket, paths['record']):
+            raise Failure('invalid_resume', 'Reconciliation differs from this factory ticket')
+        dispatch = Path(paths['dispatch'])
+        with locked(dispatch.parent), locked(Path(opened['delivery_root'])):
+            for path in (Path(str(dispatch) + '.launch.json'), Path(paths['outcome'])):
+                if path.is_symlink() or path.exists():
+                    raise Failure('launch_conflict', 'Replacement already claimed or settled; reconcile it')
+            retry = dict(attempt=attempt, orchestrator=args.orchestrator) if dispatch.exists() else None
+            resume = (paths['record'], str(prior['attempt']), prior['dispatch_sha256'], prior['outcome_sha256'])
+            selection = schedule.check(SimpleNamespace(root=args.root, manifest=args.manifest, ticket=[args.ticket],
+                                                       resume_blocked=[resume], replacement=retry, reconciliation=prior))
+            if not selection['ok']:
+                return selection
+            previous = selection['data']['resumed'][args.ticket]
+            assignment = f'{args.orchestrator}-{attempt:02}'
+            if (args.orchestrator == previous['orchestrator'] or
+                    any(row[3] == assignment and row[0] != attempt
+                        for row in _dispatches(factory_run, run, args.ticket))):
+                raise Failure('dispatch_identity', 'Expected a distinct replacement assignment and orchestrator')
+            fields = {key: previous[key] for key in ('run', 'ticket', 'factory_run', 'record', 'writer',
+                                                     'repository', 'branch', 'base')}
+            fields.update(attempt=attempt, assignment=assignment, orchestrator=args.orchestrator,
+                          outcome=paths['outcome'], resume_outcome_sha256=prior['outcome_sha256'])
+            if previous.get('pi_authorized'):
+                fields['pi_authorized'] = True
+            inspected = _inspect_ticket(SimpleNamespace(root=args.root, **fields), draft_fields=fields)
+            inspected['sha256'] = publish_or_recover(dispatch, render(fields, body))
+            return result(inspected, judgment_required=selection['judgment_required'])
 
 
 def inspect_ticket(args, *, draft_fields=None):
@@ -324,7 +386,7 @@ def reconcile_ticket(args):
     if getattr(args, 'require_claim', False):
         expected = {'dispatch': str(dispatch), 'record': paths['record'], 'outcome': paths['outcome'],
                     'name': writer, 'assignment': assignment, 'attempt': args.attempt,
-                    'dispatch_sha256': args.dispatch_sha256}
+                    'dispatch_sha256': args.dispatch_sha256, 'feedback': paths['feedback']}
     claimed, claim_unknown = _launch(dispatch, expected)
     outcome = Path(paths['outcome'])
     data = {'run': args.run, 'ticket': args.ticket, 'attempt': args.attempt,
@@ -358,6 +420,7 @@ def reconcile_ticket(args):
         else:
             status = 'matched_outcome'
             data['outcome_status'] = outcome_fields['status']
+            data.update(dispatch_sha256=args.dispatch_sha256, outcome_sha256=args.outcome_sha256)
     data['status'] = status
     return result(data, judgment_required=('Verify live assignment state, original outcome meaning and delivery evidence; matching records do not establish authority or completion.',), violations=violations)
 
@@ -380,7 +443,7 @@ def _current_scope(opened, owner, replacement=None):
     return scope
 
 
-def blocked_resume(opened, outcome_sha256, *, replacement=None, allow_pi=False):
+def blocked_resume(opened, outcome_sha256, *, replacement=None, allow_pi=False, reconciliation=None):
     """Check the current owner before scheduling and again before transferring the pin."""
     from .ticket import validate
     if not opened['factory_run'] or not outcome_sha256:
@@ -415,6 +478,8 @@ def blocked_resume(opened, outcome_sha256, *, replacement=None, allow_pi=False):
     if (not matched['ok'] or not matched['data']['launch_claim_present']
             or matched['data'].get('outcome_status') != 'BLOCKED'):
         raise Failure('invalid_resume', 'Expected the original launch claim and matched BLOCKED outcome')
+    if reconciliation is not None and (matched['data'] != reconciliation or 'outcome' not in report):
+        raise Failure('invalid_resume', 'Expected the same reconciled handoff and linked blocked report')
     from ._blocked import validate_blocked_link
     validate_blocked_link(opened, prior, brief['reports'][-1], report)
     return prior, checked['judgment_required'] + validation['judgment_required'] + matched['judgment_required']
@@ -448,17 +513,13 @@ def _submit_ticket(args):
     import os
     from ._blocked import _fields
     from ._records import publish, render
-    from .artifact import _read_body
     from .round import locked
 
     env = os.environ
     if env.get('SOFTWARE_FACTORY_COMPONENT') != 'ticket_orchestrator':
         raise Failure('dispatch_identity', 'Expected the dispatched ticket owner on the assigned delivery pin')
     opened = layout('open', args.record, '--worktree', args.root)
-    body = _read_body(args.body)
-    content = body.lstrip('\ufeff \t\n')
-    if not content.strip() or content.splitlines()[0].strip() == '---' or re.search(r'[\x00-\x08\x0b-\x1f\x7f]', body):
-        raise Failure('invalid_body', 'Supply a nonempty Markdown handoff without frontmatter')
+    body = _handoff_body(args.body)
     root = Path(opened['delivery_root'])
     with locked(Path(opened['record']).parent), locked(root):
         checked = resume_check(args)
@@ -478,12 +539,9 @@ def _submit_ticket(args):
                 or env.get('SOFTWARE_FACTORY_DISPATCH', ticket['dispatch']) != ticket['dispatch']):
             raise Failure('dispatch_identity', 'Expected the active ticket owner, assignment and attempt')
         expected = {key: ticket[key] for key in ('dispatch', 'record', 'outcome', 'attempt', 'assignment')}
-        expected.update(name=owner['owner'], dispatch_sha256=owner['sha256'])
+        expected.update(name=owner['owner'], dispatch_sha256=owner['sha256'], feedback=ticket['feedback'])
         if _launch(ticket['dispatch'], expected) != (True, False):
             raise Failure('launch_claim_invalid', 'Expected the original matching ticket launch claim')
-        claim = json.loads(Path(ticket['dispatch'] + '.launch.json').read_bytes())
-        if claim.keys() - expected.keys() - {'feedback'} or claim.get('feedback', ticket['feedback']) != ticket['feedback']:
-            raise Failure('launch_claim_invalid', 'Unsupported ticket launch claim')
         link = _completed_report(opened, data, owner)
         fields = _fields(ticket, data['report'].get('evidence', []))
         fields.update(status=data['report']['status'], report=str(root / link['path']), report_sha256=link['sha256'])
@@ -546,6 +604,11 @@ def register(parser):
     for field in ('writer', 'orchestrator', 'branch', 'base', 'manifest', 'body'):
         action.add_argument('--' + field, required=True)
     action.set_defaults(handler=prepare_ticket)
+    action = actions.add_parser('prepare-replacement')
+    action.add_argument('ticket')
+    for field in ('reconciliation', 'manifest', 'orchestrator', 'body'):
+        action.add_argument('--' + field, required=True)
+    action.set_defaults(handler=_prepare_replacement)
     action = actions.add_parser('inspect-ticket')
     action.add_argument('factory_run')
     action.add_argument('run')

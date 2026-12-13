@@ -251,7 +251,11 @@ def inspect(args):
         if (opened['planning_root'] != str(args.root) or identifier not in args.ticket or identifier in resumed
                 or not item or item['status'] != 'Blocked'):
             raise Failure('invalid_resume', 'Expected one matching selected Blocked ticket per planning pin')
-        prior, pending = blocked_resume(opened, outcome_sha, allow_pi=item['pi_authorized'])
+        prior, pending = blocked_resume(opened, outcome_sha, allow_pi=item['pi_authorized'],
+                                        replacement=getattr(args, 'replacement', None),
+                                        reconciliation=getattr(args, 'reconciliation', None))
+        if item['pi_authorized']:
+            prior['pi_authorized'] = True
         if str(prior['attempt']) != attempt or prior['sha256'] != dispatch_sha:
             raise Failure('invalid_resume', 'Attempt or dispatch digest differs from current ownership')
         resumed[identifier] = prior

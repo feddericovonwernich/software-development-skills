@@ -123,18 +123,28 @@ The scheduling manifest requires `limit`, `tickets`, and `holds`. For each fresh
 
 ### Blocked replacement
 
-Before writing a replacement dispatch, refresh the snapshot and check the entire selection against the planning checkout:
+Refresh the scheduling snapshot. Save the successful reconciliation JSON in ignored factory scratch using independently retained factory-index digests. Check the entire selection against the planning checkout:
 
 ```sh
+"$F" --root "$PLANNING" assignment reconcile-ticket "$FACTORY_RUN" "$RUN" "$ID" \
+  --attempt "$ATTEMPT" --dispatch-sha256 "$DISPATCH_SHA" --outcome-sha256 "$OUTCOME_SHA" \
+  > "$RECONCILIATION"
 "$F" --root "$PLANNING" schedule check "$MANIFEST" --ticket "$ID" \
   --resume-blocked "$RECORD" "$ATTEMPT" "$DISPATCH_SHA" "$OUTCOME_SHA"
 ```
 
-Repeat the option once per selected Blocked ticket. Use its canonical factory `delivery.json`, current owner attempt and independently retained dispatch and outcome SHA-256 values. Only `check` admits this exception. It verifies the pin, repository and branch, current ownership, original launch claim, matched BLOCKED outcome, blocked report, run reconciliation and planning `ticket validate --resume`. It does not reserve capacity, prove inactivity, resolve a blocker or authorize a replacement.
+Repeat `--resume-blocked` once per selected Blocked ticket. Use its canonical factory `delivery.json`, current owner attempt and independently retained dispatch and outcome SHA-256 values. The check verifies the pin, repository and branch, current ownership, original launch claim, matched BLOCKED outcome, blocked report, run reconciliation and planning `ticket validate --resume`. It does not reserve capacity, prove inactivity, resolve a blocker or authorize a replacement.
 
-After success and independent authorization, prepare the next numbered structured dispatch on that pin with a new assignment and orchestrator. Include `resume_outcome_sha256: "OUTCOME_SHA"` from the retained index in its frontmatter (also `pi_authorized: true` only for separately authorized PI work). Inspection and handover recheck the predecessor against this digest and the dispatch digest retained in the brief. Stop on drift. Only resume In Progress after the Blocked Gate and preflight pass; never relabel Ready.
+After success and independent authorization, use the scheduling owner's pane and a Markdown instructions body **without frontmatter**. Do not draft or write the dispatch.
 
-For an applicable decision, select the exact authorized prior question/answer sequence, not simply the newest answer. `question create` and `question answer` return `file_sha256` for the complete original and `body_sha256` for its body. The answer also returns `question_file_sha256` for the original question. Do not copy these digests into the draft. Publish the complete replacement Markdown draft **once** via:
+```sh
+"$F" --root "$PLANNING" assignment prepare-replacement "$ID" \
+  --reconciliation "$RECONCILIATION" --manifest "$MANIFEST" --orchestrator "$NEW_OWNER" --body "$BODY"
+```
+
+The command repeats the selected ticket's scheduling and blocked checks against the saved reconciliation and linked `block-ticket` report. It preserves the factory writer, pin, repository, branch and base, and publishes the next assignment with the verified predecessor outcome digest. Retain the returned dispatch digest before launch. Publication neither claims the launch nor transfers ownership. After interruption retry identical inputs only while unclaimed; a conflicting original, claim, outcome or drift requires reconciliation. Inspection and handover recheck the predecessor. Only resume In Progress after the Blocked Gate and preflight pass; never relabel Ready.
+
+**Prior-answer exception only:** Instead of `prepare-replacement`, select the exact authorized prior question/answer sequence that still applies, not simply the newest answer. For a Blocked replacement include `resume_outcome_sha256` from the retained index (and `pi_authorized: true` only for separately authorized PI work). Do not copy question or answer digests into the draft. Publish the complete replacement Markdown draft **once** via:
 
 ```sh
 "$F" --root "$PLANNING" question bind-answer "$RECORD" "$SEQUENCE" --dispatch-draft replacement.md
