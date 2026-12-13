@@ -108,15 +108,15 @@ The two writes are not a transaction. On error or interruption inspect the brief
 
 ### Schedule a selected set
 
-The scheduling manifest requires `limit`, `tickets`, and `holds`. Each ticket has `id`, `status`, `queue`, Boolean `confirmed`, `planning_verified`, `active`, `pi_authorized`, plus `dependencies`, `writes`, and `effects` lists. Dependency entries are `{ "id": "...", "verified": true }`; `writes` are absolute literal paths. Holds are `{ "attempt": "...", "effects": [...], "state": "unknown|resolved" }`.
+The scheduling manifest requires `limit`, `tickets`, and `holds`. For each fresh candidate give the `project` slug and ticket `id`. The CLI reads status, queue and confirmation and compares the ticket, intake and project note with the planning checkout's HEAD. `prepare-ticket` repeats this even if the project was omitted. Check approval and any required merge proof separately. Supply Boolean `active`, `pi_authorized`, plus `dependencies`, `writes`, and `effects` lists. Dependency entries are `{ "id": "...", "verified": true }`; `writes` are absolute literal paths. Holds are `{ "attempt": "...", "effects": [...], "state": "unknown|resolved" }`. For external state or blocked recovery without `project`, provide the reconciled `status`, `queue`, `confirmed` and `planning_verified` values.
 
 ```json
-{"limit":2,"tickets":[{"id":"ticket-a","status":"Ready","queue":null,"confirmed":true,"planning_verified":true,"active":false,"pi_authorized":false,"dependencies":[],"writes":["/work/a"],"effects":["preview-a"]}],"holds":[]}
+{"limit":2,"tickets":[{"project":"demo","id":"DEM-T-001","active":false,"pi_authorized":false,"dependencies":[],"writes":["/work/a"],"effects":["preview-a"]}],"holds":[]}
 ```
 
 ```sh
 "$F" --root "$PWD" schedule inspect schedule.json
-"$F" --root "$PWD" schedule check schedule.json --ticket ticket-a
+"$F" --root "$PWD" schedule check schedule.json --ticket DEM-T-001
 ```
 
 `inspect` reports candidates and conflicts; `check` validates only the supplied selected set. Neither chooses a business objective. Independently verify confirmation, planning evidence, scope, effect holds, priority, and every `judgment_required` item.

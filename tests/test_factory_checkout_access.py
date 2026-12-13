@@ -79,8 +79,8 @@ class CheckoutAccessTest(unittest.TestCase):
         ticket = folder / 'tickets/DEM-T-001-run-summary.md'
         ticket.write_text(TICKET)
         manifest = self.root / 'selection.json'
-        selection = dict(id='DEM-T-001', status='Ready', confirmed=True, planning_verified=True,
-                         active=False, pi_authorized=False, queue='delivery', dependencies=[], writes=[], effects=[])
+        selection = dict(id='DEM-T-001', project='demo', active=False, pi_authorized=False,
+                         dependencies=[], writes=[], effects=[])
         manifest.write_text(json.dumps(dict(limit=1, tickets=[selection], holds=[])))
         body = self.root / 'scope.md'
         body.write_text('Implement the approved local summary and verify it offline.')
@@ -94,6 +94,13 @@ class CheckoutAccessTest(unittest.TestCase):
             self.cli('schedule', 'acquire')
             ticket.write_text(TICKET.replace('status: Ready', 'status: Draft'))
             self.cli(*args, status=1, violation='invalid_ticket')
+            ticket.write_text(TICKET)
+            self.cli(*args, status=1, violation='ticket_not_eligible')
+            self.git('add', 'obsidian-vault')
+            self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'plan')
+            self.assertEqual(self.cli('schedule', 'inspect', manifest)['eligible'], ['DEM-T-001'])
+            ticket.write_text(TICKET + '\nNew scope')
+            self.cli(*args, status=1, violation='ticket_not_eligible')
             ticket.write_text(TICKET)
             prepared = self.cli(*args)
             self.assertEqual(prepared, self.cli(*args))

@@ -119,7 +119,29 @@ def release(args):
         return owner
 
 
-def _manifest(path):
+def _planning(root, item, slug):
+    from .core import load_note
+    from .git import git, revision
+    from .intake import field, linked, resolve, validate_note
+    from .project import project_dir
+
+    folder = project_dir(root, slug)
+    path, meta, body = resolve(folder, item['id'], 'Ticket ID')
+    if path.parent != folder / 'tickets' or meta.get('entity') != 'ticket':
+        raise Failure('invalid_ticket', 'Expected a canonical scheduling ticket')
+    source = linked(folder, body, 'Source intake', '')
+    _, intake = load_note(source)
+    resolved, _, _, violations = validate_note(folder, field(intake, 'Request Intake ID'),
+                                                require_demo=meta.get('status') == 'Ready')
+    head = revision(root, 'HEAD')
+    notes = [str(note.relative_to(root)) for note in (path, source, folder / 'project.md')]
+    committed = git(root, 'rev-parse', '--revs-only', *(f'{head}:{note}' for note in notes), check=False)
+    checked = committed.returncode == 0 and committed.stdout == git(root, 'hash-object', '--no-filters', '--', *notes).stdout
+    return dict(status=meta.get('status'), queue=meta.get('queue'),
+                confirmed=resolved == source and not violations, planning_verified=checked)
+
+
+def _manifest(path, root, selected=None):
     try:
         data = json.loads(Path(path).read_text(encoding='utf-8'))
     except (OSError, UnicodeError, ValueError) as exc:
@@ -135,6 +157,16 @@ def _manifest(path):
         if identifier in seen:
             raise Failure('invalid_manifest', f'Duplicate ticket: {identifier}')
         seen.add(identifier)
+        slug = item.get('project')
+        if selected and identifier == selected[0]:
+            if slug is not None and slug != selected[1]:
+                raise Failure('invalid_manifest', 'Scheduling project differs from the selected ticket')
+            slug = selected[1]
+        if slug is not None:
+            facts = _planning(root, item, component(slug))
+            if any(key in item and item[key] != value for key, value in facts.items()):
+                raise Failure('invalid_manifest', 'Scheduling fields conflict with current planning records')
+            item.update(facts)
         if (not isinstance(item.get('status'), str) or not item['status'].strip() or
                 'queue' not in item or (item['queue'] is not None and not isinstance(item['queue'], str)) or
                 any(type(item.get(key)) is not bool for key in ('confirmed', 'planning_verified', 'active', 'pi_authorized')) or
@@ -202,7 +234,7 @@ def _conflict(left, right):
 
 
 def inspect(args):
-    limit, tickets, holds = _manifest(args.manifest)
+    limit, tickets, holds = _manifest(args.manifest, args.root, getattr(args, 'planning_ticket', None))
     if getattr(args, 'limit', None) is not None:
         if args.limit < 1:
             raise Failure('invalid_limit', 'Concurrency limit must be positive')

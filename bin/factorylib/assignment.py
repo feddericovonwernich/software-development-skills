@@ -156,7 +156,8 @@ def prepare_ticket(args):
     readiness = ticket.validate(SimpleNamespace(root=args.root, slug=args.slug, id=args.ticket, allow_pi=args.allow_pi))
     if readiness['violations']:
         return readiness
-    selection = schedule.check(SimpleNamespace(root=args.root, manifest=args.manifest, ticket=[args.ticket]))
+    selection = schedule.check(SimpleNamespace(root=args.root, manifest=args.manifest, ticket=[args.ticket],
+                                               planning_ticket=(args.ticket, args.slug)))
     if selection['violations']:
         return selection
     body = _read_body(args.body)
