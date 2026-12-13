@@ -120,25 +120,21 @@ def release(args):
 
 
 def _planning(root, item, slug):
-    from .core import load_note
     from .git import git, revision
-    from .intake import field, linked, resolve, validate_note
+    from .intake import resolve, validate_source
     from .project import project_dir
 
     folder = project_dir(root, slug)
     path, meta, body = resolve(folder, item['id'], 'Ticket ID')
     if path.parent != folder / 'tickets' or meta.get('entity') != 'ticket':
         raise Failure('invalid_ticket', 'Expected a canonical scheduling ticket')
-    source = linked(folder, body, 'Source intake', '')
-    _, intake = load_note(source)
-    resolved, _, _, violations = validate_note(folder, field(intake, 'Request Intake ID'),
-                                                require_demo=meta.get('status') == 'Ready')
+    source, violations = validate_source(folder, body, require_demo=meta.get('status') == 'Ready')
     head = revision(root, 'HEAD')
     notes = [str(note.relative_to(root)) for note in (path, source, folder / 'project.md')]
     committed = git(root, 'rev-parse', '--revs-only', *(f'{head}:{note}' for note in notes), check=False)
     checked = committed.returncode == 0 and committed.stdout == git(root, 'hash-object', '--no-filters', '--', *notes).stdout
     return dict(status=meta.get('status'), queue=meta.get('queue'),
-                confirmed=resolved == source and not violations, planning_verified=checked)
+                confirmed=not violations, planning_verified=checked)
 
 
 def _manifest(path, root, selected=None):

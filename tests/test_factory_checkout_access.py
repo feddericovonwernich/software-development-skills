@@ -75,7 +75,8 @@ class CheckoutAccessTest(unittest.TestCase):
         self.root = self.planning
         folder = ticket_project(self.root)
         (folder / 'intakes').mkdir()
-        (folder / 'intakes/DEM-R-001-run-summary.md').write_text(INTAKE)
+        # Scheduling must resolve the same filename-only intake ID as ticket readiness.
+        (folder / 'intakes/DEM-R-001-run-summary.md').write_text(INTAKE.replace('Request Intake ID: DEM-R-001\n', ''))
         ticket = folder / 'tickets/DEM-T-001-run-summary.md'
         ticket.write_text(TICKET)
         manifest = self.root / 'selection.json'

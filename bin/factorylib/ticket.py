@@ -11,7 +11,7 @@ import yaml
 from .core import Failure, UniqueSafeLoader, component, load_note, result
 from .project import project_dir
 from .feedback import entry_ids
-from .intake import REPLAY_OWNER, field, linked, meaningful, resolve, section, validate_note
+from .intake import REPLAY_OWNER, field, linked, meaningful, resolve, section, validate_source
 
 
 ROLES = ('Delivery', 'Integration checklist')
@@ -160,14 +160,7 @@ def validate(args, identity_only=False):
     require(all(mark.lower() == 'x' and meaningful(text.strip()) for mark, text in checks),
             'Definition of Ready checklist must be complete')
     try:
-        source = linked(folder, body, 'Source intake', '')
-        source_meta, source_body = load_note(source)
-        intake_id = field(source_body, 'Request Intake ID')
-        if not intake_id:
-            filename_id = re.match(r'^([A-Z][A-Z0-9]*-R-\d{3,})(?:-|$)', source.stem)
-            intake_id = filename_id.group(1) if filename_id else ''
-        resolved, _, _, intake_violations = validate_note(folder, intake_id, require_demo=not resumed)
-        require(source == resolved, 'Source intake must resolve to the identified intake')
+        _, intake_violations = validate_source(folder, body, require_demo=not resumed)
         violations.extend(intake_violations)
     except (Failure, OSError) as exc:
         require(False, f'Invalid source intake: {exc}')

@@ -71,6 +71,19 @@ def linked(folder, body, name, directory):
     return path
 
 
+def validate_source(folder, body, require_demo):
+    source = linked(folder, body, 'Source intake', '')
+    _, source_body = load_note(source)
+    identifier = field(source_body, 'Request Intake ID')
+    if not identifier:
+        match = re.match(r'^([A-Z][A-Z0-9]*-R-\d{3,})(?:-|$)', source.stem)
+        identifier = match[1] if match else ''
+    resolved, _, _, violations = validate_note(folder, identifier, require_demo=require_demo)
+    if source != resolved:
+        violations.append({'code': 'invalid_ticket', 'message': 'Source intake must resolve to the identified intake'})
+    return source, violations
+
+
 def validate_note(folder, identifier, require_demo=True):
     path, meta, body = resolve(folder, identifier, 'Request Intake ID')
     violations = []
