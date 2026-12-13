@@ -417,6 +417,117 @@ def blocked_resume(opened, outcome_sha256, *, replacement=None, allow_pi=False):
     return prior, checked['judgment_required'] + validation['judgment_required'] + matched['judgment_required']
 
 
+def _completed_report(opened, data, owner):
+    from .closure import _delivery
+    from .gate import current_rounds, sequence, _verify_sequence
+
+    brief, _ = load_note(Path(opened['ticket_run']))
+    report = data['report']
+    links = brief.get('reports', [])
+    if (not report or report['status'] != 'COMPLETE' or report['writer'] != owner['owner']
+            or len(links) <= owner['after_reports'] or links[-1].get('after_rounds') != len(data['rounds'])
+            or not re.fullmatch(r'[0-9a-f]{64}', str(report.get('closure_sha256', '')))
+            or any(a['launchState'] not in ('accepted', 'settled')
+                   for r in data['rounds'] for a in r['assignments'])):
+        raise Failure('invalid_report', 'Expected settled work and a current COMPLETE report; use block-ticket for blockers')
+    # Only the Done transition checks the original closure manifest. Its path is not retained.
+    if not data['planning'] or load_note(Path(data['planning']['path']))[0].get('status') != 'Done':
+        raise Failure('invalid_ticket', 'Complete the authorized planning ticket transition before submitting')
+
+    latest, route, renewals = current_rounds(opened)
+    mode = 'checklist' if route['checklist'] else route['mode']
+    verified = {}
+    keys = sequence(latest, mode, None, verified, route['staged'], route['docs_required'])
+    _verify_sequence(opened, latest, renewals, keys, verified, mode, route['mode'])
+    final = verified[keys[-2] if route['docs_required'] else keys[-1]]
+    inputs = final['inspection']['inputs']
+    _delivery(Path(opened['worktree']), inputs, report.get('revision'))
+    if route['docs_required']:
+        docs = verified[keys[-1]]['inspection']['inputs']
+        _delivery(Path(opened['worktree']), docs, docs['revision'])
+    checks = report.get('checks')
+    required = {'setup', 'behavior'}
+    if mode != 'checklist':
+        required.add('baseline')
+    if route['replay_required']:
+        required.add('replay')
+    if not isinstance(checks, list):
+        raise Failure('invalid_report', 'Expected final verification checks')
+    for check in checks:
+        if not isinstance(check, dict) or not isinstance(check.get('name'), str) or not check['name'].strip():
+            raise Failure('invalid_report', 'Expected a named verification check')
+        name = check['name']
+        revision = inputs.get('baseline_revision') if name == 'baseline' else report['revision']
+        evidence = (final['green'] if name in ('setup', 'behavior') else final['candidate_evidence'])
+        if name == 'baseline':
+            evidence = [item['path'] for item in inputs['evidence']]
+        if (check.get('status') != 'passed' or check.get('revision') != revision
+                or not isinstance(check.get('evidence'), str) or check['evidence'] not in evidence):
+            raise Failure('invalid_report', 'Expected passing checks on the reviewed revisions and evidence')
+        required.discard(name)
+    if required:
+        raise Failure('invalid_report', 'Missing required final verification checks')
+    return links[-1]
+
+
+def _submit_ticket(args):
+    import os
+    from ._blocked import _fields
+    from ._records import publish, render
+    from .artifact import _read_body
+    from .round import locked
+
+    env = os.environ
+    if env.get('SOFTWARE_FACTORY_COMPONENT') != 'ticket_orchestrator':
+        raise Failure('dispatch_identity', 'Expected the dispatched ticket owner on the assigned delivery pin')
+    opened = layout('open', args.record, '--worktree', args.root)
+    body = _read_body(args.body)
+    content = body.lstrip('\ufeff \t\n')
+    if not content.strip() or content.splitlines()[0].strip() == '---' or re.search(r'[\x00-\x08\x0b-\x1f\x7f]', body):
+        raise Failure('invalid_body', 'Supply a nonempty Markdown handoff without frontmatter')
+    root = Path(opened['delivery_root'])
+    with locked(Path(opened['record']).parent), locked(root):
+        checked = resume_check(args)
+        if not checked['ok']:
+            return checked
+        data = checked['data']
+        owner = data['ownership'][-1]
+        if 'attempt' not in owner:
+            raise Failure('dispatch_identity', 'Expected a registered factory assignment')
+        scope = _current_scope(opened, owner)
+        ticket = _inspect_ticket(SimpleNamespace(**scope, root=Path(opened['planning_root']),
+                                                worktree=opened['worktree'], attempt=owner['attempt']))
+        if (ticket['sha256'] != owner['sha256'] or ticket['orchestrator'] != owner['owner']
+                or env.get('SOFTWARE_FACTORY_WORKER_NAME') != owner['owner']
+                or env.get('SOFTWARE_FACTORY_ASSIGNMENT_ID') != ticket['assignment']
+                or env.get('SOFTWARE_FACTORY_ATTEMPT', '1') != str(owner['attempt'])
+                or env.get('SOFTWARE_FACTORY_DISPATCH', ticket['dispatch']) != ticket['dispatch']):
+            raise Failure('dispatch_identity', 'Expected the active ticket owner, assignment and attempt')
+        expected = {key: ticket[key] for key in ('dispatch', 'record', 'outcome', 'attempt', 'assignment')}
+        expected.update(name=owner['owner'], dispatch_sha256=owner['sha256'])
+        if _launch(ticket['dispatch'], expected) != (True, False):
+            raise Failure('launch_claim_invalid', 'Expected the original matching ticket launch claim')
+        claim = json.loads(Path(ticket['dispatch'] + '.launch.json').read_bytes())
+        if claim.keys() - expected.keys() - {'feedback'} or claim.get('feedback', ticket['feedback']) != ticket['feedback']:
+            raise Failure('launch_claim_invalid', 'Unsupported ticket launch claim')
+        link = _completed_report(opened, data, owner)
+        fields = _fields(ticket, data['report'].get('evidence', []))
+        fields.update(status=data['report']['status'], report=str(root / link['path']), report_sha256=link['sha256'])
+        if any(key in data['report'] and (type(data['report'][key]) is not type(value) or data['report'][key] != value)
+               for key, value in fields.items()):
+            raise Failure('invalid_report', 'Report conflicts with the assigned ticket outcome')
+        outcome = Path(ticket['outcome'])
+        text = render(fields, body)
+        try:
+            publish(outcome, text)
+        except FileExistsError:
+            if outcome.is_symlink() or not outcome.is_file() or outcome.read_bytes() != text.encode():
+                raise Failure('original_mismatch', 'Conflicting or unsafe ticket outcome') from None
+    return result({**fields, 'outcome_sha256': hashlib.sha256(text.encode()).hexdigest()},
+                  judgment_required=checked['judgment_required'] + [
+                      'Independently reconcile the original outcome, writer and delivery evidence before acceptance.'])
+
+
 def _attempt(value):
     try:
         number = int(value)
@@ -441,6 +552,10 @@ def register(parser):
     action.add_argument('--body', type=Path, required=True)
     action.add_argument('--evidence', type=Path)
     action.set_defaults(handler=block_ticket)
+    action = actions.add_parser('submit-ticket')
+    action.add_argument('record', type=Path)
+    action.add_argument('--body', type=Path, required=True)
+    action.set_defaults(handler=_submit_ticket)
     action = actions.add_parser('reconcile-ticket')
     action.add_argument('factory_run')
     action.add_argument('run')
