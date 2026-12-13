@@ -2,7 +2,7 @@
 
 Start with `factory_assignment_context`. Prefer `factory_submit_outcome` for completed work or `factory_report_blocker` when work cannot proceed. Use `factory_capture_evidence` to retain files before teardown. Reviewers use [review-verdict.md](review-verdict.md), including when blocked.
 
-Supply the body and raw files or retained evidence references. The factory derives identity, destination, digests and provenance. Never write the original yourself. Reply with the returned outcome path and status. `COMPLETE` does not approve a gate.
+For an authored plan, matrix or design, submit its exact text as `evidence_content` alongside your summary `body`. For early capture use `factory_capture_evidence` with `content` (text) or `evidence` (a file path). For executed checks use the actual output, not a reconstruction. The factory derives identity, destination, digests and provenance. Never write the original yourself. Reply with the returned outcome path and status. `COMPLETE` does not approve a gate.
 
 CLI fallback (choose one disposition):
 

@@ -29,6 +29,8 @@ For a new or resumed brief, use `factory --root WORKTREE run brief RECORD --body
 
 ## Dispatch and review
 
+For authored text such as an architecture proposal or staged test plan, request `factory_submit_outcome` with `evidence_content`. No draft write is needed. If drafts or test sources are needed, authorize the `scratch_dir` returned by `dispatch prepare` and `factory_assignment_context`, not the protected round evidence directory.
+
 Complete shared risk/capability preflight, including attribution, isolated fresh context and separate commit/push/PR authorizations. Record agent kinds, run identity and pane ownership. Use the [telemetry contract](../sdlc-orchestrator/references/telemetry.md); missing trace propagation or readiness leaves the affected gate open. Do not assume a pane or idle agent proves submission or approval.
 
 1. Create the gate with `factory --root ROOT round create RECORD GATE NUMBER --decision TEXT --binding SHA --scope SCOPE --mode MODE`, where MODE is `light` or `full`; use the shared decision, scope and exact binding. For a distinct review round add `--manifest MANIFEST` with accepted producer links per the shared workflow. `factory --root ROOT dispatch prepare ROUND_FILE ROLE --prerequisite PREREQUISITE --assignment ID --attempt N --writer ID --body FILE` publishes and registers the original. Lanes are `author`, `fixer`, `verifier`, `contextual-a`, `fresh-b`, `independent`; record named writer, scope, exact inputs, allowed writes, checks and outcome in the dispatch. Inspect with `factory --root ROOT dispatch inspect DISPATCH_PATH`. Never overwrite originals; reconcile an interrupted publication before a retry.

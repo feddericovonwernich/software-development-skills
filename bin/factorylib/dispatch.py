@@ -134,7 +134,8 @@ def prepare(args):
                                 'prerequisite': args.prerequisite, 'writer': args.writer, 'dispatch': target['dispatch'],
                                 'outcome': target['outcome'], 'sha256': digest})
             replace(path, fields, round_body)
-    return {'dispatch': target['dispatch'], 'outcome': target['outcome'], 'sha256': assignments[-1]['sha256']}
+    return {'dispatch': target['dispatch'], 'outcome': target['outcome'], 'sha256': assignments[-1]['sha256'],
+            'scratch_dir': str(Path(opened['delivery_root']) / 'scratch' / args.assignment)}
 
 
 def _claim(item):

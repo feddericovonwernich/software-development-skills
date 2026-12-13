@@ -68,7 +68,7 @@ def _submit(args):
     if args.operation == 'context':
         _, body = load_note(Path(paths['dispatch']))
         return {**dispatch, 'body': body, 'delivery_root': str(root), 'round_file': paths['round'],
-                'evidence_dir': paths['evidence']}
+                'scratch_dir': str(root / 'scratch' / dispatch['assignment']), 'evidence_dir': paths['evidence']}
     if args.operation == 'capture':
         return _capture(root, Path(paths['evidence']), args.evidence)
     if dispatch['role'] in _REVIEWERS:

@@ -11,18 +11,24 @@ export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unkn
   const submission = {
     body: z.string().min(1).describe('Markdown text, not a file path'),
     evidence_files: z.array(file).min(1).optional(),
+    evidence_content: z.string().regex(/\S/).optional().describe('Exact authored Markdown or text to retain, e.g. the staged plan. No file write needed.'),
     evidence_refs: z.array(file.refine(path => !path.startsWith('/') && !path.split('/').includes('..'),
       'Expected a relative evidence reference')).min(1).optional(),
   };
 
-  async function run(cwd: string, signal: AbortSignal | undefined, action: string, args: string[], body?: string) {
+  async function run(cwd: string, signal: AbortSignal | undefined, action: string, args: string[], body?: string, content?: string) {
     const dispatch = activeDispatch();
     if (!dispatch || dispatch !== process.env.SOFTWARE_FACTORY_DISPATCH) throw new Error('No active pinned worker dispatch');
-    const dir = body === undefined ? undefined : mkdtempSync(join(tmpdir(), 'factory-body-'));
+    const dir = body === undefined && content === undefined ? undefined : mkdtempSync(join(tmpdir(), 'factory-body-'));
     try {
-      if (dir) {
+      if (dir && content !== undefined) {
+        const path = join(dir, 'evidence.md');
+        writeFileSync(path, content, { mode: 0o600 });
+        args.push(action === 'verdict' ? '--evidence-file' : '--evidence', path);
+      }
+      if (dir && body !== undefined) {
         const path = join(dir, 'body.md');
-        writeFileSync(path, body!, { mode: 0o600 });
+        writeFileSync(path, body, { mode: 0o600 });
         args.push('--body', path);
       }
       const group = action === 'verdict' ? 'artifact' : 'assignment';
@@ -43,13 +49,16 @@ export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unkn
   });
   pi.registerTool({
     name: 'factory_capture_evidence', label: 'Capture assignment evidence',
-    description: 'Retain an evidence file for this assignment and return its reference.', parameters: z.object({ evidence: file }).strict(),
-    execute: (_id, params, signal, _update, ctx) => run(ctx.cwd, signal, 'capture', ['--evidence', params.evidence]),
+    description: 'Retain an existing file (evidence) or authored text (content) for this assignment and return its reference.',
+    parameters: z.object({ evidence: file.optional(), content: z.string().regex(/\S/).optional() }).strict()
+      .refine(p => Boolean(p.evidence) !== Boolean(p.content), 'Supply exactly one file path or text content'),
+    execute: (_id, params, signal, _update, ctx) =>
+      run(ctx.cwd, signal, 'capture', params.evidence ? ['--evidence', params.evidence] : [], undefined, params.content),
   });
 
-  function evidence(params: { evidence_files?: string[]; evidence_refs?: string[]; evidence_not_applicable?: string }) {
+  function evidence(params: { evidence_files?: string[]; evidence_refs?: string[]; evidence_content?: string; evidence_not_applicable?: string }) {
     const { evidence_files: files, evidence_refs: refs, evidence_not_applicable: reason } = params;
-    if ((files && refs) || (reason && (files || refs))) throw new Error('Choose only one evidence source');
+    if ((files && refs) || (reason && (files || refs || params.evidence_content))) throw new Error('Choose only one evidence source');
     if (reason) return ['--evidence-not-applicable', reason];
     const flag = refs ? '--evidence-ref' : reviewer ? '--evidence-file' : '--evidence';
     return (refs ?? files ?? []).flatMap(path => [flag, path]);
@@ -60,18 +69,18 @@ export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unkn
       description: 'Publish findings and a verdict with evidence files, retained references or a reason evidence is not applicable.',
       parameters: z.object({ ...submission, verdict: z.enum(['APPROVED', 'REQUEST_CHANGES', 'BLOCKED']),
         evidence_not_applicable: z.string().min(1).optional() }).strict(),
-      execute: (_id, params, signal, _update, ctx) => run(ctx.cwd, signal, 'verdict', ['--verdict', params.verdict, ...evidence(params)], params.body),
+      execute: (_id, params, signal, _update, ctx) => run(ctx.cwd, signal, 'verdict', ['--verdict', params.verdict, ...evidence(params)], params.body, params.evidence_content),
     });
   } else {
     for (const [name, action, label] of [['factory_submit_outcome', 'complete', 'Submit assignment outcome'],
       ['factory_report_blocker', 'block', 'Report assignment blocker']] as const) {
       pi.registerTool({
-        name, label, description: `${label} with evidence files or retained references. Evidence is optional for blockers.`,
+        name, label, description: `${label} with evidence_content for authored text, evidence_files for files or evidence_refs for retained paths. Evidence is optional for blockers.`,
         parameters: z.object(submission).strict(),
         async execute(_id, params, signal, _update, ctx) {
           const args = evidence(params);
-          if (action === 'complete' && !args.length) throw new Error('Completion requires evidence');
-          return run(ctx.cwd, signal, action, args, params.body);
+          if (action === 'complete' && !args.length && !params.evidence_content) throw new Error('Completion requires evidence');
+          return run(ctx.cwd, signal, action, args, params.body, params.evidence_content);
         },
       });
     }

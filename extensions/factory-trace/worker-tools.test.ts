@@ -53,6 +53,8 @@ test.each(['author', 'fixer', 'planner', 'verifier'])('%s only gets assignment o
   await expect(call('assignment_context', { dispatch: '/other' })).rejects.toThrow();
   expect(await call('assignment_context')).toEqual(['assignment', 'context', pin]);
   expect(await call('capture_evidence', { evidence: 'test log' })).toEqual(['assignment', 'capture', pin, '--evidence', 'test log']);
+  await expect(call('capture_evidence', { content: '   ' })).rejects.toThrow();
+  await expect(call('capture_evidence', { evidence: 'file', content: body })).rejects.toThrow();
   expect(await call('submit_outcome', { body, evidence_files: ['a', 'b'] })).toEqual(['assignment', 'complete', pin, '--evidence', 'a', '--evidence', 'b']);
   expect(cleaned()).toBe(true);
   expect(await call('report_blocker', { body })).toEqual(['assignment', 'block', pin]);
@@ -73,6 +75,7 @@ test('reviewers publish only verdicts; evidence sources are exclusive', async ()
   expect(await submit({ evidence_refs: ['a', 'b'] })).toEqual([...prefix, '--evidence-ref', 'a', '--evidence-ref', 'b']);
   expect(await submit({ evidence_not_applicable: 'text only' })).toEqual([...prefix, '--evidence-not-applicable', 'text only']);
   await expect(submit({ evidence_files: ['a'], evidence_refs: ['b'] })).rejects.toThrow('only one');
+  await expect(submit({ evidence_content: body, evidence_not_applicable: 'none' })).rejects.toThrow('only one');
   await expect(submit({ evidence_refs: ['../other'] })).rejects.toThrow();
 });
 

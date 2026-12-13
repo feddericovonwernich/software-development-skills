@@ -102,7 +102,8 @@ test('herdr_spawn checks structured identity and round before reserving a worker
     return { path, sha256 };
   };
   const requirement = capture('requirement.md', 'AC1: show empty counts.');
-  const design = capture('design.md', 'Render zero when the run list is empty.');
+  const content = 'Render zero when the run list is empty.\nUnicode: 東京';
+  let design: { path: string; sha256: string };
   const path = relative(dirname(record), outcome);
   const parent = { ...process.env };
   try {
@@ -112,12 +113,17 @@ test('herdr_spawn checks structured identity and round before reserving a worker
       SOFTWARE_FACTORY_TRACEPARENT: '00-1234567890abcdef1234567890abcdef-1234567890abcdef-01' });
     const assigned = new Map<string, Tool>();
     factory({ ...host, registerTool: (tool: Tool) => assigned.set(tool.name, tool) } as unknown as Parameters<typeof factory>[0]);
+    const retain = assigned.get('factory_capture_evidence')!;
+    const captured = await retain.execute('capture', retain.parameters.parse({ content }), undefined, undefined, { cwd }) as { content: { text: string }[] };
+    design = JSON.parse(captured.content[0].text).data;
+    expect(await Bun.file(join(dirname(record), design.path)).text()).toBe(content);
     const submit = assigned.get('factory_submit_outcome')!;
-    await submit.execute('submit', submit.parameters.parse({ body: 'Design ready.', evidence_refs: [design.path] }), undefined, undefined, { cwd });
+    await submit.execute('submit', submit.parameters.parse({ body: 'Design ready.', evidence_content: content }), undefined, undefined, { cwd });
   } finally {
     process.env = parent;
   }
-  const { sha256 } = data('handoff', 'validate', round_record, 'code-author', '1');
+  const { sha256, outcome: validated } = data('handoff', 'validate', round_record, 'code-author', '1');
+  expect(validated.evidence).toEqual([design]);
   data('handoff', 'accept', round_record, 'code-author', '1', '--writer', 'implementer', '--digest', sha256);
   const manifest = join(dirname(record), 'design.json');
   writeFileSync(manifest, JSON.stringify({ requirements: [requirement], artifact: [design], technical_artifact: design.path,

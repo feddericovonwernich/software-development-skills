@@ -80,6 +80,13 @@ def _analyze(record, manifest_path, expected=None):
                 continue
             validated, seen = [], set()
             for item in entries:
+                # Capture metadata describes the producing session, not the bytes being bound.
+                if (category != 'producers' and isinstance(item, dict)
+                        and item.keys() == {'path', 'sha256', 'factoryBuild', 'factorySourceRevision'}
+                        and isinstance(item['factoryBuild'], str) and isinstance(item['factorySourceRevision'], str)
+                        and re.fullmatch(r'sha256:[0-9a-f]{64}|unknown', item['factoryBuild'])
+                        and re.fullmatch(r'[0-9a-f]{40}|unknown', item['factorySourceRevision'])):
+                    item = {'path': item['path'], 'sha256': item['sha256']}
                 if not isinstance(item, dict) or set(item) != {"path", "sha256"}:
                     errors.append({"code": "invalid_manifest", "message": f"Invalid {category} entry"})
                     syntactically_valid = False
