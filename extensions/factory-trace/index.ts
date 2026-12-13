@@ -8,7 +8,7 @@ import { digest, emit, emitWorkflowRecord, fingerprint, id, ordinal } from './re
 import { installAccessAudit } from './access';
 import { installWriteGuard } from './write-guard';
 import { randomUUID } from 'node:crypto';
-import { lstatSync, mkdirSync, rmdirSync, writeFileSync } from 'node:fs';
+import { lstatSync, writeFileSync } from 'node:fs';
 import { continueReview, installReviewWorker, prepareReview, recordReviewNotSubmitted, reviewAttributes, reviewPrompt, verifyReviewHost } from './continuation';
 import type { Reservation, ReviewParams } from './continuation';
 import { installWorkerTools } from './worker-tools';
@@ -160,6 +160,7 @@ async function checkRoundDispatch(cwd: string, params: {
 
 // A workspace has one ticket orchestrator. Serialize its parallel launches through
 // pane creation so a pending agent counts toward the limit before it starts.
+const preparingReplacement = new Set<string>();
 let workerLayout = Promise.resolve();
 function reserveWorkerPane(role: string | undefined, cwd: string, beforeCreate: () => Promise<string[]>): Promise<string> {
   const reserve = workerLayout.then(async () => {
@@ -587,13 +588,8 @@ export default function (pi: ExtensionAPI) {
           navigation = await layout<LayoutNavigation>('open', planned.record, '--worktree', worktree);
           if (navigation.run !== run || navigation.ticket !== params.ticket) throw new Error('Pinned delivery identity does not match the ticket');
           // A shell is not a launch. Serialize preparation without claiming or transferring the ticket.
-          const pending = `${planned.dispatch}.split.lock`;
-          try {
-            mkdirSync(pending);
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('Ticket split already reserved; inspect before retrying');
-            throw error;
-          }
+          if (preparingReplacement.has(planned.dispatch)) throw new Error('Ticket split already reserved; inspect before retrying');
+          preparingReplacement.add(planned.dispatch);
           try {
             if (lstatSync(`${planned.dispatch}.launch.json`, { throwIfNoEntry: false })) throw new Error('Ticket already reserved');
             const splitArgs = ['pane', 'split', '--pane', params.pane, '--direction', 'right', '--cwd', worktree];
@@ -603,11 +599,16 @@ export default function (pi: ExtensionAPI) {
             if (!pane || split.workspace_id !== workspace || pane === params.pane) throw new Error('Unexpected split pane');
             const checked = await ticketCommand(ctx.cwd, ...inspection, '--worktree', worktree);
             if (checked.sha256 !== dispatchDigest) throw new Error('Ticket dispatch changed during split');
-            reserveAttempt(planned, params.name);
+            if (lstatSync(navigation.ticket_run, { throwIfNoEntry: false })) {
+              await ticketCommand(worktree, 'run', 'handover', planned.record, '--attempt', attempt,
+                '--owner', params.name, '--dispatch-sha256', dispatchDigest, '--reserve');
+            } else {
+              reserveAttempt(planned, params.name, ticketAssignment);
+            }
           } catch (error) {
             throw new Error(`Could not prepare replacement in workspace ${workspace}: ${detail(error)}; inspect before retrying`);
           } finally {
-            rmdirSync(pending);
+            preparingReplacement.delete(planned.dispatch);
           }
         } else {
           reserveAttempt(planned, params.name);
@@ -627,10 +628,6 @@ export default function (pi: ExtensionAPI) {
           if (delivery.planning_root !== original.planning_root || delivery.factory_run !== params.factory_run ||
               delivery.record !== planned.record || delivery.worktree !== worktree) {
             throw new Error('Delivery checkout or planning association differs from the dispatch');
-          }
-          if (params.worktree && lstatSync(navigation.ticket_run, { throwIfNoEntry: false })) {
-            await ticketCommand(worktree, 'run', 'handover', planned.record, '--attempt', attempt,
-              '--owner', params.name, '--dispatch-sha256', dispatchDigest);
           }
           env.push(`SOFTWARE_FACTORY_DELIVERY_RECORD=${navigation.record}`, `SOFTWARE_FACTORY_FEEDBACK_ROOT=${planned.feedback}`);
           env.push(`SOFTWARE_FACTORY_ASSIGNMENT_ID=${ticketAssignment}`);

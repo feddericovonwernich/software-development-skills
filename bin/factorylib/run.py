@@ -2,6 +2,7 @@
 
 from contextlib import nullcontext
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -145,6 +146,13 @@ def handover(args):
                     raise Failure('review_independence', 'Replacement conflicts with an existing assignment')
         brief['ownership'] = [*history, entry]
         ownership(opened, brief)
+        if args.reserve:
+            # A rejected handover must not consume the launch. Once published, never
+            # discard an ambiguous claim: the ordinary handover command can finish it.
+            current = next(row for row in attempts if row[0] == args.attempt)
+            claim = dict(dispatch=entry['dispatch'], dispatch_sha256=entry['sha256'], name=args.owner,
+                         assignment=current[3], attempt=args.attempt, record=opened['record'], outcome=current[5]['outcome'])
+            publish(Path(entry['dispatch'] + '.launch.json'), json.dumps(claim))
         replace(path, brief, body)
     return entry
 
@@ -416,6 +424,7 @@ def register(parser):
     action.add_argument('--owner', required=True)
     action.add_argument('--attempt', type=int, required=True)
     action.add_argument('--dispatch-sha256', required=True)
+    action.add_argument('--reserve', action='store_true', help='Claim a new launch only after successful validation')
     action.set_defaults(handler=handover)
     action = actions.add_parser('route')
     action.add_argument('record')
