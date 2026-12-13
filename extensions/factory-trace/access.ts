@@ -1,10 +1,11 @@
 import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
-import { readFileSync, realpathSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { digest, emit, fingerprint, id } from './records';
 
-const sourceKinds = /^(dispatch|requirements|current_artifact|current_evidence|lifecycle_policy|prior_verdict|review_ledger|fix_narrative|feedback|other)$/;
+const freshKinds = ['dispatch', 'requirements', 'current_artifact', 'current_evidence', 'lifecycle_policy'];
+const sourceKinds = [...freshKinds, 'prior_verdict', 'review_ledger', 'fix_narrative', 'feedback', 'other'];
 type Source = { source_kind: string; source_ref: string; allowed: boolean };
 type AuditManifest = { version: string; ref: string; sources: Map<string, Source> };
 
@@ -12,21 +13,60 @@ function canonical(path: string): string | undefined {
   try { return realpathSync(path); } catch { return undefined; }
 }
 
-function parseAuditManifest(text: string): AuditManifest {
+function parseAuditManifest(text: string, restricted: boolean): AuditManifest {
   const data = JSON.parse(text) as { version?: unknown; sources?: unknown } | null;
   if (typeof data?.version !== 'string' || !id.test(data.version) || !Array.isArray(data.sources)) throw new Error('Invalid audit manifest');
   const sources = new Map<string, Source>();
   for (const raw of data.sources) {
     if (!raw || typeof raw.path_ref !== 'string' || !digest.test(raw.path_ref) || typeof raw.allowed !== 'boolean' ||
-        typeof raw.source_kind !== 'string' || !sourceKinds.test(raw.source_kind) || typeof raw.source_ref !== 'string' || !digest.test(raw.source_ref) || sources.has(raw.path_ref)) throw new Error('Invalid or duplicate audit source');
-    sources.set(raw.path_ref, { source_kind: raw.source_kind, source_ref: raw.source_ref, allowed: raw.allowed });
+        !sourceKinds.includes(raw.source_kind) || typeof raw.source_ref !== 'string' || !digest.test(raw.source_ref) || sources.has(raw.path_ref)) throw new Error('Invalid or duplicate audit source');
+    const allowed = raw.allowed && (!restricted || freshKinds.includes(raw.source_kind));
+    sources.set(raw.path_ref, { source_kind: raw.source_kind, source_ref: raw.source_ref, allowed });
   }
   return { version: data.version, ref: fingerprint(text), sources };
 }
 
+function exactFile(path: string): boolean {
+  if (!isAbsolute(path) || canonical(path) !== path) return false;
+  const stat = lstatSync(path);
+  return stat.isFile() && stat.nlink === 1;
+}
+
 export function installAccessAudit(pi: ExtensionAPI) {
   let audit: { scope: Record<string, string | number>; manifest?: AuditManifest } | undefined;
-  // ponytail: exact local read results only; shell, search, inherited context and other hooks are not covered.
+  let restricted = !!process.env.SOFTWARE_FACTORY_DISPATCH && process.env.SOFTWARE_FACTORY_REVIEW_MODE === 'fresh';
+  // OMP reopens the path after this check. This hook cannot isolate inherited context or concurrent filesystem changes.
+  pi.on('tool_call', event => {
+    if (!restricted) return;
+    if (!audit) return { block: true, reason: 'No active fresh review. Request a new dispatch.' };
+    const { scope, manifest } = audit;
+    const { toolName, input } = event;
+    if (toolName === 'factory_assignment_context' || toolName === 'todo' ||
+        (toolName === 'factory_submit_verdict' && input?.evidence_files === undefined)) return;
+
+    let source: Source | undefined;
+    let reason = 'Use factory_assignment_context and factory_submit_verdict with bound evidence_refs or authored text, not file capture.';
+    if (toolName === 'read') {
+      const path = input?.path;
+      reason = 'Read only exact absolute paths from the current packet, without aliases or selectors.';
+      if (!manifest) reason = 'Missing or invalid fresh review manifest. Request a corrected dispatch.';
+      else if (typeof path === 'string' && isAbsolute(path) && path === path.trim() && !/[:\r\n]/.test(path)) {
+        source = manifest.sources.get(createHash('sha256').update(path).digest('hex'));
+        if (source?.allowed) {
+          try {
+            if (exactFile(path) && createHash('sha256').update(readFileSync(path)).digest('hex') === source.source_ref) return;
+          } catch { /* Missing or unreadable inputs are not grants. */ }
+          reason = 'The granted file is unavailable, aliased or changed. Request a refreshed packet.';
+        }
+      }
+    }
+    emit('context_access', {
+      ...scope, channel: toolName === 'read' ? 'file_tool' : 'other_tool',
+      source_kind: source?.source_kind ?? 'unknown', ...(source ? { source_ref: source.source_ref } : {}),
+      policy_decision: 'deny', result: 'denied',
+    });
+    return { block: true, reason: `Fresh review: ${reason} If required inputs are missing, submit BLOCKED via factory_submit_verdict.` };
+  });
   pi.on('tool_result', event => {
     if (!audit) return;
     const { scope, manifest } = audit;
@@ -50,16 +90,21 @@ export function installAccessAudit(pi: ExtensionAPI) {
   });
   return (scope?: Record<string, string | number>, path?: string, expectedDigest?: string) => {
     if (!scope) { audit = undefined; return; }
+    restricted = !!process.env.SOFTWARE_FACTORY_DISPATCH && scope.review_mode === 'fresh';
     let manifest: AuditManifest | undefined;
     if (path) {
       try {
+        if (restricted && !exactFile(path)) throw new Error('Invalid manifest path');
         const text = readFileSync(path, 'utf8');
-        if (!expectedDigest || createHash('sha256').update(text).digest('hex') === expectedDigest) manifest = parseAuditManifest(text);
+        if (expectedDigest === undefined || createHash('sha256').update(text).digest('hex') === expectedDigest) {
+          const parsed = parseAuditManifest(text, restricted);
+          if (!restricted || parsed.version === 'sdlc-v1') manifest = parsed;
+        }
       } catch { /* Invalid evidence cannot establish coverage. */ }
     }
     audit = { scope, manifest };
     emit('context_policy', {
-      ...scope, context_policy_mode: 'instructions_only', audit_coverage: manifest ? 'partial' : 'unknown',
+      ...scope, context_policy_mode: restricted ? 'tool_allowlist' : 'instructions_only', audit_coverage: manifest ? 'partial' : 'unknown',
       ...(manifest ? { context_policy_version: manifest.version, allowed_manifest_ref: manifest.ref } : {}),
     });
   };
