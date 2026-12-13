@@ -116,6 +116,8 @@ The two writes are not a transaction. On error or interruption inspect the brief
 
 ### Coordinator journal
 
+If initialization is interrupted, retry `journal init` with the same body. Publication leaves either no index or one complete index. Stop on unexpected files or extra links; never remove them to force initialization. For managed runs, `assignment inspect-ticket --launch` requires the current unaccepted pin and exact dispatch bytes, including for replacements.
+
 Only the `schedule acquire` owner in the planning checkout can use `journal`. Keep distinct saved results per attempt in ignored coordinator scratch. Supply a Markdown body without frontmatter describing the approved checkpoint, scope, constraints and separate commit, push, PR and external-effect authorities. Initialize only a new run. Never overwrite a prior index; continue its existing `assignment reconcile-ticket` procedure with independently retained digests.
 
 ```sh

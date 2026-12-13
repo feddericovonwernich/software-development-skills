@@ -238,6 +238,9 @@ def _prepare_replacement(args):
 
 def inspect_ticket(args, *, draft_fields=None):
     ticket = _inspect_ticket(args, draft_fields=draft_fields)
+    if getattr(args, 'launch', False):
+        from .journal import _check_launch
+        _check_launch(ticket)
     if args.attempt > 1:
         from .ticket import planning_requirements
         opened = layout('open', ticket['record'])

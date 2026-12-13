@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -79,9 +80,53 @@ class CoordinatorJournalTest(unittest.TestCase):
         self.assertEqual(self.factory.read_bytes(), original)
         self.assertTrue(original.endswith(narrative.encode()))
 
+    def test_interrupted_init_retries_without_adopting_other_files(self):
+        self.factory.unlink()
+        self.cli('schedule', 'acquire')
+        unrelated = self.factory.with_name('tmpabcdefgh')
+        unrelated.write_bytes(b'')
+        self.cli(*self.init, status=1, violation='journal_conflict')
+        self.assertEqual(unrelated.read_bytes(), b'')
+        unrelated.unlink()
+        interrupt = """
+import os, runpy, sys
+stage = sys.argv.pop(1)
+sys.argv.pop(0)
+sys.path.insert(0, os.path.dirname(sys.argv[0]))
+original_open, original_link = os.open, os.link
+def create(path, flags, *args, **kwargs):
+    fd = original_open(path, flags, *args, **kwargs)
+    if stage == 'create' and (flags & os.O_TMPFILE == os.O_TMPFILE or flags & os.O_CREAT):
+        os._exit(77)
+    return fd
+def link(*args, **kwargs):
+    original_link(*args, **kwargs)
+    os._exit(78)
+os.open, os.link = create, link
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+        for stage, code in [('create', 77), ('link', 78)]:
+            proc = subprocess.run([sys.executable, '-c', interrupt, stage, FACTORY, '--root', self.root, *self.init],
+                                  capture_output=True, timeout=10)
+            self.assertEqual(proc.returncode, code, proc.stdout + proc.stderr)
+            self.assertEqual(self.factory.exists(), stage == 'link')
+            self.cli(*self.init)
+            self.assertEqual(self.factory.stat().st_nlink, 1)
+            self.assertEqual(metadata(self.factory)['attempts'], [])
+            if stage == 'create':
+                self.factory.unlink()
+        os.link(self.factory, unrelated)
+        self.cli(*self.init, status=1, violation='invalid_journal')
+        self.assertTrue(unrelated.samefile(self.factory))
+
+    def launch(self, attempt, **kwargs):
+        return self.cli('assignment', 'inspect-ticket', self.factory, layout.RUN, self.ticket,
+                        '--attempt', str(attempt), '--launch', **kwargs)
+
     def test_pin_is_prelaunch_only_and_cannot_be_rebased(self):
         prepared = self.start()
         dispatch = Path(prepared['dispatch'])
+        self.launch(1, status=1, violation='journal_conflict')
         claim = Path(str(dispatch) + '.launch.json')
         claim.write_text('{}')
         self.cli(*self.pin, status=1, violation='launch_conflict')
@@ -92,9 +137,11 @@ class CoordinatorJournalTest(unittest.TestCase):
         dispatch.write_bytes(original)
         pin = self.cli(*self.pin)
         self.assertEqual(pin['dispatch_sha256'], digest(dispatch))
+        self.assertEqual(self.launch(1), prepared)
         self.assertEqual(self.cli(*self.pin), pin)
         journal = self.factory.read_bytes()
         dispatch.write_bytes(original + b'new instructions')
+        self.launch(1, status=1, violation='dispatch_digest')
         self.save(self.prepared, 'assignment', 'inspect-ticket', self.factory, layout.RUN, self.ticket, '--attempt', '1')
         self.cli(*self.pin, status=1, violation='journal_conflict')
         self.assertEqual(self.factory.read_bytes(), journal)
@@ -147,10 +194,15 @@ class CoordinatorJournalTest(unittest.TestCase):
         self.manifest.write_text(json.dumps(dict(limit=1, tickets=[item], holds=[])))
         selection = self.cli('schedule', 'check', self.manifest, '--ticket', self.ticket, '--resume-journal', self.ticket)
         self.assertEqual(selection['resumed'][self.ticket]['sha256'], pin['dispatch_sha256'])
-        self.save(self.prepared, 'assignment', 'prepare-replacement', self.ticket, '--reconciliation', saved,
-                  '--manifest', self.manifest, '--orchestrator', 'second', '--body', self.body)
+        prepared = self.save(self.prepared, 'assignment', 'prepare-replacement', self.ticket, '--reconciliation', saved,
+                             '--manifest', self.manifest, '--orchestrator', 'second', '--body', self.body)
+        self.launch(2, status=1, violation='journal_conflict')
         replacement = self.cli(*self.pin)
         self.assertEqual(self.cli(*self.pin), replacement)
         self.assertEqual(replacement['attempt'], 2)
+        self.assertEqual(self.launch(2), prepared)
+        dispatch = Path(replacement['dispatch'])
+        dispatch.write_bytes(dispatch.read_bytes() + b'new instructions')
+        self.launch(2, status=1, violation='dispatch_digest')
         self.assertEqual(metadata(self.factory)['attempts'], [dict(pin, handoff=retained), replacement])
         self.cli(*self.reconcile, status=1, violation='journal_conflict')

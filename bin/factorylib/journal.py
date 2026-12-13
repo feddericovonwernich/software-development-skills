@@ -1,13 +1,14 @@
 """Coordinator-owned dispatch pins and explicitly accepted ticket handoffs."""
 
 import hashlib
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
 from . import assignment
 from ._blocked import _fields, validate_blocked_link
 from ._layout import layout
-from ._records import publish, render
+from ._records import render
 from .artifact import _read_json, current_report
 from .core import Failure, component, load_note, result
 from .round import locked, replace
@@ -22,10 +23,13 @@ def _saved(path):
     return saved['data']
 
 
-def _open(path, owner):
+def _open(path, owner, *, allow_legacy=False):
     if not path.is_file() or path.stat().st_nlink != 1:
         raise Failure('invalid_journal', 'Expected a single coordinator journal; never recreate a missing index')
-    fields, body = load_note(path)
+    raw = path.read_bytes()
+    if allow_legacy and raw.partition(b'\n')[0].strip() in (b'# Factory run', b'round-first-v1', b'Layout: round-first-v1'):
+        return None
+    fields, body = load_note(path, raw=raw)
     if (fields.get('journal') != 'factory-v1' or fields.get('run') != owner['run']
             or fields.get('factory_run') != str(path) or not body.strip() or not isinstance(fields.get('attempts'), list)):
         raise Failure('invalid_journal', 'Not this run’s managed journal; preserve prior indexes unchanged')
@@ -82,12 +86,27 @@ def _reconcile(scope, entry, digest):
     return checked
 
 
-def _handoff(scope, entry, opened, digest, *, replacement=None):
-    ticket = assignment._inspect_ticket(scope)
+def _check_pin(ticket, entry):
     pin = dict(ticket)
     pin['dispatch_sha256'] = pin.pop('sha256')
     if pin != {key: value for key, value in entry.items() if key != 'handoff'}:
         raise Failure('dispatch_digest', 'Dispatch differs from the journal pin')
+
+
+def _check_launch(ticket):
+    path = Path(ticket['factory_run'])
+    journal = _open(path, ticket, allow_legacy=True)
+    if journal is None:
+        return
+    history = journal[2].get(ticket['ticket'], [])
+    if len(history) != ticket['attempt'] or 'handoff' in history[-1]:
+        raise Failure('journal_conflict', 'Launch requires the current unsettled dispatch pin')
+    _check_pin(ticket, history[-1])
+
+
+def _handoff(scope, entry, opened, digest, *, replacement=None):
+    ticket = assignment._inspect_ticket(scope)
+    _check_pin(ticket, entry)
     outcome = Path(ticket['outcome'])
     if not outcome.is_file() or outcome.is_symlink():
         raise Failure('outcome_missing', 'Expected a regular ticket outcome')
@@ -131,7 +150,7 @@ def _accepted(root, ticket):
 
 
 def _journal(args):
-    with _ownership(args.root) as (owner, _, _):
+    with _ownership(args.root) as (owner, parent, _):
         path = Path(owner['factory_run'])
         if args.action == 'init':
             body = assignment._handoff_body(args.body)
@@ -141,7 +160,13 @@ def _journal(args):
             else:
                 if any(item.name != 'owner.lock' for item in path.parent.iterdir()):
                     raise Failure('journal_conflict', 'Existing factory records without an index; reconcile before proceeding')
-                publish(path, render(dict(journal='factory-v1', run=owner['run'], factory_run=str(path), attempts=[]), body))
+                fields = dict(journal='factory-v1', run=owner['run'], factory_run=str(path), attempts=[])
+                # An unnamed inode dies with the process until linked, then has exactly one name.
+                fd = os.open('.', os.O_TMPFILE | os.O_WRONLY, 0o600, dir_fd=parent)
+                with os.fdopen(fd, 'w', encoding='utf-8') as output:
+                    output.write(render(fields, body))
+                    output.flush()
+                    os.link(f'/proc/self/fd/{fd}', path.name, dst_dir_fd=parent, follow_symlinks=True)
             return owner
 
         fields, body, histories = _open(path, owner)
