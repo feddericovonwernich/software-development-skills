@@ -102,7 +102,7 @@ def init(args):
         if first.is_file() and first.read_bytes().startswith(b'---'):
             attempts = _dispatches(data['factory_run'], args.run, args.ticket)
             latest = max(row[0] for row in attempts)
-            history.append(owner_record(data, 1, 0))
+            history.append(owner_record(data, 1, 0, historical=latest > 1))
             if latest > 1:
                 history.append(owner_record(data, latest, 0))
             if history[-1]['owner'] != args.owner:
@@ -133,7 +133,7 @@ def handover(args):
         attempts = _dispatches(opened['factory_run'], opened['run'], opened['ticket'])
         if args.attempt != max((row[0] for row in attempts), default=0):
             raise Failure('dispatch_identity', 'Use the latest ticket assignment')
-        history = brief.get('ownership') or [owner_record(opened, 1, 0)]
+        history = brief.get('ownership') or [owner_record(opened, 1, 0, historical=True)]
         if args.attempt <= history[-1]['attempt']:
             raise Failure('dispatch_identity', 'Replacement attempt must advance current ownership')
         entry = owner_record(opened, args.attempt, len(brief['reports']))

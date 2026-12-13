@@ -318,7 +318,7 @@ def _inspect_ticket(args, *, draft_fields=None):
             'repository': repository, 'branch': fields['branch'], 'base': fields['base']}
 
 
-def owner_record(opened, attempt, after_reports):
+def owner_record(opened, attempt, after_reports, *, historical=False):
     """Bind the assignment only after checking the actual delivery checkout."""
     if not opened['factory_run']:
         raise Failure('dispatch_identity', 'A factory locator is required for ownership transfer')
@@ -326,6 +326,9 @@ def owner_record(opened, attempt, after_reports):
                                           attempt=attempt, **{k: opened[k] for k in ('factory_run', 'run', 'ticket')}))
     if ticket['record'] != opened['record']:
         raise Failure('dispatch_identity', 'Assignment does not own this delivery locator')
+    if not historical:
+        from .journal import _check_launch
+        _check_launch(ticket)
     return {'attempt': attempt, 'owner': ticket['orchestrator'], 'after_reports': after_reports,
             'dispatch': ticket['dispatch'], 'sha256': ticket['sha256']}
 

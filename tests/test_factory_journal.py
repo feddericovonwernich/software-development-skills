@@ -197,12 +197,24 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         prepared = self.save(self.prepared, 'assignment', 'prepare-replacement', self.ticket, '--reconciliation', saved,
                              '--manifest', self.manifest, '--orchestrator', 'second', '--body', self.body)
         self.launch(2, status=1, violation='journal_conflict')
+        transfer = ('run', 'handover', record, '--attempt', '2', '--owner', 'second',
+                    '--dispatch-sha256', prepared['sha256'], '--reserve')
+        with patch.object(self, 'root', self.worktree):
+            brief = self.root / '.sdlc/orchestrations' / layout.RUN / 'ticket-run.md'
+            before = brief.read_bytes()
+            self.cli(*transfer, status=1, violation='journal_conflict')
+            self.assertEqual(brief.read_bytes(), before)
+            self.assertFalse(Path(prepared['dispatch'] + '.launch.json').exists())
         replacement = self.cli(*self.pin)
         self.assertEqual(self.cli(*self.pin), replacement)
         self.assertEqual(replacement['attempt'], 2)
         self.assertEqual(self.launch(2), prepared)
         dispatch = Path(replacement['dispatch'])
-        dispatch.write_bytes(dispatch.read_bytes() + b'new instructions')
+        original = dispatch.read_bytes()
+        dispatch.write_bytes(original + b'new instructions')
         self.launch(2, status=1, violation='dispatch_digest')
+        dispatch.write_bytes(original)
+        with patch.object(self, 'root', self.worktree):
+            self.assertEqual(self.cli(*transfer)['owner'], 'second')
         self.assertEqual(metadata(self.factory)['attempts'], [dict(pin, handoff=retained), replacement])
         self.cli(*self.reconcile, status=1, violation='journal_conflict')
