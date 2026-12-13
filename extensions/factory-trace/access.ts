@@ -47,16 +47,22 @@ export function installAccessAudit(pi: ExtensionAPI) {
     let source: Source | undefined;
     let reason = 'Use factory_assignment_context and factory_submit_verdict with bound evidence_refs or authored text, not file capture.';
     if (toolName === 'read') {
-      const path = input?.path;
-      reason = 'Read only exact absolute paths from the current packet, without aliases or selectors.';
+      const requested = input?.path;
+      const path = typeof requested === 'string' ? requested.replace(/:(?:raw|[1-9]\d*(?:-[1-9]\d*)?(?::raw)?)$/, '') : undefined;
+      reason = 'Read an exact absolute packet path, optionally with :raw or :N-M:raw.';
       if (!manifest) reason = 'Missing or invalid fresh review manifest. Request a corrected dispatch.';
       else if (typeof path === 'string' && isAbsolute(path) && path === path.trim() && !/[:\r\n]/.test(path)) {
         source = manifest.sources.get(createHash('sha256').update(path).digest('hex'));
         if (source?.allowed) {
-          try {
-            if (exactFile(path) && createHash('sha256').update(readFileSync(path)).digest('hex') === source.source_ref) return;
-          } catch { /* Missing or unreadable inputs are not grants. */ }
           reason = 'The granted file is unavailable, aliased or changed. Request a refreshed packet.';
+          try {
+            // OMP may prefer a literal file whose name includes the selector.
+            const range = requested.replace(/:raw$/, '');
+            if (requested !== path && (lstatSync(requested, { throwIfNoEntry: false }) ||
+                (range !== path && range !== requested && lstatSync(range, { throwIfNoEntry: false })))) {
+              reason = 'Ambiguous packet selector';
+            } else if (exactFile(path) && createHash('sha256').update(readFileSync(path)).digest('hex') === source.source_ref) return;
+          } catch { /* Missing or unreadable inputs are not grants. */ }
         }
       }
     }

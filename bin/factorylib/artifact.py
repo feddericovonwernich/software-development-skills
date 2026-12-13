@@ -138,9 +138,14 @@ def _read_evidence(path):
     return [] if path is None else _read_json(path)
 
 
-def check_report_fields(fields):
-    if fields.get('status') == 'COMPLETE' and fields.keys() & {
-            'attempt', 'assignment', 'dispatch', 'dispatch_sha256', 'claim_sha256', 'outcome', 'report', 'report_sha256'}:
+def check_report_fields(fields, brief):
+    if fields.get('status') != 'COMPLETE':
+        return
+    if 'attempt' in fields and (type(fields['attempt']) is not int or not brief.get('ownership')
+                                or fields['attempt'] != brief['ownership'][-1]['attempt']):
+        raise Failure('invalid_report', 'Report attempt differs from the registered ticket owner')
+    if fields.keys() & {
+            'assignment', 'dispatch', 'dispatch_sha256', 'claim_sha256', 'outcome', 'report', 'report_sha256'}:
         raise Failure('invalid_report', 'Omit ticket handoff fields; submit-ticket derives them from the assignment')
 
 
@@ -158,7 +163,7 @@ def _publish_report(opened, relative, fields, body):
         raise Failure('invalid_report', 'Completed report requires revision, checks and closure manifest SHA-256')
     index, brief_body = load_note(brief)
     validate_history(index)
-    check_report_fields(fields)
+    check_report_fields(fields, index)
     current_report(opened, index, publishing=True)
     links = index.setdefault('reports', [])
     owner = index['ownership'][-1]['owner'] if index.get('ownership') else index['owner']

@@ -292,7 +292,8 @@ export async function continueReview(cwd: string, params: NextParams, getAgent: 
   const reservation = linkPredecessor(a, previous, params.preceding_verdict_digest);
   reserve(reservation, a);
   await submit(a);
-  return { name: host.name, pane: host.pane, host_session_id: host.session, review_series_id: a.series, review_reservation: reservation };
+  return { name: host.name, pane: host.pane, host_session_id: host.session, review_series_id: a.series,
+    review_pair_id: a.review_pair_id, review_reservation: reservation };
 }
 
 export function installReviewWorker(pi: ExtensionAPI, startPath: string,

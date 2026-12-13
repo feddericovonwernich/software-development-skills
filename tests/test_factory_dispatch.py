@@ -2,6 +2,8 @@ import hashlib
 import json
 from pathlib import Path
 import shlex
+import sys
+from unittest.mock import patch
 
 import yaml
 
@@ -47,6 +49,15 @@ class FactoryDispatchTest(HandoffFixture):
         self.factory('dispatch', 'reserve', prepared['dispatch'], '--digest', prepared['sha256'],
                      status=1, violation='invalid_manifest')
         self.assertFalse(Path(prepared['dispatch'] + '.launch.json').exists())
+
+    def test_producer_outcome_cannot_double_as_fresh_evidence(self):
+        with patch.object(sys, 'path', [str(FACTORY.parent), *sys.path]):
+            from factorylib.dispatch import review_sources
+            from factorylib.core import Failure
+        original = {'path': 'fixer/attempt-01/outcome.md', 'sha256': 'a' * 64}
+        inputs = dict(requirements=[], artifact=[], producers=[original], evidence=[original])
+        with self.assertRaisesRegex(Failure, 'workflow history'):
+            list(review_sources({'dispatch': str(self.record)}, self.delivery, inputs))
 
     def test_planning_tab_is_not_an_assignment_lane(self):
         body = self.root / 'instructions.md'

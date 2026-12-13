@@ -74,7 +74,9 @@ def review_sources(paths, root, inputs):
                            ('evidence', 'current_evidence')]:
         for item in inputs[category]:
             path = root / item['path']
-            if ('review-control' in path.relative_to(root).parts or 'feedback' in path.relative_to(root).parts
+            if (any(item['path'] == producer['path'] for producer in inputs.get('producers', []))
+                    or (path.name == 'outcome.md' and path.parent.name.startswith('attempt-'))
+                    or 'review-control' in path.relative_to(root).parts or 'feedback' in path.relative_to(root).parts
                     or path.name in ('verdict.md', 'ticket-run.md', 'round.md', 'dispatch.md')):
                 raise Failure('invalid_manifest', 'Review inputs cannot include workflow history')
             yield kind, path, item['sha256']
@@ -153,7 +155,7 @@ def prepare(args):
                                   opened['worktree'], 'artifact', 'verdict', target['dispatch']])
             body += ('\n\n## Publish your verdict\n\n'
                      'Use factory_assignment_context for review_sources. Read only those exact absolute paths; '
-                     'fresh review cannot use shell, search, other tools or file selectors. '
+                     'use :raw or :N-M:raw for omitted content. Fresh review cannot use shell or search. '
                      'Use factory_submit_verdict. For CLI fallback choose VERDICT (APPROVED, REQUEST_CHANGES '
                      'or BLOCKED), BODY (your findings file) and EVIDENCE (a retained relative path). '
                      'For APPROVED cite only paths from factory_assignment_context bound_evidence. '

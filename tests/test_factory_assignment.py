@@ -86,6 +86,8 @@ class TicketSubmissionTest(unittest.TestCase):
         f.factory('artifact', 'publish', f.record, self.report.name,
                   '--fields', fields, '--body', self.body, status=1, violation='invalid_report')
         self.assertFalse(self.report.exists())
+        publish = f.report
+        f.report = lambda **fields: publish(attempt=1, **fields)
         self.complete()
         self.assertEqual(self.submit()['attempt'], 1)
 

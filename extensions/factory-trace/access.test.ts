@@ -60,15 +60,18 @@ test('fresh reads require a positive current grant and matching bytes on every c
   expect(read(file)?.block).toBe(true);
 });
 
-test('even manifest entries cannot authorize aliases, selectors or directories', () => {
+test('packet reads allow line ranges and raw content but not aliases or shadow files', () => {
   const alias = join(root, 'alias');
   symlinkSync(file, alias);
   const selector = `${file}:raw`;
+  start([grant(file)]);
+  for (const suffix of [':raw', ':1-2', ':15', ':2-9:raw']) expect(read(file + suffix)).toBeUndefined();
+  expect(read(`${root}/outside:1-2:raw`)?.block).toBe(true);
   writeFileSync(selector, 'current');
   const paths = [root, alias, selector, `${root}/./artifact`, `${root}/sub/../artifact`, 'artifact', `file://${file}`];
   start([grant(file), ...paths.map(path => grant(path))]);
   expect(read(file)).toBeUndefined();
-  for (const path of [...paths, policy, undefined, [file], 'history://1', `${file}:1-2`]) expect(read(path)?.block).toBe(true);
+  for (const path of [...paths, policy, undefined, [file], 'history://1', `${file}:other`]) expect(read(path)?.block).toBe(true);
   linkSync(file, join(root, 'second-name'));
   expect(read(file)?.block).toBe(true);
 });

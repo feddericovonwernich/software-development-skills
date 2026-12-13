@@ -106,7 +106,7 @@ test('two corrections retain one verified session and isolate execution, audit, 
   rmSync(first.assignment.verdict);
   renameSync(retained, first.assignment.verdict);
   expect(submitted).toBe(1);
-  await continueReview(cwd, params(2), live, submit);
+  expect((await continueReview(cwd, params(2), live, submit)).review_pair_id).toBe(params(2).review_pair_id);
   await continueReview(cwd, params(3), live, submit);
   // No ledger/index is involved: a written original and a durable reservation prevent duplicate dispatch.
   await expect(continueReview(cwd, params(3), live, submit)).rejects.toThrow('already has an original');

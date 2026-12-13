@@ -101,7 +101,7 @@ def inspect_manifest(path, root, ticket=None, ticket_path=None):
     if (not report or report['status'] != 'COMPLETE' or report.get('revision') != revision or
             report.get('checks') != checks or report.get('closure_sha256') != hashlib.sha256(raw).hexdigest()):
         fail('Current completed verification report must bind this closure, revision and checks')
-    check_report_fields(report)
+    check_report_fields(report, brief)
     mode = data.get('mode')
     review_mode = data.get('review_mode') if mode == 'checklist' else mode
     if review_mode not in ('light', 'full'):
