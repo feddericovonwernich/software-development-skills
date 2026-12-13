@@ -120,11 +120,12 @@ class ExerciseTest(unittest.TestCase):
         event(run, 'observation', identity_verified=True)
         script = project / 'inventory.py'
         candidate = '''import sys
+from decimal import Decimal
 free = held = 0
 for line in sys.stdin:
     cmd, *args = line.split()
     if not args and cmd in ('stock', 'available'):
-        print(free + held if cmd == 'stock' else free)
+        print(Decimal(free + held if cmd == 'stock' else free))
         continue
     n = int(args[0]) if len(args) == 1 and args[0].isdecimal() else 0
     if not n:
@@ -148,6 +149,13 @@ for line in sys.stdin:
         script.write_text(candidate)
         ex.git(project, 'commit', '-qam', 'Add reservations')
         self.assertTrue(self.command('accept', checkout=project)['passed'])
+        script.write_text(candidate.replace('print(Decimal(', 'print(str('))
+        ex.git(project, 'commit', '-qam', 'Use default integer formatting for large balances')
+        with patch.dict(os.environ, {'PYTHONINTMAXSTRDIGITS': '4300'}):
+            result = self.command('accept', checkout=project)
+        self.assertFalse(result['passed'])
+        cases = json.loads((run / result['evidence']).read_text())['cases']
+        self.assertEqual([c['case'] for c in cases if not c['passed']], ['carry'])
         for command, limit, failure in [('ship', 'free', 'protected'), ('release', 'held', 'overrelease')]:
             with self.subTest(command=command):
                 script.write_text(candidate.replace(f"'{command}' and n <= {limit}", f"'{command}' and n <= free + held"))
