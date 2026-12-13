@@ -11,8 +11,10 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+from verification import acceptance, bugfix, wordcount
 from verification.core import event, events, now
 
+SCENARIOS = {'wordcount': wordcount, 'bugfix': bugfix}
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / '.sdlc/verifications'
 SKILL = ROOT / 'skills/factory-maintenance/software-factory-verification'
@@ -60,9 +62,10 @@ def create(args):
     rid = secrets.token_hex(16)
     run = RUNS / rid
     run.mkdir(parents=True, mode=0o700)
-    project = Path(tempfile.mkdtemp(prefix=f'wordcount-{rid}-'))
+    scenario = SCENARIOS[args.scenario]
+    project = Path(tempfile.mkdtemp(prefix=f'{Path(scenario.SCRIPT).stem}-{rid}-'))
     manifest = dict(id=rid, project=str(project), candidate=revision, scenario=args.scenario,
-                    version='VF-001:1', mode=args.mode, model=models['factoryOrchestrator'], models=models,
+                    version=scenario.VERSION, mode=args.mode, model=models['factoryOrchestrator'], models=models,
                     created=now(), limit_seconds=args.limit_seconds, tool_revision=git(ROOT, 'rev-parse', 'HEAD'),
                     tooling=fingerprint(), regression=regression, authority='Disposable local commits only; no publication')
     manifest['project_inode'] = [project.stat().st_dev, project.stat().st_ino]
@@ -92,6 +95,13 @@ def install(run, m):
     if project.is_symlink() or any(project.iterdir()):
         raise ValueError('expected an empty disposable project')
     event(run, 'install_intent')
+    scenario = SCENARIOS[m['scenario']]
+    git(project, 'init', '-q', '-b', 'main')
+    if scenario.FILES:
+        for name, text in scenario.FILES.items():
+            (project / name).write_text(text, encoding='utf-8')
+        git(project, 'add', *scenario.FILES)
+        git(project, 'commit', '-qm', 'Add CSV report generator and unit tests')
     with tempfile.TemporaryDirectory() as tmp:
         archive = Path(tmp) / 'snapshot.tar'
         subprocess.run(['git', '-C', ROOT, 'archive', '-o', archive, m['candidate'], 'bin', 'deploy', 'extensions',
@@ -100,10 +110,11 @@ def install(run, m):
             snapshot.extractall(tmp, filter='data')
         subprocess.run([Path(tmp) / 'bin/install-software-factory', 'install', project, '--source', tmp],
                        check=True, stdout=subprocess.DEVNULL)
-    git(project, 'init', '-q', '-b', 'main')
     (project / '.gitignore').write_text('/.sdlc/\n/.software-factory/\n/.omp/\n__pycache__/\n')
     git(project, 'add', '.gitignore', 'obsidian-vault')
-    git(project, 'commit', '-qm', 'Install planning policies for disposable Wordcount exercise')
+    git(project, 'commit', '-qm', 'Install planning policies')
+    if scenario.FILES:
+        acceptance.accept(run, scenario, project, baseline=True)
     return event(run, 'installed', build=build(project), baseline=git(project, 'rev-parse', 'HEAD'))
 
 
@@ -125,7 +136,8 @@ def cleanup(run, project, history):
         raise ValueError('original disposable directory was replaced')
     if any(x['kind'] == 'launch_intent' for x in history) and not any(x['kind'] == 'launch' for x in history):
         raise ValueError('unresolved workspace creation; retain project')
-    if project.is_symlink() or not project.name.startswith(f'wordcount-{run.name}-') or checkouts(project) != [project]:
+    prefix = Path(SCENARIOS[m['scenario']].SCRIPT).stem
+    if project.is_symlink() or not project.name.startswith(f'{prefix}-{run.name}-') or checkouts(project) != [project]:
         raise ValueError('unexpected project identity or outstanding linked worktrees')
     baseline = next(e['baseline'] for e in history if e['kind'] == 'installed')
     git(project, 'cat-file', '-e', baseline + '^{commit}')

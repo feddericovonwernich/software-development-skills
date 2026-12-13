@@ -1,0 +1,65 @@
+"""Independent executable acceptance for stdin/stdout scenarios."""
+
+import base64
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import uuid
+
+from verification.core import event
+
+
+def accept(run, scenario, checkout, *, baseline=False):
+    run, checkout = Path(run), Path(checkout)
+    try:
+        revision = subprocess.check_output(
+            ["git", "rev-parse", "--verify", "HEAD"], cwd=checkout,
+            stderr=subprocess.PIPE, timeout=10, text=True,
+        ).strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError("Cannot identify checkout revision") from exc
+
+    script = checkout / scenario.SCRIPT
+    try:
+        digest = hashlib.sha256(script.read_bytes()).hexdigest()
+    except OSError:
+        digest = None
+    results = []
+    for name, text, expected in scenario.CASES:
+        try:
+            result = subprocess.run(
+                ["python3", scenario.SCRIPT], cwd=checkout, input=text.encode("utf-8"),
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5,
+            )
+            stdout, stderr = result.stdout, result.stderr
+            status = result.returncode
+            passed = status == 0 and stdout == expected.encode("utf-8")
+            error = None
+        except subprocess.TimeoutExpired as exc:
+            stdout, stderr = exc.stdout or b"", exc.stderr or b""
+            status, passed, error = None, False, "timeout"
+        except OSError as exc:
+            stdout, stderr = b"", b""
+            status, passed, error = None, False, str(exc)
+        results.append({
+            "case": name, "input": text, "expected": expected,
+            "stdout_base64": base64.b64encode(stdout).decode("ascii"),
+            "stderr_base64": base64.b64encode(stderr).decode("ascii"),
+            "returncode": status, "error": error, "passed": passed,
+        })
+    try:
+        unchanged = digest is not None and hashlib.sha256(script.read_bytes()).hexdigest() == digest
+    except OSError:
+        unchanged = False
+    passed = unchanged and all(item["passed"] for item in results)
+    evidence = Path("evidence") / f"{script.stem}-{uuid.uuid4().hex}.json"
+    (run / evidence.parent).mkdir(parents=True, exist_ok=True)
+    with (run / evidence).open("x", encoding="utf-8") as output:
+        json.dump({"revision": revision, "script_sha256": digest, "unchanged": unchanged,
+                   "passed": passed, "cases": results}, output, ensure_ascii=False, indent=2)
+        output.write("\n")
+    event(run, "baseline_check" if baseline else "acceptance", passed=passed, revision=revision, evidence=str(evidence))
+    if baseline and (not unchanged or not scenario.reproduced(results)):
+        raise ValueError("Expected defect not reproduced; inspect baseline evidence")
+    return {"passed": passed, "revision": revision, "evidence": str(evidence)}

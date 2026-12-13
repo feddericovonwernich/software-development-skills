@@ -1,8 +1,10 @@
 import argparse
+import base64
 import json
 import os
 from pathlib import Path
 import runpy
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -68,6 +70,38 @@ class ExerciseTest(unittest.TestCase):
         (self.project / 'wordcount.py').write_text('print(0)')
         with self.assertRaisesRegex(ValueError, 'changed since acceptance'):
             self.command('report', assessment=assessment)
+
+    def test_existing_report_fails_before_fix_then_passes_private_cases(self):
+        self.m = self.command('create', candidate='HEAD', mode='qualification', scenario='bugfix',
+                              regression=None, limit_seconds=3600)
+        run = ex.RUNS / self.m['id']
+        project = Path(self.m['project'])
+        installed = self.command('install')
+        self.assertEqual(self.m['version'], 'VF-002:1')
+        ex.git(project, 'cat-file', '-e', 'HEAD^:report.py')
+        subprocess.run(['python3', '-m', 'unittest'], cwd=project, check=True, capture_output=True)
+        history = self.command('inspect')['events']
+        baseline, = [e for e in history if e['kind'] == 'baseline_check']
+        self.assertEqual(baseline['revision'], installed['baseline'])
+        self.assertNotIn('acceptance', {e['kind'] for e in history})
+        cases = {c['case']: c for c in json.loads((run / baseline['evidence']).read_text())['cases']}
+        self.assertTrue(cases['empty']['passed'])
+        self.assertEqual(base64.b64decode(cases['ordinary']['stdout_base64']), b'Rows: 3\nColumns: 2\n')
+        self.assertFalse(cases['ordinary']['passed'])
+        self.assertFalse((project / '.software-factory/verification').exists())
+        event(run, 'launch', workspace='unused', pane='unused')
+        with patch('verification.live.send', side_effect=lambda *args: event(run, 'customer')) as send:
+            self.command('start')
+            request = send.call_args.args[2]
+            self.assertIn('header', request)
+            self.assertNotIn('light', request)
+            self.assertNotIn('東京', request)
+        event(run, 'observation', identity_verified=True)
+        self.assertFalse(self.command('accept', checkout=project)['passed'])
+        script = project / 'report.py'
+        script.write_text(script.read_text().replace('int(bool(header)) + ', ''))
+        ex.git(project, 'commit', '-qam', 'Count only data records')
+        self.assertTrue(self.command('accept', checkout=project)['passed'])
 
     def test_cleanup_preserves_report(self):
         self.command('install')

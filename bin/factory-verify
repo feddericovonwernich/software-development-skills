@@ -13,7 +13,7 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from verification import exercise as ex, live, report, wordcount
+from verification import acceptance, exercise as ex, live, report
 from verification.core import event, observed_delivery
 
 
@@ -23,7 +23,7 @@ def arguments():
     commands.add_parser('preflight')
     create = commands.add_parser('create')
     create.add_argument('--candidate', default='HEAD')
-    create.add_argument('--scenario', choices=['wordcount'], default='wordcount')
+    create.add_argument('--scenario', choices=ex.SCENARIOS, default='wordcount')
     create.add_argument('--mode', choices=['qualification', 'diagnostic', 'regression'], default='qualification')
     create.add_argument('--regression', type=Path)
     create.add_argument('--limit-seconds', type=int, default=3600)
@@ -46,6 +46,7 @@ def arguments():
 def execute(args, run):
     m, history = ex.load(run)
     project = Path(m['project'])
+    scenario = ex.SCENARIOS[m['scenario']]
     kinds = {e['kind'] for e in history}
     action = args.action
     if action == 'inspect':
@@ -97,12 +98,12 @@ def execute(args, run):
         checkout = args.checkout.resolve(strict=True)
         if not observed_delivery(history):
             raise ValueError('observe the submitted customer request before acceptance')
-        if checkout not in live.checkouts(project) or (checkout / 'wordcount.py').is_symlink():
+        if checkout not in live.checkouts(project) or (checkout / scenario.SCRIPT).is_symlink():
             raise ValueError('expected original delivery checkout and local script')
         if ex.git(checkout, 'status', '--porcelain'):
             raise ValueError('accept the committed delivery on a clean worktree')
-        ex.git(checkout, 'ls-files', '--error-unmatch', 'wordcount.py')
-        result = wordcount.accept(run, m, checkout)
+        ex.git(checkout, 'ls-files', '--error-unmatch', scenario.SCRIPT)
+        result = acceptance.accept(run, scenario, checkout)
         event(run, 'accepted_checkout', checkout=str(checkout), evidence_sha256=hashlib.sha256((run / result['evidence']).read_bytes()).hexdigest(), **result)
         return result
     if action == 'observe':
@@ -121,7 +122,7 @@ def execute(args, run):
     if action == 'start':
         if 'customer_intent' in kinds or 'started' in kinds:
             raise ValueError('initial submission already attempted')
-        result = live.send(run, m, wordcount.prompt())
+        result = live.send(run, m, scenario.prompt())
         event(run, 'started')
         return result
     if 'started' not in kinds or not args.text.strip():
