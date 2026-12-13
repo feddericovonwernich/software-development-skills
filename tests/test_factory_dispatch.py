@@ -8,10 +8,35 @@ from unittest.mock import patch
 import yaml
 
 from test_factory_cli import FACTORY
-from test_factory_handoff import HandoffFixture, metadata
+from test_factory_handoff import HandoffFixture, digest, metadata
 
 
 class FactoryDispatchTest(HandoffFixture):
+
+    def test_review_draft_binds_accepted_producers_and_current_bytes(self):
+        evidence = self.capture_evidence(self.round)
+        draft = self.root / 'selection.json'
+        draft.write_text(json.dumps(dict(requirements=[evidence['path']], artifact=[], evidence=[])))
+        create = ('round', 'create', self.record, 'architecture')
+        producer = self.factory(*create, '1', '--decision', 'Design AC1', '--inputs', draft)
+        path = Path(producer['round'])
+        self.factory('binding', 'inspect', self.record, path.with_name('binding.json'), '--expected', producer['binding'])
+        originals = [self.publish(path, role, evidence) for role in ('author', 'fixer')]
+        inputs = self.design_inputs(path, evidence)
+        selection = {key: [item['path'] for item in inputs[key]] for key in ('requirements', 'artifact', 'evidence')}
+        selection['technical_artifact'] = inputs['technical_artifact']
+        args = (*create, '2', '--decision', 'Approve design?', '--review-inputs', draft)
+        draft.write_text(json.dumps(dict(selection, producers=[])))
+        self.factory(*args, status=1, violation='invalid_manifest')
+        draft.write_text(json.dumps(selection))
+        review = self.factory(*args)
+        checked = self.factory('binding', 'inspect', self.record, review['manifest'], '--expected', review['binding'])
+        self.assertEqual(checked['inputs']['producers'], [
+            {'path': str(p.relative_to(self.delivery)), 'sha256': digest(p)} for p in originals])
+        self.approve_round(review['round'], evidence)
+        self.factory('gate', 'check', review['round'], '--binding', review['binding'])
+        (self.delivery / evidence['path']).write_text('Different observation')
+        self.factory('binding', 'inspect', self.record, review['manifest'], status=1, violation='digest_mismatch')
 
     def test_inspect_returns_registered_reviewer_launch_identity(self):
         self.round = self.review_round('architecture', 'full')

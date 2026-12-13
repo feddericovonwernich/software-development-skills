@@ -21,6 +21,14 @@ From the project root, invoke `.software-factory/bin/factory`; from a source che
 
 ### Pin, bind, and dispatch
 
+For `round create`, supply `--inputs DRAFT` for production or `--review-inputs DRAFT` for review instead of `--binding` and `--manifest`. Write the draft in assigned scratch space. Choose ordered retained paths relative to the delivery root and any decision-specific fields (snapshot, revision, proof, slices, technical artifact). For example:
+
+```json
+{"requirements":["inputs/round-01/evidence/ticket.md"],"artifact":["architecture/round-01/evidence/design.md"],"technical_artifact":"architecture/round-01/evidence/design.md","evidence":[]}
+```
+
+Omit `producers`. The CLI verifies the selected files and retains `binding.json` beside the round. Review creation includes the accepted producer originals in brief order. Use the returned `binding` and review `manifest` to check the gate and close the ticket. For preflight capture before inputs exist, create an `inputs` round with an empty selection (`requirements`, `artifact` and `evidence` each `[]`).
+
 Prepare the required files under the pinned delivery root before hashing. A binding manifest has ordered lists of retained `{ "path": "relative/to/delivery-root", "sha256": "lowercase SHA-256" }` objects:
 
 ```json
@@ -32,7 +40,7 @@ Optional `revision` and `baseline_revision` identify exact commits or scoped sna
 ```sh
 F="$PWD/.software-factory/bin/factory" # source checkout: <factory-source>/bin/factory
 "$F" --root "$PWD" run init RUN-ID TICKET-ID
-"$F" --root "$PWD" run route RECORD --mode full --reason 'Shared interface change'
+"$F" --root "$PWD" run route RECORD --mode full --predecessor present --reason 'Shared interface change'
 "$F" --root "$PWD" binding inspect RECORD MANIFEST.json
 # After architecture and whole-ticket test gates pass, with a non-owner author:
 "$F" --root "$PWD" round create RECORD code 1 --scope ticket --mode full \

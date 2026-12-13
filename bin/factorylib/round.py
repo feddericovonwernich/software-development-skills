@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 import fcntl
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -258,7 +259,9 @@ def record_decision(prior, frozen, link, fields):
 
 
 def create(args):
-    if not re.fullmatch(r'[0-9a-f]{64}', args.binding):
+    if args.manifest and (args.inputs or args.review_inputs):
+        raise Failure('invalid_manifest', 'Use either a draft or a retained manifest, not both')
+    if args.binding is not None and not re.fullmatch(r'[0-9a-f]{64}', args.binding):
         raise Failure('invalid_binding', 'Binding must be a lowercase SHA-256 digest')
     if not args.decision.strip():
         raise Failure('invalid_decision', 'A decision is required')
@@ -289,7 +292,7 @@ def create(args):
         if paths['round'] in brief_fields['rounds']:
             raise Failure('round_exists', 'Round is already registered')
         if args.gate == 'inputs':
-            if args.manifest or args.scope != 'ticket':
+            if args.manifest or args.review_inputs or args.scope != 'ticket':
                 raise Failure('invalid_route', 'Inputs are for preflight evidence capture only')
         else:
             if (args.gate not in ('architecture', 'tests', 'code', 'documentation', 'final') or
@@ -319,11 +322,15 @@ def create(args):
             check_ordinal(latest, decision)
             record_decision(prior, frozen, link, decision)
         check_ordinal(latest, fields)
-        if args.manifest:
-            from .binding import inspect_binding
+        from .binding import binding_digest, inspect_binding
+        draft = args.inputs or args.review_inputs
+        if draft:
+            inputs = inspect_binding(record, draft, draft=True)['inputs']
+        if args.manifest or args.review_inputs:
             from .review import producers
-            inputs = inspect_binding(record, manifest, args.binding)['inputs']
-            producers(fields, brief_fields, brief_fields['rounds'], opened, inputs)
+            if args.manifest:
+                inputs = inspect_binding(record, manifest, args.binding)['inputs']
+            producers(fields, brief_fields, brief_fields['rounds'], opened, inputs, derive=bool(args.review_inputs))
             fields['accepted_producers'] = inputs.get('producers', [])
             fields['prerequisites'] = prior
             from .gate import verify_predecessors
@@ -334,6 +341,17 @@ def create(args):
             plan = verify(opened, 'full', 'full', key, None, None, producing=True)[key]
             if args.scope not in plan['inspection']['inputs']['slices']:
                 raise Failure('invalid_gate', 'Slice not in approved plan')
+        if draft:
+            fields['binding'] = binding_digest(inputs)
+            retained = Path(paths['round']).with_name('binding.json')
+            text = json.dumps(inputs, ensure_ascii=False, sort_keys=True) + '\n'
+            try:
+                publish(retained, text)
+            except FileExistsError:
+                if retained.is_symlink() or not retained.is_file() or retained.read_bytes() != text.encode():
+                    raise Failure('original_mismatch', 'Round inputs differ from the retained manifest') from None
+            if args.review_inputs:
+                fields['manifest'] = str(retained)
         publish_or_recover(Path(paths['round']), render(fields, '# Gate round\n'))
         brief_fields['rounds'].append(paths['round'])
         replace(brief, brief_fields, body)
@@ -347,7 +365,10 @@ def register(parser):
     action.add_argument('gate')
     action.add_argument('number', type=int)
     action.add_argument('--decision', required=True)
-    action.add_argument('--binding', required=True)
+    source = action.add_mutually_exclusive_group(required=True)
+    source.add_argument('--binding')
+    source.add_argument('--inputs', type=Path, help='Producer draft with ordered retained paths')
+    source.add_argument('--review-inputs', type=Path, help='Review draft; derive hashes and accepted producers')
     action.add_argument('--manifest')
     action.add_argument('--checklist', action='store_true')
     action.add_argument('--scope', default='ticket')

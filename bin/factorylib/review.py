@@ -152,7 +152,7 @@ def _candidate_evidence(fields, inputs, reviews, production, first_seen, boundar
     return current, green
 
 
-def producers(fields, brief, links, opened, inputs):
+def producers(fields, brief, links, opened, inputs, *, derive=False):
     """Check the same ordered producer history before publication, launch and approval."""
     root = Path(opened['delivery_root'])
     if any(brief.get(key) != fields[key] for key in ('record', 'run', 'ticket')):
@@ -259,7 +259,11 @@ def producers(fields, brief, links, opened, inputs):
         raise Failure('invalid_gate', 'Production must consume current predecessor approvals')
     if fields['gate'] == 'code' and fields['scope'] != 'cumulative' and (not tests or production != tests):
         raise Failure('invalid_gate', 'Implementation must consume the current test decision and both verdicts')
-    if inputs.get('producers', []) != originals:
+    if derive:
+        inputs['producers'] = originals
+        if technical_digest(inputs) in {item['sha256'] for item in originals}:
+            raise Failure('invalid_manifest', 'Technical artifact cannot be a producer outcome')
+    elif inputs.get('producers', []) != originals:
         raise Failure('unaccepted_handoff', 'Binding must link the accepted producing originals in brief order')
     observe(inputs['evidence'], (len(links), 1))
     if executable and brief.get('reports'):

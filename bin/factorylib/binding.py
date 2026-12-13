@@ -35,7 +35,12 @@ def _safe_original(root, relative):
     return candidate, "safe"
 
 
-def _analyze(record, manifest_path, expected=None):
+def binding_digest(inputs):
+    encoded = json.dumps(inputs, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _analyze(record, manifest_path, expected=None, *, draft=False):
     record = Path(record).resolve()
     opened = layout("open", record)
     root = Path(opened["delivery_root"])
@@ -58,6 +63,8 @@ def _analyze(record, manifest_path, expected=None):
         errors.append({"code": "invalid_manifest", "message": "Manifest must contain requirements, artifact, and evidence lists"})
         manifest = None
 
+    if draft and manifest is not None and 'producers' in manifest:
+        raise Failure('invalid_manifest', 'Omit producers; the factory derives the accepted originals')
     syntactically_valid = manifest is not None
     if manifest is not None:
         for field in ("revision", "baseline_revision"):
@@ -80,6 +87,8 @@ def _analyze(record, manifest_path, expected=None):
                 continue
             validated, seen = [], set()
             for item in entries:
+                if draft and isinstance(item, str):
+                    item = {'path': item, 'sha256': None}
                 # Capture metadata describes the producing session, not the bytes being bound.
                 if (category != 'producers' and isinstance(item, dict)
                         and item.keys() == {'path', 'sha256', 'factoryBuild', 'factorySourceRevision'}
@@ -96,7 +105,7 @@ def _analyze(record, manifest_path, expected=None):
                     errors.append({"code": "invalid_path", "message": f"Invalid {category} path"})
                     syntactically_valid = False
                     continue
-                if not _digest(digest):
+                if not _digest(digest) and not (draft and digest is None):
                     errors.append({"code": "invalid_digest", "message": f"Invalid {category} digest for {relative!r}"})
                     syntactically_valid = False
                     continue
@@ -121,6 +130,9 @@ def _analyze(record, manifest_path, expected=None):
                                 actual.update(chunk)
                         actual_digest = actual.hexdigest()
                         change["actual_sha256"] = actual_digest
+                        if draft and digest is None:
+                            digest = actual_digest
+                            change['expected_sha256'] = digest
                         layout("verify", root, candidate, digest)
                         change["status"] = "verified"
                     except Failure:
@@ -163,17 +175,16 @@ def _analyze(record, manifest_path, expected=None):
             raise Failure('invalid_snapshot', 'Snapshot revision does not match retained content')
         inputs.update(snapshot=snapshot, revision=revision)
     binding = None
-    if syntactically_valid:
-        encoded = json.dumps(inputs, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        binding = hashlib.sha256(encoded).hexdigest()
+    if syntactically_valid and not draft:
+        binding = binding_digest(inputs)
         if expected is not None and _digest(expected) and binding != expected:
             errors.append({"code": "binding_mismatch", "message": "Computed binding does not match expected SHA-256"})
     report = {"binding": binding, "inputs": inputs, "changes": changes, "verified": not errors}
     return record, opened, report, errors
 
 
-def inspect_binding(record, manifest_path, expected=None):
-    _, _, report, errors = _analyze(record, manifest_path, expected)
+def inspect_binding(record, manifest_path, expected=None, *, draft=False):
+    _, _, report, errors = _analyze(record, manifest_path, expected, draft=draft)
     if errors:
         raise Failure(errors[0]["code"], errors[0]["message"])
     return report
