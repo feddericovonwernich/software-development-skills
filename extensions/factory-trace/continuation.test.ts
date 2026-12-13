@@ -107,7 +107,19 @@ test('two corrections retain one verified session and isolate execution, audit, 
   renameSync(retained, first.assignment.verdict);
   expect(submitted).toBe(1);
   expect((await continueReview(cwd, params(2), live, submit)).review_pair_id).toBe(params(2).review_pair_id);
-  await continueReview(cwd, params(3), live, submit);
+  const next = { ...rounds[2]!, name };
+  const previous = rounds[1]!.verdict;
+  writeFileSync(previous, 'changed after settlement');
+  await expect(continueReview(cwd, next, live, submit)).rejects.toThrow('verdict did not verify');
+  writeFileSync(previous, 'original-2');
+  await continueReview(cwd, next, async target => {
+    expect(target).toBe(pane);
+    return live();
+  }, async (assignment, target) => {
+    expect(target).toBe(pane);
+    expect(assignment.preceding_verdict_digest).toBe(sha('original-2'));
+    await submit(assignment);
+  });
   // No ledger/index is involved: a written original and a durable reservation prevent duplicate dispatch.
   await expect(continueReview(cwd, params(3), live, submit)).rejects.toThrow('already has an original');
   let ambiguous = 0;

@@ -375,51 +375,30 @@ export default function (pi: ExtensionAPI) {
     pi.registerTool({
       name: 'herdr_review_continue',
       label: 'Continue verified contextual reviewer',
-      description: 'Submit the next Reviewer A assignment to its recorded, settled OMP session. Validate the predecessor verdict first. An ambiguous submission requires inspection, never resubmission.',
-      parameters: pi.zod.object({
-        name: pi.zod.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),
-        pane: pi.zod.string().min(1),
-        host_session_id: pi.zod.string().regex(id),
-        preceding_assignment_id: pi.zod.string().regex(id),
-        preceding_attempt: pi.zod.string().regex(ordinal),
-        preceding_verdict_digest: pi.zod.string().regex(digest),
-        assignment_id: pi.zod.string().regex(id),
-        attempt: pi.zod.string().regex(ordinal),
-        gate: pi.zod.string().regex(id),
-        round: pi.zod.string().regex(ordinal),
-        review_scope: pi.zod.string().regex(id),
-        review_pair_id: pi.zod.string().regex(digest).optional(),
-        review_binding_id: pi.zod.string().regex(digest),
-        dispatch: pi.zod.string().regex(reviewPath),
-        verdict: pi.zod.string().regex(reviewPath),
-        audit_manifest: pi.zod.string().regex(reviewPath).optional(),
-      }),
-      async execute(_toolCallId, params, _signal, _update, ctx) {
+      description: 'Continue contextual Reviewer A using only the new dispatch path. The factory verifies the settled predecessor and live session. Never repeat an ambiguous submission.',
+      parameters: pi.zod.object({ dispatch: pi.zod.string().regex(reviewPath) }),
+      async execute(_toolCallId, { dispatch }, _signal, _update, ctx) {
         parentTrace();
-        const expected = await checkRoundDispatch(ctx.cwd, { ...params, assignment_role: 'reviewer', review_mode: 'contextual' });
-        let dispatchDigest: string | undefined;
-        if (await hasStructuredPrefix(expected.round) || await hasStructuredPrefix(params.dispatch)) {
-          const inspected = await inspectDispatch(ctx.cwd, params.dispatch);
-          if (inspected.model) throw new Error('An upgrade requires a new worker with the reserved model');
-          dispatchDigest = inspected.sha256;
-          if (inspected.round_record !== expected.round || inspected.record !== process.env.SOFTWARE_FACTORY_DELIVERY_RECORD ||
-              inspected.run !== process.env.SOFTWARE_FACTORY_RUN_ID || inspected.ticket !== process.env.SOFTWARE_FACTORY_TICKET_ID ||
-              inspected.assignment_role !== 'reviewer' || inspected.review_mode !== 'contextual' ||
-              ['name', 'dispatch', 'assignment_id', 'gate', 'round', 'attempt', 'review_scope', 'review_binding_id', 'verdict']
-                .some(key => inspected[key] !== params[key as keyof typeof params])) {
-            throw new Error('Structured continuation conflicts with the verified dispatch');
-          }
-          params = { ...params, ...reviewPacket(inspected, params) };
+        const record = process.env.SOFTWARE_FACTORY_DELIVERY_RECORD;
+        if (!record) throw new Error('A verified delivery pin is required');
+        const inspected = await inspectDispatch(ctx.cwd, dispatch);
+        if (inspected.model) throw new Error('An upgrade requires a new worker with the reserved model');
+        if (inspected.record !== record || inspected.dispatch !== dispatch ||
+            inspected.run !== process.env.SOFTWARE_FACTORY_RUN_ID || inspected.ticket !== process.env.SOFTWARE_FACTORY_TICKET_ID ||
+            inspected.assignment_role !== 'reviewer' || inspected.review_mode !== 'contextual') {
+          throw new Error('Expected a contextual review dispatch for this delivery pin');
         }
-        if (!params.review_pair_id) throw new Error('Missing review pair');
-        const result = await continueReview(ctx.cwd, { ...params, review_pair_id: params.review_pair_id },
-          async () => JSON.parse(await herdr(['agent', 'get', params.pane])).result.agent,
-          async assignment => observeLaunch(reviewAttributes(assignment), async prompting => {
-            if (dispatchDigest) await inspectDispatch(ctx.cwd, params.dispatch, dispatchDigest);
-            else reserveAttempt(expected, params.name, params.assignment_id);
+        const { name, assignment_id, attempt, gate, round, review_scope, review_binding_id, verdict } = inspected;
+        const expected = await checkRoundDispatch(ctx.cwd, { ...inspected, dispatch });
+        if (expected.round !== inspected.round_record) throw new Error('Unexpected contextual round');
+        const result = await continueReview(ctx.cwd, { name, assignment_id, attempt, gate, round, review_scope,
+          review_binding_id, dispatch, verdict, ...reviewPacket(inspected, {}) },
+          async pane => JSON.parse(await herdr(['agent', 'get', pane])).result.agent,
+          async (assignment, pane) => observeLaunch(reviewAttributes(assignment), async prompting => {
+            await inspectDispatch(ctx.cwd, dispatch, inspected.sha256);
             prompting();
-            try { await herdr(['agent', 'prompt', params.pane, reviewPrompt(assignment)]); }
-            catch (error) { throw new Error(`Contextual reviewer ${params.name}: ${detail(error)}; inspect before retrying`); }
+            try { await herdr(['agent', 'prompt', pane, reviewPrompt(assignment)]); }
+            catch (error) { throw new Error(`Contextual reviewer ${name}: ${detail(error)}; inspect before retrying`); }
           }));
         return { content: [{ type: 'text', text: JSON.stringify(result) }] };
       },

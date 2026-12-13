@@ -9,8 +9,8 @@ export type ReviewParams = {
   review_pair_id: string; review_binding_id: string; dispatch: string; verdict: string; audit_manifest?: string;
   restart_from?: string; restart_approval?: string; preceding_verdict_digest?: string;
 };
-type NextParams = ReviewParams & { pane: string; host_session_id: string;
-  preceding_assignment_id: string; preceding_attempt: string; preceding_verdict_digest: string };
+type NextParams = ReviewParams & { pane?: string; host_session_id?: string;
+  preceding_assignment_id?: string; preceding_attempt?: string };
 type Assignment = ReviewParams & { run: string; ticket: string; series: string; dispatch_digest: string; host_start: string;
   audit_digest?: string; preceding_assignment_id?: string; preceding_attempt?: string; preceding_reservation_digest?: string;
   restart_reason?: 'pane_lost' | 'owner_approved'; restart_approval_digest?: string };
@@ -118,12 +118,13 @@ function latest(dir: string, a: Assignment) {
   }
 }
 
-function checkPredecessor(root: string, previous: Reservation, verdictDigest?: string, allowUnsettledOriginal = false) {
+function checkPredecessor(root: string, previous: Reservation, verdictDigest?: string, allowUnsettledOriginal = false, useSettlement = false) {
   const p = previous.assignment;
   checkInputs(root, p);
   const path = settledPath(dirname(previous.path), p.assignment_id, p.attempt);
   const receipt = absent(path) ? undefined : read<Receipt>(fileIn(dirname(path), path));
   if (receipt && receipt.reservationDigest !== previous.digest) throw new Error('Contextual predecessor reservation did not verify');
+  if (useSettlement && verdictDigest === undefined) verdictDigest = receipt?.verdictDigest;
   if (receipt?.verdictDigest || verdictDigest || !absent(p.verdict)) {
     if (!verdictDigest || (receipt ? receipt.verdictDigest !== verdictDigest : !allowUnsettledOriginal) ||
         sha(fileIn(root, p.verdict)) !== verdictDigest) {
@@ -269,29 +270,32 @@ export async function prepareReview(cwd: string, params: ReviewParams, paneLost?
   return { path, assignment: a, digest: hash(reserve(path, a)) };
 }
 
-export async function continueReview(cwd: string, params: NextParams, getAgent: () => Promise<Identity>, submit: (a: Assignment) => Promise<void>) {
+export async function continueReview(cwd: string, params: NextParams, getAgent: (pane: string) => Promise<Identity>, submit: (a: Assignment, pane: string) => Promise<void>) {
   const { assignment: a, dir, root } = review(cwd, params);
   checkUnwritten(dir, a);
-  const agent = await getAgent();
   const { previous, start } = latest(dir, a);
   const p = previous.assignment;
-  if (p.assignment_id !== params.preceding_assignment_id || p.attempt !== params.preceding_attempt || !digest.test(params.preceding_verdict_digest) ||
+  if ((params.preceding_assignment_id !== undefined && p.assignment_id !== params.preceding_assignment_id) ||
+      (params.preceding_attempt !== undefined && p.attempt !== params.preceding_attempt) ||
       a.name !== p.name || p.assignment_id === a.assignment_id || Number(p.round) >= Number(a.round) || !follows(a, p)) {
     throw new Error('Latest contextual predecessor did not verify');
   }
-  const receipt = checkPredecessor(root, previous, params.preceding_verdict_digest);
   const host = reviewHost(start);
-  if (!receipt || !host || receipt.hostDigest !== hash(JSON.stringify(host)) || host.pane !== params.pane || host.session !== params.host_session_id ||
-      host.workspace !== process.env.HERDR_WORKSPACE_ID || !agentMatches(host, agent) ||
+  const agent = host && await getAgent(host.pane);
+  const receipt = checkPredecessor(root, previous, params.preceding_verdict_digest, false, true);
+  if (!receipt?.verdictDigest || !digest.test(receipt.verdictDigest) || !host || receipt.hostDigest !== hash(JSON.stringify(host)) ||
+      (params.pane !== undefined && host.pane !== params.pane) ||
+      (params.host_session_id !== undefined && host.session !== params.host_session_id) ||
+      host.workspace !== process.env.HERDR_WORKSPACE_ID || !agent || !agentMatches(host, agent) ||
       processState(host.instance) !== 'live' || !absent(`${start.path}.invalidated`)) {
     throw new Error('Contextual reviewer is not the recorded settled host session');
   }
   checkUnwritten(dir, a);
   a.host_start = start.path;
   // A predecessor is single-use. Keep this reservation even if prompt acceptance is ambiguous.
-  const reservation = linkPredecessor(a, previous, params.preceding_verdict_digest);
+  const reservation = linkPredecessor(a, previous, receipt.verdictDigest);
   reserve(reservation, a);
-  await submit(a);
+  await submit(a, host.pane);
   return { name: host.name, pane: host.pane, host_session_id: host.session, review_series_id: a.series,
     review_pair_id: a.review_pair_id, review_reservation: reservation };
 }
