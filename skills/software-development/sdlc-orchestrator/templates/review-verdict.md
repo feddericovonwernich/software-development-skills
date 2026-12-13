@@ -2,10 +2,10 @@
 
 Independently examine the assigned requirements, exact artifact and technical evidence. Decide whether each criterion holds and explain why. Do not edit reviewed artifacts, evidence, round records, other outcomes or feedback. Light uses one independent reviewer per round.
 
-Use the generated command in your dispatch, not a custom script or `artifact publish`:
+Use `factory_assignment_context` to inspect the assignment and `factory_submit_verdict` to record your decision, including when blocked. Use `factory_capture_evidence` for observations that must survive teardown. CLI fallback:
 
 ```sh
-factory --root "$WORKTREE" artifact verdict "$DISPATCH" --verdict "$VERDICT" --body body.md --evidence evidence.json
+factory --root "$WORKTREE" artifact verdict "$DISPATCH" --verdict "$VERDICT" --body body.md --evidence-ref "$RETAINED_PATH"
 ```
 
 Choose explicitly; there is no default:
@@ -14,7 +14,7 @@ Choose explicitly; there is no default:
 - `REQUEST_CHANGES`: review is complete but corrections are required. This is not approval.
 - `BLOCKED`: inputs prevent a merits decision. Identify the missing evidence, access or decision in Blockers.
 
-Use a JSON array of captured evidence records from the reviewed binding, preserving producer values. If blocked, include available records or omit `--evidence` if none. Only for architecture or tests/plan with no applicable technical evidence, substitute `--evidence-not-applicable "specific reason"`; explain why and cite retained requirements and design or plan.
+Cite retained files from the reviewed binding with `--evidence-ref PATH` (delivery-root-relative) or attach raw observations with `--evidence-file FILE`; repeat either as needed. If blocked, include available evidence or omit it if none. Only for architecture or tests/plan with no applicable technical evidence, substitute `--evidence-not-applicable "specific reason"`; explain why and cite retained requirements and design or plan.
 
 The CLI derives the immutable destination, identity, status, approval fields and session provenance. Never transcribe paths, hashes or identity into publication fields or body. Reply with the returned path and status only.
 

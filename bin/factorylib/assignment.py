@@ -388,7 +388,9 @@ def _attempt(value):
 
 
 def register(parser):
+    from . import _submission
     actions = parser.add_subparsers(required=True)
+    _submission.register(actions)
     action = actions.add_parser('reconcile')
     action.add_argument('round_file')
     action.set_defaults(handler=reconcile_round)

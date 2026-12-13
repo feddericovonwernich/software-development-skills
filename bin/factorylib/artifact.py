@@ -5,6 +5,7 @@ import json
 from pathlib import Path, PurePosixPath
 import re
 
+from . import _submission
 from ._layout import layout
 from ._records import publish, render
 from .core import Failure, load_note
@@ -216,23 +217,31 @@ def _publish(args):
 
 
 def _verdict(args):
-    from .dispatch import _registered
     from .handoff import _REVIEWERS
-    dispatch, paths, opened = _registered(args)
+    dispatch, paths, root = _submission.registered(args)
     if dispatch['role'] not in _REVIEWERS:
         raise Failure('invalid_dispatch', 'Verdicts require a reviewer dispatch')
+    body = _read_body(args.body)
+    if not body.strip():
+        raise Failure('invalid_verdict', 'Verdict body must not be blank')
+    evidence = _read_evidence(args.evidence)
+    if not isinstance(evidence, list) or (args.evidence_not_applicable is not None and
+                                         (evidence or args.evidence_file or args.evidence_ref)):
+        raise Failure('invalid_evidence', 'Supply evidence records or an exception, not both')
+    evidence.extend(_submission.collect(args, root, paths))
     fields = {key: dispatch[key] for key in _IDENTITY}
     fields.update(verdict=args.verdict, status='BLOCKED' if args.verdict == 'BLOCKED' else 'COMPLETE',
-                  evidence=_read_evidence(args.evidence))
+                  evidence=evidence)
     if args.evidence_not_applicable is not None:
         fields['evidence_not_applicable'] = args.evidence_not_applicable
     if args.verdict == 'APPROVED':
         fields.update(approved_binding=fields['binding'], approved_decision=fields['decision'])
-    return _publish_outcome(Path(opened['delivery_root']), paths, fields, _read_body(args.body))
+    return _publish_outcome(root, paths, fields, body, retry=True)
 
 
-def _publish_outcome(root, paths, fields, body):
+def _publish_outcome(root, paths, fields, body, *, retry=False):
     from .handoff import _REVIEWERS, _validate_verdict
+    _submission.check_worker(fields)
     target = Path(paths['outcome'])
     if fields['role'] in _REVIEWERS:
         _validate_verdict(fields, body, root)
@@ -246,19 +255,17 @@ def _publish_outcome(root, paths, fields, body):
         current.mkdir(exist_ok=True)
     try:
         with locked(Path(paths['round']).parent):
-            settlement = Path(paths['dispatch'] + '.settled.md')
-            if settlement.exists() or settlement.is_symlink():
-                raise Failure('launch_conflict', 'Cannot publish for a retired assignment')
+            _submission.active(paths)
             text = render(fields, body)
             publish(target, text)
     except FileExistsError:
         raise Failure("already_exists", "Published artifacts are immutable") from None
     except OSError:
         raise Failure("artifact_write", "Artifact publication failed") from None
-    result = {"path": target.relative_to(root).as_posix()}
+    result = {'path': target.relative_to(root).as_posix(), 'outcome': str(target),
+              'status': fields.get('status'), 'sha256': hashlib.sha256(text.encode('utf-8')).hexdigest()}
     if fields['role'] in _REVIEWERS:
-        result.update(outcome=str(target), status=fields['status'], verdict=fields['verdict'],
-                      sha256=hashlib.sha256(text.encode('utf-8')).hexdigest())
+        result['verdict'] = fields['verdict']
     return result
 
 
@@ -276,5 +283,7 @@ def register(parser):
     action.add_argument('--verdict', choices=('APPROVED', 'REQUEST_CHANGES', 'BLOCKED'), required=True)
     action.add_argument('--body', required=True)
     action.add_argument('--evidence', help='JSON array file of captured evidence records')
+    action.add_argument('--evidence-file', type=Path, action='append', default=[])
+    action.add_argument('--evidence-ref', action='append', default=[])
     action.add_argument('--evidence-not-applicable', metavar='REASON')
     action.set_defaults(handler=_verdict)

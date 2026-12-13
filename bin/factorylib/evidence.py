@@ -67,20 +67,22 @@ def _round_dir(record, relative, leaf, worktree):
 
 def capture(args):
     root, directory, target, _ = _round_dir(args.record, args.relative_dest, "evidence", args.root)
-    source = Path(args.source)
+    return _capture(root, directory, Path(args.source), target)
+
+
+def _capture(root, directory, source, target=None):
+    _reject_symlinks(directory, "Evidence directory contains a symlink")
     _reject_symlinks(source, "Evidence source contains a symlink")
     if not source.is_file():
         raise Failure("invalid_source", "Evidence source must be a regular file")
-    current = root
-    for part in target.relative_to(root).parts[:-1]:
-        current /= part
-        current.mkdir(exist_ok=True)
+    parent = target.parent if target else directory
+    parent.mkdir(parents=True, exist_ok=True)
     if directory.is_symlink() or not directory.is_dir():
         raise Failure("unsafe_path", "Pinned evidence directory is unavailable")
     temporary = None
     digest = hashlib.sha256()
     try:
-        with tempfile.NamedTemporaryFile(mode="wb", dir=target.parent, delete=False) as output:
+        with tempfile.NamedTemporaryFile(mode="wb", dir=parent, delete=False) as output:
             temporary = Path(output.name)
             with source.open("rb") as original:
                 for chunk in iter(lambda: original.read(65536), b""):
@@ -88,9 +90,19 @@ def capture(args):
                     output.write(chunk)
             output.flush()
             os.fsync(output.fileno())
-        os.link(temporary, target)
-    except FileExistsError:
-        raise Failure("already_exists", "Evidence originals are immutable") from None
+        automatic = target is None
+        if automatic:
+            target = directory / digest.hexdigest() / source.name
+            _reject_symlinks(target, "Evidence destination contains a symlink")
+            target.parent.mkdir(exist_ok=True)
+        try:
+            os.link(temporary, target)
+        except FileExistsError:
+            if not automatic or target.is_symlink() or not target.is_file():
+                raise Failure("already_exists", "Evidence originals are immutable") from None
+            with target.open('rb') as retained:
+                if hashlib.file_digest(retained, 'sha256').digest() != digest.digest():
+                    raise Failure('digest_mismatch', 'Retained evidence has changed')
     except OSError:
         raise Failure("evidence_write", "Evidence capture failed") from None
     finally:
