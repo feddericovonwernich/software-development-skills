@@ -89,7 +89,20 @@ def init(args):
         if args.factory_run and data['factory_run'] != str(Path(args.factory_run).absolute()):
             raise Failure('invalid_layout', 'Pinned factory run must match')
     else:
-        options = ['--factory-run', str(Path(args.factory_run).absolute())] if args.factory_run else []
+        options = []
+        if args.factory_run:
+            from .assignment import inspect_ticket
+            from .journal import _check_launch, _open
+            index = Path(args.factory_run).absolute()
+            options = ['--factory-run', str(index)]
+            layout('factory', args.run, args.ticket, str(index))
+            # A locator is itself launch evidence and prevents subsequent journal pinning.
+            if _open(index, vars(args), allow_legacy=True) is not None:
+                ticket = inspect_ticket(SimpleNamespace(root=index.parents[4], worktree=str(args.root),
+                                        factory_run=str(index), run=args.run, ticket=args.ticket, attempt=1))
+                _check_launch(ticket)
+                if ticket['orchestrator'] != args.owner:
+                    raise Failure('dispatch_identity', 'Use the assigned ticket orchestrator as owner')
         if args.planning_root:
             options.extend(['--planning-root', args.planning_root])
         data = layout('pin', args.run, args.ticket, str(args.root), *options)

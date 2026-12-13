@@ -127,6 +127,10 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         prepared = self.start()
         dispatch = Path(prepared['dispatch'])
         self.launch(1, status=1, violation='journal_conflict')
+        with patch.object(self, 'root', self.worktree):
+            self.cli('run', 'init', layout.RUN, self.ticket, '--factory-run', self.factory, '--owner', 'original',
+                     status=1, violation='journal_conflict')
+        self.assertFalse(Path(prepared['record']).exists())
         claim = Path(str(dispatch) + '.launch.json')
         claim.write_text('{}')
         self.cli(*self.pin, status=1, violation='launch_conflict')
