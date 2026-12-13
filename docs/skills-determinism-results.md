@@ -28,10 +28,10 @@ The [audit](skills-determinism-audit.md) counted 39 deterministic, 32 hybrid and
 
 The entry files and workflow shrank **20.9%**, below the plan's 35–50% directional target. All skill Markdown shrank **7.5%**. Bytes include policy and examples, not just procedures. The second count includes references and templates but excludes the separately installed [record](factory-records.md) and closure guides.
 
-The reviewed commit `67129f7a1159bcfdf44033947890b860f848c1a3` measured 119,700 and 217,597 bytes respectively. “After” includes dispatch-bound verdicts, answer binding and blocked handoffs, identified by the checksum-list SHA-256 `240ea5bc22a7f06346f78ae8e394f708c3c100a073f8245d005e46de5ee343e2`. Reproduce from the source root (outputs file count, entry bytes, all Markdown bytes):
+The reviewed commit `67129f7a1159bcfdf44033947890b860f848c1a3` measured 119,700 and 217,597 bytes respectively. “After” measures `daec7a7500` (dispatch-bound verdicts, answer binding and blocked handoffs), before the engineering constitution. Its checksum-list SHA-256 is `240ea5bc22a7f06346f78ae8e394f708c3c100a073f8245d005e46de5ee343e2`. Compare those revisions and the current checkout from the source root (file count, entry bytes, all Markdown bytes):
 
 ```sh
-for rev in 398b94e 67129f7a1159bcfdf44033947890b860f848c1a3; do
+for rev in 398b94e 67129f7a1159bcfdf44033947890b860f848c1a3 daec7a7500; do
   git ls-tree -rl "$rev" skills/software-development |
     awk '/\.md$/ {all+=$4} /\/SKILL.md$|\/sdlc-orchestrator\/workflow.md$/ {n++;entry+=$4} END{print n,entry,all}'
 done

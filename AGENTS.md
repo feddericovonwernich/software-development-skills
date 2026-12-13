@@ -2,6 +2,8 @@
 
 This repository contains reusable software-development skills and a local software factory that coordinates OMP agents through Herdr. See [README.md](README.md) for installation, updates, startup, and Langfuse access.
 
+Before changing the factory or diagnosing a blocker, read the [Software Factory Engineering Constitution](skills/software-development/software-factory-orchestrator/references/engineering-constitution.md). Keep judgment with people and models. Move repeatable mechanics into shared tooling, enforce invariants and design safe recovery rather than relying on longer prompts.
+
 ## Where to look
 
 - `skills/software-development/`: canonical skills, with each skill's `SKILL.md` and supporting templates or references.

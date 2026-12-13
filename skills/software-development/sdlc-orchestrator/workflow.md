@@ -196,6 +196,8 @@ Before any review, validate the exact dispatch, original upstream handoff, recor
 
 Report concrete process friction only. Authorize one output-only file `<feedback-root>/<assignment-id>.md` per assignment, with a ticket-scoped unique ID including the attempt. The factory supplies an absolute shared ignored root; standalone uses its own ignored run-root `feedback/`. Create the file only when recording an observation. Each entry records a stable `<assignment-id>:<sequence>`, actor/role, run and ticket, observation, impact, affected instruction or tool, and optional suggestion. Preserve originals; silence is neither a report of no friction nor a delivery blocker. Do not track missing files or invent entries.
 
+When suggesting a fix, use the [factory blocker questions](../software-factory-orchestrator/references/engineering-constitution.md#diagnose-the-class-of-failure) to distinguish a missing decision from mechanics the factory should handle. Keep the suggestion optional and separate from observed facts.
+
 Keep feedback out of reviewed bindings and fresh-review inputs, including links. A reviewer may write only their own feedback. Dispatched participants do not create, number, or implement proposals. Do not record secrets.
 
 Hand original feedback paths to the factory. Without a parent, follow [feedback and resume](../software-factory-orchestrator/SKILL.md#feedback-and-resume) and the project constitution and PI template.
