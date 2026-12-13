@@ -1,0 +1,69 @@
+import os
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+import test_factory_question as question
+import test_factory_round as rounds
+import test_factory_run_layout as layout
+
+
+class CheckoutAccessTest(unittest.TestCase):
+    git = layout.FactoryRunLayoutTest.git
+    paths = layout.FactoryRunLayoutTest.layout
+    cli = rounds.FactoryRoundTest.factory
+
+    def setUp(self):
+        layout.FactoryRunLayoutTest.setUp(self)
+        self.root = self.worktree
+        self.record = self.factory.parent / layout.TICKET / 'delivery.json'
+        self.env = {'SOFTWARE_FACTORY_COMPONENT': 'ticket_orchestrator',
+                    'SOFTWARE_FACTORY_DELIVERY_RECORD': str(self.record),
+                    'SOFTWARE_FACTORY_RUN_ID': layout.RUN, 'SOFTWARE_FACTORY_TICKET_ID': layout.TICKET,
+                    'SOFTWARE_FACTORY_ATTEMPT': '1'}
+
+    def test_dispatch_uses_only_the_assigned_pin_and_planning_checkout(self):
+        self.record.parent.mkdir()
+        dispatch = question.FactoryQuestionTest.dispatch(self, 1)
+        pin = self.paths('pin', layout.RUN, layout.TICKET, self.worktree, '--factory-run', self.factory)
+        original = self.record.read_bytes()
+        init = ('run', 'init', layout.RUN, layout.TICKET, '--owner', 'worker-1')
+        self.cli(*init, status=1, violation='invalid_layout')  # even outside the launch session
+        with patch.dict(os.environ, self.env):
+            self.cli(*init, status=1, violation='dispatch_identity')
+            self.cli(*init, '--record', self.factory, status=1, violation='dispatch_identity')
+            self.cli('run', 'inspect', self.record, '--attempt', '2', status=1, violation='dispatch_identity')
+            self.paths('pin', 'other', layout.TICKET, self.worktree, failure='already assigned')
+            self.assertFalse(Path(pin['ticket_run']).exists())
+            self.assertFalse((Path(pin['delivery_root']) / 'layout.json').exists())
+            access = self.cli('run', 'inspect', self.record)['access']
+            self.assertEqual(access['dispatch'], str(dispatch))
+            self.assertEqual(access['planning']['root'], str(self.planning))
+            self.assertEqual(access['delivery']['root'], str(self.worktree))
+            self.assertIn('ticket transition', access['planning']['operations'])
+            self.assertIn('assignment block-ticket', access['delivery']['operations'])
+            self.assertEqual(access['planning']['writes']['outcome'], str(self.record.parent / 'outcome-01.md'))
+            self.assertEqual(access['planning']['writes']['feedback'], str(self.factory.parent.parent / 'feedback/ticket-1.md'))
+            self.assertEqual(self.cli(*init, '--record', self.record)['access'], access)
+            self.assertEqual(self.record.read_bytes(), original)
+            self.cli('ticket', 'validate', 'demo', layout.TICKET, status=1, violation='invalid_layout')
+            self.root = self.planning
+            self.cli('ticket', 'validate', 'demo', 'OTHER', status=1, violation='dispatch_identity')
+            body = self.root / 'question.md'
+            body.write_text('Which base?')
+            scope = (self.factory, layout.RUN, layout.TICKET)
+            args = ('--assignment', 'ticket-1', '--body', body)
+            self.cli('question', 'create', *scope, '--writer', 'worker-1', *args)
+            self.cli('question', 'answer', *scope, '1', '--writer', 'factory', *args, status=1, violation='dispatch_identity')
+            self.assertFalse((self.record.parent / 'answer-01.md').exists())
+
+    def test_standalone_pin_is_not_a_factory_locator(self):
+        record = self.paths('pin', layout.RUN, layout.TICKET, self.worktree, '--planning-root', self.planning)['record']
+        args = ('run', 'init', layout.RUN, layout.TICKET, '--record', record)
+        with patch.dict(os.environ, {**self.env, 'SOFTWARE_FACTORY_DELIVERY_RECORD': record}):
+            self.cli(*args, status=1, violation='invalid_layout')
+            del os.environ['SOFTWARE_FACTORY_DELIVERY_RECORD']
+            self.cli('run', 'init', 'another', layout.TICKET, status=1, violation='dispatch_identity')
+        access = self.cli(*args)['access']
+        self.assertEqual(access['planning']['root'], str(self.planning))
+        self.assertNotIn('outcome', access['planning']['writes'])

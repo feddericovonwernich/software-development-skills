@@ -5,6 +5,7 @@ sys.dont_write_bytecode = True
 import argparse
 import importlib
 import json
+import os
 from pathlib import Path
 import pkgutil
 
@@ -32,6 +33,18 @@ def main():
                     domains.add_parser(module.name, allow_abbrev=False))
         args = parser.parse_args()
         args.root = args.root.resolve()
+        if (os.environ.get('SOFTWARE_FACTORY_COMPONENT') == 'ticket_orchestrator'
+                and args.domain in ('project', 'intake', 'ticket', 'question')):
+            from factorylib._layout import layout
+            pin = layout('open', os.environ.get('SOFTWARE_FACTORY_DELIVERY_RECORD', ''))
+            if str(args.root) != pin['planning_root']:
+                raise Failure('invalid_layout', 'Use the pinned planning checkout for this operation')
+            if args.domain == 'ticket' and args.id != pin['ticket']:
+                raise Failure('dispatch_identity', 'Use the assigned planning ticket')
+            if args.domain == 'question':
+                from factorylib.question import create
+                if args.handler is not create or any(getattr(args, key) != pin[key] for key in ('factory_run', 'run', 'ticket')):
+                    raise Failure('dispatch_identity', 'Only question create for the assigned ticket is permitted')
         data = args.handler(args)
         report = data if isinstance(data, dict) and {'ok', 'violations', 'judgment_required', 'data'} <= data.keys() else result(data)
         status = 0 if report['ok'] and not report['violations'] else 1

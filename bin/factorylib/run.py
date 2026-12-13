@@ -1,6 +1,7 @@
 """Pin, inspect, and validate delivery runs on resume."""
 
 import hashlib
+import os
 from pathlib import Path
 import re
 
@@ -14,8 +15,40 @@ from .retry import _lock, _records, _state
 from .round import check_ordinal, locked, record_decision, replace, route, validate_history
 
 
+def _access(data, planning, attempt=None):
+    writes = {'ticket': planning['path'] if planning else None}
+    access = {
+        'planning': {'root': data['planning_root'], 'operations': ['project inspect', 'intake validate',
+                     'ticket validate', 'ticket transition'], 'writes': writes},
+        'delivery': {'root': data['worktree'], 'operations': ['run', 'round', 'dispatch', 'artifact', 'binding',
+                     'evidence', 'handoff', 'review', 'gate', 'retry', 'hold', 'closure', 'assignment reconcile']},
+    }
+    if data['factory_run']:
+        if os.environ.get('SOFTWARE_FACTORY_COMPONENT') == 'ticket_orchestrator':
+            assigned = os.environ.get('SOFTWARE_FACTORY_ATTEMPT', '1')
+            if attempt and attempt != assigned:
+                raise Failure('dispatch_identity', 'Attempt differs from the ticket dispatch')
+            attempt = assigned
+        paths = layout('factory', data['run'], data['ticket'], data['factory_run'], '--attempt', attempt or '1')
+        access['planning']['operations'] += ['assignment inspect-ticket', 'question create']
+        access['delivery']['operations'].append('assignment block-ticket')
+        access['dispatch'] = paths['dispatch']
+        access['feedback_root'] = paths['feedback']
+        writes.update(outcome=paths['outcome'], question='question create', feedback=None)
+        dispatch = Path(paths['dispatch'])
+        if dispatch.is_file() and (raw := dispatch.read_bytes()).startswith(b'---'):
+            fields, _ = load_note(dispatch, raw=raw)
+            assignment = component(fields.get('assignment'))
+            writes['feedback'] = str(Path(paths['feedback']) / f'{assignment}.md')
+    return {**data, 'access': access}
+
+
 def init(args):
     component(args.owner)
+    assigned = os.environ.get('SOFTWARE_FACTORY_DELIVERY_RECORD')
+    if (os.environ.get('SOFTWARE_FACTORY_COMPONENT') == 'ticket_orchestrator' or assigned) and (
+            not args.record or str(Path(args.record).absolute()) != assigned):
+        raise Failure('dispatch_identity', 'Use run init --record with the assigned delivery record')
     if args.record:
         data = layout('open', str(Path(args.record).absolute()), '--worktree', str(args.root))
         if data['run'] != args.run or data['ticket'] != args.ticket:
@@ -46,12 +79,14 @@ def init(args):
                 history.append(owner_record(data, latest, 0))
             if history[-1]['owner'] != args.owner:
                 raise Failure('dispatch_identity', 'Use the assigned ticket orchestrator as owner')
+    planning = planning_requirements(data)
+    opened = _access(data, planning, str(latest) if history else None)
     publish(Path(data['ticket_run']), render({'run': data['run'], 'ticket': data['ticket'],
                                               'record': data['record'], 'owner': history[0]['owner'] if history else args.owner,
                                               'ownership': history,
-                                              'planning': planning_requirements(data),
+                                              'planning': planning,
                                               'routes': [], 'renewals': [], 'rounds': [], 'reports': []}, body))
-    return data
+    return opened
 
 
 def handover(args):
@@ -117,7 +152,8 @@ def set_route(args):
 
 
 def inspect(args):
-    return layout('open', str(Path(args.record).resolve()), '--worktree', str(args.root))
+    data = layout('open', str(Path(args.record).absolute()), '--worktree', str(args.root))
+    return _access(data, planning_requirements(data), args.attempt)
 
 
 def _retry_status(root, judgments, violations):
@@ -304,6 +340,7 @@ def register(parser):
     action.set_defaults(handler=set_route)
     action = actions.add_parser('inspect')
     action.add_argument('record')
+    action.add_argument('--attempt')
     action.set_defaults(handler=inspect)
     action = actions.add_parser('resume-check')
     action.add_argument('record')

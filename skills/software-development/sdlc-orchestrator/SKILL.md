@@ -18,6 +18,8 @@ From the planning checkout, first run only:
 
 For a source checkout use `<factory-source>/bin/factory` instead; from elsewhere pass the planning checkout as `--root PLANNING`.
 
+For dispatched delivery, use the assigned executable and `factory --root WORKTREE run inspect RECORD` first. Route operations by the returned [checkout access map](references/run-layout.md#checkout-access), not by the current directory. Use only the assigned factory pin, never standalone initialization or binding.
+
 On a decisive structural violation, stop and report the specific blocker; do not claim an exhaustive review or load the full workflow just to provide that negative answer. A successful check never establishes readiness, approval or authorization.
 
 For a positive readiness judgment, full delivery, resume or any mutation, first load and follow the complete [shared SDLC workflow](workflow.md), its required policies and source context, including preflight, dispatch and review contracts, light and full paths, special gates and closure. Resolve its template and reference links relative to that document.

@@ -183,6 +183,12 @@ test.each([
         pane: 'w7:p1', worktree: fixture!.worktree, delivery: { record: fixture!.record, delivery_root: fixture!.root,
           ticket_run: join(fixture!.root, 'ticket-run.md'), verification: join(fixture!.root, 'final-verification-report.md') } });
       expect(launch.delivery).not.toHaveProperty('ledger');
+      expect(launch.delivery.access).toMatchObject({
+        planning: { root: fixture.planning, writes: { outcome: join(dirname(fixture.record), 'outcome-01.md') } },
+        delivery: { root: fixture.worktree }, dispatch: fixture.dispatch,
+      });
+      expect(command).toContain(JSON.stringify(launch.delivery.access));
+      expect(command).toContain('Never initialize or bind standalone');
       expect(calls[0]).toEqual(['herdr', 'worktree', 'create', '--cwd', params.repository, '--branch', params.branch, '--base', params.base, '--label', params.name, '--no-focus']);
       expect(command).toContain("/state with '\\''quote");
       expect(command).toContain(`SOFTWARE_FACTORY_DELIVERY_RECORD=${fixture!.record}`);
@@ -300,7 +306,8 @@ test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'wrong-repository', '
     expect(calls.filter(call => call[2] === 'split')).toHaveLength(1);
     expect(calls.filter(call => call[2] === 'prompt')).toHaveLength(1);
     expect(JSON.parse(response.content[0].text)).toMatchObject({ name: 'ticket_b', ticket: 'PAY-1', workspace: 'w7',
-      pane: 'w7:p2', worktree: fixture.worktree, delivery: { record: fixture.record } });
+      pane: 'w7:p2', worktree: fixture.worktree, delivery: { record: fixture.record,
+        access: { dispatch: fixture.dispatch, planning: { writes: { outcome: join(dirname(fixture.record), 'outcome-02.md') } } } } });
     const split = calls.find(call => call[1] === 'pane' && call[2] === 'split')!;
     expect(split).toContain('w7:p1');
     expect(split).toContain(fixture.worktree);
@@ -311,6 +318,18 @@ test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'wrong-repository', '
   }
   span.end();
   await provider.shutdown();
+});
+
+test('dispatched ticket sessions cannot bind standalone, even if the locator is missing', () => {
+  process.env.SOFTWARE_FACTORY_COMPONENT = 'ticket_orchestrator';
+  delete process.env.SOFTWARE_FACTORY_DELIVERY_RECORD;
+  delete process.env.SOFTWARE_FACTORY_TRACEPARENT;
+  const names = new Set<string>();
+  const schema = { regex: () => schema, min: () => schema, optional: () => schema };
+  factory({ on: () => {}, registerTool: ({ name }: { name: string }) => names.add(name),
+    zod: { object: () => ({}), string: () => schema } } as unknown as Parameters<typeof factory>[0]);
+  expect(names.has('factory_telemetry')).toBe(true);
+  expect(names.has('factory_bind_delivery')).toBe(false);
 });
 
 test.each(['missing', 'mismatched', 'matched', 'ambiguous-create'])('standalone contextual dispatch handles %s startup', async acknowledgment => {

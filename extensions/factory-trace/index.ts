@@ -306,7 +306,7 @@ export default function (pi: ExtensionAPI) {
     }
   }
 
-  if (component !== 'worker') {
+  if (component === 'factory_orchestrator') {
     pi.registerTool({
       name: 'factory_bind_delivery',
       label: 'Bind standalone delivery run',
@@ -325,6 +325,8 @@ export default function (pi: ExtensionAPI) {
         return { content: [{ type: 'text', text: JSON.stringify(delivery) }] };
       },
     });
+  }
+  if (component !== 'worker') {
     pi.registerTool({
       name: 'factory_telemetry',
       label: 'Record factory workflow telemetry',
@@ -598,13 +600,22 @@ export default function (pi: ExtensionAPI) {
         try {
           if (structured && !navigation) await verifyTicket(worktree);
           navigation ??= await layout<LayoutNavigation>('pin', run, params.ticket, worktree, '--factory-run', params.factory_run);
+          const delivery = await ticketCommand(worktree, 'run', 'inspect', navigation.record, '--attempt', attempt);
+          if (delivery.planning_root !== ctx.cwd || delivery.factory_run !== params.factory_run ||
+              delivery.record !== planned.record || delivery.worktree !== worktree) {
+            throw new Error('Delivery checkout or planning association differs from the dispatch');
+          }
           env.push(`SOFTWARE_FACTORY_DELIVERY_RECORD=${navigation.record}`);
-          const instructions = `Use the sdlc-herdr-orchestrator skill. Read its instructions at ${skill} and follow them for this session.`;
+          const instructions = `Use the sdlc-herdr-orchestrator skill. Read its instructions at ${skill} and follow them for this session. ` +
+            `Factory dispatch: use ${factory} with --root for the operation below. Open the existing pin with run inspect; ` +
+            `if the brief is absent use run init RUN TICKET --record RECORD --owner ${params.name}. Never initialize or bind standalone. ` +
+            `Planning writes only: authorized assigned ticket updates, question create, assigned outcome and own assignment feedback file. ` +
+            `Do not edit factory records or other tickets. Checkout access: ${JSON.stringify(delivery.access)}`;
           await startAgent(pane, params.name, `exec env ${env.map(quote).join(' ')} ${quote(wrapper)}${model} --append-system-prompt ${quote(instructions)}`);
           promptAttempted = true;
           prompting();
           await herdr(['agent', 'prompt', params.name, prompt(params.dispatch)]);
-          return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, ticket: params.ticket, workspace, pane, worktree, delivery: navigation }) }] };
+          return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, ticket: params.ticket, workspace, pane, worktree, delivery }) }] };
         } catch (error) {
           throw new Error(`Ticket ${params.ticket} in workspace ${workspace}, pane ${pane}, worktree ${worktree}: ${detail(error)}${promptAttempted ? '; inspect before retrying' : '; workspace and worktree preserved'}`);
         }
