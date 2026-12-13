@@ -25,6 +25,8 @@ Only the factory contacts the user. For a factory ticket use `factory --root PLA
 
 Publish the assigned original outcome on completion. Before returning `BLOCKED` after factory ownership, even for early preflight failure, follow the shared Blocked Gate and run `factory --root WORKTREE assignment block-ticket RECORD --attempt N --body FILE [--evidence FILE]` for that attempt. Describe the blocker and recovery in the report body; evidence is a JSON array of capture records (default `[]`). Both report and outcome are required; chat or a question cannot replace them. Report publication failure as a failed handoff.
 
+For a new or resumed brief, use `factory --root WORKTREE run brief RECORD --body FILE` to retain preflight, authority, acceptance and proof judgments. Keep body drafts in scratch. Never edit `ticket-run.md` directly.
+
 ## Dispatch and review
 
 Complete shared risk/capability preflight, including attribution, isolated fresh context and separate commit/push/PR authorizations. Record agent kinds, run identity and pane ownership. Use the [telemetry contract](../sdlc-orchestrator/references/telemetry.md); missing trace propagation or readiness leaves the affected gate open. Do not assume a pane or idle agent proves submission or approval.

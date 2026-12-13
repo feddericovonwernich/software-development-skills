@@ -519,12 +519,12 @@ export default function (pi: ExtensionAPI) {
     label: 'Start traced ticket orchestrator',
     description: 'Pin a round-first delivery worktree before launching. A replacement requires the original worktree, its workspace and pane, and a new attempt.',
     parameters: pi.zod.object({
-      name: pi.zod.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),
+      name: pi.zod.string().regex(/^[a-z][a-z0-9_-]{0,31}$/).optional(),
       ticket: pi.zod.string().min(1),
-      repository: pi.zod.string().min(1),
-      branch: pi.zod.string().min(1),
-      base: pi.zod.string().min(1),
-      dispatch: pi.zod.string().regex(reviewPath),
+      repository: pi.zod.string().min(1).optional(),
+      branch: pi.zod.string().min(1).optional(),
+      base: pi.zod.string().min(1).optional(),
+      dispatch: pi.zod.string().regex(reviewPath).optional(),
       factory_run: pi.zod.string().regex(reviewPath),
       model: pi.zod.string().regex(/^[\w.-]+\/[^\s\x00-\x1f\x7f]+$/).optional(),
       workspace: pi.zod.string().min(1).optional(),
@@ -534,34 +534,31 @@ export default function (pi: ExtensionAPI) {
       workflow_mode: pi.zod.string().regex(/^(light|full)$/).optional(),
       workflow_version: pi.zod.string().regex(id).optional(),
     }),
-    async execute(_toolCallId, params, _signal, _update, ctx) {
-      const identifiers = [params.workspace, params.pane, params.worktree];
+    async execute(_toolCallId, request, _signal, _update, ctx) {
+      const identifiers = [request.workspace, request.pane, request.worktree];
       if (identifiers.some(value => value !== undefined) && identifiers.some(value => !value)) throw new Error('Retry requires workspace, pane and worktree together');
-      return observeLaunch({ 'ticket.id': params.ticket, ...(params.attempt ? { attempt: Number(params.attempt) } : {}) }, async prompting => {
+      const attempt = request.attempt ?? '1';
+      return observeLaunch({ 'ticket.id': request.ticket, attempt: Number(attempt) }, async prompting => {
         const traceparent = parentTrace();
         const run = process.env.SOFTWARE_FACTORY_RUN_ID!;
-        const attempt = params.attempt ?? '1';
-        const planned = await layout<DispatchPaths & { record: string; feedback: string }>(
-          'factory', run, params.ticket, params.factory_run, '--attempt', attempt);
-        if (params.dispatch !== planned.dispatch || !await Bun.file(planned.dispatch).exists() ||
-            lstatSync(planned.outcome, { throwIfNoEntry: false })) throw new Error('Factory dispatch is missing, mismatched, or already has an outcome');
-        const structured = await hasStructuredPrefix(planned.dispatch);
-        let ticketAssignment: string | undefined;
-        const verifyTicket = async (tree?: string) => {
-          const inspected = await ticketCommand(ctx.cwd, 'assignment', 'inspect-ticket', params.factory_run, run,
-            params.ticket, '--attempt', attempt, ...(tree ? ['--worktree', tree] : []));
-          if (inspected.dispatch !== planned.dispatch || inspected.record !== planned.record ||
-              inspected.outcome !== planned.outcome || inspected.orchestrator !== params.name ||
-              inspected.repository !== params.repository || inspected.branch !== params.branch || inspected.base !== params.base ||
-              inspected.run !== run || inspected.ticket !== params.ticket || inspected.attempt !== Number(attempt)) {
-            throw new Error('Structured ticket dispatch conflicts with launch identity or paths');
-          }
-          if (typeof inspected.sha256 !== 'string') throw new Error('Missing ticket dispatch digest');
-          if (typeof inspected.assignment !== 'string' || !id.test(inspected.assignment)) throw new Error('Invalid ticket assignment');
-          ticketAssignment = inspected.assignment;
-          return inspected.sha256;
+        const inspection = ['assignment', 'inspect-ticket', request.factory_run, run, request.ticket, '--attempt', attempt, '--launch'];
+        const original = await ticketCommand(ctx.cwd, ...inspection);
+        const required = (key: string) => {
+          const value = original[key];
+          if (typeof value !== 'string' || !value) throw new Error(`Missing ticket ${key}`);
+          return value;
         };
-        const dispatchDigest = structured ? await verifyTicket() : undefined;
+        const pinned = { name: required('orchestrator'), repository: required('repository'), branch: required('branch'),
+          base: required('base'), dispatch: required('dispatch') };
+        for (const field of Object.keys(pinned) as (keyof typeof pinned)[]) {
+          if (request[field] !== undefined && request[field] !== pinned[field]) throw new Error(`Conflicting ticket ${field}`);
+        }
+        const params = { ...request, ...pinned, attempt };
+        const dispatchDigest = required('sha256');
+        const ticketAssignment = required('assignment');
+        if (!id.test(ticketAssignment) || !/^[a-z][a-z0-9_-]{0,31}$/.test(params.name)) throw new Error('Invalid ticket assignment');
+        const planned = { dispatch: params.dispatch, record: required('record'), outcome: required('outcome'), feedback: required('feedback') };
+        if (lstatSync(planned.outcome, { throwIfNoEntry: false })) throw new Error('Ticket already has an outcome');
         if (params.worktree ? attempt === '1' : attempt !== '1' || lstatSync(planned.record, { throwIfNoEntry: false })) {
           throw new Error('Ticket delivery is already assigned or is a retry; inspect the recorded attempt and worktree before launching');
         }
@@ -590,7 +587,7 @@ export default function (pi: ExtensionAPI) {
           navigation = await layout<LayoutNavigation>('open', planned.record, '--worktree', worktree);
           if (navigation.run !== run || navigation.ticket !== params.ticket) throw new Error('Pinned delivery identity does not match the ticket');
           reserveAttempt(planned, params.name);
-          if (dispatchDigest && lstatSync(navigation.ticket_run, { throwIfNoEntry: false })) {
+          if (lstatSync(navigation.ticket_run, { throwIfNoEntry: false })) {
             await ticketCommand(worktree, 'run', 'handover', planned.record, '--attempt', attempt,
               '--owner', params.name, '--dispatch-sha256', dispatchDigest);
           }
@@ -613,18 +610,20 @@ export default function (pi: ExtensionAPI) {
         }
         let promptAttempted = false;
         try {
-          if (structured && !navigation) await verifyTicket(worktree);
+          const checked = await ticketCommand(ctx.cwd, ...inspection, '--worktree', worktree);
+          if (checked.sha256 !== dispatchDigest) throw new Error('Ticket dispatch changed during launch');
           navigation ??= await layout<LayoutNavigation>('pin', run, params.ticket, worktree, '--factory-run', params.factory_run);
           const delivery = await ticketCommand(worktree, 'run', 'inspect', navigation.record, '--attempt', attempt);
-          if (delivery.planning_root !== ctx.cwd || delivery.factory_run !== params.factory_run ||
+          if (delivery.planning_root !== original.planning_root || delivery.factory_run !== params.factory_run ||
               delivery.record !== planned.record || delivery.worktree !== worktree) {
             throw new Error('Delivery checkout or planning association differs from the dispatch');
           }
           env.push(`SOFTWARE_FACTORY_DELIVERY_RECORD=${navigation.record}`, `SOFTWARE_FACTORY_FEEDBACK_ROOT=${planned.feedback}`);
-          if (ticketAssignment) env.push(`SOFTWARE_FACTORY_ASSIGNMENT_ID=${ticketAssignment}`);
+          env.push(`SOFTWARE_FACTORY_ASSIGNMENT_ID=${ticketAssignment}`);
           const instructions = `Use the sdlc-herdr-orchestrator skill. Read its instructions at ${skill} and follow them for this session. ` +
             `Factory dispatch: use ${factory} with --root for the operation below. Open the existing pin with run inspect; ` +
             `if the brief is absent use run init RUN TICKET --record RECORD --owner ${params.name}. Never initialize or bind standalone. ` +
+            `Record preflight and proof judgments with run brief RECORD --body FILE, not direct edits. ` +
             `Planning writes only: authorized assigned ticket updates, question create, assigned outcome and own assignment feedback file. ` +
             `Do not edit factory records or other tickets. Checkout access: ${JSON.stringify(delivery.access)}`;
           await startAgent(pane, params.name, `exec env ${env.map(quote).join(' ')} ${quote(wrapper)}${model} --append-system-prompt ${quote(instructions)}`);

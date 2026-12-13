@@ -13,6 +13,8 @@ Here `factory` means `.software-factory/bin/factory` from the project root, or `
 
 ## Intake, capability and ownership
 
+When the approved implementation workspace is the existing repository root, use `project check` and `project init` with `--reuse-root` in that checkout. No second implementation folder or planning worktree is needed for bootstrap. Keep the ticket's delivery worktree separate.
+
 Use `project-workspace-bootstrap` for missing workspaces/projects and `socratic-requirements-intake` for unconfirmed requirements. The factory asks the user, records explicit confirmation and uses the tickets-system constitution's single authoritative allocator. For confirmed requirements inspect the actual intake and evidence rather than asking again. Never dispatch Draft or unconfirmed scope. Apply the [versioned intake rules](../git-workspace-delivery/SKILL.md#prepare-and-version-intake): if required authorization, checkpoint or merged planning PR is missing, leave unstarted tickets unchanged.
 
 Load the [lifecycle policy](../socratic-requirements-intake/references/application-lifecycle-policy.md) and recorded stage, core outcome and operating boundaries. If stage is missing, obtain and record it even for confirmed projects; follow project-note authorization/versioning rules. On stage change review prioritization triggers, not automatic scheduling. Pass the policy and current boundaries to every planning, ticket and review assignment without exposing protected history. Apply shared proof sequencing and the authoritative allocator to lifecycle follow-ups; eligible deferrals do not waive current proof, gates or scope.
@@ -31,32 +33,13 @@ Fresh selection is Ready-only. For a pinned `Blocked` replacement, first reconci
 
 Default to at most two active ticket orchestrators; honor a positive user limit subject to safety. A slot frees only when the completed/blocked orchestrator cannot still act. Exclude `PI` / `process-improvement` from automatic scheduling even when Ready unless the user separately requests that work, its intake is confirmed and all normal gates pass. Never merge a prerequisite yourself; if the dependent needs shared-base integration, require it through the separately authorized workflow. Continue safe independent work within capacity.
 
-Record the active contract/checkpoint, assignment and exact dispatch before launch. Publish the ticket dispatch as Markdown with this YAML frontmatter, replacing every value with the actual assignment and canonical paths returned by the layout helper:
+Record the approved checkpoint and scope in the factory index. Use an ignored scratch file for the assignment body: include approved inputs, operational boundaries, Git authority, acceptance proof, and the permitted product, test, living documentation and closure log writes. Resolve any authority gaps before launch. A restriction on shipped product files is distinct from authority for internal tests and notes.
 
-```yaml
----
-run: "RUN"
-ticket: "TICKET"
-assignment: "ASSIGNMENT_ID"
-attempt: 1
-writer: "FACTORY_WRITER_ID"
-orchestrator: "TICKET_ORCHESTRATOR_ID"
-factory_run: "/absolute/path/to/factory-run.md"
-record: "/absolute/path/to/delivery.json"
-outcome: "/absolute/path/to/outcome-01.md"
-repository: "/canonical/implementation/checkout"
-branch: "approved-ticket-branch"
-base: "agreed-base"
-factoryBuild: "authoring-session-build-or-unknown"
-factorySourceRevision: "authoring-session-revision-or-unknown"
----
-```
+For a new ticket, run `factory --root PLANNING_ROOT assignment prepare-ticket SLUG TICKET --manifest MANIFEST --writer FACTORY_WRITER --orchestrator NAME --branch BRANCH --base BASE --body FILE`. Use `--repository ABSOLUTE_CHECKOUT` only for a different implementation checkout. The CLI verifies readiness and the scheduling selection and publishes the original with generated identity, paths and provenance. Keep its digest. Do not compose frontmatter or publish by hand.
 
-`writer` is the factory author; `orchestrator` is a distinct named ticket worker and the expected outcome writer. `attempt` is a positive YAML integer; `record` and `outcome` must exactly match the layout's attempt paths, and `factory_run` the canonical factory index. Before publishing bind creation provenance from the factory session per the provenance contract. Include approved input versions, scope, authorizations, feedback and question/answer paths in the body; frontmatter alone is not an assignment. Preserve immutable originals.
+Call `herdr_ticket_spawn` with just `ticket` and `factory_run` from the result. Launch from the planning checkout or a linked worktree of the same repository; never start another coordinator as a launch proxy. The tool reads the original, checks checkout association before reservation, and supplies the absolute CLI and [checkout access map](../sdlc-orchestrator/references/run-layout.md#checkout-access). Verify returned workspace, pane, worktree, pin and attempt outcome. Only assigned ticket updates, question creation, that outcome and assignment feedback belong in planning. Never initialize or bind standalone for a dispatched ticket.
 
-`factory --root PLANNING_ROOT assignment inspect-ticket FACTORY_RUN RUN TICKET --attempt N` checks the original, canonical implementation repository and factory paths before a delivery pin exists. On replacement preserve repository, branch and base; the pinned checkout must still share the repository’s Git common directory and be on that branch. Call `herdr_ticket_spawn` with the same orchestrator name, ticket, repository, branch, base, absolute dispatch and factory run, attempt and telemetry fields. Validate returned workspace, pane, worktree and pinned delivery links; retain the exclusive launch claim even on ambiguity. Never resend a claimed attempt or start a second live writer.
-
-Launch from the planning checkout. The tool supplies the absolute CLI and [checkout access map](../sdlc-orchestrator/references/run-layout.md#checkout-access) to the ticket session. Check `delivery.access` against the dispatch, including the attempt outcome. Grant only assigned ticket updates, question creation, that outcome and assignment feedback in planning; implementation and evidence belong in delivery. Never direct a dispatched owner to initialize or bind standalone.
+For replacement, preserve repository, branch and base. Use `assignment inspect-ticket FACTORY_RUN RUN TICKET --attempt N` to verify the new original and provide the new attempt, pinned worktree, workspace and pane to the launch tool. Never resend an uncertain claim or start a second writer.
 
 Structured replacement transfers an existing brief after reservation and before startup. Choose a writer independent of ticket handoffs. On interruption reconcile the claim and `run resume-check` ownership before [handover recovery](../../../docs/factory-records.md); inspection alone never transfers authority.
 

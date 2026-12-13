@@ -54,10 +54,10 @@ function protectedPath(path: string, cwd: string, component: string): boolean {
     return pinned ? dirname(path) !== pinned : !local || component === 'ticket_orchestrator';
   }
   if (area !== 'factory') return true;
-  // The factory index and new ticket dispatches still have human-authored contracts.
+  // First dispatches are published by assignment prepare-ticket.
   if (component === 'factory_orchestrator' && local) {
     if (parts.length === 2 && owner === 'factory-run.md') return false;
-    if (parts.length === 3 && /^ticket-dispatch(?:-\d{2,})?\.md$/.test(leaf!)) return !!lstatSync(path, { throwIfNoEntry: false });
+    if (parts.length === 3 && /^ticket-dispatch-\d{2,}\.md$/.test(leaf!)) return !!lstatSync(path, { throwIfNoEntry: false });
   }
   const record = process.env.SOFTWARE_FACTORY_DELIVERY_RECORD;
   const attempt = process.env.SOFTWARE_FACTORY_ATTEMPT || '1';

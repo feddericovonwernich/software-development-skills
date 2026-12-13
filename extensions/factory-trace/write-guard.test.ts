@@ -68,7 +68,7 @@ test('only owners may create planning handoffs and none can replace an original'
   const dispatch = `${dir}/ticket-dispatch.md`;
   const outcome = `${dir}/outcome-02.md`;
   expect(factory({ path: `${state}/factory/factory-run.md` })).toBeUndefined();
-  expect(factory({ path: dispatch })).toBeUndefined();
+  expect(factory({ path: dispatch })?.block).toBe(true);
   expect(ticket({ path: dispatch })?.block).toBe(true);
   expect(ticket({ path: outcome })).toBeUndefined();
   expect(ticket({ path: `${dir}/outcome-01.md` })?.block).toBe(true);

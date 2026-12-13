@@ -140,6 +140,41 @@ def _repository(path, branch=None):
         raise Failure('dispatch_identity', 'Cannot verify implementation repository') from None
 
 
+def prepare_ticket(args):
+    """Publish the first assignment from the selected, validated planning ticket."""
+    import os
+    from . import schedule, ticket
+    from .artifact import _read_body
+    from ._records import render
+    from .round import publish_or_recover
+
+    if os.environ.get('SOFTWARE_FACTORY_COMPONENT', 'factory_orchestrator') != 'factory_orchestrator':
+        raise Failure('dispatch_identity', 'Only the factory coordinator prepares ticket assignments')
+    run = component(os.environ.get('SOFTWARE_FACTORY_RUN_ID'))
+    factory_run = str(args.root / '.sdlc/orchestrations' / run / 'factory/factory-run.md')
+    paths = layout('factory', run, args.ticket, factory_run)
+    if not re.fullmatch(r'[a-z][a-z0-9_-]{0,31}', args.orchestrator):
+        raise Failure('dispatch_identity', 'Expected a valid Herdr orchestrator name')
+    readiness = ticket.validate(SimpleNamespace(root=args.root, slug=args.slug, id=args.ticket, allow_pi=args.allow_pi))
+    if readiness['violations']:
+        return readiness
+    selection = schedule.check(SimpleNamespace(root=args.root, manifest=args.manifest, ticket=[args.ticket]))
+    if selection['violations']:
+        return selection
+    body = _read_body(args.body)
+    if not body.strip():
+        raise Failure('invalid_source', 'Describe the approved scope, authority and required proof')
+    fields = dict(run=run, ticket=args.ticket, attempt=1, assignment=f'{args.orchestrator}-01',
+                  writer=args.writer, orchestrator=args.orchestrator, factory_run=factory_run,
+                  record=paths['record'], outcome=paths['outcome'], repository=args.repository or str(args.root),
+                  branch=args.branch, base=args.base)
+    inspected = inspect_ticket(SimpleNamespace(root=args.root, worktree=None, **fields), draft_fields=fields)
+    if Path(paths['record']).exists() or Path(paths['dispatch'] + '.launch.json').exists() or Path(paths['outcome']).exists():
+        raise Failure('launch_conflict', 'Assignment already launched or settled; reconcile the original')
+    inspected['sha256'] = publish_or_recover(Path(paths['dispatch']), render(fields, body))
+    return result(inspected, judgment_required=readiness['judgment_required'] + selection['judgment_required'])
+
+
 def inspect_ticket(args, *, draft_fields=None):
     ticket = _inspect_ticket(args, draft_fields=draft_fields)
     if args.attempt > 1:
@@ -162,8 +197,12 @@ def _inspect_ticket(args, *, draft_fields=None):
     component(args.run)
     component(args.ticket)
     factory_run = str(Path(args.factory_run).absolute())
-    if Path(factory_run).parent.parent.parent.parent.parent != args.root:
-        raise Failure('invalid_factory_run', 'Factory run must belong to the requested planning checkout')
+    planning = Path(factory_run).parent.parent.parent.parent.parent
+    if planning != args.root:
+        if not getattr(args, 'launch', False):
+            raise Failure('invalid_factory_run', 'Factory run must belong to the requested planning checkout')
+        if _repository(str(args.root)) != _repository(str(planning)):
+            raise Failure('dispatch_identity', 'Launch only from the planning checkout or a linked worktree')
     options = ['factory', args.run, args.ticket, factory_run, '--attempt', str(args.attempt)]
     paths = layout(*options)
     dispatch = Path(paths['dispatch'])
@@ -205,7 +244,8 @@ def _inspect_ticket(args, *, draft_fields=None):
         worktree = args.worktree
     if worktree and _repository(worktree, fields['branch']) != common:
         raise Failure('dispatch_identity', 'Delivery checkout belongs to another repository')
-    return {**identity, 'dispatch': str(dispatch), 'assignment': assignment, 'sha256': digest,
+    return {**identity, 'dispatch': str(dispatch), 'planning_root': str(planning), 'feedback': paths['feedback'],
+            'assignment': assignment, 'sha256': digest,
             'writer': fields['writer'], 'orchestrator': orchestrator,
             'repository': repository, 'branch': fields['branch'], 'base': fields['base']}
 
@@ -409,10 +449,19 @@ def register(parser):
     action.add_argument('--dispatch-sha256', required=True)
     action.add_argument('--outcome-sha256')
     action.set_defaults(handler=reconcile_ticket)
+    action = actions.add_parser('prepare-ticket')
+    action.add_argument('slug')
+    action.add_argument('ticket')
+    action.add_argument('--repository')
+    action.add_argument('--allow-pi', action='store_true')
+    for field in ('writer', 'orchestrator', 'branch', 'base', 'manifest', 'body'):
+        action.add_argument('--' + field, required=True)
+    action.set_defaults(handler=prepare_ticket)
     action = actions.add_parser('inspect-ticket')
     action.add_argument('factory_run')
     action.add_argument('run')
     action.add_argument('ticket')
     action.add_argument('--attempt', type=_attempt, required=True)
     action.add_argument('--worktree')
+    action.add_argument('--launch', action='store_true')
     action.set_defaults(handler=inspect_ticket)

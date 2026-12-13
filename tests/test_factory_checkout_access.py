@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import unittest
@@ -6,6 +7,7 @@ from unittest.mock import patch
 import test_factory_question as question
 import test_factory_round as rounds
 import test_factory_run_layout as layout
+from test_factory_vault import INTAKE, TICKET, ticket_project
 
 
 class CheckoutAccessTest(unittest.TestCase):
@@ -68,6 +70,39 @@ class CheckoutAccessTest(unittest.TestCase):
             self.cli('question', 'create', *scope, '--writer', 'worker-1', *args)
             self.cli('question', 'answer', *scope, '1', '--writer', 'factory', *args, status=1, violation='dispatch_identity')
             self.assertFalse((self.record.parent / 'answer-01.md').exists())
+
+    def test_first_dispatch_uses_ready_original_and_only_linked_launchers(self):
+        self.root = self.planning
+        folder = ticket_project(self.root)
+        (folder / 'intakes').mkdir()
+        (folder / 'intakes/DEM-R-001-run-summary.md').write_text(INTAKE)
+        ticket = folder / 'tickets/DEM-T-001-run-summary.md'
+        ticket.write_text(TICKET)
+        manifest = self.root / 'selection.json'
+        selection = dict(id='DEM-T-001', status='Ready', confirmed=True, planning_verified=True,
+                         active=False, pi_authorized=False, queue='delivery', dependencies=[], writes=[], effects=[])
+        manifest.write_text(json.dumps(dict(limit=1, tickets=[selection], holds=[])))
+        body = self.root / 'scope.md'
+        body.write_text('Implement the approved local summary and verify it offline.')
+        args = ('assignment', 'prepare-ticket', 'demo', 'DEM-T-001', '--manifest', manifest, '--body', body,
+                '--writer', 'factory', '--orchestrator', 'owner', '--branch', 'delivery', '--base', 'HEAD')
+        with patch.dict(os.environ, SOFTWARE_FACTORY_RUN_ID=layout.RUN, SOFTWARE_FACTORY_COMPONENT='factory_orchestrator'):
+            ticket.write_text(TICKET.replace('status: Ready', 'status: Draft'))
+            self.cli(*args, status=1, violation='invalid_ticket')
+            ticket.write_text(TICKET)
+            prepared = self.cli(*args)
+            self.assertEqual(prepared, self.cli(*args))
+            body.write_text('Different scope')
+            self.cli(*args, status=1, violation='original_mismatch')
+        self.root = self.worktree
+        inspect = ('assignment', 'inspect-ticket', self.factory, layout.RUN, 'DEM-T-001', '--attempt', '1')
+        self.cli(*inspect, status=1, violation='invalid_factory_run')
+        self.assertEqual(self.cli(*inspect, '--launch'), prepared)
+        self.assertEqual(prepared['planning_root'], str(self.planning))
+        self.assertEqual(prepared['outcome'], str(self.factory.parent / 'DEM-T-001/outcome-01.md'))
+        self.root = self.base / 'unrelated'
+        self.git('init', '-q', self.root)
+        self.cli(*inspect, '--launch', status=1, violation='dispatch_identity')
 
     def test_standalone_pin_is_not_a_factory_locator(self):
         record = self.paths('pin', layout.RUN, layout.TICKET, self.worktree, '--planning-root', self.planning)['record']

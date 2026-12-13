@@ -159,7 +159,8 @@ test.each([
   if (isTicket) writeTicketDispatch(fixture, params.name,
     mismatch ? { [mismatch.field]: mismatch.field === 'repository' ? fixture.planning : mismatch.value } : {});
   const run = (workerName = params.name) => {
-    if (isTicket) return tools.get(name)!.execute('call', { ...params, dispatch: fixture.dispatch }, undefined, undefined, { cwd: fixture.planning });
+    if (isTicket) return tools.get(name)!.execute('call', mismatch || failPrompt ? { ...params, dispatch: fixture.dispatch }
+      : { factory_run: fixture.factory_run, ticket: fixture.ticket, model }, undefined, undefined, { cwd: fixture.planning });
     const round = workerName === params.name ? '1' : '2';
     const directory = join(fixture.root, `code/round-0${round}`);
     const attempt = join(directory, role ? 'review/fresh-b' : 'author', 'attempt-02');
