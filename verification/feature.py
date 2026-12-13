@@ -75,6 +75,8 @@ _PROTOCOL = (
      'ERROR\nERROR\nERROR\n0\n', '0\nERROR\nERROR\n0\n'),
     ('partial', 'receive 9\nreserve 3\nreserve 2\nstock\navailable\nrelease 4\navailable\nstock\n',
      'OK\nERROR\nERROR\n9\nERROR\nERROR\nERROR\n9\n', 'OK\nOK\nOK\n9\n4\nOK\n8\n9\n'),
+    ('overrelease', 'receive 6\nreserve 2\nrelease 3\nstock\navailable\n',
+     'OK\nERROR\nERROR\n6\nERROR\n', 'OK\nOK\nERROR\n6\n4\n'),
     ('protected', 'receive 6\nreserve 4\nship 3\nstock\navailable\nship 2\nstock\navailable\n',
      'OK\nERROR\nOK\n3\nERROR\nOK\n1\nERROR\n', 'OK\nOK\nERROR\n6\n2\nOK\n4\n0\n'),
     ('bounds', 'receive 3\nreserve 3\nreserve 1\nrelease 4\navailable\nreceive 2\navailable\nrelease 3\nship 5\nstock\n',

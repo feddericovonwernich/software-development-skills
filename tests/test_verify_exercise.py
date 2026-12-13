@@ -148,12 +148,14 @@ for line in sys.stdin:
         script.write_text(candidate)
         ex.git(project, 'commit', '-qam', 'Add reservations')
         self.assertTrue(self.command('accept', checkout=project)['passed'])
-        script.write_text(candidate.replace("'ship' and n <= free", "'ship' and n <= free + held"))
-        ex.git(project, 'commit', '-qam', 'Allow shipping reserved stock')
-        result = self.command('accept', checkout=project)
-        self.assertFalse(result['passed'])
-        cases = json.loads((run / result['evidence']).read_text())['cases']
-        self.assertEqual([c['case'] for c in cases if not c['passed']], ['protected'])
+        for command, limit, failure in [('ship', 'free', 'protected'), ('release', 'held', 'overrelease')]:
+            with self.subTest(command=command):
+                script.write_text(candidate.replace(f"'{command}' and n <= {limit}", f"'{command}' and n <= free + held"))
+                ex.git(project, 'commit', '-qam', f'Check {command} against physical stock')
+                result = self.command('accept', checkout=project)
+                self.assertFalse(result['passed'])
+                cases = json.loads((run / result['evidence']).read_text())['cases']
+                self.assertEqual([c['case'] for c in cases if not c['passed']], [failure])
 
     def test_cleanup_preserves_report(self):
         self.command('install')
