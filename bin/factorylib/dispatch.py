@@ -119,11 +119,12 @@ def prepare(args):
             command = shlex.join([str(Path(__file__).resolve().parents[1] / 'factory'), '--root',
                                   opened['worktree'], 'artifact', 'verdict', target['dispatch']])
             body += ('\n\n## Publish your verdict\n\n'
-                     'Choose VERDICT (APPROVED, REQUEST_CHANGES or BLOCKED), BODY (your findings file) '
-                     'and EVIDENCE (a JSON array file of captured records). Omit --evidence if blocked '
+                     'Use factory_submit_verdict. For CLI fallback choose VERDICT (APPROVED, REQUEST_CHANGES '
+                     'or BLOCKED), BODY (your findings file) and EVIDENCE (a retained relative path). '
+                     'Use --evidence-file for raw observations. Omit --evidence-ref if blocked '
                      'without evidence; only architecture and tests/plan reviews may substitute '
                      '--evidence-not-applicable REASON.\n\n'
-                     f'```sh\n{command} --verdict "$VERDICT" --body "$BODY" --evidence "$EVIDENCE"\n```\n')
+                     f'```sh\n{command} --verdict "$VERDICT" --body "$BODY" --evidence-ref "$EVIDENCE"\n```\n')
         with dispatch_slot(Path(opened['delivery_root']), args.prerequisite, args.assignment,
                            args.attempt, target['dispatch']) as model:
             if model:

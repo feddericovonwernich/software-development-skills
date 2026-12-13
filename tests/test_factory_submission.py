@@ -47,7 +47,7 @@ class FactorySubmissionTest(HandoffFixture):
     def test_block_without_evidence_and_worker_identity(self):
         dispatch = self.prepare()
         args = ('assignment', 'block', dispatch, '--body', self.body)
-        for key in ('RUN_ID', 'WORKER_NAME', 'ASSIGNMENT_ID'):
+        for key in ('RUN_ID', 'WORKER_NAME', 'ASSIGNMENT_ID', 'DISPATCH'):
             with self.subTest(key=key), patch.dict(os.environ, {'SOFTWARE_FACTORY_' + key: 'wrong'}):
                 self.factory(*args, status=1, violation='worker_mismatch')
         self.assertFalse(self.outcome.exists())
@@ -65,7 +65,7 @@ class FactorySubmissionTest(HandoffFixture):
                      status=1, violation='invalid_dispatch')
         link = self.delivery / 'linked'
         link.symlink_to(self.body)
-        for ref in ('../outside', str(self.body), 'linked', 'missing'):
+        for ref in ('../outside', str(self.body), 'linked', 'missing', 'ticket-run.md', 'layout.json'):
             self.factory(*args, '--evidence-ref', ref, status=1, violation='invalid_evidence')
         self.factory(*args, '--evidence', link, status=1, violation='unsafe_path')
         captured = self.factory('assignment', 'capture', dispatch, '--evidence', self.body)

@@ -313,6 +313,7 @@ test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'wrong-repository', '
     expect(split).toContain(fixture.worktree);
     expect(split).toContain('SOFTWARE_FACTORY_TICKET_ID=PAY-1');
     expect(calls.find(call => call[1] === 'pane' && call[2] === 'run')![3]).toBe('w7:p2');
+    expect(calls.find(call => call[1] === 'pane' && call[2] === 'run')![4]).toContain('SOFTWARE_FACTORY_ASSIGNMENT_ID=ticket-1');
     expect(calls.find(call => call[1] === 'pane' && call[2] === 'run')![4]).not.toContain('--model=');
     expect(calls.some(call => call[1] === 'worktree' && call[2] === 'create')).toBe(false);
   }

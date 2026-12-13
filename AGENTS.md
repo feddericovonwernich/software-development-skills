@@ -27,7 +27,7 @@ From the source root with Python 3.11+ and PyYAML, run the checks relevant to th
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py'
 bash -n bin/start-software-factory
 bash -n bin/software-factory-omp
-(cd extensions/factory-trace && bun test worker.test.ts ticket.test.ts records.test.ts continuation.test.ts dispatch.test.ts report.test.ts)
+(cd extensions/factory-trace && bun test worker.test.ts worker-tools.test.ts write-guard.test.ts ticket.test.ts records.test.ts continuation.test.ts dispatch.test.ts report.test.ts)
 ```
 
 The installer test for native skill discovery uses OMP when available. The extension tests require its Bun dependencies; install them with `bun install --cwd extensions/factory-trace --frozen-lockfile --ignore-scripts` if needed.

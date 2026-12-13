@@ -241,7 +241,7 @@ def _verdict(args):
 
 def _publish_outcome(root, paths, fields, body, *, retry=False):
     from .handoff import _REVIEWERS, _validate_verdict
-    _submission.check_worker(fields)
+    _submission.check_worker(fields, paths)
     target = Path(paths['outcome'])
     if fields['role'] in _REVIEWERS:
         _validate_verdict(fields, body, root)
@@ -257,7 +257,10 @@ def _publish_outcome(root, paths, fields, body, *, retry=False):
         with locked(Path(paths['round']).parent):
             _submission.active(paths)
             text = render(fields, body)
-            publish(target, text)
+            from ._publication import publish_outcome
+            if not retry and target.exists():
+                raise FileExistsError(target)
+            publish_outcome(root, paths, fields, text)
     except FileExistsError:
         raise Failure("already_exists", "Published artifacts are immutable") from None
     except OSError:

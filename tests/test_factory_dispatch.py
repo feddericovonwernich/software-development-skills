@@ -19,7 +19,7 @@ class FactoryDispatchTest(HandoffFixture):
         command = Path(prepared['dispatch']).read_text().split('```sh\n')[1].splitlines()[0]
         self.assertEqual(shlex.split(command), [str(FACTORY), '--root', str(self.root), 'artifact', 'verdict',
                                                 prepared['dispatch'], '--verdict', '$VERDICT', '--body', '$BODY',
-                                                '--evidence', '$EVIDENCE'])
+                                                '--evidence-ref', '$EVIDENCE'])
         data = self.factory('dispatch', 'inspect', prepared['dispatch'])
         expected = {
             'name': 'reviewer-a', 'assignment_id': 'code-review-a', 'gate': 'architecture',

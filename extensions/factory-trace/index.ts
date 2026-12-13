@@ -6,6 +6,7 @@ import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import { fileURLToPath } from 'node:url';
 import { digest, emit, emitWorkflowRecord, fingerprint, id, ordinal } from './records';
 import { installAccessAudit } from './access';
+import { installWriteGuard } from './write-guard';
 import { randomUUID } from 'node:crypto';
 import { lstatSync, writeFileSync } from 'node:fs';
 import { continueReview, installReviewWorker, prepareReview, recordReviewNotSubmitted, reviewAttributes, reviewPrompt, verifyReviewHost } from './continuation';
@@ -141,7 +142,7 @@ async function checkRoundDispatch(cwd: string, params: {
 }) {
   const record = process.env.SOFTWARE_FACTORY_DELIVERY_RECORD;
   const ticket = process.env.SOFTWARE_FACTORY_TICKET_ID;
-  if (!record || !ticket) throw new Error('A verified delivery pin is required for worker dispatch; bind standalone runs with factory_bind_delivery');
+  if (!record || !ticket) throw new Error('A verified delivery pin is required. Dispatched tickets must recover the original assignment; only standalone sessions may use factory_bind_delivery.');
   const reviewLanes: Record<string, string> = { contextual: 'contextual-a', fresh: 'fresh-b', independent: 'independent' };
   const role = params.assignment_role === 'reviewer' ? reviewLanes[params.review_mode ?? ''] : params.assignment_role === 'planner' ? 'author' : params.assignment_role;
   if (!role || !params.assignment_id || !params.gate || !params.round || !params.attempt) throw new Error('Pinned runs require an assignment, gate, round, role and attempt');
@@ -239,6 +240,7 @@ export default function (pi: ExtensionAPI) {
   let installed = false;
   let workerSpan: Span | undefined;
   const component = process.env.SOFTWARE_FACTORY_COMPONENT ?? (traceparent ? 'worker' : 'factory_orchestrator');
+  installWriteGuard(pi, component);
   const dispatch = process.env.SOFTWARE_FACTORY_DISPATCH;
   let activeDispatch: () => string | undefined = () => dispatch;
   const assignment = Object.fromEntries(assignmentFields.flatMap(key => {
@@ -486,7 +488,8 @@ export default function (pi: ExtensionAPI) {
           if (review) verifyReviewHost(review, target, JSON.parse(await herdr(['agent', 'get', pane])).result.agent);
           promptAttempted = true;
           prompting();
-          await herdr(['agent', 'prompt', pane, review ? reviewPrompt(review.assignment) : prompt(params.dispatch)]);
+          const guidance = dispatchDigest ? ' Use factory_assignment_context and your assigned submission tool, not direct writes.' : '';
+          await herdr(['agent', 'prompt', pane, review ? reviewPrompt(review.assignment) : prompt(params.dispatch) + guidance]);
           return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, pane,
             ...(review ? { host_session_id: session, review_series_id: review.assignment.series, review_reservation: review.path } : {}) }) }] };
         } catch (error) {
@@ -534,6 +537,7 @@ export default function (pi: ExtensionAPI) {
         if (params.dispatch !== planned.dispatch || !await Bun.file(planned.dispatch).exists() ||
             lstatSync(planned.outcome, { throwIfNoEntry: false })) throw new Error('Factory dispatch is missing, mismatched, or already has an outcome');
         const structured = await hasStructuredPrefix(planned.dispatch);
+        let ticketAssignment: string | undefined;
         const verifyTicket = async (tree?: string) => {
           const inspected = await ticketCommand(ctx.cwd, 'assignment', 'inspect-ticket', params.factory_run, run,
             params.ticket, '--attempt', attempt, ...(tree ? ['--worktree', tree] : []));
@@ -544,6 +548,8 @@ export default function (pi: ExtensionAPI) {
             throw new Error('Structured ticket dispatch conflicts with launch identity or paths');
           }
           if (typeof inspected.sha256 !== 'string') throw new Error('Missing ticket dispatch digest');
+          if (typeof inspected.assignment !== 'string' || !inspected.assignment) throw new Error('Missing ticket assignment');
+          ticketAssignment = inspected.assignment;
           return inspected.sha256;
         };
         const dispatchDigest = structured ? await verifyTicket() : undefined;
@@ -606,6 +612,7 @@ export default function (pi: ExtensionAPI) {
             throw new Error('Delivery checkout or planning association differs from the dispatch');
           }
           env.push(`SOFTWARE_FACTORY_DELIVERY_RECORD=${navigation.record}`);
+          if (ticketAssignment) env.push(`SOFTWARE_FACTORY_ASSIGNMENT_ID=${ticketAssignment}`);
           const instructions = `Use the sdlc-herdr-orchestrator skill. Read its instructions at ${skill} and follow them for this session. ` +
             `Factory dispatch: use ${factory} with --root for the operation below. Open the existing pin with run inspect; ` +
             `if the brief is absent use run init RUN TICKET --record RECORD --owner ${params.name}. Never initialize or bind standalone. ` +

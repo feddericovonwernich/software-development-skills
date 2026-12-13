@@ -6,10 +6,13 @@ import re
 from pathlib import Path
 
 from .core import Failure, load_note
-from .evidence import _capture, _reject_symlinks
+from .evidence import _capture, _reject_symlinks, _round_dir
 
 
-def check_worker(fields):
+def check_worker(fields, paths):
+    pin = os.environ.get('SOFTWARE_FACTORY_DISPATCH')
+    if pin and pin != paths['dispatch']:
+        raise Failure('worker_mismatch', 'Use the active worker dispatch')
     for name, key in (('RUN_ID', 'run'), ('WORKER_NAME', 'writer'), ('ASSIGNMENT_ID', 'assignment'),
                       ('TICKET_ID', 'ticket'), ('ATTEMPT', 'attempt')):
         value = os.environ.get('SOFTWARE_FACTORY_' + name)
@@ -26,16 +29,20 @@ def active(paths):
 def registered(args):
     from .dispatch import _registered
     fields, paths, opened = _registered(args)
-    check_worker(fields)
+    check_worker(fields, paths)
     active(paths)
+    args.record = opened['record']
     return fields, paths, Path(opened['delivery_root'])
 
 
-def _reference(root, relative):
+def _reference(args, relative):
     path = Path(relative)
     if path.is_absolute() or not path.parts or '..' in path.parts or path.as_posix() != relative:
         raise Failure('invalid_evidence', 'Use a retained delivery-root-relative evidence path')
-    target = root / path
+    try:
+        _, _, target, _ = _round_dir(args.record, relative, 'evidence', args.root)
+    except Failure as exc:
+        raise Failure('invalid_evidence', 'Expected a retained file in a registered round evidence directory') from exc
     _reject_symlinks(target, 'Evidence path contains a symlink', code='invalid_evidence')
     if not target.is_file():
         raise Failure('invalid_evidence', 'Retained evidence must be a regular file')
@@ -48,7 +55,7 @@ def _reference(root, relative):
 
 
 def collect(args, root, paths):
-    entries = [_reference(root, ref) for ref in args.evidence_ref]
+    entries = [_reference(args, ref) for ref in args.evidence_ref]
     for source in args.evidence_file:
         entries.append(_capture(root, Path(paths['evidence']), source))
     return entries

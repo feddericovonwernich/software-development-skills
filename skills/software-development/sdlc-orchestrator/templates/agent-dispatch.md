@@ -9,7 +9,7 @@ factory --root "$WORKTREE" dispatch prepare "$ROUND_FILE" ROLE \
 
 The command derives frontmatter identity (`record`, `run`, `ticket`, `gate`, `scope`, `round`, `decision`, `binding`, `mode`, `role`, `writer`, `assignment`, `attempt`, `outcome`) from the round and its assignment arguments. It adds `factoryBuild` and `factorySourceRevision` from the dispatch author's session. Do not hand-write or copy these fields or legacy build-label prose. Use the returned dispatch path and digest; inspect with `factory --root "$WORKTREE" dispatch inspect "$DISPATCH"` before launch.
 
-Workers publish with their own session provenance. Authors, fixers and verifiers use `artifact publish`; retain raw evidence with `factory evidence capture` and reuse complete capture records unchanged. Reviewers use the dispatch-generated `artifact verdict` command and [review verdict](review-verdict.md) instructions. Supply captured records as a JSON array, not hand-copied fields.
+Workers use `factory_assignment_context` and submit their own [outcome](agent-outcome.md) or [verdict](review-verdict.md) through the assigned native tool or dispatch-bound CLI. Give workers authorized source and scratch paths, not permission to edit original handoffs. The factory derives capture records and publishes the receipt.
 
 ## Assignment body
 

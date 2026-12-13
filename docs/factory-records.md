@@ -52,17 +52,27 @@ As the assigned reviewer, inspect the dispatch and decide independently. Publish
 
 ```sh
 "$F" --root "$WORKTREE" artifact verdict "$DISPATCH" --verdict APPROVED \
-  --body findings.md --evidence captures.json
+  --body findings.md --evidence-file check-output.txt
 ```
 
-Choose `APPROVED`, `REQUEST_CHANGES` or `BLOCKED`. The command derives the exact `verdict.md` destination, assignment, decision and binding, including approval fields for `APPROVED`. Supply `--evidence FILE` as a JSON array assembled directly from `evidence capture` result records, not retyped hashes. Only architecture or tests/plan review may substitute `--evidence-not-applicable REASON` for technical evidence. Stop on an invalid dispatch, evidence mismatch or collision; never redirect the verdict.
+Choose `APPROVED`, `REQUEST_CHANGES` or `BLOCKED`. The command derives the exact `verdict.md` destination, assignment, decision and binding, including approval fields for `APPROVED`. Supply raw `--evidence-file FILE` or retained `--evidence-ref RELATIVE_PATH` entries instead of retyping hashes. Only architecture or tests/plan review may substitute `--evidence-not-applicable REASON` for technical evidence. Stop on an invalid dispatch, evidence mismatch or collision; never redirect the verdict.
 
-For a producer, publish only to the exact `outcome.md` destination reported by dispatch. `--fields` is a JSON object whose `writer` must match the assigned writer; verified dispatch identity is copied into frontmatter and conflicts/overwrites fail:
+Use `factory_assignment_context` in a dispatched OMP worker. Producers submit Markdown and evidence with `factory_submit_outcome` or explain a blocker with `factory_report_blocker`. Reviewers use `factory_submit_verdict`. For early capture use `factory_capture_evidence`; pass its retained relative path in `evidence_refs`. CLI equivalents:
 
 ```sh
-"$F" --root "$PWD" artifact publish RECORD RELATIVE_OUTCOME_PATH \
-  --fields outcome-fields.json --body outcome.md
+"$F" --root "$WORKTREE" assignment context "$DISPATCH"
+"$F" --root "$WORKTREE" assignment complete "$DISPATCH" --body result.md --evidence check-output.txt
+# Instead of completion when blocked:
+"$F" --root "$WORKTREE" assignment block "$DISPATCH" --body blocker.md
 ```
+
+### Publication integrity
+
+The CLI retains a sibling `.receipt.json` before publishing each worker outcome or verdict. Handoff checks compare assignment, producer, operation, dispatch digest, original digest and evidence. After interruption the assigned writer can retry the same dispatch and identical submission. Never amend an original, adopt an unreceipted file or regenerate historical receipts. Finish existing runs on their original installed version.
+
+For unsupported or partial publication, hold dependent work. Inspect the actual writer and original, rule out any remaining ability to publish, and obtain retirement authority. Use `dispatch settle DISPATCH --authorized --writer-inactive --digest SHA --reason TEXT` with the verified outcome SHA-256, or the receipt SHA-256 when no outcome exists. Retain the rejected bytes and settlement. A valid or accepted handoff cannot be discarded this way.
+
+The OMP write guard blocks direct file-tool mutations of `.software-factory/` and managed `.sdlc/orchestrations/` records. Use the CLI, not shell workarounds. Keep temporary inputs outside managed paths or in the current run's `scratch/<assignment-id>/` (component name if no assignment). Optional feedback belongs only in the authorized assignment file. The planning coordinator can maintain its index and create new ticket dispatches; the assigned ticket owner can create its completion handoff. Use `assignment block-ticket` for a blocked ticket. These controls prevent mistakes, not arbitrary shell or subprocess writes. Receipts are consistency checks, not signatures or proof against an unrestricted same-user writer.
 
 This records an original; it does not attest that the writer performed the work or that evidence supports the result. Validate the outcome and evidence independently before an observed-writer `handoff accept`. Final-verification reports use `final-verification-report.md` then `final-verification-report-02.md`, etc. The last brief link is current; each writer must match the ticket owner at publication (standalone default `orchestrator`).
 

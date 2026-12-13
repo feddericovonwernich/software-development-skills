@@ -103,10 +103,20 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   };
   const requirement = capture('requirement.md', 'AC1: show empty counts.');
   const design = capture('design.md', 'Render zero when the run list is empty.');
-  const fields = join(cwd, 'fields.json');
-  writeFileSync(fields, JSON.stringify({ writer: 'implementer', status: 'COMPLETE', evidence: [design] }));
   const path = relative(dirname(record), outcome);
-  data('artifact', 'publish', record, path, '--fields', fields, '--body', join(cwd, 'design.md'));
+  const parent = { ...process.env };
+  try {
+    Object.assign(process.env, { SOFTWARE_FACTORY_COMPONENT: 'worker', SOFTWARE_FACTORY_DISPATCH: dispatch,
+      SOFTWARE_FACTORY_WORKER_NAME: 'implementer', SOFTWARE_FACTORY_ASSIGNMENT_ID: 'code-author',
+      SOFTWARE_FACTORY_ASSIGNMENT_ROLE: 'planner', SOFTWARE_FACTORY_ATTEMPT: '1',
+      SOFTWARE_FACTORY_TRACEPARENT: '00-1234567890abcdef1234567890abcdef-1234567890abcdef-01' });
+    const assigned = new Map<string, Tool>();
+    factory({ ...host, registerTool: (tool: Tool) => assigned.set(tool.name, tool) } as unknown as Parameters<typeof factory>[0]);
+    const submit = assigned.get('factory_submit_outcome')!;
+    await submit.execute('submit', submit.parameters.parse({ body: 'Design ready.', evidence_refs: [design.path] }), undefined, undefined, { cwd });
+  } finally {
+    process.env = parent;
+  }
   const { sha256 } = data('handoff', 'validate', round_record, 'code-author', '1');
   data('handoff', 'accept', round_record, 'code-author', '1', '--writer', 'implementer', '--digest', sha256);
   const manifest = join(dirname(record), 'design.json');
@@ -126,7 +136,7 @@ test('herdr_spawn checks structured identity and round before reserving a worker
     assignment_id: 'code-b', assignment_role: 'reviewer', role: 'review', review_mode: 'fresh',
     review_binding_id: binding, review_pair_id: 'b'.repeat(64), audit_manifest });
   expect(external.filter(args => args[2] === 'prompt').map(args => args[4])).toEqual(
-    [dispatch, reviewer.dispatch].map(path => `Read and follow the dispatch file ${path}. Reply only with its assigned outcome path and status.`));
+    [dispatch, reviewer.dispatch].map(path => `Read and follow the dispatch file ${path}. Reply only with its assigned outcome path and status. Use factory_assignment_context and your assigned submission tool, not direct writes.`));
   expect(existsSync(`${reviewer.dispatch}.launch.json`)).toBe(true);
   external.length = 0;
   appendFileSync(dispatch, 'Changed instructions.\n');
