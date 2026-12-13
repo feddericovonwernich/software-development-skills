@@ -39,6 +39,9 @@ def _herdr(*args, timeout=10):
         raise ValueError('Live verification must run inside Herdr')
     result = _command(['herdr', *args], timeout=timeout)
     if result.returncode == 0:
+        # pane run acknowledges with exit status only. Launch still verifies the live session.
+        if args[:2] == ('pane', 'run') and not result.stdout.strip():
+            return {}
         try:
             data = json.loads(result.stdout)['result']
             if isinstance(data, dict):

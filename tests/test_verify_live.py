@@ -12,6 +12,19 @@ from verification import live
 from verification.core import event, events
 
 
+class HerdrReceiptTests(unittest.TestCase):
+    @patch.dict(os.environ, HERDR_ENV='1')
+    @patch.object(live, '_command')
+    def test_only_pane_run_accepts_silent_success(self, command):
+        command.return_value = subprocess.CompletedProcess([], 0, '', '')
+        self.assertEqual(live._herdr('pane', 'run', 'pane', 'exec wrapper'), {})
+        with self.assertRaises(ValueError):
+            live._herdr('agent', 'prompt', 'seat', 'request')
+        command.return_value = subprocess.CompletedProcess([], 1, '', '')
+        with self.assertRaises(ValueError):
+            live._herdr('pane', 'run', 'pane', 'exec wrapper')
+
+
 class LiveVerificationTests(unittest.TestCase):
     def setUp(self):
         self.tmp = self.enterContext(tempfile.TemporaryDirectory())
