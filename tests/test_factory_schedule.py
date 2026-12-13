@@ -1,7 +1,117 @@
 import json
+import os
+import subprocess
+import sys
 import unittest
+from unittest.mock import patch
 
 import test_factory_round
+from test_factory_cli import FACTORY
+
+
+class FactoryOwnershipTest(unittest.TestCase):
+    factory = test_factory_round.FactoryRoundTest.factory
+
+    def setUp(self):
+        test_factory_round.FactoryRoundTest.setUp(self)
+        self.run = 'a' * 32
+        self.directory = self.delivery.parent / self.run / 'factory'
+        self.lock = self.directory / 'owner.lock'
+        self.metadata = self.lock / 'owner.json'
+        self.brief = self.directory / 'factory-run.md'
+        self.enterContext(patch.dict(os.environ, SOFTWARE_FACTORY_COMPONENT='factory_orchestrator',
+                                    SOFTWARE_FACTORY_RUN_ID=self.run, SOFTWARE_FACTORY_WORKER_NAME='',
+                                    SOFTWARE_FACTORY_TICKET_ID='', HERDR_ENV='1',
+                                    HERDR_WORKSPACE_ID='w7', HERDR_PANE_ID='w7:p1'))
+
+    def test_lifecycle_and_owner_check(self):
+        with patch.object(sys, 'path', [str(FACTORY.parent), *sys.path]):
+            from factorylib.schedule import require_owner, Failure
+        owner = self.factory('schedule', 'acquire')
+        self.assertEqual(owner, {'run': self.run, 'pane': 'w7:p1', 'factory_run': str(self.brief)})
+        self.assertEqual(json.loads(self.metadata.read_bytes()), owner)
+        self.assertEqual(require_owner(self.root), self.brief)
+        self.brief.write_text('retained')
+        with patch.dict(os.environ, HERDR_PANE_ID='w7:p2'):
+            with self.assertRaises(Failure):
+                require_owner(self.root)
+            self.factory('schedule', 'release', status=1, violation='schedule_owner')
+        self.assertEqual(self.factory('schedule', 'release'), owner)
+        self.assertFalse(self.lock.exists())
+        self.assertEqual(self.brief.read_text(), 'retained')
+        with self.assertRaises(Failure):
+            require_owner(self.root)
+        self.factory('schedule', 'release', status=1)
+        self.factory('schedule', 'acquire')
+
+    def test_failed_publication_leaves_no_partial_lock(self):
+        with patch.object(sys, 'path', [str(FACTORY.parent), *sys.path]):
+            from factorylib import schedule
+        with patch.object(schedule, '_publish_lock', side_effect=OSError('publication failed')):
+            with self.assertRaisesRegex(OSError, 'publication failed'):
+                schedule.acquire(self)
+        self.assertEqual(list(self.directory.iterdir()), [])
+        self.factory('schedule', 'acquire')
+
+    def test_concurrent_acquisition_and_same_pane_retry(self):
+        processes = [subprocess.Popen([FACTORY, '--root', self.root, 'schedule', 'acquire'],
+                                      env=dict(os.environ, HERDR_PANE_ID=pane),
+                                      stdout=subprocess.PIPE, text=True) for pane in ('w7:p1', 'w7:p2')]
+        reports = [json.loads(process.communicate(timeout=10)[0]) for process in processes]
+        self.assertCountEqual([p.returncode for p in processes], [0, 1])
+        winner, = [report['data'] for report in reports if report['ok']]
+        original = self.metadata.read_bytes()
+        self.assertEqual(json.loads(original), winner)
+        with patch.dict(os.environ, HERDR_PANE_ID=winner['pane']):
+            self.factory('schedule', 'acquire', status=1, violation='schedule_locked')
+        self.assertEqual(self.metadata.read_bytes(), original)
+
+    def test_reject_untrusted_identity_and_unignored_storage(self):
+        for values in ({'SOFTWARE_FACTORY_COMPONENT': 'ticket_orchestrator'},
+                       {'SOFTWARE_FACTORY_COMPONENT': ''}, {'SOFTWARE_FACTORY_RUN_ID': '../other'},
+                       {'HERDR_ENV': ''}, {'HERDR_PANE_ID': ''}, {'HERDR_PANE_ID': 'w8:p1'},
+                       {'SOFTWARE_FACTORY_WORKER_NAME': 'worker'}):
+            with self.subTest(values=values), patch.dict(os.environ, values):
+                self.factory('schedule', 'acquire', status=1)
+        (self.root / '.gitignore').unlink()
+        self.factory('schedule', 'acquire', status=1, violation='invalid_layout')
+        self.assertFalse(self.directory.exists())
+
+    def test_preserve_unknown_and_incompatible_locks(self):
+        self.lock.mkdir(parents=True)
+        self.factory('schedule', 'acquire', status=1, violation='schedule_locked')
+        self.metadata.write_text('{"pane":"w7:p1"}')
+        self.factory('schedule', 'release', status=1)
+        self.assertEqual(self.metadata.read_text(), '{"pane":"w7:p1"}')
+        self.metadata.unlink()
+        self.lock.rmdir()
+        self.factory('schedule', 'acquire')
+        original = self.metadata.read_bytes()
+        extra = self.lock / 'notes'
+        extra.write_text('keep')
+        self.factory('schedule', 'release', status=1)
+        self.assertEqual(extra.read_text(), 'keep')
+        self.assertEqual(self.metadata.read_bytes(), original)
+
+    def test_reject_symlinked_run_factory_brief_lock_and_metadata(self):
+        self.factory('schedule', 'acquire')
+        original = self.metadata.read_bytes()
+        self.brief.touch()
+        for path in (self.directory.parent, self.directory, self.brief, self.lock, self.metadata):
+            with self.subTest(path=path):
+                saved = path.rename(self.root / 'saved')
+                path.symlink_to(saved)
+                self.factory('schedule', 'release', status=1)
+                self.assertTrue(path.is_symlink())
+                path.unlink()
+                saved.rename(path)
+                self.assertEqual(self.metadata.read_bytes(), original)
+        self.factory('schedule', 'release')
+        target = self.root / 'elsewhere'
+        self.directory.rename(target)
+        self.directory.symlink_to(target)
+        self.factory('schedule', 'acquire', status=1)
+        self.assertFalse((target / 'owner.lock').exists())
 
 
 class FactoryScheduleTest(unittest.TestCase):

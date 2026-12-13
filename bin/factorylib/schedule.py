@@ -1,12 +1,122 @@
-"""Read-only scheduling eligibility and conflict inspection."""
+"""Factory scheduling ownership and read-only eligibility inspection."""
 
+from contextlib import ExitStack, contextmanager
+import fcntl
 from itertools import combinations
 import json
+import os
 from pathlib import Path
+import re
+import secrets
+import stat
+import subprocess
 
-from ._layout import layout
+from ._layout import _helper, layout
 from .assignment import blocked_resume
 from .core import Failure, component, result
+
+
+def _publish_lock(parent, staging):
+    # Plain rename can silently replace an empty lock created outside our flock.
+    import ctypes
+    import errno
+
+    rename = getattr(ctypes.CDLL(None, use_errno=True), 'renameat2', None)
+    if rename is None:
+        raise Failure('unsupported_platform', 'Atomic scheduling ownership requires Linux renameat2')
+    rename_noreplace = 1
+    if rename(parent, os.fsencode(staging), parent, b'owner.lock', rename_noreplace):
+        error = ctypes.get_errno()
+        if error == errno.EEXIST:
+            raise Failure('schedule_locked', 'Existing owner.lock; reconcile ownership before scheduling')
+        raise OSError(error, os.strerror(error))
+
+
+@contextmanager
+def _ownership(root, *, acquire=False):
+    env = os.environ
+    pane = env.get('HERDR_PANE_ID', '')
+    workspace = pane.partition(':')[0]
+    if (env.get('SOFTWARE_FACTORY_COMPONENT') != 'factory_orchestrator'
+            or env.get('HERDR_ENV') != '1' or not re.fullmatch(r'w[0-9]+:p[0-9]+', pane)
+            or env.get('HERDR_WORKSPACE_ID', workspace) != workspace
+            or env.get('SOFTWARE_FACTORY_WORKER_NAME') or env.get('SOFTWARE_FACTORY_TICKET_ID')):
+        raise Failure('schedule_identity', 'Expected the factory coordinator in its Herdr pane')
+    run = component(env.get('SOFTWARE_FACTORY_RUN_ID'))
+    root = Path(root)
+    directory = root / _helper['RUNS'] / run / 'factory'
+    brief = directory / 'factory-run.md'
+    try:
+        _helper['component'](run)
+        _helper['ignored'](root, directory.parent)
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError):
+        raise Failure('invalid_layout', 'Expected a canonical ignored factory run') from None
+
+    with ExitStack() as stack:
+        def open_dir(name, parent=None):
+            fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            stack.callback(os.close, fd)
+            return fd
+
+        parent = open_dir(root)
+        for part in directory.relative_to(root).parts:
+            if acquire:
+                try:
+                    os.mkdir(part, mode=0o700, dir_fd=parent)
+                except FileExistsError:
+                    pass
+            parent = open_dir(part, parent)
+
+        # Serialize publication and compare-and-remove, including concurrent same-pane calls.
+        fcntl.flock(parent, fcntl.LOCK_EX)
+        entries = os.listdir(parent)
+        if 'run.md' in entries or (brief.name in entries and not stat.S_ISREG(
+                os.stat(brief.name, dir_fd=parent, follow_symlinks=False).st_mode)):
+            raise Failure('invalid_layout', 'Unsafe or ambiguous factory brief')
+        owner = {'run': run, 'pane': pane, 'factory_run': str(brief)}
+        content = (json.dumps(owner, sort_keys=True) + '\n').encode()
+        if acquire:
+            staging = '.owner-' + secrets.token_hex(12)
+            os.mkdir(staging, mode=0o700, dir_fd=parent)
+            lock = open_dir(staging, parent)
+            with ExitStack() as cleanup:
+                cleanup.callback(os.rmdir, staging, dir_fd=parent)
+                fd = os.open('owner.json', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=lock)
+                cleanup.callback(os.unlink, 'owner.json', dir_fd=lock)
+                with os.fdopen(fd, 'wb') as output:
+                    output.write(content)
+                _publish_lock(parent, staging)
+                cleanup.pop_all()
+        else:
+            if 'owner.lock' not in entries:
+                raise Failure('schedule_owner', 'Acquire scheduling ownership first')
+            lock = open_dir('owner.lock', parent)
+            if os.listdir(lock) != ['owner.json']:
+                raise Failure('schedule_owner', 'Unexpected owner.lock contents')
+            fd = os.open('owner.json', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=lock)
+            stack.callback(os.close, fd)
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                    or os.read(fd, len(content) + 1) != content):
+                raise Failure('schedule_owner', 'Scheduling owner does not match this run and pane')
+        yield owner, parent, lock
+
+
+def require_owner(root):
+    with _ownership(root) as (owner, _, _):
+        return Path(owner['factory_run'])
+
+
+def acquire(args):
+    with _ownership(args.root, acquire=True) as (owner, _, _):
+        return owner
+
+
+def release(args):
+    with _ownership(args.root) as (owner, parent, lock):
+        os.unlink('owner.json', dir_fd=lock)
+        os.rmdir('owner.lock', dir_fd=parent)
+        return owner
 
 
 def _manifest(path):
@@ -188,6 +298,8 @@ def check(args):
 
 def register(parser):
     actions = parser.add_subparsers(required=True)
+    actions.add_parser('acquire').set_defaults(handler=acquire)
+    actions.add_parser('release').set_defaults(handler=release)
     for name in ('inspect', 'candidates', 'conflicts'):
         action = actions.add_parser(name)
         action.add_argument('manifest')
