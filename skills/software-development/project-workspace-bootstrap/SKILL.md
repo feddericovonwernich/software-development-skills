@@ -11,7 +11,7 @@ Initialize a new project in two locations: an implementation folder outside Obsi
 
 ## Use
 
-Use only when the tickets-system project is new and both workspace and project scaffolds are needed. Do not rerun bootstrap to update an existing project or create individual artifacts; use the intake and ticket workflows.
+Use only when the tickets-system project is new. The implementation directory may already exist. Do not rerun bootstrap to update an existing tickets-system project or create individual artifacts; use the intake and ticket workflows.
 
 Required: lowercase kebab-case project slug, project name, unique uppercase-alphanumeric project key, existing writable workspace root outside the vault, and ticket types. Require at least one ordinary `epic` and one `ticket` type. `R` is reserved for Request Intake; include `PI: {name: Process Improvement, level: ticket}`. Initialize counters separately: `nextTicketNumbers` for configured non-`R` types and `nextIntakeNumber`.
 
@@ -28,7 +28,13 @@ In examples, `factory` means `.software-factory/bin/factory` from the project ro
    factory --root "$ROOT" project check SLUG --key KEY --name NAME --workspace /absolute/workspace/root [--workspace-slug SLUG] [--types '{"E":{"name":"Epic","level":"epic"},"T":{"name":"Task","level":"ticket"}}'] [--reuse /absolute/existing/workspace/project]
    ```
 
-   `--types` is a JSON object. The workspace root must be absolute; destinations must be distinct strict descendants of their roots. The tickets-system destination must be new. Reuse an existing implementation folder only after explicit user approval for that exact directory; reject symlinks and non-directories. Do not alter a reused folder.
+   `--types` is a JSON object. With `--workspace`, destinations must be distinct strict descendants of their roots. The tickets-system destination must be new. Reuse an existing implementation folder only after explicit user approval for that exact directory; reject symlinks and non-directories. Do not alter a reused folder.
+
+   For a single repository, if the user explicitly approves the planning checkout itself as the implementation directory, use `--reuse-root` instead of `--workspace`, `--workspace-slug` and `--reuse` for both commands. No separate planning worktree or implementation folder is needed. `workspaceSlug` is the actual checkout directory name, even if it is not kebab-case. The tickets-system `SLUG` still must be lowercase kebab-case.
+
+   ```sh
+   factory --root "$ROOT" project check SLUG --key KEY --name NAME --reuse-root
+   ```
 3. Check that no project already uses the key and that the vault policies support separate intake and per-type ticket counters. If policies are incompatible, stop before writing either scaffold and ask the vault owner to reconcile them. Never overwrite installer-preserved policy files.
 4. Only after preflight and any required reuse approval, run the matching `project init` command with the same arguments:
 
@@ -36,7 +42,9 @@ In examples, `factory` means `.software-factory/bin/factory` from the project ro
    factory --root "$ROOT" project init SLUG --key KEY --name NAME --workspace /absolute/workspace/root [--workspace-slug SLUG] [--types JSON] [--reuse /absolute/approved/workspace/project]
    ```
 
-   The CLI repeats preflight, creates the workspace folder and `epics/` and `tickets/`, and atomically publishes `project.md` without replacement. On failure, inspect its reported cleanup and remaining paths before retrying; never claim a partial scaffold succeeded or remove user data.
+   For the approved single-repository case, run `factory --root "$ROOT" project init SLUG --key KEY --name NAME --reuse-root`. Keep any `--types` argument from preflight.
+
+   The CLI repeats preflight, creates a workspace folder only when not reusing one, creates `epics/` and `tickets/`, and atomically publishes `project.md` without replacement. On failure, inspect its reported cleanup and remaining paths before retrying; never claim a partial scaffold succeeded or remove user data.
 5. Use `factory --root "$ROOT" project inspect SLUG` to inspect schema and any recorded Application Lifecycle. Confirm the output against the requested key, types, and separate counters. After intake establishes them, record the application's stage, core outcome and operating boundaries in `project.md` under `Application Lifecycle`. If stage or lifecycle context is missing, ask; never assume POC or invent values.
 6. Continue with `socratic-requirements-intake`. Request Intake comes before Ready downstream artifacts. Follow both constitutions for all IDs and status decisions.
 

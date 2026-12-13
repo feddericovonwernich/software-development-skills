@@ -53,23 +53,30 @@ def _inside(path, root):
 
 def _preflight(args):
     slug = args.slug
-    workspace_slug = args.workspace_slug or slug
-    if not isinstance(slug, str) or not SLUG.fullmatch(slug) or not SLUG.fullmatch(workspace_slug):
-        _fail("Project and workspace slugs must be lowercase kebab-case")
+    if not isinstance(slug, str) or not SLUG.fullmatch(slug):
+        _fail("Project slug must be lowercase kebab-case")
     if not isinstance(args.name, str) or not args.name.strip():
         _fail("Project name must not be empty")
     if not isinstance(args.key, str) or not KEY.fullmatch(args.key):
         _fail("Project key must contain uppercase alphanumeric characters only")
     types = _types(args.types)
 
-    root = args.root.resolve()
-    workspace = args.workspace
-    if not workspace.is_absolute():
-        _fail("Workspace root must be an absolute path")
-    workspace = workspace.resolve(strict=True)
+    root = args.root
+    if args.reuse_root:
+        if args.workspace_slug is not None or args.reuse is not None:
+            _fail("--reuse-root cannot be combined with --workspace-slug or --reuse")
+        workspace = root.parent
+        workspace_slug = root.name
+    else:
+        workspace_slug = args.workspace_slug or slug
+        if not SLUG.fullmatch(workspace_slug):
+            _fail("Workspace slug must be lowercase kebab-case")
+        if not args.workspace.is_absolute() or args.workspace.is_symlink():
+            _fail("Workspace root must be an absolute path, not a symlink")
+        workspace = args.workspace.resolve(strict=True)
     tickets = root / "obsidian-vault" / "tickets-system"
     vault = root / "obsidian-vault"
-    for directory in (root, workspace, vault, tickets):
+    for directory in (root, vault, tickets) if args.reuse_root else (root, workspace, vault, tickets):
         if directory.is_symlink() or not directory.is_dir() or not os.access(directory, os.W_OK):
             _fail("Planning and workspace roots must be existing writable directories")
     workspace_dest = workspace / workspace_slug
@@ -78,12 +85,14 @@ def _preflight(args):
         _fail("Project destinations must be strict descendants of their configured roots")
     if _inside(workspace_dest.resolve(), vault.resolve()):
         _fail("Implementation workspace must be outside the Obsidian vault")
-    if workspace_dest.resolve() == project_dest.resolve() or _inside(workspace_dest.resolve(), project_dest.resolve()) or _inside(project_dest.resolve(), workspace_dest.resolve()):
+    if not args.reuse_root and (workspace_dest.resolve() == project_dest.resolve()
+                                or _inside(workspace_dest.resolve(), project_dest.resolve())
+                                or _inside(project_dest.resolve(), workspace_dest.resolve())):
         _fail("Workspace and tickets-system destinations must be distinct")
     for destination in (workspace_dest, project_dest):
         if os.path.lexists(destination) and destination.is_symlink():
             _fail("Project destinations cannot be symlinks")
-    reuse = args.reuse
+    reuse = root if args.reuse_root else args.reuse
     if reuse is not None:
         if (not reuse.is_absolute() or not os.path.lexists(reuse) or reuse.resolve() != workspace_dest.resolve()
                 or reuse.is_symlink() or not reuse.is_dir()):
@@ -146,9 +155,14 @@ def _cleanup(created):
     return remaining
 
 
+def _report(workspace, project, metadata):
+    return {"workspaceProject": str(workspace), "workspaceSlug": workspace.name,
+            "ticketsProject": str(project), "projectKey": metadata["projectKey"],
+            "ticketTypes": metadata["ticketTypes"]}
+
+
 def check(args):
-    workspace, project, metadata = _preflight(args)
-    return {"workspaceProject": str(workspace), "ticketsProject": str(project), "projectKey": metadata["projectKey"], "ticketTypes": metadata["ticketTypes"]}
+    return _report(*_preflight(args))
 
 
 def init(args):
@@ -166,7 +180,7 @@ def init(args):
             _fail("Tickets-system parent changed during bootstrap preflight")
         created = []
         try:
-            if args.reuse is None:
+            if not args.reuse_root and args.reuse is None:
                 workspace.mkdir()
                 created.append((workspace, _identity(workspace)))
             project.mkdir()
@@ -187,7 +201,7 @@ def init(args):
             if remaining:
                 detail += "; cleanup left paths requiring reconciliation: " + ", ".join(remaining)
             raise Failure("bootstrap_failed", detail) from exc
-        return {"workspaceProject": str(workspace), "ticketsProject": str(project), "projectKey": metadata["projectKey"], "ticketTypes": metadata["ticketTypes"]}
+        return _report(workspace, project, metadata)
     finally:
         fcntl.flock(lock_fd, fcntl.LOCK_UN)
         os.close(lock_fd)
@@ -199,7 +213,9 @@ def register(actions):
         action.add_argument("slug")
         action.add_argument("--key", required=True)
         action.add_argument("--name", required=True)
-        action.add_argument("--workspace", type=Path, required=True)
+        location = action.add_mutually_exclusive_group(required=True)
+        location.add_argument("--workspace", type=Path)
+        location.add_argument("--reuse-root", action="store_true", help="reuse the planning checkout as the implementation directory")
         action.add_argument("--workspace-slug")
         action.add_argument("--reuse", type=Path)
         action.add_argument("--types")

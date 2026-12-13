@@ -60,9 +60,10 @@ class FactoryBootstrapTest(unittest.TestCase):
         if readonly:
             before = self.snapshot(self.base)
         prefix = [sys.executable, '-c', INTERRUPT, fault] if fault else []
+        location = [] if '--reuse-root' in options else ['--workspace', workspace or self.workspace]
         result = subprocess.run(
             [*prefix, FACTORY, '--root', self.root, 'project', action, slug, '--key', key,
-             '--name', name, '--workspace', workspace or self.workspace, *options],
+             '--name', name, *location, *options],
             cwd=self.base, capture_output=True, text=True, timeout=10,
         )
         if readonly:
@@ -150,6 +151,40 @@ class FactoryBootstrapTest(unittest.TestCase):
         self.assertEqual(self.snapshot(self.app), before)
         metadata = yaml.safe_load((self.folder / 'project.md').read_text().split('---\n', 2)[1])
         self.assertEqual(metadata['ticketTypes'], {**TYPES, 'PI': PI})
+
+    def test_reuse_root_only_creates_the_ticket_scaffold(self):
+        self.root = self.root.rename(self.base / 'My App_v2')
+        self.folder = self.root / 'obsidian-vault/tickets-system/new-app'
+        source = self.root / 'source'
+        source.write_text('in progress')
+        before = self.snapshot(source)
+        for action in ('check', 'init'):
+            data = self.bootstrap(action, '--reuse-root')['data']
+            self.assertEqual(data['workspaceProject'], str(self.root))
+            self.assertEqual(data['workspaceSlug'], self.root.name)
+            self.assertEqual(data['ticketsProject'], str(self.folder))
+        self.assertTrue((self.folder / 'project.md').is_file())
+        self.assertEqual(self.snapshot(source), before)
+        self.assertEqual(set(self.root.iterdir()), {source, self.root / 'obsidian-vault'})
+        self.assertFalse((self.base / 'new-app').exists())
+        self.bootstrap('init', '--reuse-root', ok=False)
+
+    def test_reuse_root_requires_unambiguous_approval(self):
+        self.bootstrap('init', '--workspace-slug', self.root.name, '--reuse', self.root,
+                       workspace=self.base, ok=False)
+        for option, value in (('--workspace', self.base), ('--workspace-slug', self.root.name),
+                              ('--reuse', self.root)):
+            with self.subTest(option=option):
+                self.bootstrap('init', '--reuse-root', option, value, ok=False)
+        self.bootstrap('init', '--reuse-root', slug='../escape', ok=False)
+
+    def test_reuse_root_rejects_linked_ticket_paths(self):
+        self.folder.symlink_to(self.workspace, target_is_directory=True)
+        self.bootstrap('init', '--reuse-root', ok=False)
+        self.folder.unlink()
+        original = self.system.rename(self.base / 'tickets')
+        self.system.symlink_to(original, target_is_directory=True)
+        self.bootstrap('init', '--reuse-root', ok=False)
 
     def test_publication_failure_removes_only_new_directories(self):
         self.bootstrap('init', ok=False, fault='interrupt')
