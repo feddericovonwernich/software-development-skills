@@ -35,14 +35,19 @@ def registered(args):
     return fields, paths, Path(opened['delivery_root'])
 
 
-def _reference(args, relative):
+def _reference(args, relative, root, paths):
     path = Path(relative)
     if path.is_absolute() or not path.parts or '..' in path.parts or path.as_posix() != relative:
         raise Failure('invalid_evidence', 'Use a retained delivery-root-relative evidence path')
     try:
         _, _, target, _ = _round_dir(args.record, relative, 'evidence', args.root)
     except Failure as exc:
-        raise Failure('invalid_evidence', 'Expected a retained file in a registered round evidence directory') from exc
+        if getattr(args, 'verdict', None):
+            from .handoff import bound_evidence
+            for item in bound_evidence(paths, root):
+                if item['path'] == relative:
+                    return item
+        raise Failure('invalid_evidence', 'Expected a registered round capture or an exact reviewed evidence path') from exc
     _reject_symlinks(target, 'Evidence path contains a symlink', code='invalid_evidence')
     if not target.is_file():
         raise Failure('invalid_evidence', 'Retained evidence must be a regular file')
@@ -55,7 +60,7 @@ def _reference(args, relative):
 
 
 def collect(args, root, paths):
-    entries = [_reference(args, ref) for ref in args.evidence_ref]
+    entries = [_reference(args, ref, root, paths) for ref in args.evidence_ref]
     for source in args.evidence_file:
         entries.append(_capture(root, Path(paths['evidence']), source))
     return entries

@@ -84,6 +84,24 @@ class FactorySubmissionTest(HandoffFixture):
         self.assertCountEqual([e['sha256'] for e in metadata(self.outcome)['evidence']],
                               [prior['sha256'], digest(self.body)])
 
+    def test_approval_can_cite_bound_proof_outside_round_captures(self):
+        evidence = self.capture_evidence(self.round)
+        original = self.publish(self.round, 'author', evidence)
+        inputs = self.design_inputs(self.round, evidence)
+        proof = self.delivery / 'proof/check.log'
+        proof.parent.mkdir()
+        proof.write_text('Replay passed\n')
+        item = {'path': 'proof/check.log', 'sha256': digest(proof)}
+        inputs['evidence'].append(item)
+        inputs['snapshot'] = {'design.md': {'mode': '100644', 'artifact': inputs['technical_artifact']}}
+        review = self.bound_review('final', 'ticket', 2, 'light', inputs, [original])
+        dispatch = self.prepare('independent', review)
+        self.assertIn(item, self.factory('assignment', 'context', dispatch)['bound_evidence'])
+        args = ('artifact', 'verdict', dispatch, '--verdict', 'APPROVED', '--body', self.body, '--evidence-ref')
+        self.factory(*args, 'ticket-run.md', status=1, violation='invalid_evidence')
+        self.factory(*args, item['path'])
+        self.assertEqual(metadata(self.outcome)['evidence'], [item])
+
     def test_reviewer_uses_verdict_with_retained_and_raw_evidence(self):
         review = self.review_round()
         dispatch = self.prepare('independent', review)
