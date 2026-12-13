@@ -12,6 +12,7 @@ import { lstatSync, writeFileSync } from 'node:fs';
 import { continueReview, installReviewWorker, prepareReview, recordReviewNotSubmitted, reviewAttributes, reviewPrompt, verifyReviewHost } from './continuation';
 import type { Reservation, ReviewParams } from './continuation';
 import { installWorkerTools } from './worker-tools';
+import { installRetirement } from './retirement';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const wrapper = `${root}bin/software-factory-omp`;
@@ -132,6 +133,19 @@ async function inspectDispatch(cwd: string, dispatch: string, reserveDigest?: st
   const response = JSON.parse(stdout);
   if (!response.ok || !response.data || typeof response.data !== 'object') throw new Error('Invalid structured dispatch inspection result');
   return response.data;
+}
+
+function reviewPacket(inspected: Record<string, string>, supplied: { review_pair_id?: string; audit_manifest?: string }) {
+  const { run, ticket, gate, round, review_binding_id, audit_manifest } = inspected;
+  const pair = fingerprint(run, ticket, gate, round, review_binding_id);
+  if ((supplied.review_pair_id && supplied.review_pair_id !== pair) ||
+      (supplied.audit_manifest && supplied.audit_manifest !== audit_manifest)) {
+    throw new Error('Use the generated review pair and access manifest; omit review_pair_id and audit_manifest');
+  }
+  emitWorkflowRecord('review_pair', JSON.stringify({ gate, round, review_binding_id,
+    expected_modes: inspected.workflow_mode === 'light' ? 'independent' : 'contextual,fresh',
+    review_policy_version: 'sdlc-v1' }), run, ticket);
+  return { review_pair_id: pair, audit_manifest };
 }
 
 function reserveAttempt(paths: DispatchPaths, name: string, assignment?: string) {
@@ -308,7 +322,8 @@ export default function (pi: ExtensionAPI) {
         if (installed) return;
         workerSpan = startSpan(assignment);
         setParent(workerSpan);
-        context.with(fallback, () => audit?.({ ...assignment, session_start_mode: 'new' }, process.env.SOFTWARE_FACTORY_AUDIT_MANIFEST));
+        context.with(fallback, () => audit?.({ ...assignment, session_start_mode: 'new' },
+          process.env.SOFTWARE_FACTORY_AUDIT_MANIFEST, process.env.SOFTWARE_FACTORY_AUDIT_SHA256));
       });
       if (component === 'worker' && assignment.assignment_role === 'reviewer') {
         pi.on('agent_end', event => {
@@ -373,7 +388,7 @@ export default function (pi: ExtensionAPI) {
         gate: pi.zod.string().regex(id),
         round: pi.zod.string().regex(ordinal),
         review_scope: pi.zod.string().regex(id),
-        review_pair_id: pi.zod.string().regex(digest),
+        review_pair_id: pi.zod.string().regex(digest).optional(),
         review_binding_id: pi.zod.string().regex(digest),
         dispatch: pi.zod.string().regex(reviewPath),
         verdict: pi.zod.string().regex(reviewPath),
@@ -394,8 +409,10 @@ export default function (pi: ExtensionAPI) {
                 .some(key => inspected[key] !== params[key as keyof typeof params])) {
             throw new Error('Structured continuation conflicts with the verified dispatch');
           }
+          params = { ...params, ...reviewPacket(inspected, params) };
         }
-        const result = await continueReview(ctx.cwd, params,
+        if (!params.review_pair_id) throw new Error('Missing review pair');
+        const result = await continueReview(ctx.cwd, { ...params, review_pair_id: params.review_pair_id },
           async () => JSON.parse(await herdr(['agent', 'get', params.pane])).result.agent,
           async assignment => observeLaunch(reviewAttributes(assignment), async prompting => {
             if (dispatchDigest) await inspectDispatch(ctx.cwd, params.dispatch, dispatchDigest);
@@ -410,7 +427,10 @@ export default function (pi: ExtensionAPI) {
   }
 
   if (component === 'worker') {
-    if (dispatch && traceparent) installWorkerTools(pi, factory, assignment.assignment_role, activeDispatch);
+    if (dispatch && traceparent) {
+      const submitted = assignment.review_mode === 'contextual' ? undefined : installRetirement(pi, dispatch);
+      installWorkerTools(pi, factory, assignment.assignment_role, activeDispatch, submitted);
+    }
     return;
   }
 
@@ -445,6 +465,7 @@ export default function (pi: ExtensionAPI) {
     async execute(_toolCallId, params, _signal, _update, ctx) {
       if (await hasStructuredPrefix(params.dispatch) && !params.round_record) throw new Error('Structured dispatch requires round_record and verified inspection');
       let dispatchDigest: string | undefined;
+      let auditDigest: string | undefined;
       if (params.round_record) {
         const inspected = await inspectDispatch(ctx.cwd, params.dispatch);
         dispatchDigest = inspected.sha256;
@@ -460,9 +481,9 @@ export default function (pi: ExtensionAPI) {
         await checkModel(params.model, inspected.gate === 'architecture' ? 'architecture' : 'worker', inspected.model);
         params.model = inspected.model;
         if (!/^[a-z][a-z0-9_-]{0,31}$/.test(inspected.name)) throw new Error('Structured dispatch writer is not a valid worker name');
-        if (inspected.assignment_role === 'reviewer' &&
-            (!params.review_pair_id || !params.audit_manifest || !reviewPath.test(params.audit_manifest))) {
-          throw new Error('Structured review requires an explicit review pair and absolute audit manifest');
+        if (inspected.assignment_role === 'reviewer') {
+          params = { ...params, ...reviewPacket(inspected, params) };
+          auditDigest = inspected.audit_sha256;
         }
         params = { ...params, ...Object.fromEntries(keys.filter(key => inspected[key] !== undefined).map(key => [key, inspected[key]])) };
       }
@@ -492,6 +513,7 @@ export default function (pi: ExtensionAPI) {
         const feedback = process.env.SOFTWARE_FACTORY_FEEDBACK_ROOT;
         if (feedback) env.push('--env', `SOFTWARE_FACTORY_FEEDBACK_ROOT=${feedback}`);
         if (params.audit_manifest) env.push('--env', `SOFTWARE_FACTORY_AUDIT_MANIFEST=${params.audit_manifest}`);
+        if (auditDigest) env.push('--env', `SOFTWARE_FACTORY_AUDIT_SHA256=${auditDigest}`);
         const pane = await reserveWorkerPane(params.role, ctx.cwd, async () => {
           review = managed ? await prepareReview(ctx.cwd, params as ReviewParams, reviewPaneLost) : undefined;
           if (review) Object.assign(fields, reviewAttributes(review.assignment));
@@ -510,6 +532,7 @@ export default function (pi: ExtensionAPI) {
           const guidance = dispatchDigest ? ' Use factory_assignment_context and your assigned submission tool, not direct writes.' : '';
           await herdr(['agent', 'prompt', pane, review ? reviewPrompt(review.assignment) : prompt(params.dispatch) + guidance]);
           return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, pane,
+            ...(params.review_pair_id ? { review_pair_id: params.review_pair_id } : {}),
             ...(review ? { host_session_id: session, review_series_id: review.assignment.series, review_reservation: review.path } : {}) }) }] };
         } catch (error) {
           if (!promptAttempted) {

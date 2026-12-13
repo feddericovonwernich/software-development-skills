@@ -65,6 +65,39 @@ def _implementation_inputs(opened, fields, path, brief):
     return {'path': tests['path'], **accepted_inputs(tests)}
 
 
+def review_sources(paths, root, inputs):
+    policy = (Path(__file__).resolve().parents[2] / 'skills/software-development/'
+              'socratic-requirements-intake/references/application-lifecycle-policy.md')
+    for kind, path in [('dispatch', Path(paths['dispatch'])), ('lifecycle_policy', policy)]:
+        yield kind, path, hashlib.sha256(path.read_bytes()).hexdigest()
+    for category, kind in [('requirements', 'requirements'), ('artifact', 'current_artifact'),
+                           ('evidence', 'current_evidence')]:
+        for item in inputs[category]:
+            path = root / item['path']
+            if ('review-control' in path.relative_to(root).parts or 'feedback' in path.relative_to(root).parts
+                    or path.name in ('verdict.md', 'ticket-run.md', 'round.md', 'dispatch.md')):
+                raise Failure('invalid_manifest', 'Review inputs cannot include workflow history')
+            yield kind, path, item['sha256']
+
+
+def _review_packet(paths, root, *, create=False):
+    from .handoff import review_inputs
+    sources = {}
+    for kind, path, digest in review_sources(paths, root, review_inputs(paths, root)):
+        ref = hashlib.sha256(str(path).encode()).hexdigest()
+        sources.setdefault(ref, dict(path_ref=ref, source_kind=kind, source_ref=digest, allowed=True))
+    text = json.dumps(dict(version='sdlc-v1', sources=list(sources.values())))
+    packet = Path(paths['dispatch'] + '.audit.json')
+    if create:
+        try:
+            publish(packet, text)
+        except FileExistsError:
+            pass  # Reconcile a prior publication before registering the dispatch.
+    if packet.resolve() != packet or not packet.is_file() or packet.read_bytes() != text.encode():
+        raise Failure('invalid_manifest', 'Missing or changed review access manifest')
+    return dict(audit_manifest=str(packet), audit_sha256=hashlib.sha256(text.encode()).hexdigest())
+
+
 def prepare(args):
     component(args.assignment)
     component(args.writer)
@@ -119,6 +152,8 @@ def prepare(args):
             command = shlex.join([str(Path(__file__).resolve().parents[1] / 'factory'), '--root',
                                   opened['worktree'], 'artifact', 'verdict', target['dispatch']])
             body += ('\n\n## Publish your verdict\n\n'
+                     'Use factory_assignment_context for review_sources. Read only those exact absolute paths; '
+                     'fresh review cannot use shell, search, other tools or file selectors. '
                      'Use factory_submit_verdict. For CLI fallback choose VERDICT (APPROVED, REQUEST_CHANGES '
                      'or BLOCKED), BODY (your findings file) and EVIDENCE (a retained relative path). '
                      'For APPROVED cite only paths from factory_assignment_context bound_evidence. '
@@ -131,6 +166,8 @@ def prepare(args):
             if model:
                 metadata['model'] = model
             digest = publish_or_recover(Path(target['dispatch']), render(metadata, body))
+            if args.role in _REVIEWERS:
+                _review_packet(target, Path(opened['delivery_root']), create=True)
             assignments.append({'assignment': args.assignment, 'role': args.role, 'attempt': args.attempt,
                                 'prerequisite': args.prerequisite, 'writer': args.writer, 'dispatch': target['dispatch'],
                                 'outcome': target['outcome'], 'sha256': digest})
@@ -360,6 +397,7 @@ def inspect(args):
                     or receipt_path(outcome).exists() or receipt_path(outcome).is_symlink()
                     or Path(str(path) + '.settled.md').exists() or Path(str(path) + '.settled.md').is_symlink()):
                 raise Failure('dispatch_held', 'Dispatch is reserved, settled or conflicts with the retry ledger')
+            packet = _review_packet(paths, root) if role in _REVIEWERS else {}
             if args.reserve:
                 if args.digest != digest:
                     raise Failure('dispatch_digest', 'Dispatch changed since inspection')
@@ -381,7 +419,7 @@ def inspect(args):
     if scope not in ('ticket', 'cumulative'):
         result['round_scope'] = scope
     if review:
-        result.update(review_mode=review, review_binding_id=identity['binding'])
+        result.update(review_mode=review, review_binding_id=identity['binding'], **packet)
         if review == 'contextual':
             result.update(review_scope=scope, verdict=paths['outcome'])
     return result

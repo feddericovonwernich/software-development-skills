@@ -1,3 +1,5 @@
+import hashlib
+import json
 from pathlib import Path
 import shlex
 
@@ -31,6 +33,20 @@ class FactoryDispatchTest(HandoffFixture):
             'verdict': prepared['outcome'],
         }
         self.assertEqual({key: data[key] for key in expected}, expected)
+        packet = Path(data['audit_manifest'])
+        self.assertEqual(hashlib.sha256(packet.read_bytes()).hexdigest(), data['audit_sha256'])
+        sources = json.loads(packet.read_bytes())['sources']
+        context = self.factory('assignment', 'context', prepared['dispatch'])
+        self.assertNotIn(str(self.delivery), packet.read_text())
+        for item in context['review_sources']:
+            path = Path(item['path'])
+            grant = next(s for s in sources if s['path_ref'] == hashlib.sha256(str(path).encode()).hexdigest())
+            self.assertEqual(grant['source_ref'], hashlib.sha256(path.read_bytes()).hexdigest())
+            self.assertTrue(grant['allowed'])
+        packet.write_text('{"version":"sdlc-v1","sources":[]}')
+        self.factory('dispatch', 'reserve', prepared['dispatch'], '--digest', prepared['sha256'],
+                     status=1, violation='invalid_manifest')
+        self.assertFalse(Path(prepared['dispatch'] + '.launch.json').exists())
 
     def test_planning_tab_is_not_an_assignment_lane(self):
         body = self.root / 'instructions.md'

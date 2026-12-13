@@ -73,8 +73,12 @@ def _submit(args):
     if args.operation == 'context':
         _, body = load_note(Path(paths['dispatch']))
         if dispatch['role'] in _REVIEWERS:
-            from .handoff import bound_evidence
-            dispatch['bound_evidence'] = bound_evidence(paths, root)
+            from .dispatch import review_sources
+            from .handoff import review_inputs
+            inputs = review_inputs(paths, root)
+            dispatch['bound_evidence'] = inputs['evidence']
+            dispatch['review_sources'] = [{'kind': kind, 'path': str(path)} for kind, path, _ in
+                                          review_sources(paths, root, inputs)]
         return {**dispatch, 'body': body, 'delivery_root': str(root), 'round_file': paths['round'],
                 'scratch_dir': str(root / 'scratch' / dispatch['assignment']), 'evidence_dir': paths['evidence']}
     if args.operation == 'capture':

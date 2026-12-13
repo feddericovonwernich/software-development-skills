@@ -83,12 +83,16 @@ def retained_inputs(fields, root):
     return inspection
 
 
-def bound_evidence(paths, root):
+def review_inputs(paths, root):
     fields, _ = load_note(Path(paths['round']))
     inspection = retained_inputs(fields, root)
     if inspection is None:
         raise Failure('invalid_round', 'Approval requires a retained review binding')
-    return inspection['inputs']['evidence']
+    return inspection['inputs']
+
+
+def bound_evidence(paths, root):
+    return review_inputs(paths, root)['evidence']
 
 
 def check_approval_evidence(outcome, bound):

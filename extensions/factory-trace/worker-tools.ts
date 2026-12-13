@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unknown, activeDispatch: () => string | undefined) {
+export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unknown, activeDispatch: () => string | undefined,
+  submitted?: (path: string, digest: string) => void) {
   const reviewer = role === 'reviewer';
   if (!reviewer && !['author', 'planner', 'fixer', 'verifier'].includes(String(role))) throw new Error('Invalid worker role');
   const z = pi.zod;
@@ -36,7 +37,11 @@ export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unkn
         // Bun otherwise inherits the host's startup dispatch even on a resumed review.
         { cwd, signal, env: { ...process.env }, stdout: 'pipe', stderr: 'pipe' });
       const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-      if (code !== 0 || JSON.parse(stdout).ok !== true) throw new Error(stderr.trim() || stdout.trim() || `Factory ${action} failed`);
+      const response = code === 0 && JSON.parse(stdout);
+      if (response.ok !== true) throw new Error(stderr.trim() || stdout.trim() || `Factory ${action} failed`);
+      if (action === 'complete' || action === 'block' || action === 'verdict') {
+        submitted?.(response.data.outcome, response.data.sha256);
+      }
       return { content: [{ type: 'text' as const, text: stdout.trim() }] };
     } finally {
       if (dir) rmSync(dir, { recursive: true, force: true });

@@ -145,11 +145,14 @@ test('herdr_spawn checks structured identity and round before reserving a worker
     '--reason', 'Two inconclusive reviews', '--expected', 'Identify the missing criterion');
   const reviewer = data('dispatch', 'prepare', review.round, 'fresh-b', '--assignment', 'code-b',
     '--attempt', '1', '--writer', 'reviewer-b', '--body', instructions, '--prerequisite', 'review');
-  const audit_manifest = join(cwd, '.sdlc/orchestrations', run, 'audit.json');
-  writeFileSync(audit_manifest, JSON.stringify({ version: 'sdlc-v1', sources: [] }));
-  await execute({ ...identity, round_record: review.round, round: '3', name: 'reviewer-b', dispatch: reviewer.dispatch,
-    assignment_id: 'code-b', assignment_role: 'reviewer', role: 'review', review_mode: 'fresh',
-    review_binding_id: binding, review_pair_id: 'b'.repeat(64), audit_manifest });
+  const seat = { round_record: review.round, name: 'reviewer-b', dispatch: reviewer.dispatch };
+  await expect(execute({ ...seat, review_pair_id: 'b'.repeat(64) })).rejects.toThrow('generated review pair');
+  expect(existsSync(`${reviewer.dispatch}.launch.json`)).toBe(false);
+  const packet = data('dispatch', 'inspect', reviewer.dispatch);
+  await execute(seat);
+  const environment = external.flat();
+  expect(environment).toContain(`SOFTWARE_FACTORY_AUDIT_MANIFEST=${packet.audit_manifest}`);
+  expect(environment).toContain(`SOFTWARE_FACTORY_AUDIT_SHA256=${packet.audit_sha256}`);
   const commands = external.filter(args => args[2] === 'run');
   expect(commands[0]![4]).not.toContain('--model=');
   expect(commands[1]![4]).toContain('--model=local/reasoner');
