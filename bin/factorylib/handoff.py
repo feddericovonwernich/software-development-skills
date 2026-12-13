@@ -1,6 +1,7 @@
 """Validate and explicitly accept immutable assignment handoffs."""
 
 import hashlib
+import json
 from pathlib import Path, PurePosixPath
 import re
 
@@ -8,7 +9,7 @@ from ._layout import layout
 from ._publication import verify_receipt
 from .artifact import _assignment
 from .binding import inspect_binding
-from .core import Failure, component, load_note, result
+from .core import Failure, component, json_safe, load_note, result
 from .evidence import _reject_symlinks
 from .round import accepted_inputs, historical_inputs, locked, replace, validate_history
 
@@ -207,6 +208,29 @@ def validate(args):
     return result({'outcome': metadata, 'sha256': digest}, judgment_required=('Verify actual writer attribution, allowed changes, technical meaning and fresh-context isolation.',))
 
 
+def _unique_object(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError('Duplicate validation field')
+    return obj
+
+
+def _check_validation(file, scratch, current):
+    path = file.absolute()
+    if '..' in path.parts or not path.is_relative_to(scratch):
+        raise Failure('unsafe_path', 'Save handoff validation in the assigned scratch directory')
+    _reject_symlinks(path, 'Validation path contains a symlink')
+    if not path.is_file():
+        raise Failure('invalid_validation', 'Saved handoff validation is unavailable')
+    try:
+        saved = json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=_unique_object)
+        # Compare JSON types too: Python considers true, 1 and 1.0 equal.
+        if json.dumps(saved, sort_keys=True) != json.dumps(json_safe(current), sort_keys=True):
+            raise Failure('attestation_mismatch', 'Saved validation differs from the current handoff')
+    except (ValueError, RecursionError) as exc:
+        raise Failure('invalid_validation', 'Expected complete handoff validate JSON') from exc
+
+
 def contributes(producer, review):
     return ((producer.get('gate'), producer.get('scope')) == (review['gate'], review['scope']) or
             review['gate'] == 'code' and producer.get('scope') == 'ticket' and producer.get('gate') in ('final', 'code'))
@@ -358,13 +382,17 @@ def require_mutable(brief, path, fields, role, writer, opened, *, launching=Fals
 
 def accept(args):
     component(args.writer)
-    if not _SHA.fullmatch(args.digest):
+    if args.digest is not None and not _SHA.fullmatch(args.digest):
         raise Failure('invalid_digest', 'Digest must be a lowercase SHA-256')
     path = Path(args.round_file).absolute()
     _, _, opened, _ = _round(path, args.root)
-    with locked(Path(opened['delivery_root'])), locked(path.parent):
-        metadata, digest = _validate(path, args.assignment, args.attempt, args.root)
-        if args.writer != metadata['writer'] or args.digest != digest:
+    root = Path(opened['delivery_root'])
+    with locked(root), locked(path.parent):
+        current = validate(args)
+        digest = current['data']['sha256']
+        if args.validation is not None:
+            _check_validation(args.validation, root / 'scratch' / args.assignment, current)
+        if args.writer != current['data']['outcome']['writer'] or (args.digest is not None and args.digest != digest):
             raise Failure('attestation_mismatch', 'Attested writer or digest does not match the outcome')
         fields, body, _, _ = _round(path, args.root)
         item = next(item for item in fields['assignments'] if item.get('assignment') == args.assignment and item.get('attempt') == args.attempt)
@@ -387,6 +415,9 @@ def register(parser):
         action.add_argument('assignment')
         action.add_argument('attempt', type=int)
         if name == 'accept':
-            action.add_argument('--digest', required=True)
+            proof = action.add_mutually_exclusive_group(required=True)
+            proof.add_argument('--digest')
+            proof.add_argument('--validation', type=Path, metavar='FILE',
+                               help='Complete handoff validate JSON saved in the assigned scratch directory')
             action.add_argument('--writer', required=True)
         action.set_defaults(handler=handler)

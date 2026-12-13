@@ -2,12 +2,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
 import unittest
 from unittest.mock import patch
 
 import yaml
 
 import test_factory_round
+from test_factory_cli import FACTORY
 
 
 def metadata(path):
@@ -285,6 +287,67 @@ class FactoryHandoffTest(HandoffFixture):
                      '--assignment', 'duplicate', '--attempt', '2', '--body', self.root / 'body.md',
                      status=1, violation='review_independence')
         self.check_round(self.round)
+
+    def save_validation(self, round_file, assignment):
+        file = self.delivery / 'scratch' / assignment / 'validation.json'
+        file.parent.mkdir(parents=True, exist_ok=True)
+        with file.open('wb') as output:
+            subprocess.run([FACTORY, '--root', self.root, 'handoff', 'validate', round_file, assignment, '1'],
+                           cwd=self.root, stdout=output, check=True, timeout=10)
+        return file
+
+    def test_saved_validation_requires_observed_writer_and_does_not_approve(self):
+        review = self.review_round()
+        verdict = self.publish(review, 'independent', self.evidence, verdict='REQUEST_CHANGES', accept=False)
+        before = review.read_bytes()
+        file = self.save_validation(review, 'independent-1')
+        accept = ('handoff', 'accept', review, 'independent-1', '1', '--validation', file)
+        self.factory(*accept, status=2, violation='usage')
+        self.factory(*accept, '--writer', 'other', status=1, violation='attestation_mismatch')
+        self.factory(*accept, '--writer', 'worker-independent', '--digest', digest(verdict),
+                     status=2, violation='usage')
+        self.assertEqual(review.read_bytes(), before)
+        accepted = self.factory(*accept, '--writer', 'worker-independent')
+        self.assertEqual(accepted['outcome_sha256'], digest(verdict))
+        self.assertEqual(metadata(review)['assignments'][0]['outcome_sha256'], digest(verdict))
+        self.check_round(review, status=1)
+
+    def test_saved_validation_rejects_stale_bytes_and_inconsistent_attestations(self):
+        evidence = self.capture_evidence(self.round)
+        outcome = self.publish(self.round, 'author', evidence, accept=False)
+        before = self.round.read_bytes()
+        file = self.save_validation(self.round, 'author-1')
+        accept = ('handoff', 'accept', self.round, 'author-1', '1', '--writer', 'worker-author', '--validation')
+        original = file.read_bytes()
+        outside = file.parent.parent / 'other.json'
+        outside.write_bytes(original)
+        link = file.with_name('link.json')
+        link.symlink_to(outside)
+        for path in (outside, link, file.parent / '..' / outside.name):
+            self.factory(*accept, path, status=1, violation='unsafe_path')
+        for path in (outcome, self.delivery / evidence['path']):
+            raw = path.read_bytes()
+            path.write_bytes(raw + b'Changed after validation.\n')
+            self.factory(*accept, file, status=1)
+            path.write_bytes(raw)
+        for key, value in [('assignment', 'other'), ('attempt', True), ('round', 2), ('writer', 'other'),
+                           ('status', 'BLOCKED'), ('evidence', [])]:
+            with self.subTest(field=key):
+                report = json.loads(original)
+                report['data']['outcome'][key] = value
+                file.write_text(json.dumps(report))
+                self.factory(*accept, file, status=1, violation='attestation_mismatch')
+        report = json.loads(original)
+        for invalid in ({**report, 'ok': False}, report['data'],
+                        {**report, 'data': {**report['data'], 'sha256': '0' * 64}}):
+            file.write_text(json.dumps(invalid))
+            self.factory(*accept, file, status=1, violation='attestation_mismatch')
+        for invalid in (original[:-3], b'{"ok":false,' + original[1:]):
+            file.write_bytes(invalid)
+            self.factory(*accept, file, status=1, violation='invalid_validation')
+        self.assertEqual(self.round.read_bytes(), before)
+        file.write_bytes(original)
+        self.assertEqual(self.factory(*accept, file)['outcome_sha256'], digest(outcome))
 
     def test_light_latest_completed_rejection_is_a_handoff_not_approval(self):
         light = self.review_round()

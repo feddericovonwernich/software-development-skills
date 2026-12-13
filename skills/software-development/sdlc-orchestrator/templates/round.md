@@ -4,7 +4,7 @@ Create this record once with `factory --root "$WORKTREE" round create RECORD GAT
 
 Review `prerequisites` freeze earlier bindings and accepted verdict digests. Create dependent reviews after predecessor approval; renew them if that approval changes. Keep prior verdicts, producer links and this ledger out of fresh reviewer packets.
 
-Each `dispatch prepare` call appends a registered assignment with its role, attempt, writer, exact dispatch/outcome paths and dispatch digest. The receiving orchestrator runs `handoff validate` and independently examines the actual writer, allowed changes, completeness and evidence before using `handoff accept` to record the exact original digest. Authors, reviewers and workers must not self-accept. This assignment ledger is authoritative: do not maintain a duplicate manual table or copy findings/results into indexes. Preserve previous assignments and originals when a round is reopened or superseded.
+Each `dispatch prepare` call appends a registered assignment with its role, attempt, writer, exact dispatch/outcome paths and dispatch digest. The receiving orchestrator saves the complete `handoff validate` JSON in the assigned `scratch_dir` and independently examines the actual writer, allowed changes, completeness and evidence before using `handoff accept ROUND_FILE ASSIGNMENT ATTEMPT --validation FILE --writer OBSERVED_WRITER` to record the exact original digest. Authors, reviewers and workers must not self-accept. This assignment ledger is authoritative: do not maintain a duplicate manual table or copy findings/results into indexes. Preserve previous assignments and originals when a round is reopened or superseded.
 
 ## Round body
 

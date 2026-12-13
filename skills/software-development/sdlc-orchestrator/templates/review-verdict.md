@@ -18,7 +18,7 @@ For approval, use `evidence_refs` from `factory_assignment_context` → `bound_e
 
 The CLI derives the immutable destination, identity, status, approval fields and session provenance. Never transcribe paths, hashes or identity into publication fields or body. Reply with the returned path and status only.
 
-The receiving orchestrator runs `handoff validate ROUND_FILE ASSIGNMENT ATTEMPT` and inspects the complete JSON and `judgment_required`, including verdict/status, decision, binding and evidence. After independently examining the actual writer, allowed changes, completeness and evidence, only the orchestrator runs `handoff accept ROUND_FILE ASSIGNMENT ATTEMPT --writer WRITER --digest VERDICT_SHA256` for that exact validated original. No author, reviewer or worker may accept their own handoff.
+The receiving orchestrator saves `handoff validate ROUND_FILE ASSIGNMENT ATTEMPT > "$SCRATCH/validation.json"` in the assigned `scratch_dir` and inspects the complete successful JSON and `judgment_required`, including verdict/status, decision, binding and evidence. After independently examining the actual writer, allowed changes, original and completeness, only the orchestrator runs `handoff accept ROUND_FILE ASSIGNMENT ATTEMPT --writer OBSERVED_WRITER --validation "$SCRATCH/validation.json"`. Acceptance is not approval. No author, reviewer or worker may accept their own handoff.
 
 ## Verdict body
 

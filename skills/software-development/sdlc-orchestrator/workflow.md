@@ -15,14 +15,17 @@ factory --root ROOT ticket validate SLUG ID                 # add --resume or --
 factory --root ROOT run resume-check RECORD
 factory --root ROOT run route RECORD --mode full --predecessor present --reason TEXT # existing boundary
 factory --root ROOT binding inspect RECORD BINDING_MANIFEST
-factory --root ROOT handoff validate ROUND ASSIGNMENT ATTEMPT
-factory --root ROOT handoff accept ROUND ASSIGNMENT ATTEMPT --digest SHA --writer WRITER
+factory --root ROOT handoff validate ROUND ASSIGNMENT ATTEMPT > "$SCRATCH/validation.json"
+# Stop and independently review the saved result and original before accepting.
+factory --root ROOT handoff accept ROUND ASSIGNMENT ATTEMPT --validation "$SCRATCH/validation.json" --writer OBSERVED_WRITER
 factory --root ROOT review check ROUND --binding SHA
 factory --root ROOT gate check ROUND --binding SHA
 factory --root ROOT closure check CLOSURE_MANIFEST
 ```
 
-`handoff accept` is an explicit observed-writer attestation after independently checking attribution and allowed writes, not a way to manufacture it. Inspect the `binding` result, compute the actual current binding from retained requirements, artifact and evidence, and pass that external digest to the gate. A valid gate or closure check does not replace the policy decisions below.
+The receiving orchestrator saves the complete successful JSON in the assignment's `scratch_dir` from `dispatch prepare` (`SCRATCH`; create the directory if needed). Read it, including `judgment_required`, and inspect the original, actual writes, evidence and technical meaning. Supply the independently observed writer, not a value copied from JSON. Accept only after that review; on mismatch, stop and investigate before validating and reviewing again. `--digest SHA` remains an alternative to `--validation FILE`. Acceptance records receipt, not approval.
+
+Inspect the `binding` result, compute the actual current binding from retained requirements, artifact and evidence, and pass that external digest to the gate. A valid gate or closure check does not replace the policy decisions below.
 
 ## Overview
 

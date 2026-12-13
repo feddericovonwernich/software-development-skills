@@ -15,7 +15,7 @@ factory --root "$WORKTREE" assignment block "$DISPATCH" --body body.md
 
 Repeat `--evidence FILE` for raw files or `--evidence-ref PATH` for delivery-root-relative retained files. Completion requires evidence; for a design or plan include the document itself. When blocked, include available partial evidence and explain what is missing, its impact and the decision or access needed. Retry only with identical inputs.
 
-The receiving orchestrator runs `handoff validate ROUND_FILE ASSIGNMENT ATTEMPT` and inspects the complete JSON and `judgment_required`. After independently examining the actual writer, allowed changes, completeness and evidence, only the orchestrator runs `handoff accept ROUND_FILE ASSIGNMENT ATTEMPT --writer WRITER --digest OUTCOME_SHA256` for that exact validated original. No author, reviewer or worker may accept their own handoff.
+The receiving orchestrator saves `handoff validate ROUND_FILE ASSIGNMENT ATTEMPT > "$SCRATCH/validation.json"` in the assigned `scratch_dir` and inspects the complete successful JSON and `judgment_required`. After independently examining the actual writer, allowed changes, original, completeness and evidence, only the orchestrator runs `handoff accept ROUND_FILE ASSIGNMENT ATTEMPT --writer OBSERVED_WRITER --validation "$SCRATCH/validation.json"`. No author, reviewer or worker may accept their own handoff.
 
 ## Outcome body
 
