@@ -263,7 +263,7 @@ def _retain(delivery, digest, raw):
     return snapshot
 
 
-def _prepare(args, opened, brief):
+def _prepare(args, opened, brief, reports):
     if not brief.get('routes'):
         fail('Record the delivery route before closure')
     route = brief['routes'][-1]
@@ -273,7 +273,7 @@ def _prepare(args, opened, brief):
     for link in reversed(brief['rounds']):
         fields, _ = load_note(Path(link))
         if (fields.get('gate'), fields.get('scope')) == last:
-            current = verify(opened, mode, route['mode'], last, link, fields.get('binding'))
+            current = verify(opened, mode, route['mode'], last, link, fields.get('binding'), reports=reports)
             break
     else:
         fail('Missing final decision')
@@ -337,8 +337,11 @@ def prepare(args):
         owner = _brief_owner(opened, brief)
         if any(item['state'] == 'unknown' for item in holds_at(root)):
             fail('Unresolved external effect hold')
-        previous = current_report(opened, brief, publishing=True)
-        data = _prepare(args, opened, brief)
+        # Replay only linked observations. Publication below requires an exact match
+        # for an original left between report creation and the brief update.
+        reports = []
+        previous = current_report(opened, brief, publishing=True, observations=reports)
+        data = _prepare(args, opened, brief, reports)
         raw = json.dumps(data, sort_keys=True, ensure_ascii=False).encode() + b'\n'
         digest = hashlib.sha256(raw).hexdigest()
         manifest = _retain(root, digest, raw)

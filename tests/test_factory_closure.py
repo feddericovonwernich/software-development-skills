@@ -496,7 +496,12 @@ class FactoryClosureTest(HandoffFixture):
         self.done(ticket, 1)
         self.final[0]['evidence'].append(replay)
         rounds[-1] = self.review('code', 'cumulative', number=3)
+        brief = self.delivery / 'ticket-run.md'
+        before = brief.read_bytes()
         prepared = self.prepare_closure(self.checks)
+        brief.write_bytes(before)  # interrupted after publishing, before linking
+        self.factory('closure', 'check', prepared['manifest'], status=1)
+        self.assertEqual(self.prepare_closure(self.checks), prepared)
         generated = json.loads(Path(prepared['manifest']).read_bytes())
         self.assertEqual(generated['slice_proofs'], staged['slice_proofs'])
         self.factory('ticket', 'transition', 'demo', 'DEM-T-001', '--to', 'Done', '--authorize',

@@ -295,7 +295,7 @@ def verify_predecessors(opened, fields, slot=None):
         fail('Review requires current predecessor approvals')
 
 
-def verify(opened, mode, review_mode, target, path, binding, *, producing=False, slot=None):
+def verify(opened, mode, review_mode, target, path, binding, *, producing=False, slot=None, reports=None):
     latest, active, renewals = current_rounds(opened, producing=producing)
     if active['mode'] != review_mode or active['checklist'] != (mode == 'checklist'):
         fail('Not the active delivery path')
@@ -306,10 +306,10 @@ def verify(opened, mode, review_mode, target, path, binding, *, producing=False,
     keys = keys[:keys.index(target) + 1]
     if producing:
         _check_dependencies(opened, keys, slot=slot)
-    return _verify_sequence(opened, latest, renewals, keys, verified, mode, review_mode)
+    return _verify_sequence(opened, latest, renewals, keys, verified, mode, review_mode, reports)
 
 
-def _verify_sequence(opened, latest, renewals, keys, verified, mode, review_mode):
+def _verify_sequence(opened, latest, renewals, keys, verified, mode, review_mode, reports=None):
     previous_index = -1
     previous = None
     predecessor = None
@@ -321,7 +321,7 @@ def _verify_sequence(opened, latest, renewals, keys, verified, mode, review_mode
         if index <= previous_index:
             fail('Dependent review predates a current prerequisite')
         previous_index = index
-        current = verified.get(key) or check_round(Path(link), digest)
+        current = verified.get(key) or check_round(Path(link), digest, reports=reports)
         current['path'] = link
         if previous and current['prerequisites'].get(previous['path']) != accepted_inputs(previous):
             fail('Dependent review was not bound to current accepted prerequisite verdicts')

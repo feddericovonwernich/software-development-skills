@@ -38,6 +38,27 @@ class FactoryDispatchTest(HandoffFixture):
         inspected = self.factory('binding', 'inspect', self.record, manifest, '--expected', created['binding'])
         self.assertEqual(inspected['inputs']['snapshot']['launcher'], {'artifact': artifact, 'mode': '100755'})
 
+    def test_producer_inputs_rechecked_before_prepare_and_reserve(self):
+        evidence = self.capture_evidence(self.round)
+        original = self.delivery / evidence['path']
+        content = original.read_bytes()
+        draft = self.root / 'selection.json'
+        draft.write_text(json.dumps(dict(requirements=[evidence['path']], artifact=[], evidence=[])))
+        producer = self.factory('round', 'create', self.record, 'architecture', '1',
+                                '--decision', 'Design AC1', '--inputs', draft)
+        body = self.root / 'instructions.md'
+        body.write_text('Inspect the selected requirement.')
+        args = ('dispatch', 'prepare', producer['round'], 'author', '--assignment', 'design',
+                '--attempt', '1', '--writer', 'designer', '--body', body)
+        original.write_text('Changed requirement')
+        self.factory(*args, status=1, violation='digest_mismatch')
+        original.write_bytes(content)
+        dispatch = self.factory(*args)
+        original.write_text('Changed again')
+        self.factory('dispatch', 'reserve', dispatch['dispatch'], '--digest', dispatch['sha256'],
+                     status=1, violation='digest_mismatch')
+        self.assertFalse(Path(dispatch['dispatch'] + '.launch.json').exists())
+
     def test_review_draft_binds_accepted_producers_and_current_bytes(self):
         evidence = self.capture_evidence(self.round)
         draft = self.root / 'selection.json'
@@ -62,6 +83,7 @@ class FactoryDispatchTest(HandoffFixture):
         self.factory('gate', 'check', review['round'], '--binding', review['binding'])
         (self.delivery / evidence['path']).write_text('Different observation')
         self.factory('binding', 'inspect', self.record, review['manifest'], status=1, violation='digest_mismatch')
+        self.factory('gate', 'check', review['round'], '--binding', review['binding'], status=1)
 
     def test_inspect_returns_registered_reviewer_launch_identity(self):
         self.round = self.review_round('architecture', 'full')

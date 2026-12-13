@@ -152,7 +152,7 @@ def _candidate_evidence(fields, inputs, reviews, production, first_seen, boundar
     return current, green
 
 
-def producers(fields, brief, links, opened, inputs, *, derive=False):
+def producers(fields, brief, links, opened, inputs, *, derive=False, reports=None):
     """Check the same ordered producer history before publication, launch and approval."""
     root = Path(opened['delivery_root'])
     if any(brief.get(key) != fields[key] for key in ('record', 'run', 'ticket')):
@@ -267,9 +267,10 @@ def producers(fields, brief, links, opened, inputs, *, derive=False):
         raise Failure('unaccepted_handoff', 'Binding must link the accepted producing originals in brief order')
     observe(inputs['evidence'], (len(links), 1))
     if executable and brief.get('reports'):
-        from .artifact import current_report
-        reports = []
-        current_report(opened, brief, observations=reports)
+        if reports is None:
+            from .artifact import current_report
+            reports = []
+            current_report(opened, brief, observations=reports)
         for ordinal, (position, report) in enumerate(reports):
             if position > len(links):
                 break  # Later closure attempts cannot rewrite this review's history.
@@ -290,7 +291,7 @@ def producers(fields, brief, links, opened, inputs, *, derive=False):
                                   candidate_evidence=current, green=green, test_boundary=test_boundary, **provenance)
 
 
-def check_round(path: Path, expected_binding=None):
+def check_round(path: Path, expected_binding=None, *, reports=None):
     if not isinstance(expected_binding, str) or not re.fullmatch(r'[0-9a-f]{64}', expected_binding):
         raise Failure('invalid_binding', 'An externally supplied SHA-256 binding is required')
     path = path.absolute()
@@ -331,7 +332,7 @@ def check_round(path: Path, expected_binding=None):
     if str(path) not in links:
         raise Failure('invalid_brief', 'Review is not linked to its ticket brief')
     authors, history, provenance = producers(
-        fields, brief, links[:links.index(str(path))], opened, inputs)
+        fields, brief, links[:links.index(str(path))], opened, inputs, reports=reports)
     reviewer_writers = [latest[role]['writer'] for role in reviewers]
     if len(set(reviewer_writers)) != len(reviewer_writers) or authors.intersection(reviewer_writers):
         raise Failure('review_independence', 'Reviewers must be distinct and independent of authors, fixers and verifiers')

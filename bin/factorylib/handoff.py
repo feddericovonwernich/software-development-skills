@@ -52,6 +52,11 @@ def _round(path, worktree=None):
                (not isinstance(item['outcome_sha256'], str) or not _SHA.fullmatch(item['outcome_sha256'])))
                for item in fields['assignments']):
             raise Failure('invalid_round', 'Invalid assignment or accepted digest')
+        if 'input_manifest' in fields:
+            manifest = path.with_name('binding.json')
+            if fields['input_manifest'] != str(manifest) or 'manifest' in fields:
+                raise Failure('invalid_manifest', 'Expected the pinned producer input manifest')
+            inspect_binding(record, manifest, fields['binding'])
         if 'manifest' in fields or 'prerequisites' in fields or 'accepted_producers' in fields:
             refs = fields.get('prerequisites')
             if 'manifest' not in fields or not isinstance(refs, dict):

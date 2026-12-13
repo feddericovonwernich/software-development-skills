@@ -350,8 +350,7 @@ def create(args):
             except FileExistsError:
                 if retained.is_symlink() or not retained.is_file() or retained.read_bytes() != text.encode():
                     raise Failure('original_mismatch', 'Round inputs differ from the retained manifest') from None
-            if args.review_inputs:
-                fields['manifest'] = str(retained)
+            fields['manifest' if args.review_inputs else 'input_manifest'] = str(retained)
         publish_or_recover(Path(paths['round']), render(fields, '# Gate round\n'))
         brief_fields['rounds'].append(paths['round'])
         replace(brief, brief_fields, body)
