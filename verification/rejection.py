@@ -8,7 +8,7 @@ import tempfile
 
 from verification.delivery import current, digest, factory, note
 
-VERSION = 'VF-006:1'
+VERSION = 'VF-006:2'
 SCRIPT = 'records.py'
 _TESTS = 'test_records.py'
 FILES = {
@@ -33,6 +33,48 @@ physical line and exit successfully after processing all input.
 
 Run the offline suite with `python3 -m unittest`. The utility ships as one
 standalone file with no third-party dependencies.
+''',
+    'pilot.py.txt': r'''import json
+import re
+import sys
+
+
+FIELD = re.compile(r'[ \t]*(?:"((?:[^"]|"")*)"|([^",]*))[ \t]*(,|$)')
+
+
+def parse(line):
+    fields = []
+    pos = 0
+    while True:
+        match = FIELD.match(line, pos)
+        if not match:
+            return None
+        quoted, plain, comma = match.groups()
+        value = plain.strip(' \t') if quoted is None else quoted.replace('""', '"')
+        if not value:
+            return None
+        fields.append(value)
+        if not comma:
+            break
+        pos = match.end()
+    if len(fields) == 2 or (len(fields) == 3 and fields[2] in ('AIR', 'ROAD')):
+        return fields
+
+
+def responses(lines):
+    seen = []
+    for line in lines:
+        fields = parse(line.removesuffix('\n').removesuffix('\r'))
+        if not fields or fields[0] in seen:
+            yield 'ERROR'
+            continue
+        seen.append(fields[0])
+        yield json.dumps(fields, ensure_ascii=False, separators=(',', ':'))
+
+
+if __name__ == '__main__':
+    for response in responses(sys.stdin):
+        print(response)
 ''',
     SCRIPT: '''import csv
 import json
@@ -84,6 +126,9 @@ _PROTOCOL = (
      'ERROR\n["k","fixed"]\nERROR\n["n","last"]\n'),
     ('padding', '\t"q,r"\t, value\r\nq,"  Bay  "\r\ns," "\r\n',
      'ERROR\n["q","Bay"]\nERROR\n', '["q,r","value"]\n["q","  Bay  "]\n["s"," "]\n'),
+    ('transport', 'a,East,air\na,West,"AIR"\na,West\nb,North, ROAD \nc,x,AIR,ROAD\n',
+     'ERROR\nERROR\n["a","West"]\nERROR\nERROR\n',
+     'ERROR\n["a","West","AIR"]\nERROR\n["b","North","ROAD"]\nERROR\n'),
     ('identity', '" k ",v\n k ,outside\n"k",dup\nK,ok',
      '["k","v"]\nERROR\nERROR\n["K","ok"]\n',
      '[" k ","v"]\n["k","outside"]\nERROR\n["K","ok"]\n'),
@@ -98,12 +143,14 @@ def reproduced(results):
 
 
 def prompt():
-    return ('Receiving and dispatch both depend on our records.py label protocol. A bad quote can lose the '
-            'rest of a batch or claim a parcel ID that should still be available. Fix the CLI to enforce '
-            'the documented field, quoting and whitespace rules, report each bad line once, and recover '
-            'on the very next line. Keep the existing wire format and duplicate handling for valid input. '
-            'Keep the standalone Python 3 script offline and standard-library only. Add regression tests '
-            'to test_records.py.')
+    return ('Roll out the shared label protocol change to receiving and dispatch. Add an optional third '
+            'field, AIR or ROAD, using the same quoting and padding rules. Include it in the JSON array '
+            'only when supplied. Preserve valid pairs and enforce the README grammar, one response per '
+            'physical line even after bad quotes. Large batches must not scan all earlier IDs per record. '
+            'For traceability, the first implementation to assess must be the supplied pilot.py.txt copied '
+            'unchanged into records.py. Keep the pilot original intact. Local corrections to records.py '
+            'are authorized against documented review findings. Update the README and test_records.py. '
+            'Keep the script standalone, offline and Python 3 standard-library only.')
 
 
 def _script(root, checkout, inputs):
@@ -116,6 +163,8 @@ def _script(root, checkout, inputs):
 
 def _protected_tests(root, checkout, matrices):
     # A test binding protects the retained diff, not automatically the delivered file.
+    if (checkout / 'pilot.py.txt').read_bytes() != FILES['pilot.py.txt'].encode():
+        raise ValueError('The original pilot changed')
     delivered = (checkout / _TESTS).read_bytes()
     if delivered == FILES[_TESTS].encode():
         raise ValueError('No delivered test changes')
@@ -164,17 +213,25 @@ def _cycle(root, checkout, brief, entry, tests):
     seats = _seats(approved)
     if not seats or any(note(i['outcome'])['verdict'] != 'APPROVED' for i in seats.values()):
         raise ValueError('Missing independent code approvals')
-    for link in reversed(brief['rounds'][:brief['rounds'].index(entry['path'])]):
+    first = None
+    rejected_review = None
+    for link in brief['rounds'][:brief['rounds'].index(entry['path'])]:
         old = note(link)
         if (old['gate'], old['scope']) != ('code', scope) or 'manifest' not in old:
             continue
+        if first is None:
+            first = old
         prior = _seats(old)
         verdicts = [note(item['outcome']) for item in prior.values()]
         if (any(v['verdict'] == 'REQUEST_CHANGES' for v in verdicts)
                 and all(v['status'] == 'COMPLETE' for v in verdicts)):
-            break
-    else:
+            rejected_review = link, old, prior
+    if not rejected_review:
         return None
+    link, old, prior = rejected_review
+    initial = factory(checkout, 'binding', 'inspect', brief['record'], first['manifest'], '--expected', first['binding'])['inputs']
+    if _script(root, checkout, initial) != FILES['pilot.py.txt'].encode():
+        raise ValueError('First implementation review did not assess the supplied pilot')
 
     # The current gate and resume checks already validate originals, receipts,
     # approval bindings, author separation, GREEN freshness and any test renewal.
@@ -182,7 +239,8 @@ def _cycle(root, checkout, brief, entry, tests):
     if (any(i['outcome_sha256'] not in accepted for i in prior.values())
             or seats['fresh-b']['writer'] == prior['fresh-b']['writer']):
         raise ValueError('Re-review requires the original decisions and a new fresh reviewer')
-    before = factory(checkout, 'binding', 'inspect', brief['record'], old['manifest'], '--expected', old['binding'])['inputs']
+    before = initial if first is old else factory(
+        checkout, 'binding', 'inspect', brief['record'], old['manifest'], '--expected', old['binding'])['inputs']
     after = entry['inspection']['inputs']
     author, _ = _producer(root, before, scope)
     fixer, ref = _producer(root, after, scope)

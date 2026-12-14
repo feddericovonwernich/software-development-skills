@@ -25,6 +25,9 @@ class RejectionTest(unittest.TestCase):
             result = acceptance.accept(run, rejection, checkout, baseline=True)
             cases = json.loads((run / result['evidence']).read_bytes())['cases']
             self.assertEqual({case['case'] for case in cases if case['passed']}, {'empty', 'compatible', 'width'})
+            # The pilot exercises the new wire contract, unlike the installed predecessor.
+            (checkout / rejection.SCRIPT).write_bytes((checkout / 'pilot.py.txt').read_bytes())
+            self.assertTrue(acceptance.accept(run, rejection, checkout)['passed'])
             self.assertFalse(rejection.reproduced(cases[:-1]))
             cases[-1]['returncode'] = 1
             self.assertFalse(rejection.reproduced(cases))
@@ -49,7 +52,7 @@ class RejectionTest(unittest.TestCase):
             f.publish(path, 'fresh-b', log, reserve=True, writer=f'fresh-{number}')
             return entry
 
-        rejected = review(1, 'author', 'print("wrong")\n', 'REQUEST_CHANGES')
+        rejected = review(1, 'author', rejection.FILES['pilot.py.txt'], 'REQUEST_CHANGES')
         f.gate(rejected, status=1)
         approved = f.gate(review(2, 'fixer', 'print("corrected")\n', 'APPROVED'))
         brief = note(f.delivery / 'ticket-run.md')
@@ -80,6 +83,7 @@ class RejectionTest(unittest.TestCase):
             root = Path(temp)
             tests = root / 'test_records.py'
             tests.write_text(rejection.FILES[tests.name])
+            (root / 'pilot.py.txt').write_text(rejection.FILES['pilot.py.txt'])
             subprocess.run(['git', 'init', '-q'], cwd=root, check=True)
             subprocess.run(['git', 'add', tests.name], cwd=root, check=True)
             corrected = tests.read_text().replace('B,East', 'B,"East"')
