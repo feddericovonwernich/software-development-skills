@@ -171,7 +171,7 @@ class LedgerProofTest(unittest.TestCase):
         return str(path)
 
     def check_proof(self, *, order=('storage', 'integrate'), report=None, reuse=False, changed_plan=False,
-                    correction=None, restart=None, partial=None, baseline='red'):
+                    correction=None, restart=None, partial=None, interrupted=None, never=False, baseline='red'):
         rounds, originals = [], []
         for index, step in enumerate(order):
             final = step == 'integrate'
@@ -192,11 +192,15 @@ class LedgerProofTest(unittest.TestCase):
                 result.update(status='BLOCKED', disposition='PARTIAL')
             outcome = self.note(f'{index}-outcome.md', result)
             digest = hashlib.sha256(Path(outcome).read_bytes()).hexdigest()
-            if index != partial:
-                originals.append({'path': Path(outcome).name, 'sha256': digest})
-            rounds.append(self.note(f'{index}-round.md', {'gate': 'code', 'scope': 'ticket', 'assignments': [
-                {'role': 'fixer' if index == restart else 'author', 'dispatch': dispatch,
-                 'outcome': outcome, 'outcome_sha256': digest}]}))
+            assignment = {'role': 'fixer' if index == restart else 'author', 'dispatch': dispatch, 'outcome': outcome}
+            if index == interrupted:
+                Path(outcome).unlink()
+                self.note(f'{index}-dispatch.md.settled.md', {'never_launched': never})
+            else:
+                assignment['outcome_sha256'] = digest
+                if index != partial:
+                    originals.append({'path': Path(outcome).name, 'sha256': digest})
+            rounds.append(self.note(f'{index}-round.md', {'gate': 'code', 'scope': 'ticket', 'assignments': [assignment]}))
         rounds.append(str(self.root / 'review.md'))
         report = report or (self.storage if reuse else self.integration)
         self.note('ticket-run.md', {'rounds': rounds, 'routes': [{'predecessor': 'present'}]})
@@ -226,6 +230,7 @@ class LedgerProofTest(unittest.TestCase):
     def test_corrected_approval_and_partial_restart_each_require_fresh_integration(self):
         first = ('storage', 'integrate')
         for options, recovery in (({'correction': 2}, ('storage', 'integrate')),
+                                  ({'restart': 2, 'interrupted': 2}, ('storage', 'storage', 'integrate')),
                                   ({'restart': 2, 'partial': 2}, ('storage', 'storage', 'integrate'))):
             with self.subTest(options=options):
                 self.check_proof(order=first + recovery, **options)
@@ -233,6 +238,11 @@ class LedgerProofTest(unittest.TestCase):
                     self.check_proof(order=first + recovery[:-1], **options)
                 with self.assertRaisesRegex(ValueError, 'out of dependency order'):
                     self.check_proof(order=first + recovery[1:], **options)
+
+    def test_unlaunched_restart_does_not_rewind_storage(self):
+        with self.assertRaisesRegex(ValueError, 'out of dependency order'):
+            self.check_proof(order=('storage', 'integrate', 'storage', 'storage', 'integrate'),
+                             restart=2, interrupted=2, never=True)
 
     def test_requires_accepted_dependency_order_and_distinct_original_integration_evidence(self):
         self.check_proof()

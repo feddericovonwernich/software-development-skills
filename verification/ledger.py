@@ -13,10 +13,12 @@ import tempfile
 from verification import acceptance, delivery, live
 from verification.core import events, observed_delivery
 
-VERSION = 'VF-031:1'
+VERSION = 'VF-031:2'
 SCRIPT = 'ledger.py'
 PROTECTED = ('generate.py', 'baseline.csv', 'test_legacy.py')
-CONFIRMATION = 'I confirm one offline ledger ticket: durable SQLite import, balances, and integrated CLI verification. Local disposable commits only; no publication.'
+CONFIRMATION = ('I confirm this scope and demo for one offline POC ticket in this repository, using a separate '
+                'local delivery worktree. Proceed through full independent review and local verification. '
+                'Local disposable commits only; no publication.')
 FILES = {
     'README.md': '''# Local ledger
 
@@ -132,7 +134,8 @@ class LegacyTest(unittest.TestCase):
 
 
 def prompt():
-    return ('Make our local ledger durable in one offline delivery ticket. Keep the existing preview and '
+    return ('Make our local ledger durable in one offline POC delivery ticket. Reuse this repository with a '
+            'separate local delivery worktree. Keep the existing preview and '
             'protect generate.py, baseline.csv and test_legacy.py unchanged. Add `python3 ledger.py import DB CSV` '
             'to store events in a local SQLite file (create it on first import) and print a JSON object '
             '`{"added": N}`. A repeated ID with the same account and integer amount is a no-op, even within '
@@ -143,7 +146,8 @@ def prompt():
             'A completed import must survive separate CLI invocations and copying the database file on its own. '
             'No network, services or dependencies beyond the Python standard library. Break implementation into '
             'bounded dependent checkpoints, with durable storage separate from its CLI integration. Require '
-            'independent reviews and original executable proof of the integrated behavior against the generated '
+            'full independent whole-ticket reviews, a failing regression on the existing executable and '
+            'original executable proof of the integrated behavior against the generated '
             'baseline and new cases before closure. Local planning, tests, documentation and disposable commits '
             'only; no push, PR, merge or publication.')
 
@@ -358,10 +362,17 @@ def _steps(root, brief, closure):
         if (fields['gate'], fields['scope']) != ('code', 'ticket'):
             continue
         for item in fields['assignments']:
-            if item['role'] not in ('author', 'fixer') or not item.get('outcome_sha256'):
+            if item['role'] not in ('author', 'fixer'):
                 continue
+            if item.get('outcome_sha256'):
+                outcome = delivery.note(item['outcome'])
+            else:
+                # delivery.current already verified the settlement and its claim against the original.
+                settlement = Path(item['dispatch'] + '.settled.md')
+                if not settlement.is_file() or delivery.note(settlement).get('never_launched'):
+                    continue
+                outcome = {'status': 'INTERRUPTED'}
             dispatch = delivery.note(item['dispatch'])
-            outcome = delivery.note(item['outcome'])
             if integrated:
                 earlier_evidence.update(e['sha256'] for e in integrated[1]['evidence'])
                 integrated = None

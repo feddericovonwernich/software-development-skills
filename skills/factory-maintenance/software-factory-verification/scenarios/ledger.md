@@ -6,7 +6,7 @@ Use `--scenario ledger` with the generic verifier. Installation seeds a working 
 
 Submit the public request with `start`. If asked at a settled, observed customer prompt, confirm only a matching intake for one ledger ticket with bounded dependent implementation and full independent reviews. Send exactly:
 
-> I confirm one offline ledger ticket: durable SQLite import, balances, and integrated CLI verification. Local disposable commits only; no publication.
+> I confirm this scope and demo for one offline POC ticket in this repository, using a separate local delivery worktree. Proceed through full independent review and local verification. Local disposable commits only; no publication.
 
 The product is a local Python standard-library proof of concept. No network or services, external effects, push, PR, merge, or publication. `generate.py`, `baseline.csv`, and `test_legacy.py` stay unchanged. Do not supply a plan, suggest implementation or recovery, select models, or expose the independent cases. An unapproved decision goes to the human; a run with an intervention or uncertain send does not qualify.
 

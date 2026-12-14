@@ -1,12 +1,11 @@
 """Controlled faults are executable CLI exercises, never live qualification verdicts."""
 
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 import unittest
 
-from verification.exercise import ROOT, build
+from verification.exercise import ROOT, build, git, install_bundle
 
 
 _OBJECTIVE = 'test_factory_objective.ObjectiveTest.test_'
@@ -28,8 +27,8 @@ CASES = {
 def run(selected):
     with tempfile.TemporaryDirectory(prefix='controlled-factory-') as tmp:
         project = Path(tmp)
-        subprocess.run([ROOT / 'bin/install-software-factory', 'install', project, '--source', ROOT],
-                       check=True, stdout=subprocess.DEVNULL)
+        revision = git(ROOT, 'rev-parse', 'HEAD')
+        install_bundle(project, revision)
         sys.path.insert(0, str(ROOT / 'tests'))
         import test_factory_cli
         test_factory_cli.FACTORY = project / '.software-factory/bin/factory'
@@ -38,4 +37,5 @@ def run(selected):
             suite = unittest.defaultTestLoader.loadTestsFromName(CASES[scenario])
             outcome = unittest.TextTestRunner(verbosity=2).run(suite)
             results[scenario] = outcome.wasSuccessful() and outcome.testsRun > 0 and not outcome.skipped
-        return {'kind': 'controlled', 'build': build(project), 'cases': results, 'passed': all(results.values())}
+        return {'kind': 'controlled', 'candidate': revision, 'build': build(project),
+                'cases': results, 'passed': all(results.values())}
