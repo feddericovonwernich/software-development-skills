@@ -263,7 +263,7 @@ def inspect(args):
         judgments.extend(pending)
     if resumed:
         judgments.append('Verify the old writer cannot act, the blocker is resolved and replacement is authorized.')
-    from .recovery import _read, eligible as adopted, store
+    from .recovery import _read, eligible as adopted, store, surviving_holds
     base = store(args.root, create=False)
     recoveries = {}
     if base and os.path.lexists(base / 'recovery'):
@@ -273,11 +273,10 @@ def inspect(args):
         for path in folder.iterdir():
             state = _read(path)
             recoveries[path.name] = state
-            if state['state'] in ('held', 'preserved'):
-                for event in state['source']['holds']:
-                    if event['state'] != 'resolved':
-                        effects, unknown = _effects(event.get('effects', []))
-                        holds.append((event.get('attempt', path.name), effects, unknown or not effects))
+            for event in surviving_holds(state):
+                if event['state'] != 'resolved':
+                    effects, unknown = _effects(event.get('effects', []))
+                    holds.append((event.get('attempt', path.name), effects, unknown or not effects))
     held = {}
     eligible = []
     conflicts = []

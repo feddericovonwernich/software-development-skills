@@ -90,6 +90,32 @@ class RecoveryTest(unittest.TestCase):
         self.cli(*launch)
         self.candidate.write_text('changed after adoption')
         self.cli(*launch, status=1)
+        successor = self.base / 'new delivery'
+        self.git('worktree', 'add', '-qb', 'next-delivery', successor)
+        with patch.object(self, 'root', successor):
+            self.cli('run', 'init', layout.RUN, self.ticket, '--factory-run', self.factory, '--owner', 'next-owner',
+                     status=1, violation='recovery_drift')
+        self.assertFalse(Path(prepared['record']).exists())
+        self.candidate.write_text('print(42)\n')
+        project = self.note.parents[1] / 'project.md'
+        project.write_text(project.read_text() + '\nRevised constraints\n')
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'change', '--', project)
+        self.cli(*launch, status=1, violation='invalid_recovery')
+
+    def test_authorized_refresh_keeps_old_snapshot_and_needs_new_decision(self):
+        old = self.preserve()
+        self.candidate.write_text('final edit\n')
+        refresh = ('recovery', 'refresh', *self.source, '--authorized-by', 'owner', '--reason', 'Reconciled late edit',
+                   '--previous')
+        self.cli(*refresh, '0' * 64, status=1, violation='invalid_recovery')
+        held = self.cli(*refresh, old['digest'])
+        self.assertEqual(held, self.cli(*refresh, old['digest']))
+        self.assertEqual(held['state'], 'held')
+        saved = self.cli('recovery', 'preserve', *self.source)
+        self.assertNotEqual(saved['snapshot'], old['snapshot'])
+        self.assertEqual(Path(old['archive'], 'candidate/candidate.py').read_text(), 'print(42)\n')
+        self.cli('recovery', 'retire', *self.decide, *self.clear, status=1, violation='invalid_recovery')
+        self.cli(*self.check, status=1, violation='ticket_not_eligible')
 
     def test_live_process_vetoes_inactivity_attestation(self):
         self.preserve()
@@ -101,15 +127,18 @@ class RecoveryTest(unittest.TestCase):
         self.assertEqual(self.cli(*self.status)['state'], 'preserved')
 
     def test_missing_locator_never_clears_unknown_effect(self):
+        held = self.cli('recovery', 'hold', *self.source)
         holds = self.worktree / layout.RUNS / 'lost/holds'
         holds.mkdir()
         (holds / 'event-000001.md').write_text('---\nsequence: 1\naction: record\nattempt: replay\neffects: [notify]\n---\n')
-        self.preserve()
-        self.cli('recovery', 'retire', *self.decide, *self.clear, status=1, violation='recovery_hold')
         item = dict(id='DEM-T-002', active=False, status='Ready', queue=None, confirmed=True,
                     planning_verified=True, pi_authorized=False, dependencies=[], writes=[], effects=['notify'])
         self.manifest.write_text(json.dumps(dict(limit=1, tickets=[item], holds=[])))
         self.assertIn('DEM-T-002', self.cli('schedule', 'candidates', self.manifest)['held'])
+        self.cli('recovery', 'refresh', *self.source, '--authorized-by', 'owner', '--reason', 'Late effect hold',
+                 '--previous', held['digest'])
+        self.preserve()
+        self.cli('recovery', 'retire', *self.decide, *self.clear, status=1, violation='recovery_hold')
 
     def test_hold_blocks_already_pinned_launch_and_ledger_tamper(self):
         self.save(self.prepared, *self.prepare)

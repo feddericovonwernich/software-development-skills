@@ -13,7 +13,8 @@ from .core import Failure, component, load_note, result
 from .round import locked
 
 
-_STEPS = {'hold': 'held', 'preserve': 'preserved', 'retire': 'retired', 'adopt': 'adopted'}
+_STEPS = {'hold': 'held', 'refresh': 'held', 'preserve': 'preserved', 'retire': 'retired', 'adopt': 'adopted'}
+_NEXT = {None: 'held', 'held': 'preserved', 'preserved': 'retired', 'retired': 'adopted', 'adopted': 'held'}
 
 
 def _read(directory):
@@ -31,10 +32,14 @@ def _read(directory):
         digest = hashlib.sha256(raw).hexdigest()
         try:
             event = json.loads(raw)
-            stage = tuple(_STEPS.values())[n % len(_STEPS)]
+            stage = event['state']
+            refresh = event.get('refresh_of')
             if (path.name != f'{n:06}-{digest}.json' or event['previous'] != previous
-                    or event['source']['ticket'] != directory.name or event['state'] != stage
-                    or stage == 'held' and state and event['source']['run'] != state['successor']
+                    or event['source']['ticket'] != directory.name
+                    or refresh and (stage != 'held' or refresh != previous or state['state'] == 'adopted'
+                                    or event['source']['run'] != state['source']['run'])
+                    or not refresh and stage != _NEXT[state and state['state']]
+                    or not refresh and stage == 'held' and state and event['source']['run'] != state['successor']
                     or stage != 'held' and event['source'] != state['source']
                     or stage in ('retired', 'adopted') and event['snapshot'] != state['snapshot']):
                 raise ValueError
@@ -97,7 +102,36 @@ def _planning_pin(root, ticket):
     facts = schedule._planning(root, {'id': ticket}, slug)
     if facts['status'] != 'Ready' or not facts['confirmed'] or not facts['planning_verified']:
         raise Failure('invalid_recovery', 'Successor needs a committed Ready ticket and confirmed intake')
-    return {key: hashlib.sha256(Path(planning[key]).read_bytes()).hexdigest() for key in ('source', 'path')}
+    planning['project'] = Path(planning['path']).parents[1] / 'project.md'
+    return {key: hashlib.sha256(Path(planning[key]).read_bytes()).hexdigest() for key in ('source', 'path', 'project')}
+
+
+def check_start(root, ticket, run, worktree, index):
+    state = require_access(root, ticket, run, worktree, standalone=not index)
+    if state:
+        from ._layout import layout
+        path = Path(layout('factory', run, ticket, index)['dispatch'])
+        fields, _ = load_note(path)
+        if (fields.get('run'), fields.get('ticket'), fields.get('attempt')) != (run, ticket, 1):
+            raise Failure('invalid_recovery', 'Missing initial successor assignment')
+        check_dispatch(root, fields, launch=True, worktree=worktree)
+    return state
+
+
+def surviving_holds(state):
+    from .hold import holds_at
+    source = state['source']
+    directory = Path(source['worktree']) / '.sdlc/orchestrations' / source['run']
+    try:
+        if not directory.is_dir() or directory.resolve() != directory:
+            raise Failure('recovery_hold', 'Orphan evidence unavailable')
+        live = holds_at(directory)
+    except (Failure, OSError, RuntimeError, ValueError, TypeError):
+        return [{'state': 'unknown'}]
+    previous = source['holds']
+    if any(event not in live for event in previous):
+        return [{'state': 'unknown'}]
+    return live
 
 
 def _verify_orphan(root, state):
@@ -154,22 +188,29 @@ def _apply(args, directory, state, brief):
     run = brief.parent.parent.name
     if run == args.run:
         raise Failure('invalid_recovery', 'Do not reuse the orphan run ID')
-    if args.action in ('hold', 'preserve'):
+    if args.action in ('hold', 'refresh', 'preserve'):
         source = _preserve.inspect_source(args.root, args.worktree, args.run, args.ticket)
     else:
         source = state and state['source']
     if not source or source['run'] != args.run:
         raise Failure('invalid_recovery', 'Expected this ticket’s current orphan run')
     retry = state and state['state'] == target
-    if target == 'held' and not retry:
+    fields = dict(state=target, source=source)
+    if args.action == 'refresh':
+        fields.update(_authorize(args), refresh_of=args.previous)
+        retry = retry and state.get('refresh_of') == args.previous
+        if not retry and (not state or state['digest'] != args.previous or state['state'] == 'adopted'
+                          or any(source[k] != state['source'][k] for k in ('run', 'record', 'worktree'))
+                          or any(h not in source['holds'] for h in state['source']['holds'])):
+            raise Failure('invalid_recovery', 'Refresh must retain the current orphan identity and effect history')
+    elif target == 'held' and not retry:
         if state and (state['state'] != 'adopted' or state['successor'] != args.run):
             raise Failure('recovery_hold', 'Resolve the previously recorded orphan first')
-    elif (not state or state['source'] != source or not retry and
-          state['state'] != tuple(_STEPS.values())[list(_STEPS).index(args.action) - 1]):
+    elif (not state or state['source'] != source or not retry and _NEXT[state['state']] != target):
         raise Failure('invalid_recovery', 'Unexpected recovery step or changed source; inspect the retained state')
-    fields = dict(state=target, source=source)
     if target == 'preserved':
-        path = directory.parent.parent / 'snapshots' / args.ticket / args.run
+        name = args.run if not state.get('refresh_of') else f"{args.run}-{state['digest']}"
+        path = Path(state['archive']) if retry else directory.parent.parent / 'snapshots' / args.ticket / name
         if path.resolve() != path:
             raise Failure('invalid_recovery', 'Unsafe snapshot path')
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -228,10 +269,13 @@ def register(parser):
         action.add_argument('ticket')
         if name != 'status':
             action.add_argument('--run', required=True, help='Lost planning run, not the successor')
-        if name in ('inspect', 'hold', 'preserve'):
+        if name in ('inspect', 'hold', 'refresh', 'preserve'):
             action.add_argument('--worktree', type=Path, required=True)
+        if name == 'refresh':
+            action.add_argument('--previous', required=True, help='Current recovery decision digest')
         if name in ('retire', 'adopt'):
             action.add_argument('--snapshot', required=True)
+        if name in ('refresh', 'retire', 'adopt'):
             action.add_argument('--authorized-by', required=True)
             action.add_argument('--reason', required=True)
         if name == 'retire':

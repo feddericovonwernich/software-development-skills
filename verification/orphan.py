@@ -269,7 +269,7 @@ def verify(run, manifest, history, checkout):
     checked, = (e for i, e in enumerate(history[:-1])
                 if e['kind'] == 'preservation_check' and history[i+1]['kind'] == 'customer_intent')
     started, = (e for e in history if e['kind'] == 'started')
-    acceptance = next(e for e in history if e['kind'] == 'acceptance')
+    acceptance = next(e for e in reversed(history) if e['kind'] == 'acceptance')
     if (not history.index(installed) < history.index(pin) < history.index(started) < history.index(checked) < history.index(acceptance)
             or checkout in (Path(source['worktree']), Path(manifest['project']))):
         raise ValueError('Expected recovery after launch and a separate successor checkout')
