@@ -13,7 +13,7 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from verification import acceptance, delivery, exercise as ex, live, report
+from verification import acceptance, controlled, delivery, exercise as ex, live, report
 from verification.core import event, observed_delivery
 
 
@@ -21,6 +21,8 @@ def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='action', required=True)
     commands.add_parser('preflight')
+    faults = commands.add_parser('controlled', help='Exercise isolated installed CLI faults; not live qualification')
+    faults.add_argument('--case', action='append', choices=controlled.CASES)
     create = commands.add_parser('create')
     create.add_argument('--candidate', default='HEAD')
     create.add_argument('--scenario', choices=ex.SCENARIOS, default='wordcount')
@@ -164,6 +166,8 @@ def verify_build(project, history):
 
 
 def main(args):
+    if args.action == 'controlled':
+        return controlled.run(args.case)
     if args.action == 'create':
         return ex.create(args)
     if args.action == 'preflight':

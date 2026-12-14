@@ -9,6 +9,8 @@ Read the [engineering constitution](../../software-development/software-factory-
 
 ## Select the exercise
 
+For execution persistence load the [VF-031 ledger contract](scenarios/ledger.md) and [coverage inventory](../../software-development/sdlc-orchestrator/references/skill-verification-checklist.md#execution-persistence). Run `bin/factory-verify controlled` (or repeat `--case VF-022` etc.) for the isolated installed CLI fault matrix. Save its build and per-case results separately. This uses the current development source and disposable fixtures, not live agents. A passing checkpoint guard is not delivery. Qualify `--scenario ledger` twice consecutively from the same committed build, with real workers and no intervention. Preserve all earlier failures and distinguish controlled observations from live evidence.
+
 Use `v=bin/factory-verify` from the development checkout. Use an approved, trusted commit on a disposable machine or account; worktrees, Herdr and local files do not sandbox executed code. Require an initialized local factory telemetry service, working model access and authorized spend. Never expose private cases, repository credentials, raw traces or evaluation hints to the candidate. Do not change production infrastructure.
 
 - **Qualification** (default): provide only the public request and decisions authorized by the scenario. Do not teach tools, suggest fixes, repair records, change models or answer a worker directly. Unknown customer decisions go to the human. Record the unsuccessful qualification *before* assisting; the original cannot become an autonomous pass.
