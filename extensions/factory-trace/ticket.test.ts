@@ -219,7 +219,7 @@ test.each([
     if (name === 'herdr_ticket_spawn') {
       const launch = JSON.parse(response.content[0].text);
       expect(calls.find(call => call[2] === 'rename')!.slice(3)).toEqual([launch.pane, agentName(launch.name, launch.pane)]);
-      expect(calls.find(call => call[2] === 'prompt')![3]).toBe(launch.pane);
+      expect(calls.find(call => call[2] === 'prompt')![3]).toBe(agentName(launch.name, launch.pane));
       expect(launch).toMatchObject({ name: 'ticket_a', ticket: params.ticket, workspace: 'w7',
         pane: 'w7:p1', worktree: fixture!.worktree, delivery: { record: fixture!.record, delivery_root: fixture!.root,
           ticket_run: join(fixture!.root, 'ticket-run.md'), verification: join(fixture!.root, 'final-verification-report.md') } });
@@ -283,6 +283,8 @@ test.each([
       expect(create).toContain('SOFTWARE_FACTORY_ASSIGNMENT_ID=code-1-review-ticket_a');
     }
     expect(command).not.toContain('OTEL_EXPORTER_OTLP_TRACES_HEADERS');
+    const aliases = calls.filter(call => call[2] === 'rename').map(call => call[4]);
+    for (const call of calls.filter(call => call[2] === 'prompt')) expect(aliases).toContain(call[3]);
     expect(calls.find(call => call[1] === 'agent' && call[2] === 'prompt')![4]).toContain(isTicket ? fixture.dispatch : '/code/round-01/');
   }
   span.end();

@@ -400,7 +400,7 @@ export default function (pi: ExtensionAPI) {
           async pane => JSON.parse(await herdr(['agent', 'get', pane])).result.agent,
           async (assignment, pane) => observeLaunch(reviewAttributes(assignment), async prompting => {
             prompting();
-            try { await herdr(['agent', 'prompt', pane, reviewPrompt(assignment)]); }
+            try { await herdr(['agent', 'prompt', agentName(name, pane), reviewPrompt(assignment)]); }
             catch (error) { throw new Error(`Contextual reviewer ${name}: ${detail(error)}; inspect before retrying`); }
           }), () => inspectDispatch(ctx.cwd, dispatch, inspected.sha256));
         return { content: [{ type: 'text', text: JSON.stringify(result) }] };
@@ -517,7 +517,7 @@ export default function (pi: ExtensionAPI) {
           prompting();
           const message = review ? reviewPrompt(review.assignment) :
             dispatchDigest ? workerPrompt(params.dispatch, params.assignment_role === 'reviewer') : prompt(params.dispatch);
-          await herdr(['agent', 'prompt', pane, message]);
+          await herdr(['agent', 'prompt', agentName(params.name, pane), message]);
           return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, pane,
             ...(params.review_pair_id ? { review_pair_id: params.review_pair_id } : {}),
             ...(review ? { host_session_id: session, review_series_id: review.assignment.series, review_reservation: review.path } : {}) }) }] };
@@ -661,7 +661,7 @@ export default function (pi: ExtensionAPI) {
           await startAgent(pane, params.name, `exec env ${env.map(quote).join(' ')} ${quote(wrapper)}${model} --append-system-prompt ${quote(instructions)}`);
           promptAttempted = true;
           prompting();
-          await herdr(['agent', 'prompt', pane, prompt(params.dispatch)]);
+          await herdr(['agent', 'prompt', agentName(params.name, pane), prompt(params.dispatch)]);
           return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, ticket: params.ticket, workspace, pane, worktree, delivery }) }] };
         } catch (error) {
           throw new Error(`Ticket ${params.ticket} in workspace ${workspace}, pane ${pane}, worktree ${worktree}: ${detail(error)}${promptAttempted ? '; inspect before retrying' : '; workspace and worktree preserved'}`);
