@@ -4,7 +4,7 @@ import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-ho
 import { W3CTraceContextPropagator } from '@opentelemetry/core';
 import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import { fileURLToPath } from 'node:url';
-import { digest, emit, emitWorkflowRecord, fingerprint, id, ordinal } from './records';
+import { agentName, digest, emit, emitWorkflowRecord, fingerprint, id, ordinal } from './records';
 import { installAccessAudit } from './access';
 import { installWriteGuard } from './write-guard';
 import { randomUUID } from 'node:crypto';
@@ -51,7 +51,7 @@ async function startAgent(pane: string, name: string, command: string): Promise<
       const info: { result: { agent: { agent_status: string } } } = JSON.parse(await herdr(['agent', 'get', pane]));
       if (info.result.agent.agent_status === 'blocked') throw new Error('Worker is blocked during startup');
       if (info.result.agent.agent_status === 'idle' || info.result.agent.agent_status === 'done') {
-        await herdr(['agent', 'rename', pane, name]);
+        await herdr(['agent', 'rename', pane, agentName(name, pane)]);
         return;
       }
     } catch (error) {
@@ -260,6 +260,19 @@ export default function (pi: ExtensionAPI) {
         process.stderr.write(`software-factory-omp: required model ${startupModel}, OMP selected ${actual ?? 'none'}\n`);
         process.exit(1);
       }
+      if (ctx.agent.kind !== 'main') return;
+      const required = component === 'ticket_orchestrator' ? ['herdr_spawn', 'herdr_review_continue', 'factory_telemetry']
+        : component === 'factory_orchestrator' ? ['herdr_ticket_spawn', 'factory_telemetry']
+        : !dispatch ? []
+        : assignment.assignment_role === 'reviewer'
+          ? ['factory_assignment_context', 'factory_review_source', 'factory_submit_verdict']
+          : ['factory_assignment_context', 'factory_capture_evidence', 'factory_submit_outcome', 'factory_report_blocker'];
+      const active = pi.getActiveTools();
+      const missing = required.filter(name => !active.includes(name));
+      if (missing.length) {
+        process.stderr.write(`software-factory-omp: missing native tools for ${component}: ${missing.join(', ')}\n`);
+        process.exit(1);
+      }
     });
   }
   const traceparent = process.env.SOFTWARE_FACTORY_TRACEPARENT;
@@ -400,7 +413,7 @@ export default function (pi: ExtensionAPI) {
           async pane => JSON.parse(await herdr(['agent', 'get', pane])).result.agent,
           async (assignment, pane) => observeLaunch(reviewAttributes(assignment), async prompting => {
             prompting();
-            try { await herdr(['agent', 'prompt', pane, reviewPrompt(assignment)]); }
+            try { await herdr(['agent', 'prompt', agentName(name, pane), reviewPrompt(assignment)]); }
             catch (error) { throw new Error(`Contextual reviewer ${name}: ${detail(error)}; inspect before retrying`); }
           }), () => inspectDispatch(ctx.cwd, dispatch, inspected.sha256));
         return { content: [{ type: 'text', text: JSON.stringify(result) }] };
@@ -517,7 +530,7 @@ export default function (pi: ExtensionAPI) {
           prompting();
           const message = review ? reviewPrompt(review.assignment) :
             dispatchDigest ? workerPrompt(params.dispatch, params.assignment_role === 'reviewer') : prompt(params.dispatch);
-          await herdr(['agent', 'prompt', pane, message]);
+          await herdr(['agent', 'prompt', agentName(params.name, pane), message]);
           return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, pane,
             ...(params.review_pair_id ? { review_pair_id: params.review_pair_id } : {}),
             ...(review ? { host_session_id: session, review_series_id: review.assignment.series, review_reservation: review.path } : {}) }) }] };
@@ -654,6 +667,7 @@ export default function (pi: ExtensionAPI) {
           const instructions = `Use the sdlc-herdr-orchestrator skill. Read its instructions at ${skill} and follow them for this session. ` +
             `Factory dispatch: use ${factory} with --root for the operation below. Open the existing pin with run inspect; ` +
             `if the brief is absent use run init RUN TICKET --record RECORD --owner ${params.name}. Never initialize or bind standalone. ` +
+            `Startup checks this seat's active OMP tools. Worker context and publication tools are checked in each assigned worker at startup, not in your shell or tool list. ` +
             `Record preflight and proof judgments with run brief RECORD --body FILE, not direct edits. ` +
             `After Done use assignment submit-ticket RECORD --body FILE; for blockers use assignment block-ticket. Never write the outcome directly. ` +
             `Other planning writes only: authorized assigned ticket updates, question create and own assignment feedback file. ` +
@@ -661,7 +675,7 @@ export default function (pi: ExtensionAPI) {
           await startAgent(pane, params.name, `exec env ${env.map(quote).join(' ')} ${quote(wrapper)}${model} --append-system-prompt ${quote(instructions)}`);
           promptAttempted = true;
           prompting();
-          await herdr(['agent', 'prompt', params.name, prompt(params.dispatch)]);
+          await herdr(['agent', 'prompt', agentName(params.name, pane), prompt(params.dispatch)]);
           return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, ticket: params.ticket, workspace, pane, worktree, delivery }) }] };
         } catch (error) {
           throw new Error(`Ticket ${params.ticket} in workspace ${workspace}, pane ${pane}, worktree ${worktree}: ${detail(error)}${promptAttempted ? '; inspect before retrying' : '; workspace and worktree preserved'}`);

@@ -10,6 +10,11 @@ export function fingerprint(...values: string[]): string {
   return createHash('sha256').update(JSON.stringify(values)).digest('hex');
 }
 
+// Writers are local to a delivery; live Herdr names share a 32-character namespace.
+export function agentName(writer: string, pane: string): string {
+  return `${writer.slice(0, 19)}-${fingerprint(writer, pane).slice(0, 12)}`;
+}
+
 export function emit(kind: string, fields: Record<string, string | number | boolean>): void {
   trace.getTracer('@software-factory/telemetry').startSpan(`factory.${kind}`, { attributes: Object.fromEntries(Object.entries(fields).map(([key, value]) => [`software_factory.${key}`, value])) }).end();
 }

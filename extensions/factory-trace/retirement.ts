@@ -2,6 +2,7 @@ import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { agentName } from './records';
 
 function read(path: string) {
   if (realpathSync(path) !== path || !lstatSync(path).isFile()) throw new Error('Unsafe worker record');
@@ -83,7 +84,7 @@ export function installRetirement(pi: ExtensionAPI, dispatch: string) {
       if (result.code !== 0 || disabled) return;
       const agent = JSON.parse(result.stdout).result.agent;
       const ref = agent.agent_session;
-      if (agent.name !== name || agent.pane_id !== pane || agent.workspace_id !== workspace || agent.focused !== false ||
+      if (agent.name !== agentName(name, pane) || agent.pane_id !== pane || agent.workspace_id !== workspace || agent.focused !== false ||
           agent.agent_status !== 'done' || ref.source !== 'herdr:omp' || ref.agent !== 'omp' ||
           !((ref.kind === 'id' && ref.value === session) || (ref.kind === 'path' && ref.value === file))) return;
       const manager = ctx.sessionManager;

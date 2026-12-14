@@ -5,7 +5,7 @@ import { join, relative } from 'node:path';
 
 export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unknown, activeDispatch: () => string | undefined,
   submitted?: (path: string, digest: string) => void, readSource?: (path: string) => string) {
-  type Source = { path: string; evidence?: string };
+  type Source = { path: string; evidence?: string; purpose?: string };
   let packet: { dispatch: string; sources: Map<string, Source> } | undefined;
 
   function packetSource(id: string) {
@@ -58,7 +58,7 @@ export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unkn
         for (const item of response.data.review_sources) {
           item.id = `S${sources.size + 1}`;
           const evidence = item.kind === 'current_evidence' ? relative(response.data.delivery_root, item.path) : undefined;
-          sources.set(item.id, { path: item.path, evidence });
+          sources.set(item.id, { path: item.path, evidence, purpose: item.purpose });
         }
         packet = { dispatch, sources };
         return { content: [{ type: 'text' as const, text: JSON.stringify(response) }] };
@@ -82,7 +82,10 @@ export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unkn
     description: 'Read the full UTF-8 text for a review_sources ID from factory_assignment_context, e.g. S3. Do not copy the path.',
     parameters: z.object({ source: z.string().regex(/^S[1-9]\d*$/) }).strict(),
     async execute(_id, { source }) {
-      return { content: [{ type: 'text' as const, text: readSource(packetSource(source).path) }] };
+      const item = packetSource(source);
+      const original = readSource(item.path);
+      const text = item.purpose ? `[${source} | ${item.purpose}]\n${original}` : original;
+      return { content: [{ type: 'text' as const, text }] };
     },
   });
   if (!fresh) pi.registerTool({

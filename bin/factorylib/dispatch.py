@@ -20,7 +20,7 @@ LANES = ('author', 'fixer', 'verifier', 'contextual-a', 'fresh-b', 'independent'
 
 def _active_brief(opened, fields, path, role, writer, prerequisite):
     brief, _ = load_note(Path(opened['ticket_run']))
-    require_mutable(brief, path, fields, role, writer, opened, launching=True)
+    observations = require_mutable(brief, path, fields, role, writer, opened, launching=True)
     if (any(brief.get(k) != opened[k] for k in ('record', 'run', 'ticket'))
             or str(path) not in brief['rounds'] or not brief['routes']):
         raise Failure('invalid_brief', 'Unregistered dispatch round')
@@ -35,8 +35,8 @@ def _active_brief(opened, fields, path, role, writer, prerequisite):
         raise Failure('invalid_route', 'Round is outside the active delivery route')
     if 'manifest' in fields:
         from .gate import verify_predecessors
-        verify_predecessors(opened, fields, prerequisite)
-    return brief
+        return brief, verify_predecessors(opened, fields, prerequisite), observations
+    return brief, {}, None
 
 
 def _approved_inputs(opened, fields, path, brief):
@@ -81,15 +81,72 @@ def review_sources(paths, root, inputs):
             yield kind, path, item['sha256']
 
 
-def _review_packet(paths, root, *, create=False):
+def _evidence_roles(fields, inputs, verified, observations):
+    """Follow copied baseline bytes, but keep candidate eligibility path-specific."""
+    from .gate import matches_baseline
+    labels = {}
+    copies = {}
+    for item in inputs['evidence']:
+        copies.setdefault(item['sha256'], []).append(item['path'])
+
+    def baseline(source, scope):
+        proof = source.get('proof')
+        if not isinstance(proof, dict):
+            return
+        classification = proof.get('baseline')
+        revision = source.get('revision' if scope.startswith('slice-') else 'baseline_revision')
+        if not revision or classification not in ('red', 'existing', 'not_applicable'):
+            return
+        for item in source['evidence']:
+            checks = [name for name in ('baseline_setup', 'baseline') if proof.get(name + '_evidence') == item['path']]
+            if checks and (source is not inputs or matches_baseline(observations, item['sha256'], revision)):
+                for path in copies.get(item['sha256'], ()):
+                    purpose = f'({classification})' if 'baseline' in checks else '(setup only)'
+                    labels.setdefault(path, []).append(f"Predecessor {revision} {purpose}: {', '.join(checks)}")
+
+    for (gate, scope), prior in verified.items():
+        if gate == 'tests' and scope != 'plan':
+            baseline(prior['inspection']['inputs'], scope)
+    if fields['gate'] in ('tests', 'final') and fields['scope'] != 'plan' and not fields.get('checklist'):
+        baseline(inputs, fields['scope'])
+    for digest, paths in copies.items():
+        for revision in observations['baselines'].get(digest, ()):
+            if isinstance(revision, str) and re.fullmatch('[a-f0-9]{40}(?:[a-f0-9]{24})?', revision):
+                for path in paths:
+                    parts = labels.setdefault(path, [])
+                    if not any(p.startswith(f'Predecessor {revision} ') for p in parts):
+                        parts.append(f'Predecessor {revision} (recorded baseline check)')
+    if observations['candidate_evidence'] and inputs.get('revision'):
+        green = set(observations['green'])
+        proof = inputs.get('proof')
+        eligible = set(observations['candidate_evidence'])
+        for item in inputs['evidence']:
+            path = item['path']
+            if path not in eligible:
+                continue
+            if path not in green:
+                labels.setdefault(path, []).append(f"Eligible for replay on {inputs['revision']}; not setup or behavior proof")
+                continue
+            checks = [name for name in ('setup', 'behavior')
+                      if isinstance(proof, dict) and proof.get(name + '_evidence') == path]
+            if checks or inputs['revision'] in observations['revisions'].get(item['sha256'], ()):
+                label = f"Candidate {inputs['revision']}: {', '.join(checks) or 'recorded observation'}"
+            else:
+                label = f"Eligible for setup or behavior on {inputs['revision']}; verify actual revision and results"
+            labels.setdefault(path, []).append(label)
+    return {path: '; '.join(parts) for path, parts in labels.items()}
+
+
+def _review_packet(paths, root, *, create_inputs=None):
     from .handoff import review_inputs
+    inputs = create_inputs if create_inputs is not None else review_inputs(paths, root)
     sources = {}
-    for kind, path, digest in review_sources(paths, root, review_inputs(paths, root)):
+    for kind, path, digest in review_sources(paths, root, inputs):
         ref = hashlib.sha256(str(path).encode()).hexdigest()
         sources.setdefault(ref, dict(path_ref=ref, source_kind=kind, source_ref=digest, allowed=True))
     text = json.dumps(dict(version='sdlc-v1', sources=list(sources.values())))
     packet = Path(paths['dispatch'] + '.audit.json')
-    if create:
+    if create_inputs is not None:
         try:
             publish(packet, text)
         except FileExistsError:
@@ -112,7 +169,7 @@ def prepare(args):
     _, _, opened, _ = _round(path, args.root)
     with locked(Path(opened['delivery_root'])), locked(path.parent):
         fields, round_body, opened, _ = _round(path, args.root)
-        brief = _active_brief(opened, fields, path, args.role, args.writer, args.prerequisite)
+        brief, verified, observations = _active_brief(opened, fields, path, args.role, args.writer, args.prerequisite)
         try:
             if fields['gate'] == 'inputs':
                 raise Failure('invalid_round', 'Preflight inputs cannot receive assignments')
@@ -150,7 +207,13 @@ def prepare(args):
         if fields['gate'] == 'code' and args.role in ('author', 'fixer'):
             metadata['approved_tests'] = _implementation_inputs(opened, metadata, path, brief)
         if args.role in _REVIEWERS:
+            from .handoff import review_inputs
+            inputs = review_inputs(target, Path(opened['delivery_root']))
+            metadata['evidence_roles'] = _evidence_roles(fields, inputs, verified, observations)
             body += ('\n\n## Publish your verdict\n\n'
+                     'Predecessor RED means the original behavior should fail the new assertion, not that '
+                     'the candidate failed. Check the actual failure and candidate results separately. '
+                     'Evidence labels describe the bound purpose, not a verdict. '
                      'Use factory_assignment_context for review_sources. Call factory_review_source with each '
                      'source ID (for example S3) instead of copying paths. For omitted content use the exact '
                      'packet path with :N-M:raw. Call factory_submit_verdict with verdict '
@@ -163,7 +226,7 @@ def prepare(args):
                 metadata['model'] = model
             digest = publish_or_recover(Path(target['dispatch']), render(metadata, body))
             if args.role in _REVIEWERS:
-                _review_packet(target, Path(opened['delivery_root']), create=True)
+                _review_packet(target, Path(opened['delivery_root']), create_inputs=inputs)
             assignments.append({'assignment': args.assignment, 'role': args.role, 'attempt': args.attempt,
                                 'prerequisite': args.prerequisite, 'writer': args.writer, 'dispatch': target['dispatch'],
                                 'outcome': target['outcome'], 'sha256': digest})
@@ -221,7 +284,9 @@ def launch_status(item, *, validating_handoff=False):
                 or fields.get('dispatch') != item['dispatch'] or fields.get('authorized') is not True
                 or not isinstance(fields.get('reason'), str) or not fields['reason'].strip()
                 or fields.get('receipt_sha256') != receipt_digest
-                or ((fields.get('violation') in ('missing_receipt', 'invalid_receipt', 'incomplete_publication')
+                or (fields.get('violation') == 'incomplete_work' and
+                    (item.get('role') not in ('author', 'fixer') or not claim or not rejected or not receipt))
+                or ((fields.get('violation') in ('missing_receipt', 'invalid_receipt', 'incomplete_publication', 'incomplete_work')
                      or (not never_launched and claim is None)) and fields.get('writer_inactive') is not True)
                 or fields.get('rejected_sha256') != rejected or 'outcome_sha256' in item):
             raise Failure('launch_conflict', 'Launch settlement conflicts with the original attempt')
@@ -301,7 +366,15 @@ def settle(args):
         unsupported = False
         if receipt is not None:
             rejection['receipt_sha256'] = hashlib.sha256(receipt).hexdigest()
-        if args.never_launched:
+        if args.reject_incomplete:
+            if not claim or not outcome.is_file() or item['role'] not in ('author', 'fixer'):
+                raise Failure('launch_conflict', 'Expected a claimed producer handoff')
+            metadata, digest = _validate(paths['round'], fields['assignment'], fields['attempt'], args.root)
+            if metadata['status'] != 'COMPLETE':
+                raise Failure('launch_conflict', 'Reconcile the blocked original')
+            rejection.update(rejected_sha256=digest, violation='incomplete_work')
+            unsupported = True
+        elif args.never_launched:
             if (claim or item.get('launch_state') not in (None, 'not_started') or outcome.exists()
                     or receipt is not None or args.writer_inactive or args.digest is not None):
                 raise Failure('launch_conflict', 'Cannot rule out a prior launch')
@@ -367,7 +440,7 @@ def inspect(args):
     root = Path(opened['delivery_root'])
     with locked(root), locked(Path(paths['round']).parent):
         ledger, _, _, _ = _round(paths['round'], args.root)
-        brief = _active_brief(opened, ledger, paths['round'], role, fields['writer'], fields.get('prerequisite'))
+        brief, _, _ = _active_brief(opened, ledger, paths['round'], role, fields['writer'], fields.get('prerequisite'))
         if role in ('author', 'fixer'):
             _exclusive_writer(opened, fields, brief)
             if gate in ('tests', 'documentation') and fields.get('approved_inputs') != _approved_inputs(opened, fields, paths['round'], brief):
@@ -442,8 +515,11 @@ def register(parser):
     action = actions.add_parser('settle')
     action.add_argument('dispatch')
     action.add_argument('--authorized', action='store_true', required=True)
-    action.add_argument('--never-launched', action='store_true',
-                        help='Attest that the obsolete assignment was never submitted to a writer')
+    kind = action.add_mutually_exclusive_group()
+    kind.add_argument('--never-launched', action='store_true',
+                      help='Attest that the obsolete assignment was never submitted to a writer')
+    kind.add_argument('--reject-incomplete', action='store_true',
+                      help='Reject substantively incomplete, unaccepted COMPLETE work by an author or fixer')
     action.add_argument('--writer-inactive', action='store_true',
                         help='Confirm the writer is inactive before rejecting an unsupported original')
     action.add_argument('--digest', help='SHA-256 of the rejected outcome, or the receipt if interrupted before output')

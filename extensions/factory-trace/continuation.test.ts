@@ -9,6 +9,7 @@ import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@open
 import { continueReview, prepareReview, recordReviewNotSubmitted, reviewPrompt } from './continuation';
 import type { Reservation, ReviewParams } from './continuation';
 import factory from './index';
+import { agentName } from './records';
 
 const saved = { ...process.env };
 let cwd: string;
@@ -89,7 +90,7 @@ test('two corrections retain one verified session and isolate execution, audit, 
     fire('agent_end', {});
   };
   await submit(first.assignment);
-  const live = async () => ({ name, pane_id: pane, workspace_id: 'w1', agent_status: 'idle',
+  const live = async () => ({ name: agentName(name, pane), pane_id: pane, workspace_id: 'w1', agent_status: 'idle',
     agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: session } });
   const params = (n: number) => ({ ...rounds[n - 1]!, name, pane, host_session_id: session,
     preceding_attempt: '1', preceding_assignment_id: `review-${n - 1}`, preceding_verdict_digest: sha(`original-${n - 1}`) });

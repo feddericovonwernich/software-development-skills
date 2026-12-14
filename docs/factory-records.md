@@ -67,7 +67,7 @@ Choose `APPROVED`, `REQUEST_CHANGES` or `BLOCKED`. The command derives the exact
 
 Use `factory_assignment_context` in a dispatched OMP worker. Producers submit Markdown and evidence with `factory_submit_outcome` or explain a blocker with `factory_report_blocker`. For early capture use `factory_capture_evidence`; pass its retained relative path in `evidence_refs`.
 
-Reviewers call `factory_review_source` with a `review_sources` ID (for example `S3`) and cite `current_evidence` IDs in `factory_submit_verdict` → `evidence_refs`. IDs apply only to that dispatch; refresh context on continuation. The CLI equivalents below use retained paths:
+Reviewers call `factory_review_source` with a `review_sources` ID (for example `S3`) and cite `current_evidence` IDs in `factory_submit_verdict` → `evidence_refs`. IDs apply only to that dispatch; refresh context on continuation. Evidence labels identify predecessor and candidate checks by revision. RED is expected on the predecessor, not the candidate. A shared log can have both roles; supporting evidence has no designated role. Inspect the actual results before deciding. The CLI equivalents below use retained paths:
 
 ```sh
 "$F" --root "$WORKTREE" assignment context "$DISPATCH"
@@ -96,6 +96,7 @@ Preparation, inspection and reservation require the active route. After escalati
 
 - Add `--never-launched` only after confirming the dispatch was never submitted. Any claim, outcome, acceptance or ambiguous launch state prevents this cancellation. Absence of files alone does not establish inactivity. Only this verified cancellation removes the assignment from reviewer conflicts. A claimed producer remains excluded even after retirement.
 - For a claimed assignment, confirm the writer cannot act and the unaccepted outcome is missing or invalid. Reconcile valid originals instead. A symlink in an evidence reference invalidates the handoff without reading its target; it does not prevent retirement of the safely retained original. Unsafe dispatch, claim or outcome paths still block settlement.
+- If a claimed author or fixer published `COMPLETE` but the evidence does not contain the assigned work, inspect the original with `handoff validate`. Before acceptance only, add `--reject-incomplete --writer-inactive --digest SHA` with the validated outcome digest and explain the substantive omission in `--reason`. This retains the original and receipt without crediting the work. Never use this to discard a verdict or bypass a blocker.
 
 Preserve the dispatch, settlement, any claim and rejected original with their digests. Retirement prevents launch, publication and acceptance; it supplies no approval and does not settle retries or effect holds. Use a new attempt, in a new production round after renewed tests. If resolution evidence disappears, `hold resolve` requires fresh retained evidence and authorization; only the latest linked resolution counts.
 
@@ -151,6 +152,8 @@ The scheduling manifest requires `limit`, `tickets`, and `holds`. For each fresh
 `inspect` reports candidates and conflicts; `check` validates only the supplied selected set. Neither chooses a business objective. Independently verify confirmation, planning evidence, scope, effect holds, priority, and every `judgment_required` item.
 
 ### Blocked replacement
+
+A published `BLOCKED` handoff can precede the start checkpoint. Leave that ticket `Ready`; use the same replacement commands below, never a second fresh launch. The CLI requires the unchanged ticket recorded by `block-ticket` and no delivery rounds beyond preflight inputs. After start, keep the planning ticket `Blocked`. Neither path authorizes work until the old writer is inactive, the blocker is resolved and preflight and authorization are renewed.
 
 Refresh the scheduling snapshot. With the managed journal, save `journal reconcile` as above and run `schedule check MANIFEST --ticket ID --resume-journal ID` against the planning checkout. Repeat `--resume-journal` for each selected Blocked ticket. This reads the latest accepted attempt and applies the same blocked checks without copying digests.
 

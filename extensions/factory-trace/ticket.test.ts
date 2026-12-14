@@ -8,6 +8,13 @@ import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-ho
 import { context, trace } from '@opentelemetry/api';
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 import factory from './index';
+import { agentName } from './records';
+
+test('concurrent projects can use the same writer without sharing a live Herdr name', () => {
+  const writer = 'a'.repeat(32);
+  expect(agentName(writer, 'wY:p3')).toMatch(/^[a-z][a-z0-9_-]{0,31}$/);
+  expect(agentName(writer, 'wY:p3')).not.toBe(agentName(writer, 'wy:p3'));
+});
 
 const saved = { ...process.env };
 const scratch: string[] = [];
@@ -211,6 +218,8 @@ test.each([
     expect(command).toContain(`'--model=${model}'`);
     if (name === 'herdr_ticket_spawn') {
       const launch = JSON.parse(response.content[0].text);
+      expect(calls.find(call => call[2] === 'rename')!.slice(3)).toEqual([launch.pane, agentName(launch.name, launch.pane)]);
+      expect(calls.find(call => call[2] === 'prompt')![3]).toBe(agentName(launch.name, launch.pane));
       expect(launch).toMatchObject({ name: 'ticket_a', ticket: params.ticket, workspace: 'w7',
         pane: 'w7:p1', worktree: fixture!.worktree, delivery: { record: fixture!.record, delivery_root: fixture!.root,
           ticket_run: join(fixture!.root, 'ticket-run.md'), verification: join(fixture!.root, 'final-verification-report.md') } });
@@ -274,6 +283,8 @@ test.each([
       expect(create).toContain('SOFTWARE_FACTORY_ASSIGNMENT_ID=code-1-review-ticket_a');
     }
     expect(command).not.toContain('OTEL_EXPORTER_OTLP_TRACES_HEADERS');
+    const aliases = calls.filter(call => call[2] === 'rename').map(call => call[4]);
+    for (const call of calls.filter(call => call[2] === 'prompt')) expect(aliases).toContain(call[3]);
     expect(calls.find(call => call[1] === 'agent' && call[2] === 'prompt')![4]).toContain(isTicket ? fixture.dispatch : '/code/round-01/');
   }
   span.end();
@@ -423,7 +434,7 @@ test.each(['missing', 'mismatched', 'matched', 'ambiguous-create'])('standalone 
       }));
     }
     const result = cmd === 'tab list' ? { tabs: [] } : cmd === 'tab create' ? { root_pane: { pane_id: 'w7:p2' } }
-      : cmd === 'agent get' ? { agent: { name: 'reviewer_a', agent_status: 'idle', pane_id: 'w7:p2', workspace_id: 'w7',
+      : cmd === 'agent get' ? { agent: { name: agentName('reviewer_a', 'w7:p2'), agent_status: 'idle', pane_id: 'w7:p2', workspace_id: 'w7',
         agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: session } } } : {};
     return { stdout: JSON.stringify({ result }), stderr: '', exited: Promise.resolve(0) };
   }) as typeof Bun.spawn);

@@ -247,8 +247,15 @@ def inspect_ticket(args, *, draft_fields=None):
         fields = draft_fields if draft_fields is not None else load_note(Path(ticket['dispatch']))[0]
         planning = planning_requirements(opened)
         brief = Path(opened['ticket_run'])
-        if brief.is_file() and load_note(brief)[0].get('planning') != planning:
-            raise Failure('invalid_resume', 'Planning ticket differs from the pinned brief')
+        if brief.is_file():
+            state, _ = load_note(brief)
+            if state.get('planning') != planning:
+                raise Failure('invalid_resume', 'Planning ticket differs from the pinned brief')
+            if state.get('reports') and 'resume_outcome_sha256' not in fields:
+                from .artifact import current_report
+                report = current_report(opened, state)
+                if report and 'preflight_ticket_sha256' in report:
+                    raise Failure('invalid_resume', 'Preflight replacement requires the original blocked outcome digest')
         if ('resume_outcome_sha256' in fields or
                 planning and load_note(Path(planning['path']))[0].get('status') == 'Blocked'):
             blocked_resume(opened, fields.get('resume_outcome_sha256'),
@@ -449,7 +456,7 @@ def _current_scope(opened, owner, replacement=None):
     return scope
 
 
-def blocked_resume(opened, outcome_sha256, *, replacement=None, allow_pi=False, reconciliation=None):
+def blocked_resume(opened, outcome_sha256, *, replacement=None, allow_pi=False, reconciliation=None, expected_status=None):
     """Check the current owner before scheduling and again before transferring the pin."""
     from .ticket import validate
     if not opened['factory_run'] or not outcome_sha256:
@@ -468,9 +475,17 @@ def blocked_resume(opened, outcome_sha256, *, replacement=None, allow_pi=False, 
                    for r in data['rounds'] for a in r['assignments'])):
         raise Failure('invalid_resume', 'Expected a reconciled run with a current owner and BLOCKED report')
     path = Path(data['planning']['path'])
-    meta, _ = load_note(path)
-    if meta.get('status') != 'Blocked':
-        raise Failure('invalid_resume', 'Planning ticket is not Blocked')
+    raw = path.read_bytes()
+    meta, _ = load_note(path, raw=raw)
+    status = meta.get('status')
+    if expected_status is not None and status != expected_status:
+        raise Failure('invalid_resume', 'Scheduling status differs from the pinned planning ticket')
+    if status == 'Ready':
+        if (report.get('preflight_ticket_sha256') != hashlib.sha256(raw).hexdigest()
+                or not report.get('outcome') or any(load_note(Path(p))[0]['gate'] != 'inputs' for p in brief['rounds'])):
+            raise Failure('invalid_resume', 'Expected an unchanged Ready ticket blocked before production')
+    elif status != 'Blocked' or 'preflight_ticket_sha256' in report:
+        raise Failure('invalid_resume', 'Planning status differs from the blocked handoff')
     validation = validate(SimpleNamespace(root=root, slug=path.parent.parent.name, id=opened['ticket'],
                                           resume=True, allow_pi=allow_pi))
     if not validation['ok'] or validation['data']['path'] != str(path):

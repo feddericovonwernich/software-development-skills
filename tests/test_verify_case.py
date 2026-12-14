@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from verification import wordcount
+from verification import acceptance, wordcount
 
 
 class WordcountAcceptanceTest(unittest.TestCase):
@@ -25,8 +25,8 @@ class WordcountAcceptanceTest(unittest.TestCase):
 
     def accept(self, source):
         (self.checkout / "wordcount.py").write_text(source, encoding="utf-8")
-        with patch.object(wordcount, "event") as record:
-            result = wordcount.accept(self.run, {}, self.checkout)
+        with patch.object(acceptance, "event") as record:
+            result = acceptance.accept(self.run, wordcount, self.checkout)
         record.assert_called_once_with(self.run, "acceptance", **result)
         evidence = json.loads((self.run / result["evidence"]).read_text(encoding="utf-8"))
         self.assertEqual(evidence["revision"], result["revision"])
@@ -49,8 +49,8 @@ class WordcountAcceptanceTest(unittest.TestCase):
                 self.assertTrue(any(not case["passed"] for case in evidence["cases"]))
 
     def test_missing_program_fails_and_preserves_evidence(self):
-        with patch.object(wordcount, "event"):
-            result = wordcount.accept(self.run, {}, self.checkout)
+        with patch.object(acceptance, "event"):
+            result = acceptance.accept(self.run, wordcount, self.checkout)
         self.assertFalse(result["passed"])
         evidence = json.loads((self.run / result["evidence"]).read_text())
         self.assertIsNone(evidence["script_sha256"])
@@ -64,14 +64,14 @@ class WordcountAcceptanceTest(unittest.TestCase):
                 raise subprocess.TimeoutExpired(args, 5)
             return run(args, **kwargs)
 
-        with patch.object(wordcount.subprocess, "run", side_effect=timeout_candidate):
+        with patch.object(acceptance.subprocess, "run", side_effect=timeout_candidate):
             result, evidence = self.accept('print(0)')
         self.assertFalse(result["passed"])
         self.assertTrue(all(case["error"] == "timeout" for case in evidence["cases"]))
 
     def test_invalid_checkout_is_refused(self):
         with self.assertRaises(ValueError):
-            wordcount.accept(self.run, {}, self.run)
+            acceptance.accept(self.run, wordcount, self.run)
 
     def test_prompt_is_customer_delivery_request(self):
         prompt = wordcount.prompt()

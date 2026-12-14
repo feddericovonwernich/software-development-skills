@@ -37,7 +37,7 @@ class BriefTest(unittest.TestCase):
         original = brief.read_text()
         for fact in (pin['record'], pin['delivery_root'], str(self.planning), str(self.worktree),
                      self.git('rev-parse', 'HEAD').stdout.decode().strip(), 'branch `delivery`',
-                     'Project slug: `demo`', str(ticket), str(intake), str(self.planning / 'obsidian-vault/docs/demo'),
+                     'Project slug: `demo`', str(ticket), str(intake), str(self.worktree / 'obsidian-vault/docs/demo'),
                      'Role: `Delivery`', 'Replay owner: `DEM-T-001`', 'Replay required by planning: `True`'):
             self.assertIn(fact, original)
         self.assertNotRegex(original, r'<[^>]+>|\{\w+\}')

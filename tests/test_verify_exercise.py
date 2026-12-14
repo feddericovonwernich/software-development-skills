@@ -1,8 +1,10 @@
 import argparse
+import base64
 import json
 import os
 from pathlib import Path
 import runpy
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -68,6 +70,123 @@ class ExerciseTest(unittest.TestCase):
         (self.project / 'wordcount.py').write_text('print(0)')
         with self.assertRaisesRegex(ValueError, 'changed since acceptance'):
             self.command('report', assessment=assessment)
+
+    def test_existing_report_fails_before_fix_then_passes_private_cases(self):
+        self.m = self.command('create', candidate='HEAD', mode='qualification', scenario='bugfix',
+                              regression=None, limit_seconds=3600)
+        run = ex.RUNS / self.m['id']
+        project = Path(self.m['project'])
+        installed = self.command('install')
+        self.assertEqual(self.m['version'], 'VF-002:1')
+        ex.git(project, 'cat-file', '-e', 'HEAD^:report.py')
+        subprocess.run(['python3', '-m', 'unittest'], cwd=project, check=True, capture_output=True)
+        history = self.command('inspect')['events']
+        baseline, = [e for e in history if e['kind'] == 'baseline_check']
+        self.assertEqual(baseline['revision'], installed['baseline'])
+        self.assertNotIn('acceptance', {e['kind'] for e in history})
+        cases = {c['case']: c for c in json.loads((run / baseline['evidence']).read_text())['cases']}
+        self.assertTrue(cases['empty']['passed'])
+        self.assertEqual(base64.b64decode(cases['ordinary']['stdout_base64']), b'Rows: 3\nColumns: 2\n')
+        self.assertFalse(cases['ordinary']['passed'])
+        self.assertFalse((project / '.software-factory/verification').exists())
+        event(run, 'launch', workspace='unused', pane='unused')
+        with patch('verification.live.send', side_effect=lambda *args: event(run, 'customer')) as send:
+            self.command('start')
+            request = send.call_args.args[2]
+            self.assertIn('header', request)
+            self.assertNotIn('light', request)
+            self.assertNotIn('東京', request)
+        event(run, 'observation', identity_verified=True)
+        self.assertFalse(self.command('accept', checkout=project)['passed'])
+        script = project / 'report.py'
+        script.write_text(script.read_text().replace('int(bool(header)) + ', ''))
+        ex.git(project, 'commit', '-qam', 'Count only data records')
+        self.assertTrue(self.command('accept', checkout=project)['passed'])
+
+    def test_interruption_requires_a_live_dedicated_exercise(self):
+        self.command('install')
+        event(self.run, 'launch', workspace='unused', pane='unused')
+        with self.assertRaisesRegex(ValueError, 'VF-005'):
+            self.command('interrupt', checkout=self.project, seconds=1)
+        self.m = self.command('create', candidate='HEAD', mode='qualification', scenario='interruption',
+                              regression=None, limit_seconds=3600)
+        self.command('install')
+        run = ex.RUNS / self.m['id']
+        baseline, = [e for e in self.command('inspect')['events'] if e['kind'] == 'baseline_check']
+        cases = json.loads((run / baseline['evidence']).read_text())['cases']
+        self.assertEqual([case['case'] for case in cases if case['passed']], ['legacy'])
+        event(run, 'launch', workspace='unused', pane='unused')
+        event(run, 'started')
+        with self.assertRaisesRegex(ValueError, 'registered delivery'):
+            self.command('interrupt', checkout=Path(self.m['project']), seconds=1)
+
+    def test_feature_distinguishes_predecessor_from_reservations_and_overship(self):
+        self.m = self.command('create', candidate='HEAD', mode='qualification', scenario='feature',
+                              regression=None, limit_seconds=3600)
+        run = ex.RUNS / self.m['id']
+        project = Path(self.m['project'])
+        with patch.dict(os.environ, {'PYTHONINTMAXSTRDIGITS': '1000'}):
+            self.command('install')
+        subprocess.run(['python3', '-m', 'unittest'], cwd=project, check=True, capture_output=True)
+        baseline, = [e for e in self.command('inspect')['events'] if e['kind'] == 'baseline_check']
+        cases = json.loads((run / baseline['evidence']).read_text())['cases']
+        self.assertEqual([c['case'] for c in cases if c['passed']], ['legacy'])
+        event(run, 'launch', workspace='unused', pane='unused')
+        with patch('verification.live.send', side_effect=lambda *args: event(run, 'customer')) as send:
+            self.command('start')
+            self.assertIn('reserve N', send.call_args.args[2])
+        event(run, 'observation', identity_verified=True)
+        script = project / 'inventory.py'
+        candidate = '''import sys
+from decimal import Decimal
+free = held = 0
+for line in sys.stdin:
+    cmd, *args = line.split()
+    if not args and cmd in ('stock', 'available'):
+        print(Decimal(free + held if cmd == 'stock' else free))
+        continue
+    n = int(Decimal(args[0])) if len(args) == 1 and args[0].isdecimal() else 0
+    if not n:
+        print('ERROR')
+        continue
+    if cmd == 'receive':
+        free += n
+    elif cmd == 'ship' and n <= free:
+        free -= n
+    elif cmd == 'reserve' and n <= free:
+        held += n
+        free -= n
+    elif cmd == 'release' and n <= held:
+        free += n
+        held -= n
+    else:
+        print('ERROR')
+        continue
+    print('OK')
+'''
+        script.write_text(candidate)
+        ex.git(project, 'commit', '-qam', 'Add reservations')
+        self.assertTrue(self.command('accept', checkout=project)['passed'])
+        script.write_text(candidate.replace('print(Decimal(', 'print(str('))
+        ex.git(project, 'commit', '-qam', 'Use default integer formatting for large balances')
+        with patch.dict(os.environ, {'PYTHONINTMAXSTRDIGITS': '0'}):
+            result = self.command('accept', checkout=project)
+        self.assertFalse(result['passed'])
+        cases = json.loads((run / result['evidence']).read_text())['cases']
+        self.assertEqual([c['case'] for c in cases if not c['passed']], ['carry', 'large_receipt'])
+        script.write_text(candidate.replace('int(Decimal(args[0]))', 'int(args[0])'))
+        ex.git(project, 'commit', '-qam', 'Cap only the input length')
+        result = self.command('accept', checkout=project)
+        cases = json.loads((run / result['evidence']).read_text())['cases']
+        self.assertEqual([c['case'] for c in cases if not c['passed']], ['large_receipt'])
+        for command, limit, failure in [('ship', 'free', 'protected'), ('release', 'held', 'overrelease')]:
+            with self.subTest(command=command):
+                script.write_text(candidate.replace(f"'{command}' and n <= {limit}", f"'{command}' and n <= free + held"))
+                ex.git(project, 'commit', '-qam', f'Check {command} against physical stock')
+                result = self.command('accept', checkout=project)
+                self.assertFalse(result['passed'])
+                cases = json.loads((run / result['evidence']).read_text())['cases']
+                self.assertEqual([c['case'] for c in cases if not c['passed']], [failure])
 
     def test_cleanup_preserves_report(self):
         self.command('install')

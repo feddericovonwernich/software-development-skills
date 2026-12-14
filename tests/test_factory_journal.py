@@ -150,7 +150,13 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.cli(*self.pin, status=1, violation='journal_conflict')
         self.assertEqual(self.factory.read_bytes(), journal)
 
+    def test_replace_preflight_block_without_relabeling_ready(self):
+        self.replace_blocked(preflight=True)
+
     def test_inspect_accept_reconcile_and_replace(self):
+        self.replace_blocked(preflight=False)
+
+    def replace_blocked(self, *, preflight):
         prepared = self.start()
         pin = self.cli(*self.pin)
         record = Path(pin['record'])
@@ -161,11 +167,19 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             self.cli('run', 'init', layout.RUN, self.ticket, '--factory-run', self.factory, '--owner', 'original')
             self.cli('run', 'route', record, '--mode', 'light', '--predecessor', 'present',
                      '--replay-required', '--reason', 'Replay owner')
-        for target in ('In Progress', 'Blocked'):
+        for target in (() if preflight else ('In Progress', 'Blocked')):
             self.cli('ticket', 'transition', 'demo', self.ticket, '--authorize', '--reason', 'Missing baseline',
                      '--to', target, *(['--preflight'] if target == 'In Progress' else []))
         with patch.object(self, 'root', self.worktree):
             handoff = self.cli('assignment', 'block-ticket', record, '--attempt', '1', '--body', self.body)
+        if preflight:
+            ticket = self.root / 'obsidian-vault/tickets-system/demo/tickets/DEM-T-001-run-summary.md'
+            current = ticket.read_bytes()
+            ticket.write_bytes(current + b'changed scope\n')
+            Path(pin['outcome']).unlink()
+            with patch.object(self, 'root', self.worktree):
+                retry = self.cli('assignment', 'block-ticket', record, '--attempt', '1', '--body', self.body)
+            self.assertEqual(retry, handoff)
         before = self.factory.read_bytes()
         inspected = self.save(self.inspection, *self.inspect)
         self.assertEqual(inspected['body'], self.body.read_text())
@@ -194,12 +208,24 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.factory.write_bytes(journal)
         saved = self.root / 'reconciled.json'
         self.assertEqual(self.save(saved, *self.reconcile), accepted)
-        item = dict(self.item, status='Blocked', queue=None, confirmed=True, planning_verified=True)
+        item = dict(self.item, status='Ready' if preflight else 'Blocked', queue=None, confirmed=True, planning_verified=True)
         self.manifest.write_text(json.dumps(dict(limit=1, tickets=[item], holds=[])))
+        if preflight:
+            self.cli('schedule', 'check', self.manifest, '--ticket', self.ticket, '--resume-journal', self.ticket,
+                     status=1, violation='invalid_resume')
+            ticket.write_bytes(current)
         selection = self.cli('schedule', 'check', self.manifest, '--ticket', self.ticket, '--resume-journal', self.ticket)
         self.assertEqual(selection['resumed'][self.ticket]['sha256'], pin['dispatch_sha256'])
         prepared = self.save(self.prepared, 'assignment', 'prepare-replacement', self.ticket, '--reconciliation', saved,
                              '--manifest', self.manifest, '--orchestrator', 'second', '--body', self.body)
+        if preflight:
+            dispatch = Path(prepared['dispatch'])
+            original = dispatch.read_bytes()
+            dispatch.write_bytes(b''.join(line for line in original.splitlines(keepends=True)
+                                          if not line.startswith(b'resume_outcome_sha256:')))
+            self.cli('assignment', 'inspect-ticket', self.factory, layout.RUN, self.ticket, '--attempt', '2',
+                     status=1, violation='invalid_resume')
+            dispatch.write_bytes(original)
         self.launch(2, status=1, violation='journal_conflict')
         transfer = ('run', 'handover', record, '--attempt', '2', '--owner', 'second',
                     '--dispatch-sha256', prepared['sha256'], '--reserve')

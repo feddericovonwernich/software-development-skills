@@ -419,6 +419,26 @@ class FactoryHandoffTest(HandoffFixture):
         self.check_round(review, status=1)
         self.factory('run', 'resume-check', self.record, status=1)
 
+    def test_incomplete_producer_is_retained_without_acceptance(self):
+        evidence = self.capture_evidence(self.round)
+        original = self.publish(self.round, 'author', evidence, accept=False, reserve=True)
+        settle = ('dispatch', 'settle', original.with_name('dispatch.md'), '--authorized',
+                  '--reject-incomplete', '--reason', 'Evidence omits the requested replay')
+        sha = digest(original)
+        for extra in (('--digest', sha), ('--writer-inactive', '--digest', '0' * 64)):
+            self.factory(*settle, *extra, status=1, violation='launch_conflict')
+        retired = self.factory(*settle, '--writer-inactive', '--digest', sha)
+        self.assertEqual(metadata(Path(retired['settlement']))['rejected_sha256'], sha)
+        self.factory('handoff', 'validate', self.round, 'author-1', '1', status=1, violation='launch_conflict')
+        self.publish(self.round, 'author', evidence, attempt=2, reserve=True)
+        self.factory('run', 'resume-check', self.record)
+        self.assertEqual(digest(original), sha)
+        review = self.review_round('architecture', 'full')
+        verdict = self.publish(review, 'fresh-b', self.evidence, verdict='REQUEST_CHANGES', accept=False, reserve=True)
+        self.factory('dispatch', 'settle', verdict.with_name('dispatch.md'), '--authorized', '--reject-incomplete',
+                     '--writer-inactive', '--digest', digest(verdict), '--reason', 'Not acceptable',
+                     status=1, violation='launch_conflict')
+
     def test_plan_author_must_retain_plan_even_without_execution(self):
         architecture = self.review_round('architecture', 'full')
         self.approve_round(architecture, self.evidence)
