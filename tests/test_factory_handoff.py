@@ -40,16 +40,32 @@ class HandoffFixture(unittest.TestCase):
         writer = writer or f'worker-{role}'
         assignment = f'{role}-{attempt}'
         body = self.root / 'body.md'
-        body.write_text('Check AC1 against the bound change.\n')
+        body.write_text('AC1 verified.\n' if verdict == 'APPROVED' else 'AC1 needs correction.\n')
+        source = self.root / 'fields.json'
+        reviewer = role in ('independent', 'contextual-a', 'fresh-b')
+        product = None
+        if not reviewer:
+            fields = {'writer': writer, 'status': 'COMPLETE', 'evidence': [evidence] if evidence else []}
+            if reason:
+                fields['evidence_not_applicable'] = reason
+            source.write_text(json.dumps(fields))
+            if role in ('author', 'fixer') and metadata(Path(round_file))['gate'] in ('code', 'final'):
+                product = self.root / 'summary'
+                if hasattr(self, 'base'):
+                    candidate = product.read_bytes()
+                    before = subprocess.check_output(['git', 'show', f'{self.base}:summary'], cwd=self.root)
+                    product.write_bytes(before if before != candidate else b'No count yet\n')
+                else:
+                    candidate = f'Definite AC1 count for {Path(round_file).parent.name}/{assignment} from {writer}\n'.encode()
         prepared = self.factory('dispatch', 'prepare', round_file, role, '--assignment', assignment,
                                 '--attempt', str(attempt), '--writer', writer, '--body', body,
                                 '--prerequisite', prerequisite)
         if reserve:
             self.factory('dispatch', 'reserve', prepared['dispatch'], '--digest', prepared['sha256'])
         outcome = Path(prepared['outcome'])
-        source = self.root / 'fields.json'
-        body.write_text('AC1 verified.\n' if verdict == 'APPROVED' else 'AC1 needs correction.\n')
-        if role in ('independent', 'contextual-a', 'fresh-b'):
+        if product is not None:
+            product.write_bytes(candidate)
+        if reviewer:
             options = []
             if evidence:
                 source.write_text(json.dumps([evidence]))
@@ -58,10 +74,6 @@ class HandoffFixture(unittest.TestCase):
                 options += ['--evidence-not-applicable', reason]
             self.factory('artifact', 'verdict', prepared['dispatch'], '--verdict', verdict, '--body', body, *options)
         else:
-            fields = {'writer': writer, 'status': 'COMPLETE', 'evidence': [evidence] if evidence else []}
-            if reason:
-                fields['evidence_not_applicable'] = reason
-            source.write_text(json.dumps(fields))
             self.factory('artifact', 'publish', self.record, outcome.relative_to(self.delivery),
                          '--fields', source, '--body', body)
         if accept:
@@ -388,8 +400,8 @@ class FactoryHandoffTest(HandoffFixture):
 
     def test_unaccepted_original_is_not_a_producer(self):
         evidence = self.capture_evidence(self.round)
-        original = self.publish(self.round, 'author', evidence, accept=False, reserve=True)
         inputs = self.design_inputs(self.round, evidence)
+        original = self.publish(self.round, 'author', evidence, accept=False, reserve=True)
         inputs['snapshot'] = {'design.md': {'mode': '100644', 'artifact': inputs['technical_artifact']}}
         args = ('final', 'ticket', 2, 'light', inputs, [original])
         self.bound_review(*args, violation='outcome_missing')

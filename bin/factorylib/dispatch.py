@@ -206,6 +206,18 @@ def prepare(args):
             metadata['approved_inputs'] = _approved_inputs(opened, metadata, path, brief)
         if fields['gate'] == 'code' and args.role in ('author', 'fixer'):
             metadata['approved_tests'] = _implementation_inputs(opened, metadata, path, brief)
+        from . import objective
+        from ._progress import baseline
+        writes = objective.prepare(opened, brief, metadata, args)
+        if args.role not in _REVIEWERS:
+            baseline(args.root, metadata, writes)
+            if 'step' in metadata:
+                step = next(s for s in metadata['steps'] if s['id'] == metadata['step'])
+                body += f"\n\nAssigned checkpoint: {step['id']}. Write only {step['writes']}. Verify: {step['check']}\n"
+            if fields['gate'] in ('code', 'final') and args.role in ('author', 'fixer'):
+                body += ('\nImplement the assigned behavior. Its absence is not a missing prerequisite. '
+                         'Retain actual check results. Report partial work or a specific impediment if unsafe '
+                         'to continue; never claim completion for inspection alone.\n')
         if args.role in _REVIEWERS:
             from .handoff import review_inputs
             inputs = review_inputs(target, Path(opened['delivery_root']))
@@ -221,7 +233,7 @@ def prepare(args):
                      'only current_evidence source IDs in evidence_refs. Only architecture and tests/plan reviews '
                      'may substitute evidence_not_applicable with a reason.\n')
         with dispatch_slot(Path(opened['delivery_root']), args.prerequisite, args.assignment,
-                           args.attempt, target['dispatch']) as model:
+                           args.attempt, target['dispatch'], progress=bool(metadata.get('progress_from'))) as model:
             if model:
                 metadata['model'] = model
             digest = publish_or_recover(Path(target['dispatch']), render(metadata, body))
@@ -286,7 +298,7 @@ def launch_status(item, *, validating_handoff=False):
                 or fields.get('receipt_sha256') != receipt_digest
                 or (fields.get('violation') == 'incomplete_work' and
                     (item.get('role') not in ('author', 'fixer') or not claim or not rejected or not receipt))
-                or ((fields.get('violation') in ('missing_receipt', 'invalid_receipt', 'incomplete_publication', 'incomplete_work')
+                or ((fields.get('violation') in ('missing_receipt', 'invalid_receipt', 'incomplete_publication', 'incomplete_work', 'progress_mismatch')
                      or (not never_launched and claim is None)) and fields.get('writer_inactive') is not True)
                 or fields.get('rejected_sha256') != rejected or 'outcome_sha256' in item):
             raise Failure('launch_conflict', 'Launch settlement conflicts with the original attempt')
@@ -389,9 +401,10 @@ def settle(args):
             except Failure as exc:
                 if exc.code not in ('invalid_frontmatter', 'outcome_identity', 'invalid_outcome',
                                     'invalid_verdict', 'invalid_evidence', 'review_independence',
-                                    'missing_receipt', 'invalid_receipt'):
+                                    'missing_receipt', 'invalid_receipt', 'progress_mismatch'):
                     raise
                 rejection.update(rejected_sha256=digest, violation=exc.code)
+                unsupported = exc.code == 'progress_mismatch'
                 try:
                     verify_receipt(item, load_note(outcome, raw=raw)[0], digest)
                 except Failure:
@@ -504,6 +517,9 @@ def register(parser):
     action.add_argument('--attempt', type=int, required=True)
     action.add_argument('--writer', required=True)
     action.add_argument('--body', required=True)
+    action.add_argument('--steps', type=Path, help='Ordered JSON checkpoints on the first decomposed implementation attempt')
+    action.add_argument('--restart-step', help='Reopen an earlier checkpoint and its dependents for correction')
+    action.add_argument('--write-scope', action='append', default=[], help='Allowed product path, repeatable')
     action.set_defaults(handler=prepare)
     action = actions.add_parser('inspect')
     action.add_argument('dispatch')

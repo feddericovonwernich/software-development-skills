@@ -1,0 +1,102 @@
+import hashlib
+import subprocess
+import sys
+
+from test_factory_cli import FACTORY
+from test_factory_handoff import HandoffFixture, metadata
+
+sys.path.insert(0, str(FACTORY.parent))
+from factorylib import _progress
+
+
+class FactoryProgressTest(HandoffFixture):
+    initial_gate = 'final'
+
+    def git(self, *args):
+        subprocess.run(['git', *args], cwd=self.root, check=True, capture_output=True)
+
+    def test_dirty_baseline_tracks_deletions_new_ignored_files_and_later_commits(self):
+        (self.root / '.gitignore').write_text('.sdlc/\ngenerated/\nother-generated/\n')
+        product = self.root / 'product.txt'
+        product.write_text('original\n')
+        removed = self.root / 'remove.txt'
+        removed.write_text('retire this\n')
+        outside = self.root / 'outside.txt'
+        outside.write_text('preexisting unrelated addition\n')
+        self.git('add', '.gitignore', 'product.txt', 'remove.txt')
+        self.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Baseline')
+        product.write_text('preexisting dirty change\n')
+        (self.root / 'generated').mkdir()
+        (self.root / 'other-generated').mkdir()
+        dispatch = {'gate': 'code', 'role': 'author'}
+        _progress.baseline(self.root, dispatch, ['generated/', 'product.txt', 'remove.txt'])
+        (self.delivery / 'progress-noise').write_text('ignore')
+        (self.root / 'other-generated/debug').write_text('ignore')
+        added = self.root / 'generated/added.txt'
+        added.write_text('generated product\n')
+        product.write_text('revised\n')
+        removed.unlink()
+        self.git('add', '-u')
+        self.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Product')
+        progress = _progress.observe(self.root, dispatch, [])
+        self.assertEqual(list(progress['changed_paths']), ['generated/added.txt', 'product.txt', 'remove.txt'])
+        self.assertEqual(progress['changed_paths']['product.txt'],
+                         {'mode': '100644', 'sha256': hashlib.sha256(b'revised\n').hexdigest()})
+        self.assertIsNone(progress['changed_paths']['remove.txt'])
+        self.assertEqual(progress['outside_scope'], [])
+        outside.write_text('new unrelated edit\n')
+        self.assertEqual(_progress.observe(self.root, dispatch, [])['outside_scope'], ['outside.txt'])
+
+    def test_publication_inputs_are_not_product_changes(self):
+        log = self.root / 'check.log'
+        log.write_text('old result\n')
+        self.git('add', 'check.log')
+        self.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Baseline')
+        body = self.root / 'body.md'
+        for writes in ([], ['check.log', 'body.md']):
+            with self.subTest(writes=writes):
+                dispatch = {'gate': 'code', 'role': 'author'}
+                _progress.baseline(self.root, dispatch, writes)
+                log.write_text(f'checked {writes}\n')
+                body.write_text(f'completed {writes}\n')
+                fields = {'status': 'COMPLETE', 'evidence': [
+                    {'path': 'proof/check.log', 'sha256': hashlib.sha256(log.read_bytes()).hexdigest()}]}
+                _progress.publish_fields(self.root, dispatch, fields, [body])
+                self.assertEqual(fields['disposition'], 'NO_PROGRESS')
+                self.assertEqual(fields['progress']['changed_paths'], {})
+
+    def test_protected_checkout_and_retained_inputs_are_not_product_progress(self):
+        review = self.review_round()
+        verdicts = self.approve_round(review, self.evidence)
+        decision = metadata(review)
+        dispatch = {'record': str(self.record), 'role': 'author', 'gate': 'documentation',
+                    'approved_inputs': {str(review): {'binding': decision['binding'],
+                                                      'verdicts': [decision['assignments'][0]['outcome_sha256']]}}}
+        _progress.baseline(self.root, dispatch, [])
+        self.assertEqual(_progress.observe(self.root, dispatch, [])['protected_inputs'],
+                         {'changed_paths': [], 'retained_intact': True})
+        (self.root / 'design.md').write_text('Replace the approved design')
+        verdicts['independent'].write_text('Replace the retained approval')
+        progress = _progress.observe(self.root, dispatch, [])
+        self.assertEqual(progress['changed_paths'], {})
+        self.assertEqual(progress['protected_inputs'], {'changed_paths': ['design.md'], 'retained_intact': False})
+
+    def test_missing_deliverable_is_not_a_substantiated_blocker(self):
+        dispatch = {'gate': 'code', 'role': 'author'}
+        _progress.baseline(self.root, dispatch, [])
+        for category, evidence, expected in (
+                ('missing_deliverable', [{'path': 'proof.log'}], 'NO_PROGRESS'),
+                ('dependency', [], 'NO_PROGRESS'),
+                ('dependency', [{'path': 'proof.log'}], 'IMPEDIMENT'),
+                ('authorization', [], 'IMPEDIMENT')):
+            with self.subTest(category=category, evidence=evidence):
+                fields = {'status': 'BLOCKED', 'evidence': evidence,
+                          'impediment': dict(category=category, operation='Run candidate', observation='Unavailable',
+                                             impact='Cannot verify result', resolution='Restore readiness')}
+                _progress.publish_fields(self.root, dispatch, fields)
+                self.assertEqual((fields['status'], fields['disposition']), ('BLOCKED', expected))
+        fields = {'status': 'BLOCKED', 'disposition': 'PARTIAL'}
+        (self.root / 'product.py').write_text('def progress(): return 1\n')
+        _progress.publish_fields(self.root, dispatch, fields)
+        self.assertEqual((fields['status'], fields['disposition']), ('BLOCKED', 'PARTIAL'))
+        self.assertEqual(list(fields['progress']['changed_paths']), ['product.py'])

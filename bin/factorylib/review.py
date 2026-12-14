@@ -163,6 +163,7 @@ def producers(fields, brief, links, opened, inputs, *, derive=False, reports=Non
     tests = production = None
     ledgers = {}
     production_evidence, history, reviews = [], [], []
+    implementations = []
     executable = fields['gate'] in ('final', 'code', 'tests') and fields['scope'] != 'plan'
     first_seen, paths, revisions, baselines = {}, {}, {}, {}
 
@@ -236,6 +237,10 @@ def producers(fields, brief, links, opened, inputs, *, derive=False, reports=Non
                 raise Failure('unaccepted_handoff', 'Producer original was never accepted')
             outcome, digest = _validate(link, item['assignment'], item['attempt'], tree)
             observe(outcome.get('evidence', []), (index, 1))
+            if same and fields['gate'] in ('code', 'final') and item['role'] in ('author', 'fixer'):
+                dispatch, _ = load_note(Path(item['dispatch']))
+                implementations.append({**dispatch, 'disposition': outcome.get('disposition', outcome['status']),
+                                        'evidence': outcome.get('evidence', [])})
             _associations(outcome, paths, (index, 1), first_seen, revisions, baselines)
             if outcome['status'] == 'COMPLETE':
                 check_production_history(outcome, ledgers, root)
@@ -250,6 +255,8 @@ def producers(fields, brief, links, opened, inputs, *, derive=False, reports=Non
                         if item['role'] == 'fixer':
                             fixer = item['writer'], len(history) - 1
                 originals.append({'path': Path(item['outcome']).relative_to(root).as_posix(), 'sha256': digest})
+    from .objective import require_integration
+    require_integration(implementations, inputs)
     if fields.get('checklist'):
         if fields['gate'] != 'final' or roles - {'verifier'}:
             raise Failure('invalid_round', 'Verification-only review cannot substitute for implementation')

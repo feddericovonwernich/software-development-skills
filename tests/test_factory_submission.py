@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 from unittest.mock import patch
@@ -8,11 +9,11 @@ from test_factory_handoff import HandoffFixture, digest, metadata
 class FactorySubmissionTest(HandoffFixture):
     initial_gate = 'final'
 
-    def prepare(self, role='author', review=None):
-        self.body = self.root / 'findings.md'
+    def prepare(self, role='author', review=None, *options):
+        self.body = self.delivery / 'findings.md'
         self.body.write_text('Inspect AC1.\n')
         prepared = self.factory('dispatch', 'prepare', review or self.round, role, '--assignment', 'inspect',
-                                '--attempt', '1', '--writer', 'inspector', '--body', self.body)
+                                '--attempt', '1', '--writer', 'inspector', '--body', self.body, *options)
         self.outcome = Path(prepared['outcome'])
         self.body.write_text('AC1 observations.\n')
         return prepared['dispatch']
@@ -20,9 +21,11 @@ class FactorySubmissionTest(HandoffFixture):
     def test_complete_captures_files_and_reuses_retained_originals(self):
         dispatch = self.prepare()
         context = self.factory('assignment', 'context', dispatch)
-        self.assertEqual((context['writer'], context['outcome'], context['body'].strip()),
-                         ('inspector', str(self.outcome), 'Inspect AC1.'))
-        log = self.root / 'check.log'
+        self.assertEqual((context['writer'], context['outcome']),
+                         ('inspector', str(self.outcome)))
+        self.assertTrue(context['body'].startswith('Inspect AC1.\n'))
+        (self.root / 'summary.py').write_text('def summary(): return 0\n')
+        log = self.delivery / 'check.log'
         log.write_bytes(b'first\x00')
         capture = ('assignment', 'capture', dispatch, '--evidence', log)
         first = self.factory(*capture)
@@ -55,7 +58,85 @@ class FactorySubmissionTest(HandoffFixture):
                         SOFTWARE_FACTORY_ASSIGNMENT_ID='inspect'):
             result = self.factory(*args)
             self.assertEqual(self.factory(*args), result)
-        self.assertEqual((result['status'], metadata(self.outcome)['evidence']), ('BLOCKED', []))
+        self.assertEqual((result['status'], result['disposition'], metadata(self.outcome)['evidence']),
+                         ('BLOCKED', 'NO_PROGRESS', []))
+
+    def test_scoped_evidence_alone_is_not_implementation(self):
+        dispatch = self.prepare('author', None, '--write-scope', 'src')
+        (self.root / 'src').mkdir()
+        log = self.root / 'src/check.log'
+        log.write_text('Checks passed\n')
+        result = self.factory('assignment', 'complete', dispatch, '--body', self.body, '--evidence', log)
+        self.assertEqual((result['disposition'], result['progress']['changed_paths']), ('NO_PROGRESS', {}))
+
+    def test_untrusted_completion_cannot_use_alternate_publication(self):
+        dispatch = self.prepare('author', None, '--write-scope', 'src')
+        (self.root / 'src').mkdir()
+        log = self.root / 'src/report.log'
+        log.write_text('Command completed without producing the required behavior\n')
+        proof = self.factory('assignment', 'capture', dispatch, '--evidence', log)
+        fields = self.root / 'src/fields.json'
+        fields.write_text(json.dumps(dict(writer='inspector', status='COMPLETE', disposition='COMPLETE',
+                                          evidence=[proof], progress={'changed_paths': {'invented.py': 'fake'}})))
+        result = self.factory('artifact', 'publish', self.record, self.outcome.relative_to(self.delivery),
+                              '--fields', fields, '--body', self.body)
+        self.assertEqual((result['status'], result['disposition'], result['progress']['changed_paths']),
+                         ('BLOCKED', 'NO_PROGRESS', {}))
+        self.assertEqual(self.factory('handoff', 'validate', self.round, 'inspect', '1')['outcome']['disposition'],
+                         'NO_PROGRESS')
+
+    def test_unbounded_handoff_rejects_new_product_paths(self):
+        dispatch = self.prepare()
+        (self.root / 'result.py').write_text('result = 0\n')
+        self.factory('assignment', 'complete', dispatch, '--body', self.body, '--evidence', self.body)
+        (self.root / 'later.py').write_text('result = 1\n')
+        self.factory('handoff', 'validate', self.round, 'inspect', '1', status=1, violation='progress_mismatch')
+
+    def test_bounded_completion_rejects_outside_changes_and_rechecks_handoff(self):
+        dispatch = self.prepare('author', None, '--write-scope', 'src/')
+        self.factory('dispatch', 'reserve', dispatch, '--digest', digest(Path(dispatch)))
+        (self.root / 'src').mkdir()
+        product = self.root / 'src/result.py'
+        product.write_text('def result(): return 0\n')
+        other = self.root / 'unrelated.py'
+        other.write_text('unrelated = True\n')
+        args = ('assignment', 'complete', dispatch, '--body', self.body, '--evidence', self.body)
+        self.factory(*args, status=1, violation='outside_scope')
+        self.assertFalse(self.outcome.exists())
+        other.unlink()
+        result = self.factory(*args)
+        self.assertEqual((result['disposition'], list(result['progress']['changed_paths'])),
+                         ('COMPLETE', ['src/result.py']))
+        product.write_text('def result(): return None\n')
+        self.factory('handoff', 'validate', self.round, 'inspect', '1', status=1, violation='progress_mismatch')
+        product.unlink()
+        sha = result['sha256']
+        receipt = Path(str(self.outcome) + '.receipt.json')
+        receipt_sha = digest(receipt)
+        self.factory('handoff', 'accept', self.round, 'inspect', '1', '--writer', 'inspector',
+                     '--digest', sha, status=1, violation='progress_mismatch')
+        settle = ('dispatch', 'settle', dispatch, '--authorized', '--reason', 'Submitted product disappeared')
+        for extra in ((), ('--digest', sha), ('--writer-inactive',), ('--writer-inactive', '--digest', '0' * 64)):
+            self.factory(*settle, *extra, status=1, violation='launch_conflict')
+        retired = self.factory(*settle, '--writer-inactive', '--digest', sha)
+        record = metadata(Path(retired['settlement']))
+        self.assertEqual((record['violation'], record['rejected_sha256'], record['receipt_sha256']),
+                         ('progress_mismatch', sha, receipt_sha))
+        self.factory('dispatch', 'prepare', self.round, 'author', '--assignment', 'replace', '--attempt', '2',
+                     '--writer', 'replacement', '--body', self.body, '--write-scope', 'src')
+        self.assertEqual((digest(self.outcome), digest(receipt)), (sha, receipt_sha))
+
+    def test_structured_safety_stop_without_evidence(self):
+        dispatch = self.prepare()
+        args = ('assignment', 'block', dispatch, '--body', self.body, '--impediment')
+        impediment = dict(category='uncertain_effects', operation='Replay send', observation='No acknowledgement',
+                          impact='A second request could duplicate a send', resolution='Reconcile with the owner')
+        self.factory(*args, json.dumps({**impediment, 'impact': ''}), status=1, violation='invalid_impediment')
+        result = self.factory(*args, json.dumps(impediment))
+        self.assertEqual((result['status'], result['disposition'], result['impediment']),
+                         ('BLOCKED', 'IMPEDIMENT', impediment))
+        self.assertEqual(self.factory('handoff', 'validate', self.round, 'inspect', '1')['outcome']['impediment'],
+                         impediment)
 
     def test_rejects_invalid_inputs_and_changed_capture(self):
         dispatch = self.prepare()

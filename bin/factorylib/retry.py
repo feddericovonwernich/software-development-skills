@@ -228,6 +228,8 @@ def record(args):
             fields["expected"] = expected
         if args.actual_model and args.actual_model.strip():
             fields["actual_model"] = args.actual_model.strip()
+        from .objective import check_settlement
+        check_settlement(layout('open', args.record, '--worktree', args.root), fields)
         records.append(fields)
         state = _state(records)
         destination = directory / f"record-{len(records):06}.md"

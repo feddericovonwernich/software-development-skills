@@ -130,17 +130,33 @@ export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unkn
       execute: (_id, params, signal, _update, ctx) => run(ctx.cwd, signal, 'verdict', ['--verdict', params.verdict, ...evidence(params)], params.body, params.evidence_content),
     });
   } else {
-    for (const [name, action, label] of [['factory_submit_outcome', 'complete', 'Submit assignment outcome'],
-      ['factory_report_blocker', 'block', 'Report assignment blocker']] as const) {
-      pi.registerTool({
-        name, label, description: `${label} with evidence_content for authored text, evidence_files for files or evidence_refs for retained paths. Evidence is optional for blockers.`,
-        parameters: z.object(submission).strict(),
-        async execute(_id, params, signal, _update, ctx) {
-          const args = evidence(params);
-          if (action === 'complete' && !args.length && !params.evidence_content) throw new Error('Completion requires evidence');
-          return run(ctx.cwd, signal, action, args, params.body, params.evidence_content);
-        },
-      });
-    }
+    const text = z.string().regex(/\S/);
+    pi.registerTool({
+      name: 'factory_submit_outcome', label: 'Submit assignment outcome',
+      description: 'Submit a complete outcome with retained evidence, or PARTIAL/NO_PROGRESS when work is unfinished.',
+      parameters: z.object({ ...submission, disposition: z.enum(['COMPLETE', 'PARTIAL', 'NO_PROGRESS']).optional() }).strict(),
+      execute(_id, params, signal, _update, ctx) {
+        const args = evidence(params);
+        if (!params.disposition || params.disposition === 'COMPLETE') {
+          if (!args.length && !params.evidence_content) throw new Error('Completion requires evidence');
+          return run(ctx.cwd, signal, 'complete', args, params.body, params.evidence_content);
+        }
+        return run(ctx.cwd, signal, 'block', ['--disposition', params.disposition, ...args], params.body, params.evidence_content);
+      },
+    });
+    pi.registerTool({
+      name: 'factory_report_blocker', label: 'Report assignment impediment',
+      description: 'Stop safely. Describe the blocked operation, observation, impact and resolution; cite retained evidence where possible. Absence of the assigned deliverable is not a prerequisite failure.',
+      parameters: z.object({ ...submission, impediment: z.object({
+        category: z.enum(['missing_input', 'invalid_input', 'environment', 'dependency', 'access', 'authorization',
+          'uncertain_effects', 'conflicting_requirements', 'capability', 'unknown', 'missing_deliverable']),
+        operation: text, observation: text, impact: text, resolution: text,
+      }).strict().optional() }).strict(),
+      execute(_id, params, signal, _update, ctx) {
+        const args = evidence(params);
+        if (params.impediment) args.unshift('--impediment', JSON.stringify(params.impediment));
+        return run(ctx.cwd, signal, 'block', args, params.body, params.evidence_content);
+      },
+    });
   }
 }

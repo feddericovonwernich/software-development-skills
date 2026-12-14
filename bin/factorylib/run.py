@@ -25,7 +25,7 @@ def _access(data, planning, attempt=None):
         'planning': {'root': data['planning_root'], 'operations': ['project inspect', 'intake validate',
                      'ticket validate', 'ticket transition'], 'writes': writes},
         'delivery': {'root': data['worktree'], 'operations': ['run', 'round', 'dispatch', 'artifact', 'binding',
-                     'evidence', 'handoff', 'review', 'gate', 'retry', 'hold', 'closure', 'assignment reconcile']},
+                     'evidence', 'handoff', 'review', 'gate', 'retry', 'objective', 'continuity', 'hold', 'closure', 'assignment reconcile']},
     }
     if data['factory_run']:
         if os.environ.get('SOFTWARE_FACTORY_COMPONENT') == 'ticket_orchestrator':
