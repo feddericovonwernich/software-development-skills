@@ -284,7 +284,9 @@ def launch_status(item, *, validating_handoff=False):
                 or fields.get('dispatch') != item['dispatch'] or fields.get('authorized') is not True
                 or not isinstance(fields.get('reason'), str) or not fields['reason'].strip()
                 or fields.get('receipt_sha256') != receipt_digest
-                or ((fields.get('violation') in ('missing_receipt', 'invalid_receipt', 'incomplete_publication')
+                or (fields.get('violation') == 'incomplete_work' and
+                    (item.get('role') not in ('author', 'fixer') or not claim or not rejected or not receipt))
+                or ((fields.get('violation') in ('missing_receipt', 'invalid_receipt', 'incomplete_publication', 'incomplete_work')
                      or (not never_launched and claim is None)) and fields.get('writer_inactive') is not True)
                 or fields.get('rejected_sha256') != rejected or 'outcome_sha256' in item):
             raise Failure('launch_conflict', 'Launch settlement conflicts with the original attempt')
@@ -364,7 +366,15 @@ def settle(args):
         unsupported = False
         if receipt is not None:
             rejection['receipt_sha256'] = hashlib.sha256(receipt).hexdigest()
-        if args.never_launched:
+        if args.reject_incomplete:
+            if not claim or not outcome.is_file() or item['role'] not in ('author', 'fixer'):
+                raise Failure('launch_conflict', 'Expected a claimed producer handoff')
+            metadata, digest = _validate(paths['round'], fields['assignment'], fields['attempt'], args.root)
+            if metadata['status'] != 'COMPLETE':
+                raise Failure('launch_conflict', 'Reconcile the blocked original')
+            rejection.update(rejected_sha256=digest, violation='incomplete_work')
+            unsupported = True
+        elif args.never_launched:
             if (claim or item.get('launch_state') not in (None, 'not_started') or outcome.exists()
                     or receipt is not None or args.writer_inactive or args.digest is not None):
                 raise Failure('launch_conflict', 'Cannot rule out a prior launch')
@@ -505,8 +515,11 @@ def register(parser):
     action = actions.add_parser('settle')
     action.add_argument('dispatch')
     action.add_argument('--authorized', action='store_true', required=True)
-    action.add_argument('--never-launched', action='store_true',
-                        help='Attest that the obsolete assignment was never submitted to a writer')
+    kind = action.add_mutually_exclusive_group()
+    kind.add_argument('--never-launched', action='store_true',
+                      help='Attest that the obsolete assignment was never submitted to a writer')
+    kind.add_argument('--reject-incomplete', action='store_true',
+                      help='Reject substantively incomplete, unaccepted COMPLETE work by an author or fixer')
     action.add_argument('--writer-inactive', action='store_true',
                         help='Confirm the writer is inactive before rejecting an unsupported original')
     action.add_argument('--digest', help='SHA-256 of the rejected outcome, or the receipt if interrupted before output')

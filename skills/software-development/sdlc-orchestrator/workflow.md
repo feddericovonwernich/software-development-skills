@@ -254,6 +254,8 @@ Record the start checkpoint after intake/preflight and each full milestone only 
 
 By default, Milestones 2 and 3 run once for the whole ticket. Use [staged test-first gates](#staged-test-first-gates-full-only) when the original baseline cannot expose meaningful behavioral RED for a required scenario, or when the approved contract permits a safe, independent functional slice before later required operational slices. Do not use staging to omit prerequisites or waive acceptance.
 
+A valid publication receipt does not prove the author or fixer did the assigned work. If a claimed `COMPLETE` handoff omits that work, do not accept it. Once authorized and certain the writer cannot act, use `dispatch settle DISPATCH --authorized --reject-incomplete --writer-inactive --digest SHA --reason TEXT` with the `handoff validate` outcome digest and specific omission. Preserve the original and apply the normal retry rules. This is not a reviewer override.
+
 ### Milestone 1: Architecture Approved
 
 1. Dispatch the architect with requirements, relevant decisions and current living docs. Require `project-architecture-design`; authorize only the affected docs under `obsidian-vault/docs/<project>/` and the assigned handoff/evidence. Write the proposed handoff as the outcome (common [outcome fields](templates/agent-outcome.md) plus the [architecture references template](../project-architecture-design/references/templates/ticket-architecture-references.template.md)), linking living docs.
