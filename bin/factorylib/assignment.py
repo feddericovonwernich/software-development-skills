@@ -172,7 +172,7 @@ def prepare_ticket(args):
     from .recovery import require_access
     recovery = require_access(args.root, args.ticket, run)
     if recovery:
-        fields['recovery'] = recovery['digest']
+        fields['recovery'] = recovery.get('adoption', recovery['digest'])
         body += (f"\n\nSuccessor to orphan `{recovery['source']['run']}`. Candidate only: "
                  f"`{recovery['archive']}/candidate` (read-only, snapshot `{recovery['snapshot']}`). "
                  "Reassess scope, port only appropriate work and obtain fresh evidence and independent reviews. "
@@ -240,7 +240,7 @@ def _prepare_replacement(args):
             from .recovery import require_access
             recovery = require_access(args.root, args.ticket, run)
             if recovery:
-                fields['recovery'] = recovery['digest']
+                fields['recovery'] = recovery.get('adoption', recovery['digest'])
             if previous.get('pi_authorized'):
                 fields['pi_authorized'] = True
             inspected = _inspect_ticket(SimpleNamespace(root=args.root, **fields), draft_fields=fields)

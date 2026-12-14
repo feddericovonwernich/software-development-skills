@@ -55,6 +55,8 @@ Retirement closes the old attempt only, never the ticket. Scheduling stays block
 
 Use the normal journal, selection, assignment and launch path. The new dispatch binds the adoption and provides the preserved candidate for selective reuse, not its approvals. Use a new branch and linked worktree, re-establish the real predecessor, assess risk, verify each change and obtain fresh reviews and closure. Retain the old worktree and evidence unchanged through recovery.
 
+If the committed planning documents change after adoption but **before launch reservation**, recheck scope and obtain explicit renewed consent. In that same coordinator, use `factory recovery reauthorize TICKET --run OLD --snapshot SHA --previous CURRENT_DECISION_DIGEST --authorized-by OWNER --reason TEXT`. This appends the new ticket, intake and project digests without rewriting the adoption. It cannot replace a launch or approve stale instructions: if existing dispatch instructions no longer apply, stop for reconciliation.
+
 ### Pin, bind, and dispatch
 
 For `round create`, supply `--inputs DRAFT` for production or `--review-inputs DRAFT` for review instead of `--binding` and `--manifest`. Write the draft in assigned scratch space. Choose ordered retained paths relative to the delivery root and any decision-specific fields (snapshot, revision, proof, slices, technical artifact). For example:

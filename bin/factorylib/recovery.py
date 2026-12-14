@@ -13,11 +13,12 @@ from .core import Failure, component, load_note, result
 from .round import locked
 
 
-_STEPS = {'hold': 'held', 'refresh': 'held', 'preserve': 'preserved', 'retire': 'retired', 'adopt': 'adopted'}
+_STEPS = {'hold': 'held', 'refresh': 'held', 'preserve': 'preserved', 'retire': 'retired',
+          'adopt': 'adopted', 'reauthorize': 'adopted'}
 _NEXT = {None: 'held', 'held': 'preserved', 'preserved': 'retired', 'retired': 'adopted', 'adopted': 'held'}
 
 
-def _read(directory):
+def _read(directory, sources=None):
     """Validate the entire immutable sequence, including earlier lost successors."""
     if directory.resolve() != directory:
         raise Failure('invalid_recovery', 'Recovery history cannot contain symlinks')
@@ -34,11 +35,14 @@ def _read(directory):
             event = json.loads(raw)
             stage = event['state']
             refresh = event.get('refresh_of')
+            renewed = event.get('reauthorizes')
             if (path.name != f'{n:06}-{digest}.json' or event['previous'] != previous
                     or event['source']['ticket'] != directory.name
                     or refresh and (stage != 'held' or refresh != previous or state['state'] == 'adopted'
                                     or event['source']['run'] != state['source']['run'])
-                    or not refresh and stage != _NEXT[state and state['state']]
+                    or renewed and (stage != 'adopted' or renewed != previous or state['state'] != 'adopted'
+                                    or event['successor'] != state['successor'])
+                    or not refresh and not renewed and stage != _NEXT[state and state['state']]
                     or not refresh and stage == 'held' and state and event['source']['run'] != state['successor']
                     or stage != 'held' and event['source'] != state['source']
                     or stage in ('retired', 'adopted') and event['snapshot'] != state['snapshot']):
@@ -47,6 +51,8 @@ def _read(directory):
             raise Failure('invalid_recovery', 'Recovery history is corrupt or out of sequence') from None
         previous = digest
         state = dict(event, digest=digest, sequence=n)
+        if sources is not None:
+            sources[state['source']['run']] = state['source']
     if not state:
         raise Failure('invalid_recovery', 'Incomplete recovery ledger; reconcile before scheduling')
     return state
@@ -118,18 +124,24 @@ def check_start(root, ticket, run, worktree, index):
     return state
 
 
-def surviving_holds(state):
-    from .hold import holds_at
-    source = state['source']
+def _extends_holds(source, live, hashes):
+    prior = source.get('hold_events', [])
+    if hashes[:len(prior)] != prior:
+        return False
+    effects = {item.get('attempt'): item.get('effects') for item in live}
+    return all(old.get('attempt') and effects.get(old['attempt']) == old.get('effects')
+               for old in source['holds'])
+
+
+def surviving_holds(source):
     directory = Path(source['worktree']) / '.sdlc/orchestrations' / source['run']
     try:
         if not directory.is_dir() or directory.resolve() != directory:
             raise Failure('recovery_hold', 'Orphan evidence unavailable')
-        live = holds_at(directory)
+        live, hashes = _preserve.observed_holds(directory)
     except (Failure, OSError, RuntimeError, ValueError, TypeError):
         return [{'state': 'unknown'}]
-    previous = source['holds']
-    if any(event not in live for event in previous):
+    if not _extends_holds(source, live, hashes):
         return [{'state': 'unknown'}]
     return live
 
@@ -171,7 +183,7 @@ def _verify_orphan(root, state):
 
 def check_dispatch(root, fields, *, launch=False, worktree=None):
     state = require_access(root, fields['ticket'], fields['run'], worktree)
-    if fields.get('recovery') != (state and state['digest']):
+    if fields.get('recovery') != (state and state.get('adoption', state['digest'])):
         raise Failure('invalid_recovery', 'Dispatch must bind the original adoption decision')
     if state:
         from .assignment import _repository
@@ -201,8 +213,15 @@ def _apply(args, directory, state, brief):
         retry = retry and state.get('refresh_of') == args.previous
         if not retry and (not state or state['digest'] != args.previous or state['state'] == 'adopted'
                           or any(source[k] != state['source'][k] for k in ('run', 'record', 'worktree'))
-                          or any(h not in source['holds'] for h in state['source']['holds'])):
+                          or not _extends_holds(state['source'], source['holds'], source.get('hold_events', []))):
             raise Failure('invalid_recovery', 'Refresh must retain the current orphan identity and effect history')
+    elif args.action == 'reauthorize':
+        if state['state'] != 'adopted' or not eligible(state, args.root, run):
+            raise Failure('invalid_recovery', 'Only the same successor can renew planning authority')
+        retry = state.get('reauthorizes') == args.previous
+        if not retry and state['digest'] != args.previous:
+            raise Failure('invalid_recovery', 'Renew the current planning decision only')
+        fields.update(reauthorizes=args.previous, adoption=state.get('adoption', state['digest']))
     elif target == 'held' and not retry:
         if state and (state['state'] != 'adopted' or state['successor'] != args.run):
             raise Failure('recovery_hold', 'Resolve the previously recorded orphan first')
@@ -228,8 +247,10 @@ def _apply(args, directory, state, brief):
         if not retry:
             _verify_orphan(args.root, state)
             if target == 'adopted':
-                if os.path.lexists(brief.parent / args.ticket):
-                    raise Failure('launch_conflict', 'Adopt before preparing the successor assignment')
+                assignment = brief.parent / args.ticket
+                if os.path.lexists(assignment) and (args.action != 'reauthorize' or assignment.is_symlink()
+                        or any(p.name != 'ticket-dispatch.md' for p in assignment.iterdir())):
+                    raise Failure('launch_conflict', 'No recovery decision may override a reserved launch')
                 fields['planning'] = _planning_pin(args.root, args.ticket)
     if retry:
         if any(state.get(k) != value for k, value in fields.items()):
@@ -271,11 +292,11 @@ def register(parser):
             action.add_argument('--run', required=True, help='Lost planning run, not the successor')
         if name in ('inspect', 'hold', 'refresh', 'preserve'):
             action.add_argument('--worktree', type=Path, required=True)
-        if name == 'refresh':
+        if name in ('refresh', 'reauthorize'):
             action.add_argument('--previous', required=True, help='Current recovery decision digest')
-        if name in ('retire', 'adopt'):
+        if name in ('retire', 'adopt', 'reauthorize'):
             action.add_argument('--snapshot', required=True)
-        if name in ('refresh', 'retire', 'adopt'):
+        if name in ('refresh', 'retire', 'adopt', 'reauthorize'):
             action.add_argument('--authorized-by', required=True)
             action.add_argument('--reason', required=True)
         if name == 'retire':

@@ -271,12 +271,13 @@ def inspect(args):
         if folder.is_symlink():
             raise Failure('invalid_recovery', 'Unsafe recovery ledger')
         for path in folder.iterdir():
-            state = _read(path)
-            recoveries[path.name] = state
-            for event in surviving_holds(state):
-                if event['state'] != 'resolved':
-                    effects, unknown = _effects(event.get('effects', []))
-                    holds.append((event.get('attempt', path.name), effects, unknown or not effects))
+            sources = {}
+            recoveries[path.name] = _read(path, sources)
+            for source in sources.values():
+                for event in surviving_holds(source):
+                    if event['state'] != 'resolved':
+                        effects, unknown = _effects(event.get('effects', []))
+                        holds.append((event.get('attempt', path.name), effects, unknown or not effects))
     held = {}
     eligible = []
     conflicts = []

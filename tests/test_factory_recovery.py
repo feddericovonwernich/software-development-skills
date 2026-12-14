@@ -101,6 +101,13 @@ class RecoveryTest(unittest.TestCase):
         project.write_text(project.read_text() + '\nRevised constraints\n')
         self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'change', '--', project)
         self.cli(*launch, status=1, violation='invalid_recovery')
+        renewed = self.cli('recovery', 'reauthorize', *self.decide, '--previous', adopted['digest'])
+        self.assertNotEqual(renewed['planning']['project'], adopted['planning']['project'])
+        self.assertEqual(renewed['adoption'], adopted['digest'])
+        self.cli(*launch)
+        Path(prepared['dispatch'] + '.launch.json').touch()
+        self.cli('recovery', 'reauthorize', *self.decide, '--previous', renewed['digest'],
+                 status=1, violation='launch_conflict')
 
     def test_authorized_refresh_keeps_old_snapshot_and_needs_new_decision(self):
         old = self.preserve()
@@ -139,6 +146,18 @@ class RecoveryTest(unittest.TestCase):
                  '--previous', held['digest'])
         self.preserve()
         self.cli('recovery', 'retire', *self.decide, *self.clear, status=1, violation='recovery_hold')
+        evidence = holds.parent / 'round/evidence/status'
+        evidence.parent.mkdir(parents=True)
+        evidence.write_text('confirmed no effect')
+        resolution = holds / 'event-000002.md'
+        resolution.write_text('---\nsequence: 2\naction: resolve\nattempt: replay\nauthorized: true\n'
+                              f'evidence: round/evidence/status\nsha256: {journal.digest(evidence)}\n---\n')
+        self.assertIn('DEM-T-002', self.cli('schedule', 'candidates', self.manifest)['eligible'])
+        status = self.cli(*self.status)
+        self.cli('recovery', 'refresh', *self.source, '--authorized-by', 'owner', '--reason', 'Checked evidence',
+                 '--previous', status['digest'])
+        evidence.write_text('different state')
+        self.assertIn('DEM-T-002', self.cli('schedule', 'candidates', self.manifest)['held'])
 
     def test_hold_blocks_already_pinned_launch_and_ledger_tamper(self):
         self.save(self.prepared, *self.prepare)

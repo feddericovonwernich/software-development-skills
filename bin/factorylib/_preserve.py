@@ -11,7 +11,7 @@ import tempfile
 
 from .core import Failure, component, load_note
 from .git import git, paths
-from .hold import holds_at
+from . import hold
 
 
 _RUNS = Path('.sdlc/orchestrations')
@@ -93,6 +93,16 @@ def inspect_source(root, worktree, run, ticket):
         return _inspect(_common(root), worktree, run, ticket)
 
 
+def observed_holds(delivery):
+    directory = delivery / 'holds'
+    if not os.path.lexists(directory):
+        return [], []
+    with hold._lock(directory):
+        events = hold._events(directory)
+        hashes = [hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(directory.iterdir())]
+        return hold._projection(events, delivery), hashes
+
+
 def _inspect(common, worktree, run, ticket):
     worktree = _canonical(worktree)
     delivery = _canonical(worktree / _RUNS / component(run))
@@ -106,15 +116,15 @@ def _inspect(common, worktree, run, ticket):
         raise Failure('recovery_identity', 'Expected a registered linked delivery worktree of the planning repository')
     planning, record, digest = _identity(delivery, run, ticket)
     try:
-        holds = holds_at(delivery)
+        holds, hashes = observed_holds(delivery)
     except (Failure, OSError, ValueError, TypeError) as exc:
-        holds = [{'state': 'unknown', 'error': str(exc)}]
+        holds, hashes = [{'state': 'unknown', 'error': str(exc)}], []
     status = git(worktree, 'status', '--porcelain=v1', '--no-renames', '-uall', '-z').stdout
     return {'worktree': str(worktree), 'git_common_dir': str(common), 'run': run, 'ticket': ticket,
             'head': git(worktree, 'rev-parse', '--verify', 'HEAD').stdout.strip(),
             'branch': git(worktree, 'symbolic-ref', '-q', 'HEAD', check=False).stdout.strip() or None,
             'planning_root': planning, 'record': record, 'brief_sha256': digest,
-            'status': paths(status), 'holds': holds}
+            'status': paths(status), 'holds': holds, **({'hold_events': hashes} if hashes else {})}
 
 
 def _excluded(path):
