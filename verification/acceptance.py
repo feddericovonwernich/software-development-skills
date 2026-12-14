@@ -1,4 +1,4 @@
-"""Independent executable acceptance for stdin/stdout scenarios."""
+"""Independent executable acceptance for verifier scenarios."""
 
 import base64
 import hashlib
@@ -13,6 +13,8 @@ from verification.core import event
 
 def accept(run, scenario, checkout, *, baseline=False):
     run, checkout = Path(run), Path(checkout)
+    if hasattr(scenario, 'accept'):
+        return scenario.accept(run, checkout, baseline=baseline)
     try:
         revision = subprocess.check_output(
             ["git", "rev-parse", "--verify", "HEAD"], cwd=checkout,
@@ -57,13 +59,21 @@ def accept(run, scenario, checkout, *, baseline=False):
     except OSError:
         unchanged = False
     passed = unchanged and all(item["passed"] for item in results)
-    evidence = Path("evidence") / f"{script.stem}-{uuid.uuid4().hex}.json"
-    (run / evidence.parent).mkdir(parents=True, exist_ok=True)
-    with (run / evidence).open("x", encoding="utf-8") as output:
-        json.dump({"revision": revision, "script_sha256": digest, "unchanged": unchanged,
-                   "passed": passed, "cases": results}, output, ensure_ascii=False, indent=2)
-        output.write("\n")
-    event(run, "baseline_check" if baseline else "acceptance", passed=passed, revision=revision, evidence=str(evidence))
+    result = retain(run, scenario.SCRIPT, baseline, passed, revision,
+                    script_sha256=digest, unchanged=unchanged, cases=results)
     if baseline and (not unchanged or not scenario.reproduced(results)):
         raise ValueError("Unexpected predecessor behavior; inspect baseline evidence")
-    return {"passed": passed, "revision": revision, "evidence": str(evidence)}
+    return result
+
+
+def retain(run, script, baseline, passed, revision, *, bind=False, **details):
+    evidence = Path("evidence") / f"{Path(script).stem}-{uuid.uuid4().hex}.json"
+    path = run / evidence
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("x", encoding="utf-8") as output:
+        json.dump(dict(revision=revision, passed=passed, **details), output, ensure_ascii=False, indent=2)
+        output.write("\n")
+    result = {"passed": passed, "revision": revision, "evidence": str(evidence)}
+    binding = {"evidence_sha256": hashlib.sha256(path.read_bytes()).hexdigest()} if bind else {}
+    event(run, "baseline_check" if baseline else "acceptance", **result, **binding)
+    return result
