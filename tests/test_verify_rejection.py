@@ -56,6 +56,12 @@ class RejectionTest(unittest.TestCase):
         f.gate(rejected, status=1)
         approved = f.gate(review(2, 'fixer', 'print("corrected")\n', 'APPROVED'))
         brief = note(f.delivery / 'ticket-run.md')
+        rejection._first_review(f.delivery, f.root, brief)
+        abandoned = f.delivery / 'abandoned.md'
+        unstaffed = {**note(rejected['path']), 'assignments': [], 'scope': 'earlier'}
+        abandoned.write_text('---\n' + json.dumps(unstaffed) + '\n---\n')
+        with self.assertRaisesRegex(ValueError, 'supplied pilot'):
+            rejection._first_review(f.delivery, f.root, {**brief, 'rounds': [abandoned, approved['path']]})
         originals = rejection._cycle(f.delivery, f.root, brief, approved, tests)
         existing = {**tests, 'inspection': {'inputs': {'proof': {'baseline': 'existing'}}}}
         with self.assertRaisesRegex(ValueError, 'behavioral RED'):

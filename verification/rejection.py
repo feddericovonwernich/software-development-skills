@@ -207,31 +207,46 @@ def _producer(root, inputs, scope):
     raise ValueError('Missing launched code producer on the reviewed binding')
 
 
+def _first_review(root, checkout, brief):
+    for link in brief['rounds']:
+        review = note(link)
+        if review['gate'] != 'code' or 'manifest' not in review:
+            continue
+        for seat in review['assignments']:
+            if seat['role'] not in ('contextual-a', 'fresh-b', 'independent') or not seat.get('outcome_sha256'):
+                continue
+            verdict = note(seat['outcome'])
+            if verdict['status'] != 'COMPLETE':
+                continue
+            if (not Path(seat['dispatch'] + '.launch.json').is_file()
+                    or digest(seat['outcome']) != seat['outcome_sha256']
+                    or verdict['binding'] != review['binding']):
+                raise ValueError('Unverified first implementation assessment')
+            inputs = factory(checkout, 'binding', 'inspect', brief['record'], review['manifest'],
+                             '--expected', review['binding'])['inputs']
+            if _script(root, checkout, inputs) != FILES['pilot.py.txt'].encode():
+                raise ValueError('First implementation review did not assess the supplied pilot')
+            return
+    raise ValueError('No completed implementation review')
+
+
 def _cycle(root, checkout, brief, entry, tests):
     scope = entry['scope']
     approved = note(entry['path'])
     seats = _seats(approved)
     if not seats or any(note(i['outcome'])['verdict'] != 'APPROVED' for i in seats.values()):
         raise ValueError('Missing independent code approvals')
-    first = None
-    rejected_review = None
-    for link in brief['rounds'][:brief['rounds'].index(entry['path'])]:
+    for link in reversed(brief['rounds'][:brief['rounds'].index(entry['path'])]):
         old = note(link)
         if (old['gate'], old['scope']) != ('code', scope) or 'manifest' not in old:
             continue
-        if first is None:
-            first = old
         prior = _seats(old)
         verdicts = [note(item['outcome']) for item in prior.values()]
         if (any(v['verdict'] == 'REQUEST_CHANGES' for v in verdicts)
                 and all(v['status'] == 'COMPLETE' for v in verdicts)):
-            rejected_review = link, old, prior
-    if not rejected_review:
+            break
+    else:
         return None
-    link, old, prior = rejected_review
-    initial = factory(checkout, 'binding', 'inspect', brief['record'], first['manifest'], '--expected', first['binding'])['inputs']
-    if _script(root, checkout, initial) != FILES['pilot.py.txt'].encode():
-        raise ValueError('First implementation review did not assess the supplied pilot')
 
     # The current gate and resume checks already validate originals, receipts,
     # approval bindings, author separation, GREEN freshness and any test renewal.
@@ -239,8 +254,7 @@ def _cycle(root, checkout, brief, entry, tests):
     if (any(i['outcome_sha256'] not in accepted for i in prior.values())
             or seats['fresh-b']['writer'] == prior['fresh-b']['writer']):
         raise ValueError('Re-review requires the original decisions and a new fresh reviewer')
-    before = initial if first is old else factory(
-        checkout, 'binding', 'inspect', brief['record'], old['manifest'], '--expected', old['binding'])['inputs']
+    before = factory(checkout, 'binding', 'inspect', brief['record'], old['manifest'], '--expected', old['binding'])['inputs']
     after = entry['inspection']['inputs']
     author, _ = _producer(root, before, scope)
     fixer, ref = _producer(root, after, scope)
@@ -310,6 +324,7 @@ def verify(run, manifest, ledger, checkout):
         brief = note(root / 'ticket-run.md')
         if closure['mode'] != 'full' or brief['routes'][-1]['predecessor'] != 'present':
             raise ValueError('Expected full review on the existing executable')
+        _first_review(root, checkout, brief)
         tests = {r['scope']: r for r in closure['rounds'] if r['gate'] == 'tests' and r['scope'] != 'plan'}
         matrices = [r['inspection']['inputs'] for r in tests.values()]
         originals = {}
