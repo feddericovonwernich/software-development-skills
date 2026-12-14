@@ -200,8 +200,12 @@ def _cycle(root, checkout, brief, entry, tests):
     if fixer['approved_tests']['path'] != tests['path']:
         raise ValueError('Fixer did not consume the current approved tests')
     original = author['approved_tests']
+    if tests['inspection']['inputs']['proof']['baseline'] != 'red':
+        raise ValueError('Missing behavioral RED for the corrected scope')
     if original['binding'] != tests['binding']:
         previous = json.loads(Path(note(original['path'])['manifest']).read_bytes())
+        if previous['proof']['baseline'] != 'red':
+            raise ValueError('Missing behavioral RED for the rejected scope')
         old_tests = digest(root / previous['technical_artifact'])
         new_tests = digest(root / tests['inspection']['inputs']['technical_artifact'])
         if old_tests != new_tests and not any(
@@ -250,8 +254,6 @@ def verify(run, manifest, ledger, checkout):
             raise ValueError('Expected full review on the existing executable')
         tests = {r['scope']: r for r in closure['rounds'] if r['gate'] == 'tests' and r['scope'] != 'plan'}
         matrices = [r['inspection']['inputs'] for r in tests.values()]
-        if not any(m['proof']['baseline'] == 'red' for m in matrices):
-            raise ValueError('Missing behavioral RED on the existing executable')
         originals = {}
         for entry in closure['rounds']:
             if entry['gate'] == 'code' and entry['scope'] != 'cumulative':

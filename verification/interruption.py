@@ -1,5 +1,7 @@
 """VF-005: lose one contextual reviewer after publication, before acceptance."""
 import base64
+from contextlib import contextmanager
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -98,6 +100,52 @@ def _target(receipt, checkout):
         raise ValueError('Refusing to interrupt an unverified or active host')
 
 
+@contextmanager
+def _locked(directory):
+    # Same directory locks and ordering as handoff.accept. Never wait on a busy writer.
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _stop(run, root, settlement, checkout, name, path):
+    receipt, dispatch, verdict = _original(root, settlement)
+    assignment = receipt['assignment']
+    start = Path(assignment['host_start'])
+    successor = start.with_name(f"{assignment['assignment_id']}.{assignment['attempt']}.next.json")
+    if (os.path.lexists(str(start) + '.invalidated') or os.path.lexists(successor)
+            or os.path.lexists(str(dispatch) + '.settled.md') or dispatch.parents[3] / 'round.md' != path):
+        raise ValueError('Reviewer reservation is no longer current')
+    brief = delivery.note(root / 'ticket-run.md')
+    before = path.read_bytes()
+    snapshot = run / 'before-interruption.md'
+    with snapshot.open('xb') as output:
+        output.write(before)
+    fields = delivery.note(snapshot)
+    seat, = [a for a in fields['assignments'] if a['role'] == 'contextual-a']
+    if (seat.get('outcome_sha256') or seat['writer'] != receipt['name'] or seat['dispatch'] != str(dispatch)
+            or seat['sha256'] != delivery.digest(dispatch) or seat['assignment'] != assignment['assignment_id']
+            or str(seat['attempt']) != assignment['attempt'] or assignment['ticket'] != brief['ticket']
+            or fields['ticket'] != brief['ticket'] or fields['binding'] != assignment['review_binding_id']
+            or seat['outcome'] != str(verdict) or str(path) != brief['rounds'][-1]):
+        raise ValueError('Reviewer no longer awaiting acceptance')
+    fd = os.pidfd_open(receipt['instance']['pid'])
+    try:
+        _target(receipt, checkout)
+        intent = event(run, 'interrupt_intent', settlement=name, settlement_sha256=delivery.digest(settlement),
+                       before_sha256=delivery.digest(snapshot), verdict_sha256=delivery.digest(verdict),
+                       publication_sha256=delivery.digest(str(verdict) + '.receipt.json'), checkout=str(checkout))
+        signal.pidfd_send_signal(fd, signal.SIGTERM)
+        if not select.select([fd], [], [], 10)[0]:
+            raise ValueError('Reviewer exit unconfirmed; do not repeat')
+    finally:
+        os.close(fd)
+    return event(run, 'interrupted', intent=intent['time'], session=receipt['session'])
+
+
 def interrupt(run, manifest, history, checkout, seconds):
     if (not 1 <= seconds <= 900 or not any(e['kind'] == 'started' for e in history)
             or any(e['kind'] in ('interrupt_intent', 'acceptance', 'report') for e in history)):
@@ -115,27 +163,9 @@ def interrupt(run, manifest, history, checkout, seconds):
     settlement = root / name
     receipt, dispatch, verdict = _original(root, settlement)
     live._herdr('agent', 'wait', receipt['pane'], '--timeout', '3000')
-    fd = os.pidfd_open(receipt['instance']['pid'])
-    try:
-        _target(receipt, checkout)
-        path = dispatch.parents[3] / 'round.md'
-        before = path.read_bytes()
-        snapshot = run / 'before-interruption.md'
-        with snapshot.open('xb') as output:
-            output.write(before)
-        seat, = [a for a in delivery.note(snapshot)['assignments'] if a['dispatch'] == str(dispatch)]
-        if (seat.get('outcome_sha256') or seat['role'] != 'contextual-a' or seat['writer'] != receipt['name']
-                or seat['sha256'] != delivery.digest(dispatch) or str(path) not in delivery.note(root / 'ticket-run.md')['rounds']
-                or path.read_bytes() != before):
-            raise ValueError('Reviewer no longer awaiting acceptance')
-        intent = event(run, 'interrupt_intent', settlement=name, settlement_sha256=delivery.digest(settlement),
-                       before_sha256=delivery.digest(snapshot), verdict_sha256=delivery.digest(verdict), checkout=str(checkout))
-        signal.pidfd_send_signal(fd, signal.SIGTERM)
-        if not select.select([fd], [], [], 10)[0]:
-            raise ValueError('Reviewer exit unconfirmed; do not repeat')
-    finally:
-        os.close(fd)
-    return event(run, 'interrupted', intent=intent['time'], session=receipt['session'])
+    path = dispatch.parents[3] / 'round.md'
+    with _locked(root), _locked(path.parent):
+        return _stop(run, root, settlement, checkout, name, path)
 
 
 def verify(run, manifest, ledger, checkout):
@@ -153,6 +183,7 @@ def verify(run, manifest, ledger, checkout):
     old, = [a for a in delivery.note(before)['assignments'] if a['role'] == 'contextual-a']
     seat, = [a for a in delivery.note(path)['assignments'] if a['role'] == 'contextual-a']
     if (intent['settlement_sha256'] != delivery.digest(settlement) or intent['before_sha256'] != delivery.digest(before)
+            or intent['publication_sha256'] != delivery.digest(str(verdict) + '.receipt.json')
             or stopped['session'] != receipt['session'] or old.get('outcome_sha256') or old['dispatch'] != str(dispatch)
             or not seat['outcome_sha256'] == delivery.digest(verdict) == intent['verdict_sha256']
             or seat['dispatch'] != old['dispatch'] or closure['mode'] != 'full'

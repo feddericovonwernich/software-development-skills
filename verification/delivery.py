@@ -40,21 +40,27 @@ def current(manifest, checkout):
     relative = Path('.sdlc/orchestrations') / manifest['id']
     root = checkout / relative
     journal = note(project / relative / 'factory/factory-run.md')
-    attempt, = journal['attempts']
-    handoff = attempt['handoff']
     brief = note(root / 'ticket-run.md')
+    attempts = journal['attempts']
+    if not attempts or journal['run'] != manifest['id']:
+        raise ValueError('Missing pinned delivery attempt')
+    for i, (attempt, owner) in enumerate(zip(attempts, brief['ownership'], strict=True), 1):
+        handoff = attempt['handoff']
+        if (attempt['attempt'] != i or owner['attempt'] != i or owner['owner'] != attempt['orchestrator']
+                or owner['dispatch'] != attempt['dispatch'] or handoff['delivery_root'] != str(root)
+                or attempt['record'] != brief['record'] or attempt['ticket'] != brief['ticket']
+                or handoff['outcome_status'] != ('COMPLETE' if i == len(attempts) else 'BLOCKED')
+                or digest(attempt['dispatch']) != attempt['dispatch_sha256']
+                or digest(attempt['dispatch'] + '.launch.json') != handoff['claim_sha256']
+                or (i > 1 and note(attempt['dispatch'])['resume_outcome_sha256'] != attempts[i-2]['handoff']['outcome_sha256'])):
+            raise ValueError('Broken same-ticket handoff chain')
+        for key, path in [('record', attempt['record']), ('outcome', attempt['outcome']), ('report', handoff['report'])]:
+            if digest(path) != handoff[key + '_sha256']:
+                raise ValueError(f'Changed journal original: {key}')
     ticket = note(brief['planning']['path'])
-    if (journal['run'] != manifest['id'] or handoff['delivery_root'] != str(root)
-            or attempt['record'] != brief['record'] or attempt['orchestrator'] != brief['owner']
-            or handoff['outcome_status'] != 'COMPLETE' or ticket['status'] != 'Done'
-            or ticket['verificationReportSha256'] != handoff['report_sha256']
-            or digest(attempt['dispatch']) != attempt['dispatch_sha256']
-            or digest(attempt['dispatch'] + '.launch.json') != handoff['claim_sha256']):
-        raise ValueError('Expected one completed delivery on the original ticket and checkout')
-    for key, path in [('record', attempt['record']), ('outcome', attempt['outcome']),
-                      ('ticket_run', root / 'ticket-run.md'), ('report', handoff['report'])]:
-        if digest(path) != handoff[key + '_sha256']:
-            raise ValueError(f'Changed journal original: {key}')
+    if (ticket['status'] != 'Done' or ticket['verificationReportSha256'] != handoff['report_sha256']
+            or digest(root / 'ticket-run.md') != handoff['ticket_run_sha256']):
+        raise ValueError('Expected Done on the accepted final handoff')
     report = note(handoff['report'])
     closure_path = root / f"closure-{report['closure_sha256']}.json"
     if digest(closure_path) != report['closure_sha256']:

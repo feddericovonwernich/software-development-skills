@@ -40,7 +40,8 @@ class RecoveryTest(unittest.TestCase):
             save(before, seat)
             ledger = [dict(kind='interrupt_intent', time='t', settlement=str(settlement.relative_to(root)),
                            checkout=str(checkout), before_sha256=digest(before), settlement_sha256=digest(settlement),
-                           verdict_sha256=digest(verdict)), dict(kind='interrupted', intent='t', session='reviewer'),
+                           verdict_sha256=digest(verdict), publication_sha256=digest(verdict.with_name('verdict.md.receipt.json'))),
+                      dict(kind='interrupted', intent='t', session='reviewer'),
                       dict(kind='acceptance')]
             accepted = dict(seat, outcome_sha256=digest(verdict))
             closure = dict(mode='full', rounds=[dict(gate='code')])
@@ -49,6 +50,11 @@ class RecoveryTest(unittest.TestCase):
                     fault.verify(checkout, {}, ledger, checkout)
                 save(folder / 'round.md', accepted)
                 check()
+                receipt = verdict.with_name('verdict.md.receipt.json')
+                receipt.write_text(json.dumps(publication, indent=2))
+                with self.assertRaisesRegex(ValueError, 'recover'):
+                    check()
+                receipt.write_text(json.dumps(publication))
                 save(folder / 'round.md', accepted, accepted)
                 with self.assertRaises(ValueError):
                     check()
@@ -63,6 +69,11 @@ class RecoveryTest(unittest.TestCase):
             fault.interrupt(None, {}, ledger, None, 5)
         with self.assertRaises(ValueError):
             fault.verify(None, {}, ledger, None)
+
+    def test_interruption_cannot_overlap_acceptance(self):
+        with tempfile.TemporaryDirectory() as tmp, fault._locked(tmp):
+            with self.assertRaises(BlockingIOError), fault._locked(tmp):
+                self.fail('Cannot interrupt while the directory lock is held')
 
     def test_foreign_pid_namespace_is_not_a_target(self):
         with self.assertRaisesRegex(ValueError, 'process scope'):

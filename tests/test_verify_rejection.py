@@ -36,7 +36,7 @@ class RejectionTest(unittest.TestCase):
         f.setUp()
         (f.root / '.software-factory').symlink_to(test_factory_closure.FACTORY.parents[1])
         f.review('architecture')
-        tests = f.review('tests')
+        tests = f.gate(f.review('tests'))
 
         def review(number, role, source, verdict):
             inputs, log = f.bind(f'candidate-{number}', f.head, f'GREEN on candidate {number}')
@@ -54,6 +54,9 @@ class RejectionTest(unittest.TestCase):
         approved = f.gate(review(2, 'fixer', 'print("corrected")\n', 'APPROVED'))
         brief = note(f.delivery / 'ticket-run.md')
         originals = rejection._cycle(f.delivery, f.root, brief, approved, tests)
+        existing = {**tests, 'inspection': {'inputs': {'proof': {'baseline': 'existing'}}}}
+        with self.assertRaisesRegex(ValueError, 'behavioral RED'):
+            rejection._cycle(f.delivery, f.root, brief, approved, existing)
         with tempfile.TemporaryDirectory() as temp:
             run = Path(temp)
             snapshot = live._snapshot(run, f.root, 'run-1', {'identity_verified': True})
