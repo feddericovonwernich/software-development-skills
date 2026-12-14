@@ -237,6 +237,14 @@ class LedgerProofTest(unittest.TestCase):
                 else:
                     ledger._reviewed_commit(self.root, 'commit', 'snapshot', inputs)
 
+    def test_head_form_snapshot_excludes_only_regular_closure_log(self):
+        inputs = {'baseline_revision': 'base', 'revision': 'snapshot', 'snapshot': {}, 'artifact': []}
+        with patch.object(ledger, '_git', side_effect=[b'DEVELOPMENT-LOG.md\0', b'100644 blob oid\tDEVELOPMENT-LOG.md']):
+            ledger._reviewed_commit(self.root, 'commit', 'commit', inputs)
+        for reads in ([b'extra.py\0'], [b'DEVELOPMENT-LOG.md\0', b'120000 blob oid\tDEVELOPMENT-LOG.md']):
+            with patch.object(ledger, '_git', side_effect=reads), self.assertRaisesRegex(ValueError, 'Unreviewed'):
+                ledger._reviewed_commit(self.root, 'commit', 'commit', inputs)
+
     def test_report_requires_candidate_test_red_not_just_existing_baseline(self):
         self.check_proof(baseline='red')
         with self.assertRaisesRegex(ValueError, 'behavioral RED'):

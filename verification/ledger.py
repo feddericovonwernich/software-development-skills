@@ -430,13 +430,18 @@ def _validate_steps(steps):
 
 def _reviewed_commit(checkout, revision, reviewed, inputs):
     """Closure checks the working tree; also bind the exported Git blobs to snapshot review."""
-    if reviewed == revision:
+    if 'snapshot' not in inputs:
+        if reviewed != revision:
+            raise ValueError('Ledger commit differs from review')
         return
-    if 'snapshot' not in inputs or inputs['revision'] != reviewed:
-        raise ValueError('Ledger commit differs from review')
+    if reviewed not in (revision, inputs['revision']):
+        raise ValueError('Ledger closure differs from review')
     artifacts = {item['path']: item['sha256'] for item in inputs['artifact']}
     changed = _git(checkout, 'diff', '--no-renames', '--name-only', '-z', inputs['baseline_revision'], revision)
-    if set(changed.decode().split('\0')[:-1]) - inputs['snapshot'].keys():
+    extra = set(changed.decode().split('\0')[:-1]) - inputs['snapshot'].keys()
+    # The workflow records a development log after approval, before the local checkpoint.
+    if extra and not (extra == {'DEVELOPMENT-LOG.md'} and
+                      _git(checkout, 'ls-tree', revision, '--', 'DEVELOPMENT-LOG.md').startswith(b'100644 blob ')):
         raise ValueError('Unreviewed changes in ledger commit')
     for name, entry in inputs['snapshot'].items():
         tree = _git(checkout, '--literal-pathspecs', 'ls-tree', '-z', revision, '--', name)
