@@ -73,7 +73,9 @@ def _original(root, settlement):
 def digest_mismatch(receipt, start, host, dispatch, verdict):
     identity = json.loads(host.read_bytes())
     publication = json.loads(verdict.with_name('verdict.md.receipt.json').read_bytes())
-    return (any(receipt[key] != value for key, value in identity.items())
+    required = {'pane', 'workspace', 'session', 'name', 'instance', 'reservationDigest'}
+    return (not required <= identity.keys() or identity['name'] != receipt['assignment']['name']
+            or any(receipt.get(key) != identity.get(key) for key in required | {'sessionFile'})
             or receipt['hostDigest'] != delivery.digest(host)
             or receipt['reservationDigest'] != delivery.digest(start)
             or not delivery.digest(dispatch) == receipt['assignment']['dispatch_digest'] == publication['dispatch_sha256']
@@ -121,8 +123,10 @@ def _pin(root, project):
             or record.resolve(strict=True) != record or root.resolve(strict=True) != root):
         raise ValueError('Unpinned ticket delivery')
     raw = record.read_bytes()
-    pin = json.loads(raw)
-    if (pin['delivery_root'], pin['planning_root'], pin['ticket'], pin['run']) != (str(root), str(project), ticket, root.name):
+    pin = json.loads(subprocess.check_output([project / '.software-factory/bin/factory-run-layout', 'open',
+                                              record, '--worktree', root.parents[2]], timeout=10))
+    if (pin['factory_run'] != str(record.parents[1] / 'factory-run.md') or
+            (pin['delivery_root'], pin['planning_root'], pin['ticket'], pin['run']) != (str(root), str(project), ticket, root.name)):
         raise ValueError('Mismatched ticket locator')
     return brief, raw
 

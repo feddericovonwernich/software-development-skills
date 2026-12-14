@@ -44,18 +44,31 @@ def current(manifest, checkout):
     attempts = journal['attempts']
     if not attempts or journal['run'] != manifest['id']:
         raise ValueError('Missing pinned delivery attempt')
+    directory = project / relative / 'factory' / brief['ticket']
+    dispatches = {Path(a['dispatch']) for a in attempts}
+    if (len({a['assignment'] for a in attempts}) != len(attempts)
+            or set(directory.glob('ticket-dispatch*.md')) != dispatches
+            or set(directory.glob('ticket-dispatch*.md.launch.json')) != {Path(str(p) + '.launch.json') for p in dispatches}
+            or set(directory.glob('outcome-*.md')) != {Path(a['outcome']) for a in attempts}):
+        raise ValueError('Journal and ticket originals disagree')
     for i, (attempt, owner) in enumerate(zip(attempts, brief['ownership'], strict=True), 1):
         handoff = attempt['handoff']
         dispatch = note(attempt['dispatch'])
         outcome = note(attempt['outcome'])
-        claim = json.loads(Path(attempt['dispatch'] + '.launch.json').read_bytes())
+        claim_path = Path(attempt['dispatch'] + '.launch.json')
+        claim = json.loads(claim_path.read_bytes())
+        expected = {k: attempt[k] for k in ('dispatch', 'record', 'outcome', 'assignment', 'attempt', 'dispatch_sha256', 'feedback')}
+        expected['name'] = owner['owner']
+        if (claim_path.is_symlink() or not isinstance(claim, dict)
+                or not {'name', 'dispatch', 'record', 'outcome'} <= claim.keys()
+                or any(k not in expected or type(v) is not type(expected[k]) or v != expected[k] for k, v in claim.items())):
+            raise ValueError('Missing or contradictory ticket launch claim')
         report = note(handoff['report'])
         end = brief['ownership'][i]['after_reports'] if i < len(attempts) else len(brief['reports'])
         links = brief['reports'][owner['after_reports']:end]
         if (not links or root / links[-1]['path'] != Path(handoff['report']) or links[-1]['sha256'] != handoff['report_sha256']
                 or any(dispatch[k] != attempt[k] for k in ('run', 'ticket', 'record', 'attempt', 'assignment', 'outcome', 'orchestrator'))
-                or any(claim[k] != attempt[k] for k in ('dispatch', 'record', 'outcome'))
-                or claim['name'] != owner['owner'] or attempt['run'] != manifest['id']
+                or attempt['run'] != manifest['id']
                 or any(outcome[k] != attempt[k] for k in ('run', 'ticket', 'record', 'attempt', 'assignment', 'dispatch', 'outcome', 'dispatch_sha256'))
                 or any(outcome[k] != handoff[k] for k in ('report', 'report_sha256', 'claim_sha256'))
                 or any(report[k] != outcome[k] for k in ('run', 'ticket', 'record', 'status', 'writer'))

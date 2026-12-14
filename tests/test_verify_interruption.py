@@ -24,11 +24,12 @@ class RecoveryTest(unittest.TestCase):
             control = root / 'review-control/series'
             control.mkdir(parents=True)
             start = control / 'start.json'
-            assignment = dict(run=root.name, gate='architecture', dispatch=str(dispatch), verdict=str(verdict),
+            assignment = dict(run=root.name, gate='architecture', name='reviewer', dispatch=str(dispatch), verdict=str(verdict),
                               host_start=str(start), dispatch_digest=digest(dispatch))
             start.write_text(json.dumps(assignment))
             host = control / 'start.json.host.json'
-            identity = dict(session='reviewer', reservationDigest=digest(start))
+            identity = dict(session='reviewer', name='reviewer', pane='w1:p2', workspace='w1',
+                            instance=dict(pid=10, scope='test', start='100'), reservationDigest=digest(start))
             host.write_text(json.dumps(identity))
             settlement = control / 'review.1.settled.json'
             settlement.write_text(json.dumps(dict(**identity, assignment=assignment, hostDigest=digest(host),
