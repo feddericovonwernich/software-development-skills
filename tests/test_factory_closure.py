@@ -834,7 +834,8 @@ class FactoryClosureTest(HandoffFixture):
                     self.assertEqual(roles[name], roles['copy.log'])
                 if decision == code:
                     self.assertIn(f'Candidate {self.head}', roles['red.log'])
-                    self.assertIn('Supporting', roles['baseline.log'])
+                    self.assertIn(f'Eligible for replay on {self.head}', roles['baseline.log'])
+                    self.assertNotIn('Candidate', roles['baseline.log'])
                     self.assertNotIn('Candidate', roles[name])
                     self.assertNotIn(tests['path'], json.dumps(context))
 

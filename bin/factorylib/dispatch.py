@@ -114,10 +114,14 @@ def _evidence_roles(fields, inputs, verified, observations):
                     parts = labels.setdefault(path, [])
                     if not any(p.startswith(f'Predecessor {revision} ') for p in parts):
                         parts.append(f'Predecessor {revision} (recorded baseline check)')
-    green = observations['green']
-    if green and inputs.get('revision'):
+    if observations['candidate_evidence'] and inputs.get('revision'):
+        green = set(observations['green'])
         proof = inputs.get('proof')
-        for path in green:
+        for path in observations['candidate_evidence']:
+            if path not in green:
+                if path not in labels:
+                    labels[path] = [f"Eligible for replay on {inputs['revision']}; not setup or behavior proof"]
+                continue
             checks = [name for name in ('setup', 'behavior')
                       if isinstance(proof, dict) and proof.get(name + '_evidence') == path]
             purpose = ', '.join(checks) or 'eligible observation; verify contents'

@@ -84,7 +84,7 @@ def _submit(args):
                 source = {'kind': kind, 'path': str(path)}
                 if kind == 'current_evidence':
                     source['purpose'] = roles.get(str(path.relative_to(root)), 'Supporting evidence (no designated proof role)')
-                elif kind == 'current_artifact' and path in snapshot and dispatch['gate'] in ('code', 'final'):
+                elif kind == 'current_artifact' and path in snapshot and dispatch['gate'] in ('code', 'final', 'documentation'):
                     source['purpose'] = f"Candidate {inputs['revision']}: snapshot file"
                 sources.append(source)
         return {**dispatch, 'body': body, 'delivery_root': str(root), 'round_file': paths['round'],
