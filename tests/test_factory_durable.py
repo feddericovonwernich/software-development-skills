@@ -1,0 +1,127 @@
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+from unittest.mock import patch
+
+import test_factory_journal as journal
+import test_factory_run_layout as layout
+from test_factory_cli import FACTORY
+
+
+class DurableCoordinationTest(unittest.TestCase):
+    git = journal.CoordinatorJournalTest.git
+    cli = journal.CoordinatorJournalTest.cli
+    ticket = journal.CoordinatorJournalTest.ticket
+    save = journal.CoordinatorJournalTest.save
+    start = journal.CoordinatorJournalTest.start
+    history = ('archive', 'inspect', layout.RUN)
+
+    def setUp(self):
+        journal.CoordinatorJournalTest.setUp(self)
+        self.common = self.planning / '.git/software-factory'
+
+    def test_history_survives_planning_worktree_loss_but_does_not_replace_live_pin(self):
+        # Run the coordinator in a disposable linked checkout, not the main checkout.
+        original = self.planning
+        self.root = self.planning = self.base / 'temporary plan'
+        self.git('worktree', 'add', '-qb', 'plan', self.root, cwd=original)
+        self.factory = self.root / self.factory.relative_to(original)
+        self.factory.parent.mkdir(parents=True)
+        self.factory.touch()
+        self.prepared = self.root / 'prepared.json'
+        self.start()
+        initial = self.factory.read_bytes()
+        pin = self.cli('journal', 'pin', self.prepared)
+        record = Path(pin['record'])
+        self.cli('assignment', 'inspect-ticket', self.factory, layout.RUN, self.ticket, '--attempt', '1', '--launch')
+        self.assertFalse(Path(pin['dispatch'] + '.launch.json').exists())
+        with patch.object(self, 'root', self.worktree):
+            opened = self.cli('run', 'init', layout.RUN, self.ticket, '--factory-run', self.factory, '--owner', 'original')
+            self.cli('hold', 'record', record, 'replay1', '--effect', 'external')
+        with patch.dict(os.environ, SOFTWARE_FACTORY_COMPONENT='ticket_orchestrator',
+                        SOFTWARE_FACTORY_DELIVERY_RECORD=str(record), SOFTWARE_FACTORY_TICKET_ID=self.ticket,
+                        SOFTWARE_FACTORY_WORKER_NAME='original', SOFTWARE_FACTORY_ASSIGNMENT_ID=pin['assignment']):
+            question = self.cli('question', 'create', self.factory, layout.RUN, self.ticket, '--assignment',
+                                pin['assignment'], '--writer', 'original', '--body', self.body)
+            transition = self.cli('ticket', 'transition', 'demo', self.ticket, '--authorize', '--preflight',
+                                  '--reason', 'Approved this scope', '--to', 'In Progress')
+            self.cli(*self.history, status=1, violation='dispatch_identity')
+        answer = self.cli('question', 'answer', self.factory, layout.RUN, self.ticket, '1', '--assignment',
+                          pin['assignment'], '--writer', 'factory', '--body', self.body)
+        self.cli('schedule', 'release')
+        originals = [self.factory, self.manifest, Path(pin['dispatch']), record, Path(opened['ticket_run']),
+                     Path(opened['delivery_root']) / 'holds/event-000001.md', Path(question['question']),
+                     Path(answer['answer']), Path(transition['path'])]
+        expected = {str(path): path.read_bytes() for path in originals}
+        self.root.rename(self.base / 'disconnected')
+        self.root = original
+        data = self.cli(*self.history)
+        self.assertTrue(data['historical_only'])
+        self.assertEqual(Path(data['archive']), self.common / 'v1/archive' / layout.RUN)
+        self.assertNotIn('Approved this scope', json.dumps(data))
+        retained = {}
+        for event in data['records']:
+            self.assertEqual(event['planning_root'], str(self.planning))
+            for item in event['files']:
+                path = Path(item['saved'])
+                raw = path.read_bytes()
+                self.assertEqual(hashlib.sha256(raw).hexdigest(), item['sha256'])
+                self.assertEqual(path.stat().st_mode & 0o077, 0)
+                retained.setdefault(item['path'], []).append(raw)
+        self.assertIn(initial, retained[str(self.factory)])
+        for path, raw in expected.items():
+            self.assertIn(raw, retained[path])
+        self.assertNotIn(str(self.prepared), retained)
+        self.assertFalse(self.planning.exists())
+        with patch.object(self, 'root', self.worktree):
+            self.cli('run', 'inspect', record, status=1, violation='invalid_layout')
+
+    def test_interrupted_capture_reuses_original_and_detects_corruption(self):
+        self.factory.unlink()
+        self.cli('schedule', 'acquire')
+        script = '''
+import os, runpy, sys
+sys.argv.pop(0)
+sys.path.insert(0, os.path.dirname(sys.argv[0]))
+link = os.link
+def interrupt(src, dst, **kwargs):
+    link(src, dst, **kwargs)
+    if len(str(dst)) == 64:
+        os._exit(77)
+os.link = interrupt
+runpy.run_path(sys.argv[0], run_name='__main__')
+'''
+        proc = subprocess.run([sys.executable, '-c', script, FACTORY, '--root', self.root, *self.init],
+                              capture_output=True, timeout=10)
+        self.assertEqual(proc.returncode, 77, proc.stdout + proc.stderr)
+        original = self.factory.read_bytes()
+        self.cli(*self.history, status=1, violation='invalid_archive')
+        self.cli(*self.init)
+        latest = self.cli(*self.history)['records'][-1]
+        saved = Path(latest['files'][0]['saved'])
+        self.assertEqual(saved.read_bytes(), original)
+        saved.chmod(0o600)
+        saved.write_bytes(b'corrupt')
+        self.cli(*self.history, status=1, violation='invalid_archive')
+        self.cli(*self.init, status=1, violation='archive_failed')
+        self.assertEqual(saved.read_bytes(), b'corrupt')
+        self.assertEqual(self.factory.read_bytes(), original)
+        saved.unlink()
+        saved.symlink_to(self.factory)
+        self.cli(*self.history, status=1, violation='unsafe_archive')
+
+    def test_standalone_and_inspection_do_not_create_shared_history(self):
+        self.cli('run', 'init', 'standalone', self.ticket)
+        pin = self.root / layout.RUNS / 'standalone/layout.json'
+        self.cli('hold', 'record', pin, 'external', '--effect', 'test')
+        self.cli('archive', 'inspect', 'standalone', status=1, violation='archive_missing')
+        self.assertFalse(self.common.exists())
+        self.common.symlink_to(self.base, target_is_directory=True)
+        self.cli('schedule', 'acquire', status=1, violation='unsafe_store')
+        self.assertFalse((self.factory.parent / 'owner.lock').exists())
+        self.cli(*self.history, status=1, violation='unsafe_store')
+        self.assertFalse((self.base / 'v1').exists())

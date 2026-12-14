@@ -39,7 +39,7 @@ function canonical(path: string): string {
 }
 
 function protectedPath(path: string, cwd: string, component: string): boolean {
-  if (/(?:^|\/)\.software-factory(?:\/|$)/.test(path)) return true;
+  if (/(?:^|\/)(?:\.software-factory|\.git\/software-factory)(?:\/|$)/.test(path)) return true;
   const marker = '/.sdlc/orchestrations';
   const position = path.indexOf(marker);
   if (position < 0 || (path.length > position + marker.length && path[position + marker.length] !== '/')) return false;

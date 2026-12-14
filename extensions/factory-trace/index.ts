@@ -589,6 +589,8 @@ export default function (pi: ExtensionAPI) {
         }
         const params = { ...request, ...pinned, attempt };
         const dispatchDigest = required('sha256');
+        const reservation = ['assignment', 'reserve-ticket', request.factory_run, run, request.ticket,
+          '--attempt', attempt, '--digest', dispatchDigest];
         const ticketAssignment = required('assignment');
         if (!id.test(ticketAssignment) || !/^[a-z][a-z0-9_-]{0,31}$/.test(params.name)) throw new Error('Invalid ticket assignment');
         const planned = { dispatch: params.dispatch, record: required('record'), outcome: required('outcome'), feedback: required('feedback') };
@@ -636,7 +638,7 @@ export default function (pi: ExtensionAPI) {
               await ticketCommand(worktree, 'run', 'handover', planned.record, '--attempt', attempt,
                 '--owner', params.name, '--dispatch-sha256', dispatchDigest, '--reserve');
             } else {
-              reserveAttempt(planned, params.name, ticketAssignment);
+              await ticketCommand(ctx.cwd, ...reservation, '--worktree', worktree);
             }
           } catch (error) {
             throw new Error(`Could not prepare replacement in workspace ${workspace}: ${detail(error)}; inspect before retrying`);
@@ -644,7 +646,7 @@ export default function (pi: ExtensionAPI) {
             preparingReplacement.delete(planned.dispatch);
           }
         } else {
-          reserveAttempt(planned, params.name);
+          await ticketCommand(ctx.cwd, ...reservation);
           const created: { result: { workspace: { workspace_id: string }, root_pane: { pane_id: string }, worktree: { path: string } } } = JSON.parse(await herdr(['worktree', 'create', '--cwd', params.repository, '--branch', params.branch, '--base', params.base, '--label', params.name, '--no-focus']));
           workspace = created.result.workspace.workspace_id;
           pane = created.result.root_pane.pane_id;

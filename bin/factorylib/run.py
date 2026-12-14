@@ -77,6 +77,7 @@ def _brief_body(data, planning, history):
 
 
 def init(args):
+    from .recovery import check_start
     component(args.owner)
     assigned = os.environ.get('SOFTWARE_FACTORY_DELIVERY_RECORD')
     if (os.environ.get('SOFTWARE_FACTORY_COMPONENT') == 'ticket_orchestrator' or assigned) and (
@@ -88,6 +89,7 @@ def init(args):
             raise Failure('invalid_layout', 'Pinned run and ticket must match')
         if args.factory_run and data['factory_run'] != str(Path(args.factory_run).absolute()):
             raise Failure('invalid_layout', 'Pinned factory run must match')
+        adoption = check_start(Path(data['planning_root']), args.ticket, args.run, args.root, data['factory_run'])
     else:
         options = []
         if args.factory_run:
@@ -105,6 +107,8 @@ def init(args):
                     raise Failure('dispatch_identity', 'Use the assigned ticket orchestrator as owner')
         if args.planning_root:
             options.extend(['--planning-root', args.planning_root])
+        adoption = check_start(index.parents[4] if args.factory_run else Path(args.planning_root or args.root),
+                               args.ticket, args.run, args.root, args.factory_run)
         data = layout('pin', args.run, args.ticket, str(args.root), *options)
     if args.planning_root and args.planning_root != data['planning_root']:
         raise Failure('invalid_layout', 'Planning root differs from the delivery pin')
@@ -120,6 +124,8 @@ def init(args):
                 history.append(owner_record(data, latest, 0))
             if history[-1]['owner'] != args.owner:
                 raise Failure('dispatch_identity', 'Use the assigned ticket orchestrator as owner')
+    if adoption and not history:
+        raise Failure('invalid_recovery', 'Successor requires a pinned factory assignment')
     planning = planning_requirements(data)
     opened = _access(data, planning, str(latest) if history else None)
     body = _brief_body(data, planning, history)

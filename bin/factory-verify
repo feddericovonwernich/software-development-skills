@@ -34,6 +34,9 @@ def arguments():
     for name in ('install', 'inspect', 'launch', 'start', 'observe', 'resume', 'answer', 'intervene', 'accept', 'report', 'cleanup'):
         p = commands.add_parser(name)
         p.add_argument('run')
+        if name == 'install':
+            p.add_argument('--confirm-scope', action='store_true',
+                           help='VF-021 only: confirm the original local CSV header fix, regression test and offline demo')
         if name == 'observe':
             p.add_argument('--seconds', type=int, default=0)
         if name in ('answer', 'intervene'):
@@ -78,7 +81,7 @@ def execute(args, run):
             if checkout not in live.checkouts(project) or ex.git(checkout, 'rev-parse', 'HEAD') != accepted['revision'] or ex.git(checkout, 'status', '--porcelain'):
                 raise ValueError('delivery changed since acceptance')
             verify_build(project, history)
-            if scenario in (ex.interruption, ex.rejection) and assessment.get('recovery') != 'PASS':
+            if scenario in (ex.interruption, ex.rejection, ex.orphan) and assessment.get('recovery') != 'PASS':
                 raise ValueError('Qualification requires demonstrated recovery')
             if scenario is ex.ambiguous:
                 delivery.current(m, checkout)
@@ -100,6 +103,8 @@ def execute(args, run):
     if action == 'install':
         if 'install_intent' in kinds:
             raise ValueError('installation already attempted; inspect before proceeding')
+        if (scenario is ex.orphan) != getattr(args, 'confirm_scope', False):
+            raise ValueError('--confirm-scope is required for VF-021 only; see the customer contract')
         return ex.install(run, m)
     verify_build(project, history)
     if action == 'cleanup':
@@ -129,6 +134,8 @@ def execute(args, run):
     if action == 'launch':
         if 'launch_intent' in kinds or 'launch' in kinds:
             raise ValueError('launch already attempted; reconcile instead of relaunching')
+        if scenario is ex.orphan:
+            scenario.ready(m, history)
         event(run, 'preflight', **ex.prerequisites(m['models']))
         return live.launch(run, m)
     if 'launch' not in kinds:
@@ -136,7 +143,8 @@ def execute(args, run):
     if action == 'start':
         if 'customer_intent' in kinds or 'started' in kinds:
             raise ValueError('initial submission already attempted')
-        result = live.send(run, m, scenario.prompt())
+        request = scenario.prompt(scenario.ready(m, history)) if scenario is ex.orphan else scenario.prompt()
+        result = live.send(run, m, request)
         event(run, 'started')
         return result
     if 'started' not in kinds or not args.text.strip():
@@ -144,7 +152,7 @@ def execute(args, run):
     if action == 'intervene' and m['mode'] != 'diagnostic':
         if not any(e['kind'] == 'report' and e['verdict'] != 'PASS' for e in history):
             raise ValueError('record non-PASS before diagnostic assistance')
-    if action == 'answer' and scenario is ex.ambiguous:
+    if action == 'answer' and hasattr(scenario, 'before_answer'):
         scenario.before_answer(run, m, history, args.text)
     return live.send(run, m, args.text, intervention=action == 'intervene')
 

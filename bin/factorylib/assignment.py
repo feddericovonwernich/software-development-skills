@@ -169,6 +169,14 @@ def prepare_ticket(args):
                   writer=args.writer, orchestrator=args.orchestrator, factory_run=factory_run,
                   record=paths['record'], outcome=paths['outcome'], repository=args.repository or str(args.root),
                   branch=args.branch, base=args.base)
+    from .recovery import require_access
+    recovery = require_access(args.root, args.ticket, run)
+    if recovery:
+        fields['recovery'] = recovery.get('adoption', recovery['digest'])
+        body += (f"\n\nSuccessor to orphan `{recovery['source']['run']}`. Candidate only: "
+                 f"`{recovery['archive']}/candidate` (read-only, snapshot `{recovery['snapshot']}`). "
+                 "Reassess scope, port only appropriate work and obtain fresh evidence and independent reviews. "
+                 "No prior authorization, effect clearance or verdict transfers.\n")
     inspected = inspect_ticket(SimpleNamespace(root=args.root, worktree=None, **fields), draft_fields=fields)
     if Path(paths['record']).exists() or Path(paths['dispatch'] + '.launch.json').exists() or Path(paths['outcome']).exists():
         raise Failure('launch_conflict', 'Assignment already launched or settled; reconcile the original')
@@ -229,6 +237,10 @@ def _prepare_replacement(args):
                                                      'repository', 'branch', 'base')}
             fields.update(attempt=attempt, assignment=assignment, orchestrator=args.orchestrator,
                           outcome=paths['outcome'], resume_outcome_sha256=prior['outcome_sha256'])
+            from .recovery import require_access
+            recovery = require_access(args.root, args.ticket, run)
+            if recovery:
+                fields['recovery'] = recovery.get('adoption', recovery['digest'])
             if previous.get('pi_authorized'):
                 fields['pi_authorized'] = True
             inspected = _inspect_ticket(SimpleNamespace(root=args.root, **fields), draft_fields=fields)
@@ -264,7 +276,36 @@ def inspect_ticket(args, *, draft_fields=None):
     return ticket
 
 
-def _inspect_ticket(args, *, draft_fields=None):
+def reserve_ticket(args):
+    """Claim a checked native launch under the same ownership lock as recovery decisions."""
+    import os
+    from . import schedule
+    from ._records import publish
+    from .journal import _check_launch
+
+    ticket = inspect_ticket(args)
+    planning = Path(ticket['planning_root'])
+    with schedule._ownership(planning) as (owner, _, _):
+        checked = _inspect_ticket(args, locked_owner=owner)
+        if checked != ticket or ticket['sha256'] != args.digest:
+            raise Failure('dispatch_digest', 'Assignment changed before reservation')
+        _check_launch(ticket)
+        if os.path.lexists(ticket['outcome']) or (args.attempt == 1 and os.path.lexists(ticket['record'])):
+            raise Failure('launch_conflict', 'Ticket already pinned or settled')
+        if args.attempt > 1:
+            opened = layout('open', ticket['record'])
+            if os.path.lexists(opened['ticket_run']):
+                raise Failure('launch_conflict', 'Reserve an initialized replacement with run handover')
+        claim = {key: ticket[key] for key in ('dispatch', 'record', 'outcome', 'assignment', 'attempt', 'feedback')}
+        claim.update(name=ticket['orchestrator'], dispatch_sha256=args.digest)
+        try:
+            publish(Path(ticket['dispatch'] + '.launch.json'), json.dumps(claim))
+        except FileExistsError:
+            raise Failure('launch_conflict', 'Already reserved; reconcile before retrying') from None
+    return ticket
+
+
+def _inspect_ticket(args, *, draft_fields=None, locked_owner=None):
     component(args.run)
     component(args.ticket)
     factory_run = str(Path(args.factory_run).absolute())
@@ -276,7 +317,8 @@ def _inspect_ticket(args, *, draft_fields=None):
             raise Failure('dispatch_identity', 'Launch only from the planning checkout or a linked worktree')
     if getattr(args, 'launch', False):
         from .schedule import require_owner
-        if str(require_owner(planning)) != factory_run:
+        owned = locked_owner['factory_run'] if locked_owner else str(require_owner(planning))
+        if owned != factory_run:
             raise Failure('schedule_owner', 'Launch requires ownership of this factory run')
     options = ['factory', args.run, args.ticket, factory_run, '--attempt', str(args.attempt)]
     paths = layout(*options)
@@ -317,6 +359,8 @@ def _inspect_ticket(args, *, draft_fields=None):
         if 'answer_binding' in fields:
             raise Failure('dispatch_identity', 'Only a replacement dispatch can bind an answer')
         worktree = args.worktree
+    from .recovery import check_dispatch
+    check_dispatch(planning, fields, launch=getattr(args, 'launch', False), worktree=worktree)
     if worktree and _repository(worktree, fields['branch']) != common:
         raise Failure('dispatch_identity', 'Delivery checkout belongs to another repository')
     return {**identity, 'dispatch': str(dispatch), 'planning_root': str(planning), 'feedback': paths['feedback'],
@@ -630,11 +674,16 @@ def register(parser):
     for field in ('reconciliation', 'manifest', 'orchestrator', 'body'):
         action.add_argument('--' + field, required=True)
     action.set_defaults(handler=_prepare_replacement)
-    action = actions.add_parser('inspect-ticket')
-    action.add_argument('factory_run')
-    action.add_argument('run')
-    action.add_argument('ticket')
-    action.add_argument('--attempt', type=_attempt, required=True)
-    action.add_argument('--worktree')
-    action.add_argument('--launch', action='store_true')
-    action.set_defaults(handler=inspect_ticket)
+    for name in ('inspect-ticket', 'reserve-ticket'):
+        action = actions.add_parser(name)
+        action.add_argument('factory_run')
+        action.add_argument('run')
+        action.add_argument('ticket')
+        action.add_argument('--attempt', type=_attempt, required=True)
+        action.add_argument('--worktree')
+        if name == 'reserve-ticket':
+            action.add_argument('--digest', required=True)
+            action.set_defaults(handler=reserve_ticket, launch=True)
+        else:
+            action.add_argument('--launch', action='store_true')
+            action.set_defaults(handler=inspect_ticket)

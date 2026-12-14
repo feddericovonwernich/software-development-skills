@@ -13,6 +13,8 @@ import subprocess
 import sys
 import tempfile
 
+sys.dont_write_bytecode = True
+
 LAYOUT = "round-first-v1"
 RUNS = Path(".sdlc/orchestrations")
 LANES = {
@@ -152,7 +154,15 @@ def pin(run, ticket, checkout, factory_run, planning_root=None):
             os.link(temporary, record)  # Publish the complete pin, never replace an existing one.
         finally:
             temporary.unlink()
-    return {**links, "record": record}
+    links["record"] = record
+    if factory_run:
+        from factorylib._durable import capture_pin
+        from factorylib.core import Failure
+        try:
+            capture_pin(links)
+        except (Failure, OSError, RuntimeError) as exc:
+            raise ValueError(f"Pin published; reconcile originals before retrying. Coordination capture failed: {exc}") from exc
+    return links
 
 
 def open_run(record, worktree=None):
