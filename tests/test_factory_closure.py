@@ -817,9 +817,9 @@ class FactoryClosureTest(HandoffFixture):
         tests = self.review('tests', inputs=before)
         copied = self.retain('current.log', 'Original fails new assertion')
         inputs, log = self.bind('red', self.head, 'Candidate checks passed')
-        inputs['proof'] = dict(setup_evidence=log['path'], behavior_evidence=log['path'],
+        inputs['proof'] = dict(setup_evidence=log['path'], behavior_evidence=copied['path'],
                                setup_status='passed', behavior_status='passed')
-        extra = self.retain('baseline.log', 'Unclassified note')
+        extra = self.retain('baseline.log', 'Candidate checks passed')
         inputs['evidence'].extend([copied, extra])
         code = self.review('code', inputs=(inputs, log))
         for decision in (tests, code):
@@ -834,6 +834,13 @@ class FactoryClosureTest(HandoffFixture):
                     self.assertIn('Supporting', roles['baseline.log'])
                     self.assertNotIn('Candidate', roles[name])
                     self.assertNotIn(tests['path'], json.dumps(context))
+
+    def test_light_candidate_without_explicit_proof_has_a_review_role(self):
+        final = self.review('final', mode='light')
+        seat = metadata(Path(final['path']))['assignments'][0]
+        context = self.factory('assignment', 'context', seat['dispatch'])
+        source, = [s for s in context['review_sources'] if s['kind'] == 'current_evidence']
+        self.assertIn(f'Candidate {self.head}: eligible observation', source['purpose'])
 
     def test_full_replay_excludes_preimplementation_baseline(self):
         ticket, _ = self.tracked('Delivery', 'DEM-T-001')

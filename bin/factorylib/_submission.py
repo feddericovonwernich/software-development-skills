@@ -80,10 +80,10 @@ def _submit(args):
             roles = dispatch.pop('evidence_roles', {})
             snapshot = {root / entry['artifact'] for entry in inputs.get('snapshot', {}).values() if entry}
             sources = dispatch['review_sources'] = []
-            for kind, path, digest in review_sources(paths, root, inputs):
+            for kind, path, _ in review_sources(paths, root, inputs):
                 source = {'kind': kind, 'path': str(path)}
                 if kind == 'current_evidence':
-                    source['purpose'] = roles.get(digest, 'Supporting evidence (no designated proof role)')
+                    source['purpose'] = roles.get(str(path.relative_to(root)), 'Supporting evidence (no designated proof role)')
                 elif kind == 'current_artifact' and path in snapshot and dispatch['gate'] in ('code', 'final'):
                     source['purpose'] = f"Candidate {inputs['revision']}: snapshot file"
                 sources.append(source)

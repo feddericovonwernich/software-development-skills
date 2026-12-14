@@ -20,7 +20,7 @@ LANES = ('author', 'fixer', 'verifier', 'contextual-a', 'fresh-b', 'independent'
 
 def _active_brief(opened, fields, path, role, writer, prerequisite):
     brief, _ = load_note(Path(opened['ticket_run']))
-    require_mutable(brief, path, fields, role, writer, opened, launching=True)
+    green = require_mutable(brief, path, fields, role, writer, opened, launching=True)
     if (any(brief.get(k) != opened[k] for k in ('record', 'run', 'ticket'))
             or str(path) not in brief['rounds'] or not brief['routes']):
         raise Failure('invalid_brief', 'Unregistered dispatch round')
@@ -35,8 +35,8 @@ def _active_brief(opened, fields, path, role, writer, prerequisite):
         raise Failure('invalid_route', 'Round is outside the active delivery route')
     if 'manifest' in fields:
         from .gate import verify_predecessors
-        return brief, verify_predecessors(opened, fields, prerequisite)
-    return brief, {}
+        return brief, verify_predecessors(opened, fields, prerequisite), green
+    return brief, {}, None
 
 
 def _approved_inputs(opened, fields, path, brief):
@@ -81,41 +81,41 @@ def review_sources(paths, root, inputs):
             yield kind, path, item['sha256']
 
 
-def _evidence_roles(fields, inputs, verified):
-    """Describe bound observations, never infer success from a log name or status."""
+def _evidence_roles(fields, inputs, verified, green):
+    """Follow copied baseline bytes, but keep candidate eligibility path-specific."""
     labels = {}
-    evidence = {item['sha256'] for item in inputs['evidence']}
-
-    def mark(source, names, label):
-        proof = source.get('proof')
-        if not isinstance(proof, dict):
-            return
-        for item in source['evidence']:
-            if item['sha256'] not in evidence:
-                continue
-            checks = [name for name in names if proof.get(name + '_evidence') == item['path']]
-            if checks:
-                labels.setdefault(item['sha256'], []).append(f"{label}: {', '.join(checks)}")
+    copies = {}
+    for item in inputs['evidence']:
+        copies.setdefault(item['sha256'], []).append(item['path'])
 
     def baseline(source, scope):
         proof = source.get('proof')
         if not isinstance(proof, dict):
             return
         classification = proof.get('baseline')
-        if classification not in ('red', 'existing', 'not_applicable'):
-            return
         revision = source.get('revision' if scope.startswith('slice-') else 'baseline_revision')
-        if revision:
-            mark(source, ('baseline_setup', 'baseline'), f'Predecessor {revision} ({classification})')
+        if not revision or classification not in ('red', 'existing', 'not_applicable'):
+            return
+        for item in source['evidence']:
+            checks = [name for name in ('baseline_setup', 'baseline') if proof.get(name + '_evidence') == item['path']]
+            if checks:
+                paths = [item['path']] if source is inputs else copies.get(item['sha256'], ())
+                for path in paths:
+                    labels.setdefault(path, []).append(f"Predecessor {revision} ({classification}): {', '.join(checks)}")
 
     for (gate, scope), prior in verified.items():
         if gate == 'tests' and scope != 'plan':
             baseline(prior['inspection']['inputs'], scope)
     if fields['gate'] in ('tests', 'final') and fields['scope'] != 'plan':
         baseline(inputs, fields['scope'])
-    if fields['gate'] in ('code', 'final') and inputs.get('revision'):
-        mark(inputs, ('setup', 'behavior'), f"Candidate {inputs['revision']}")
-    return {digest: '; '.join(parts) for digest, parts in labels.items()}
+    if green and inputs.get('revision'):
+        proof = inputs.get('proof')
+        for path in green:
+            checks = [name for name in ('setup', 'behavior')
+                      if isinstance(proof, dict) and proof.get(name + '_evidence') == path]
+            purpose = ', '.join(checks) or 'eligible observation; verify contents'
+            labels.setdefault(path, []).append(f"Candidate {inputs['revision']}: {purpose}")
+    return {path: '; '.join(parts) for path, parts in labels.items()}
 
 
 def _review_packet(paths, root, *, create_inputs=None):
@@ -150,7 +150,7 @@ def prepare(args):
     _, _, opened, _ = _round(path, args.root)
     with locked(Path(opened['delivery_root'])), locked(path.parent):
         fields, round_body, opened, _ = _round(path, args.root)
-        brief, verified = _active_brief(opened, fields, path, args.role, args.writer, args.prerequisite)
+        brief, verified, green = _active_brief(opened, fields, path, args.role, args.writer, args.prerequisite)
         try:
             if fields['gate'] == 'inputs':
                 raise Failure('invalid_round', 'Preflight inputs cannot receive assignments')
@@ -190,7 +190,7 @@ def prepare(args):
         if args.role in _REVIEWERS:
             from .handoff import review_inputs
             inputs = review_inputs(target, Path(opened['delivery_root']))
-            metadata['evidence_roles'] = _evidence_roles(fields, inputs, verified)
+            metadata['evidence_roles'] = _evidence_roles(fields, inputs, verified, green)
             body += ('\n\n## Publish your verdict\n\n'
                      'Predecessor RED means the original behavior should fail the new assertion, not that '
                      'the candidate failed. Check the actual failure and candidate results separately. '
@@ -411,7 +411,7 @@ def inspect(args):
     root = Path(opened['delivery_root'])
     with locked(root), locked(Path(paths['round']).parent):
         ledger, _, _, _ = _round(paths['round'], args.root)
-        brief, _ = _active_brief(opened, ledger, paths['round'], role, fields['writer'], fields.get('prerequisite'))
+        brief, _, _ = _active_brief(opened, ledger, paths['round'], role, fields['writer'], fields.get('prerequisite'))
         if role in ('author', 'fixer'):
             _exclusive_writer(opened, fields, brief)
             if gate in ('tests', 'documentation') and fields.get('approved_inputs') != _approved_inputs(opened, fields, paths['round'], brief):
