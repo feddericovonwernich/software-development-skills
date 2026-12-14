@@ -73,9 +73,14 @@ def _original(root, settlement):
 def digest_mismatch(receipt, start, host, dispatch, verdict):
     identity = json.loads(host.read_bytes())
     publication = json.loads(verdict.with_name('verdict.md.receipt.json').read_bytes())
-    required = {'pane', 'workspace', 'session', 'name', 'instance', 'reservationDigest'}
-    return (not required <= identity.keys() or identity['name'] != receipt['assignment']['name']
-            or any(receipt.get(key) != identity.get(key) for key in required | {'sessionFile'})
+    required = {'pane', 'workspace', 'session', 'name', 'reservationDigest'}
+    instance = identity.get('instance')
+    return (not isinstance(instance, dict) or type(instance.get('pid')) is not int or instance['pid'] <= 1
+            or not isinstance(instance.get('scope'), str) or not instance['scope'].strip()
+            or not isinstance(instance.get('start'), str) or not instance['start'].isdigit()
+            or any(not isinstance(identity.get(k), str) or not identity[k].strip() for k in required)
+            or identity['name'] != receipt['assignment']['name']
+            or any(receipt.get(key) != identity.get(key) for key in required | {'instance', 'sessionFile'})
             or receipt['hostDigest'] != delivery.digest(host)
             or receipt['reservationDigest'] != delivery.digest(start)
             or not delivery.digest(dispatch) == receipt['assignment']['dispatch_digest'] == publication['dispatch_sha256']

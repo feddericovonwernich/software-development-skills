@@ -34,6 +34,11 @@ class RecoveryTest(unittest.TestCase):
             settlement = control / 'review.1.settled.json'
             settlement.write_text(json.dumps(dict(**identity, assignment=assignment, hostDigest=digest(host),
                                                   verdictDigest=digest(verdict))))
+            incomplete = {**identity, 'instance': {}}
+            host.write_text(json.dumps(incomplete))
+            bad = dict(**incomplete, assignment=assignment, hostDigest=digest(host), verdictDigest=digest(verdict))
+            self.assertTrue(fault.digest_mismatch(bad, start, host, dispatch, verdict))
+            host.write_text(json.dumps(identity))
             before = checkout / 'before-interruption.md'
             seat = dict(role='contextual-a', dispatch=str(dispatch))
             def save(path, *seats):

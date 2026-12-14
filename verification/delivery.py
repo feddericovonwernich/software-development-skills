@@ -44,12 +44,12 @@ def current(manifest, checkout):
     attempts = journal['attempts']
     if not attempts or journal['run'] != manifest['id']:
         raise ValueError('Missing pinned delivery attempt')
-    directory = project / relative / 'factory' / brief['ticket']
+    directory = project / relative / 'factory'
     dispatches = {Path(a['dispatch']) for a in attempts}
     if (len({a['assignment'] for a in attempts}) != len(attempts)
-            or set(directory.glob('ticket-dispatch*.md')) != dispatches
-            or set(directory.glob('ticket-dispatch*.md.launch.json')) != {Path(str(p) + '.launch.json') for p in dispatches}
-            or set(directory.glob('outcome-*.md')) != {Path(a['outcome']) for a in attempts}):
+            or set(directory.glob('*/ticket-dispatch*.md')) != dispatches
+            or set(directory.glob('*/ticket-dispatch*.md.launch.json')) != {Path(str(p) + '.launch.json') for p in dispatches}
+            or set(directory.glob('*/outcome-*.md')) != {Path(a['outcome']) for a in attempts}):
         raise ValueError('Journal and ticket originals disagree')
     for i, (attempt, owner) in enumerate(zip(attempts, brief['ownership'], strict=True), 1):
         handoff = attempt['handoff']
