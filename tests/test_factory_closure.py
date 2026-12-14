@@ -842,9 +842,12 @@ class FactoryClosureTest(HandoffFixture):
     def test_light_candidate_without_explicit_proof_has_a_review_role(self):
         self.factory('run', 'route', self.record, '--mode', 'light', '--reason', 'Verify summary')
         prior = self.retain('observed.log', 'Missing summary')
-        self.report(status='BLOCKED', evidence=[prior],
-                    checks=[dict(name='baseline', revision=self.base, status='passed', evidence=prior['path'])])
-        self.final[0]['evidence'].append(prior)
+        shared = self.retain('shared.log', 'Original missing summary; candidate displays zero')
+        self.report(status='BLOCKED', evidence=[prior, shared],
+                    checks=[dict(name='baseline', revision=self.base, status='passed', evidence=prior['path']),
+                            dict(name='baseline', revision=self.base, status='passed', evidence=shared['path']),
+                            dict(name='replay', revision=self.head, status='passed', evidence=shared['path'])])
+        self.final[0]['evidence'].extend([prior, shared])
         final = self.review('final', mode='light')
         seat = metadata(Path(final['path']))['assignments'][0]
         context = self.factory('assignment', 'context', seat['dispatch'])
@@ -852,6 +855,8 @@ class FactoryClosureTest(HandoffFixture):
                  if s['kind'] == 'current_evidence'}
         self.assertIn(f'Candidate {self.head}: eligible observation', roles['final.log'])
         self.assertEqual(roles['observed.log'], f'Predecessor {self.base} (recorded baseline check)')
+        self.assertIn(f'Predecessor {self.base}', roles['shared.log'])
+        self.assertIn(f'Eligible for replay on {self.head}', roles['shared.log'])
 
     def test_full_replay_excludes_preimplementation_baseline(self):
         ticket, _ = self.tracked('Delivery', 'DEM-T-001')

@@ -119,8 +119,7 @@ def _evidence_roles(fields, inputs, verified, observations):
         proof = inputs.get('proof')
         for path in observations['candidate_evidence']:
             if path not in green:
-                if path not in labels:
-                    labels[path] = [f"Eligible for replay on {inputs['revision']}; not setup or behavior proof"]
+                labels.setdefault(path, []).append(f"Eligible for replay on {inputs['revision']}; not setup or behavior proof")
                 continue
             checks = [name for name in ('setup', 'behavior')
                       if isinstance(proof, dict) and proof.get(name + '_evidence') == path]
