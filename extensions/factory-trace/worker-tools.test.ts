@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import factory from './index';
+import { agentName } from './records';
 import { continueReview, prepareReview, reviewPrompt, type Reservation } from './continuation';
 
 const saved = { ...process.env };
@@ -68,6 +69,22 @@ print(json.dumps(dict(ok=True, data=sys.argv[1:], assignment=os.environ['SOFTWAR
   }
   return { names: [...tools.keys()].sort(), hooks, call, cleaned: () => temporary && !existsSync(temporary) };
 }
+
+test('ticket startup checks its own active tools, not worker publication tools', () => {
+  Object.assign(process.env, { SOFTWARE_FACTORY_STARTUP_MODEL: 'local/model', SOFTWARE_FACTORY_COMPONENT: 'ticket_orchestrator' });
+  const active = ['herdr_spawn', 'herdr_review_continue', 'factory_telemetry'];
+  const start: Function[] = [];
+  factory({ zod: z, getActiveTools: () => active, registerTool() {},
+    on: (name: string, fn: Function) => { if (name === 'session_start') start.push(fn); }
+  } as unknown as Parameters<typeof factory>[0]);
+  const launch = () => start.forEach(fn => fn({}, { agent: { kind: 'main' }, model: { provider: 'local', id: 'model' } }));
+  spyOn(process, 'exit').mockImplementation(() => { throw new Error('refused startup'); });
+  const errors = spyOn(process.stderr, 'write').mockReturnValue(true);
+  launch();
+  active.splice(0, 1, 'factory_submit_outcome');
+  expect(launch).toThrow('refused startup');
+  expect(errors).toHaveBeenCalledWith(expect.stringContaining('herdr_spawn'));
+});
 
 test.each(['author', 'fixer', 'planner', 'verifier'])('%s only gets assignment operations on its own dispatch', async role => {
   const { names, call, cleaned } = worker(role);
@@ -190,7 +207,7 @@ test('managed reviewer follows the verified reservation only during its active t
     await turn(first.assignment);
     await continueReview(worktree, { ...make('2'), pane, host_session_id: session, preceding_assignment_id: 'review-1',
       preceding_attempt: '1', preceding_verdict_digest: createHash('sha256').update('findings').digest('hex') },
-      async () => ({ name, pane_id: pane, workspace_id: 'w1', agent_status: 'idle',
+      async () => ({ name: agentName(name, pane), pane_id: pane, workspace_id: 'w1', agent_status: 'idle',
         agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: session } }), turn);
     await expect(call('assignment_context')).rejects.toThrow('No active');
   } finally {

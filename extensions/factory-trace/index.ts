@@ -260,6 +260,19 @@ export default function (pi: ExtensionAPI) {
         process.stderr.write(`software-factory-omp: required model ${startupModel}, OMP selected ${actual ?? 'none'}\n`);
         process.exit(1);
       }
+      if (ctx.agent.kind !== 'main') return;
+      const required = component === 'ticket_orchestrator' ? ['herdr_spawn', 'herdr_review_continue', 'factory_telemetry']
+        : component === 'factory_orchestrator' ? ['herdr_ticket_spawn', 'factory_telemetry']
+        : !dispatch ? []
+        : assignment.assignment_role === 'reviewer'
+          ? ['factory_assignment_context', 'factory_review_source', 'factory_submit_verdict']
+          : ['factory_assignment_context', 'factory_capture_evidence', 'factory_submit_outcome', 'factory_report_blocker'];
+      const active = pi.getActiveTools();
+      const missing = required.filter(name => !active.includes(name));
+      if (missing.length) {
+        process.stderr.write(`software-factory-omp: missing native tools for ${component}: ${missing.join(', ')}\n`);
+        process.exit(1);
+      }
     });
   }
   const traceparent = process.env.SOFTWARE_FACTORY_TRACEPARENT;
@@ -654,6 +667,7 @@ export default function (pi: ExtensionAPI) {
           const instructions = `Use the sdlc-herdr-orchestrator skill. Read its instructions at ${skill} and follow them for this session. ` +
             `Factory dispatch: use ${factory} with --root for the operation below. Open the existing pin with run inspect; ` +
             `if the brief is absent use run init RUN TICKET --record RECORD --owner ${params.name}. Never initialize or bind standalone. ` +
+            `Startup checks this seat's active OMP tools. Worker context and publication tools are checked in each assigned worker at startup, not in your shell or tool list. ` +
             `Record preflight and proof judgments with run brief RECORD --body FILE, not direct edits. ` +
             `After Done use assignment submit-ticket RECORD --body FILE; for blockers use assignment block-ticket. Never write the outcome directly. ` +
             `Other planning writes only: authorized assigned ticket updates, question create and own assignment feedback file. ` +
