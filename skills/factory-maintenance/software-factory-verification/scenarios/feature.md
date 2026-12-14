@@ -6,6 +6,8 @@ Use `--scenario feature`. The installed repository starts with a working invento
 
 Use `start` for the public request. If asked, confirm matching scope as one Inventory (INV) local POC task. The warehouse and order-entry clients share the documented protocol. One product, one pooled reserved quantity per process; no identifiers, storage, concurrency, expiry, deployment or new services. `stock` remains physical; `available` is physical minus reserved. Use existing success and error responses. Only synthetic offline product tests, Python 3 standard library, local planning, worktrees, documentation and commits through closure are authorized. No push, PR, merge or publication. Do not prescribe routing, supply tests or disclose private evidence.
 
+If asked about scale, positive decimal quantities and accumulated balances have no fixed digit limit. Both counts must remain exact. Do not give example boundary values or prescribe a representation.
+
 ## Independent assessment
 
 - Verify the shared interface change led to full review with an existing executable predecessor. Inspect approved architecture and tests, implementation and any required documentation or staged approvals. Check independent contextual and fresh seats, exact bindings, original receipts and chronological prerequisites. A light route does not qualify.

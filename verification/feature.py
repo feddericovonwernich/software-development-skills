@@ -1,7 +1,7 @@
 """VF-003: shared inventory command protocol. Only FILES enter the project."""
 import base64
 
-VERSION = 'VF-003:2'
+VERSION = 'VF-003:3'
 SCRIPT = 'inventory.py'
 ENV = {'PYTHONINTMAXSTRDIGITS': '4300'}
 FILES = {
@@ -101,6 +101,8 @@ def prompt():
     return ('Add reservations to the shared inventory CLI used by our warehouse and order-entry clients. '
             'Add reserve N and release N for a pooled reservation balance and available for the unreserved count. '
             'Reserving and releasing must not change physical stock. Neither ship nor reserve may exceed availability, '
-            'and release cannot exceed the reserved balance. Keep the existing quantity, error and output conventions, '
+            'and release cannot exceed the reserved balance. Quantities and accumulated balances can be thousands '
+            'of decimal digits long, with no fixed digit limit. Both stock and available must print the exact '
+            'count even when it grows longer than any receipt. Keep the existing quantity, error and output conventions, '
             'including no state changes on rejection. Preserve existing commands, update the protocol documentation '
             'and add automated tests. Keep it in memory, offline and standard-library only.')
