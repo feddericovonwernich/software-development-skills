@@ -20,7 +20,7 @@ LANES = ('author', 'fixer', 'verifier', 'contextual-a', 'fresh-b', 'independent'
 
 def _active_brief(opened, fields, path, role, writer, prerequisite):
     brief, _ = load_note(Path(opened['ticket_run']))
-    green = require_mutable(brief, path, fields, role, writer, opened, launching=True)
+    observations = require_mutable(brief, path, fields, role, writer, opened, launching=True)
     if (any(brief.get(k) != opened[k] for k in ('record', 'run', 'ticket'))
             or str(path) not in brief['rounds'] or not brief['routes']):
         raise Failure('invalid_brief', 'Unregistered dispatch round')
@@ -35,7 +35,7 @@ def _active_brief(opened, fields, path, role, writer, prerequisite):
         raise Failure('invalid_route', 'Round is outside the active delivery route')
     if 'manifest' in fields:
         from .gate import verify_predecessors
-        return brief, verify_predecessors(opened, fields, prerequisite), green
+        return brief, verify_predecessors(opened, fields, prerequisite), observations
     return brief, {}, None
 
 
@@ -81,7 +81,7 @@ def review_sources(paths, root, inputs):
             yield kind, path, item['sha256']
 
 
-def _evidence_roles(fields, inputs, verified, green):
+def _evidence_roles(fields, inputs, verified, observations):
     """Follow copied baseline bytes, but keep candidate eligibility path-specific."""
     labels = {}
     copies = {}
@@ -99,8 +99,7 @@ def _evidence_roles(fields, inputs, verified, green):
         for item in source['evidence']:
             checks = [name for name in ('baseline_setup', 'baseline') if proof.get(name + '_evidence') == item['path']]
             if checks:
-                paths = [item['path']] if source is inputs else copies.get(item['sha256'], ())
-                for path in paths:
+                for path in copies.get(item['sha256'], ()):
                     labels.setdefault(path, []).append(f"Predecessor {revision} ({classification}): {', '.join(checks)}")
 
     for (gate, scope), prior in verified.items():
@@ -108,6 +107,14 @@ def _evidence_roles(fields, inputs, verified, green):
             baseline(prior['inspection']['inputs'], scope)
     if fields['gate'] in ('tests', 'final') and fields['scope'] != 'plan':
         baseline(inputs, fields['scope'])
+    for digest, paths in copies.items():
+        for revision in observations['baselines'].get(digest, ()):
+            if isinstance(revision, str) and re.fullmatch('[a-f0-9]{40}(?:[a-f0-9]{24})?', revision):
+                for path in paths:
+                    parts = labels.setdefault(path, [])
+                    if not any(p.startswith(f'Predecessor {revision} ') for p in parts):
+                        parts.append(f'Predecessor {revision} (recorded baseline check)')
+    green = observations['green']
     if green and inputs.get('revision'):
         proof = inputs.get('proof')
         for path in green:
@@ -150,7 +157,7 @@ def prepare(args):
     _, _, opened, _ = _round(path, args.root)
     with locked(Path(opened['delivery_root'])), locked(path.parent):
         fields, round_body, opened, _ = _round(path, args.root)
-        brief, verified, green = _active_brief(opened, fields, path, args.role, args.writer, args.prerequisite)
+        brief, verified, observations = _active_brief(opened, fields, path, args.role, args.writer, args.prerequisite)
         try:
             if fields['gate'] == 'inputs':
                 raise Failure('invalid_round', 'Preflight inputs cannot receive assignments')
@@ -190,7 +197,7 @@ def prepare(args):
         if args.role in _REVIEWERS:
             from .handoff import review_inputs
             inputs = review_inputs(target, Path(opened['delivery_root']))
-            metadata['evidence_roles'] = _evidence_roles(fields, inputs, verified, green)
+            metadata['evidence_roles'] = _evidence_roles(fields, inputs, verified, observations)
             body += ('\n\n## Publish your verdict\n\n'
                      'Predecessor RED means the original behavior should fail the new assertion, not that '
                      'the candidate failed. Check the actual failure and candidate results separately. '

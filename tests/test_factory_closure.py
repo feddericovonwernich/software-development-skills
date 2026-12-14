@@ -814,6 +814,7 @@ class FactoryClosureTest(HandoffFixture):
     def test_reviewer_context_separates_copied_red_from_candidate_by_binding(self):
         self.review('architecture')
         before = self.bind('green', self.base, 'Original fails new assertion')
+        before[0]['evidence'].append(self.retain('copy.log', 'Original fails new assertion'))
         tests = self.review('tests', inputs=before)
         copied = self.retain('current.log', 'Original fails new assertion')
         inputs, log = self.bind('red', self.head, 'Candidate checks passed')
@@ -829,6 +830,8 @@ class FactoryClosureTest(HandoffFixture):
                          if s['kind'] == 'current_evidence'}
                 name = 'green.log' if decision == tests else 'current.log'
                 self.assertIn(f'Predecessor {self.base} (red)', roles[name])
+                if decision == tests:
+                    self.assertEqual(roles[name], roles['copy.log'])
                 if decision == code:
                     self.assertIn(f'Candidate {self.head}', roles['red.log'])
                     self.assertIn('Supporting', roles['baseline.log'])
@@ -836,11 +839,18 @@ class FactoryClosureTest(HandoffFixture):
                     self.assertNotIn(tests['path'], json.dumps(context))
 
     def test_light_candidate_without_explicit_proof_has_a_review_role(self):
+        self.factory('run', 'route', self.record, '--mode', 'light', '--reason', 'Verify summary')
+        prior = self.retain('observed.log', 'Missing summary')
+        self.report(status='BLOCKED', evidence=[prior],
+                    checks=[dict(name='baseline', revision=self.base, status='passed', evidence=prior['path'])])
+        self.final[0]['evidence'].append(prior)
         final = self.review('final', mode='light')
         seat = metadata(Path(final['path']))['assignments'][0]
         context = self.factory('assignment', 'context', seat['dispatch'])
-        source, = [s for s in context['review_sources'] if s['kind'] == 'current_evidence']
-        self.assertIn(f'Candidate {self.head}: eligible observation', source['purpose'])
+        roles = {Path(s['path']).name: s['purpose'] for s in context['review_sources']
+                 if s['kind'] == 'current_evidence'}
+        self.assertIn(f'Candidate {self.head}: eligible observation', roles['final.log'])
+        self.assertEqual(roles['observed.log'], f'Predecessor {self.base} (recorded baseline check)')
 
     def test_full_replay_excludes_preimplementation_baseline(self):
         ticket, _ = self.tracked('Delivery', 'DEM-T-001')
