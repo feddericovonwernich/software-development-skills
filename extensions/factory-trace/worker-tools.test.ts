@@ -18,7 +18,7 @@ afterEach(() => {
   process.env = { ...saved };
 });
 
-function worker(role: string, dispatch = pin, worktree = cwd, sources?: { kind: string; path: string }[]) {
+function worker(role: string, dispatch = pin, worktree = cwd, sources?: { kind: string; path: string; purpose?: string }[]) {
   Object.assign(process.env, { SOFTWARE_FACTORY_COMPONENT: 'worker', SOFTWARE_FACTORY_WORKER_NAME: 'worker',
     SOFTWARE_FACTORY_TRACEPARENT: '00-1234567890abcdef1234567890abcdef-1234567890abcdef-01',
     SOFTWARE_FACTORY_ASSIGNMENT_ROLE: role, SOFTWARE_FACTORY_DISPATCH: dispatch });
@@ -117,14 +117,15 @@ test('packet IDs read hashed paths and cite only evidence for the active dispatc
     Object.assign(process.env, { SOFTWARE_FACTORY_REVIEW_MODE: 'fresh', SOFTWARE_FACTORY_AUDIT_MANIFEST: policy,
       SOFTWARE_FACTORY_AUDIT_SHA256: sha(manifest) });
     const { call, hooks } = worker('reviewer', pin, root, [
-      { kind: 'requirements', path: join(root, 'requirement') }, { kind: 'current_evidence', path },
+      { kind: 'requirements', path: join(root, 'requirement') },
+      { kind: 'current_evidence', path, purpose: 'Predecessor abc (red): baseline' },
     ]);
     hooks.get('before_agent_start')!({}, {});
     const read = () => call('review_source', { source: 'S2' });
     await expect(read()).rejects.toThrow('context');
     const context = await call('assignment_context');
     expect(context.review_sources[1].id).toBe('S2');
-    expect(await read()).toBe(body);
+    expect(await read()).toBe(`[S2 | Predecessor abc (red): baseline]\n${body}`);
     await expect(call('review_source', { source: 'S1' })).rejects.toThrow('Not a current');
     const cite = (id: string) => call('submit_verdict', { body, verdict: 'APPROVED', evidence_refs: [id], evidence_not_applicable: '' });
     await expect(cite('S1')).rejects.toThrow('current_evidence');

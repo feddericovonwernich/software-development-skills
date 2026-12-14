@@ -277,7 +277,7 @@ def verify_predecessors(opened, fields, slot=None):
     target = fields['gate'], fields['scope']
     if fields['gate'] in ('architecture', 'final'):
         _check_dependencies(opened, (), fields, slot)
-        return
+        return {}
     latest, active, renewals = current_rounds(opened, producing=True)
     if active['mode'] != 'full' or active['checklist']:
         fail('Not the active delivery path')
@@ -294,6 +294,7 @@ def verify_predecessors(opened, fields, slot=None):
     previous = verified[keys[-1]]
     if fields['prerequisites'].get(previous['path']) != accepted_inputs(previous):
         fail('Review requires current predecessor approvals')
+    return verified
 
 
 @validation_pass()

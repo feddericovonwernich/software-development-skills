@@ -35,8 +35,8 @@ def _active_brief(opened, fields, path, role, writer, prerequisite):
         raise Failure('invalid_route', 'Round is outside the active delivery route')
     if 'manifest' in fields:
         from .gate import verify_predecessors
-        verify_predecessors(opened, fields, prerequisite)
-    return brief
+        return brief, verify_predecessors(opened, fields, prerequisite)
+    return brief, {}
 
 
 def _approved_inputs(opened, fields, path, brief):
@@ -81,15 +81,53 @@ def review_sources(paths, root, inputs):
             yield kind, path, item['sha256']
 
 
-def _review_packet(paths, root, *, create=False):
+def _evidence_roles(fields, inputs, verified):
+    """Describe bound observations, never infer success from a log name or status."""
+    labels = {}
+    evidence = {item['sha256'] for item in inputs['evidence']}
+
+    def mark(source, names, label):
+        proof = source.get('proof')
+        if not isinstance(proof, dict):
+            return
+        for item in source['evidence']:
+            if item['sha256'] not in evidence:
+                continue
+            checks = [name for name in names if proof.get(name + '_evidence') == item['path']]
+            if checks:
+                labels.setdefault(item['sha256'], []).append(f"{label}: {', '.join(checks)}")
+
+    def baseline(source, scope):
+        proof = source.get('proof')
+        if not isinstance(proof, dict):
+            return
+        classification = proof.get('baseline')
+        if classification not in ('red', 'existing', 'not_applicable'):
+            return
+        revision = source.get('revision' if scope.startswith('slice-') else 'baseline_revision')
+        if revision:
+            mark(source, ('baseline_setup', 'baseline'), f'Predecessor {revision} ({classification})')
+
+    for (gate, scope), prior in verified.items():
+        if gate == 'tests' and scope != 'plan':
+            baseline(prior['inspection']['inputs'], scope)
+    if fields['gate'] in ('tests', 'final') and fields['scope'] != 'plan':
+        baseline(inputs, fields['scope'])
+    if fields['gate'] in ('code', 'final') and inputs.get('revision'):
+        mark(inputs, ('setup', 'behavior'), f"Candidate {inputs['revision']}")
+    return {digest: '; '.join(parts) for digest, parts in labels.items()}
+
+
+def _review_packet(paths, root, *, create_inputs=None):
     from .handoff import review_inputs
+    inputs = create_inputs if create_inputs is not None else review_inputs(paths, root)
     sources = {}
-    for kind, path, digest in review_sources(paths, root, review_inputs(paths, root)):
+    for kind, path, digest in review_sources(paths, root, inputs):
         ref = hashlib.sha256(str(path).encode()).hexdigest()
         sources.setdefault(ref, dict(path_ref=ref, source_kind=kind, source_ref=digest, allowed=True))
     text = json.dumps(dict(version='sdlc-v1', sources=list(sources.values())))
     packet = Path(paths['dispatch'] + '.audit.json')
-    if create:
+    if create_inputs is not None:
         try:
             publish(packet, text)
         except FileExistsError:
@@ -112,7 +150,7 @@ def prepare(args):
     _, _, opened, _ = _round(path, args.root)
     with locked(Path(opened['delivery_root'])), locked(path.parent):
         fields, round_body, opened, _ = _round(path, args.root)
-        brief = _active_brief(opened, fields, path, args.role, args.writer, args.prerequisite)
+        brief, verified = _active_brief(opened, fields, path, args.role, args.writer, args.prerequisite)
         try:
             if fields['gate'] == 'inputs':
                 raise Failure('invalid_round', 'Preflight inputs cannot receive assignments')
@@ -150,7 +188,13 @@ def prepare(args):
         if fields['gate'] == 'code' and args.role in ('author', 'fixer'):
             metadata['approved_tests'] = _implementation_inputs(opened, metadata, path, brief)
         if args.role in _REVIEWERS:
+            from .handoff import review_inputs
+            inputs = review_inputs(target, Path(opened['delivery_root']))
+            metadata['evidence_roles'] = _evidence_roles(fields, inputs, verified)
             body += ('\n\n## Publish your verdict\n\n'
+                     'Predecessor RED means the original behavior should fail the new assertion, not that '
+                     'the candidate failed. Check the actual failure and candidate results separately. '
+                     'Evidence labels describe the bound purpose, not a verdict. '
                      'Use factory_assignment_context for review_sources. Call factory_review_source with each '
                      'source ID (for example S3) instead of copying paths. For omitted content use the exact '
                      'packet path with :N-M:raw. Call factory_submit_verdict with verdict '
@@ -163,7 +207,7 @@ def prepare(args):
                 metadata['model'] = model
             digest = publish_or_recover(Path(target['dispatch']), render(metadata, body))
             if args.role in _REVIEWERS:
-                _review_packet(target, Path(opened['delivery_root']), create=True)
+                _review_packet(target, Path(opened['delivery_root']), create_inputs=inputs)
             assignments.append({'assignment': args.assignment, 'role': args.role, 'attempt': args.attempt,
                                 'prerequisite': args.prerequisite, 'writer': args.writer, 'dispatch': target['dispatch'],
                                 'outcome': target['outcome'], 'sha256': digest})
@@ -367,7 +411,7 @@ def inspect(args):
     root = Path(opened['delivery_root'])
     with locked(root), locked(Path(paths['round']).parent):
         ledger, _, _, _ = _round(paths['round'], args.root)
-        brief = _active_brief(opened, ledger, paths['round'], role, fields['writer'], fields.get('prerequisite'))
+        brief, _ = _active_brief(opened, ledger, paths['round'], role, fields['writer'], fields.get('prerequisite'))
         if role in ('author', 'fixer'):
             _exclusive_writer(opened, fields, brief)
             if gate in ('tests', 'documentation') and fields.get('approved_inputs') != _approved_inputs(opened, fields, paths['round'], brief):

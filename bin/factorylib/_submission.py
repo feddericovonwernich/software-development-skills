@@ -77,8 +77,16 @@ def _submit(args):
             from .handoff import review_inputs
             inputs = review_inputs(paths, root)
             dispatch['bound_evidence'] = inputs['evidence']
-            dispatch['review_sources'] = [{'kind': kind, 'path': str(path)} for kind, path, _ in
-                                          review_sources(paths, root, inputs)]
+            roles = dispatch.pop('evidence_roles', {})
+            snapshot = {root / entry['artifact'] for entry in inputs.get('snapshot', {}).values() if entry}
+            sources = dispatch['review_sources'] = []
+            for kind, path, digest in review_sources(paths, root, inputs):
+                source = {'kind': kind, 'path': str(path)}
+                if kind == 'current_evidence':
+                    source['purpose'] = roles.get(digest, 'Supporting evidence (no designated proof role)')
+                elif kind == 'current_artifact' and path in snapshot and dispatch['gate'] in ('code', 'final'):
+                    source['purpose'] = f"Candidate {inputs['revision']}: snapshot file"
+                sources.append(source)
         return {**dispatch, 'body': body, 'delivery_root': str(root), 'round_file': paths['round'],
                 'scratch_dir': str(root / 'scratch' / dispatch['assignment']), 'evidence_dir': paths['evidence']}
     if args.operation == 'capture':

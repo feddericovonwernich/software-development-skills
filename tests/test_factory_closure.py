@@ -811,6 +811,30 @@ class FactoryClosureTest(HandoffFixture):
         self.check('light', [final], revision=final['revision'], checks=checks, **flags)
         self.done(ticket, 0)
 
+    def test_reviewer_context_separates_copied_red_from_candidate_by_binding(self):
+        self.review('architecture')
+        before = self.bind('green', self.base, 'Original fails new assertion')
+        tests = self.review('tests', inputs=before)
+        copied = self.retain('current.log', 'Original fails new assertion')
+        inputs, log = self.bind('red', self.head, 'Candidate checks passed')
+        inputs['proof'] = dict(setup_evidence=log['path'], behavior_evidence=log['path'],
+                               setup_status='passed', behavior_status='passed')
+        extra = self.retain('baseline.log', 'Unclassified note')
+        inputs['evidence'].extend([copied, extra])
+        code = self.review('code', inputs=(inputs, log))
+        for decision in (tests, code):
+            for seat in metadata(Path(decision['path']))['assignments']:
+                context = self.factory('assignment', 'context', seat['dispatch'])
+                roles = {Path(s['path']).name: s['purpose'] for s in context['review_sources']
+                         if s['kind'] == 'current_evidence'}
+                name = 'green.log' if decision == tests else 'current.log'
+                self.assertIn(f'Predecessor {self.base} (red)', roles[name])
+                if decision == code:
+                    self.assertIn(f'Candidate {self.head}', roles['red.log'])
+                    self.assertIn('Supporting', roles['baseline.log'])
+                    self.assertNotIn('Candidate', roles[name])
+                    self.assertNotIn(tests['path'], json.dumps(context))
+
     def test_full_replay_excludes_preimplementation_baseline(self):
         ticket, _ = self.tracked('Delivery', 'DEM-T-001')
         self.base = self.head
