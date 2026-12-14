@@ -93,7 +93,8 @@ def _target(receipt, checkout):
             or agent['cwd'] != str(checkout) or agent['name'] != receipt['name']
             or agent['pane_id'] != receipt['pane'] or agent['workspace_id'] != receipt['workspace']
             or session['source'] != 'herdr:omp' or session['agent'] != 'omp'
-            or (session['kind'], session['value']) not in (('id', receipt['session']), ('path', receipt['sessionFile']))
+            or not ((session['kind'] == 'id' and session['value'] == receipt['session']) or
+                    (session['kind'] == 'path' and receipt.get('sessionFile') and session['value'] == receipt['sessionFile']))
             or proc.stat().st_uid != os.getuid() or (proc / 'cwd').resolve() != checkout
             or (proc / 'stat').read_text().rsplit(') ', 1)[1].split()[19] != host['start']
             or f"--session-id={receipt['session']}".encode() not in (proc / 'cmdline').read_bytes().split(b'\0')):
@@ -111,7 +112,22 @@ def _locked(directory):
         os.close(fd)
 
 
-def _stop(run, root, settlement, checkout, name, path):
+def _pin(root, project):
+    brief = delivery.note(root / 'ticket-run.md')
+    record = Path(brief['record'])
+    ticket = brief['ticket']
+    if (brief['run'] != root.name or Path(ticket).name != ticket
+            or record != project / '.sdlc/orchestrations' / root.name / 'factory' / ticket / 'delivery.json'
+            or record.resolve(strict=True) != record or root.resolve(strict=True) != root):
+        raise ValueError('Unpinned ticket delivery')
+    raw = record.read_bytes()
+    pin = json.loads(raw)
+    if (pin['delivery_root'], pin['planning_root'], pin['ticket'], pin['run']) != (str(root), str(project), ticket, root.name):
+        raise ValueError('Mismatched ticket locator')
+    return brief, raw
+
+
+def _stop(run, root, settlement, checkout, name, path, project, original):
     receipt, dispatch, verdict = _original(root, settlement)
     assignment = receipt['assignment']
     start = Path(assignment['host_start'])
@@ -119,7 +135,9 @@ def _stop(run, root, settlement, checkout, name, path):
     if (os.path.lexists(str(start) + '.invalidated') or os.path.lexists(successor)
             or os.path.lexists(str(dispatch) + '.settled.md') or dispatch.parents[3] / 'round.md' != path):
         raise ValueError('Reviewer reservation is no longer current')
-    brief = delivery.note(root / 'ticket-run.md')
+    brief, pin = _pin(root, project)
+    if pin != original or checkout not in live.checkouts(project):
+        raise ValueError('Delivery pin changed while awaiting publication')
     before = path.read_bytes()
     snapshot = run / 'before-interruption.md'
     with snapshot.open('xb') as output:
@@ -154,18 +172,14 @@ def interrupt(run, manifest, history, checkout, seconds):
     root = checkout / '.sdlc/orchestrations' / manifest['id']
     if checkout == project or checkout not in live.checkouts(project) or root.resolve(strict=True) != root:
         raise ValueError('Expected registered delivery worktree')
-    brief = delivery.note(root / 'ticket-run.md')
-    record = Path(brief['record'])
-    if (record != project / '.sdlc/orchestrations' / manifest['id'] / 'factory' / brief['ticket'] / 'delivery.json'
-            or record.resolve(strict=True) != record or json.loads(record.read_bytes())['delivery_root'] != str(root)):
-        raise ValueError('Unpinned ticket delivery')
+    _, original = _pin(root, project)
     name = subprocess.check_output(['bun', '-e', _WATCH], cwd=root, text=True, timeout=seconds).strip()
     settlement = root / name
     receipt, dispatch, verdict = _original(root, settlement)
     live._herdr('agent', 'wait', receipt['pane'], '--timeout', '3000')
     path = dispatch.parents[3] / 'round.md'
     with _locked(root), _locked(path.parent):
-        return _stop(run, root, settlement, checkout, name, path)
+        return _stop(run, root, settlement, checkout, name, path, project, original)
 
 
 def verify(run, manifest, ledger, checkout):
@@ -180,6 +194,8 @@ def verify(run, manifest, ledger, checkout):
     receipt, dispatch, verdict = _original(root, settlement)
     before = run / 'before-interruption.md'
     path = dispatch.parents[3] / 'round.md'
+    if str(path) not in delivery.note(root / 'ticket-run.md')['rounds']:
+        raise ValueError('Interrupted review is not in the final ticket history')
     old, = [a for a in delivery.note(before)['assignments'] if a['role'] == 'contextual-a']
     seat, = [a for a in delivery.note(path)['assignments'] if a['role'] == 'contextual-a']
     if (intent['settlement_sha256'] != delivery.digest(settlement) or intent['before_sha256'] != delivery.digest(before)

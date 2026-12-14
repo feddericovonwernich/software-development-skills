@@ -46,6 +46,21 @@ def current(manifest, checkout):
         raise ValueError('Missing pinned delivery attempt')
     for i, (attempt, owner) in enumerate(zip(attempts, brief['ownership'], strict=True), 1):
         handoff = attempt['handoff']
+        dispatch = note(attempt['dispatch'])
+        outcome = note(attempt['outcome'])
+        claim = json.loads(Path(attempt['dispatch'] + '.launch.json').read_bytes())
+        report = note(handoff['report'])
+        end = brief['ownership'][i]['after_reports'] if i < len(attempts) else len(brief['reports'])
+        links = brief['reports'][owner['after_reports']:end]
+        if (not links or root / links[-1]['path'] != Path(handoff['report']) or links[-1]['sha256'] != handoff['report_sha256']
+                or any(dispatch[k] != attempt[k] for k in ('run', 'ticket', 'record', 'attempt', 'assignment', 'outcome', 'orchestrator'))
+                or any(claim[k] != attempt[k] for k in ('dispatch', 'record', 'outcome'))
+                or claim['name'] != owner['owner'] or attempt['run'] != manifest['id']
+                or any(outcome[k] != attempt[k] for k in ('run', 'ticket', 'record', 'attempt', 'assignment', 'dispatch', 'outcome', 'dispatch_sha256'))
+                or any(outcome[k] != handoff[k] for k in ('report', 'report_sha256', 'claim_sha256'))
+                or any(report[k] != outcome[k] for k in ('run', 'ticket', 'record', 'status', 'writer'))
+                or outcome['status'] != handoff['outcome_status'] or outcome['writer'] != owner['owner']):
+            raise ValueError('Handoff is outside its ownership or report boundary')
         if (attempt['attempt'] != i or owner['attempt'] != i or owner['owner'] != attempt['orchestrator']
                 or owner['dispatch'] != attempt['dispatch'] or handoff['delivery_root'] != str(root)
                 or attempt['record'] != brief['record'] or attempt['ticket'] != brief['ticket']

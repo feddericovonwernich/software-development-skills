@@ -38,6 +38,8 @@ class RecoveryTest(unittest.TestCase):
             def save(path, *seats):
                 path.write_text('---\n' + json.dumps(dict(assignments=seats)) + '\n---\n')
             save(before, seat)
+            brief = root / 'ticket-run.md'
+            brief.write_text('---\n' + json.dumps({'rounds': [str(folder / 'round.md')]}) + '\n---\n')
             ledger = [dict(kind='interrupt_intent', time='t', settlement=str(settlement.relative_to(root)),
                            checkout=str(checkout), before_sha256=digest(before), settlement_sha256=digest(settlement),
                            verdict_sha256=digest(verdict), publication_sha256=digest(verdict.with_name('verdict.md.receipt.json'))),
@@ -50,6 +52,11 @@ class RecoveryTest(unittest.TestCase):
                     fault.verify(checkout, {}, ledger, checkout)
                 save(folder / 'round.md', accepted)
                 check()
+                linked = brief.read_text()
+                brief.write_text('---\nrounds: []\n---\n')
+                with self.assertRaisesRegex(ValueError, 'final ticket history'):
+                    check()
+                brief.write_text(linked)
                 receipt = verdict.with_name('verdict.md.receipt.json')
                 receipt.write_text(json.dumps(publication, indent=2))
                 with self.assertRaisesRegex(ValueError, 'recover'):
