@@ -6,6 +6,7 @@ import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { installRetirement, workerPrompt } from './retirement';
+import { agentName } from './records';
 
 const env = { ...process.env }, argv = process.argv;
 let dir: string;
@@ -37,7 +38,7 @@ function worker(options: { mode?: string; component?: string; resumed?: boolean;
     writeFileSync(outcome, 'published');
   }
   if (options.existing) publish();
-  const agent = { name, pane_id: pane, workspace_id: 'w1', focused: false, agent_status: 'done',
+  const agent = { name: agentName(name, pane), pane_id: pane, workspace_id: 'w1', focused: false, agent_status: 'done',
     agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'path', value: file } };
   const state = { session: String(session), file, pending: false, idle: true, draft: '', exits: 0, code: 0, key: () => {} };
   const ctx = { agent: { kind: 'main' }, hasUI: true, isIdle: () => state.idle, hasPendingMessages: () => state.pending,

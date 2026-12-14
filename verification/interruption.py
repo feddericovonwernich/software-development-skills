@@ -2,6 +2,7 @@
 import base64
 from contextlib import contextmanager
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -96,8 +97,10 @@ def _target(receipt, checkout):
     proc = Path('/proc') / str(pid)
     agent = live._herdr('agent', 'get', receipt['pane'])['agent']
     session = agent['agent_session']
+    key = json.dumps([receipt['name'], receipt['pane']], separators=(',', ':')).encode()
+    alias = receipt['name'][:19] + '-' + hashlib.sha256(key).hexdigest()[:12]
     if (agent['focused'] is not False or agent['agent_status'] not in ('done', 'idle')
-            or agent['cwd'] != str(checkout) or agent['name'] != receipt['name']
+            or agent['cwd'] != str(checkout) or agent['name'] != alias
             or agent['pane_id'] != receipt['pane'] or agent['workspace_id'] != receipt['workspace']
             or session['source'] != 'herdr:omp' or session['agent'] != 'omp'
             or not ((session['kind'] == 'id' and session['value'] == receipt['session']) or

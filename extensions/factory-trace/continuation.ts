@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
-import { digest, fingerprint, id, ordinal } from './records';
+import { agentName, digest, fingerprint, id, ordinal } from './records';
 
 export type ReviewParams = {
   name: string; assignment_id: string; attempt: string; gate: string; round: string; review_scope: string;
@@ -183,7 +183,7 @@ function reviewHost(start: Reservation) {
 
 function agentMatches(host: Host, agent: Identity) {
   const ref = agent.agent_session;
-  return agent.name === host.name && agent.pane_id === host.pane && agent.workspace_id === host.workspace &&
+  return agent.name === agentName(host.name, host.pane) && agent.pane_id === host.pane && agent.workspace_id === host.workspace &&
     ['idle', 'done'].includes(agent.agent_status) && ref?.source === 'herdr:omp' && ref.agent === 'omp' &&
     ((ref.kind === 'id' && ref.value === host.session) || (ref.kind === 'path' && Boolean(host.sessionFile) && ref.value === host.sessionFile));
 }

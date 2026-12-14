@@ -31,6 +31,8 @@ For a new or resumed brief, use `factory --root WORKTREE run brief RECORD --body
 
 ## Dispatch and review
 
+Use the returned `pane` for Herdr waits and reads. `name` identifies the assignment writer, not the live Herdr alias.
+
 For authored text such as an architecture proposal or staged test plan, request `factory_submit_outcome` with `evidence_content`. No draft write is needed. If drafts or test sources are needed, authorize the `scratch_dir` returned by `dispatch prepare` and `factory_assignment_context`, not the protected round evidence directory.
 
 Complete shared risk/capability preflight, including attribution, isolated fresh context and separate commit/push/PR authorizations. Record agent kinds, run identity and pane ownership. Use the [telemetry contract](../sdlc-orchestrator/references/telemetry.md); missing trace propagation or readiness leaves the affected gate open. Do not assume a pane or idle agent proves submission or approval.

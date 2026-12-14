@@ -4,7 +4,7 @@ import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-ho
 import { W3CTraceContextPropagator } from '@opentelemetry/core';
 import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import { fileURLToPath } from 'node:url';
-import { digest, emit, emitWorkflowRecord, fingerprint, id, ordinal } from './records';
+import { agentName, digest, emit, emitWorkflowRecord, fingerprint, id, ordinal } from './records';
 import { installAccessAudit } from './access';
 import { installWriteGuard } from './write-guard';
 import { randomUUID } from 'node:crypto';
@@ -51,7 +51,7 @@ async function startAgent(pane: string, name: string, command: string): Promise<
       const info: { result: { agent: { agent_status: string } } } = JSON.parse(await herdr(['agent', 'get', pane]));
       if (info.result.agent.agent_status === 'blocked') throw new Error('Worker is blocked during startup');
       if (info.result.agent.agent_status === 'idle' || info.result.agent.agent_status === 'done') {
-        await herdr(['agent', 'rename', pane, name]);
+        await herdr(['agent', 'rename', pane, agentName(name, pane)]);
         return;
       }
     } catch (error) {
@@ -661,7 +661,7 @@ export default function (pi: ExtensionAPI) {
           await startAgent(pane, params.name, `exec env ${env.map(quote).join(' ')} ${quote(wrapper)}${model} --append-system-prompt ${quote(instructions)}`);
           promptAttempted = true;
           prompting();
-          await herdr(['agent', 'prompt', params.name, prompt(params.dispatch)]);
+          await herdr(['agent', 'prompt', pane, prompt(params.dispatch)]);
           return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, ticket: params.ticket, workspace, pane, worktree, delivery }) }] };
         } catch (error) {
           throw new Error(`Ticket ${params.ticket} in workspace ${workspace}, pane ${pane}, worktree ${worktree}: ${detail(error)}${promptAttempted ? '; inspect before retrying' : '; workspace and worktree preserved'}`);
