@@ -13,6 +13,7 @@ import { continueReview, installReviewWorker, prepareReview, recordReviewNotSubm
 import type { Reservation, ReviewParams } from './continuation';
 import { installWorkerTools } from './worker-tools';
 import { installRetirement, workerPrompt } from './retirement';
+import { installContinuity, recordLaunchHost } from './continuity';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const wrapper = `${root}bin/software-factory-omp`;
@@ -43,16 +44,17 @@ function parentTrace(): string {
   return carrier.traceparent;
 }
 
-async function startAgent(pane: string, name: string, command: string): Promise<void> {
+async function startAgent(pane: string, name: string, command: string) {
   await herdr(['pane', 'run', pane, command]);
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     try {
-      const info: { result: { agent: { agent_status: string } } } = JSON.parse(await herdr(['agent', 'get', pane]));
+      const info: { result: { agent: NonNullable<Parameters<typeof recordLaunchHost>[3]> } } =
+        JSON.parse(await herdr(['agent', 'get', pane]));
       if (info.result.agent.agent_status === 'blocked') throw new Error('Worker is blocked during startup');
       if (info.result.agent.agent_status === 'idle' || info.result.agent.agent_status === 'done') {
         await herdr(['agent', 'rename', pane, agentName(name, pane)]);
-        return;
+        return info.result.agent;
       }
     } catch (error) {
       if (!(error instanceof Error) || !error.message.includes('agent_not_found')) throw error;
@@ -115,10 +117,16 @@ async function hasStructuredPrefix(path: string): Promise<boolean> {
 }
 
 async function ticketCommand(cwd: string, ...args: string[]): Promise<Record<string, unknown>> {
+  const signal = AbortSignal.timeout(60_000);
   const proc = Bun.spawn(['python3', factory, '--root', cwd, ...args],
-    { env: process.env, stdout: 'pipe', stderr: 'pipe', signal: AbortSignal.timeout(10_000) });
+    { env: process.env, stdout: 'pipe', stderr: 'pipe', signal });
   const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-  if (code !== 0) throw new Error(`Ticket dispatch inspection failed: ${stderr.trim() || stdout.trim()}`);
+  const operation = args.slice(0, 2).join(' ');
+  if (signal.aborted) throw new Error(`Ticket ${operation} timed out after 60s. ${
+    args[1] === 'reserve-ticket' || args[1] === 'handover'
+      ? 'Reservation or ownership transfer uncertain; reconcile the existing claim and pin before retrying.'
+      : 'This inspection did not reserve or transfer the ticket; earlier launch steps may already have run.'}`);
+  if (code !== 0) throw new Error(`Ticket ${operation} failed: ${stderr.trim() || stdout.trim()}`);
   const response = JSON.parse(stdout);
   if (!response.ok || !response.data || typeof response.data !== 'object') throw new Error('Invalid ticket dispatch inspection result');
   return response.data;
@@ -280,6 +288,7 @@ export default function (pi: ExtensionAPI) {
   let workerSpan: Span | undefined;
   const component = process.env.SOFTWARE_FACTORY_COMPONENT ?? (traceparent ? 'worker' : 'factory_orchestrator');
   installWriteGuard(pi, component);
+  installContinuity(pi, factory, component);
   if (component === 'factory_orchestrator' && process.env.SOFTWARE_FACTORY_CUSTOMER_CHANNEL === 'message') {
     pi.on('tool_call', event => {
       if (event.toolName === 'ask') {
@@ -408,10 +417,16 @@ export default function (pi: ExtensionAPI) {
         const { name, assignment_id, attempt, gate, round, review_scope, review_binding_id, verdict } = inspected;
         const expected = await checkRoundDispatch(ctx.cwd, { ...inspected, dispatch });
         if (expected.round !== inspected.round_record) throw new Error('Unexpected contextual round');
+        let host: Parameters<typeof recordLaunchHost>[3];
         const result = await continueReview(ctx.cwd, { name, assignment_id, attempt, gate, round, review_scope,
           review_binding_id, dispatch, verdict, ...reviewPacket(inspected, {}) },
-          async pane => JSON.parse(await herdr(['agent', 'get', pane])).result.agent,
+          async pane => {
+            const agent = JSON.parse(await herdr(['agent', 'get', pane])).result.agent;
+            host = agent;
+            return agent;
+          },
           async (assignment, pane) => observeLaunch(reviewAttributes(assignment), async prompting => {
+            recordLaunchHost(dispatch, pane, process.env.HERDR_WORKSPACE_ID!, host);
             prompting();
             try { await herdr(['agent', 'prompt', agentName(name, pane), reviewPrompt(assignment)]); }
             catch (error) { throw new Error(`Contextual reviewer ${name}: ${detail(error)}; inspect before retrying`); }
@@ -524,8 +539,9 @@ export default function (pi: ExtensionAPI) {
         const target = { name: params.name, pane, session, workspace: process.env.HERDR_WORKSPACE_ID! };
         let promptAttempted = false;
         try {
-          await startAgent(pane, params.name, command);
+          const agent = await startAgent(pane, params.name, command);
           if (review) verifyReviewHost(review, target, JSON.parse(await herdr(['agent', 'get', pane])).result.agent);
+          if (dispatchDigest) recordLaunchHost(params.dispatch, pane, target.workspace, agent, session);
           promptAttempted = true;
           prompting();
           const message = review ? reviewPrompt(review.assignment) :
@@ -674,7 +690,9 @@ export default function (pi: ExtensionAPI) {
             `After Done use assignment submit-ticket RECORD --body FILE; for blockers use assignment block-ticket. Never write the outcome directly. ` +
             `Other planning writes only: authorized assigned ticket updates, question create and own assignment feedback file. ` +
             `Do not edit factory records or other tickets. Checkout access: ${JSON.stringify(delivery.access)}`;
-          await startAgent(pane, params.name, `exec env ${env.map(quote).join(' ')} ${quote(wrapper)}${model} --append-system-prompt ${quote(instructions)}`);
+          const session = randomUUID();
+          const agent = await startAgent(pane, params.name, `exec env ${env.map(quote).join(' ')} ${quote(wrapper)}${model} ${quote(`--session-id=${session}`)} --append-system-prompt ${quote(instructions)}`);
+          recordLaunchHost(planned.dispatch, pane, workspace, agent, session);
           promptAttempted = true;
           prompting();
           await herdr(['agent', 'prompt', agentName(params.name, pane), prompt(params.dispatch)]);
