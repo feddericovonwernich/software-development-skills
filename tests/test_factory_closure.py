@@ -187,7 +187,11 @@ class FactoryClosureTest(HandoffFixture):
         self.check('light', [final], status=1)
 
     def test_checklist_without_invented_worker(self):
+        self.final[0]['proof'] = self.baseline_proof(self.final[1])
         final = self.review('final', mode='light', checklist=True)
+        dispatch = metadata(Path(final['path']))['assignments'][0]['dispatch']
+        sources = self.factory('assignment', 'context', dispatch)['review_sources']
+        self.assertNotIn('Predecessor', json.dumps(sources))
         checklist = self.check('checklist', [final])
         prepared = self.prepare_closure(self.checks[1:])
         self.assertEqual(self.factory('closure', 'check', prepared['manifest'])['mode'], 'checklist')
@@ -852,6 +856,7 @@ class FactoryClosureTest(HandoffFixture):
                             dict(name='baseline', revision=self.base, status='passed', evidence=shared['path']),
                             dict(name='replay', revision=self.head, status='passed', evidence=shared['path'])])
         self.final[0]['evidence'].extend([prior, shared])
+        self.final[0].update(proof=self.baseline_proof(prior), baseline_revision=self.first)
         final = self.review('final', mode='light')
         seat = metadata(Path(final['path']))['assignments'][0]
         context = self.factory('assignment', 'context', seat['dispatch'])

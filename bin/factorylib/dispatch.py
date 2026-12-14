@@ -83,6 +83,7 @@ def review_sources(paths, root, inputs):
 
 def _evidence_roles(fields, inputs, verified, observations):
     """Follow copied baseline bytes, but keep candidate eligibility path-specific."""
+    from .gate import matches_baseline
     labels = {}
     copies = {}
     for item in inputs['evidence']:
@@ -98,7 +99,7 @@ def _evidence_roles(fields, inputs, verified, observations):
             return
         for item in source['evidence']:
             checks = [name for name in ('baseline_setup', 'baseline') if proof.get(name + '_evidence') == item['path']]
-            if checks:
+            if checks and (source is not inputs or matches_baseline(observations, item['sha256'], revision)):
                 for path in copies.get(item['sha256'], ()):
                     purpose = f'({classification})' if 'baseline' in checks else '(setup only)'
                     labels.setdefault(path, []).append(f"Predecessor {revision} {purpose}: {', '.join(checks)}")
@@ -106,7 +107,7 @@ def _evidence_roles(fields, inputs, verified, observations):
     for (gate, scope), prior in verified.items():
         if gate == 'tests' and scope != 'plan':
             baseline(prior['inspection']['inputs'], scope)
-    if fields['gate'] in ('tests', 'final') and fields['scope'] != 'plan':
+    if fields['gate'] in ('tests', 'final') and fields['scope'] != 'plan' and not fields.get('checklist'):
         baseline(inputs, fields['scope'])
     for digest, paths in copies.items():
         for revision in observations['baselines'].get(digest, ()):
