@@ -80,7 +80,8 @@ test('settled coordinator waits on structured child state and then only notifies
 test('stale ticket session, pending user input and uncertain states never wake the coordinator', async () => {
   const w = coordinator('ticket_orchestrator');
   Object.assign(process.env, { SOFTWARE_FACTORY_DELIVERY_RECORD: '/pin', SOFTWARE_FACTORY_ATTEMPT: '2' });
-  const data = { coordinator: 'done', ticket_attempt: 2, state: 'attention',
+  const data = { coordinator: 'done', coordinator_pane: 'w1:p1', coordinator_session: { id: 'factory-1' },
+    ticket_attempt: 2, state: 'attention',
     workers: [{ assignment: 'author-1', attempt: 1, state: 'interrupted', action: 'reconcile_publication' }] };
   let pending = Promise.withResolvers<typeof data>();
   let signal: AbortSignal | undefined;
@@ -99,6 +100,7 @@ test('stale ticket session, pending user input and uncertain states never wake t
     await setImmediate();
     expect(w.notices).toEqual([]);
   }
+  w.state.session = 'factory-1';
   for (const override of [{ ticket_attempt: 1 }, { coordinator: 'unknown' }, { state: 'blocked' }, {}]) {
     pending = Promise.withResolvers<typeof data>();
     w.end();
@@ -182,6 +184,41 @@ test('an immutable ready receipt triggers one same-session turn, even across res
     restarted.end();
     await setImmediate();
     expect(restarted.messages).toEqual([]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('only the launched ticket pane and session can claim a ready worker on the same pin', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ticket-wake-'));
+  try {
+    const dispatch = join(dir, 'dispatch'), outcome = join(dir, 'outcome'), receipt = join(dir, 'receipt');
+    writeFileSync(outcome, 'original');
+    writeFileSync(receipt, 'receipt');
+    const sha = (path: string) => new Bun.CryptoHasher('sha256').update(readFileSync(path)).digest('hex');
+    const wake = { dispatch, outcome, receipt, outcome_sha256: sha(outcome), receipt_sha256: sha(receipt) };
+    const report = async () => ({ coordinator: 'idle', coordinator_pane: 'w1:p1', ticket_attempt: 1,
+      coordinator_session: { id: 'owner', path: '/session.jsonl' }, state: 'attention',
+      workers: [{ assignment: 'author', attempt: 1, state: 'settled', action: 'validate_handoff', wake }] });
+    for (const [pane, session, file, expected] of [
+      ['w1:p2', 'other', '/other.jsonl', 0], ['w1:p2', 'owner', '/session.jsonl', 0],
+      ['w1:p1', 'other', '/session.jsonl', 0], ['w1:p1', 'owner', '/other.jsonl', 0],
+      ['w1:p1', 'owner', '/session.jsonl', 1],
+    ] as const) {
+      const w = coordinator('ticket_orchestrator');
+      Object.assign(process.env, { HERDR_PANE_ID: pane, SOFTWARE_FACTORY_DELIVERY_RECORD: '/pin', SOFTWARE_FACTORY_ATTEMPT: '1' });
+      w.state.session = session;
+      w.ctx.sessionManager.getSessionFile = () => file;
+      const agent = { pane_id: pane, workspace_id: 'w1', agent_status: 'idle',
+        agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: session } };
+      spyOn(Bun, 'spawn').mockImplementation((() => ({ exited: Promise.resolve(0),
+        stdout: JSON.stringify({ result: { agent } }) })) as typeof Bun.spawn);
+      installContinuity(w.pi, '/factory', w.component, report);
+      w.end();
+      await setImmediate();
+      expect(w.messages).toHaveLength(expected);
+    }
+    expect(JSON.parse(readFileSync(`${dispatch}.continuity.wake.json`, 'utf8')).session).toBe('owner');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

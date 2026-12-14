@@ -31,6 +31,7 @@ type Wake = { dispatch: string; outcome: string; outcome_sha256: string; receipt
 type Worker = { assignment: string; attempt: number; action?: string; state: string; runtime?: string; pane?: string; wake?: Wake };
 type Inspection = {
   coordinator: string; coordinator_pane?: string; ticket_attempt?: number; state?: string;
+  coordinator_session?: { id?: string; path?: string };
   tickets?: { ticket: string; attempt: number; action?: string; state: string; coordinator_pane?: string;
     coordinator?: string; delivery?: { workers: Worker[] }; wake?: Wake }[];
   workers?: Worker[];
@@ -141,9 +142,12 @@ export function installContinuity(pi: ExtensionAPI, factory: string, component: 
       ctx.isIdle() && ctx.hasPendingMessages() === false && ctx.ui.getEditorText() === '';
     const final = event.messages?.at(-1);
     void observe(factory, ctx.cwd, args, pane, signal).then(async data => {
-      if (!data || !['idle', 'done'].includes(data.coordinator) || !current() ||
-          (!record && data.coordinator_pane !== pane) ||
-          (component === 'ticket_orchestrator' && data.ticket_attempt !== Number(process.env.SOFTWARE_FACTORY_ATTEMPT ?? '1'))) return;
+      if (!data || !['idle', 'done'].includes(data.coordinator) || !current() || data.coordinator_pane !== pane) return;
+      if (component === 'ticket_orchestrator' || data.ticket_attempt !== undefined) {
+        const host = data.coordinator_session;
+        if (data.ticket_attempt !== Number(process.env.SOFTWARE_FACTORY_ATTEMPT ?? '1') ||
+            !(host?.id || host?.path) || (host.id && host.id !== session) || (host.path && host.path !== file)) return;
+      }
       const actions = record ? (['attention', 'unknown'].includes(data.state ?? '') ? (data.workers ?? [])
         .filter(worker => worker.action).map(w => ({ label: `${w.assignment}/${w.attempt}: ${w.action}`, wake: w.wake })) : [])
         : (data.tickets ?? []).filter(ticket => ticket.action).map(t => ({ label: `${t.ticket}/${t.attempt}: ${t.action}`, wake: t.wake }));

@@ -6,7 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from test_factory_handoff import HandoffFixture, digest
+from test_factory_handoff import HandoffFixture, digest, metadata
 import test_factory_journal as journal_fixture
 from test_factory_run_layout import RUN
 
@@ -156,11 +156,35 @@ class TicketContinuityTest(StructuredHerdr, HandoffFixture):
         claim, host = bind(pin['dispatch'], 'w2:p1', 'ticket-session')
         self.assertEqual(self.cli(*command)['tickets'][0]['state'], 'unknown')
         with patch.object(self, 'root', self.worktree):
-            self.cli('run', 'init', RUN, self.ticket, '--factory-run', self.factory, '--owner', 'original')
-        originals = {p: p.read_bytes() for p in (claim, host, record, self.factory)}
+            opened = self.cli('run', 'init', RUN, self.ticket, '--factory-run', self.factory, '--owner', 'original')
+        self.cli('ticket', 'transition', 'demo', self.ticket, '--to', 'In Progress', '--authorize',
+                 '--preflight', '--reason', 'Approved summary design')
+        delivery = Path(opened['delivery_root'])
+        with patch.object(self, 'root', self.worktree):
+            self.cli('run', 'route', record, '--mode', 'full', '--predecessor', 'absent',
+                     '--reason', 'No existing summary executable')
+            round_file = Path(self.cli('round', 'create', record, 'architecture', '1',
+                                       '--binding', 'a' * 64, '--decision', 'Design summary counts')['round'])
+            worker = self.cli('dispatch', 'prepare', round_file, 'author', '--assignment', 'design',
+                              '--attempt', '1', '--writer', 'designer', '--body', self.body)
+            launch = ('dispatch', 'reserve', worker['dispatch'], '--digest', worker['sha256'])
+            self.cli(*launch)
+            worker_claim, worker_host = bind(worker['dispatch'], 'w2:p2', 'design-session')
+            design = self.root / 'design.md'
+            design.write_text('Count entries with len(runs); an empty list returns zero.')
+            destination = (round_file.parent / 'evidence/design.md').relative_to(delivery)
+            evidence = self.cli('evidence', 'capture', record, design, destination)
+            fields = self.root / 'fields.json'
+            fields.write_text(json.dumps(dict(writer='designer', status='COMPLETE', evidence=[evidence])))
+            outcome = Path(worker['outcome'])
+            self.cli('artifact', 'publish', record, outcome.relative_to(delivery), '--fields', fields, '--body', design)
+        sender = agent('w2:p2', 'design-session', 'designer', 'done', self.worktree)
+        originals = {p: p.read_bytes() for p in (claim, host, record, self.factory, worker_claim, worker_host,
+                                                Path(worker['dispatch']), outcome, Path(str(outcome) + '.receipt.json'),
+                                                delivery / destination)}
 
         def observe(status):
-            self.observe(own, *([agent('w2:p1', 'ticket-session', 'original', status, self.worktree)] if status else []))
+            self.observe(own, sender, *([agent('w2:p1', 'ticket-session', 'original', status, self.worktree)] if status else []))
             data = self.cli(*command)
             self.assertEqual(data['coordinator'], 'idle')
             for path, before in originals.items():
@@ -173,11 +197,36 @@ class TicketContinuityTest(StructuredHerdr, HandoffFixture):
         interrupted = observe(None)
         self.assertEqual((interrupted['state'], interrupted['record'], interrupted['attempt']), ('interrupted', str(record), 1))
         self.assertEqual(interrupted['action'], 'reconcile_same_pin')
+        pending, = interrupted['delivery']['workers']
+        self.assertEqual(pending['publication'], 'ready')
+        self.assertNotIn('wake', pending)
         self.cli(*reserve, status=1)
+        observe('idle')
         with patch.object(self, 'root', self.worktree):
-            resumed = self.cli('run', 'resume-check', record)
+            self.cli(*launch, status=1)
+            resumed = self.cli('run', 'resume-check', record, status=1, violation='outcome_missing')
             self.assertEqual((resumed['record'], resumed['owner']), (str(record), 'original'))
-        self.assertEqual(observe('working')['state'], 'working')
+            inspection = self.cli('continuity', 'delivery', record)
+            self.assertEqual((inspection['coordinator_pane'], inspection['coordinator_session']),
+                             ('w2:p1', {'id': 'ticket-session'}))
+            ready, = inspection['workers']
+            self.assertEqual(ready['wake']['outcome_sha256'], digest(outcome))
+            self.assertEqual(ready['action'], 'validate_handoff')
+            identity = (round_file, ready['assignment'], str(ready['attempt']))
+            validated = self.cli('handoff', 'validate', *identity)
+            self.assertEqual(validated['outcome']['evidence'], [evidence])
+            self.cli('handoff', 'accept', *identity, '--writer', ready['writer'], '--digest', validated['sha256'])
+            accepted, = metadata(round_file)['assignments']
+            self.assertEqual(accepted['outcome_sha256'], digest(outcome))
+            checked = self.cli('run', 'resume-check', record)
+            self.assertEqual(checked['ownership'], resumed['ownership'])
+            self.assertEqual(checked['rounds'][0]['assignments'][0]['launchState'], 'accepted')
+            self.assertEqual(list(delivery.rglob('*.launch.json')), [worker_claim])
+            self.assertEqual(list(record.parent.glob('*.launch.json')), [claim])
+        settled, = observe('idle')['delivery']['workers']
+        self.assertEqual(settled['publication'], 'accepted')
+        self.assertNotIn('wake', settled)
+        self.assertIsNone(settled['action'])
 
         identity = (self.factory, RUN, self.ticket)
         self.cli('question', 'create', *identity, '--assignment', pin['assignment'],
@@ -189,6 +238,8 @@ class TicketContinuityTest(StructuredHerdr, HandoffFixture):
                  '--writer', pin['writer'], '--body', self.body)
         self.assertEqual(observe('idle')['state'], 'idle')
 
+        self.cli('ticket', 'transition', 'demo', self.ticket, '--to', 'Blocked', '--authorize',
+                 '--reason', 'Missing baseline')
         with patch.object(self, 'root', self.worktree):
             self.cli('assignment', 'block-ticket', record, '--attempt', '1', '--body', self.body)
         handoff = observe('done')

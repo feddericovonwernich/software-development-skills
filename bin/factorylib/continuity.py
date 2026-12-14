@@ -95,7 +95,7 @@ def _host(snapshot, dispatch, claim_sha, writer):
         match = _PANE.fullmatch(pane)
         if (not match or host['workspace'] != match[1] or host['claim_sha256'] != claim_sha
                 or host['dispatch_sha256'] != _sha(_file(Path(dispatch)))):
-            return 'unknown', None
+            return 'unknown', None, None
         refs = []
         for kind in ('id', 'path'):
             value = host.get(kind)
@@ -103,10 +103,10 @@ def _host(snapshot, dispatch, claim_sha, writer):
                 refs.append((kind, value))
         if refs:
             fingerprint = _sha(json.dumps([writer, pane], separators=(',', ':')).encode())[:12]
-            return _runtime(snapshot, pane, refs, name=f'{writer[:19]}-{fingerprint}'), pane
+            return _runtime(snapshot, pane, refs, name=f'{writer[:19]}-{fingerprint}'), pane, dict(refs)
     except (Failure, KeyError, OSError, UnicodeError, ValueError, TypeError):
         pass
-    return 'unknown', None
+    return 'unknown', None, None
 
 
 def _original_exists(path):
@@ -133,7 +133,7 @@ def _worker(snapshot, item, entries, round_path):
         if state == 'settled':
             return dict(data, state='settled', publication='retired')
         claim = _claim(entry)
-        runtime, pane = _host(snapshot, dispatch, claim, entry['writer']) if claim else ('unclaimed', None)
+        runtime, pane, _ = _host(snapshot, dispatch, claim, entry['writer']) if claim else ('unclaimed', None, None)
         data.update(runtime=runtime, pane=pane)
         if _original_exists(outcome):
             metadata, digest = _validate(round_path, item['assignment'], item['attempt'])
@@ -238,8 +238,8 @@ def _ticket(snapshot, scope, entry):
         if (scope.attempt == 1 and os.path.lexists(record)) or _original_exists(Path(outcome)) or 'handoff' in entry:
             return dict(data, state='unknown', reason='Pin or outcome exists without its launch claim')
         return dict(data, state='prepared')
-    coordinator, pane = _host(snapshot, dispatch, _sha(_file(claim)), ticket['orchestrator'])
-    data.update(coordinator=coordinator, coordinator_pane=pane)
+    coordinator, pane, session = _host(snapshot, dispatch, _sha(_file(claim)), ticket['orchestrator'])
+    data.update(coordinator=coordinator, coordinator_pane=pane, coordinator_session=session)
     opened = layout('open', record) if _original_exists(Path(record)) else None
     if _original_exists(Path(outcome)):
         if not opened:
@@ -329,10 +329,13 @@ def inspect(args):
                 delivery = _delivery(opened, snapshot, coordinator, ticket_attempt=attempt)
                 for worker in delivery['workers']:
                     worker.pop('wake', None)
-            return dict(delivery, ticket_attempt=attempt, ticket_state=observation['state'])
+            return dict(delivery, ticket_attempt=attempt, ticket_state=observation['state'],
+                        coordinator_pane=observation.get('coordinator_pane'),
+                        coordinator_session=observation.get('coordinator_session'))
+        pane = os.environ.get('HERDR_PANE_ID')
         if os.environ.get('SOFTWARE_FACTORY_DELIVERY_RECORD') == opened['record']:
-            coordinator = _runtime(snapshot, os.environ.get('HERDR_PANE_ID'), cwd=args.root)
-        return _delivery(opened, snapshot, coordinator)
+            coordinator = _runtime(snapshot, pane, cwd=args.root)
+        return dict(_delivery(opened, snapshot, coordinator), coordinator_pane=pane)
 
 
 def register(parser):
