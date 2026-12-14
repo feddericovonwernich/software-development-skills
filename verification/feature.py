@@ -89,7 +89,13 @@ _PROTOCOL = (
      'OK\nERROR\nERROR\nERROR\nERROR\nERROR\nERROR\nERROR\nERROR\nERROR\nERROR\n4\n',
      'OK\nERROR\nERROR\nERROR\nERROR\nOK\nERROR\nERROR\nERROR\nERROR\n2\n4\n'),
 )
-CASES = tuple((name, commands, expected) for name, commands, _, expected in _PROTOCOL)
+BASELINE_CASES = tuple((name, commands, expected) for name, commands, _, expected in _PROTOCOL)
+# The legacy executable cannot parse or print these values; that crash isn't a valid RED.
+_LARGE = '1' + '0' * len(_NINES)
+CASES = BASELINE_CASES + (
+    ('large_receipt', f'receive {_LARGE}\nstock\navailable\nreserve {_LARGE}\navailable\nrelease {_LARGE}\nstock\n',
+     f'OK\n{_LARGE}\n{_LARGE}\nOK\n0\nOK\n{_LARGE}\n'),
+)
 
 
 def reproduced(results):

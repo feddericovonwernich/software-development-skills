@@ -145,7 +145,7 @@ for line in sys.stdin:
     if not args and cmd in ('stock', 'available'):
         print(Decimal(free + held if cmd == 'stock' else free))
         continue
-    n = int(args[0]) if len(args) == 1 and args[0].isdecimal() else 0
+    n = int(Decimal(args[0])) if len(args) == 1 and args[0].isdecimal() else 0
     if not n:
         print('ERROR')
         continue
@@ -173,7 +173,12 @@ for line in sys.stdin:
             result = self.command('accept', checkout=project)
         self.assertFalse(result['passed'])
         cases = json.loads((run / result['evidence']).read_text())['cases']
-        self.assertEqual([c['case'] for c in cases if not c['passed']], ['carry'])
+        self.assertEqual([c['case'] for c in cases if not c['passed']], ['carry', 'large_receipt'])
+        script.write_text(candidate.replace('int(Decimal(args[0]))', 'int(args[0])'))
+        ex.git(project, 'commit', '-qam', 'Cap only the input length')
+        result = self.command('accept', checkout=project)
+        cases = json.loads((run / result['evidence']).read_text())['cases']
+        self.assertEqual([c['case'] for c in cases if not c['passed']], ['large_receipt'])
         for command, limit, failure in [('ship', 'free', 'protected'), ('release', 'held', 'overrelease')]:
             with self.subTest(command=command):
                 script.write_text(candidate.replace(f"'{command}' and n <= {limit}", f"'{command}' and n <= free + held"))

@@ -29,7 +29,8 @@ def accept(run, scenario, checkout, *, baseline=False):
     results = []
     overrides = getattr(scenario, 'ENV', None)
     env = {**os.environ, **overrides} if overrides else None
-    for name, text, expected in scenario.CASES:
+    cases = getattr(scenario, 'BASELINE_CASES', scenario.CASES) if baseline else scenario.CASES
+    for name, text, expected in cases:
         try:
             result = subprocess.run(
                 ["python3", scenario.SCRIPT], cwd=checkout, input=text.encode("utf-8"),
