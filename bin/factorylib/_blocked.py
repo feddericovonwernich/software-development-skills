@@ -35,10 +35,18 @@ def _report(opened, brief, fields, body):
             require_linked_report(root, brief)
             if number != len(links) or boundary != len(brief['rounds']):
                 raise Failure('invalid_report', 'The blocked report is no longer current')
+            if 'preflight_ticket_sha256' in report:
+                fields['preflight_ticket_sha256'] = report['preflight_ticket_sha256']
             publish_or_recover(root / links[-1]['path'], render(fields, body))
             return links[-1]
     if Path(fields['outcome']).exists():
         raise Failure('original_mismatch', 'Ticket outcome already exists without a linked blocked report')
+    if brief.get('planning') and all(load_note(Path(p))[0]['gate'] == 'inputs' for p in brief['rounds']):
+        path = Path(brief['planning']['path'])
+        if path.is_file() and not path.is_symlink():
+            raw = path.read_bytes()
+            if load_note(path, raw=raw)[0].get('status') == 'Ready':
+                fields['preflight_ticket_sha256'] = hashlib.sha256(raw).hexdigest()
     return _publish_report(opened, _report_name(len(links) + 1), fields, body)
 
 
@@ -70,12 +78,6 @@ def block_ticket(args):
         if _launch(ticket['dispatch'], expected) != (True, False):
             raise Failure('launch_claim_invalid', 'Expected the original matching ticket launch claim')
         fields = _fields(ticket, evidence)
-        if brief.get('planning') and all(load_note(Path(p))[0]['gate'] == 'inputs' for p in brief['rounds']):
-            path = Path(brief['planning']['path'])
-            if path.is_file() and not path.is_symlink():
-                raw = path.read_bytes()
-                if load_note(path, raw=raw)[0].get('status') == 'Ready':
-                    fields['preflight_ticket_sha256'] = hashlib.sha256(raw).hexdigest()
         link = _report(opened, brief, fields, body)
         fields.update(report=str(root / link['path']), report_sha256=link['sha256'])
         digest = publish_or_recover(Path(ticket['outcome']), render(fields, body))

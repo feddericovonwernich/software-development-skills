@@ -247,8 +247,15 @@ def inspect_ticket(args, *, draft_fields=None):
         fields = draft_fields if draft_fields is not None else load_note(Path(ticket['dispatch']))[0]
         planning = planning_requirements(opened)
         brief = Path(opened['ticket_run'])
-        if brief.is_file() and load_note(brief)[0].get('planning') != planning:
-            raise Failure('invalid_resume', 'Planning ticket differs from the pinned brief')
+        if brief.is_file():
+            state, _ = load_note(brief)
+            if state.get('planning') != planning:
+                raise Failure('invalid_resume', 'Planning ticket differs from the pinned brief')
+            if state.get('reports') and 'resume_outcome_sha256' not in fields:
+                from .artifact import current_report
+                report = current_report(opened, state)
+                if report and 'preflight_ticket_sha256' in report:
+                    raise Failure('invalid_resume', 'Preflight replacement requires the original blocked outcome digest')
         if ('resume_outcome_sha256' in fields or
                 planning and load_note(Path(planning['path']))[0].get('status') == 'Blocked'):
             blocked_resume(opened, fields.get('resume_outcome_sha256'),
