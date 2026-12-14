@@ -16,8 +16,8 @@ from .assignment import blocked_resume
 from .core import Failure, component, result
 
 
-def _publish_lock(parent, staging):
-    # Plain rename can silently replace an empty lock created outside our flock.
+def _publish_lock(parent, staging, name=b'owner.lock'):
+    # Plain rename can silently replace an empty directory created outside our flock.
     import ctypes
     import errno
 
@@ -25,9 +25,9 @@ def _publish_lock(parent, staging):
     if rename is None:
         raise Failure('unsupported_platform', 'Atomic scheduling ownership requires Linux renameat2')
     rename_noreplace = 1
-    if rename(parent, os.fsencode(staging), parent, b'owner.lock', rename_noreplace):
+    if rename(parent, os.fsencode(staging), parent, name, rename_noreplace):
         error = ctypes.get_errno()
-        if error == errno.EEXIST:
+        if error == errno.EEXIST and name == b'owner.lock':
             raise Failure('schedule_locked', 'Existing owner.lock; reconcile ownership before scheduling')
         raise OSError(error, os.strerror(error))
 
@@ -263,6 +263,21 @@ def inspect(args):
         judgments.extend(pending)
     if resumed:
         judgments.append('Verify the old writer cannot act, the blocker is resolved and replacement is authorized.')
+    from .recovery import _read, eligible as adopted, store
+    base = store(args.root, create=False)
+    recoveries = {}
+    if base and os.path.lexists(base / 'recovery'):
+        folder = base / 'recovery'
+        if folder.is_symlink():
+            raise Failure('invalid_recovery', 'Unsafe recovery ledger')
+        for path in folder.iterdir():
+            state = _read(path)
+            recoveries[path.name] = state
+            if state['state'] in ('held', 'preserved'):
+                for event in state['source']['holds']:
+                    if event['state'] != 'resolved':
+                        effects, unknown = _effects(event.get('effects', []))
+                        holds.append((event.get('attempt', path.name), effects, unknown or not effects))
     held = {}
     eligible = []
     conflicts = []
@@ -274,6 +289,9 @@ def inspect(args):
         item, paths, effects, unknown_path, unknown_effects = ticket
         identifier = item['id']
         reasons = []
+        recovery = recoveries.get(identifier)
+        if recovery and not adopted(recovery, args.root, os.environ.get('SOFTWARE_FACTORY_RUN_ID')):
+            reasons.append('orphan recovery requires an authorized successor')
         if item['active']:
             reasons.append('already active')
         elif available == 0:

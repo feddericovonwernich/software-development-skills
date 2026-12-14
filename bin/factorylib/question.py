@@ -216,6 +216,8 @@ def bind_answer(args):
                     or owner.get('attempt', latest[0]) != latest[0]):
                 raise Failure('dispatch_identity', 'The latest assignment does not match the pinned brief')
         request = SimpleNamespace(**scope, root=args.root, attempt=latest[0] + 1, worktree=opened['worktree'])
+        if 'recovery' in latest[2]:
+            fields['recovery'] = latest[2]['recovery']
         ticket = inspect_ticket(request, draft_fields=fields)
         path = Path(ticket['dispatch'])
         if any(os.path.lexists(p) for p in (path, str(path) + '.launch.json', ticket['outcome'])):

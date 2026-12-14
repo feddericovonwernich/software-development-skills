@@ -173,6 +173,8 @@ def transition(args):
     identifier = component(args.id)
     folder = project_dir(args.root, args.slug)
     path, _, _ = resolve(folder, identifier, 'Ticket ID')
+    from .recovery import require_access
+    require_access(args.root, identifier, os.environ.get('SOFTWARE_FACTORY_RUN_ID'))
     if path.is_symlink() or path.absolute() != path.resolve():
         raise Failure('unsafe_path', 'Ticket path must not contain symlinks')
     fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)

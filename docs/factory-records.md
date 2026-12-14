@@ -19,6 +19,40 @@ New machine-readable handoffs are Markdown with YAML mapping frontmatter between
 
 From the project root, invoke `.software-factory/bin/factory`; from a source checkout, use `<factory-source>/bin/factory`. Always put `--root ROOT` before the domain. Commands return JSON `{ok, violations, judgment_required, data}` with exit 0 (no violations), 1 (validation/runtime failure), or 2 (usage error). A clean result does not establish approval or authorization.
 
+### Durable coordination history
+
+`factory --root PLAN archive inspect RUN` verifies a private history of coordinator checkpoints under the planning repository's Git common directory (`software-factory/v1/archive`). This survives loss of a linked planning checkout, not deletion of the whole repository. The result lists original paths, hashes and saved objects, not transferable authority. Back up the common directory privately. Do not commit it. Managed runs retain scheduling ownership, journals, dispatches, launch claims, locators, ticket checkpoints, questions, answers, external holds and handoffs; this is not a backup of the implementation.
+
+If the CLI reports `archive_failed`, the primary operation **already ran**. Inspect the original and archive before deciding whether an exact retry is safe. Do not repeat an uncertain launch, transition or external submission. For pre-archive installations, absence of history is not proof of inactivity.
+
+### Orphan recovery
+
+Use this only when the **planning checkout is missing** and the original delivery checkout and ticket brief survive in a linked worktree of the same Git repository. If planning is still available, reconcile the original journal instead. An absent locator alone is not proof of a lost checkout. Do not remove a checkout to qualify. Never reconstruct historical handoffs from chat, change the ticket to Cancelled, or use a standalone launch to bypass reconciliation.
+
+Operate from a surviving planning checkout with the current installed factory. Use a fresh coordinator identity and `schedule acquire` before any mutation. `OLD` is the lost run ID, not the new coordinator run. Check both `recovery status TICKET` and the retained original independently.
+
+```sh
+factory recovery inspect TICKET --run OLD --worktree ABSOLUTE_OLD_DELIVERY
+factory recovery hold TICKET --run OLD --worktree ABSOLUTE_OLD_DELIVERY
+factory recovery preserve TICKET --run OLD --worktree ABSOLUTE_OLD_DELIVERY
+factory recovery status TICKET
+```
+
+These commands do not transfer ownership. The hold is shared across linked planning checkouts. Preserve before modifying any source. Save the returned `snapshot` digest and inspect the archive. Protect the Git common directory and backups like the original checkout; they contain private candidate and coordination records. An archive is evidence, not a replacement planning pin. If authorization, prior submissions or writer activity remain uncertain, **stop here**. Inspect Herdr panes, running jobs, outstanding claims and any real external target. A local process check can veto an attestation but cannot prove inactivity. Unknown effects remain held even with a flag.
+
+The snapshot separates tracked and non-ignored untracked candidate files, staged blobs and original delivery evidence. Ignored inputs, installed tooling and credential-like paths are not candidate material. This is not a general backup or a secret scanner: retain the checkout itself, restrict access and do not publish the archive. Symlinks in candidate or evidence, malformed holds and changing originals require investigation, not a bypass.
+
+Only with the owner's explicit authority for each decision and independently verified inactivity and effects:
+
+```sh
+factory recovery retire TICKET --run OLD --snapshot SHA --authorized-by OWNER --reason 'inactivity and effect reconciliation evidence' --writers-inactive --effects-cleared
+factory recovery adopt TICKET --run OLD --snapshot SHA --authorized-by OWNER --reason 'scope and successor authority'
+```
+
+Retirement closes the old attempt only, never the ticket. Scheduling stays blocked until adoption. Adopt in the intended successor coordinator before preparing its assignment, with a confirmed intake and committed Ready ticket and project. If a different status, conflicting assignment, changed source or missing authority prevents adoption, stop for planning reconciliation. No command here authorizes a status rewrite, external action, commit or publication. An exact repeat of the current step returns the recorded result. On interruption inspect status rather than starting another run.
+
+Use the normal journal, selection, assignment and launch path. The new dispatch binds the adoption and provides the preserved candidate for selective reuse, not its approvals. Use a new branch and linked worktree, re-establish the real predecessor, assess risk, verify each change and obtain fresh reviews and closure. Retain the old worktree and evidence unchanged through recovery.
+
 ### Pin, bind, and dispatch
 
 For `round create`, supply `--inputs DRAFT` for production or `--review-inputs DRAFT` for review instead of `--binding` and `--manifest`. Write the draft in assigned scratch space. Choose ordered retained paths relative to the delivery root and any decision-specific fields (snapshot, revision, proof, slices, technical artifact). For example:

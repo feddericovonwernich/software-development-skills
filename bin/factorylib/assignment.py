@@ -169,6 +169,14 @@ def prepare_ticket(args):
                   writer=args.writer, orchestrator=args.orchestrator, factory_run=factory_run,
                   record=paths['record'], outcome=paths['outcome'], repository=args.repository or str(args.root),
                   branch=args.branch, base=args.base)
+    from .recovery import require_access
+    recovery = require_access(args.root, args.ticket, run)
+    if recovery:
+        fields['recovery'] = recovery['digest']
+        body += (f"\n\nSuccessor to orphan `{recovery['source']['run']}`. Candidate only: "
+                 f"`{recovery['archive']}/candidate` (read-only, snapshot `{recovery['snapshot']}`). "
+                 "Reassess scope, port only appropriate work and obtain fresh evidence and independent reviews. "
+                 "No prior authorization, effect clearance or verdict transfers.\n")
     inspected = inspect_ticket(SimpleNamespace(root=args.root, worktree=None, **fields), draft_fields=fields)
     if Path(paths['record']).exists() or Path(paths['dispatch'] + '.launch.json').exists() or Path(paths['outcome']).exists():
         raise Failure('launch_conflict', 'Assignment already launched or settled; reconcile the original')
@@ -229,6 +237,10 @@ def _prepare_replacement(args):
                                                      'repository', 'branch', 'base')}
             fields.update(attempt=attempt, assignment=assignment, orchestrator=args.orchestrator,
                           outcome=paths['outcome'], resume_outcome_sha256=prior['outcome_sha256'])
+            from .recovery import require_access
+            recovery = require_access(args.root, args.ticket, run)
+            if recovery:
+                fields['recovery'] = recovery['digest']
             if previous.get('pi_authorized'):
                 fields['pi_authorized'] = True
             inspected = _inspect_ticket(SimpleNamespace(root=args.root, **fields), draft_fields=fields)
@@ -317,6 +329,8 @@ def _inspect_ticket(args, *, draft_fields=None):
         if 'answer_binding' in fields:
             raise Failure('dispatch_identity', 'Only a replacement dispatch can bind an answer')
         worktree = args.worktree
+    from .recovery import check_dispatch
+    check_dispatch(planning, fields, launch=getattr(args, 'launch', False), worktree=worktree)
     if worktree and _repository(worktree, fields['branch']) != common:
         raise Failure('dispatch_identity', 'Delivery checkout belongs to another repository')
     return {**identity, 'dispatch': str(dispatch), 'planning_root': str(planning), 'feedback': paths['feedback'],

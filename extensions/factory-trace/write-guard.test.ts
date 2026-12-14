@@ -36,7 +36,8 @@ test('block any protected target in a patch before mutation, including aliases a
   const check = policy();
   symlinkSync(join(cwd, state), join(cwd, 'alias'));
   symlinkSync(join(cwd, state, 'factory'), join(cwd, 'nested'));
-  for (const path of ['.software-factory/bin/factory', `${state}/ticket-run.md`, `${state}/code/round-01/author/attempt-01/outcome.md`,
+  for (const path of ['.software-factory/bin/factory', '.git/software-factory/v1/recovery/WCT-1/decision.json',
+    `${state}/ticket-run.md`, `${state}/code/round-01/author/attempt-01/outcome.md`,
     'alias/new/record', 'nested/../round.md', pathToFileURL(join(cwd, state, 'receipt')).href, `${state}/feedback/other.md`]) {
     expect(check({ path })?.block).toBe(true);
     expect(check({ input: `@@:open app.py\n@@:find\na\n@@:rep\nb\n@@:open ${path}\n@@:find\nx\n@@:rep\ny` }, 'edit')?.reason).toContain('factory_submit_outcome');

@@ -637,6 +637,7 @@ export default function (pi: ExtensionAPI) {
                 '--owner', params.name, '--dispatch-sha256', dispatchDigest, '--reserve');
             } else {
               reserveAttempt(planned, params.name, ticketAssignment);
+              await ticketCommand(ctx.cwd, ...inspection, '--worktree', worktree);
             }
           } catch (error) {
             throw new Error(`Could not prepare replacement in workspace ${workspace}: ${detail(error)}; inspect before retrying`);
@@ -645,6 +646,7 @@ export default function (pi: ExtensionAPI) {
           }
         } else {
           reserveAttempt(planned, params.name);
+          await ticketCommand(ctx.cwd, ...inspection);
           const created: { result: { workspace: { workspace_id: string }, root_pane: { pane_id: string }, worktree: { path: string } } } = JSON.parse(await herdr(['worktree', 'create', '--cwd', params.repository, '--branch', params.branch, '--base', params.base, '--label', params.name, '--no-focus']));
           workspace = created.result.workspace.workspace_id;
           pane = created.result.root_pane.pane_id;

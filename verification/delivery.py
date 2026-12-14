@@ -22,16 +22,19 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def factory(checkout, *args):
+def factory(checkout, *args, env=None, save=None):
     common = subprocess.check_output(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'],
                                      cwd=checkout, text=True, timeout=10).strip()
     cli = Path(common).parent / '.software-factory/bin/factory'
-    result = subprocess.run([cli, '--root', checkout, *args], capture_output=True, timeout=120)
-    if result.returncode:
-        raise ValueError(f'Installed factory check failed: {args[:2]}')
+    result = subprocess.run([cli, '--root', checkout, *args], capture_output=True, timeout=120, env=env)
     response = json.loads(result.stdout)
+    if result.returncode:
+        raise ValueError(f"Installed factory check failed: {args[:2]}: {response['violations']}")
     if response['ok'] is not True or response['violations']:
         raise ValueError(f'Unverified factory result: {args[:2]}')
+    if save is not None:
+        with save.open('xb') as output:
+            output.write(result.stdout)
     return response['data']
 
 

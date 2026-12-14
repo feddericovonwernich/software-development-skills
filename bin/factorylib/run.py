@@ -105,9 +105,15 @@ def init(args):
                     raise Failure('dispatch_identity', 'Use the assigned ticket orchestrator as owner')
         if args.planning_root:
             options.extend(['--planning-root', args.planning_root])
+        from .recovery import require_access
+        require_access(index.parents[4] if args.factory_run else Path(args.planning_root or args.root),
+                       args.ticket, args.run, args.root, standalone=not args.factory_run)
         data = layout('pin', args.run, args.ticket, str(args.root), *options)
     if args.planning_root and args.planning_root != data['planning_root']:
         raise Failure('invalid_layout', 'Planning root differs from the delivery pin')
+    from .recovery import require_access
+    adoption = require_access(Path(data['planning_root']), args.ticket, args.run, args.root,
+                              standalone=not data['factory_run'])
     history = []
     if data['factory_run']:
         from .assignment import _dispatches, owner_record
@@ -120,6 +126,8 @@ def init(args):
                 history.append(owner_record(data, latest, 0))
             if history[-1]['owner'] != args.owner:
                 raise Failure('dispatch_identity', 'Use the assigned ticket orchestrator as owner')
+    if adoption and not history:
+        raise Failure('invalid_recovery', 'Successor requires a pinned factory assignment')
     planning = planning_requirements(data)
     opened = _access(data, planning, str(latest) if history else None)
     body = _brief_body(data, planning, history)

@@ -11,11 +11,11 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from verification import acceptance, ambiguous, bugfix, feature, interruption, rejection, wordcount
+from verification import acceptance, ambiguous, bugfix, feature, interruption, orphan, rejection, wordcount
 from verification.core import event, events, now
 
 SCENARIOS = {'wordcount': wordcount, 'bugfix': bugfix, 'feature': feature,
-             'ambiguous': ambiguous, 'interruption': interruption, 'rejection': rejection}
+             'ambiguous': ambiguous, 'interruption': interruption, 'rejection': rejection, 'orphan': orphan}
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / '.sdlc/verifications'
 SKILL = ROOT / 'skills/factory-maintenance/software-factory-verification'
@@ -114,9 +114,12 @@ def install(run, m):
     (project / '.gitignore').write_text('/.sdlc/\n/.software-factory/\n/.omp/\n__pycache__/\n')
     git(project, 'add', '.gitignore', 'obsidian-vault')
     git(project, 'commit', '-qm', 'Install planning policies')
+    installed = build(project)
+    if scenario is orphan:
+        orphan.seed(run, m, installed)
     if scenario.FILES:
         acceptance.accept(run, scenario, project, baseline=True)
-    return event(run, 'installed', build=build(project), baseline=git(project, 'rev-parse', 'HEAD'))
+    return event(run, 'installed', build=installed, baseline=git(project, 'rev-parse', 'HEAD'))
 
 
 def checkouts(project):

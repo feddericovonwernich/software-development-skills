@@ -1,0 +1,124 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+from unittest.mock import patch
+
+import test_factory_journal as journal
+import test_factory_run_layout as layout
+from test_factory_handoff import metadata
+from test_factory_vault import INTAKE, TICKET, ticket_project
+
+
+class RecoveryTest(unittest.TestCase):
+    git = journal.CoordinatorJournalTest.git
+    cli = journal.CoordinatorJournalTest.cli
+    ticket = journal.CoordinatorJournalTest.ticket
+    save = journal.CoordinatorJournalTest.save
+
+    def setUp(self):
+        journal.CoordinatorJournalTest.setUp(self)
+        self.factory.unlink()
+        self.cli('schedule', 'acquire')
+        self.cli(*self.init)
+        folder = ticket_project(self.root)
+        (folder / 'intakes').mkdir()
+        (folder / 'intakes/DEM-R-001-run-summary.md').write_text(INTAKE)
+        self.note = folder / 'tickets/DEM-T-001-run-summary.md'
+        self.note.write_text(TICKET)
+        self.git('add', 'obsidian-vault')
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'plan')
+        self.manifest = self.root / 'manifest.json'
+        item = dict(id=self.ticket, project='demo', active=False, pi_authorized=False, dependencies=[], writes=[], effects=[])
+        self.manifest.write_text(json.dumps(dict(limit=1, tickets=[item], holds=[])))
+        self.check = ('schedule', 'check', self.manifest, '--ticket', self.ticket)
+        self.prepare = ('assignment', 'prepare-ticket', 'demo', self.ticket, '--manifest', self.manifest,
+                        '--body', self.body, '--writer', 'factory', '--orchestrator', 'next-owner',
+                        '--branch', 'next-delivery', '--base', 'HEAD')
+        self.old = self.base / 'temporary plan'
+        self.git('worktree', 'add', '-q', '--detach', self.old)
+        brief = self.old / layout.RUNS / 'lost/factory/factory-run.md'
+        brief.parent.mkdir(parents=True)
+        brief.write_text('# Factory run\nLayout: round-first-v1\n')
+        with patch.object(self, 'root', self.worktree), patch.dict(os.environ, SOFTWARE_FACTORY_RUN_ID='lost'):
+            self.cli('run', 'init', 'lost', self.ticket, '--factory-run', brief, '--owner', 'old-owner')
+        self.candidate = self.worktree / 'candidate.py'
+        self.candidate.write_text('print(42)\n')
+        self.old.rename(self.base / 'quarantine')
+        self.source = (self.ticket, '--run', 'lost', '--worktree', self.worktree)
+        self.status = ('recovery', 'status', self.ticket)
+        self.decide = (self.ticket, '--run', 'lost', '--authorized-by', 'owner', '--reason', 'Confirmed local fixture only')
+        self.clear = ('--writers-inactive', '--effects-cleared')
+
+    def preserve(self):
+        held = self.cli('recovery', 'hold', *self.source)
+        self.assertEqual(held, self.cli('recovery', 'hold', *self.source))
+        saved = self.cli('recovery', 'preserve', *self.source)
+        self.assertEqual(saved, self.cli('recovery', 'preserve', *self.source))
+        self.decide += ('--snapshot', saved['snapshot'])
+        return saved
+
+    def test_successor_revalidates_without_inheriting_authority(self):
+        original = self.note.read_bytes()
+        self.assertEqual(self.cli('recovery', 'inspect', *self.source)['source']['run'], 'lost')
+        self.assertEqual(self.cli(*self.status)['state'], 'unregistered')
+        saved = self.preserve()
+        self.cli(*self.check, status=1, violation='ticket_not_eligible')
+        self.cli(*self.prepare, status=1, violation='ticket_not_eligible')
+        self.cli('ticket', 'transition', 'demo', self.ticket, '--to', 'In Progress', '--preflight',
+                 '--authorize', '--reason', 'start', status=1, violation='recovery_hold')
+        self.cli('run', 'init', 'bypass', self.ticket, status=1, violation='recovery_hold')
+        self.cli('recovery', 'adopt', *self.decide, status=1, violation='invalid_recovery')
+        self.cli('recovery', 'retire', *self.decide, status=1, violation='authorization_required')
+        self.cli('recovery', 'retire', *self.decide[:-1], '0' * 64, *self.clear, status=1, violation='invalid_recovery')
+        retired = self.cli('recovery', 'retire', *self.decide, *self.clear)
+        self.assertEqual(retired, self.cli('recovery', 'retire', *self.decide, *self.clear))
+        self.cli(*self.check, status=1, violation='ticket_not_eligible')
+        adopted = self.cli('recovery', 'adopt', *self.decide)
+        self.assertEqual(adopted['previous'], retired['digest'])
+        self.assertEqual(self.note.read_bytes(), original)
+        self.assertEqual(Path(saved['archive'], 'candidate/candidate.py').read_bytes(), self.candidate.read_bytes())
+        with patch.dict(os.environ, SOFTWARE_FACTORY_RUN_ID='competing'):
+            self.cli(*self.check, status=1, violation='ticket_not_eligible')
+        prepared = self.save(self.prepared, *self.prepare)
+        self.assertEqual(metadata(Path(prepared['dispatch']))['recovery'], adopted['digest'])
+        self.cli(*self.pin)
+        launch = ('assignment', 'inspect-ticket', self.factory, layout.RUN, self.ticket, '--attempt', '1', '--launch')
+        self.cli(*launch, '--worktree', self.worktree, status=1, violation='recovery_hold')
+        self.cli(*launch)
+        self.candidate.write_text('changed after adoption')
+        self.cli(*launch, status=1)
+
+    def test_live_process_vetoes_inactivity_attestation(self):
+        self.preserve()
+        with subprocess.Popen([sys.executable, '-c', 'input()'], cwd=self.worktree, stdin=subprocess.PIPE) as active:
+            try:
+                self.cli('recovery', 'retire', *self.decide, *self.clear, status=1, violation='recovery_hold')
+            finally:
+                active.communicate(b'\n')
+        self.assertEqual(self.cli(*self.status)['state'], 'preserved')
+
+    def test_missing_locator_never_clears_unknown_effect(self):
+        holds = self.worktree / layout.RUNS / 'lost/holds'
+        holds.mkdir()
+        (holds / 'event-000001.md').write_text('---\nsequence: 1\naction: record\nattempt: replay\neffects: [notify]\n---\n')
+        self.preserve()
+        self.cli('recovery', 'retire', *self.decide, *self.clear, status=1, violation='recovery_hold')
+        item = dict(id='DEM-T-002', active=False, status='Ready', queue=None, confirmed=True,
+                    planning_verified=True, pi_authorized=False, dependencies=[], writes=[], effects=['notify'])
+        self.manifest.write_text(json.dumps(dict(limit=1, tickets=[item], holds=[])))
+        self.assertIn('DEM-T-002', self.cli('schedule', 'candidates', self.manifest)['held'])
+
+    def test_hold_blocks_already_pinned_launch_and_ledger_tamper(self):
+        self.save(self.prepared, *self.prepare)
+        self.cli(*self.pin)
+        self.cli('recovery', 'hold', *self.source)
+        self.cli('assignment', 'inspect-ticket', self.factory, layout.RUN, self.ticket, '--attempt', '1', '--launch',
+                 status=1, violation='recovery_hold')
+        event, = (self.root / '.git/software-factory/v1/recovery' / self.ticket).glob('*.json')
+        event.chmod(0o600)
+        event.write_bytes(event.read_bytes() + b' ')
+        event.chmod(0o400)
+        self.cli(*self.check, status=1, violation='invalid_recovery')
