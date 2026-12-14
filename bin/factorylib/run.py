@@ -12,7 +12,7 @@ from ._layout import layout
 from ._records import publish, render
 from .core import Failure, component, load_note, result
 from .handoff import _round, check_production_history, retained_inputs, validate_one
-from .dispatch import launch_status
+from .dispatch import launch_status, never_launched
 from .git import git
 from .ticket import check_planning, planning_requirements
 from .retry import _lock, _records, _state
@@ -155,7 +155,7 @@ def handover(args):
         for link in brief['rounds']:
             ledger = writer_ledger(link, path.parent, opened['record'])
             for item in ledger['assignments']:
-                if item.get('writer') == args.owner and launch_status(item) != 'settled':
+                if item.get('writer') == args.owner and not never_launched(item):
                     raise Failure('review_independence', 'Replacement conflicts with an existing assignment')
         brief['ownership'] = [*history, entry]
         ownership(opened, brief)
@@ -370,7 +370,7 @@ def resume_check(args):
                 check_production_history(dispatch_fields, ledgers, root)
                 # validate_one checks the receipt after the original outcome violations.
                 launch_state = launch_status(item, validating_handoff=True)
-                if launch_state != 'settled' and any(writer == entry['owner'] for entry in history):
+                if any(writer == entry['owner'] for entry in history) and not never_launched(item):
                     raise Failure('review_independence', 'Ticket orchestrator assigned to a handoff')
             except Failure as exc:
                 launch_state = 'unknown'

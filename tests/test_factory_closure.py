@@ -2241,6 +2241,17 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.assertFalse(outcome.exists())
         self.assertFalse(report.exists())
 
+    def test_rejected_producer_cannot_take_ownership(self):
+        _, _, _, _, outcome, assignment, transition = self.blocked_factory()
+        original = self.publish(self.round, 'author', self.capture_evidence(self.round), accept=False, reserve=True)
+        self.factory('dispatch', 'settle', original.with_name('dispatch.md'), '--authorized', '--reject-incomplete',
+                     '--writer-inactive', '--digest', digest(original), '--reason', 'Missing replay')
+        transition('Blocked')
+        self.factory(*self.block)
+        replacement = assignment(2, 'worker-author', resume_outcome_sha256=digest(outcome))
+        self.factory('run', 'handover', self.record, '--attempt', '2', '--owner', 'worker-author',
+                     '--dispatch-sha256', digest(replacement), status=1, violation='review_independence')
+
     def test_schedule_blocked_requires_current_reconciled_pin_and_normal_gates(self):
         planning, ticket, original, blocked, outcome, assignment, transition = self.blocked_factory()
         pending = self.factory('dispatch', 'prepare', self.round, 'author', '--assignment', 'pending',
