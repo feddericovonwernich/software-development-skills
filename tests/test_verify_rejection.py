@@ -1,0 +1,89 @@
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+import test_factory_closure
+from verification import acceptance, live, rejection
+from verification.delivery import note
+
+
+class RejectionTest(unittest.TestCase):
+    def test_predecessor_reaches_protocol_and_loses_following_rows(self):
+        with tempfile.TemporaryDirectory() as temp:
+            run = Path(temp)
+            checkout = run / 'project'
+            checkout.mkdir()
+            for name, text in rejection.FILES.items():
+                (checkout / name).write_text(text)
+            subprocess.run(['git', 'init', '-q'], cwd=checkout, check=True)
+            subprocess.run(['git', 'add', '.'], cwd=checkout, check=True)
+            subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                            'commit', '-qm', 'Predecessor'], cwd=checkout, check=True)
+            subprocess.run(['python3', '-m', 'unittest'], cwd=checkout, capture_output=True, check=True)
+            result = acceptance.accept(run, rejection, checkout, baseline=True)
+            cases = json.loads((run / result['evidence']).read_bytes())['cases']
+            self.assertEqual({case['case'] for case in cases if case['passed']}, {'empty', 'compatible', 'width'})
+            self.assertFalse(rejection.reproduced(cases[:-1]))
+            cases[-1]['returncode'] = 1
+            self.assertFalse(rejection.reproduced(cases))
+
+    def test_retain_both_decisions_and_fix_before_acceptance(self):
+        # Exercise the real bound handoff and gate schemas, without launching agents.
+        f = test_factory_closure.FactoryClosureTest()
+        self.addCleanup(f.doCleanups)
+        f.setUp()
+        (f.root / '.software-factory').symlink_to(test_factory_closure.FACTORY.parents[1])
+        f.review('architecture')
+        tests = f.review('tests')
+
+        def review(number, role, source, verdict):
+            inputs, log = f.bind(f'candidate-{number}', f.head, f'GREEN on candidate {number}')
+            script = f.retain(f'candidate-{number}.py', source)
+            del inputs['revision']
+            inputs.update(artifact=[script], snapshot={'records.py': {'artifact': script['path'], 'mode': '100644'}})
+            entry = f.review('code', number=number, inputs=(inputs, log), role=role, approve=False, reserve=True)
+            path = Path(entry['path'])
+            f.publish(path, 'contextual-a', log, reserve=True, verdict=verdict)
+            f.publish(path, 'fresh-b', log, reserve=True, writer=f'fresh-{number}')
+            return entry
+
+        rejected = review(1, 'author', 'print("wrong")\n', 'REQUEST_CHANGES')
+        f.gate(rejected, status=1)
+        approved = f.gate(review(2, 'fixer', 'print("corrected")\n', 'APPROVED'))
+        brief = note(f.delivery / 'ticket-run.md')
+        originals = rejection._cycle(f.delivery, f.root, brief, approved, tests)
+        with tempfile.TemporaryDirectory() as temp:
+            run = Path(temp)
+            snapshot = live._snapshot(run, f.root, 'run-1', {'identity_verified': True})
+            ledger = [{'kind': 'started'}, {'kind': 'observation', 'identity_verified': True,
+                                           'evidence': snapshot}, {'kind': 'acceptance'}]
+            with self.assertRaisesRegex(ValueError, 'Missing observation'):
+                rejection._observed(run, f.root, [ledger[0], ledger[2], ledger[1]], originals)
+            rejection._observed(run, f.root, ledger, originals)
+        # A new binding and two approvals alone cannot show a code repair or renewed checks.
+        old = f.factory('binding', 'inspect', f.record, rejected['manifest'])['inputs']
+        for field, error in [('snapshot', 'implementation did not change'), ('evidence', 'renewed')]:
+            with self.subTest(field=field):
+                inputs = {**approved['inspection']['inputs'], field: old[field]}
+                with self.assertRaisesRegex(ValueError, error):
+                    rejection._cycle(f.delivery, f.root, brief, {**approved, 'inspection': {'inputs': inputs}}, tests)
+        brief['rounds'].remove(rejected['path'])
+        self.assertIsNone(rejection._cycle(f.delivery, f.root, brief, approved, tests))
+
+    def test_unreviewed_test_edit_does_not_hide_behind_the_approved_diff(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            tests = root / 'test_records.py'
+            tests.write_text(rejection.FILES[tests.name])
+            subprocess.run(['git', 'init', '-q'], cwd=root, check=True)
+            subprocess.run(['git', 'add', tests.name], cwd=root, check=True)
+            corrected = tests.read_text().replace('B,East', 'B,"East"')
+            tests.write_text(corrected)
+            (root / 'tests.patch').write_bytes(subprocess.check_output(['git', 'diff'], cwd=root))
+            matrices = [{'technical_artifact': 'tests.patch'}]
+            rejection._protected_tests(root, root, matrices)
+            tests.write_text(corrected.replace('self.assertEqual', 'self.assertNotEqual'))
+            with self.assertRaisesRegex(ValueError, 'regression tests differ'):
+                rejection._protected_tests(root, root, matrices)

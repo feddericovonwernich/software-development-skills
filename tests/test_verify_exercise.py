@@ -103,6 +103,23 @@ class ExerciseTest(unittest.TestCase):
         ex.git(project, 'commit', '-qam', 'Count only data records')
         self.assertTrue(self.command('accept', checkout=project)['passed'])
 
+    def test_interruption_requires_a_live_dedicated_exercise(self):
+        self.command('install')
+        event(self.run, 'launch', workspace='unused', pane='unused')
+        with self.assertRaisesRegex(ValueError, 'VF-005'):
+            self.command('interrupt', checkout=self.project, seconds=1)
+        self.m = self.command('create', candidate='HEAD', mode='qualification', scenario='interruption',
+                              regression=None, limit_seconds=3600)
+        self.command('install')
+        run = ex.RUNS / self.m['id']
+        baseline, = [e for e in self.command('inspect')['events'] if e['kind'] == 'baseline_check']
+        cases = json.loads((run / baseline['evidence']).read_text())['cases']
+        self.assertEqual([case['case'] for case in cases if case['passed']], ['legacy'])
+        event(run, 'launch', workspace='unused', pane='unused')
+        event(run, 'started')
+        with self.assertRaisesRegex(ValueError, 'registered delivery'):
+            self.command('interrupt', checkout=Path(self.m['project']), seconds=1)
+
     def test_feature_distinguishes_predecessor_from_reservations_and_overship(self):
         self.m = self.command('create', candidate='HEAD', mode='qualification', scenario='feature',
                               regression=None, limit_seconds=3600)

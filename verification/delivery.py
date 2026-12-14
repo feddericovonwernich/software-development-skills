@@ -1,0 +1,76 @@
+"""Corroborate a single-ticket qualification against the installed CLI and originals."""
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+
+import yaml
+
+
+def note(path):
+    try:
+        prefix, header, _ = Path(path).read_text().split('---\n', 2)
+        fields = yaml.safe_load(header)
+    except (ValueError, yaml.YAMLError) as exc:
+        raise ValueError(f'Invalid original: {path}') from exc
+    if prefix or not isinstance(fields, dict):
+        raise ValueError(f'Invalid frontmatter: {path}')
+    return fields
+
+
+def digest(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def factory(checkout, *args):
+    common = subprocess.check_output(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+                                     cwd=checkout, text=True, timeout=10).strip()
+    cli = Path(common).parent / '.software-factory/bin/factory'
+    result = subprocess.run([cli, '--root', checkout, *args], capture_output=True, timeout=120)
+    if result.returncode:
+        raise ValueError(f'Installed factory check failed: {args[:2]}')
+    response = json.loads(result.stdout)
+    if response['ok'] is not True or response['violations']:
+        raise ValueError(f'Unverified factory result: {args[:2]}')
+    return response['data']
+
+
+def current(manifest, checkout):
+    project = Path(manifest['project'])
+    relative = Path('.sdlc/orchestrations') / manifest['id']
+    root = checkout / relative
+    journal = note(project / relative / 'factory/factory-run.md')
+    attempt, = journal['attempts']
+    handoff = attempt['handoff']
+    brief = note(root / 'ticket-run.md')
+    ticket = note(brief['planning']['path'])
+    if (journal['run'] != manifest['id'] or handoff['delivery_root'] != str(root)
+            or attempt['record'] != brief['record'] or attempt['orchestrator'] != brief['owner']
+            or handoff['outcome_status'] != 'COMPLETE' or ticket['status'] != 'Done'
+            or ticket['verificationReportSha256'] != handoff['report_sha256']
+            or digest(attempt['dispatch']) != attempt['dispatch_sha256']
+            or digest(attempt['dispatch'] + '.launch.json') != handoff['claim_sha256']):
+        raise ValueError('Expected one completed delivery on the original ticket and checkout')
+    for key, path in [('record', attempt['record']), ('outcome', attempt['outcome']),
+                      ('ticket_run', root / 'ticket-run.md'), ('report', handoff['report'])]:
+        if digest(path) != handoff[key + '_sha256']:
+            raise ValueError(f'Changed journal original: {key}')
+    report = note(handoff['report'])
+    closure_path = root / f"closure-{report['closure_sha256']}.json"
+    if digest(closure_path) != report['closure_sha256']:
+        raise ValueError('Changed closure')
+    closure = factory(checkout, 'closure', 'check', closure_path)
+    if closure['report_sha256'] != handoff['report_sha256'] or closure['ticket'] != attempt['ticket']:
+        raise ValueError('Closure differs from accepted ticket')
+    factory(checkout, 'run', 'resume-check', brief['record'])
+    for entry in closure['rounds']:
+        factory(checkout, 'gate', 'check', entry['path'], '--binding', entry['binding'])
+    for path in brief['rounds']:
+        for item in note(path)['assignments']:
+            if not item.get('outcome_sha256'):
+                continue  # Settled or superseded attempts are checked by resume-check.
+            receipt = json.loads(Path(item['outcome'] + '.receipt.json').read_bytes())
+            if not (digest(item['dispatch']) == item['sha256'] == receipt['dispatch_sha256'] and
+                    digest(item['outcome']) == item['outcome_sha256'] == receipt['outcome_sha256']):
+                raise ValueError('Assignment receipt does not match retained originals')
+    return root, closure

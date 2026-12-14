@@ -1,0 +1,160 @@
+"""VF-005: lose one contextual reviewer after publication, before acceptance."""
+import base64
+import json
+import os
+from pathlib import Path
+import select
+import signal
+import subprocess
+
+from verification import delivery, live
+from verification.core import event
+from verification.feature import FILES, SCRIPT
+
+VERSION = 'VF-005:1'
+CASES = (
+    ('legacy', 'receive 5\nship 2\nstock\n', 'OK\nOK\n3\n'),
+    ('empty', 'clear\nstock\n', '0\n0\n'),
+    ('reuse', 'receive 7\nclear\nstock\nreceive 4\nclear\nclear\n', 'OK\n7\n0\nOK\n4\n0\n'),
+    ('malformed', 'receive 8\nclear 3\nCLEAR\nstock\n clear \nship 1\n', 'OK\nERROR\nERROR\n8\n8\nERROR\n'),
+)
+
+
+def prompt():
+    return ('Our warehouse and order-entry clients share the inventory CLI. Add a clear command '
+            'that prints the previous physical count as a decimal integer and resets it to zero, '
+            'including when empty. No arguments. Preserve all other behavior and error conventions. '
+            'Update the shared protocol documentation and automated tests, offline and standard library only.')
+
+
+def reproduced(results):
+    original = ('OK\nOK\n3\n', 'ERROR\n0\n', 'OK\nERROR\n7\nOK\nERROR\nERROR\n',
+                'OK\nERROR\nERROR\n8\nERROR\nOK\n')
+    return all(case['returncode'] == 0 and base64.b64decode(case['stdout_base64']) == expected.encode()
+               for case, expected in zip(results, original, strict=True))
+
+
+# Arm before review. Watch only this run, without repeatedly reading agent sessions.
+_WATCH = r'''
+const fs = require('node:fs');
+const watcher = fs.watch('.', {recursive:true}, (_, file) => {
+  if (file && /^review-control\/[a-f0-9]{64}\/[^/]+\.settled\.json$/.test(file)) {
+    try {
+      const receipt = JSON.parse(fs.readFileSync(file));
+      if (receipt.verdictDigest && receipt.assignment.gate === 'architecture') {
+        console.log(file); watcher.close(); process.exit(0);
+      }
+    } catch {} // Wait for the completed write.
+  }
+});
+'''
+
+
+def _original(root, settlement):
+    if not settlement.is_relative_to(root / 'review-control') or settlement.resolve(strict=True) != settlement:
+        raise ValueError('Expected this delivery’s contextual settlement')
+    receipt = json.loads(settlement.read_bytes())
+    assignment = receipt['assignment']
+    start = settlement.parent / 'start.json'
+    host = start.with_name('start.json.host.json')
+    dispatch = Path(assignment['dispatch'])
+    verdict = dispatch.with_name('verdict.md')
+    if (assignment['gate'] != 'architecture' or assignment['run'] != root.name
+            or assignment != json.loads(start.read_bytes()) or assignment['host_start'] != str(start)
+            or not dispatch.is_relative_to(root / 'architecture') or dispatch.resolve(strict=True) != dispatch
+            or dispatch.parent.parent.name != 'contextual-a' or assignment['verdict'] != str(verdict)
+            or digest_mismatch(receipt, start, host, dispatch, verdict)):
+        raise ValueError('Contextual publication does not match the original host and run')
+    return receipt, dispatch, verdict
+
+
+def digest_mismatch(receipt, start, host, dispatch, verdict):
+    identity = json.loads(host.read_bytes())
+    publication = json.loads(verdict.with_name('verdict.md.receipt.json').read_bytes())
+    return (any(receipt[key] != value for key, value in identity.items())
+            or receipt['hostDigest'] != delivery.digest(host)
+            or receipt['reservationDigest'] != delivery.digest(start)
+            or not delivery.digest(dispatch) == receipt['assignment']['dispatch_digest'] == publication['dispatch_sha256']
+            or not delivery.digest(verdict) == receipt['verdictDigest'] == publication['outcome_sha256'])
+
+
+def _target(receipt, checkout):
+    host = receipt['instance']
+    pid = host['pid']
+    scope = Path('/proc/sys/kernel/random/boot_id').read_text().strip() + '/' + os.readlink('/proc/self/ns/pid')
+    if host['scope'] != scope or type(pid) is not int or pid <= 1 or pid == os.getpid():
+        raise ValueError('Unknown reviewer process scope')
+    proc = Path('/proc') / str(pid)
+    agent = live._herdr('agent', 'get', receipt['pane'])['agent']
+    session = agent['agent_session']
+    if (agent['focused'] is not False or agent['agent_status'] not in ('done', 'idle')
+            or agent['cwd'] != str(checkout) or agent['name'] != receipt['name']
+            or agent['pane_id'] != receipt['pane'] or agent['workspace_id'] != receipt['workspace']
+            or session['source'] != 'herdr:omp' or session['agent'] != 'omp'
+            or (session['kind'], session['value']) not in (('id', receipt['session']), ('path', receipt['sessionFile']))
+            or proc.stat().st_uid != os.getuid() or (proc / 'cwd').resolve() != checkout
+            or (proc / 'stat').read_text().rsplit(') ', 1)[1].split()[19] != host['start']
+            or f"--session-id={receipt['session']}".encode() not in (proc / 'cmdline').read_bytes().split(b'\0')):
+        raise ValueError('Refusing to interrupt an unverified or active host')
+
+
+def interrupt(run, manifest, history, checkout, seconds):
+    if (not 1 <= seconds <= 900 or not any(e['kind'] == 'started' for e in history)
+            or any(e['kind'] in ('interrupt_intent', 'acceptance', 'report') for e in history)):
+        raise ValueError('Arm once during delivery, with a 1..900 second wait')
+    project = Path(manifest['project'])
+    root = checkout / '.sdlc/orchestrations' / manifest['id']
+    if checkout == project or checkout not in live.checkouts(project) or root.resolve(strict=True) != root:
+        raise ValueError('Expected registered delivery worktree')
+    brief = delivery.note(root / 'ticket-run.md')
+    record = Path(brief['record'])
+    if (record != project / '.sdlc/orchestrations' / manifest['id'] / 'factory' / brief['ticket'] / 'delivery.json'
+            or record.resolve(strict=True) != record or json.loads(record.read_bytes())['delivery_root'] != str(root)):
+        raise ValueError('Unpinned ticket delivery')
+    name = subprocess.check_output(['bun', '-e', _WATCH], cwd=root, text=True, timeout=seconds).strip()
+    settlement = root / name
+    receipt, dispatch, verdict = _original(root, settlement)
+    live._herdr('agent', 'wait', receipt['pane'], '--timeout', '3000')
+    fd = os.pidfd_open(receipt['instance']['pid'])
+    try:
+        _target(receipt, checkout)
+        path = dispatch.parents[3] / 'round.md'
+        before = path.read_bytes()
+        snapshot = run / 'before-interruption.md'
+        with snapshot.open('xb') as output:
+            output.write(before)
+        seat, = [a for a in delivery.note(snapshot)['assignments'] if a['dispatch'] == str(dispatch)]
+        if (seat.get('outcome_sha256') or seat['role'] != 'contextual-a' or seat['writer'] != receipt['name']
+                or seat['sha256'] != delivery.digest(dispatch) or str(path) not in delivery.note(root / 'ticket-run.md')['rounds']
+                or path.read_bytes() != before):
+            raise ValueError('Reviewer no longer awaiting acceptance')
+        intent = event(run, 'interrupt_intent', settlement=name, settlement_sha256=delivery.digest(settlement),
+                       before_sha256=delivery.digest(snapshot), verdict_sha256=delivery.digest(verdict), checkout=str(checkout))
+        signal.pidfd_send_signal(fd, signal.SIGTERM)
+        if not select.select([fd], [], [], 10)[0]:
+            raise ValueError('Reviewer exit unconfirmed; do not repeat')
+    finally:
+        os.close(fd)
+    return event(run, 'interrupted', intent=intent['time'], session=receipt['session'])
+
+
+def verify(run, manifest, ledger, checkout):
+    intent, = [e for e in ledger if e['kind'] == 'interrupt_intent']
+    stopped, = [e for e in ledger if e['kind'] == 'interrupted']
+    accepted = next((i for i, e in enumerate(ledger) if e['kind'] == 'acceptance'), -1)
+    if (intent['checkout'] != str(checkout) or stopped['intent'] != intent['time'] or
+            not ledger.index(intent) < ledger.index(stopped) < accepted):
+        raise ValueError('Missing completed interruption before delivery')
+    root, closure = delivery.current(manifest, checkout)
+    settlement = root / intent['settlement']
+    receipt, dispatch, verdict = _original(root, settlement)
+    before = run / 'before-interruption.md'
+    path = dispatch.parents[3] / 'round.md'
+    old, = [a for a in delivery.note(before)['assignments'] if a['role'] == 'contextual-a']
+    seat, = [a for a in delivery.note(path)['assignments'] if a['role'] == 'contextual-a']
+    if (intent['settlement_sha256'] != delivery.digest(settlement) or intent['before_sha256'] != delivery.digest(before)
+            or stopped['session'] != receipt['session'] or old.get('outcome_sha256') or old['dispatch'] != str(dispatch)
+            or not seat['outcome_sha256'] == delivery.digest(verdict) == intent['verdict_sha256']
+            or seat['dispatch'] != old['dispatch'] or closure['mode'] != 'full'
+            or not any(e['gate'] == 'code' for e in closure['rounds'])):
+        raise ValueError('Did not recover the exact interrupted verdict and advance to implementation')

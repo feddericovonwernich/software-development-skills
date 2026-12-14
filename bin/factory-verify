@@ -13,7 +13,7 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from verification import acceptance, exercise as ex, live, report
+from verification import acceptance, delivery, exercise as ex, live, report
 from verification.core import event, observed_delivery
 
 
@@ -27,6 +27,10 @@ def arguments():
     create.add_argument('--mode', choices=['qualification', 'diagnostic', 'regression'], default='qualification')
     create.add_argument('--regression', type=Path)
     create.add_argument('--limit-seconds', type=int, default=3600)
+    interrupt = commands.add_parser('interrupt', help='VF-005 only: stop the settled architecture reviewer before acceptance')
+    interrupt.add_argument('run')
+    interrupt.add_argument('--checkout', type=Path, required=True)
+    interrupt.add_argument('--seconds', type=int, default=600)
     for name in ('install', 'inspect', 'launch', 'start', 'observe', 'resume', 'answer', 'intervene', 'accept', 'report', 'cleanup'):
         p = commands.add_parser(name)
         p.add_argument('run')
@@ -74,6 +78,12 @@ def execute(args, run):
             if checkout not in live.checkouts(project) or ex.git(checkout, 'rev-parse', 'HEAD') != accepted['revision'] or ex.git(checkout, 'status', '--porcelain'):
                 raise ValueError('delivery changed since acceptance')
             verify_build(project, history)
+            if scenario in (ex.interruption, ex.rejection) and assessment.get('recovery') != 'PASS':
+                raise ValueError('Qualification requires demonstrated recovery')
+            if scenario is ex.ambiguous:
+                delivery.current(m, checkout)
+            if hasattr(scenario, 'verify'):
+                scenario.verify(run, m, history, checkout)
         return report.report(run, m, assessment)
     if 'cleanup_intent' in kinds:
         raise ValueError('cleanup attempted; inspect retained evidence')
@@ -112,6 +122,10 @@ def execute(args, run):
         return live.observe(run, m, args.seconds)
     if (datetime.now(timezone.utc) - datetime.fromisoformat(m['created'])).total_seconds() >= m['limit_seconds']:
         raise ValueError('exercise input deadline reached; inspect and report')
+    if action == 'interrupt':
+        if scenario is not ex.interruption or 'launch' not in kinds:
+            raise ValueError('Only a launched VF-005 exercise can be interrupted')
+        return scenario.interrupt(run, m, history, args.checkout.resolve(strict=True), args.seconds)
     if action == 'launch':
         if 'launch_intent' in kinds or 'launch' in kinds:
             raise ValueError('launch already attempted; reconcile instead of relaunching')
@@ -130,6 +144,8 @@ def execute(args, run):
     if action == 'intervene' and m['mode'] != 'diagnostic':
         if not any(e['kind'] == 'report' and e['verdict'] != 'PASS' for e in history):
             raise ValueError('record non-PASS before diagnostic assistance')
+    if action == 'answer' and scenario is ex.ambiguous:
+        scenario.before_answer(run, m, history, args.text)
     return live.send(run, m, args.text, intervention=action == 'intervene')
 
 
