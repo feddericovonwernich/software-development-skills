@@ -250,9 +250,9 @@ def inspect(args):
         identifier = opened['ticket']
         item = by_id.get(identifier)
         if (opened['planning_root'] != str(args.root) or identifier not in args.ticket or identifier in resumed
-                or not item or item['status'] != 'Blocked'):
-            raise Failure('invalid_resume', 'Expected one matching selected Blocked ticket per planning pin')
-        prior, pending = blocked_resume(opened, outcome_sha, allow_pi=item['pi_authorized'],
+                or not item or item['status'] not in ('Ready', 'Blocked')):
+            raise Failure('invalid_resume', 'Expected one selected pre-start Ready or Blocked ticket per planning pin')
+        prior, pending = blocked_resume(opened, outcome_sha, allow_pi=item['pi_authorized'], expected_status=item['status'],
                                         replacement=getattr(args, 'replacement', None),
                                         reconciliation=getattr(args, 'reconciliation', None))
         if item['pi_authorized']:

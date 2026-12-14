@@ -15,7 +15,7 @@
 - Project slug: `{slug}`
 - Ticket: `{ticket_path}`
 - Ticket root: `{ticket_root}`
-- Docs root: `{docs_root}`
+- Living docs in the delivery checkout (create when authorized): `{docs_root}`
 - Source intake: `{source}` (last commit: `{intake_revision}`)
 - Role: `{role}`
 - Replay owner: `{replay_owner}`

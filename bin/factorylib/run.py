@@ -62,7 +62,7 @@ def _brief_body(data, planning, history):
     if planning:
         ticket_root = Path(planning['path']).parent
         slug = ticket_root.parent.name
-        docs_root = root / 'obsidian-vault/docs' / slug
+        docs_root = Path(data['worktree']) / 'obsidian-vault/docs' / slug
         revision = git(root, 'log', '-1', '--format=%H', '--', planning['source'],
                        check=False).stdout.strip() or 'unavailable'
     if history:

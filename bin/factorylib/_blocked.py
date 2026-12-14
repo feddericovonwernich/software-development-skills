@@ -70,6 +70,12 @@ def block_ticket(args):
         if _launch(ticket['dispatch'], expected) != (True, False):
             raise Failure('launch_claim_invalid', 'Expected the original matching ticket launch claim')
         fields = _fields(ticket, evidence)
+        if brief.get('planning') and all(load_note(Path(p))[0]['gate'] == 'inputs' for p in brief['rounds']):
+            path = Path(brief['planning']['path'])
+            if path.is_file() and not path.is_symlink():
+                raw = path.read_bytes()
+                if load_note(path, raw=raw)[0].get('status') == 'Ready':
+                    fields['preflight_ticket_sha256'] = hashlib.sha256(raw).hexdigest()
         link = _report(opened, brief, fields, body)
         fields.update(report=str(root / link['path']), report_sha256=link['sha256'])
         digest = publish_or_recover(Path(ticket['outcome']), render(fields, body))
@@ -84,6 +90,7 @@ def validate_blocked_link(opened, ticket, link, report):
     path = Path(opened['delivery_root']) / link['path']
     expected = _fields(ticket, report.get('evidence'))
     if (any(report.get(k) != v or outcome.get(k) != v for k, v in expected.items())
+            or report.get('preflight_ticket_sha256') != outcome.get('preflight_ticket_sha256')
             or outcome.get('report') != str(path) or outcome.get('report_sha256') != link['sha256']
             or body != load_note(path)[1]):
         raise Failure('invalid_resume', 'Ticket outcome does not match the current blocked report and launch')

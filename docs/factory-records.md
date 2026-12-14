@@ -152,6 +152,8 @@ The scheduling manifest requires `limit`, `tickets`, and `holds`. For each fresh
 
 ### Blocked replacement
 
+A published `BLOCKED` handoff can precede the start checkpoint. Leave that ticket `Ready`; use the same replacement commands below, never a second fresh launch. The CLI requires the unchanged ticket recorded by `block-ticket` and no delivery rounds beyond preflight inputs. After start, keep the planning ticket `Blocked`. Neither path authorizes work until the old writer is inactive, the blocker is resolved and preflight and authorization are renewed.
+
 Refresh the scheduling snapshot. With the managed journal, save `journal reconcile` as above and run `schedule check MANIFEST --ticket ID --resume-journal ID` against the planning checkout. Repeat `--resume-journal` for each selected Blocked ticket. This reads the latest accepted attempt and applies the same blocked checks without copying digests.
 
 For a prior unmanaged index, save the following `assignment reconcile-ticket` result in ignored factory scratch and check the entire selection against the planning checkout:
