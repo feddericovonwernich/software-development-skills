@@ -222,6 +222,21 @@ class LedgerProofTest(unittest.TestCase):
               patch.object(ledger.delivery, 'current', return_value=(self.root, closure))):
             ledger.verify(self.root, {}, history, self.root)
 
+    def test_reviewed_snapshot_must_match_exported_commit(self):
+        inputs = {'baseline_revision': 'base', 'revision': 'snapshot',
+                  'snapshot': {'ledger.py': {'mode': '100644', 'artifact': 'saved'}},
+                  'artifact': [{'path': 'saved', 'sha256': hashlib.sha256(b'reviewed').hexdigest()}]}
+        for paths, content, error in ((b'ledger.py\0', b'reviewed', None),
+                                      (b'ledger.py\0extra\0', b'reviewed', 'Unreviewed'),
+                                      (b'ledger.py\0', b'different', 'differs from approved')):
+            with self.subTest(paths=paths, content=content), patch.object(
+                    ledger, '_git', side_effect=[paths, b'100644 blob oid\tledger.py\0', content]):
+                if error:
+                    with self.assertRaisesRegex(ValueError, error):
+                        ledger._reviewed_commit(self.root, 'commit', 'snapshot', inputs)
+                else:
+                    ledger._reviewed_commit(self.root, 'commit', 'snapshot', inputs)
+
     def test_report_requires_candidate_test_red_not_just_existing_baseline(self):
         self.check_proof(baseline='red')
         with self.assertRaisesRegex(ValueError, 'behavioral RED'):

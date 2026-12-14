@@ -428,6 +428,29 @@ def _validate_steps(steps):
         raise ValueError('Expected ordered ledger checkpoints with bounded writes and final integrate step')
 
 
+def _reviewed_commit(checkout, revision, reviewed, inputs):
+    """Closure checks the working tree; also bind the exported Git blobs to snapshot review."""
+    if reviewed == revision:
+        return
+    if 'snapshot' not in inputs or inputs['revision'] != reviewed:
+        raise ValueError('Ledger commit differs from review')
+    artifacts = {item['path']: item['sha256'] for item in inputs['artifact']}
+    changed = _git(checkout, 'diff', '--no-renames', '--name-only', '-z', inputs['baseline_revision'], revision)
+    if set(changed.decode().split('\0')[:-1]) - inputs['snapshot'].keys():
+        raise ValueError('Unreviewed changes in ledger commit')
+    for name, entry in inputs['snapshot'].items():
+        tree = _git(checkout, '--literal-pathspecs', 'ls-tree', '-z', revision, '--', name)
+        if not tree and entry is None:
+            continue
+        if tree and entry:
+            mode, kind, oid = tree.split(b'\t', 1)[0].split()
+            if (kind == b'blob' and mode.decode() == entry['mode']
+                    and hashlib.sha256(_git(checkout, 'cat-file', 'blob', oid.decode())).hexdigest()
+                    == artifacts[entry['artifact']]):
+                continue
+        raise ValueError(f'Ledger commit differs from approved snapshot: {name}')
+
+
 def verify(run, manifest, history, checkout):
     """PASS also requires the actual installed workflow and its original approvals."""
     messages = [prompt_digest(prompt())]
@@ -442,12 +465,13 @@ def verify(run, manifest, history, checkout):
     _protect(checkout, original, revision)
     root, closure = delivery.current(manifest, checkout)
     brief = delivery.note(root / 'ticket-run.md')
-    if closure['mode'] != 'full' or brief['routes'][-1]['predecessor'] != 'present' or closure['revision'] != revision:
+    if closure['mode'] != 'full' or brief['routes'][-1]['predecessor'] != 'present':
         raise ValueError('Ledger requires full independent review on the accepted commit and existing executable')
     code, = (item for item in closure['rounds'] if (item['gate'], item['scope']) == ('code', 'ticket'))
     tests, = (item for item in closure['rounds'] if (item['gate'], item['scope']) == ('tests', 'ticket'))
     if tests['inspection']['inputs']['proof']['baseline'] != 'red':
         raise ValueError('Missing behavioral RED on the approved ledger tests')
+    _reviewed_commit(checkout, revision, closure['revision'], code['inspection']['inputs'])
     baseline = code['inspection']['inputs']['baseline_revision']
     _git(checkout, 'merge-base', '--is-ancestor', original, baseline)
     _git(checkout, 'merge-base', '--is-ancestor', baseline, revision)
