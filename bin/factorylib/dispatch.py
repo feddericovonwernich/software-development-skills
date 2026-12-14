@@ -100,7 +100,8 @@ def _evidence_roles(fields, inputs, verified, observations):
             checks = [name for name in ('baseline_setup', 'baseline') if proof.get(name + '_evidence') == item['path']]
             if checks:
                 for path in copies.get(item['sha256'], ()):
-                    labels.setdefault(path, []).append(f"Predecessor {revision} ({classification}): {', '.join(checks)}")
+                    purpose = f'({classification})' if 'baseline' in checks else '(setup only)'
+                    labels.setdefault(path, []).append(f"Predecessor {revision} {purpose}: {', '.join(checks)}")
 
     for (gate, scope), prior in verified.items():
         if gate == 'tests' and scope != 'plan':
@@ -117,14 +118,21 @@ def _evidence_roles(fields, inputs, verified, observations):
     if observations['candidate_evidence'] and inputs.get('revision'):
         green = set(observations['green'])
         proof = inputs.get('proof')
-        for path in observations['candidate_evidence']:
+        eligible = set(observations['candidate_evidence'])
+        for item in inputs['evidence']:
+            path = item['path']
+            if path not in eligible:
+                continue
             if path not in green:
                 labels.setdefault(path, []).append(f"Eligible for replay on {inputs['revision']}; not setup or behavior proof")
                 continue
             checks = [name for name in ('setup', 'behavior')
                       if isinstance(proof, dict) and proof.get(name + '_evidence') == path]
-            purpose = ', '.join(checks) or 'eligible observation; verify contents'
-            labels.setdefault(path, []).append(f"Candidate {inputs['revision']}: {purpose}")
+            if checks or inputs['revision'] in observations['revisions'].get(item['sha256'], ()):
+                label = f"Candidate {inputs['revision']}: {', '.join(checks) or 'recorded observation'}"
+            else:
+                label = f"Eligible for setup or behavior on {inputs['revision']}; verify actual revision and results"
+            labels.setdefault(path, []).append(label)
     return {path: '; '.join(parts) for path, parts in labels.items()}
 
 

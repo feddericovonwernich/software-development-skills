@@ -814,7 +814,9 @@ class FactoryClosureTest(HandoffFixture):
     def test_reviewer_context_separates_copied_red_from_candidate_by_binding(self):
         self.review('architecture')
         before = self.bind('green', self.base, 'Original fails new assertion')
-        before[0]['evidence'].append(self.retain('copy.log', 'Original fails new assertion'))
+        setup = self.retain('setup.log', 'Predecessor ready')
+        before[0]['evidence'].extend([self.retain('copy.log', 'Original fails new assertion'), setup])
+        before[0]['proof'] = {**self.baseline_proof(before[1]), 'baseline_setup_evidence': setup['path']}
         tests = self.review('tests', inputs=before)
         copied = self.retain('current.log', 'Original fails new assertion')
         inputs, log = self.bind('red', self.head, 'Candidate checks passed')
@@ -832,6 +834,8 @@ class FactoryClosureTest(HandoffFixture):
                 self.assertIn(f'Predecessor {self.base} (red)', roles[name])
                 if decision == tests:
                     self.assertEqual(roles[name], roles['copy.log'])
+                    self.assertIn('(setup only)', roles['setup.log'])
+                    self.assertNotIn('(red)', roles['setup.log'])
                 if decision == code:
                     self.assertIn(f'Candidate {self.head}', roles['red.log'])
                     self.assertIn(f'Eligible for replay on {self.head}', roles['baseline.log'])
@@ -853,7 +857,7 @@ class FactoryClosureTest(HandoffFixture):
         context = self.factory('assignment', 'context', seat['dispatch'])
         roles = {Path(s['path']).name: s['purpose'] for s in context['review_sources']
                  if s['kind'] == 'current_evidence'}
-        self.assertIn(f'Candidate {self.head}: eligible observation', roles['final.log'])
+        self.assertIn(f'Eligible for setup or behavior on {self.head}', roles['final.log'])
         self.assertEqual(roles['observed.log'], f'Predecessor {self.base} (recorded baseline check)')
         self.assertIn(f'Predecessor {self.base}', roles['shared.log'])
         self.assertIn(f'Eligible for replay on {self.head}', roles['shared.log'])
