@@ -228,7 +228,7 @@ def capture(args, data):
         index = Path(data['factory_run'])
         files[data['dispatch']] = data['sha256']
         files[args.manifest] = None
-    elif handler is assignment.inspect_ticket and args.launch:
+    elif handler in (assignment.inspect_ticket, assignment.reserve_ticket) and args.launch:
         index = Path(data['factory_run'])
         claim = data['dispatch'] + '.launch.json'
         if not os.path.lexists(claim):

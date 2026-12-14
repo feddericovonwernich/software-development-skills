@@ -25,6 +25,8 @@ Before scheduling, run `factory --root PLANNING_ROOT schedule acquire` once. Kee
 
 ## Lost planning checkout
 
+Keep the surviving checkout on a dedicated local planning branch before adoption and through closure. Check branch ownership and the agreed base. Never commit ticket status directly to a shared base.
+
 If a prior planning checkout is gone but a linked delivery survives, **do not dispatch from Ready or fabricate a replacement**. Use [orphan recovery](../../../docs/factory-records.md#orphan-recovery) in a surviving planning checkout of the same repository. After `schedule acquire`, use `recovery inspect`, `hold` and `preserve` for the old run and ticket. A hold is not retirement. Show the owner the snapshot, writer and effect findings. Require explicit decisions to retire the orphan and adopt the candidate in this new run. Never infer clearance from an empty ledger. If uncertain, retain the hold and ask. Adopt before preparing any assignment; use the normal journal and scheduling process, new branch and fresh worktree. Keep historical approvals, side effects and publication permissions out of the successor.
 
 ## Plan and schedule

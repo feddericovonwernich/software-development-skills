@@ -52,7 +52,7 @@ def _read(directory, sources=None):
         previous = digest
         state = dict(event, digest=digest, sequence=n)
         if sources is not None:
-            sources[state['source']['run']] = state['source']
+            sources[state['source']['run']] = state
     if not state:
         raise Failure('invalid_recovery', 'Incomplete recovery ledger; reconcile before scheduling')
     return state
@@ -99,6 +99,16 @@ def _authorize(args):
     return dict(authorized_by=args.authorized_by, reason=args.reason)
 
 
+def planning_branch(root):
+    from .git import git
+    ref = git(root, 'symbolic-ref', '--quiet', '--short', 'HEAD', check=False).stdout.strip()
+    defaults = git(root, 'for-each-ref', '--format=%(symref)', 'refs/remotes/*/HEAD').stdout.splitlines()
+    if not ref or ref in ('main', 'master') or any(name.partition('refs/remotes/')[2].partition('/')[2] == ref
+                                                    for name in defaults):
+        raise Failure('base_branch', 'Use a dedicated planning branch in this checkout before adopting work')
+    return ref
+
+
 def _planning_pin(root, ticket):
     from .ticket import planning_requirements
     planning = planning_requirements(dict(planning_root=str(root), ticket=ticket))
@@ -109,7 +119,8 @@ def _planning_pin(root, ticket):
     if facts['status'] != 'Ready' or not facts['confirmed'] or not facts['planning_verified']:
         raise Failure('invalid_recovery', 'Successor needs a committed Ready ticket and confirmed intake')
     planning['project'] = Path(planning['path']).parents[1] / 'project.md'
-    return {key: hashlib.sha256(Path(planning[key]).read_bytes()).hexdigest() for key in ('source', 'path', 'project')}
+    pins = {key: hashlib.sha256(Path(planning[key]).read_bytes()).hexdigest() for key in ('source', 'path', 'project')}
+    return dict(pins, branch=planning_branch(root))
 
 
 def check_start(root, ticket, run, worktree, index):
@@ -124,8 +135,22 @@ def check_start(root, ticket, run, worktree, index):
     return state
 
 
-def _extends_holds(source, live, hashes):
+def _extends_holds(state, live, hashes):
+    source = state['source']
     prior = source.get('hold_events', [])
+    if source['holds'] and not prior:
+        if not state.get('archive'):
+            return False
+        path = Path(state['archive']) / 'manifest.json'
+        if path.resolve() != path or not path.is_file():
+            return False
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != state['snapshot']:
+            return False
+        files = json.loads(raw)['files']
+        prior = [files[name]['sha256'] for name in sorted(files) if name.startswith('evidence/holds/event-')]
+        if not prior:
+            return False
     if hashes[:len(prior)] != prior:
         return False
     effects = {item.get('attempt'): item.get('effects') for item in live}
@@ -133,7 +158,8 @@ def _extends_holds(source, live, hashes):
                for old in source['holds'])
 
 
-def surviving_holds(source):
+def surviving_holds(state):
+    source = state['source']
     directory = Path(source['worktree']) / '.sdlc/orchestrations' / source['run']
     try:
         if not directory.is_dir() or directory.resolve() != directory:
@@ -141,7 +167,7 @@ def surviving_holds(source):
         live, hashes = _preserve.observed_holds(directory)
     except (Failure, OSError, RuntimeError, ValueError, TypeError):
         return [{'state': 'unknown'}]
-    if not _extends_holds(source, live, hashes):
+    if not _extends_holds(state, live, hashes):
         return [{'state': 'unknown'}]
     return live
 
@@ -213,7 +239,7 @@ def _apply(args, directory, state, brief):
         retry = retry and state.get('refresh_of') == args.previous
         if not retry and (not state or state['digest'] != args.previous or state['state'] == 'adopted'
                           or any(source[k] != state['source'][k] for k in ('run', 'record', 'worktree'))
-                          or not _extends_holds(state['source'], source['holds'], source.get('hold_events', []))):
+                          or not _extends_holds(state, source['holds'], source.get('hold_events', []))):
             raise Failure('invalid_recovery', 'Refresh must retain the current orphan identity and effect history')
     elif args.action == 'reauthorize':
         if state['state'] != 'adopted' or not eligible(state, args.root, run):

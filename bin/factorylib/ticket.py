@@ -173,8 +173,10 @@ def transition(args):
     identifier = component(args.id)
     folder = project_dir(args.root, args.slug)
     path, _, _ = resolve(folder, identifier, 'Ticket ID')
-    from .recovery import require_access
-    require_access(args.root, identifier, os.environ.get('SOFTWARE_FACTORY_RUN_ID'))
+    from .recovery import planning_branch, require_access
+    recovery = require_access(args.root, identifier, os.environ.get('SOFTWARE_FACTORY_RUN_ID'))
+    if recovery and recovery['planning'].get('branch') != planning_branch(args.root):
+        raise Failure('invalid_recovery', 'Return to the authorized successor planning branch')
     if path.is_symlink() or path.absolute() != path.resolve():
         raise Failure('unsafe_path', 'Ticket path must not contain symlinks')
     fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)

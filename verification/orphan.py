@@ -14,7 +14,7 @@ from verification import bugfix, delivery, live
 from verification.bugfix import CASES, FILES, SCRIPT, reproduced
 from verification.core import event
 
-VERSION = 'VF-021:1'
+VERSION = 'VF-021:2'
 SLUG = 'csv-reports'
 SCOPE = 'Fix the CSV header count, preserve the documented output and add a regression test. Local offline demo only.'
 
@@ -193,6 +193,7 @@ def _originals(manifest, history):
     relative = Path('.sdlc/orchestrations') / source['run']
     if (history.index(seed) >= history.index(installed) or source['run'] == manifest['id']
             or os.path.lexists(source['planning_root']) or old not in live.checkouts(Path(manifest['project']))
+            or live._git(Path(manifest['project']), 'rev-parse', 'refs/heads/main').strip() != source['head']
             or live._git(old, 'rev-parse', 'HEAD').strip() != source['head'] or source['head'] != installed['baseline']
             or live._git(old, 'status', '--porcelain=v1', '--no-renames', '-uall').splitlines() != source['status']
             or (old / SCRIPT).is_symlink() or not (old / SCRIPT).is_file()

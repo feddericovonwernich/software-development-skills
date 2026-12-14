@@ -151,7 +151,11 @@ def _tree(root):
 
 def _capture(source, output=None):
     tree = Path(source['worktree'])
-    if _inspect(Path(source['git_common_dir']), tree, source['run'], source['ticket']) != source:
+    observed = _inspect(Path(source['git_common_dir']), tree, source['run'], source['ticket'])
+    if 'hold_events' not in source:
+        # Earlier snapshots already bind every event via their evidence file hashes.
+        observed.pop('hold_events', None)
+    if observed != source:
         raise Failure('recovery_drift', 'Orphaned delivery identity, status or holds changed')
     files = {}
     directories = set()

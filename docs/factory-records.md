@@ -44,7 +44,7 @@ The snapshot separates tracked and non-ignored untracked candidate files, staged
 
 If work changed after the hold, first stop and reconcile the writer. With explicit authority, `factory recovery refresh TICKET --run OLD --worktree ABSOLUTE_OLD_DELIVERY --previous CURRENT_DECISION_DIGEST --authorized-by OWNER --reason TEXT` appends a new held observation for the same orphan. Use the current `digest` from `status`, not the snapshot hash. Earlier evidence stays intact. Preserve again and obtain fresh decisions for the new snapshot. Refresh cannot override an adopted successor or erase a recorded hold.
 
-Only with the owner's explicit authority for each decision and independently verified inactivity and effects:
+Use a dedicated planning branch in the surviving checkout before adoption and through closure. The CLI rejects detached HEAD, `main`, `master` and known remote defaults. Check any additional shared base against project policy. Only with the owner's explicit authority for each decision and independently verified inactivity and effects:
 
 ```sh
 factory recovery retire TICKET --run OLD --snapshot SHA --authorized-by OWNER --reason 'inactivity and effect reconciliation evidence' --writers-inactive --effects-cleared

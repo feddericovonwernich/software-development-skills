@@ -76,8 +76,15 @@ class RecoveryTest(unittest.TestCase):
         retired = self.cli('recovery', 'retire', *self.decide, *self.clear)
         self.assertEqual(retired, self.cli('recovery', 'retire', *self.decide, *self.clear))
         self.cli(*self.check, status=1, violation='ticket_not_eligible')
+        self.git('branch', '-M', 'main')
+        self.cli('recovery', 'adopt', *self.decide, status=1, violation='base_branch')
+        self.git('switch', '-qc', 'csv-recovery-plan')
         adopted = self.cli('recovery', 'adopt', *self.decide)
         self.assertEqual(adopted['previous'], retired['digest'])
+        self.git('switch', '-q', 'main')
+        self.cli('ticket', 'transition', 'demo', self.ticket, '--to', 'In Progress', '--preflight',
+                 '--authorize', '--reason', 'start', status=1, violation='base_branch')
+        self.git('switch', '-q', 'csv-recovery-plan')
         self.assertEqual(self.note.read_bytes(), original)
         self.assertEqual(Path(saved['archive'], 'candidate/candidate.py').read_bytes(), self.candidate.read_bytes())
         with patch.dict(os.environ, SOFTWARE_FACTORY_RUN_ID='competing'):
@@ -105,7 +112,10 @@ class RecoveryTest(unittest.TestCase):
         self.assertNotEqual(renewed['planning']['project'], adopted['planning']['project'])
         self.assertEqual(renewed['adoption'], adopted['digest'])
         self.cli(*launch)
-        Path(prepared['dispatch'] + '.launch.json').touch()
+        reserve = ('assignment', 'reserve-ticket', self.factory, layout.RUN, self.ticket, '--attempt', '1', '--digest')
+        self.cli(*reserve, '0' * 64, status=1, violation='dispatch_digest')
+        self.cli(*reserve, prepared['sha256'])
+        self.cli(*reserve, prepared['sha256'], status=1, violation='launch_conflict')
         self.cli('recovery', 'reauthorize', *self.decide, '--previous', renewed['digest'],
                  status=1, violation='launch_conflict')
 

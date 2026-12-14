@@ -64,6 +64,10 @@ class OrphanTest(unittest.TestCase):
             self.assertIn(value, request)
         for private in (str(retained), '東京', 'VF-021', 'factory --root'):
             self.assertNotIn(private, request)
+        ex.git(self.project, 'commit', '-qm', 'unauthorized base update', '--allow-empty')
+        with self.assertRaisesRegex(ValueError, 'orphan'):
+            orphan._originals(self.m, self.history)
+        ex.git(self.project, 'update-ref', 'refs/heads/main', source['head'])
         (self.old / orphan.SCRIPT).write_text('print(0)\n')
         with self.assertRaisesRegex(ValueError, 'orphan'):
             self.command('launch')
