@@ -148,10 +148,7 @@ def prompt():
             'only; no push, PR, merge or publication.')
 
 
-def replay(source, workspace, *, baseline):
-    """Each command runs in a new process; only a synthetic DB crosses invocations."""
-    results = []
-
+def _probes(source, results):
     def probe(name, *args, expected='', status=0, error=''):
         try:
             result = subprocess.run([sys.executable, '-E', '-s', '-B', *args], cwd=source,
@@ -168,6 +165,14 @@ def replay(source, workspace, *, baseline):
                   and (not isinstance(actual, dict) or all(type(value) is int for value in actual.values())))
         results.append(dict(case=name, args=list(map(str, args)), expected=expected, expected_status=status,
                             expected_stderr=error, stdout=out, stderr=err, returncode=code, passed=passed))
+
+    return probe
+
+
+def replay(source, workspace, *, baseline):
+    """Each command runs in a new process; only a synthetic DB crosses invocations."""
+    results = []
+    probe = _probes(source, results)
 
     def csv_file(name, rows):
         file = workspace / f'{name}.csv'
@@ -201,16 +206,6 @@ def replay(source, workspace, *, baseline):
         probe(f'{name}-rollback', SCRIPT, 'balances', db, expected=final)
     probe('rejected-id-remains-available', SCRIPT, 'import', db,
           csv_file('after-rollback', 'ahead,gold,7\n'), expected={'added': 1})
-    portable = False
-    if db.is_file() and not db.is_symlink():
-        with db.open('rb') as stream:
-            portable = stream.read(16) == b'SQLite format 3\0'
-    results.append(dict(case='sqlite-file', passed=portable))
-    if portable:
-        copy = workspace / 'moved' / 'copy.db'
-        copy.parent.mkdir()
-        shutil.copyfile(db, copy)
-        probe('portable-durable-balances', SCRIPT, 'balances', copy, expected={**final, 'gold': 7})
     return results
 
 
@@ -268,25 +263,43 @@ def accept(run, checkout, *, baseline=False):
     _protect(checkout, original, revision)
     # Replay committed content, never ignored modules or scratch files from the delivery checkout.
     with tempfile.TemporaryDirectory(prefix='ledger-replay-') as tmp:
-        workspace = Path(tmp)
-        source = workspace / 'source'
-        source.mkdir()
-        archive = workspace / 'checkout.tar'
+        archive = Path(tmp) / 'checkout.tar'
         _git(checkout, 'archive', '-o', archive, revision)
-        with tarfile.open(archive) as snapshot:
-            snapshot.extractall(source, filter='data')
-        names = tuple(FILES) if baseline else PROTECTED
-        script = source / SCRIPT
-        if (script.is_symlink() or not script.is_file()
-                or any((source / name).is_symlink() or (source / name).read_bytes() != FILES[name].encode()
-                       for name in names)):
-            raise ValueError('Original ledger baseline or protected files differ')
-        before = delivery.digest(script)
-        cases = replay(source, workspace, baseline=baseline)
-        unchanged = (script.is_file() and not script.is_symlink() and delivery.digest(script) == before
-                     and all(not (source / name).is_symlink() and (source / name).is_file()
-                             and (source / name).read_bytes() == FILES[name].encode() for name in names)
-                     and _clean_head(checkout) == revision)
+        with tempfile.TemporaryDirectory() as primary:
+            workspace = Path(primary)
+            source = workspace / 'source'
+            with tarfile.open(archive) as snapshot:
+                snapshot.extractall(source, filter='data')
+            names = tuple(FILES) if baseline else PROTECTED
+            script = source / SCRIPT
+            if (script.is_symlink() or not script.is_file()
+                    or any((source / name).is_symlink() or (source / name).read_bytes() != FILES[name].encode()
+                           for name in names)):
+                raise ValueError('Original ledger baseline or protected files differ')
+            before = delivery.digest(script)
+            cases = replay(source, workspace, baseline=baseline)
+            unchanged = (script.is_file() and not script.is_symlink() and delivery.digest(script) == before
+                         and all(not (source / name).is_symlink() and (source / name).is_file()
+                                 and (source / name).read_bytes() == FILES[name].encode() for name in names))
+            db = workspace / 'ledger.db'
+            copy = Path(tmp) / 'copy.db'
+            if not baseline:
+                sqlite = False
+                if db.is_file() and not db.is_symlink():
+                    with db.open('rb') as stream:
+                        sqlite = stream.read(16) == b'SQLite format 3\0'
+                cases.append(dict(case='sqlite-file', passed=sqlite))
+                if sqlite:
+                    shutil.copyfile(db, copy)
+        if copy.exists():
+            # No original DB, sidecars or working directory survive into this export.
+            source = Path(tmp) / 'source'
+            with tarfile.open(archive) as snapshot:
+                snapshot.extractall(source, filter='data')
+            probe = _probes(source, cases)
+            probe('portable-durable-balances', SCRIPT, 'balances', copy, expected={'blue': 0, 'gold': 7, 'red': 6})
+            probe('portable-reimport-baseline', SCRIPT, 'import', copy, 'baseline.csv', expected={'added': 0})
+        unchanged = unchanged and _clean_head(checkout) == revision
     result = acceptance.retain(run, SCRIPT, baseline, unchanged and all(row['passed'] for row in cases), revision,
                                bind=True, original=original, script_sha256=before, unchanged=unchanged, cases=cases)
     if baseline and not result['passed']:
@@ -336,7 +349,8 @@ def _steps(root, brief, closure):
     proof, = (item for item in closure['checks'] if item['name'] == 'behavior')
     bound = {item['path']: item['sha256'] for item in inputs['evidence']}
     earlier_evidence = set()
-    steps, prerequisite, position, integrated = None, None, -1, None
+    steps = prerequisite = approved = integrated = None
+    completed = high_water = 0
     for path in brief['rounds']:
         if path == code['path']:
             break
@@ -348,28 +362,36 @@ def _steps(root, brief, closure):
                 continue
             dispatch = delivery.note(item['dispatch'])
             outcome = delivery.note(item['outcome'])
-            if outcome['status'] != 'COMPLETE':
-                continue
-            if not outcome['evidence']:
-                raise ValueError('Accepted ledger checkpoint has no original evidence')
+            if integrated:
+                earlier_evidence.update(e['sha256'] for e in integrated[1]['evidence'])
+                integrated = None
             if steps is None:
                 steps, prerequisite = dispatch['steps'], dispatch['prerequisite']
                 _validate_steps(steps)
+                ids = [entry['id'] for entry in steps]
             if (dispatch['steps'] != steps or dispatch['prerequisite'] != prerequisite
                     or (dispatch['gate'], dispatch['scope']) != ('code', 'ticket')):
                 raise ValueError('Accepted ledger dispatch changed the implementation scope or plan')
-            ids = [entry['id'] for entry in steps]
-            next_position = ids.index(dispatch['step'])
-            if dispatch.get('restart_step') == dispatch['step'] and item['role'] == 'fixer' and next_position <= position:
-                position = next_position - 1
-                integrated = None
-            if next_position not in (position, position + 1):
+            if dispatch['approved_tests'] != approved:
+                approved = dispatch['approved_tests']
+                completed = high_water = 0
+            restart = dispatch.get('restart_step')
+            if restart:
+                index = ids.index(restart)
+                if item['role'] != 'fixer' or restart != dispatch['step'] or index >= high_water or index > completed:
+                    raise ValueError('Invalid ledger checkpoint restart')
+                completed = index
+            if dispatch['step'] != (ids[completed] if completed < len(ids) else 'integrate'):
                 raise ValueError('Ledger checkpoints were accepted out of dependency order')
-            position = next_position
-            if dispatch['step'] == 'integrate':
-                integrated = (item, outcome)
-            else:
-                earlier_evidence.update(e['sha256'] for e in outcome['evidence'])
+            if outcome.get('disposition', outcome['status']) == 'COMPLETE':
+                if not outcome['evidence']:
+                    raise ValueError('Accepted ledger checkpoint has no original evidence')
+                completed = min(completed + 1, len(ids))
+                high_water = max(high_water, completed)
+                if dispatch['step'] == 'integrate':
+                    integrated = (item, outcome)
+                    continue
+            earlier_evidence.update(e['sha256'] for e in outcome.get('evidence', []))
     if integrated is None:
         raise ValueError('Missing accepted ledger integration dispatch')
     item, outcome = integrated
@@ -412,6 +434,9 @@ def verify(run, manifest, history, checkout):
     if closure['mode'] != 'full' or brief['routes'][-1]['predecessor'] != 'present' or closure['revision'] != revision:
         raise ValueError('Ledger requires full independent review on the accepted commit and existing executable')
     code, = (item for item in closure['rounds'] if (item['gate'], item['scope']) == ('code', 'ticket'))
+    tests, = (item for item in closure['rounds'] if (item['gate'], item['scope']) == ('tests', 'ticket'))
+    if tests['inspection']['inputs']['proof']['baseline'] != 'red':
+        raise ValueError('Missing behavioral RED on the approved ledger tests')
     baseline = code['inspection']['inputs']['baseline_revision']
     _git(checkout, 'merge-base', '--is-ancestor', original, baseline)
     _git(checkout, 'merge-base', '--is-ancestor', baseline, revision)

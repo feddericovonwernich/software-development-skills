@@ -97,8 +97,31 @@ class LedgerReplayTest(unittest.TestCase):
         result = self.accept()
         self.assertTrue(result['passed'], self.cases(result))
         self.assertTrue(self.cases(result)['portable-durable-balances']['passed'])
+        self.assertTrue(self.cases(result)['portable-reimport-baseline']['passed'])
         self.assertEqual(events(self.run)[-1]['revision'], self.revision)
         self.assertFalse(any(self.checkout.iterdir()), 'acceptance must not write to the delivery checkout')
+
+    def test_portability_requires_the_supplied_database_and_its_original_ids(self):
+        self.installed()
+        self.files[ledger.SCRIPT] = CANDIDATE.replace(
+            'with sqlite3.connect(args[1]) as db:', """Path('last-db').write_text(args[1])
+            with sqlite3.connect(args[1]) as db:""").replace(
+            'with sqlite3.connect(Path(args[1]).as_uri()', """Path(args[1]).stat()
+            with sqlite3.connect(Path(Path('last-db').read_text()).as_uri()""")
+        result = self.accept()
+        self.assertFalse(result['passed'])
+        self.assertTrue(self.cases(result)['batch-conflict-rollback']['passed'])
+        self.assertFalse(self.cases(result)['portable-durable-balances']['passed'])
+
+        self.files[ledger.SCRIPT] = CANDIDATE.replace('old = db.execute', """index = Path(args[1] + '.index')
+                    if not index.exists():
+                        index.write_text(str(db.execute('SELECT count(*) FROM events').fetchone()[0]))
+                    key = index.read_text() + key
+                    old = db.execute""")
+        result = self.accept()
+        self.assertFalse(result['passed'])
+        self.assertTrue(self.cases(result)['portable-durable-balances']['passed'])
+        self.assertFalse(self.cases(result)['portable-reimport-baseline']['passed'])
 
     def test_rejects_a_product_that_commits_a_prefix_of_a_failed_import(self):
         self.installed()
@@ -147,25 +170,69 @@ class LedgerProofTest(unittest.TestCase):
         path.write_text('---\n' + yaml.safe_dump(fields) + '---\n')
         return str(path)
 
-    def check_proof(self, *, order=('storage', 'integrate'), report=None, reuse=False, changed_plan=False):
+    def check_proof(self, *, order=('storage', 'integrate'), report=None, reuse=False, changed_plan=False,
+                    correction=None, restart=None, partial=None, baseline='red'):
         rounds, originals = [], []
-        for step in order:
+        for index, step in enumerate(order):
             final = step == 'integrate'
             evidence = self.integration if final and not reuse else self.storage
             plan = self.plan if not changed_plan or not final else [*self.plan[:1], dict(self.plan[-1], writes=['other.py'])]
-            dispatch = self.note(f'{step}-dispatch.md', {'gate': 'code', 'scope': 'ticket', 'prerequisite': 'impl',
-                                                        'steps': plan, 'step': step})
-            outcome = self.note(f'{step}-outcome.md', {'status': 'COMPLETE', 'evidence': [evidence]})
+            generation = 'b' if correction is not None and index >= correction else 'a'
+            approved = {'path': str(self.root / f'tests-{generation}.md'), 'binding': generation * 64,
+                        'verdicts': ['c' * 64, 'd' * 64]}
+            fields = {'gate': 'code', 'scope': 'ticket', 'prerequisite': 'impl', 'approved_tests': approved,
+                      'steps': plan, 'step': step}
+            if index == restart:
+                fields['restart_step'] = step
+            if final and index != len(order) - 1:
+                evidence = {'path': f'checks/{index}.log', 'sha256': hashlib.sha256(str(index).encode()).hexdigest()}
+            dispatch = self.note(f'{index}-dispatch.md', fields)
+            result = {'status': 'COMPLETE', 'evidence': [evidence]}
+            if index == partial:
+                result.update(status='BLOCKED', disposition='PARTIAL')
+            outcome = self.note(f'{index}-outcome.md', result)
             digest = hashlib.sha256(Path(outcome).read_bytes()).hexdigest()
-            originals.append({'path': Path(outcome).name, 'sha256': digest})
-            rounds.append(self.note(f'{step}-round.md', {'gate': 'code', 'scope': 'ticket', 'assignments': [
-                {'role': 'author', 'dispatch': dispatch, 'outcome': outcome, 'outcome_sha256': digest}]}))
+            if index != partial:
+                originals.append({'path': Path(outcome).name, 'sha256': digest})
+            rounds.append(self.note(f'{index}-round.md', {'gate': 'code', 'scope': 'ticket', 'assignments': [
+                {'role': 'fixer' if index == restart else 'author', 'dispatch': dispatch,
+                 'outcome': outcome, 'outcome_sha256': digest}]}))
         rounds.append(str(self.root / 'review.md'))
         report = report or (self.storage if reuse else self.integration)
-        ledger._steps(self.root, {'rounds': rounds}, {'rounds': [
+        self.note('ticket-run.md', {'rounds': rounds, 'routes': [{'predecessor': 'present'}]})
+        closure = {'mode': 'full', 'revision': 'candidate', 'rounds': [
+            {'gate': 'tests', 'scope': 'ticket', 'path': approved['path'], 'binding': approved['binding'],
+             'inspection': {'inputs': {'baseline_revision': 'original', 'proof': {'baseline': baseline}}}},
             {'path': rounds[-1], 'gate': 'code', 'scope': 'ticket',
-             'inspection': {'inputs': {'producers': originals, 'evidence': [self.storage, self.integration]}}}],
-            'checks': [{'name': 'behavior', 'evidence': report['path']}]})
+             'inspection': {'inputs': {'baseline_revision': 'original', 'producers': originals,
+                                       'evidence': [self.storage, self.integration]}}}],
+            'checks': [{'name': 'behavior', 'evidence': report['path']}]}
+        history = [{'kind': 'launch'}, {'kind': 'customer'}, {'kind': 'started'},
+                   {'kind': 'observation', 'identity_verified': True, 'status': 'idle'},
+                   {'kind': 'acceptance', 'revision': 'candidate'}]
+        with (patch.object(ledger, '_messages', return_value=[ledger.prompt_digest(ledger.prompt())]),
+              patch.object(ledger, '_baseline', return_value='original'),
+              patch.object(ledger, '_retained', return_value={'original': 'original'}),
+              patch.object(ledger, '_clean_head', return_value='candidate'),
+              patch.object(ledger, '_git', return_value=b''),
+              patch.object(ledger.delivery, 'current', return_value=(self.root, closure))):
+            ledger.verify(self.root, {}, history, self.root)
+
+    def test_report_requires_candidate_test_red_not_just_existing_baseline(self):
+        self.check_proof(baseline='red')
+        with self.assertRaisesRegex(ValueError, 'behavioral RED'):
+            self.check_proof(baseline='existing')
+
+    def test_corrected_approval_and_partial_restart_each_require_fresh_integration(self):
+        first = ('storage', 'integrate')
+        for options, recovery in (({'correction': 2}, ('storage', 'integrate')),
+                                  ({'restart': 2, 'partial': 2}, ('storage', 'storage', 'integrate'))):
+            with self.subTest(options=options):
+                self.check_proof(order=first + recovery, **options)
+                with self.assertRaisesRegex(ValueError, 'Missing accepted'):
+                    self.check_proof(order=first + recovery[:-1], **options)
+                with self.assertRaisesRegex(ValueError, 'out of dependency order'):
+                    self.check_proof(order=first + recovery[1:], **options)
 
     def test_requires_accepted_dependency_order_and_distinct_original_integration_evidence(self):
         self.check_proof()
