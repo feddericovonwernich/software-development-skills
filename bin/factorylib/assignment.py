@@ -286,9 +286,7 @@ def reserve_ticket(args):
     ticket = inspect_ticket(args)
     planning = Path(ticket['planning_root'])
     with schedule._ownership(planning) as (owner, _, _):
-        if owner['factory_run'] != ticket['factory_run']:
-            raise Failure('schedule_owner', 'Expected the original coordinating pane')
-        checked = _inspect_ticket(SimpleNamespace(**{**vars(args), 'root': planning, 'launch': False}))
+        checked = _inspect_ticket(args, locked_owner=owner)
         if checked != ticket or ticket['sha256'] != args.digest:
             raise Failure('dispatch_digest', 'Assignment changed before reservation')
         _check_launch(ticket)
@@ -307,7 +305,7 @@ def reserve_ticket(args):
     return ticket
 
 
-def _inspect_ticket(args, *, draft_fields=None):
+def _inspect_ticket(args, *, draft_fields=None, locked_owner=None):
     component(args.run)
     component(args.ticket)
     factory_run = str(Path(args.factory_run).absolute())
@@ -319,7 +317,8 @@ def _inspect_ticket(args, *, draft_fields=None):
             raise Failure('dispatch_identity', 'Launch only from the planning checkout or a linked worktree')
     if getattr(args, 'launch', False):
         from .schedule import require_owner
-        if str(require_owner(planning)) != factory_run:
+        owned = locked_owner['factory_run'] if locked_owner else str(require_owner(planning))
+        if owned != factory_run:
             raise Failure('schedule_owner', 'Launch requires ownership of this factory run')
     options = ['factory', args.run, args.ticket, factory_run, '--attempt', str(args.attempt)]
     paths = layout(*options)

@@ -77,6 +77,7 @@ class RecoveryTest(unittest.TestCase):
         self.assertEqual(retired, self.cli('recovery', 'retire', *self.decide, *self.clear))
         self.cli(*self.check, status=1, violation='ticket_not_eligible')
         self.git('branch', '-M', 'main')
+        self.git('tag', 'main')
         self.cli('recovery', 'adopt', *self.decide, status=1, violation='base_branch')
         self.git('switch', '-qc', 'csv-recovery-plan')
         adopted = self.cli('recovery', 'adopt', *self.decide)
