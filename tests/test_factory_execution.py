@@ -157,6 +157,12 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         f = test_factory_journal.CoordinatorJournalTest()
         self.addCleanup(f.doCleanups)
         f.setUp()
+        from test_factory_continuity import StructuredHerdr
+        StructuredHerdr.install_snapshot(f)
+        StructuredHerdr.observe(f)
+        session = f.base / 'owner.jsonl'
+        session.write_text(json.dumps(dict(type='session', id='owner', cwd=str(f.root))) + '\n')
+        f.enterContext(patch.dict(os.environ, SOFTWARE_FACTORY_OWNER_SESSION=str(session)))
         first = f.start()
         pin = f.cli(*f.pin)
         launch = f.cli('assignment', 'reserve-ticket', f.factory, RUN, f.ticket,
@@ -214,6 +220,12 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.worker()
         retire = ('execution', 'retire', self.dispatch, '--execution-id', self.launch['execution_id'],
                   '--generation', '1', '--authorized', '--writer-inactive', '--reason', 'Verified stopped writer')
+        from test_factory_continuity import StructuredHerdr, agent
+        StructuredHerdr.install_snapshot(self)
+        bind(self.dispatch, 'w1:p2', 'count-session')
+        StructuredHerdr.observe(self, agent('w2:p1', 'count-session', 'counter', 'working', self.root))
+        self.cli(*retire, status=1, violation='execution_held')
+        StructuredHerdr.observe(self)
         retired = self.cli(*retire)
         self.assertEqual(self.cli(*retire), retired)
         Path(self.dispatch + '.execution.retired.json').unlink()

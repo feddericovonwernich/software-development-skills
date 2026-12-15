@@ -1,0 +1,161 @@
+"""Herdr observations. Location and display names are not execution authority."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+
+from .core import Failure
+
+
+_PANE = re.compile(r'(w[0-9A-Za-z]+):p[0-9A-Za-z]+')
+SETTLED = ('idle', 'done')
+
+
+def caller():
+    pane = os.environ.get('HERDR_PANE_ID', '')
+    match = _PANE.fullmatch(pane)
+    if (os.environ.get('HERDR_ENV') != '1' or not match
+            or os.environ.get('HERDR_WORKSPACE_ID', match[1]) != match[1]):
+        raise Failure('schedule_identity', 'Expected a verified coordinator runtime')
+    return pane
+
+
+def _list(kind):
+    proc = subprocess.run(['herdr', kind, 'list'], capture_output=True, timeout=2, check=True)
+    rows = json.loads(proc.stdout)['result'][kind + 's']
+    if not isinstance(rows, list):
+        raise ValueError('Invalid runtime snapshot')
+    result = {}
+    for row in rows:
+        pane = row['pane_id']
+        match = _PANE.fullmatch(pane)
+        if not match or match[1] != row['workspace_id'] or pane in result:
+            raise ValueError('Inconsistent runtime location')
+        result[pane] = row
+    return result
+
+
+def snapshot():
+    if os.environ.get('HERDR_ENV') != '1':
+        return None
+    try:
+        panes, agents = _list('pane'), _list('agent')
+        return (panes, agents) if agents.keys() <= panes.keys() else None
+    except (KeyError, OSError, ValueError, TypeError, subprocess.SubprocessError):
+        return None
+
+
+def reference(agent):
+    ref = agent.get('agent_session')
+    if isinstance(ref, dict) and ref.get('source') == 'herdr:omp' and ref.get('agent') == 'omp':
+        kind, value = ref.get('kind'), ref.get('value')
+        if kind in ('id', 'path') and isinstance(value, str) and value:
+            return kind, value
+    return None
+
+
+def _matches(ref, expected):
+    if not ref:
+        return False
+    kind, value = ref
+    if kind in expected:
+        return expected[kind] == value
+    # OMP reports a session ID at start and its absolute transcript path later.
+    path, session = (value, expected['id']) if kind == 'path' else (expected['path'], value)
+    file = Path(path)
+    if not file.is_absolute() or file.resolve() != file or file.suffix != '.jsonl' or not file.is_file():
+        return False
+    try:
+        with file.open('rb') as stream:
+            header = json.loads(stream.readline(65536))
+            if header.get('type') == 'title':
+                header = json.loads(stream.readline(65536))
+        return header.get('type') == 'session' and header.get('id') == session
+    except (ValueError, AttributeError, OSError):
+        return False
+
+
+def locate(view, original, refs=None, cwd=None):
+    """Rediscover a unique session. Never follow the next occupant of a location."""
+    if view is None:
+        return 'unknown', original
+    panes, agents = view
+    pane = original
+    if refs:
+        matches = [key for key, row in agents.items() if _matches(reference(row), refs)]
+        if not matches and original not in panes:
+            return 'missing', original
+        if len(matches) != 1:
+            return 'unknown', original
+        pane, = matches
+    row = agents.get(pane)
+    if not row or not reference(row) or cwd is not None and row.get('cwd') != str(cwd):
+        return 'unknown', pane
+    status = row.get('agent_status')
+    return (status if status in (*SETTLED, 'working', 'blocked') else 'unknown'), pane
+
+
+def owner(view, pin, cwd):
+    pane = pin.get('pane')
+    session = pin.get('session')
+    if not isinstance(pane, str) or not _PANE.fullmatch(pane) or session is not None and (
+            not isinstance(session, str) or not Path(session).is_absolute()):
+        raise Failure('continuity_owner', 'Invalid scheduling owner')
+    if 'session_id' in pin:
+        if session or not isinstance(pin['session_id'], str) or not pin['session_id']:
+            raise Failure('continuity_owner', 'Invalid scheduling session')
+        return locate(view, pane, {'id': pin['session_id']}, cwd)
+    return locate(view, pane, {'path': session} if session else None, cwd)
+
+
+def host(view, dispatch, claim_sha, cwd):
+    path = Path(dispatch + '.launch.host.json')
+    if not os.path.lexists(path):
+        return 'unknown', None, None
+    try:
+        if path.resolve() != path or not path.is_file() or path.stat().st_nlink != 1:
+            raise ValueError('Noncanonical launch observation')
+        binding = json.loads(path.read_bytes())
+        pane = binding['pane']
+        match = _PANE.fullmatch(pane)
+        if (not match or binding['workspace'] != match[1] or binding['claim_sha256'] != claim_sha
+                or binding['dispatch_sha256'] != hashlib.sha256(Path(dispatch).read_bytes()).hexdigest()):
+            raise ValueError('Host conflicts with launch')
+        refs = {k: binding[k] for k in ('id', 'path') if k in binding}
+        if (not refs or not all(isinstance(v, str) and v for v in refs.values())
+                or 'path' in refs and not Path(refs['path']).is_absolute()):
+            raise ValueError('Invalid host reference')
+        if 'path' in refs and 'id' in refs and Path(refs['path']).exists() and not _matches(('path', refs['path']), {'id': refs['id']}):
+            raise ValueError('Conflicting session identifiers')
+        status, current = locate(view, pane, refs, cwd)
+        return status, current, refs
+    except (ValueError, KeyError, OSError, TypeError) as exc:
+        raise Failure('continuity_original', 'Conflicting launch-host evidence') from exc
+
+
+def require_inactive(view, worktree, *, controller=None):
+    if view is None:
+        raise Failure('execution_held', 'Runtime inventory unavailable')
+    exempt = None
+    if controller:
+        from . import execution
+        info = execution.inspect(controller)
+        if info.get('role') == 'ticket_orchestrator' and info['state'] == 'active':
+            status, pane, _ = host(view, controller, info['claim_sha256'], worktree)
+            if status == 'working':
+                exempt = pane
+    elif (os.environ.get('SOFTWARE_FACTORY_COMPONENT') == 'factory_orchestrator'
+          and os.environ.get('SOFTWARE_FACTORY_OWNER_SESSION_ID')):
+        status, pane = locate(view, caller(), {'id': os.environ['SOFTWARE_FACTORY_OWNER_SESSION_ID']}, worktree)
+        if status == 'working':
+            exempt = pane
+    for pane, row in view[1].items():
+        if pane == exempt or row.get('agent_status') in SETTLED:
+            continue
+        for name in ('cwd', 'foreground_cwd'):
+            value = row.get(name)
+            if value and Path(value).resolve().is_relative_to(worktree):
+                raise Failure('execution_held', 'A writer may still be active in this checkout')

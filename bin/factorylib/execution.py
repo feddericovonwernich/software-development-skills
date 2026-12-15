@@ -290,6 +290,13 @@ def _change(args):
             _check_publication(info)
             info.update(**_snapshot(info))
         else:
+            from . import _runtime
+            view = _runtime.snapshot()
+            runtime, _, session = _runtime.host(view, dispatch, info['claim_sha256'], info['worktree'])
+            if view is None or runtime in ('working', 'blocked') or (runtime == 'unknown' and session):
+                raise Failure('execution_held', 'Reconcile the current writer before retirement')
+            if info['worktree']:
+                _runtime.require_inactive(view, info['worktree'], controller=parent)
             info.update(reason=args.reason, authorized=True, writer_inactive=True, **_snapshot(info))
         info['state'] = target
         text = _encode(info)
@@ -316,6 +323,8 @@ def _inspect(args):
 
 def register(parser):
     actions = parser.add_subparsers(required=True)
+    from . import _reconcile
+    _reconcile.register(actions)
     for name in ('inspect', 'guard'):
         action = actions.add_parser(name)
         action.add_argument('dispatch', type=Path)

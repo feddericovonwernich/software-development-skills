@@ -4,21 +4,16 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
-import subprocess
 from types import SimpleNamespace
 
-from . import assignment, execution, journal, question
+from . import _runtime, assignment, execution, journal, question
+from ._runtime import SETTLED as _SETTLED
 from ._layout import _helper, layout, validation_pass
 from ._publication import receipt_bytes
 from .core import Failure, component, load_note
 from .dispatch import _claim
 from .handoff import _validate
 from .run import resume_check
-
-
-_PANE = re.compile(r'(w[0-9A-Za-z]+):p[0-9A-Za-z]+')
-_SETTLED = ('idle', 'done')
 
 
 def _file(path):
@@ -29,86 +24,6 @@ def _file(path):
 
 def _sha(raw):
     return hashlib.sha256(raw).hexdigest()
-
-
-def _ref(agent):
-    ref = agent.get('agent_session')
-    if isinstance(ref, dict) and ref.get('source') == 'herdr:omp' and ref.get('agent') == 'omp':
-        kind, value = ref.get('kind'), ref.get('value')
-        if kind in ('id', 'path') and isinstance(value, str) and value:
-            return kind, value
-    return None
-
-
-def _herdr(*args):
-    proc = subprocess.run(['herdr', *args], capture_output=True, timeout=2, check=True)
-    response = json.loads(proc.stdout)
-    return response['result']
-
-
-def _snapshot():
-    if os.environ.get('HERDR_ENV') != '1':
-        return None
-    try:
-        panes = _herdr('pane', 'list')['panes']
-        agents = _herdr('agent', 'list')['agents']
-        if not isinstance(panes, list) or not isinstance(agents, list):
-            return None
-        def index(rows):
-            items = {}
-            for row in rows:
-                pane = row.get('pane_id')
-                match = _PANE.fullmatch(pane) if isinstance(pane, str) else None
-                if not match or match[1] != row.get('workspace_id') or pane in items:
-                    raise ValueError('Invalid Herdr pane identity')
-                items[pane] = row
-            return items
-        panes, agents = index(panes), index(agents)
-        return (panes, agents) if agents.keys() <= panes.keys() else None
-    except (AttributeError, KeyError, OSError, ValueError, TypeError, subprocess.SubprocessError):
-        return None
-
-
-def _runtime(snapshot, pane, refs=(), *, name=None, cwd=None):
-    if snapshot is None:
-        return 'unknown'
-    panes, agents = snapshot
-    agent = agents.get(pane)
-    if refs:
-        # A moved or duplicated session is not evidence that the old writer stopped.
-        if any(other != pane and _ref(row) in refs for other, row in agents.items()):
-            return 'unknown'
-        if pane not in panes:
-            return 'missing'
-    if (not agent or not _ref(agent) or (refs and _ref(agent) not in refs)
-            or (name is not None and agent.get('name') != name)
-            or (cwd is not None and agent.get('cwd') != str(cwd))):
-        return 'unknown'
-    status = agent.get('agent_status')
-    return status if status in (*_SETTLED, 'working', 'blocked') else 'unknown'
-
-
-def _host(snapshot, dispatch, claim_sha, writer):
-    try:
-        host = json.loads(_file(Path(dispatch + '.launch.host.json')))
-        pane = host['pane']
-        match = _PANE.fullmatch(pane)
-        if (not match or host['workspace'] != match[1] or host['claim_sha256'] != claim_sha
-                or host['dispatch_sha256'] != _sha(_file(Path(dispatch)))):
-            return 'unknown', None, None
-        refs = []
-        for kind in ('id', 'path'):
-            if kind in host:
-                value = host[kind]
-                if not isinstance(value, str) or not value or (kind == 'path' and not Path(value).is_absolute()):
-                    return 'unknown', None, None
-                refs.append((kind, value))
-        if refs:
-            fingerprint = _sha(json.dumps([writer, pane], separators=(',', ':')).encode())[:12]
-            return _runtime(snapshot, pane, refs, name=f'{writer[:19]}-{fingerprint}'), pane, dict(refs)
-    except (Failure, KeyError, OSError, UnicodeError, ValueError, TypeError):
-        pass
-    return 'unknown', None, None
 
 
 def _exit_binding(dispatch, outcome):
@@ -149,14 +64,14 @@ def _wake(data, receipt, outcome_sha, receipt_sha):
                         'receipt': receipt, 'receipt_sha256': receipt_sha}
 
 
-def _worker(snapshot, item, entries, round_path):
+def _worker(snapshot, item, entries, round_path, worktree):
     dispatch, outcome = item['dispatch'], Path(item['outcome'])
     entry = entries[dispatch]
     data = dict(item, writer=entry['writer'], runtime='unknown')
     try:
         state = item['launchState']
         claim = _claim(entry)
-        runtime, pane, session = _host(snapshot, dispatch, claim, entry['writer']) if claim else ('unclaimed', None, None)
+        runtime, pane, session = _runtime.host(snapshot, dispatch, claim, worktree) if claim else ('unclaimed', None, None)
         data.update(runtime=runtime, pane=pane, session=session, execution_state=execution.state(dispatch))
         if state == 'settled':
             from .dispatch import never_launched
@@ -230,7 +145,7 @@ def _delivery(opened, snapshot, coordinator, pending=(), *, ticket_attempt=None)
         for item in row['assignments']:
             if item['dispatch'] not in entries:
                 raise Failure('continuity_original', 'Round assignment changed during inspection')
-            data['workers'].append(_worker(snapshot, item, entries, path))
+            data['workers'].append(_worker(snapshot, item, entries, path, opened['worktree']))
     violations = {error['code'] for error in checked['violations']}
     data['violations'] = checked['violations']
     data['pending_retries'] = [r['prerequisite'] for r in checked['data']['retries'] if r['pending']]
@@ -262,34 +177,6 @@ def _delivery(opened, snapshot, coordinator, pending=(), *, ticket_attempt=None)
     return dict(data, state=state)
 
 
-def require_quiescent(opened, entry, snapshot):
-    """Called under the reset locks after validation of the accepted ticket handoff."""
-    dispatch = entry['dispatch']
-    terminal = (*_SETTLED, 'missing')
-    try:
-        expected = {key: entry[key] for key in ('dispatch', 'record', 'outcome', 'assignment', 'attempt',
-                                                'feedback', 'dispatch_sha256')}
-        expected['name'] = entry['orchestrator']
-        if (snapshot is None or entry.get('handoff', {}).get('outcome_status') != 'BLOCKED'
-                or assignment._launch(dispatch, expected) != (True, False)):
-            raise Failure('reset_held', 'Expected an accepted BLOCKED ticket and known launch')
-        runtime, _, _ = _host(snapshot, dispatch, _sha(_file(Path(dispatch + '.launch.json'))), entry['orchestrator'])
-        if runtime not in terminal or _questions(entry):
-            raise Failure('reset_held', 'Reconcile the ticket owner and outstanding questions')
-        delivery = _delivery(opened, snapshot, runtime, ticket_attempt=entry['attempt'])
-        if (delivery.get('report_status') != 'BLOCKED' or delivery['violations'] or delivery['pending_retries']
-                or any(w['publication'] not in ('accepted', 'retired') or
-                       not w.get('never_launched') and w['runtime'] not in terminal for w in delivery['workers'])):
-            raise Failure('reset_held', 'Reconcile all worker originals, writers, retries and effects')
-        for agent in snapshot[1].values():
-            cwd = agent.get('cwd')
-            if (isinstance(cwd, str) and Path(cwd).is_relative_to(opened['worktree'])
-                    and agent.get('agent_status') not in _SETTLED):
-                raise Failure('reset_held', 'Another agent may be writing to the delivery checkout')
-    except (Failure, OSError) as exc:
-        raise Failure('reset_held', str(exc)) from exc
-
-
 def _ticket(snapshot, scope, entry):
     ticket = assignment._inspect_ticket(scope)
     journal._check_pin(ticket, entry)
@@ -305,10 +192,10 @@ def _ticket(snapshot, scope, entry):
         if (scope.attempt == 1 and os.path.lexists(record)) or _original_exists(Path(outcome)) or 'handoff' in entry:
             return dict(data, state='unknown', reason='Pin or outcome exists without its launch claim')
         return dict(data, state='prepared')
-    coordinator, pane, session = _host(snapshot, dispatch, _sha(_file(claim)), ticket['orchestrator'])
+    opened = layout('open', record) if _original_exists(Path(record)) else None
+    coordinator, pane, session = _runtime.host(snapshot, dispatch, _sha(_file(claim)), opened and opened['worktree'])
     data.update(coordinator=coordinator, coordinator_pane=pane, coordinator_session=session,
                 execution_state=execution.state(dispatch))
-    opened = layout('open', record) if _original_exists(Path(record)) else None
     if _original_exists(Path(outcome)):
         if not opened:
             raise Failure('continuity_original', 'Outcome exists without the pinned delivery')
@@ -344,13 +231,12 @@ def _factory(args, snapshot):
     run = component(args.run)
     path = args.root / _helper['RUNS'] / run / 'factory/factory-run.md'
     owner = json.loads(_file(path.parent / 'owner.lock/owner.json'))
-    pane = owner.get('pane') if isinstance(owner, dict) else None
-    if not isinstance(pane, str) or not _PANE.fullmatch(pane) or owner != {
-            'pane': pane, 'run': run, 'factory_run': str(path)}:
+    if (not isinstance(owner, dict) or owner.get('run') != run or owner.get('factory_run') != str(path)
+            or set(owner) - {'pane', 'run', 'factory_run', 'session', 'session_id'}):
         raise Failure('continuity_owner', 'Invalid factory scheduling owner')
     _file(path)
     _, _, histories = journal._open(path, owner)
-    coordinator = _runtime(snapshot, pane, cwd=args.root)
+    coordinator, pane = _runtime.owner(snapshot, owner, args.root)
     tickets = []
     for ticket, history in sorted(histories.items()):
         entry = history[-1]
@@ -395,8 +281,8 @@ def _continuation(args, snapshot):
         worker = candidates[0]
         if snapshot[1][worker['pane']].get('cwd') != str(args.root):
             raise Failure('continuity_held', 'Worker is not in its delivery checkout')
-        if any(w is not worker and w['runtime'] not in (*_SETTLED, 'missing') and not w.get('never_launched')
-               for w in delivery['workers']):
+        from . import _reconcile
+        if any(w is not worker and not _reconcile.closed(opened, w) for w in delivery['workers']):
             raise Failure('continuity_held', 'Reconcile other writers before continuing')
         ledger, _ = load_note(Path(paths['round']))
         brief, _, _ = dispatch._active_brief(opened, ledger, paths['round'], fields['role'], fields['writer'], fields['prerequisite'])
@@ -423,7 +309,7 @@ def _continuation(args, snapshot):
 
 
 def inspect(args):
-    snapshot = _snapshot()
+    snapshot = _runtime.snapshot()
     with validation_pass():
         if args.scope == 'worker':
             return _continuation(args, snapshot)
@@ -465,7 +351,7 @@ def inspect(args):
                         coordinator_session=observation.get('coordinator_session'))
         pane = os.environ.get('HERDR_PANE_ID')
         if os.environ.get('SOFTWARE_FACTORY_DELIVERY_RECORD') == opened['record']:
-            coordinator = _runtime(snapshot, pane, cwd=args.root)
+            coordinator, pane = _runtime.locate(snapshot, pane, cwd=args.root)
         return dict(_delivery(opened, snapshot, coordinator), coordinator_pane=pane)
 
 

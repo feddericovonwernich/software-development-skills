@@ -86,7 +86,7 @@ class WorkerContinuityTest(StructuredHerdr, HandoffFixture):
         self.observe(own, agent('w1:p2', 'replacement-session', 'author', 'done', self.root))
         self.assertEqual(inspect()[1]['state'], 'unknown')
         self.observe(own, agent('w2:p2', 'worker-session', 'author', 'done', self.root))
-        self.assertEqual(inspect()[1]['state'], 'unknown')
+        self.assertEqual(inspect()[1]['state'], 'interrupted')
         self.observe(own, extra_panes=[dict(pane_id='w1:p2', workspace_id='w1')])
         self.assertEqual(inspect()[1]['state'], 'unknown')
         self.observe(own)

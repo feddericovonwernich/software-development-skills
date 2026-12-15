@@ -167,6 +167,8 @@ def handover(args):
                 execution.require_closed(item['dispatch'])
                 if item.get('writer') == args.owner and not never_launched(item):
                     raise Failure('review_independence', 'Replacement conflicts with an existing assignment')
+        from . import _reconcile
+        _reconcile.transfer(opened, history[-1]['attempt'])
         brief['ownership'] = [*history, entry]
         ownership(opened, brief)
         reservation = {}

@@ -61,6 +61,15 @@ class ResetTest(StructuredHerdr, unittest.TestCase):
         self.request_args = ('retry', 'reset-request', self.record, 'counts', '--reason', self.reason,
                              '--recovery-plan', self.plan)
 
+    def observe(self, *agents, extra_panes=()):
+        # A missing legacy host is not evidence of inactivity. Keep ordinary
+        # retry cases bound to stopped sessions unless a case overrides them.
+        refs = {a['agent_session']['value'] for a in agents}
+        panes = {a['pane_id'] for a in agents}
+        stopped = [agent(f'w2:p{i + 1}', f'worker-{i}', f'writer-{i}', 'done', self.worktree)
+                   for i in range(1, 9) if f'worker-{i}' not in refs and f'w2:p{i + 1}' not in panes]
+        super().observe(*agents, *stopped, extra_panes=extra_panes)
+
     def transition(self, target, *flags):
         self.cli('ticket', 'transition', 'demo', self.ticket, '--authorize', '--to', target,
                  '--reason', 'Missing baseline' if target == 'Blocked' else 'Verify the count', *flags)
@@ -175,7 +184,7 @@ class ResetTest(StructuredHerdr, unittest.TestCase):
         worker = agent('w2:p2', 'worker-1', 'writer-1', 'done', self.worktree)
         for writers in [
             [{**self.ticket_owner, 'agent_status': 'working'}],
-            [{**self.ticket_owner, 'pane_id': 'w2:p9'}],
+            [{**self.ticket_owner, 'pane_id': 'w2:p9', 'cwd': str(self.root)}],
             [self.ticket_owner, {**worker, 'agent_status': 'working'}],
             [self.ticket_owner, worker, {**worker, 'pane_id': 'w2:p7'}],
         ]:

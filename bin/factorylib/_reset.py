@@ -9,7 +9,7 @@ import re
 import secrets
 from types import SimpleNamespace
 
-from . import _durable, _progress, continuity, journal, objective, retry
+from . import _durable, _progress, _reconcile, _runtime, journal, objective, retry
 from ._layout import layout
 from ._records import render
 from .artifact import _read_body
@@ -50,10 +50,10 @@ def _request(directory, key):
 
 
 def _session(snapshot, owner, planning):
-    pane = owner['pane']
-    if continuity._runtime(snapshot, pane, cwd=planning) != 'working':
+    status, pane = _runtime.owner(snapshot, owner, planning)
+    if status != 'working':
         raise Failure('reset_held', 'Confirm the active scheduling owner in its planning pane')
-    kind, name = continuity._ref(snapshot[1][pane])
+    kind, name = _runtime.reference(snapshot[1][pane])
     path = Path(name if kind == 'path' else os.environ.get('SOFTWARE_FACTORY_OWNER_SESSION', ''))
     if (not path.is_absolute() or not path.is_file() or path.resolve() != path
             or path.suffix != '.jsonl' or path.is_relative_to(planning)):
@@ -128,7 +128,10 @@ def _state(opened, owner, entry, key, snapshot):
                             factory_run=opened['factory_run'], attempt=entry['attempt'], worktree=opened['worktree'])
     handoff = entry['handoff']
     journal._handoff(scope, entry, opened, handoff['outcome_sha256'])
-    continuity.require_quiescent(opened, entry, snapshot)
+    try:
+        _reconcile.require(opened, entry, snapshot)
+    except (Failure, OSError) as exc:
+        raise Failure('reset_held', str(exc)) from exc
     brief, _ = load_note(Path(opened['ticket_run']))
     matches = [o for o in objective.project(opened, brief) if o['prerequisite'] == key]
     if len(matches) != 1 or not matches[0].get('resetAvailable'):
@@ -170,7 +173,7 @@ def reset(args):
             history = journal._open(Path(owner['factory_run']), owner)[2].get(opened['ticket'])
             if not history:
                 raise Failure('reset_held', 'No current journal pin')
-            state = _state(opened, owner, history[-1], key, continuity._snapshot())
+            state = _state(opened, owner, history[-1], key, _runtime.snapshot())
             if not args.request:
                 folder = _durable._private(root / 'retry-requests', True)
                 state.update(reason=_text(args.reason), plan=_text(args.recovery_plan), nonce=secrets.token_hex(16),

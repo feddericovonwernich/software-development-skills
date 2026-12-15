@@ -1,0 +1,106 @@
+"""Project verified dispatch, publication and runtime facts into one transfer decision."""
+from pathlib import Path
+from types import SimpleNamespace
+
+from . import _runtime, assignment, continuity, execution, journal
+from ._layout import layout
+from .core import Failure
+
+
+def _history(opened):
+    index = journal._open(Path(opened['factory_run']), opened, allow_legacy=True)
+    if index is None:
+        return None
+    entries = index[2].get(opened['ticket'])
+    if not entries:
+        raise Failure('execution_held', 'Expected a journal pin for this delivery')
+    return entries
+
+
+def classify(state, runtime, session, *, never_launched=False):
+    if never_launched and state == 'legacy':
+        return 'not_launched'
+    if runtime in ('working', 'blocked'):
+        return 'held'
+    if state in ('released', 'retired'):
+        return state
+    if state != 'legacy':
+        return 'held'
+    if runtime in _runtime.SETTLED:
+        return 'observed_inactive'
+    if runtime == 'missing' or runtime == 'unknown' and not session:
+        return 'legacy_unknown'
+    return 'held'
+
+
+def closed(opened, row):
+    state = classify(row['execution_state'], row['runtime'], row.get('session'),
+                     never_launched=row.get('never_launched', False))
+    return state not in ('held', 'legacy_unknown')
+
+
+def project(opened, entry, view):
+    if entry.get('handoff', {}).get('outcome_status') != 'BLOCKED' or continuity._questions(entry):
+        raise Failure('execution_held', 'Expected accepted BLOCKED handoff and no unresolved questions')
+    dispatch = entry['dispatch']
+    expected = {key: entry[key] for key in ('dispatch', 'record', 'outcome', 'assignment', 'attempt', 'feedback', 'dispatch_sha256')}
+    expected['name'] = entry['orchestrator']
+    if assignment._launch(dispatch, expected) != (True, False):
+        raise Failure('execution_held', 'Expected the original ticket launch')
+    _runtime.require_inactive(view, opened['worktree'])
+    runtime, _, session = _runtime.host(view, dispatch, entry['handoff']['claim_sha256'], opened['worktree'])
+    writers = {dispatch: classify(execution.state(dispatch), runtime, session)}
+    delivery = continuity._delivery(opened, view, runtime, ticket_attempt=entry['attempt'])
+    if (delivery.get('report_status') != 'BLOCKED' or delivery['violations'] or delivery['pending_retries']):
+        raise Failure('execution_held', 'Reconcile all originals, pending retries and external effects')
+    for row in delivery['workers']:
+        if row['publication'] not in ('accepted', 'retired'):
+            raise Failure('execution_held', 'Unresolved worker publication')
+        writers[row['dispatch']] = classify(row['execution_state'], row['runtime'], row.get('session'),
+                                             never_launched=row.get('never_launched', False))
+    action = 'hold' if 'held' in writers.values() else 'proceed'
+    if action == 'proceed' and 'legacy_unknown' in writers.values():
+        action = 'request_legacy'
+    return dict(action=action, writers=writers, record=opened['record'])
+
+
+def require(opened, entry, view):
+    decision = project(opened, entry, view)
+    if decision['action'] != 'proceed':
+        raise Failure('execution_held', f"Reconcile writers before transfer: {decision['action']}")
+
+
+def transfer(opened, attempt):
+    history = _history(opened)
+    if history is None:  # Original standalone layout, without a managed factory journal.
+        return
+    if not 1 <= attempt <= len(history):
+        raise Failure('execution_held', 'No current handoff for this attempt')
+    require(opened, history[attempt - 1], _runtime.snapshot())
+
+
+def validate(opened, entry):
+    scope = SimpleNamespace(root=Path(opened['planning_root']), run=opened['run'], ticket=opened['ticket'],
+                            factory_run=opened['factory_run'], attempt=entry['attempt'], worktree=opened['worktree'])
+    if entry.get('handoff', {}).get('outcome_status') != 'BLOCKED':
+        raise Failure('execution_held', 'Accept the current BLOCKED handoff first')
+    journal._handoff(scope, entry, opened, entry['handoff']['outcome_sha256'])
+
+
+def inspect(args):
+    opened = layout('open', str(args.record), '--worktree', args.root)
+    try:
+        history = _history(opened) if opened['factory_run'] else None
+        if not history:
+            raise Failure('execution_held', 'No managed journal for this delivery')
+        entry = history[-1]
+        validate(opened, entry)
+        return project(opened, entry, _runtime.snapshot())
+    except (Failure, OSError) as exc:
+        return dict(action='hold', record=opened['record'], reason=str(exc))
+
+
+def register(actions):
+    action = actions.add_parser('reconcile')
+    action.add_argument('record', type=Path)
+    action.set_defaults(handler=inspect)
