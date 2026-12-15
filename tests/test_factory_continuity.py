@@ -98,6 +98,55 @@ class WorkerContinuityTest(StructuredHerdr, HandoffFixture):
         self.assertEqual(inspect()[1]['publication'], 'retired')
         self.factory(*reserve, status=1)
 
+    def test_repeated_worker_exit_requires_retirement_and_stall(self):
+        self.install_snapshot()
+        body = self.delivery / 'assignment.md'
+        body.write_text('Implement the zero count for an empty run list.')
+        prepared = self.factory('dispatch', 'prepare', self.round, 'author', '--assignment', 'count',
+                                '--attempt', '1', '--writer', 'counter', '--body', body)
+        dispatch, outcome = prepared['dispatch'], prepared['outcome']
+        self.factory('dispatch', 'reserve', dispatch, '--digest', prepared['sha256'])
+        claim, host = bind(dispatch, 'w1:p2', 'worker-session')
+        before = claim.read_bytes(), host.read_bytes()
+        inspect = ('continuity', 'worker', dispatch)
+        live = agent('w1:p2', 'worker-session', 'counter', 'idle', self.root)
+        for invalid in [dict(live, agent_status='working'), dict(live, agent_status='blocked'),
+                        dict(live, cwd='/different'), agent('w1:p2', 'replacement', 'counter', 'idle', self.root)]:
+            self.observe(invalid)
+            self.factory(*inspect, status=1, violation='continuity_held')
+        self.observe(live, agent('w1:p3', 'worker-session', 'counter', 'working', self.root))
+        self.factory(*inspect, status=1, violation='continuity_held')
+        self.observe(live)
+        receipt = Path(outcome + '.receipt.json')
+        receipt.write_text('uncertain')
+        self.factory(*inspect, status=1, violation='continuity_held')
+        receipt.unlink()
+        first = self.factory(*inspect)
+        self.assertEqual(first['session'], {'id': 'worker-session'})
+        self.assertEqual(first['continuation'], dict(dispatch=dispatch, outcome=outcome, dispatch_sha256=prepared['sha256'],
+                                                    claim_sha256=digest(claim), host_sha256=digest(host)))
+        marker = json.dumps(first['continuation'])
+        Path(dispatch + '.continuity.continue.json').write_text(marker)
+        delivery = ('continuity', 'delivery', self.record)
+        self.assertEqual(self.factory(*delivery)['workers'][0]['action'], 'reconcile_continuation')
+        self.assertEqual(self.factory(*inspect)['action'], 'reconcile_continuation')
+        self.observe(dict(live, agent_status='done'))
+        Path(dispatch + '.continuity.exit.json').write_text(marker)
+        self.factory(*inspect, status=1, violation='continuity_held')
+        self.assertEqual(self.factory(*delivery)['workers'][0]['action'], 'reconcile_retirement')
+        self.assertFalse(Path(outcome).exists())
+        self.factory('dispatch', 'settle', dispatch, '--authorized', '--writer-inactive',
+                     '--reason', 'Original session stopped twice; confirmed inactive and no effects')
+        objective = ('objective', 'inspect', self.record, 'ac1')
+        state, = self.factory(*objective)['objectives']
+        self.assertEqual(state['actions'], ['settle'])
+        self.assertEqual(state['attempts'][0]['disposition'], 'NO_PROGRESS')
+        record = ('retry', 'record', self.record, 'ac1', '--assignment', 'count', '--attempt', '1', '--disposition')
+        self.factory(*record, 'resolved', status=1, violation='recovery_required')
+        self.factory(*record, 'stalled')
+        self.assertEqual(self.factory(*objective)['objectives'][0]['retry']['roundStalls'], 1)
+        self.assertEqual((claim.read_bytes(), host.read_bytes()), before)
+
     def test_only_receipted_unaccepted_original_is_ready(self):
         self.install_snapshot()
         self.enterContext(patch.dict(os.environ, SOFTWARE_FACTORY_DELIVERY_RECORD=str(self.record), HERDR_PANE_ID='w1:p1'))
@@ -141,6 +190,48 @@ class TicketContinuityTest(StructuredHerdr, HandoffFixture):
     def setUp(self):
         self.fixture.setUp(self)
         self.install_snapshot()
+
+    def test_managed_worker_respects_owner_and_question_before_continuing(self):
+        prepared = self.start()
+        pin = self.cli(*self.pin)
+        self.cli('assignment', 'reserve-ticket', self.factory, RUN, self.ticket,
+                 '--attempt', '1', '--digest', prepared['sha256'])
+        bind(pin['dispatch'], 'w2:p1', 'ticket-session')
+        with patch.object(self, 'root', self.worktree):
+            self.cli('run', 'init', RUN, self.ticket, '--factory-run', self.factory, '--owner', 'original')
+            self.cli('run', 'route', pin['record'], '--mode', 'light', '--predecessor', 'present',
+                     '--reason', 'Count records using the original baseline')
+        self.cli('ticket', 'transition', 'demo', self.ticket, '--to', 'In Progress', '--authorize',
+                 '--preflight', '--reason', 'Original count assignment')
+        with patch.object(self, 'root', self.worktree):
+            ledger = self.cli('round', 'create', pin['record'], 'final', '1', '--mode', 'light',
+                              '--binding', 'a' * 64, '--decision', 'Verify the count')['round']
+            worker = self.cli('dispatch', 'prepare', ledger, 'author', '--assignment', 'count',
+                              '--attempt', '1', '--writer', 'counter', '--body', self.body)
+            dispatch = worker['dispatch']
+            self.cli('dispatch', 'reserve', dispatch, '--digest', worker['sha256'])
+            bind(dispatch, 'w2:p2', 'worker-session')
+            live = agent('w2:p2', 'worker-session', 'counter', 'idle', self.worktree)
+            owner = agent('w2:p1', 'ticket-session', 'original', 'idle', self.worktree)
+            self.observe(live)
+            self.cli('continuity', 'worker', dispatch, status=1, violation='continuity_held')
+            self.observe(live, owner)
+            ready = self.cli('continuity', 'worker', dispatch)
+            self.assertEqual(ready['action'], 'continue_current_assignment')
+        identity = (self.factory, RUN, self.ticket)
+        self.cli('question', 'create', *identity, '--assignment', pin['assignment'],
+                 '--writer', 'original', '--body', self.body)
+        with patch.object(self, 'root', self.worktree):
+            self.cli('continuity', 'worker', dispatch, status=1, violation='continuity_held')
+        self.cli('question', 'answer', *identity, '1', '--assignment', pin['assignment'],
+                 '--writer', pin['writer'], '--body', self.body)
+        with patch.object(self, 'root', self.worktree):
+            for event in ('continue', 'exit'):
+                Path(f'{dispatch}.continuity.{event}.json').write_text(json.dumps(ready['continuation']))
+            observation, = self.cli('continuity', 'delivery', pin['record'])['workers']
+            self.assertEqual(observation['wake'], ready['continuation'])
+            self.observe(live, dict(owner, agent_status='working'))
+            self.assertNotIn('wake', self.cli('continuity', 'delivery', pin['record'])['workers'][0])
 
     def test_vf029_same_pin_wait_interrupt_and_handoff(self):
         prepared = self.start()

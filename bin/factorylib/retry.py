@@ -14,7 +14,7 @@ from .round import locked
 
 
 _STALL_LIMIT = 2
-_DISPOSITIONS = ("stalled", "resolved", "upgraded", "unknown", "strategy")
+_DISPOSITIONS = ("stalled", "resolved", "upgraded", "retained", "unknown", "strategy")
 _MODEL_ID = re.compile(r'[a-zA-Z0-9_.-]+/[^\s\x00-\x1f\x7f\ufeff]+')
 
 
@@ -52,16 +52,21 @@ def _records(directory, prerequisite):
         fields, _ = load_note(path)
         if (fields.get("prerequisite") != prerequisite or fields.get("sequence") != sequence):
             raise Failure("retry_invalid", "Retry ledger sequence or prerequisite is inconsistent")
-        if (fields.get("disposition") not in (*_DISPOSITIONS, "prepared") or
+        if (fields.get("disposition") not in (*_DISPOSITIONS, "prepared", "reset") or
                 not isinstance(fields.get("assignment"), str) or type(fields.get("attempt")) is not int or
                 fields["attempt"] < 1):
             raise Failure("retry_invalid", "Retry ledger contains an invalid record")
+        if fields["disposition"] == "reset":
+            from ._reset import verify_event
+            verify_event(directory, fields, records)
         records.append(fields)
     return records
 
 
 def _state(records):
-    stalls = total_stalls = incident_upgrades = historical_upgrades = strategies = 0
+    stalls = total_stalls = round_stalls = incident_upgrades = historical_upgrades = strategies = 0
+    upgrades = historical_strategies = 0
+    current = 1
     retained = pending = reservation = None
     legacy = True
     settled = set()
@@ -70,30 +75,40 @@ def _state(records):
         # Old ledgers could spend a fresh budget after each repair. Replay those decisions
         # under their original rules, but project the entire history for new decisions.
         legacy = legacy and not item.get("objective_history") and disposition != "strategy"
-        halted = (stalls if legacy else total_stalls) >= _STALL_LIMIT
+        halted = (stalls if legacy else round_stalls) >= _STALL_LIMIT
+        if disposition == "reset":
+            if not (halted and upgrades and strategies and not pending and item.get("round") == current + 1):
+                raise Failure("retry_invalid", "A reset must follow a settled exhausted round")
+            current += 1
+            stalls = round_stalls = incident_upgrades = upgrades = strategies = 0
+            continue
         key = item["assignment"], item["attempt"]
         if key in settled or (pending and key != (pending["assignment"], pending["attempt"])):
             raise Failure("retry_held", "Settle the exact pending attempt; settled identities cannot be reused")
-        if disposition == "upgraded":
-            if pending or not halted or (incident_upgrades if legacy else historical_upgrades):
-                raise Failure("upgrade_not_allowed", "Only one new upgrade is allowed per objective after two stalls")
+        if disposition in ("upgraded", "retained"):
+            if pending or not halted or (incident_upgrades if legacy else upgrades):
+                raise Failure("upgrade_not_allowed", "Only one capability reservation is allowed per round after two stalls")
+            if disposition == "retained" and (current == 1 or not retained or item.get("model") != retained):
+                raise Failure("upgrade_not_allowed", "Only retain the verified model after an approved reset")
             retained = item.get("model")
             if not isinstance(retained, str) or not _MODEL_ID.fullmatch(retained):
                 raise Failure("invalid_model", "Upgrade history must bind an exact provider/model")
             incident_upgrades += 1
-            historical_upgrades += 1
+            upgrades += 1
+            historical_upgrades += disposition == "upgraded"
             pending = reservation = item
         elif disposition == "strategy":
             if not all(isinstance(item.get(key), str) and item[key].strip() for key in ("reason", "expected")):
                 raise Failure("strategy_fields_required", "Record the materially different action and its expected result")
             if pending or not halted or strategies:
-                raise Failure("strategy_not_allowed", "Only one different strategy is allowed per objective after two stalls")
+                raise Failure("strategy_not_allowed", "Only one different strategy is allowed per round after two stalls")
             strategies += 1
+            historical_strategies += 1
             pending = reservation = item
         elif disposition == "prepared":
             if item.get("verified_progress") is True and not pending and halted and item.get("dispatch"):
                 pending = reservation = item
-            elif pending and pending["disposition"] in ("upgraded", "strategy") and item.get("dispatch"):
+            elif pending and pending["disposition"] in ("upgraded", "retained", "strategy") and item.get("dispatch"):
                 pending = {**pending, **item}
             else:
                 raise Failure("retry_duplicate", "Retry was not reserved or is already dispatched")
@@ -112,14 +127,15 @@ def _state(records):
                     raise Failure("retry_halted", "Two stalls require a materially different action")
                 stalls += 1
                 total_stalls += 1
+                round_stalls += 1
             else:
                 stalls = incident_upgrades = 0
             settled.add(key)
             pending = reservation = None
 
     unknown = bool(pending and pending["disposition"] == "unknown")
-    halted = total_stalls >= _STALL_LIMIT
-    exhausted = halted and not pending and bool(historical_upgrades and strategies)
+    halted = round_stalls >= _STALL_LIMIT
+    exhausted = halted and not pending and bool(upgrades and strategies)
     if unknown:
         actions = ["hold", "reconcile", "ask"]
     elif pending:
@@ -130,11 +146,12 @@ def _state(records):
         actions = ["repair", "ask"]
         if not strategies:
             actions += ["narrow", "replace"]
-        if not historical_upgrades:
-            actions.append("upgrade")
+        if not upgrades:
+            actions.append("retain" if current > 1 and retained == _upgrade_model() else "upgrade")
     else:
         actions = ["repair", "narrow", "continue", "replace", "ask"]
-    return {"consecutiveStalls": stalls, "upgradesUsed": historical_upgrades, "unknown": unknown,
+    return {"round": current, "roundStalls": round_stalls, "historicalStrategies": historical_strategies,
+            "consecutiveStalls": stalls, "upgradesUsed": upgrades, "unknown": unknown,
             "haltEquivalent": halted, "held": bool(pending), "pending": pending,
             "historicalUpgrades": historical_upgrades, "totalStalls": total_stalls, "strategiesUsed": strategies,
             "retainedModel": retained, "actions": actions, "exhausted": exhausted}
@@ -191,6 +208,14 @@ def inspect(args):
     return project(_root(args.record, args.root), args.prerequisite)
 
 
+def _upgrade_model():
+    try:
+        config = Path(__file__).resolve().parents[1] / "factory-models.json"
+        return json.loads(config.read_text())["retryUpgradeModel"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise Failure("upgrade_not_allowed", "Cannot read the configured upgrade model") from exc
+
+
 def record(args):
     prerequisite, assignment = component(args.prerequisite), component(args.assignment)
     if args.attempt < 1:
@@ -198,19 +223,14 @@ def record(args):
     disposition = args.disposition
     reason = (args.reason or "").strip()
     expected = (args.expected or "").strip()
-    if disposition == "upgraded":
+    if disposition in ("upgraded", "retained"):
         if not (reason and expected and all(value and value.strip() for value in
                                            (args.authorizer, args.model, args.prior_model, args.policy))):
             raise Failure("upgrade_fields_required", "Record authorizer, policy, prior and intended models, reason and expected result")
         if not _MODEL_ID.fullmatch(args.model):
             raise Failure("invalid_model", "Reserve an exact provider/model")
-        try:
-            config = Path(__file__).resolve().parents[1] / "factory-models.json"
-            configured = json.loads(config.read_text())["retryUpgradeModel"]
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            raise Failure("upgrade_not_allowed", "Cannot read the configured upgrade model") from exc
-        if args.model != configured or args.model == args.prior_model.strip():
-            raise Failure("upgrade_not_allowed", "The target must differ from the prior model and match the configured upgrade model")
+        if args.model != _upgrade_model() or (args.model == args.prior_model.strip()) != (disposition == "retained"):
+            raise Failure("upgrade_not_allowed", "Use the configured upgrade target; retain only at the model ceiling")
     root = _root(args.record, args.root)
     directory = root / "retries" / prerequisite
     with locked(root), _lock(directory, create=True):
@@ -219,7 +239,10 @@ def record(args):
             "sequence": len(records) + 1, "prerequisite": prerequisite,
             "assignment": assignment, "attempt": args.attempt, "disposition": disposition, "objective_history": True,
         }
-        if disposition == "upgraded":
+        if disposition in ("upgraded", "retained"):
+            prior = _state(records)
+            if prior["round"] > 1 and prior["retainedModel"] != args.prior_model.strip():
+                raise Failure("upgrade_not_allowed", "Use the model retained from the previous round")
             fields.update(authorizer=args.authorizer.strip(), model=args.model,
                           prior_model=args.prior_model.strip(), policy=args.policy.strip())
         if reason:
@@ -257,3 +280,5 @@ def register(parser):
     action.add_argument("--reason")
     action.add_argument("--policy")
     action.set_defaults(handler=record)
+    from ._reset import register
+    register(actions)

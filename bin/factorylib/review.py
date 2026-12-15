@@ -240,7 +240,7 @@ def producers(fields, brief, links, opened, inputs, *, derive=False, reports=Non
             if same and fields['gate'] in ('code', 'final') and item['role'] in ('author', 'fixer'):
                 dispatch, _ = load_note(Path(item['dispatch']))
                 implementations.append({**dispatch, 'disposition': outcome.get('disposition', outcome['status']),
-                                        'evidence': outcome.get('evidence', [])})
+                                        'progress': outcome.get('progress', {}), 'evidence': outcome.get('evidence', [])})
             _associations(outcome, paths, (index, 1), first_seen, revisions, baselines)
             if outcome['status'] == 'COMPLETE':
                 check_production_history(outcome, ledgers, root)
@@ -251,7 +251,11 @@ def producers(fields, brief, links, opened, inputs, *, derive=False, reports=Non
                 if same:
                     roles.add(item['role'])
                     if item['role'] in ('author', 'fixer'):
-                        production_evidence.append((index, item['role'], outcome['evidence']))
+                        evidence = outcome['evidence']
+                        proof = outcome.get('progress', {}).get('execution_proof')
+                        if proof is not None:
+                            evidence = [e for e in evidence if e['sha256'] in proof]
+                        production_evidence.append((index, item['role'], evidence))
                         if item['role'] == 'fixer':
                             fixer = item['writer'], len(history) - 1
                 originals.append({'path': Path(item['outcome']).relative_to(root).as_posix(), 'sha256': digest})

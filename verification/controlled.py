@@ -9,6 +9,8 @@ from verification.exercise import ROOT, build, git, install_bundle
 
 
 _OBJECTIVE = 'test_factory_objective.ObjectiveTest.test_'
+_PERSISTENCE = 'test_factory_persistence.PersistenceTest.test_'
+_RESET = 'test_factory_reset.ResetTest.test_'
 CASES = {
     'VF-022': _OBJECTIVE + 'missing_deliverable_cannot_block_a_ticket',
     'VF-023': _OBJECTIVE + 'completion_without_implementation_never_advances',
@@ -28,6 +30,23 @@ CASES = {
     'VF-037': _OBJECTIVE + 'later_stall_after_success_exhausts',
     'VF-038': _OBJECTIVE + 'resume_partial_reserves_once',
     'VF-039': _OBJECTIVE + 'recovery_invariants',
+    'VF-041': _PERSISTENCE + 'source_capture_preserves_progress',
+    'VF-042': _PERSISTENCE + 'evidence_only_never_completes',
+    'VF-043': _PERSISTENCE + 'actionable_partial_must_continue',
+    'VF-044': _PERSISTENCE + 'justified_partial_handoff',
+    'VF-045': _OBJECTIVE + 'verified_milestones_advance_without_retries',
+    'VF-046': _OBJECTIVE + 'milestones_reject_cosmetic_reverted_and_recycled_work',
+    'VF-047': _OBJECTIVE + 'dependency_repair_rechecks_children',
+    'VF-048': _OBJECTIVE + 'decomposition_preserves_parent_contract',
+    'VF-049': _OBJECTIVE + 'decomposition_cannot_bypass_exhaustion',
+    'VF-050': _RESET + 'unauthorized',
+    'VF-051': _RESET + 'full_round',
+    'VF-052': _RESET + 'stale_and_duplicate',
+    'VF-053': _RESET + 'holds',
+    'VF-054': _RESET + 'interrupted',
+    'VF-055': _RESET + 'legacy',
+    'VF-056': _RESET + 'restart',
+    'VF-057': _RESET + 'decision',
 }
 
 

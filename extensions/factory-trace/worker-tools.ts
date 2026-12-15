@@ -27,7 +27,7 @@ export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unkn
   const submission = {
     body: z.string().min(1).describe('Markdown text, not a file path'),
     evidence_files: z.array(file).min(1).optional(),
-    evidence_content: z.string().regex(/\S/).optional().describe('Exact authored Markdown or text to retain, e.g. the staged plan. No file write needed.'),
+    evidence_content: z.string().regex(/\S/).optional().describe('Authored Markdown or text, e.g. the staged plan. Not execution proof.'),
     evidence_refs: refs.min(1).optional(),
   };
 
@@ -39,7 +39,7 @@ export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unkn
       if (dir && content !== undefined) {
         const path = join(dir, 'evidence.md');
         writeFileSync(path, content, { mode: 0o600 });
-        args.push(action === 'verdict' ? '--evidence-file' : '--evidence', path);
+        args.push('--authored-evidence', path);
       }
       if (dir && body !== undefined) {
         const path = join(dir, 'body.md');
@@ -133,10 +133,14 @@ export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unkn
     const text = z.string().regex(/\S/);
     pi.registerTool({
       name: 'factory_submit_outcome', label: 'Submit assignment outcome',
-      description: 'Submit a complete outcome with retained evidence, or PARTIAL/NO_PROGRESS when work is unfinished.',
-      parameters: z.object({ ...submission, disposition: z.enum(['COMPLETE', 'PARTIAL', 'NO_PROGRESS']).optional() }).strict(),
+      description: 'For checkpoints retain fresh execution output from scratch_dir, separate from supporting source. Keep working on continuation_required. PARTIAL needs verified changes and a specific handoff; NO_PROGRESS needs diagnostic evidence. Use factory_report_blocker for safety stops.',
+      parameters: z.object({ ...submission, disposition: z.enum(['COMPLETE', 'PARTIAL', 'NO_PROGRESS']).optional(),
+        handoff: z.object({ category: z.enum(['dependency_repair', 'resource_limit', 'authorized_pause']),
+          reason: text }).strict().optional(),
+      }).strict().refine(p => !p.handoff || p.disposition === 'PARTIAL', 'Handoff requires PARTIAL'),
       execute(_id, params, signal, _update, ctx) {
         const args = evidence(params);
+        if (params.handoff) args.unshift('--handoff', JSON.stringify(params.handoff));
         if (!params.disposition || params.disposition === 'COMPLETE') {
           if (!args.length && !params.evidence_content) throw new Error('Completion requires evidence');
           return run(ctx.cwd, signal, 'complete', args, params.body, params.evidence_content);

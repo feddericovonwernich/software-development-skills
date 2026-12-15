@@ -98,8 +98,10 @@ def _host(snapshot, dispatch, claim_sha, writer):
             return 'unknown', None, None
         refs = []
         for kind in ('id', 'path'):
-            value = host.get(kind)
-            if isinstance(value, str) and value and (kind == 'id' or Path(value).is_absolute()):
+            if kind in host:
+                value = host[kind]
+                if not isinstance(value, str) or not value or (kind == 'path' and not Path(value).is_absolute()):
+                    return 'unknown', None, None
                 refs.append((kind, value))
         if refs:
             fingerprint = _sha(json.dumps([writer, pane], separators=(',', ':')).encode())[:12]
@@ -107,6 +109,29 @@ def _host(snapshot, dispatch, claim_sha, writer):
     except (Failure, KeyError, OSError, UnicodeError, ValueError, TypeError):
         pass
     return 'unknown', None, None
+
+
+def _exit_binding(dispatch, outcome):
+    return dict(dispatch=dispatch, outcome=outcome, dispatch_sha256=_sha(_file(Path(dispatch))),
+                claim_sha256=_sha(_file(Path(dispatch + '.launch.json'))),
+                host_sha256=_sha(_file(Path(dispatch + '.launch.host.json'))))
+
+
+def premature_exit(item):
+    """Only a second clean exit without an original counts, never a wake reservation."""
+    dispatch = item['dispatch']
+    last = Path(dispatch + '.continuity.exit.json')
+    if not _original_exists(last) or os.path.lexists(item['outcome']):
+        return False
+    expected = _exit_binding(dispatch, item['outcome'])
+    for marker in (Path(dispatch + '.continuity.continue.json'), last):
+        try:
+            if json.loads(_file(marker)) == expected:
+                continue
+        except ValueError:
+            pass
+        raise Failure('continuity_original', 'Reconcile conflicting worker exit records')
+    return True
 
 
 def _original_exists(path):
@@ -130,11 +155,12 @@ def _worker(snapshot, item, entries, round_path):
     data = dict(item, writer=entry['writer'], runtime='unknown')
     try:
         state = item['launchState']
-        if state == 'settled':
-            return dict(data, state='settled', publication='retired')
         claim = _claim(entry)
-        runtime, pane, _ = _host(snapshot, dispatch, claim, entry['writer']) if claim else ('unclaimed', None, None)
-        data.update(runtime=runtime, pane=pane)
+        runtime, pane, session = _host(snapshot, dispatch, claim, entry['writer']) if claim else ('unclaimed', None, None)
+        data.update(runtime=runtime, pane=pane, session=session)
+        if state == 'settled':
+            from .dispatch import never_launched
+            return dict(data, state='settled', publication='retired', never_launched=not claim and never_launched(entry))
         if _original_exists(outcome):
             metadata, digest = _validate(round_path, item['assignment'], item['attempt'])
             accepted = 'outcome_sha256' in entry
@@ -154,6 +180,10 @@ def _worker(snapshot, item, entries, round_path):
         if not claim and (partial or state not in ('not_started', 'unclaimed')):
             raise Failure('continuity_original', 'No matching launch claim for this state')
         state = ('interrupted' if runtime in _SETTLED else runtime)
+        if state in ('interrupted', 'missing') and not partial and premature_exit(entry):
+            return dict(data, state=state, publication='missing', action='reconcile_retirement')
+        if state == 'interrupted' and not partial and os.path.lexists(dispatch + '.continuity.continue.json'):
+            return dict(data, state=state, publication='missing', action='reconcile_continuation')
         return dict(data, state=state, publication='partial' if partial else 'missing',
                     action='reconcile_publication' if state in ('interrupted', 'missing') else None)
     except (Failure, OSError) as exc:
@@ -201,6 +231,7 @@ def _delivery(opened, snapshot, coordinator, pending=(), *, ticket_attempt=None)
             data['workers'].append(_worker(snapshot, item, entries, path))
     violations = {error['code'] for error in checked['violations']}
     data['violations'] = checked['violations']
+    data['pending_retries'] = [r['prerequisite'] for r in checked['data']['retries'] if r['pending']]
     workers = data['workers']
     report = checked['data']['report']
     data['report_status'] = report['status'] if report else None
@@ -220,7 +251,41 @@ def _delivery(opened, snapshot, coordinator, pending=(), *, ticket_attempt=None)
             or any(w['state'] in ('interrupted', 'missing') for w in workers)):
         for worker in workers:
             worker.pop('wake', None)
+    if state == 'attention' and coordinator in _SETTLED and ticket_attempt is not None:
+        pending_workers = [w for w in workers if w['publication'] not in ('accepted', 'retired')]
+        if len(pending_workers) == 1 and pending_workers[0].get('action') == 'reconcile_retirement':
+            worker = pending_workers[0]
+            if worker['state'] == 'interrupted' and not os.path.lexists(worker['dispatch'] + '.continuity.retirement.json'):
+                worker['wake'] = _exit_binding(worker['dispatch'], worker['outcome'])
     return dict(data, state=state)
+
+
+def require_quiescent(opened, entry, snapshot):
+    """Called under the reset locks after validation of the accepted ticket handoff."""
+    dispatch = entry['dispatch']
+    terminal = (*_SETTLED, 'missing')
+    try:
+        expected = {key: entry[key] for key in ('dispatch', 'record', 'outcome', 'assignment', 'attempt',
+                                                'feedback', 'dispatch_sha256')}
+        expected['name'] = entry['orchestrator']
+        if (snapshot is None or entry.get('handoff', {}).get('outcome_status') != 'BLOCKED'
+                or assignment._launch(dispatch, expected) != (True, False)):
+            raise Failure('reset_held', 'Expected an accepted BLOCKED ticket and known launch')
+        runtime, _, _ = _host(snapshot, dispatch, _sha(_file(Path(dispatch + '.launch.json'))), entry['orchestrator'])
+        if runtime not in terminal or _questions(entry):
+            raise Failure('reset_held', 'Reconcile the ticket owner and outstanding questions')
+        delivery = _delivery(opened, snapshot, runtime, ticket_attempt=entry['attempt'])
+        if (delivery.get('report_status') != 'BLOCKED' or delivery['violations'] or delivery['pending_retries']
+                or any(w['publication'] not in ('accepted', 'retired') or
+                       not w.get('never_launched') and w['runtime'] not in terminal for w in delivery['workers'])):
+            raise Failure('reset_held', 'Reconcile all worker originals, writers, retries and effects')
+        for agent in snapshot[1].values():
+            cwd = agent.get('cwd')
+            if (isinstance(cwd, str) and Path(cwd).is_relative_to(opened['worktree'])
+                    and agent.get('agent_status') not in _SETTLED):
+                raise Failure('reset_held', 'Another agent may be writing to the delivery checkout')
+    except (Failure, OSError) as exc:
+        raise Failure('reset_held', str(exc)) from exc
 
 
 def _ticket(snapshot, scope, entry):
@@ -293,9 +358,70 @@ def _factory(args, snapshot):
     return dict(record=str(path), coordinator=coordinator, coordinator_pane=pane, tickets=tickets)
 
 
+def _continuation(args, snapshot):
+    from . import _progress, dispatch, retry
+    from ._submission import registered
+    from .round import locked
+
+    fields, paths, root = registered(args)
+    pin = fields['dispatch']
+    if fields['gate'] not in ('code', 'final') or fields['role'] not in ('author', 'fixer'):
+        raise Failure('continuity_held', 'Only active implementation workers can continue')
+    with locked(root):
+        opened = layout('open', args.record, '--worktree', args.root)
+        if opened['factory_run']:
+            history = journal._open(Path(opened['factory_run']), opened)[2].get(opened['ticket'])
+            if not history or 'handoff' in history[-1]:
+                raise Failure('continuity_held', 'Expected a current unaccepted journal pin')
+            scope = SimpleNamespace(root=Path(opened['planning_root']), run=opened['run'], ticket=opened['ticket'],
+                                    factory_run=opened['factory_run'], attempt=history[-1]['attempt'], worktree=opened['worktree'])
+            ticket = _ticket(snapshot, scope, history[-1])
+            if ticket.get('coordinator') not in (*_SETTLED, 'working') or 'delivery' not in ticket:
+                raise Failure('continuity_held', 'Reconcile the ticket owner first')
+            delivery = ticket['delivery']
+        else:
+            delivery = _delivery(opened, snapshot, 'unknown')
+        candidates = [w for w in delivery['workers'] if w['publication'] not in ('accepted', 'retired')]
+        if (delivery['state'] != 'attention' or len(candidates) != 1 or candidates[0]['dispatch'] != pin
+                or candidates[0]['state'] != 'interrupted' or candidates[0]['publication'] != 'missing'
+                or candidates[0]['action'] not in ('reconcile_publication', 'reconcile_continuation')
+                or [v['code'] for v in delivery['violations']] != ['outcome_missing']):
+            raise Failure('continuity_held', 'Reconcile the original assignment and unresolved work')
+        worker = candidates[0]
+        if snapshot[1][worker['pane']].get('cwd') != str(args.root):
+            raise Failure('continuity_held', 'Worker is not in its delivery checkout')
+        if any(w is not worker and w['runtime'] not in (*_SETTLED, 'missing') and not w.get('never_launched')
+               for w in delivery['workers']):
+            raise Failure('continuity_held', 'Reconcile other writers before continuing')
+        ledger, _ = load_note(Path(paths['round']))
+        brief, _, _ = dispatch._active_brief(opened, ledger, paths['round'], fields['role'], fields['writer'], fields['prerequisite'])
+        planning = brief.get('planning')
+        if (opened['factory_run'] and not planning or planning and load_note(Path(planning['path']))[0].get('status') != 'In Progress'):
+            raise Failure('continuity_held', 'Expected active delivery authority')
+        if _progress._incomplete(_progress.observe(args.root, fields, [])):
+            raise Failure('continuity_held', 'Reconcile the write scope and protected inputs')
+        if fields['gate'] == 'code' and fields.get('approved_tests') != dispatch._implementation_inputs(opened, fields, paths['round'], brief):
+            raise Failure('continuity_held', 'Reconcile original test approvals')
+        with retry.dispatch_slot(root, fields['prerequisite'], fields['assignment'], fields['attempt'], pin, preparing=False) as model:
+            if fields.get('model') != model:
+                raise Failure('continuity_held', 'Reconcile the assigned model')
+        binding = _exit_binding(pin, worker['outcome'])
+        marker = Path(pin + '.continuity.continue.json')
+        if _original_exists(marker):
+            try:
+                if json.loads(_file(marker)) == binding:
+                    return dict(worker, action='reconcile_continuation', continuation=binding)
+            except ValueError:
+                pass
+            raise Failure('continuity_held', 'Reconcile an uncertain prior continuation')
+        return dict(worker, action='continue_current_assignment', continuation=binding)
+
+
 def inspect(args):
     snapshot = _snapshot()
     with validation_pass():
+        if args.scope == 'worker':
+            return _continuation(args, snapshot)
         if args.scope == 'factory':
             try:
                 return _factory(args, snapshot)
@@ -342,4 +468,5 @@ def register(parser):
     commands = parser.add_subparsers(dest='scope', required=True)
     commands.add_parser('factory', help='Inspect latest managed journal pins').add_argument('run')
     commands.add_parser('delivery', help='Inspect assignments in a pinned checkout').add_argument('record', type=Path)
+    commands.add_parser('worker', help='Reconcile an interrupted implementation assignment').add_argument('dispatch', type=Path)
     parser.set_defaults(handler=inspect)

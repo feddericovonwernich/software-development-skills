@@ -70,6 +70,17 @@ Use disposable projects. Retain installed build identity, independent observatio
 - [ ] VF-039: pending, unknown, settled, productive and exhausted states agree across dispatch, inspection and handoff.
 - [ ] VF-040: live offline approval storage, gateway and integration with observed recovery, independent review and executable replay.
 
+## Productive persistence and owner renewal
+
+- [ ] VF-041–042: a captured product source counts as a change but not as execution proof; evidence alone never counts as work.
+- [ ] VF-043–044: reject premature partial publication; accept an evidenced, justified handoff.
+- [ ] VF-045–049: advance verified milestones, refuse cosmetic/recycled work, recheck repaired dependencies, preserve parent checks and enforce decomposition limits.
+- [ ] VF-050–052: require native owner approval, grant one full round, reject changed scope or stale decisions and replay safely.
+- [ ] VF-053–054: hold for active writers and uncertain effects; replay an interrupted reset without extra capacity.
+- [ ] VF-055–057: preserve legacy history, retain round budgets on restart and expose the exact decision on exhaustion.
+- [ ] VF-058: live incremental delivery with independently verified child, parent and integration behavior.
+- [ ] VF-059: live exhausted delivery, one genuine owner decision, same-pin recovery and independent acceptance.
+
 ## Traced routing pilot
 
 Before rollout, use one new eligible epic-linked ticket with explicitly confirmed scope and a separate disposable installation or checkout, never an active run. Select comparable full-path deliveries up front. For each, record ticket and exact revision, trace and retained proof references, time from authorized start to first demonstrated behavior, and review wait from a valid review-ready handoff to the required settlement (report unknown if either endpoint is missing). Count distinct blocking defects uniquely attributable to extra review only when corroborated by original verdicts and adjudication. Compare post-approval defects over the same stated observation window. State sample sizes, missing observations, and differences in scope, staffing, queue time or runtime. Decide whether to extend, revise or revert the routing change, not whether the routes have equal defect rates.

@@ -46,6 +46,8 @@ Factory startup models are versioned in [`bin/factory-models.json`](bin/factory-
 
 `retryUpgradeModel` limits new worker escalations. Repairing a dependency or replacing a worker does not reset the objective’s retry budget or lower the retained model. Use [objective inspection](docs/factory-records.md#execution-objectives) to distinguish unfinished work from a ticket blocker. In the coordinator TUI, `/factory-continuity pause` and `/factory-continuity resume` control automatic handoff wakes for that session. A wake requests inspection; it does not accept work or authorize a launch.
 
+To give an exhausted implementation another full round, ask the factory coordinator to [renew its retry budget](docs/factory-records.md#renew-an-exhausted-objective). Review the proposed recovery plan and confirm in the native prompt. The reset keeps completed work, model capability, prior attempts and approval boundaries.
+
 The demo-first workflow uses a Demo contract in confirmed intake. Fresh installs include the matching vault policy and templates. If an existing vault preserves customized or unmanaged copies, reconcile the upstream `REQUIREMENTS-CONSTITUTION.md`, `request-intake-template.md`, and `ticket-template.md` changes with the vault owner before using the new readiness rule. Do not bulk-edit tickets. Finish any active runs using the installation before running `update` or accepting the launcher update prompt, then start a fresh factory session.
 
 Ticket validation and starting or resuming delivery require the checked items from the applicable vault template, not a checkbox count. Keep each Gherkin step and its substantive text on the same line. Invalid frontmatter statuses return `invalid_ticket` without changing the ticket.

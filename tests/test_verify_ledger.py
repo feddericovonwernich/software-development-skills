@@ -171,7 +171,7 @@ class LedgerProofTest(unittest.TestCase):
         return str(path)
 
     def check_proof(self, *, order=('storage', 'integrate'), report=None, reuse=False, changed_plan=False,
-                    correction=None, restart=None, partial=None, interrupted=None, never=False, baseline='red'):
+                    correction=None, restart=None, partial=None, interrupted=None, never=False, baseline='red', child=None):
         rounds, originals = [], []
         for index, step in enumerate(order):
             final = step == 'integrate'
@@ -184,6 +184,8 @@ class LedgerProofTest(unittest.TestCase):
                       'steps': plan, 'step': step}
             if index == restart:
                 fields['restart_step'] = step
+            if index == child:
+                fields['milestone'] = dict(plan[-1], id='cli-only')
             if final and index != len(order) - 1:
                 evidence = {'path': f'checks/{index}.log', 'sha256': hashlib.sha256(str(index).encode()).hexdigest()}
             dispatch = self.note(f'{index}-dispatch.md', fields)
@@ -312,6 +314,11 @@ class LedgerProofTest(unittest.TestCase):
                                 ({'reuse': True}, 'distinct reviewed evidence')):
             with self.subTest(options=options), self.assertRaisesRegex(ValueError, reason):
                 self.check_proof(**options)
+
+    def test_integration_child_cannot_close_the_ticket(self):
+        with self.assertRaisesRegex(ValueError, 'Missing accepted integration'):
+            self.check_proof(child=1)
+        self.check_proof(order=('storage', 'integrate', 'integrate'), child=1)
 
     def test_refuses_protected_case_write_authority(self):
         self.plan[0]['writes'] = ['test_legacy.py']

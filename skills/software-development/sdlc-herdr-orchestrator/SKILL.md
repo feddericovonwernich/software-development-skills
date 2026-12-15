@@ -47,6 +47,8 @@ Complete shared risk/capability preflight, including attribution, isolated fresh
 
 ## Recovery and retirement
 
+For an implementation worker that ends its turn without an original, `reconcile_continuation` preserves the claim for one bounded continuation in the exact verified session. Do not reprompt manually or launch a duplicate. On `reconcile_retirement`, inspect for late receipts and effects, establish inactivity and retirement authority, then explicitly settle the interrupted dispatch and record its stall. A wake is not proof that a process stopped. Never retire an uncertain writer or fabricate its outcome.
+
 On settlement or interruption inspect `factory --root WORKTREE continuity delivery RECORD`, then follow [objective recovery](../sdlc-orchestrator/workflow.md#keep-the-objective-active). A bounded wake-up requests reconciliation, never a new launch. Wait for active writers. Validate ready originals before any replacement; if publication is missing, distinguish interruption from an active, blocked or unknown runtime. Do not end an actionable turn with advice for the user to restart it.
 
 Structured launch and continuation recheck `dispatch inspect` and call `dispatch reserve DISPATCH --digest SHA` under delivery and retry locks. Do not pre-reserve. Upgrades require startup with the reserved model, not unverifiable continuation. Follow the [shared retirement rule](../sdlc-orchestrator/workflow.md#retry-routing-and-bounded-model-escalation) for inactive claims or obsolete, never-submitted dispatches. Never remove claims or originals.

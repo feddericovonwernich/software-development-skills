@@ -249,7 +249,7 @@ def _verdict(args):
         raise Failure('invalid_verdict', 'Verdict body must not be blank')
     evidence = _read_evidence(args.evidence)
     if not isinstance(evidence, list) or (args.evidence_not_applicable is not None and
-                                         (evidence or args.evidence_file or args.evidence_ref)):
+                                         (evidence or args.evidence_file or args.evidence_ref or args.authored_evidence)):
         raise Failure('invalid_evidence', 'Supply evidence records or an exception, not both')
     if dispatch['role'] == 'fresh-b' and args.evidence_ref:
         from .handoff import bound_evidence
@@ -325,6 +325,7 @@ def register(parser):
     action.add_argument('--body', required=True)
     action.add_argument('--evidence', help='JSON array file of captured evidence records')
     action.add_argument('--evidence-file', type=Path, action='append', default=[])
+    action.add_argument('--authored-evidence', type=Path)
     action.add_argument('--evidence-ref', action='append', default=[])
     action.add_argument('--evidence-not-applicable', metavar='REASON')
     action.set_defaults(handler=_verdict)

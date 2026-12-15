@@ -203,14 +203,22 @@ def _recovery(objective):
     return paths
 
 
-def verify(run, manifest, history, checkout):
+def objective(run, manifest, history, checkout, request, protected):
     if checkout == Path(manifest['project']):
         raise ValueError('Gateway requires a separate delivery worktree')
-    brief, key = ledger.verify(run, manifest, history, checkout, request=prompt, protected=PROTECTED)
+    brief, key = ledger.verify(run, manifest, history, checkout, request=request, protected=protected)
     result = delivery.factory(checkout, 'objective', 'inspect', brief['record'], key)
-    objective, = (o for o in result['objectives'] if (o['gate'], o['scope'], o['prerequisite']) == ('code', 'ticket', key))
-    paths = _recovery(objective)
-    evidence = f'evidence/gateway-recovery-{uuid4().hex}.json'
+    current, = (o for o in result['objectives'] if (o['gate'], o['scope'], o['prerequisite']) == ('code', 'ticket', key))
+    return current
+
+
+def retain(run, scenario, current, paths):
+    evidence = f'evidence/{scenario}-recovery-{uuid4().hex}.json'
     with (run / evidence).open('x') as output:
-        json.dump(dict(paths=paths, objective=objective), output, indent=2)
+        json.dump(dict(paths=paths, objective=current), output, indent=2)
     return evidence
+
+
+def verify(run, manifest, history, checkout):
+    current = objective(run, manifest, history, checkout, prompt, PROTECTED)
+    return retain(run, 'gateway', current, _recovery(current))

@@ -8,6 +8,47 @@ from ._records import producer, publish
 from .core import Failure, load_note
 
 
+def worktree_input(item, *, authored_only=False):
+    """Only the capture path, never a filename or digest collision, identifies an input."""
+    _, _, capture = item['path'].partition('/evidence/')
+    if authored_only and not capture.startswith('authored/'):
+        return
+    origin = capture.removeprefix('authored/')
+    if origin.startswith('worktree/'):
+        path = Path(origin.removeprefix('worktree/'))
+        if path.parent.name == item.get('sha256'):
+            return (path.parent.parent / path.name).as_posix()
+
+
+def execution_proof(tree, dispatch, evidence, progress, sources, *, fresh):
+    from ._layout import layout
+    from .handoff import _evidence
+    from .round import layout_args
+
+    root = Path(layout('open', dispatch['record'], '--worktree', tree)['delivery_root'])
+    _evidence(evidence, root)
+    paths = layout(*layout_args(dispatch['record'], dispatch['gate'], dispatch['round'], dispatch['scope']),
+                   '--worktree', tree)
+    directory = Path(paths['evidence'])
+    excluded = set(dispatch.get('fresh_after_repair', ())) if fresh else set()
+    excluded.update(entry['sha256'] for entry in progress['changed_paths'].values() if entry)
+    excluded.update(item['sha256'] for item in evidence if worktree_input(item))
+    for source in sources:
+        with Path(source).open('rb') as stream:
+            excluded.add(hashlib.file_digest(stream, 'sha256').hexdigest())
+    proof = set()
+    for item in evidence:
+        digest = item['sha256']
+        path = root / item['path']
+        # A second capture of authored text as a file is still not execution output.
+        if digest in excluded or path.parent != directory / digest or (directory / 'authored' / digest).is_dir():
+            continue
+        with path.open('rb') as stream:
+            if any(chunk.strip() for chunk in iter(lambda: stream.read(65536), b'')):
+                proof.add(digest)
+    return sorted(proof)
+
+
 def receipt_path(outcome):
     return Path(str(outcome) + '.receipt.json')
 

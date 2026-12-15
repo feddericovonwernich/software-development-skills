@@ -55,16 +55,31 @@ def _reference(args, relative, root, paths):
         raise Failure('invalid_evidence', 'Retained evidence must be a regular file')
     with target.open('rb') as source:
         digest = hashlib.file_digest(source, 'sha256').hexdigest()
-    if (path.parent.parent.name == 'evidence' and re.fullmatch('[0-9a-f]{64}', path.parent.name)
-            and digest != path.parent.name):
+    if re.fullmatch('[0-9a-f]{64}', path.parent.name) and digest != path.parent.name:
         raise Failure('digest_mismatch', 'Retained evidence has changed')
     return {'path': relative, 'sha256': digest}
+
+
+def _retain(tree, root, paths, source, *, authored=False):
+    from ._progress import _product
+    directory = Path(paths['evidence'])
+    origin = Path(os.path.abspath(source))
+    if authored or (origin.is_relative_to(root) and '/evidence/authored/' in origin.relative_to(root).as_posix()):
+        directory /= 'authored'
+    if origin.is_relative_to(tree):
+        relative = origin.relative_to(tree)
+        if _product(relative.as_posix()):
+            # Preserve the exact origin across capture, --evidence-ref and artifact publish.
+            directory = directory / 'worktree' / relative.parent
+    return _capture(root, directory, source)
 
 
 def collect(args, root, paths):
     entries = [_reference(args, ref, root, paths) for ref in args.evidence_ref]
     for source in args.evidence_file:
-        entries.append(_capture(root, Path(paths['evidence']), source))
+        entries.append(_retain(args.root, root, paths, source))
+    if args.authored_evidence:
+        entries.append(_retain(args.root, root, paths, args.authored_evidence, authored=True))
     return entries
 
 
@@ -92,7 +107,8 @@ def _submit(args):
         return {**dispatch, 'body': body, 'delivery_root': str(root), 'round_file': paths['round'],
                 'scratch_dir': str(root / 'scratch' / dispatch['assignment']), 'evidence_dir': paths['evidence']}
     if args.operation == 'capture':
-        return _capture(root, Path(paths['evidence']), args.evidence)
+        return _retain(args.root, root, paths, args.evidence or args.authored_evidence,
+                       authored=args.authored_evidence is not None)
     if dispatch['role'] in _REVIEWERS:
         raise Failure('invalid_dispatch', 'Reviewers must submit an artifact verdict, including when blocked')
     body = _read_body(args.body)
@@ -108,17 +124,27 @@ def _submit(args):
             fields['disposition'] = args.disposition
         if args.impediment is not None:
             fields['impediment'] = args.impediment
-    return _publish_outcome(root, paths, fields, body, tree=args.root, sources=(args.body,), retry=True)
-
-
-def _impediment_json(value):
+        if args.handoff is not None:
+            fields['handoff'] = args.handoff
     try:
-        impediment = json.loads(value)
-        if not isinstance(impediment, dict):
+        return _publish_outcome(root, paths, fields, body, tree=args.root, sources=(args.body,), retry=True)
+    except Failure as exc:
+        if exc.code != 'continuation_required':
+            raise
+        from .core import result
+        step = dispatch.get('milestone') or next(s for s in dispatch['steps'] if s['id'] == dispatch['step'])
+        return result({'action': 'continue_current_assignment', 'remaining': [step['check']]},
+                      violations=[{'code': exc.code, 'message': str(exc)}])
+
+
+def _details_json(value):
+    try:
+        details = json.loads(value)
+        if not isinstance(details, dict):
             raise ValueError
-        return impediment
+        return details
     except ValueError as exc:
-        raise argparse.ArgumentTypeError('Expected an impediment JSON object') from exc
+        raise argparse.ArgumentTypeError('Expected a JSON object') from exc
 
 
 def register(actions):
@@ -127,11 +153,15 @@ def register(actions):
         action.add_argument('dispatch', type=Path)
         action.set_defaults(handler=_submit, operation=operation)
         if operation == 'capture':
-            action.add_argument('--evidence', type=Path, required=True)
+            source = action.add_mutually_exclusive_group(required=True)
+            source.add_argument('--evidence', type=Path)
+            source.add_argument('--authored-evidence', type=Path)
         elif operation != 'context':
             action.add_argument('--body', type=Path, required=True)
             action.add_argument('--evidence', dest='evidence_file', type=Path, action='append', default=[])
             action.add_argument('--evidence-ref', action='append', default=[])
+            action.add_argument('--authored-evidence', type=Path)
         if operation == 'block':
             action.add_argument('--disposition', choices=('PARTIAL', 'IMPEDIMENT', 'NO_PROGRESS'))
-            action.add_argument('--impediment', type=_impediment_json, metavar='JSON')
+            action.add_argument('--impediment', type=_details_json, metavar='JSON')
+            action.add_argument('--handoff', type=_details_json, metavar='JSON')
