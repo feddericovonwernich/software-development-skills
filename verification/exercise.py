@@ -11,10 +11,10 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from verification import acceptance, ambiguous, bugfix, feature, interruption, ledger, orphan, rejection, wordcount
+from verification import acceptance, ambiguous, bugfix, feature, gateway, interruption, ledger, orphan, rejection, wordcount
 from verification.core import event, events, now
 
-SCENARIOS = {'wordcount': wordcount, 'bugfix': bugfix, 'feature': feature, 'ledger': ledger,
+SCENARIOS = {'wordcount': wordcount, 'bugfix': bugfix, 'feature': feature, 'ledger': ledger, 'gateway': gateway,
              'ambiguous': ambiguous, 'interruption': interruption, 'rejection': rejection, 'orphan': orphan}
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / '.sdlc/verifications'

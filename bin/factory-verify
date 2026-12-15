@@ -64,7 +64,7 @@ def execute(args, run):
         assessment = json.loads(args.assessment.read_text())
         if not isinstance(assessment, dict):
             raise ValueError('expected assessment object')
-        if assessment.get('verdict') == 'PASS':
+        if assessment.get('verdict') == 'PASS' or (scenario is ex.gateway and assessment.get('recovery') == 'PASS'):
             if not {'launch', 'started', 'observation', 'accepted_checkout'} <= kinds:
                 raise ValueError('missing launch, customer request, observation or acceptance')
             accepted = next(e for e in reversed(history) if e['kind'] == 'accepted_checkout')
@@ -83,11 +83,15 @@ def execute(args, run):
             if checkout not in live.checkouts(project) or ex.git(checkout, 'rev-parse', 'HEAD') != accepted['revision'] or ex.git(checkout, 'status', '--porcelain'):
                 raise ValueError('delivery changed since acceptance')
             verify_build(project, history)
-            if scenario in (ex.interruption, ex.rejection, ex.orphan) and assessment.get('recovery') != 'PASS':
+            if scenario in (ex.interruption, ex.rejection, ex.orphan, ex.gateway) and assessment.get('recovery') != 'PASS':
                 raise ValueError('Qualification requires demonstrated recovery')
             if scenario is ex.ambiguous:
                 delivery.current(m, checkout)
-            if hasattr(scenario, 'verify'):
+            if scenario is ex.gateway:
+                proof = scenario.verify(run, m, history, checkout)
+                if isinstance(assessment.get('evidence'), list) and assessment['evidence']:
+                    assessment['evidence'].append(proof)
+            elif hasattr(scenario, 'verify'):
                 scenario.verify(run, m, history, checkout)
         return report.report(run, m, assessment)
     if 'cleanup_intent' in kinds:

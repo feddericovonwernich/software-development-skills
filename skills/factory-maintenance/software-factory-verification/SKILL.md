@@ -9,6 +9,8 @@ Read the [engineering constitution](../../software-development/software-factory-
 
 ## Select the exercise
 
+For progress recovery, run `bin/factory-verify controlled` with VF-033–039 included, then follow the [VF-040 offline gateway contract](scenarios/gateway.md) on a fresh installation. Report the recovery actually exercised separately from deterministic exhaustion coverage.
+
 For execution persistence load the [VF-031 ledger contract](scenarios/ledger.md) and [coverage inventory](../../software-development/sdlc-orchestrator/references/skill-verification-checklist.md#execution-persistence). Run `bin/factory-verify controlled` (or repeat `--case VF-022` etc.) for the isolated installed CLI fault matrix. Save its build and per-case results separately. This installs committed HEAD with disposable fixtures, not live agents. A passing checkpoint guard is not delivery. Qualify `--scenario ledger` twice consecutively from the same committed build, with real workers and no intervention. Preserve all earlier failures and distinguish controlled observations from live evidence.
 
 Use `v=bin/factory-verify` from the development checkout. Use an approved, trusted commit on a disposable machine or account; worktrees, Herdr and local files do not sandbox executed code. Require an initialized local factory telemetry service, working model access and authorized spend. Never expose private cases, repository credentials, raw traces or evaluation hints to the candidate. Do not change production infrastructure.
