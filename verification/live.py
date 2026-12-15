@@ -195,14 +195,16 @@ def launch(run, manifest, *, restart=False):
     except (KeyError, TypeError) as exc:
         raise ValueError('Herdr failed to identify the newly created pane') from exc
     event(run, kind, **pin)
-    forms = ('Only the factory historical inactivity and retry-round decision forms are available.'
-             if manifest.get('scenario') in ('upgrade', 'upgrade-complex') else
-             'Only the factory retry-round decision form is available.' if reset else 'Interactive forms are unavailable.')
+    if reset:
+        decisions = ('historical inactivity and retry-round' if manifest['scenario'] != 'reset' else 'retry-round')
+        channel = (f'Present {decisions} decisions only through native ask with the exact factory-generated form. '
+                   'Never request or accept these decisions through a chat message. No other forms are available.')
+    else:
+        channel = 'The customer uses asynchronous messages. Ask questions in your final reply and wait for a response.'
     command = shlex.join(['exec', str(wrapper), f"--model={manifest['model']}",
                           f'--session-id={session}', f'--session-dir={sessions}',
                           '--append-system-prompt', f'Use the software-factory-orchestrator skill. Read and follow {skill}. '
-                          'The customer uses asynchronous messages. Ask customer questions in your final reply '
-                          f'and wait for an explicit response. {forms}'])
+                          f'{channel}'])
     _herdr('pane', 'run', pin['pane'], command)
     deadline = time.monotonic() + min(30, manifest['limit_seconds'])
     while (remaining := deadline - time.monotonic()) > 0:
