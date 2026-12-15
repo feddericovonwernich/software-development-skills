@@ -1,5 +1,5 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
-import { appendFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +7,7 @@ import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-ho
 import { context, trace } from '@opentelemetry/api';
 import { TracerProvider } from '@opentelemetry/sdk-trace';
 import factory from './index';
+import { installExecutionGuard } from './execution';
 import { retryUpgradeModel } from '../../bin/factory-models.json';
 import { z } from 'zod';
 
@@ -65,14 +66,21 @@ test('herdr_spawn checks structured identity and round before reserving a worker
     '--attempt', '2', '--writer', 'second', '--body', instructions, '--prerequisite', 'check');
   data('retry', 'record', record, 'check', '--assignment', 'r2', '--attempt', '2', '--disposition', 'unknown');
   const external: string[][] = [];
+  let session = '';
   const spawn = Bun.spawn;
   spyOn(Bun, 'spawn').mockImplementation(((args: string[], options: Bun.SpawnOptions) => {
     if (args[0] === cli || (args[0] === 'python3' && [cli, layout].includes(args[1]))) return spawn(args, options);
     external.push(args);
     if (args[0] !== 'herdr') throw new Error('Unexpected external operation');
     const cmd = args.slice(1, 3).join(' ');
+    if (cmd === 'pane run') session = /--session-id=([a-f0-9-]+)/.exec(args[4])![1]!;
+    if (cmd === 'agent prompt') {
+      const path = external.findLast(call => call[2] === 'create')!.find(value => value.startsWith('SOFTWARE_FACTORY_DISPATCH='))!.split('=')[1];
+      expect(existsSync(`${path}.execution.active.json`)).toBe(true);
+    }
     const result = cmd === 'tab list' ? { tabs: [] } : cmd === 'tab create' ? { root_pane: { pane_id: 'w7:p2' } }
-      : cmd === 'agent get' ? { agent: { agent_status: 'idle' } } : {};
+      : cmd === 'agent get' ? { agent: { agent_status: 'idle', pane_id: 'w7:p2', workspace_id: 'w7',
+        agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: session } } } : {};
     return { stdout: JSON.stringify({ result }), stderr: '', exited: Promise.resolve(0) };
   }) as typeof Bun.spawn);
   const identity = { name: 'implementer', assignment_id: 'code-author', gate: 'architecture', round: '1',
@@ -88,12 +96,17 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   expect(external).toEqual([]);
   await execute({ ...identity, round_record, role: 'planning' });
   const launched = external.length;
+  const claim = JSON.parse(readFileSync(`${dispatch}.launch.json`, 'utf8'));
+  const execution = { SOFTWARE_FACTORY_EXECUTION_ID: claim.execution_id, SOFTWARE_FACTORY_EXECUTION_GENERATION: '1',
+    SOFTWARE_FACTORY_EXECUTION_DISPATCH: dispatch };
+  const creation = external.find(args => args[2] === 'create')!;
+  for (const [key, value] of Object.entries(execution)) expect(creation).toContain(`${key}=${value}`);
   const otherRound = data('round', 'create', record, 'architecture', '2', ...production).round;
   const competing = data('dispatch', 'prepare', otherRound, 'author', '--assignment', 'duplicate',
     '--attempt', '1', '--writer', 'other', '--body', instructions, '--prerequisite', 'compile');
   await expect(execute({ name: 'fixer', dispatch: stale.dispatch, round_record })).rejects.toThrow('dispatch_stale');
   expect(existsSync(`${stale.dispatch}.launch.json`)).toBe(false);
-  await expect(execute({ name: 'other', dispatch: competing.dispatch, round_record: otherRound })).rejects.toThrow('outcome_missing');
+  await expect(execute({ name: 'other', dispatch: competing.dispatch, round_record: otherRound })).rejects.toThrow('execution_held');
   expect(external.length).toBe(launched);
   expect(existsSync(`${competing.dispatch}.launch.json`)).toBe(false);
   for (const attempt of [stale, competing, held]) {
@@ -111,18 +124,50 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   const path = relative(dirname(record), outcome);
   const parent = { ...process.env };
   try {
-    Object.assign(process.env, { SOFTWARE_FACTORY_COMPONENT: 'worker', SOFTWARE_FACTORY_DISPATCH: dispatch,
+    Object.assign(process.env, { ...execution, SOFTWARE_FACTORY_COMPONENT: 'worker', SOFTWARE_FACTORY_DISPATCH: dispatch,
       SOFTWARE_FACTORY_WORKER_NAME: 'implementer', SOFTWARE_FACTORY_ASSIGNMENT_ID: 'code-author',
       SOFTWARE_FACTORY_ASSIGNMENT_ROLE: 'planner', SOFTWARE_FACTORY_ATTEMPT: '1',
       SOFTWARE_FACTORY_TRACEPARENT: '00-1234567890abcdef1234567890abcdef-1234567890abcdef-01' });
     const assigned = new Map<string, Tool>();
-    factory({ ...host, registerTool: (tool: Tool) => assigned.set(tool.name, tool) } as unknown as Parameters<typeof factory>[0]);
+    const hooks = new Map<string, Function[]>();
+    const worker = { ...host, on(name: string, fn: Function) { hooks.set(name, [...(hooks.get(name) ?? []), fn]); },
+      registerTool: (tool: Tool) => assigned.set(tool.name, tool) } as unknown as Parameters<typeof factory>[0];
+    factory(worker);
+    let pending = false;
+    const ctx = { cwd, agent: { kind: 'main' }, hasPendingMessages: () => pending,
+      sessionManager: { getSessionId: () => session }, ui: { notify: (error: string) => { throw new Error(error); } } };
+    const fire = async (name: string, event: object) => {
+      for (const hook of hooks.get(name)!) {
+        const result = await hook(event, ctx);
+        if (result?.block) return result;
+      }
+    };
+    await fire('before_agent_start', { reason: 'prompt', prompt: external.at(-1)![4] });
+    const shell = { toolName: 'bash', input: { command: 'pwd' } };
+    expect(await fire('tool_call', shell)).toBeUndefined();
     const retain = assigned.get('factory_capture_evidence')!;
     const captured = await retain.execute('capture', retain.parameters.parse({ content }), undefined, undefined, { cwd }) as { content: { text: string }[] };
     design = JSON.parse(captured.content[0].text).data;
     expect(await Bun.file(join(dirname(record), design.path)).text()).toBe(content);
     const submit = assigned.get('factory_submit_outcome')!;
     await submit.execute('submit', submit.parameters.parse({ body: 'Design ready.', evidence_content: content }), undefined, undefined, { cwd });
+    const stop = { messages: [{ role: 'assistant', stopReason: 'stop', content: [] }] };
+    await fire('agent_end', { ...stop, willContinue: true });
+    await fire('agent_end', { ...stop, awaitingAsyncWork: true });
+    await fire('agent_end', { ...stop, messages: [{ role: 'assistant', stopReason: 'aborted' }] });
+    pending = true;
+    await fire('agent_end', stop);
+    pending = false;
+    expect(existsSync(`${dispatch}.execution.released.json`)).toBe(false);
+    expect(await fire('tool_call', shell)).toBeUndefined();
+    await fire('agent_end', stop);
+    expect(data('execution', 'inspect', dispatch)).toMatchObject({ state: 'released', execution_id: claim.execution_id });
+    expect(await fire('tool_call', shell)).toMatchObject({ block: true });
+    // A fresh extension instance must consult the ledger, not just its local end-of-turn flag.
+    hooks.clear();
+    installExecutionGuard(worker, cli, 'worker', () => dispatch);
+    await fire('before_agent_start', {});
+    expect(await fire('tool_call', shell)).toMatchObject({ block: true });
   } finally {
     process.env = parent;
   }
@@ -162,6 +207,16 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   expect(messages[1]).toContain(`factory_assignment_context for ${reviewer.dispatch}. Review only`);
   expect(messages[1]).toContain('factory_submit_verdict');
   expect(existsSync(`${reviewer.dispatch}.launch.json`)).toBe(true);
+
+  const contextual = data('dispatch', 'prepare', review.round, 'contextual-a', '--assignment', 'code-a',
+    '--attempt', '1', '--writer', 'reviewer-a', '--body', instructions, '--prerequisite', 'review-a');
+  await expect(execute({ round_record: review.round, name: 'reviewer-a', dispatch: contextual.dispatch }))
+    .rejects.toThrow('guard did not acknowledge');
+  const start = external.flat().find(arg => arg.startsWith('SOFTWARE_FACTORY_REVIEW_START='))!.split('=')[1];
+  expect(external.at(-1)).toEqual(['herdr', 'pane', 'close', 'w7:p2']);
+  expect(existsSync(`${start}.not-submitted.json`)).toBe(true);
+  expect(data('execution', 'inspect', contextual.dispatch).state).toBe('reserved');
+  expect(external.filter(call => call[2] === 'prompt')).toHaveLength(2);
   external.length = 0;
   appendFileSync(dispatch, 'Changed instructions.\n');
   await expect(execute({ ...identity, round_record })).rejects.toThrow();

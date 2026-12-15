@@ -111,6 +111,13 @@ function writeTicketDispatch(fixture: TicketFixture, name: string, overrides: Re
   '---', 'Implement the assigned ticket.', ''].join('\n'));
 }
 
+function idleAgent(calls: string[][], pane: string) {
+  const command = calls.findLast(call => call[2] === 'run' && call[3] === pane)![4];
+  const value = /--session-id=([a-f0-9-]+)/.exec(command)![1];
+  return { agent: { agent_status: 'idle', pane_id: pane, workspace_id: 'w7',
+    agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value } } };
+}
+
 function layoutProcess(args: string[], options?: { env?: typeof process.env }) {
   const child = Bun.spawnSync(args, { env: options?.env });
   return { stdout: child.stdout, stderr: child.stderr, exited: Promise.resolve(child.exitCode) };
@@ -160,8 +167,11 @@ test.each([
         { pane_id: 'w7:p12', rect: { x: 0, y: 30 } },
       ] } }
       : cmd === 'pane split' ? { pane: { pane_id: `w7:p${10 + reviewPanes++}` } }
-      : cmd === 'agent get' ? { agent: { agent_status: 'idle' } } : {};
-    if (isTicket && cmd === 'agent prompt') expect(JSON.parse(readFileSync(fixture.record, 'utf8')).delivery_root).toBe(fixture.root);
+      : cmd === 'agent get' ? idleAgent(calls, args[3]) : {};
+    if (isTicket && cmd === 'agent prompt') {
+      expect(JSON.parse(readFileSync(fixture.record, 'utf8')).delivery_root).toBe(fixture.root);
+      expect(existsSync(`${fixture.dispatch}.execution.active.json`)).toBe(true);
+    }
     const failed = (failPrompt || failReviewPrompt) && cmd === 'agent prompt';
     return { stdout: JSON.stringify({ result }), stderr: failed ? 'timeout' : '', exited: Promise.resolve(failed ? 1 : 0) };
   }) as typeof Bun.spawn);
@@ -238,6 +248,10 @@ test.each([
       expect(calls[0]).toEqual(['herdr', 'worktree', 'create', '--cwd', params.repository, '--branch', params.branch, '--base', params.base, '--label', params.name, '--no-focus']);
       expect(command).toContain("/state with '\\''quote");
       expect(command).toContain(`SOFTWARE_FACTORY_DELIVERY_RECORD=${fixture!.record}`);
+      const claim = JSON.parse(readFileSync(`${fixture.dispatch}.launch.json`, 'utf8'));
+      expect(command).toContain(`SOFTWARE_FACTORY_EXECUTION_DISPATCH=${fixture.dispatch}`);
+      expect(command).toContain(`SOFTWARE_FACTORY_EXECUTION_ID=${claim.execution_id}`);
+      expect(command).toContain('SOFTWARE_FACTORY_EXECUTION_GENERATION=1');
       expect(command).toContain(`SOFTWARE_FACTORY_PARENT_BUILD=${process.env.SOFTWARE_FACTORY_BUILD}`);
       expect(command).toContain(`SOFTWARE_FACTORY_PARENT_SOURCE_REVISION=${process.env.SOFTWARE_FACTORY_SOURCE_REVISION}`);
       expect(JSON.parse(readFileSync(fixture.record, 'utf8'))).toMatchObject({
@@ -323,7 +337,7 @@ test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'wrong-repository', '
     const result = cmd === 'workspace get' ? { workspace: { workspace_id: 'w7', worktree: { checkout_path: scenario === 'wrong-worktree' ? '/other' : fixture.worktree, is_linked_worktree: true } } }
       : cmd === 'pane get' ? { pane: { pane_id: 'w7:p1', workspace_id: scenario === 'wrong-workspace' ? 'w8' : 'w7' } }
       : cmd === 'pane split' ? { pane: { pane_id: 'w7:p2', workspace_id: 'w7' } }
-      : cmd === 'agent get' ? { agent: { agent_status: 'idle' } } : {};
+      : cmd === 'agent get' ? idleAgent(calls, args[3]) : {};
     return { stdout: JSON.stringify({ result }), stderr: '', exited: Promise.resolve(0) };
   }) as typeof Bun.spawn);
   type Tool = { name: string; execute: (id: string, params: Record<string, string>) => Promise<{ content: { text: string }[] }> };
@@ -381,6 +395,12 @@ test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'wrong-repository', '
     expect(split).toContain('SOFTWARE_FACTORY_TICKET_ID=PAY-1');
     expect(calls.find(call => call[1] === 'pane' && call[2] === 'run')![3]).toBe('w7:p2');
     expect(calls.find(call => call[1] === 'pane' && call[2] === 'run')![4]).toContain('SOFTWARE_FACTORY_ASSIGNMENT_ID=ticket-1');
+    const claim = JSON.parse(readFileSync(`${fixture.dispatch}.launch.json`, 'utf8'));
+    const replacement = calls.find(call => call[2] === 'run')![4];
+    expect(replacement).toContain(`SOFTWARE_FACTORY_EXECUTION_ID=${claim.execution_id}`);
+    expect(replacement).toContain('SOFTWARE_FACTORY_EXECUTION_GENERATION=2');
+    expect(replacement).toContain(`SOFTWARE_FACTORY_EXECUTION_DISPATCH=${fixture.dispatch}`);
+    expect(existsSync(`${fixture.dispatch}.execution.active.json`)).toBe(true);
     expect(calls.find(call => call[1] === 'pane' && call[2] === 'run')![4]).toContain(`SOFTWARE_FACTORY_FEEDBACK_ROOT=${dirname(dirname(fixture.factory_run))}/feedback`);
     expect(calls.find(call => call[1] === 'pane' && call[2] === 'run')![4]).not.toContain('--model=');
     expect(calls.some(call => call[1] === 'worktree' && call[2] === 'create')).toBe(false);

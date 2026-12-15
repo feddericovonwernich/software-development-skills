@@ -1,0 +1,236 @@
+"""Controlled execution faults through the selected factory installation."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+from unittest.mock import patch
+
+import test_factory_cli
+import test_factory_journal
+from test_factory_continuity import bind
+from test_factory_handoff import HandoffFixture, digest
+from test_factory_run_layout import RUN
+
+
+def authority(launch):
+    return dict(SOFTWARE_FACTORY_EXECUTION_DISPATCH=launch['dispatch'],
+                SOFTWARE_FACTORY_EXECUTION_ID=launch['execution_id'],
+                SOFTWARE_FACTORY_EXECUTION_GENERATION=str(launch['generation']))
+
+
+class ExecutionTest(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ, SOFTWARE_FACTORY_EXECUTION_PROTOCOL='1',
+                                     SOFTWARE_FACTORY_COMPONENT='factory_orchestrator'))
+
+    def worker(self, *, activate=True):
+        f = HandoffFixture()
+        self.addCleanup(f.doCleanups)
+        f.initial_gate = 'final'
+        f.setUp()
+        self.cli, self.root, self.round = f.factory, f.root, f.round
+        self.body = f.delivery / 'instructions.md'
+        self.body.write_text('Report the missing implementation input.\n')
+        prepared = self.cli('dispatch', 'prepare', self.round, 'author', '--assignment', 'counts',
+                            '--writer', 'counter', '--attempt', '1', '--body', self.body)
+        self.dispatch = prepared['dispatch']
+        self.outcome = Path(prepared['outcome'])
+        self.reserve = ('dispatch', 'reserve', self.dispatch, '--digest', prepared['sha256'])
+        self.submit = ('assignment', 'block', self.dispatch, '--body', self.body)
+        if activate:
+            self.launch = self.cli(*self.reserve)
+            self.actor = dict(authority(self.launch), SOFTWARE_FACTORY_COMPONENT='worker',
+                              SOFTWARE_FACTORY_ASSIGNMENT_ID='counts', SOFTWARE_FACTORY_WORKER_NAME='counter')
+            with patch.dict(os.environ, self.actor):
+                self.cli('execution', 'activate', self.dispatch)
+
+    def interrupt_after_link(self, destination, *args):
+        # Terminate the real CLI after the atomic publication but before it can
+        # report success, leaving its actual originals for the next process.
+        script = '''
+import os, runpy, sys
+_, destination, *sys.argv = sys.argv
+sys.path.insert(0, os.path.dirname(sys.argv[0]))
+link = os.link
+def interrupt(src, dst, **kwargs):
+    link(src, dst, **kwargs)
+    if str(dst) == destination:
+        os._exit(77)
+os.link = interrupt
+runpy.run_path(sys.argv[0], run_name='__main__')
+'''
+        proc = subprocess.run([sys.executable, '-c', script, destination, test_factory_cli.FACTORY,
+                               '--root', self.root, *args], cwd=self.root, capture_output=True, timeout=10)
+        self.assertEqual(proc.returncode, 77, proc.stdout + proc.stderr)
+
+    def test_vf060(self):
+        self.worker()
+        claim, host = bind(self.dispatch, 'w1:p1', 'count-session')
+        original = claim.read_bytes()
+        first = self.cli('execution', 'inspect', self.dispatch)
+        self.assertEqual((first['state'], first['execution_id'], first['generation']),
+                         ('active', self.launch['execution_id'], 1))
+        self.assertEqual((first['dispatch_sha256'], first['claim_sha256'], first['worktree']),
+                         (digest(Path(self.dispatch)), digest(claim), str(self.root)))
+        self.assertEqual((first['run'], first['ticket'], first['assignment'], first['role'], first['scope']),
+                         ('run-1', 'DEM-T-001', 'counts', 'author', 'ticket'))
+        host.write_text(json.dumps(dict(json.loads(host.read_bytes()), pane='w2:p3', workspace='w2')))
+        self.assertEqual(self.cli('execution', 'inspect', self.dispatch), first)
+        with patch.dict(os.environ, self.actor):
+            self.cli('execution', 'guard', self.dispatch)
+        self.assertEqual(claim.read_bytes(), original)
+        Path(self.dispatch).write_text('Changed dispatch')
+        self.assertEqual(self.cli('execution', 'inspect', self.dispatch)['state'], 'uncertain')
+
+    def test_vf067(self):
+        self.worker()
+        _, host = bind(self.dispatch, 'w1:p1', 'count-session')
+        with patch.dict(os.environ, self.actor):
+            result = self.cli(*self.submit)
+            self.assertEqual(self.cli('execution', 'inspect', self.dispatch)['state'], 'active')
+            released = self.cli('execution', 'release', self.dispatch)
+        host.unlink()
+        with patch.dict(os.environ, HERDR_ENV='0'):
+            accepted = self.cli('handoff', 'accept', self.round, 'counts', '1', '--writer', 'counter',
+                                '--digest', result['sha256'])
+            self.assertEqual(accepted['outcome_sha256'], released['outcome_sha256'])
+            self.assertEqual(self.cli('execution', 'inspect', self.dispatch), released)
+            row, = self.cli('assignment', 'reconcile', self.round)['assignments']
+            self.assertTrue(row['accepted'])
+
+    def test_vf068(self):
+        self.worker()
+        self.cli(*self.submit, status=1, violation='execution_stale')
+        for key, value in [('GENERATION', '2'), ('GENERATION', ''), ('ID', 'other'), ('DISPATCH', '')]:
+            actor = {**self.actor, 'SOFTWARE_FACTORY_EXECUTION_' + key: value}
+            with self.subTest(key=key, value=value), patch.dict(os.environ, actor):
+                self.cli(*self.submit, status=1, violation='execution_stale')
+        self.assertFalse(self.outcome.exists())
+        self.assertFalse(Path(str(self.outcome) + '.receipt.json').exists())
+        with patch.dict(os.environ, self.actor):
+            self.assertEqual(self.cli(*self.submit)['sha256'], digest(self.outcome))
+
+    def test_vf070(self):
+        self.worker(activate=False)
+        claim = Path(self.dispatch + '.launch.json')
+        self.interrupt_after_link(claim, *self.reserve)
+        launch = self.cli('execution', 'inspect', self.dispatch)
+        self.assertEqual(launch['state'], 'reserved')
+        original = claim.read_bytes()
+        self.cli(*self.reserve, status=1)
+        self.assertEqual(claim.read_bytes(), original)
+        with patch.dict(os.environ, authority(launch)):
+            self.cli(*self.submit, status=1, violation='execution_stale')
+        claim.unlink()
+        self.assertEqual(self.cli('execution', 'inspect', self.dispatch)['state'], 'uncertain')
+        self.cli(*self.reserve, status=1)
+        self.cli(*self.submit, status=1, violation='execution_stale')
+        self.assertFalse(claim.exists())
+        self.assertFalse(self.outcome.exists())
+
+    def test_vf071(self):
+        self.worker()
+        release = ('execution', 'release', self.dispatch)
+        marker = Path(self.dispatch + '.execution.released.json')
+        with patch.dict(os.environ, self.actor):
+            self.cli(*release, status=1, violation='execution_held')
+            self.cli(*self.submit)
+            self.interrupt_after_link(self.dispatch + '.execution.closed.json', *release)
+            self.assertFalse(marker.exists())
+            self.assertEqual(self.cli('execution', 'inspect', self.dispatch)['state'], 'uncertain')
+            self.cli(*self.submit, status=1, violation='execution_stale')
+            self.assertEqual(self.cli(*release)['state'], 'released')
+            retained = marker.stat().st_ino, marker.read_bytes()
+            self.assertEqual(self.cli(*release)['state'], 'released')
+            self.assertEqual((marker.stat().st_ino, marker.read_bytes()), retained)
+            self.cli('execution', 'activate', self.dispatch, status=1, violation='execution_stale')
+            self.cli(*self.submit, status=1, violation='execution_stale')
+            marker.unlink()
+            self.cli('execution', 'guard', self.dispatch, status=1, violation='execution_stale')
+            self.cli(*release)
+            self.assertEqual(marker.read_bytes(), retained[1])
+
+    def test_vf072(self):
+        f = test_factory_journal.CoordinatorJournalTest()
+        self.addCleanup(f.doCleanups)
+        f.setUp()
+        first = f.start()
+        pin = f.cli(*f.pin)
+        launch = f.cli('assignment', 'reserve-ticket', f.factory, RUN, f.ticket,
+                       '--attempt', '1', '--digest', first['sha256'])
+        subprocess.run([test_factory_cli.FACTORY.with_name('factory-run-layout'), 'pin', RUN, f.ticket,
+                        f.worktree, '--factory-run', f.factory], capture_output=True, check=True, timeout=10)
+        record = pin['record']
+        actor = dict(authority(launch), SOFTWARE_FACTORY_COMPONENT='ticket_orchestrator',
+                     SOFTWARE_FACTORY_TICKET_ID=f.ticket, SOFTWARE_FACTORY_DELIVERY_RECORD=record,
+                     SOFTWARE_FACTORY_ASSIGNMENT_ID=pin['assignment'], SOFTWARE_FACTORY_WORKER_NAME='original')
+        with patch.object(f, 'root', f.worktree):
+            with patch.dict(os.environ, authority(launch)):
+                active = f.cli('execution', 'activate', launch['dispatch'])
+                self.assertEqual(active['worktree'], str(f.worktree))
+            block = ('assignment', 'block-ticket', record, '--attempt', '1', '--body', f.body)
+            with patch.dict(os.environ, actor):
+                f.cli('run', 'init', RUN, f.ticket, '--record', record, '--owner', 'original')
+                f.cli('run', 'route', record, '--mode', 'light', '--predecessor', 'present',
+                      '--replay-required', '--reason', 'Replay owner')
+            f.cli(*block, status=1, violation='execution_stale')
+            with patch.dict(os.environ, actor):
+                f.cli(*block)
+                f.cli('execution', 'release', launch['dispatch'])
+            f.cli('run', 'route', record, '--mode', 'full', '--predecessor', 'present',
+                  '--reason', 'Obsolete coordinator', status=1, violation='execution_stale')
+        f.save(f.inspection, *f.inspect)
+        f.cli(*f.accept)
+        saved = f.root / 'reconciled.json'
+        f.save(saved, *f.reconcile)
+        item = dict(f.item, status='Ready', queue=None, confirmed=True, planning_verified=True)
+        f.manifest.write_text(json.dumps(dict(limit=1, tickets=[item], holds=[])))
+        prepared = f.save(f.prepared, 'assignment', 'prepare-replacement', f.ticket, '--reconciliation', saved,
+                          '--manifest', f.manifest, '--orchestrator', 'second', '--body', f.body)
+        f.cli(*f.pin)
+        transfer = ('run', 'handover', record, '--attempt', '2', '--owner', 'second',
+                    '--dispatch-sha256', prepared['sha256'], '--reserve')
+        procs = [subprocess.Popen([test_factory_cli.FACTORY, '--root', f.worktree, *transfer],
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
+        reports = [json.loads(p.communicate(timeout=10)[0]) for p in procs]
+        self.assertCountEqual([p.returncode for p in procs], [0, 1], reports)
+        winner, = [r['data'] for r in reports if r['ok']]
+        self.assertEqual(winner['generation'], 2)
+        self.assertNotEqual(winner['execution_id'], launch['execution_id'])
+        with patch.object(f, 'root', f.worktree), patch.dict(os.environ, authority(winner)):
+            second = f.cli('execution', 'activate', winner['dispatch'])
+            self.assertEqual(second['execution_id'], winner['execution_id'])
+            f.cli('execution', 'guard', launch['dispatch'], status=1, violation='execution_stale')
+        # Losing both terminal files still cannot restore superseded ownership.
+        for event in ('closed', 'released'):
+            Path(f"{launch['dispatch']}.execution.{event}.json").unlink()
+        with patch.object(f, 'root', f.worktree), patch.dict(os.environ, actor):
+            f.cli('execution', 'guard', launch['dispatch'], status=1, violation='execution_stale')
+
+    def test_vf073(self):
+        self.worker()
+        retire = ('execution', 'retire', self.dispatch, '--execution-id', self.launch['execution_id'],
+                  '--generation', '1', '--authorized', '--writer-inactive', '--reason', 'Verified stopped writer')
+        retired = self.cli(*retire)
+        self.assertEqual(self.cli(*retire), retired)
+        Path(self.dispatch + '.execution.retired.json').unlink()
+        with patch.dict(os.environ, self.actor):
+            self.cli('execution', 'guard', self.dispatch, status=1, violation='execution_stale')
+        self.cli(*retire[:-1], 'Different decision', status=1, violation='execution_conflict')
+        self.assertEqual(self.cli(*retire), retired)
+        with patch.dict(os.environ, self.actor):
+            self.cli(*self.submit, status=1, violation='execution_stale')
+            self.cli('execution', 'release', self.dispatch, status=1, violation='execution_stale')
+        self.assertFalse(self.outcome.exists())
+        self.assertFalse(Path(str(self.outcome) + '.receipt.json').exists())
+        self.assertEqual(self.cli('execution', 'inspect', self.dispatch), retired)
+        # An unmanaged filesystem write cannot be prevented, adopted or erased.
+        late = b'Late external publication after retirement\n'
+        self.outcome.write_bytes(late)
+        self.assertEqual(self.cli('execution', 'inspect', self.dispatch)['state'], 'uncertain')
+        self.cli('dispatch', 'settle', self.dispatch, '--authorized', '--writer-inactive',
+                 '--reason', 'Do not adopt late bytes', '--digest', digest(self.outcome), status=1)
+        self.assertEqual(self.outcome.read_bytes(), late)

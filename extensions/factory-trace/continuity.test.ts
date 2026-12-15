@@ -349,6 +349,39 @@ test('an idle owner observes the second worker exit after first seeing an interr
   }
 });
 
+test.each(['ticket', 'worker'])('a late %s release refreshes continuity before notifying its owner', async child => {
+  const dir = mkdtempSync(join(tmpdir(), 'await-release-'));
+  const dispatch = join(dir, 'dispatch.md');
+  try {
+    const ticket = child === 'ticket';
+    const w = coordinator(ticket ? 'factory_orchestrator' : 'ticket_orchestrator');
+    if (!ticket) Object.assign(process.env, { SOFTWARE_FACTORY_DELIVERY_RECORD: '/pin', SOFTWARE_FACTORY_ATTEMPT: '1' });
+    const inspected = Promise.withResolvers<void>();
+    const refreshed = Promise.withResolvers<void>();
+    let reads = 0;
+    spyOn(Bun, 'spawn').mockImplementation(((args: string[]) => {
+      if (args[0] === 'herdr') return { exited: Promise.resolve(0) };
+      const action = ++reads === 1 ? 'await_release' : 'inspect_handoff';
+      const entry = { dispatch, ticket: 'DEMO', assignment: 'one', attempt: 1, action };
+      const data = { coordinator: 'idle', coordinator_pane: 'w1:p1', state: 'attention',
+        ...(ticket ? { tickets: [entry] } : { workers: [entry], ticket_attempt: 1, coordinator_session: { id: w.state.session } }) };
+      (reads === 1 ? inspected : refreshed).resolve();
+      return { exited: Promise.resolve(0), stdout: JSON.stringify({ ok: true, data }) };
+    }) as typeof Bun.spawn);
+    installContinuity(w.pi, '/factory', w.component);
+    w.end();
+    await inspected.promise;
+    await setImmediate();
+    expect(w.notices).toEqual([]);
+    writeFileSync(`${dispatch}.execution.released.json`, '{}');
+    await refreshed.promise;
+    await setImmediate();
+    expect(w.notices[0]).toContain('inspect_handoff');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('launch host binds claim and exact OMP reference without replacing a prior observation', () => {
   const dir = mkdtempSync(join(tmpdir(), 'factory-continuity-'));
   try {
@@ -356,6 +389,7 @@ test('launch host binds claim and exact OMP reference without replacing a prior 
     writeFileSync(dispatch, 'dispatch');
     writeFileSync(claim, 'claim');
     const info = { pane_id: 'w1:p2', workspace_id: 'w1', agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: 'wrong' } };
+    expect(() => recordLaunchHost(dispatch, 'w1:p2', 'w1', {}, 'right')).toThrow('No verified OMP host session');
     expect(() => recordLaunchHost(dispatch, 'w1:p2', 'w1', info, 'right')).toThrow('Unexpected OMP host session');
     info.agent_session.kind = 'path';
     info.agent_session.value = join(dir, 'actual.jsonl');

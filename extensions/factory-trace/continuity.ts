@@ -19,9 +19,9 @@ export function recordLaunchHost(dispatch: string, pane: string, workspace: stri
   if (observed?.kind === 'id' && session && observed.value !== session) {
     throw new Error('Unexpected OMP host session; reconcile the launch reservation before retrying');
   }
-  const id = session ?? (observed?.kind === 'id' && observed.value || undefined);
   const path = observed?.kind === 'path' && isAbsolute(observed.value) ? observed.value : undefined;
-  if (!id && !path) return;
+  if (!path && !(observed?.kind === 'id' && observed.value)) throw new Error('No verified OMP host session; reconcile the launch reservation');
+  const id = session ?? (observed?.kind === 'id' ? observed.value : undefined);
   const claim = `${dispatch}.launch.json`;
   if (!lstatSync(claim).isFile() || !lstatSync(dispatch).isFile()) throw new Error('Unsafe launch originals');
   writeFileSync(`${dispatch}.launch.host.json`, JSON.stringify({ pane, workspace, id, path,
@@ -37,7 +37,7 @@ type Inspection = {
   action?: string; pane?: string; session?: { id?: string; path?: string }; continuation?: Binding;
   coordinator_session?: { id?: string; path?: string };
   tickets?: { ticket: string; attempt: number; action?: string; state: string; coordinator_pane?: string;
-    coordinator?: string; delivery?: { workers: Worker[] }; wake?: Wake }[];
+    coordinator?: string; delivery?: { workers: Worker[] }; dispatch?: string; wake?: Wake }[];
   workers?: Worker[];
 };
 const wakeType = 'software-factory.continuity';
@@ -73,7 +73,7 @@ function claimWake(wake: Wake, session: string) {
 }
 
 // Herdr reports idle before the worker can reconcile and publish its stop markers.
-function waitForPublication(dispatch: string, outcome: string, signal: AbortSignal) {
+function waitForPublication(dispatch: string, outcome: string | undefined, signal: AbortSignal) {
   const { promise, resolve } = Promise.withResolvers<boolean>();
   const watcher = watch(dirname(dispatch), check);
   const grace = setTimeout(() => finish(false), 30_000);
@@ -88,6 +88,10 @@ function waitForPublication(dispatch: string, outcome: string, signal: AbortSign
   }
   function check() {
     if (signal.aborted) return cancel();
+    if (!outcome) {
+      if (existsSync(`${dispatch}.execution.released.json`) || existsSync(`${dispatch}.execution.retired.json`)) finish(true);
+      return;
+    }
     if (existsSync(outcome) || existsSync(`${dispatch}.continuity.exit.json`) || existsSync(`${dispatch}.settled.md`)) {
       return finish(true);
     }
@@ -143,7 +147,24 @@ async function inspect(factory: string, cwd: string, args: string[], pane: strin
       ((w.state === 'interrupted' && (w.action === 'reconcile_publication' || w.action === 'reconcile_continuation')) ||
         (w.state === 'working' && w.dispatch && existsSync(`${w.dispatch}.continuity.continue.json`))));
     if (worker?.dispatch && worker.outcome && await waitForPublication(worker.dispatch, worker.outcome, signal)) {
-      return signal.aborted ? undefined : read();
+      if (signal.aborted) return;
+      const refreshed = await read();
+      if (!refreshed) return;
+      observation = refreshed;
+    }
+  }
+  const children = observation.tickets ?? observation.workers ?? [];
+  if (!children.some(child => child.wake)) {
+    const pending = children.filter(child => child.action === 'await_release' && child.dispatch);
+    if (pending.length) {
+      const stop = new AbortController();
+      const until = AbortSignal.any([signal, stop.signal]);
+      try {
+        const changed = await Promise.race(pending.slice(0, 4).map(child => waitForPublication(child.dispatch!, undefined, until)));
+        if (changed && !signal.aborted) return read();
+      } finally {
+        stop.abort();
+      }
     }
   }
   return observation;

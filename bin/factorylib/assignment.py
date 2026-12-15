@@ -7,6 +7,7 @@ import re
 import subprocess
 from types import SimpleNamespace
 
+from . import execution
 from ._layout import layout
 from .core import Failure, component, load_note, result
 from .handoff import validate_one
@@ -59,6 +60,8 @@ def _dispatches(factory_run, run, ticket):
 
 def _launch(path, expected=None):
     claim = Path(str(path) + '.launch.json')
+    if execution.state(path) == 'uncertain':
+        return True, True
     if not (claim.is_symlink() or claim.exists()):
         return False, False
     if claim.is_symlink() or not claim.is_file():
@@ -69,7 +72,7 @@ def _launch(path, expected=None):
             return True, True
         if expected is None:
             return True, False
-        return True, bool(data.keys() - expected.keys() - {'feedback'}) or any(
+        return True, bool(data.keys() - expected.keys() - {'feedback', 'execution_id', 'generation'}) or any(
             data.get(k) != v or type(data[k]) is not type(v) for k, v in expected.items()
             if k not in ('assignment', 'attempt', 'dispatch_sha256', 'feedback') or k in data)
     except (OSError, UnicodeError, ValueError):
@@ -280,7 +283,6 @@ def reserve_ticket(args):
     """Claim a checked native launch under the same ownership lock as recovery decisions."""
     import os
     from . import schedule
-    from ._records import publish
     from .journal import _check_launch
 
     ticket = inspect_ticket(args)
@@ -292,16 +294,18 @@ def reserve_ticket(args):
         _check_launch(ticket)
         if os.path.lexists(ticket['outcome']) or (args.attempt == 1 and os.path.lexists(ticket['record'])):
             raise Failure('launch_conflict', 'Ticket already pinned or settled')
+        worktree = args.worktree
         if args.attempt > 1:
             opened = layout('open', ticket['record'])
             if os.path.lexists(opened['ticket_run']):
                 raise Failure('launch_conflict', 'Reserve an initialized replacement with run handover')
+            for attempt, path, *_ in _dispatches(ticket['factory_run'], ticket['run'], ticket['ticket']):
+                if attempt < args.attempt:
+                    execution.require_closed(path)
+            worktree = opened['worktree']
         claim = {key: ticket[key] for key in ('dispatch', 'record', 'outcome', 'assignment', 'attempt', 'feedback')}
         claim.update(name=ticket['orchestrator'], dispatch_sha256=args.digest)
-        try:
-            publish(Path(ticket['dispatch'] + '.launch.json'), json.dumps(claim))
-        except FileExistsError:
-            raise Failure('launch_conflict', 'Already reserved; reconcile before retrying') from None
+        ticket.update(execution.reserve(claim, args.digest, worktree))
     return ticket
 
 
@@ -539,6 +543,7 @@ def blocked_resume(opened, outcome_sha256, *, replacement=None, allow_pi=False, 
     args = SimpleNamespace(**scope, root=root, attempt=owner['attempt'], worktree=opened['worktree'],
                            dispatch_sha256=owner['sha256'], outcome_sha256=outcome_sha256, require_claim=True)
     prior = _inspect_ticket(args)
+    execution.require_closed(prior['dispatch'])
     matched = reconcile_ticket(args)
     if (not matched['ok'] or not matched['data']['launch_claim_present']
             or matched['data'].get('outcome_status') != 'BLOCKED'):
@@ -607,6 +612,7 @@ def _submit_ticket(args):
         expected.update(name=owner['owner'], dispatch_sha256=owner['sha256'], feedback=ticket['feedback'])
         if _launch(ticket['dispatch'], expected) != (True, False):
             raise Failure('launch_claim_invalid', 'Expected the original matching ticket launch claim')
+        execution.guard(ticket['dispatch'])
         link = _completed_report(opened, data, owner)
         fields = _fields(ticket, data['report'].get('evidence', []))
         fields.update(status=data['report']['status'], report=str(root / link['path']), report_sha256=link['sha256'])

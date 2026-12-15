@@ -2,12 +2,12 @@
 
 from contextlib import nullcontext
 import hashlib
-import json
 import os
 from pathlib import Path
 import re
 from types import SimpleNamespace
 
+from . import execution
 from ._layout import layout
 from ._records import publish, render
 from .core import Failure, component, load_note, result
@@ -97,7 +97,8 @@ def init(args):
             from .journal import _check_launch, _open
             index = Path(args.factory_run).absolute()
             options = ['--factory-run', str(index)]
-            layout('factory', args.run, args.ticket, str(index))
+            initial = layout('factory', args.run, args.ticket, str(index))
+            execution.guard(initial['dispatch'])
             # A locator is itself launch evidence and prevents subsequent journal pinning.
             if _open(index, vars(args), allow_legacy=True) is not None:
                 ticket = inspect_ticket(SimpleNamespace(root=index.parents[4], worktree=str(args.root),
@@ -124,6 +125,7 @@ def init(args):
                 history.append(owner_record(data, latest, 0))
             if history[-1]['owner'] != args.owner:
                 raise Failure('dispatch_identity', 'Use the assigned ticket orchestrator as owner')
+            execution.guard(history[-1]['dispatch'])
     if adoption and not history:
         raise Failure('invalid_recovery', 'Successor requires a pinned factory assignment')
     planning = planning_requirements(data)
@@ -155,25 +157,30 @@ def handover(args):
         history = brief.get('ownership') or [owner_record(opened, 1, 0, historical=True)]
         if args.attempt <= history[-1]['attempt']:
             raise Failure('dispatch_identity', 'Replacement attempt must advance current ownership')
+        execution.require_closed(history[-1]['dispatch'])
         entry = owner_record(opened, args.attempt, len(brief['reports']))
         if entry['owner'] != args.owner or entry['sha256'] != args.dispatch_sha256:
             raise Failure('dispatch_identity', 'Replacement identity, digest or attempt mismatch')
         for link in brief['rounds']:
             ledger = writer_ledger(link, path.parent, opened['record'])
             for item in ledger['assignments']:
+                execution.require_closed(item['dispatch'])
                 if item.get('writer') == args.owner and not never_launched(item):
                     raise Failure('review_independence', 'Replacement conflicts with an existing assignment')
         brief['ownership'] = [*history, entry]
         ownership(opened, brief)
+        reservation = {}
         if args.reserve:
             # A rejected handover must not consume the launch. Once published, never
             # discard an ambiguous claim: the ordinary handover command can finish it.
             current = next(row for row in attempts if row[0] == args.attempt)
             claim = dict(dispatch=entry['dispatch'], dispatch_sha256=entry['sha256'], name=args.owner,
                          assignment=current[3], attempt=args.attempt, record=opened['record'], outcome=current[5]['outcome'])
-            publish(Path(entry['dispatch'] + '.launch.json'), json.dumps(claim))
+            reservation = execution.reserve(claim, entry['sha256'], opened['worktree'])
+        elif execution.state(entry['dispatch']) not in ('legacy', 'reserved'):
+            raise Failure('execution_held', 'Reconcile the interrupted replacement before handover')
         replace(path, brief, body)
-    return entry
+    return {**entry, **reservation}
 
 
 def _brief_owner(opened, brief):
@@ -194,6 +201,7 @@ def _brief_owner(opened, brief):
                 or env.get('SOFTWARE_FACTORY_ATTEMPT', '1') != str(owner['attempt'])
                 or os.path.lexists(ticket['outcome'])):
             raise Failure('dispatch_identity', 'Expected the active ticket owner, assignment and attempt')
+        execution.guard(owner['dispatch'])
     elif (role not in (None, 'factory_orchestrator')
           or env.get('SOFTWARE_FACTORY_WORKER_NAME') not in (None, '', name)
           or any(env.get('SOFTWARE_FACTORY_' + key) not in (None, '', opened[field])

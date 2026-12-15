@@ -3,6 +3,7 @@ import sys
 sys.dont_write_bytecode = True
 
 import argparse
+from contextlib import nullcontext
 import importlib
 import json
 import os
@@ -50,7 +51,12 @@ def main():
         if args.domain == 'schedule':
             from factorylib._durable import check_schedule
             check_schedule(args)
-        data = args.handler(args)
+        # Serialize a managed operation with revocation. Lifecycle transitions take
+        # their own lock; passive coordinator observations must survive release.
+        from factorylib import _authority, execution
+        dispatch = _authority.writer(args)
+        with execution.fenced(dispatch) if dispatch else nullcontext():
+            data = args.handler(args)
         report = data if isinstance(data, dict) and {'ok', 'violations', 'judgment_required', 'data'} <= data.keys() else result(data)
         status = 0 if report['ok'] and not report['violations'] else 1
         if status == 0:

@@ -14,6 +14,7 @@ import type { Reservation, ReviewParams } from './continuation';
 import { installWorkerTools } from './worker-tools';
 import { installRetirement, workerPrompt } from './retirement';
 import { installContinuity, recordLaunchHost } from './continuity';
+import { executionCommand, installExecutionGuard, reservedExecution, type Execution } from './execution';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const wrapper = `${root}bin/software-factory-omp`;
@@ -116,10 +117,15 @@ async function hasStructuredPrefix(path: string): Promise<boolean> {
   return (await Bun.file(path).slice(0, 3).text()) === '---';
 }
 
+function launchEnv() {
+  return { ...process.env, SOFTWARE_FACTORY_COMPONENT: process.env.SOFTWARE_FACTORY_COMPONENT || 'factory_orchestrator',
+    SOFTWARE_FACTORY_EXECUTION_PROTOCOL: '1' };
+}
+
 async function ticketCommand(cwd: string, ...args: string[]): Promise<Record<string, unknown>> {
   const signal = AbortSignal.timeout(60_000);
   const proc = Bun.spawn(['python3', factory, '--root', cwd, ...args],
-    { env: process.env, stdout: 'pipe', stderr: 'pipe', signal });
+    { env: args[1] === 'reserve-ticket' || args[1] === 'handover' ? launchEnv() : process.env, stdout: 'pipe', stderr: 'pipe', signal });
   const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   const operation = args.slice(0, 2).join(' ');
   if (signal.aborted) throw new Error(`Ticket ${operation} timed out after 60s. ${
@@ -136,7 +142,7 @@ async function inspectDispatch(cwd: string, dispatch: string, reserveDigest?: st
   const args = reserveDigest ? ['reserve', dispatch, '--digest', reserveDigest] : ['inspect', dispatch];
   const signal = AbortSignal.timeout(60_000);
   const proc = Bun.spawn(['python3', factory, '--root', cwd, 'dispatch', ...args],
-    { env: process.env, stdout: 'pipe', stderr: 'pipe', signal });
+    { env: reserveDigest ? launchEnv() : process.env, stdout: 'pipe', stderr: 'pipe', signal });
   const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   if (signal.aborted) throw new Error(`Dispatch ${args[0]} timed out after 60s. ${reserveDigest
     ? 'Reservation uncertain; reconcile the launch claim before retrying.' : 'Inspection did not reserve this attempt.'}`);
@@ -378,6 +384,8 @@ export default function (pi: ExtensionAPI) {
     }
   }
 
+  installExecutionGuard(pi, factory, component, activeDispatch);
+
   if (component === 'factory_orchestrator') {
     pi.registerTool({
       name: 'factory_bind_delivery',
@@ -439,7 +447,9 @@ export default function (pi: ExtensionAPI) {
             return agent;
           },
           async (assignment, pane) => observeLaunch(reviewAttributes(assignment), async prompting => {
+            const execution = reservedExecution(dispatch);
             recordLaunchHost(dispatch, pane, process.env.HERDR_WORKSPACE_ID!, host);
+            await executionCommand(factory, ctx.cwd, 'activate', execution);
             prompting();
             try { await herdr(['agent', 'prompt', agentName(name, pane), reviewPrompt(assignment)]); }
             catch (error) { throw new Error(`Contextual reviewer ${name}: ${detail(error)}; inspect before retrying`); }
@@ -525,6 +535,7 @@ export default function (pi: ExtensionAPI) {
         throw new Error('Only a contextual reviewer can start or replace a review series');
       }
       let review: Reservation | undefined;
+      let execution: Execution | undefined;
       const session = randomUUID();
       return observeLaunch(fields, async prompting => {
         const command = `exec ${quote(wrapper)}${modelArg(params.model)} ${quote(`--session-id=${session}`)}`;
@@ -539,8 +550,11 @@ export default function (pi: ExtensionAPI) {
         if (auditDigest) env.push('--env', `SOFTWARE_FACTORY_AUDIT_SHA256=${auditDigest}`);
         const pane = await reserveWorkerPane(params.role, ctx.cwd, async () => {
           const claim = async () => {
-            if (dispatchDigest) await inspectDispatch(ctx.cwd, params.dispatch, dispatchDigest);
-            else reserveAttempt(expected, params.name, params.assignment_id);
+            if (dispatchDigest) {
+              await inspectDispatch(ctx.cwd, params.dispatch, dispatchDigest);
+              execution = reservedExecution(params.dispatch);
+              for (const [key, value] of Object.entries(execution.env)) env.push('--env', `${key}=${value}`);
+            } else reserveAttempt(expected, params.name, params.assignment_id);
           };
           if (managed) {
             review = await prepareReview(ctx.cwd, params as ReviewParams, reviewPaneLost, claim);
@@ -551,10 +565,18 @@ export default function (pi: ExtensionAPI) {
         });
         const target = { name: params.name, pane, session, workspace: process.env.HERDR_WORKSPACE_ID! };
         let promptAttempted = false;
+        let closeOnFailure = !execution;
         try {
-          const agent = await startAgent(pane, params.name, command);
-          if (review) verifyReviewHost(review, target, JSON.parse(await herdr(['agent', 'get', pane])).result.agent);
-          if (dispatchDigest) recordLaunchHost(params.dispatch, pane, target.workspace, agent, session);
+          const started = await startAgent(pane, params.name, command);
+          const agent = review ? JSON.parse(await herdr(['agent', 'get', pane])).result.agent : started;
+          if (execution) recordLaunchHost(params.dispatch, pane, target.workspace, agent, session);
+          if (review) {
+            // The host is identified, but its review guard may never have acknowledged startup.
+            closeOnFailure = true;
+            verifyReviewHost(review, target, agent);
+            closeOnFailure = false;
+          }
+          if (execution) await executionCommand(factory, ctx.cwd, 'activate', execution);
           promptAttempted = true;
           prompting();
           const message = review ? reviewPrompt(review.assignment) :
@@ -564,13 +586,13 @@ export default function (pi: ExtensionAPI) {
             ...(params.review_pair_id ? { review_pair_id: params.review_pair_id } : {}),
             ...(review ? { host_session_id: session, review_series_id: review.assignment.series, review_reservation: review.path } : {}) }) }] };
         } catch (error) {
-          if (!promptAttempted) {
+          if (!promptAttempted && closeOnFailure) {
             try {
               await herdr(['pane', 'close', pane]);
               if (review) recordReviewNotSubmitted(review, target);
             } catch { /* Without confirmed closure keep writer availability unknown. */ }
           }
-          throw new Error(`Worker ${params.name} in pane ${pane}: ${detail(error)}${promptAttempted ? '; inspect before retrying' : ''}`);
+          throw new Error(`Worker ${params.name} in pane ${pane}: ${detail(error)}${promptAttempted || execution ? '; inspect before retrying' : ''}`);
         }
       });
     },
@@ -695,6 +717,8 @@ export default function (pi: ExtensionAPI) {
           }
           env.push(`SOFTWARE_FACTORY_DELIVERY_RECORD=${navigation.record}`, `SOFTWARE_FACTORY_FEEDBACK_ROOT=${planned.feedback}`);
           env.push(`SOFTWARE_FACTORY_ASSIGNMENT_ID=${ticketAssignment}`);
+          const execution = reservedExecution(planned.dispatch);
+          for (const [key, value] of Object.entries(execution.env)) env.push(`${key}=${value}`);
           const instructions = `Use the sdlc-herdr-orchestrator skill. Read its instructions at ${skill} and follow them for this session. ` +
             `Factory dispatch: use ${factory} with --root for the operation below. Open the existing pin with run inspect; ` +
             `if the brief is absent use run init RUN TICKET --record RECORD --owner ${params.name}. Never initialize or bind standalone. ` +
@@ -706,6 +730,7 @@ export default function (pi: ExtensionAPI) {
           const session = randomUUID();
           const agent = await startAgent(pane, params.name, `exec env ${env.map(quote).join(' ')} ${quote(wrapper)}${model} ${quote(`--session-id=${session}`)} --append-system-prompt ${quote(instructions)}`);
           recordLaunchHost(planned.dispatch, pane, workspace, agent, session);
+          await executionCommand(factory, worktree, 'activate', execution);
           promptAttempted = true;
           prompting();
           await herdr(['agent', 'prompt', agentName(params.name, pane), prompt(params.dispatch)]);

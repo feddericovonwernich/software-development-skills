@@ -8,7 +8,7 @@ import re
 import subprocess
 from types import SimpleNamespace
 
-from . import assignment, journal, question
+from . import assignment, execution, journal, question
 from ._layout import _helper, layout, validation_pass
 from ._publication import receipt_bytes
 from .core import Failure, component, load_note
@@ -157,7 +157,7 @@ def _worker(snapshot, item, entries, round_path):
         state = item['launchState']
         claim = _claim(entry)
         runtime, pane, session = _host(snapshot, dispatch, claim, entry['writer']) if claim else ('unclaimed', None, None)
-        data.update(runtime=runtime, pane=pane, session=session)
+        data.update(runtime=runtime, pane=pane, session=session, execution_state=execution.state(dispatch))
         if state == 'settled':
             from .dispatch import never_launched
             return dict(data, state='settled', publication='retired', never_launched=not claim and never_launched(entry))
@@ -169,6 +169,8 @@ def _worker(snapshot, item, entries, round_path):
             status = metadata.get('status', metadata.get('Status'))
             data.update(state='settled', publication='accepted' if accepted else 'ready',
                         outcome_status=status, action=None if accepted else 'validate_handoff')
+            if not accepted and data['execution_state'] not in ('legacy', 'released', 'retired'):
+                return dict(data, state='waiting', action='await_release')
             if not accepted and status in ('COMPLETE', 'APPROVED', 'REQUEST_CHANGES') and runtime in _SETTLED:
                 raw = receipt_bytes(outcome)
                 if raw is not None:
@@ -304,7 +306,8 @@ def _ticket(snapshot, scope, entry):
             return dict(data, state='unknown', reason='Pin or outcome exists without its launch claim')
         return dict(data, state='prepared')
     coordinator, pane, session = _host(snapshot, dispatch, _sha(_file(claim)), ticket['orchestrator'])
-    data.update(coordinator=coordinator, coordinator_pane=pane, coordinator_session=session)
+    data.update(coordinator=coordinator, coordinator_pane=pane, coordinator_session=session,
+                execution_state=execution.state(dispatch))
     opened = layout('open', record) if _original_exists(Path(record)) else None
     if _original_exists(Path(outcome)):
         if not opened:
@@ -314,6 +317,8 @@ def _ticket(snapshot, scope, entry):
         status = links['outcome_status']
         data.update(state=('done' if status == 'COMPLETE' else 'blocked') if accepted else 'handoff_ready',
                     outcome_status=status, action=None if accepted else 'inspect_ticket_handoff')
+        if not accepted and data['execution_state'] not in ('legacy', 'released', 'retired'):
+            return dict(data, state='waiting', action='await_release')
         if not accepted and status == 'COMPLETE' and coordinator in _SETTLED and not _questions(ticket):
             from .hold import holds_at
             if not any(hold['state'] == 'unknown' for hold in holds_at(Path(opened['delivery_root']))):

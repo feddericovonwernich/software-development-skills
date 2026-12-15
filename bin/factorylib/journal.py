@@ -211,6 +211,8 @@ def _journal(args):
                 if saved != inspection:
                     raise Failure('journal_conflict', 'Handoff differs from the inspected original')
                 if 'handoff' not in entry:
+                    from .execution import require_closed
+                    require_closed(entry['dispatch'])
                     entry['handoff'] = links
                     replace(path, fields, body)
                 return checked

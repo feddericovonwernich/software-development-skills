@@ -411,6 +411,8 @@ def accept(args):
         if old is not None and old != digest:
             raise Failure('outcome_digest', 'Accepted outcome cannot be replaced')
         if old is None:
+            from .execution import require_closed
+            require_closed(item['dispatch'])
             brief, _ = load_note(Path(opened['ticket_run']))
             require_mutable(brief, path, fields, item['role'], item['writer'], opened)
             item['outcome_sha256'] = digest

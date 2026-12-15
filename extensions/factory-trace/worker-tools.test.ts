@@ -1,6 +1,6 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { context } from '@opentelemetry/api';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -38,6 +38,9 @@ function worker(role: string, dispatch = pin, worktree = cwd, sources?: { kind: 
   const spawn = Bun.spawn;
   spyOn(Bun, 'spawn').mockImplementation(((argv: string[], options: Bun.SpawnOptions) => {
     if (process.env.SOFTWARE_FACTORY_REVIEW_START) {
+      const claim = JSON.parse(readFileSync(`${argv[6]}.launch.json`, 'utf8'));
+      expect(options.env).toMatchObject({ SOFTWARE_FACTORY_EXECUTION_DISPATCH: argv[6],
+        SOFTWARE_FACTORY_EXECUTION_ID: claim.execution_id, SOFTWARE_FACTORY_EXECUTION_GENERATION: String(claim.generation) });
       return spawn(['python3', '-c', `import os, json, sys
 assert os.environ['SOFTWARE_FACTORY_DISPATCH'] == sys.argv[3]
 if '--body' in sys.argv:
@@ -209,16 +212,22 @@ test('managed reviewer follows the verified reservation only during its active t
     Object.assign(process.env, { SOFTWARE_FACTORY_RUN_ID: run, SOFTWARE_FACTORY_TICKET_ID: 'TASK-1', HERDR_WORKSPACE_ID: 'w1',
       HERDR_PANE_ID: pane, SOFTWARE_FACTORY_REVIEW_SESSION: session, SOFTWARE_FACTORY_REVIEW_MODE: 'contextual' });
     const make = (round: string) => {
-      const dispatch = join(root, `dispatch-${round}`);
+      const dispatch = join(root, `dispatch-${round}`), verdict = join(root, `verdict-${round}`);
       writeFileSync(dispatch, `---\nround: ${round}\n---\n`);
+      const execution_id = randomUUID();
+      writeFileSync(`${dispatch}.launch.json`, JSON.stringify({ dispatch, outcome: verdict, execution_id, generation: 1 }));
+      writeFileSync(`${dispatch}.launch.host.json`, JSON.stringify({ id: session }));
+      if (round === '1') Object.assign(process.env, { SOFTWARE_FACTORY_EXECUTION_ID: execution_id,
+        SOFTWARE_FACTORY_EXECUTION_DISPATCH: dispatch, SOFTWARE_FACTORY_EXECUTION_GENERATION: '1' });
       return { name, assignment_id: `review-${round}`, attempt: '1', gate: 'code', round, review_scope: 'ticket',
-        review_pair_id: 'a'.repeat(64), review_binding_id: 'b'.repeat(64), dispatch, verdict: join(root, `verdict-${round}`) };
+        review_pair_id: 'a'.repeat(64), review_binding_id: 'b'.repeat(64), dispatch, verdict };
     };
     const first = await prepareReview(worktree, make('1'));
     process.env.SOFTWARE_FACTORY_REVIEW_START = first.path;
     const { hooks, call } = worker('reviewer', first.assignment.dispatch, worktree);
     const journal: unknown[] = [];
     const fire = (key: string, event = {}) => hooks.get(key)!(event, { cwd: worktree, isIdle: () => true,
+      agent: { kind: 'main' }, hasPendingMessages: () => false,
       sessionManager: { getSessionId: () => session, getSessionFile: () => first.path + '.session', getBranch: () => journal } });
     fire('session_start');
     const turn = async (a: Reservation['assignment']) => {
@@ -228,11 +237,13 @@ test('managed reviewer follows the verified reservation only during its active t
       fire('before_agent_start', { reason: 'prompt', prompt });
       journal.push({ type: 'message', id: a.assignment_id, message: { role: 'user', content: prompt } });
       expect(process.env.SOFTWARE_FACTORY_ASSIGNMENT_ID).toBe(a.assignment_id);
+      expect(await fire('tool_call', { toolName: 'factory_assignment_context', input: {} })).toBeUndefined();
       expect(await call('assignment_context')).toEqual(['assignment', 'context', a.dispatch]);
       expect(await call('submit_verdict', { body, verdict: 'REQUEST_CHANGES' }))
         .toEqual(['artifact', 'verdict', a.dispatch, '--verdict', 'REQUEST_CHANGES', '--body', body]);
       writeFileSync(a.verdict, 'findings');
-      fire('agent_end');
+      await fire('agent_end', { messages: [{ role: 'assistant', stopReason: 'stop', content: [] }] });
+      expect(await fire('tool_call', { toolName: 'factory_assignment_context', input: {} })).toMatchObject({ block: true });
     };
     await turn(first.assignment);
     await continueReview(worktree, { ...make('2'), pane, host_session_id: session, preceding_assignment_id: 'review-1',
