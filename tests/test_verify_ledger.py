@@ -246,6 +246,18 @@ class LedgerProofTest(unittest.TestCase):
             with patch.object(ledger, '_git', side_effect=reads), self.assertRaisesRegex(ValueError, 'Unreviewed'):
                 ledger._reviewed_commit(self.root, 'commit', 'commit', inputs, {})
 
+    def test_separate_documentation_gate_must_bind_the_committed_bytes(self):
+        inputs = {'baseline_revision': 'base', 'revision': 'snapshot', 'snapshot': {}, 'artifact': []}
+        docs = {'snapshot': {'docs/guide.md': {'artifact': 'guide', 'mode': '100644'}},
+                'artifact': [{'path': 'guide', 'sha256': hashlib.sha256(b'approved').hexdigest()}]}
+        for content in (b'approved', b'drift'):
+            with patch.object(ledger, '_git', side_effect=[b'docs/guide.md\0', b'100644 blob oid', content]):
+                if content == b'approved':
+                    ledger._reviewed_commit(self.root, 'commit', 'snapshot', inputs, {}, [docs])
+                else:
+                    with self.assertRaisesRegex(ValueError, 'differs from approved'):
+                        ledger._reviewed_commit(self.root, 'commit', 'snapshot', inputs, {}, [docs])
+
     def test_separate_test_source_must_match_both_approvals(self):
         artifact = {'path': 'tests/evidence/test_cli.py', 'sha256': hashlib.sha256(b'approved').hexdigest()}
         inputs = {'baseline_revision': 'base', 'revision': 'snapshot', 'snapshot': {}, 'artifact': [artifact]}

@@ -428,7 +428,7 @@ def _validate_steps(steps):
         raise ValueError('Expected ordered ledger checkpoints with bounded writes and final integrate step')
 
 
-def _reviewed_commit(checkout, revision, reviewed, inputs, tests):
+def _reviewed_commit(checkout, revision, reviewed, inputs, tests, other_snapshots=()):
     """Closure checks the working tree; also bind the exported Git blobs to snapshot review."""
     if 'snapshot' not in inputs:
         if reviewed != revision:
@@ -439,6 +439,10 @@ def _reviewed_commit(checkout, revision, reviewed, inputs, tests):
     artifacts = {item['path']: item['sha256'] for item in inputs['artifact']}
     changed = _git(checkout, 'diff', '--no-renames', '--name-only', '-z', inputs['baseline_revision'], revision)
     extra = set(changed.decode().split('\0')[:-1]) - inputs['snapshot'].keys()
+    for other in other_snapshots:
+        extra.difference_update(other['snapshot'])
+        _check_snapshot(checkout, revision, other['snapshot'],
+                        {item['path']: item['sha256'] for item in other['artifact']})
     for name in extra:
         tree = _git(checkout, '--literal-pathspecs', 'ls-tree', revision, '--', name)
         if not tree.startswith(b'100644 blob '):
@@ -452,7 +456,11 @@ def _reviewed_commit(checkout, revision, reviewed, inputs, tests):
                    and Path(item['path']).name == Path(name).name for item in tests['artifact']):
                 continue
         raise ValueError(f'Unreviewed changes in ledger commit: {name}')
-    for name, entry in inputs['snapshot'].items():
+    _check_snapshot(checkout, revision, inputs['snapshot'], artifacts)
+
+
+def _check_snapshot(checkout, revision, snapshot, artifacts):
+    for name, entry in snapshot.items():
         tree = _git(checkout, '--literal-pathspecs', 'ls-tree', '-z', revision, '--', name)
         if not tree and entry is None:
             continue
@@ -485,7 +493,11 @@ def verify(run, manifest, history, checkout):
     tests, = (item for item in closure['rounds'] if (item['gate'], item['scope']) == ('tests', 'ticket'))
     if tests['inspection']['inputs']['proof']['baseline'] != 'red':
         raise ValueError('Missing behavioral RED on the approved ledger tests')
-    _reviewed_commit(checkout, revision, closure['revision'], code['inspection']['inputs'], tests['inspection']['inputs'])
+    # Only current, independently validated closure gates can contribute additional reviewed paths.
+    others = (entry['inspection']['inputs'] for entry in closure['rounds']
+              if entry is not code and 'snapshot' in entry['inspection']['inputs'])
+    _reviewed_commit(checkout, revision, closure['revision'], code['inspection']['inputs'],
+                     tests['inspection']['inputs'], others)
     baseline = code['inspection']['inputs']['baseline_revision']
     _git(checkout, 'merge-base', '--is-ancestor', original, baseline)
     _git(checkout, 'merge-base', '--is-ancestor', baseline, revision)
