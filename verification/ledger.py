@@ -428,7 +428,26 @@ def _validate_steps(steps):
         raise ValueError('Expected ordered ledger checkpoints with bounded writes and final integrate step')
 
 
-def _reviewed_commit(checkout, revision, reviewed, inputs, tests, other_snapshots=()):
+def _approved_patch(root, name, digest, inputs, tests):
+    """A shared test patch can be the reviewed original instead of a second source attachment."""
+    path = tests.get('technical_artifact')
+    if not path or path != inputs.get('technical_artifact'):
+        return False
+    patch = (root / path).read_bytes()
+    reference = {'path': path, 'sha256': hashlib.sha256(patch).hexdigest()}
+    if reference not in tests['artifact'] or reference not in inputs['artifact']:
+        return False
+    # The seeded ledger has no candidate tests. Reconstruct only this new file, never in the checkout.
+    with tempfile.TemporaryDirectory() as tmp:
+        result = subprocess.run(['git', 'apply', '--no-index', '--include=' + name], input=patch, cwd=tmp,
+                                capture_output=True, timeout=10,
+                                env={k: v for k, v in os.environ.items() if not k.startswith('GIT_')})
+        target = Path(tmp) / name
+        return (result.returncode == 0 and target.resolve() == target and target.is_file()
+                and target.stat().st_mode & 0o111 == 0 and delivery.digest(target) == digest)
+
+
+def _reviewed_commit(checkout, revision, reviewed, inputs, tests, other_snapshots=(), *, root=None):
     """Closure checks the working tree; also bind the exported Git blobs to snapshot review."""
     if 'snapshot' not in inputs:
         if reviewed != revision:
@@ -454,6 +473,8 @@ def _reviewed_commit(checkout, revision, reviewed, inputs, tests, other_snapshot
             digest = hashlib.sha256(_git(checkout, 'cat-file', 'blob', tree.split()[2].decode())).hexdigest()
             if any(item['sha256'] == digest == artifacts.get(item['path'])
                    and Path(item['path']).name == Path(name).name for item in tests['artifact']):
+                continue
+            if root and _approved_patch(root, name, digest, inputs, tests):
                 continue
         raise ValueError(f'Unreviewed changes in ledger commit: {name}')
     _check_snapshot(checkout, revision, inputs['snapshot'], artifacts)
@@ -497,7 +518,7 @@ def verify(run, manifest, history, checkout):
     others = (entry['inspection']['inputs'] for entry in closure['rounds']
               if entry is not code and 'snapshot' in entry['inspection']['inputs'])
     _reviewed_commit(checkout, revision, closure['revision'], code['inspection']['inputs'],
-                     tests['inspection']['inputs'], others)
+                     tests['inspection']['inputs'], others, root=root)
     baseline = code['inspection']['inputs']['baseline_revision']
     _git(checkout, 'merge-base', '--is-ancestor', original, baseline)
     _git(checkout, 'merge-base', '--is-ancestor', baseline, revision)

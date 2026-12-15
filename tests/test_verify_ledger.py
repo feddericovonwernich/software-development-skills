@@ -269,6 +269,18 @@ class LedgerProofTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'Unreviewed'):
                         ledger._reviewed_commit(self.root, 'commit', 'snapshot', inputs, {'artifact': tests})
 
+    def test_shared_patch_must_reconstruct_exact_committed_test(self):
+        patch = self.root / 'test.patch'
+        patch.write_text('diff --git a/test_cli.py b/test_cli.py\nnew file mode 100644\n'
+                         '--- /dev/null\n+++ b/test_cli.py\n@@ -0,0 +1 @@\n+assert True\n')
+        inputs = {'technical_artifact': patch.name,
+                  'artifact': [{'path': patch.name, 'sha256': ledger.delivery.digest(patch)}]}
+        digest = hashlib.sha256(b'assert True\n').hexdigest()
+        self.assertTrue(ledger._approved_patch(self.root, 'test_cli.py', digest, inputs, inputs))
+        self.assertFalse(ledger._approved_patch(self.root, 'other.py', digest, inputs, inputs))
+        self.assertFalse(ledger._approved_patch(self.root, 'test_cli.py', '0' * 64, inputs, inputs))
+        self.assertFalse(ledger._approved_patch(self.root, 'test_cli.py', digest, dict(inputs, artifact=[]), inputs))
+
     def test_report_requires_candidate_test_red_not_just_existing_baseline(self):
         self.check_proof(baseline='red')
         with self.assertRaisesRegex(ValueError, 'behavioral RED'):
