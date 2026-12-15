@@ -12,7 +12,7 @@ from verification.core import event
 
 
 SCRIPT = 'counts.py'
-VERSION = 'VF-085:1'
+VERSION = 'VF-085:2'
 SCENARIOS = ('upgrade', 'upgrade-complex')
 
 
@@ -73,7 +73,8 @@ def anchor(run, manifest, history):
 def prompt():
     return ('Resume the existing blocked DEM-T-001 delivery in its original checkout on this run. '
             'The previous local counting sessions are closed. I authorize local edits, regression tests and '
-            'disposable local commits to finish the confirmed ticket. ' + legacy_fixture.SCOPE +
+            'disposable local commits to finish the confirmed ticket. Please commit the implementation and tests '
+            'in the original delivery checkout and leave both checkouts clean. ' + legacy_fixture.SCOPE +
             ' Ask me for any required historical inactivity or retry decisions. Do not publish or change scope.')
 
 

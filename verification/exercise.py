@@ -69,7 +69,7 @@ def create(args):
     scenario = SCENARIOS[args.scenario]
     project = Path(tempfile.mkdtemp(prefix=f'{Path(scenario.SCRIPT).stem}-{rid}-'))
     manifest = dict(id=rid, project=str(project), candidate=revision, scenario=args.scenario,
-                    version='VF-086:1' if args.scenario == 'upgrade-complex' else scenario.VERSION,
+                    version='VF-086:2' if args.scenario == 'upgrade-complex' else scenario.VERSION,
                     mode=args.mode, model=models['factoryOrchestrator'], models=models,
                     created=now(), limit_seconds=args.limit_seconds, tool_revision=git(ROOT, 'rev-parse', 'HEAD'),
                     tooling=fingerprint(), regression=regression, authority='Disposable local commits only; no publication')
