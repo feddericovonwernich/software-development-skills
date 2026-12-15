@@ -175,7 +175,18 @@ class LegacyTest(unittest.TestCase):
         f.answer()
         f.cli(*f.apply)
         self.assertEqual(f.objective()['resetAction'], 'resume_authorized')
-        f.resume()
+        original_delivery = f.delivery
+
+        def after_pin(*args, **kwargs):
+            if args[:2] == ('run', 'handover'):
+                self.observe(*self.workers[1:])
+                original_delivery(*args, status=1, violation='execution_held')
+                self.action('request_legacy')
+                self.approve()
+            return original_delivery(*args, **kwargs)
+
+        with patch.object(f, 'delivery', after_pin):
+            f.resume()
         self.assertEqual(digest(f.record), pin)
         self.assertEqual(metadata(f.factory)['attempts'][-1]['attempt'], 2)
         retry = f.objective()['retry']

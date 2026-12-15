@@ -2,7 +2,7 @@ import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { agentName } from './records';
+import { idleHost, waitForAgent } from './runtime';
 
 function read(path: string) {
   if (realpathSync(path) !== path || !lstatSync(path).isFile()) throw new Error('Unsafe worker record');
@@ -78,15 +78,11 @@ export function installRetirement(pi: ExtensionAPI, dispatch: string) {
     const saved = original;
     // Let the Herdr extension receive this same event and publish its debounced idle state.
     void (async () => {
-      const wait = await pi.exec('herdr', ['agent', 'wait', pane, '--timeout', '3000']);
-      if (wait.code !== 0 || disabled) return;
-      const result = await pi.exec('herdr', ['agent', 'get', pane]);
-      if (result.code !== 0 || disabled) return;
-      const agent = JSON.parse(result.stdout).result.agent;
-      const ref = agent.agent_session;
-      if (agent.name !== agentName(name, pane) || agent.pane_id !== pane || agent.workspace_id !== workspace || agent.focused !== false ||
-          agent.agent_status !== 'done' || ref.source !== 'herdr:omp' || ref.agent !== 'omp' ||
-          !((ref.kind === 'id' && ref.value === session) || (ref.kind === 'path' && ref.value === file))) return;
+      const signal = AbortSignal.timeout(10_000);
+      await waitForAgent(pane, 3000, signal);
+      if (disabled || !session || !file) return;
+      const agent = await idleHost(ctx.cwd, pane, session, file, signal);
+      if (disabled || agent.focused !== false || agent.agent_status !== 'done') return;
       const manager = ctx.sessionManager;
       if (manager.getSessionId() !== session || manager.getSessionFile() !== file ||
           !ctx.isIdle() || ctx.hasPendingMessages() !== false || ctx.ui.getEditorText() !== '' ||

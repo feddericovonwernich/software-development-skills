@@ -248,7 +248,7 @@ test('managed reviewer follows the verified reservation only during its active t
     await turn(first.assignment);
     await continueReview(worktree, { ...make('2'), pane, host_session_id: session, preceding_assignment_id: 'review-1',
       preceding_attempt: '1', preceding_verdict_digest: createHash('sha256').update('findings').digest('hex') },
-      async () => ({ name: agentName(name, pane), pane_id: pane, workspace_id: 'w1', agent_status: 'idle',
+      async () => ({ cwd: worktree, name: agentName(name, pane), pane_id: pane, workspace_id: 'w1', agent_status: 'idle',
         agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: session } }), turn);
     await expect(call('assignment_context')).rejects.toThrow('No active');
   } finally {

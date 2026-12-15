@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
-import { agentName, digest, fingerprint, id, ordinal } from './records';
+import { digest, fingerprint, id, ordinal } from './records';
+import type { Agent } from './runtime';
 
 export type ReviewParams = {
   name: string; assignment_id: string; attempt: string; gate: string; round: string; review_scope: string;
@@ -19,8 +20,6 @@ type HostTarget = { pane: string; name: string; session: string; workspace: stri
 type ProcessInstance = { pid: number; start: string; scope: string };
 type Host = HostTarget & { sessionFile?: string; instance: ProcessInstance; reservationDigest: string };
 type Receipt = Host & { assignment: Assignment; hostDigest: string; turn: string; verdictDigest?: string };
-type Identity = { pane_id: string; workspace_id: string; name: string; agent_status: string;
-  agent_session?: { source: string; agent: string; kind: string; value: string } };
 type Attributes = Record<string, string | number>;
 type Finish = (attributes?: Attributes) => void;
 const marker = 'Factory review assignment ';
@@ -181,14 +180,14 @@ function reviewHost(start: Reservation) {
   return host;
 }
 
-function agentMatches(host: Host, agent: Identity) {
+function agentMatches(host: Host, agent: Agent) {
   const ref = agent.agent_session;
-  return agent.name === agentName(host.name, host.pane) && agent.pane_id === host.pane && agent.workspace_id === host.workspace &&
-    ['idle', 'done'].includes(agent.agent_status) && ref?.source === 'herdr:omp' && ref.agent === 'omp' &&
-    ((ref.kind === 'id' && ref.value === host.session) || (ref.kind === 'path' && Boolean(host.sessionFile) && ref.value === host.sessionFile));
+  return ['idle', 'done'].includes(agent.agent_status) && ref?.source === 'herdr:omp' && ref.agent === 'omp' &&
+    (agent.verifiedSession === host.session || (ref.kind === 'id' && ref.value === host.session) ||
+      (ref.kind === 'path' && Boolean(host.sessionFile) && ref.value === host.sessionFile));
 }
 
-export function verifyReviewHost(start: Reservation, target: HostTarget, agent: Identity) {
+export function verifyReviewHost(start: Reservation, target: HostTarget, agent: Agent) {
   const host = reviewHost(start);
   if (!host || host.pane !== target.pane || host.session !== target.session || host.name !== target.name ||
       host.workspace !== target.workspace || !agentMatches(host, agent) || processState(host.instance) !== 'live' ||
@@ -226,7 +225,8 @@ export function reviewAttributes(a: Assignment): Attributes {
     ...(a.restart_approval_digest ? { restart_approval_digest: a.restart_approval_digest } : {}) };
 }
 
-export async function prepareReview(cwd: string, params: ReviewParams, paneLost?: (pane: string, workspace: string) => Promise<boolean>,
+export async function prepareReview(cwd: string, params: ReviewParams,
+  paneLost?: (pane: string, workspace: string, session: string, file?: string) => Promise<boolean>,
   claim?: () => Promise<unknown>): Promise<Reservation> {
   const { assignment: a, dir, root } = review(cwd, params);
   checkUnwritten(dir, a);
@@ -253,7 +253,8 @@ export async function prepareReview(cwd: string, params: ReviewParams, paneLost?
         throw new Error('Previous contextual reviewer writer state is ambiguous; inspect before restarting');
       }
     }
-    if (!a.restart_approval_digest && (!host || !params.preceding_verdict_digest || !paneLost || !await paneLost(host.pane, host.workspace))) {
+    if (!a.restart_approval_digest && (!host || !params.preceding_verdict_digest || !paneLost ||
+        !await paneLost(host.pane, host.workspace, host.session, host.sessionFile))) {
       throw new Error('Replacement without owner approval requires a settled original and verified pane loss');
     }
     if (readReservation(dir, previous.path).digest !== previous.digest) throw new Error('Latest contextual reservation changed');
@@ -278,8 +279,9 @@ export async function prepareReview(cwd: string, params: ReviewParams, paneLost?
   return { path, assignment: a, digest: hash(reserve(path, a)) };
 }
 
-export async function continueReview(cwd: string, params: NextParams, getAgent: (pane: string) => Promise<Identity>,
-  submit: (a: Assignment, pane: string) => Promise<void>, claim?: () => Promise<unknown>) {
+export async function continueReview(cwd: string, params: NextParams,
+  getAgent: (pane: string, session: string, file?: string) => Promise<Agent>,
+  submit: (a: Assignment, pane: string, session: string, host: Agent) => Promise<void | string>, claim?: () => Promise<unknown>) {
   const { assignment: a, dir, root } = review(cwd, params);
   checkUnwritten(dir, a);
   const { previous, start } = latest(dir, a);
@@ -290,12 +292,12 @@ export async function continueReview(cwd: string, params: NextParams, getAgent: 
     throw new Error('Latest contextual predecessor did not verify');
   }
   const host = reviewHost(start);
-  const agent = host && await getAgent(host.pane);
+  const agent = host && await getAgent(host.pane, host.session, host.sessionFile);
   const receipt = checkPredecessor(root, previous, params.preceding_verdict_digest, false, true);
   if (!receipt?.verdictDigest || !digest.test(receipt.verdictDigest) || !host || receipt.hostDigest !== hash(JSON.stringify(host)) ||
       (params.pane !== undefined && host.pane !== params.pane) ||
       (params.host_session_id !== undefined && host.session !== params.host_session_id) ||
-      host.workspace !== process.env.HERDR_WORKSPACE_ID || !agent || !agentMatches(host, agent) ||
+      !agent || agent.cwd !== cwd || !agentMatches(host, agent) ||
       processState(host.instance) !== 'live' || !absent(`${start.path}.invalidated`)) {
     throw new Error('Contextual reviewer is not the recorded settled host session');
   }
@@ -310,8 +312,8 @@ export async function continueReview(cwd: string, params: NextParams, getAgent: 
     checkPredecessor(root, previous, receipt.verdictDigest);
   }
   reserve(reservation, a);
-  await submit(a, host.pane);
-  return { name: host.name, pane: host.pane, host_session_id: host.session, review_series_id: a.series,
+  const routed = await submit(a, agent.pane_id, host.session, agent);
+  return { name: host.name, pane: routed ?? agent.pane_id, host_session_id: host.session, review_series_id: a.series,
     review_pair_id: a.review_pair_id, review_reservation: reservation };
 }
 

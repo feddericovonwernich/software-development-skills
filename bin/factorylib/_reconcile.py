@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from . import _runtime, assignment, continuity, execution, journal
 from ._layout import layout
-from .core import Failure
+from .core import Failure, load_note
 
 
 def _history(opened):
@@ -91,21 +91,38 @@ def transfer(opened, attempt):
     require(opened, history[attempt - 1], _runtime.snapshot())
 
 
+def current(opened):
+    history = _history(opened) if opened['factory_run'] else None
+    brief, _ = load_note(Path(opened['ticket_run']))
+    owner = assignment.ownership(opened, brief)[-1]
+    attempt = owner.get('attempt')
+    if not history or not attempt or len(history) not in (attempt, attempt + 1):
+        raise Failure('execution_held', 'No matching managed delivery owner')
+    return history[attempt - 1]
+
+
 def validate(opened, entry):
     scope = SimpleNamespace(root=Path(opened['planning_root']), run=opened['run'], ticket=opened['ticket'],
                             factory_run=opened['factory_run'], attempt=entry['attempt'], worktree=opened['worktree'])
     if entry.get('handoff', {}).get('outcome_status') != 'BLOCKED':
         raise Failure('execution_held', 'Accept the current BLOCKED handoff first')
-    journal._handoff(scope, entry, opened, entry['handoff']['outcome_sha256'])
+    replacement = None
+    following = scope.attempt + 1
+    paths = layout('factory', scope.run, scope.ticket, scope.factory_run, '--attempt', str(following))
+    if Path(paths['dispatch']).exists():
+        replacement = assignment._inspect_ticket(SimpleNamespace(**{**vars(scope), 'attempt': following}))
+        history = _history(opened)
+        if len(history) == following:
+            journal._check_pin(replacement, history[-1])
+        if assignment._launch(replacement['dispatch'])[0]:
+            raise Failure('execution_held', 'Replacement already claimed; reconcile its original launch')
+    journal._handoff(scope, entry, opened, entry['handoff']['outcome_sha256'], replacement=replacement)
 
 
 def inspect(args):
     opened = layout('open', str(args.record), '--worktree', args.root)
     try:
-        history = _history(opened) if opened['factory_run'] else None
-        if not history:
-            raise Failure('execution_held', 'No managed journal for this delivery')
-        entry = history[-1]
+        entry = current(opened)
         validate(opened, entry)
         return project(opened, entry, _runtime.snapshot())
     except (Failure, OSError) as exc:

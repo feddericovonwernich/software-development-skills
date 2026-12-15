@@ -55,6 +55,13 @@ class RuntimeTest(StructuredHerdr, HandoffFixture):
     def test_vf064(self):
         row = self.inspect()
         self.assertEqual((row['state'], row['publication']), ('missing', 'missing'))
+        info = dict(pane_id='w1:p2', shell_pid=22, foreground_process_group_id=22, foreground_processes=[dict(pid=22)])
+        pane = dict(pane_id='w1:p2', workspace_id='w1', process_info=info)
+        self.observe(self.coordinator, extra_panes=[pane])
+        self.assertEqual(self.factory('runtime', 'locate', 'w1:p2', '--id', 'worker-session')['status'], 'missing')
+        info['foreground_processes'].append(dict(pid=23))
+        self.observe(self.coordinator, extra_panes=[pane])
+        self.assertEqual(self.factory('runtime', 'locate', 'w1:p2', '--id', 'worker-session')['status'], 'unknown')
         self.assertNotIn('wake', row)
         self.factory(*self.reserve, status=1)
 

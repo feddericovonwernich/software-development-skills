@@ -136,10 +136,7 @@ def decide(args):
             raise Failure('legacy_invalid', 'Use the scheduled delivery and planning owner')
         root = Path(opened['delivery_root'])
         with locked(Path(opened['record']).parent), locked(root):
-            history = _reconcile._history(opened)
-            if not history:
-                raise Failure('legacy_invalid', 'Expected a managed ticket journal')
-            entry = history[-1]
+            entry = _reconcile.current(opened)
             if 'handoff' not in entry:
                 raise Failure('legacy_invalid', 'Expected the accepted blocked original')
             directory = _path(root, entry)

@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import { setImmediate } from 'node:timers/promises';
 import { createHash, randomUUID } from 'node:crypto';
@@ -11,6 +11,7 @@ import { agentName } from './records';
 const env = { ...process.env }, argv = process.argv;
 let dir: string;
 afterEach(() => {
+  mock.restore();
   process.argv = argv;
   for (const key of Object.keys(process.env)) if (!(key in env)) delete process.env[key];
   Object.assign(process.env, env);
@@ -38,22 +39,22 @@ function worker(options: { mode?: string; component?: string; resumed?: boolean;
     writeFileSync(outcome, 'published');
   }
   if (options.existing) publish();
-  const agent = { name: agentName(name, pane), pane_id: pane, workspace_id: 'w1', focused: false, agent_status: 'done',
+  const agent = { cwd: dir, name: agentName(name, pane), pane_id: pane, workspace_id: 'w1', focused: false, agent_status: 'done',
     agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'path', value: file } };
   const state = { session: String(session), file, pending: false, idle: true, draft: '', exits: 0, code: 0, key: () => {} };
-  const ctx = { agent: { kind: 'main' }, hasUI: true, isIdle: () => state.idle, hasPendingMessages: () => state.pending,
+  const ctx = { cwd: dir, agent: { kind: 'main' }, hasUI: true, isIdle: () => state.idle, hasPendingMessages: () => state.pending,
     sessionManager: { getSessionId: () => state.session, getSessionFile: () => state.file,
       getBranch: () => options.resumed ? [{ type: 'message' }] : [] },
     ui: { getEditorText: () => state.draft, onTerminalInput: (fn: () => void) => { state.key = fn; } },
     shutdown: () => state.exits++ };
   const hooks: Record<string, Function> = {};
   const calls: string[][] = [];
-  // Only the event registry and read-only Herdr command runner are used here.
-  const pi = { on: (name: string, handler: Function) => { hooks[name] = handler; },
-    async exec(cmd: string, args: string[]) {
-      calls.push([cmd, ...args]);
-      return { code: state.code, stdout: JSON.stringify({ result: { agent } }) };
-    } } as unknown as ExtensionAPI;
+  const pi = { on: (name: string, handler: Function) => { hooks[name] = handler; } } as unknown as ExtensionAPI;
+  spyOn(Bun, 'spawn').mockImplementation(((args: string[]) => {
+    calls.push(args);
+    return { exited: Promise.resolve(state.code), stderr: '', stdout: JSON.stringify({ ok: true,
+      data: { pane: agent.pane_id, status: agent.agent_status, agent } }) };
+  }) as typeof Bun.spawn);
   const submitted = installRetirement(pi, dispatch);
   hooks.session_start({}, ctx);
   hooks.before_agent_start({ reason: 'prompt', prompt: options.wrongPrompt ? 'other work' :
@@ -77,7 +78,8 @@ test.each(['', 'fresh', 'independent'])('retires only once after terminal settle
   expect(w.calls).toEqual([]);
   expect(await w.end()).toBe(1);
   expect(await w.end()).toBe(1);
-  expect(w.calls).toEqual([['herdr', 'agent', 'wait', 'w1:p2', '--timeout', '3000'], ['herdr', 'agent', 'get', 'w1:p2']]);
+  expect(w.calls[0]).toEqual(['herdr', 'agent', 'wait', 'w1:p2', '--timeout', '3000']);
+  expect(w.calls[1].slice(4)).toEqual(['runtime', 'locate', 'w1:p2', '--id', w.state.session, '--path', w.state.file]);
 });
 
 test.each([{ mode: 'contextual' }, { component: 'ticket_orchestrator' }, { component: 'factory_orchestrator' },
@@ -97,7 +99,14 @@ test.each(['manual', 'wrong path', 'wrong digest', 'wrong assignment', 'missing 
   expect(await w.end()).toBe(0);
 });
 
-test.each(['focus', 'unknownFocus', 'working', 'unavailable', 'owner', 'pane', 'host', 'session', 'file', 'switch',
+test('an unfocused verified moved worker can retire without its original display name', async () => {
+  const w = worker();
+  Object.assign(w.agent, { name: '', pane_id: 'w5:p9', workspace_id: 'w5' });
+  w.submit();
+  expect(await w.end()).toBe(1);
+});
+
+test.each(['focus', 'unknownFocus', 'working', 'unavailable', 'checkout', 'host', 'session', 'file', 'switch',
   'input', 'key', 'draft', 'pending', 'busy', 'restart', 'claim', 'settlement', 'dispatch', 'outcome', 'receipt', 'symlink'] as const
 )('holds on change during settlement: %s', async key => {
   const w = worker();
@@ -106,7 +115,7 @@ test.each(['focus', 'unknownFocus', 'working', 'unavailable', 'owner', 'pane', '
   const changes = {
     focus: () => { w.agent.focused = true; }, unknownFocus: () => Reflect.deleteProperty(w.agent, 'focused'),
     working: () => { w.agent.agent_status = 'working'; }, unavailable: () => { w.state.code = 1; },
-    owner: () => { w.agent.name = 'other'; }, pane: () => { w.agent.pane_id = 'other'; },
+    checkout: () => { w.agent.cwd = '/different'; },
     host: () => { w.agent.agent_session.value = 'other'; }, session: () => { w.state.session = 'other'; },
     file: () => { w.state.file = 'other'; }, switch: () => w.hooks.session_switch(), input: () => w.hooks.input(),
     key: () => w.state.key(), draft: () => { w.state.draft = ' '; }, pending: () => { w.state.pending = true; },

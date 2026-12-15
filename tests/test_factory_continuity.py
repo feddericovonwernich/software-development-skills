@@ -35,8 +35,12 @@ class StructuredHerdr:
         herdr.write_text(f'''#!{sys.executable}
 import json, pathlib, sys
 args = sys.argv[1:]
-assert args in [['pane', 'list'], ['agent', 'list']], args
 snapshot = json.loads(pathlib.Path(__file__).with_name('snapshot.json').read_text())
+if args[:3] == ['pane', 'process-info', '--pane']:
+    row, = (p for p in snapshot['panes'] if p['pane_id'] == args[3])
+    print(json.dumps(dict(result=dict(process_info=row.get('process_info')))))
+    sys.exit()
+assert args in [['pane', 'list'], ['agent', 'list']], args
 key = 'panes' if args[0] == 'pane' else 'agents'
 print(json.dumps({{'result': {{key: snapshot[key]}}}}))
 ''')

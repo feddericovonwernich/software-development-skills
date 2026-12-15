@@ -78,6 +78,21 @@ def _matches(ref, expected):
         return False
 
 
+def _shell_only(pane, row):
+    if row.get('agent') or row.get('agent_session'):
+        return False
+    try:
+        proc = subprocess.run(['herdr', 'pane', 'process-info', '--pane', pane], capture_output=True,
+                              timeout=2, check=True)
+        info = json.loads(proc.stdout)['result']['process_info']
+        pid = info['shell_pid']
+        foreground, = info['foreground_processes']
+        return (info['pane_id'] == pane and type(pid) is int and pid > 0
+                and info['foreground_process_group_id'] == foreground['pid'] == pid)
+    except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
+        return False
+
+
 def locate(view, original, refs=None, cwd=None):
     """Rediscover a unique session. Never follow the next occupant of a location."""
     if view is None:
@@ -86,7 +101,7 @@ def locate(view, original, refs=None, cwd=None):
     pane = original
     if refs:
         matches = [key for key, row in agents.items() if _matches(reference(row), refs)]
-        if not matches and original not in panes:
+        if not matches and (original not in panes or original not in agents and _shell_only(original, panes[original])):
             return 'missing', original
         if len(matches) != 1:
             return 'unknown', original

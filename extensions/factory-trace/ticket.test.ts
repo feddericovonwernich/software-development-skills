@@ -119,6 +119,12 @@ function idleAgent(calls: string[][], pane: string) {
 }
 
 function layoutProcess(args: string[], options?: { env?: typeof process.env }) {
+  if (args[4] === 'runtime') {
+    const pane = args[6];
+    const agent = { cwd: args[3], pane_id: pane, workspace_id: 'w7', agent_status: 'idle',
+      agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: args[8] } };
+    return { stdout: JSON.stringify({ ok: true, data: { status: 'idle', pane, agent } }), stderr: '', exited: Promise.resolve(0) };
+  }
   const child = Bun.spawnSync(args, { env: options?.env });
   return { stdout: child.stdout, stderr: child.stderr, exited: Promise.resolve(child.exitCode) };
 }
@@ -145,7 +151,13 @@ test.each([
   process.env.HERDR_WORKSPACE_ID = 'w7';
   const isTicket = name === 'herdr_ticket_spawn';
   const fixture = setupLayout(isTicket ? 1 : 2);
-  if (isTicket) acquireSchedule(fixture.planning);
+  const nativeOwner = isTicket && !mismatch && !failPrompt;
+  if (nativeOwner) {
+    Object.assign(process.env, { SOFTWARE_FACTORY_COMPONENT: 'factory_orchestrator',
+      SOFTWARE_FACTORY_STARTUP_MODEL: model, SOFTWARE_FACTORY_EXECUTION_PROTOCOL: '1', SOFTWARE_FACTORY_OWNER_SESSION: '/stale' });
+    writeFileSync(join(fixture.planning, 'herdr'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+    process.env.PATH = `${fixture.planning}:${saved.PATH}`;
+  } else if (isTicket) acquireSchedule(fixture.planning);
   if (!isTicket) {
     process.env.SOFTWARE_FACTORY_DELIVERY_RECORD = fixture.record;
     process.env.SOFTWARE_FACTORY_TICKET_ID = fixture.ticket;
@@ -178,9 +190,26 @@ test.each([
   type Tool = { name: string; execute: (id: string, params: Record<string, string>, signal: undefined, update: undefined, ctx: { cwd: string }) => Promise<{ content: { text: string }[] }> };
   const tools = new Map<string, Tool>();
   const stringSchema = { regex: () => stringSchema, min: () => stringSchema, optional: () => stringSchema };
-  // The test host supplies only the methods this extension uses.
-  const host = { on: () => {}, registerTool: (tool: Tool) => tools.set(tool.name, tool), zod: { object: () => ({}), string: () => stringSchema } };
+  const hooks = new Map<string, Function[]>();
+  const host = { on(name: string, hook: Function) { hooks.set(name, [...(hooks.get(name) ?? []), hook]); },
+    getActiveTools: () => [...tools.keys()], registerTool: (tool: Tool) => tools.set(tool.name, tool),
+    zod: { object: () => ({}), string: () => stringSchema } };
   factory(host as unknown as Parameters<typeof factory>[0]);
+  if (nativeOwner) {
+    let transcript: string | undefined;
+    const [provider, id] = model.split('/');
+    const ctx = { model: { provider, id }, agent: { kind: 'main' },
+      sessionManager: { getSessionId: () => 'coordinator-1', getSessionFile: () => transcript } };
+    for (const hook of hooks.get('session_start')!) await hook({}, ctx);
+    expect(process.env.SOFTWARE_FACTORY_OWNER_SESSION).toBeUndefined();
+    acquireSchedule(fixture.planning);
+    const owner = join(dirname(fixture.factory_run), 'owner.lock/owner.json');
+    expect(JSON.parse(readFileSync(owner, 'utf8')).session_id).toBe('coordinator-1');
+    transcript = join(fixture.planning, 'session.jsonl');
+    writeFileSync(transcript, '{"type":"session","id":"coordinator-1"}\n');
+    for (const hook of hooks.get('tool_call')!) await hook({ toolName: name, input: {} }, ctx);
+    expect(process.env.SOFTWARE_FACTORY_OWNER_SESSION).toBe(transcript);
+  }
   const exporter = new InMemorySpanExporter();
   const provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter })] });
   trace.setGlobalTracerProvider(provider);
@@ -234,7 +263,7 @@ test.each([
     if (name === 'herdr_ticket_spawn') {
       const launch = JSON.parse(response.content[0].text);
       expect(calls.find(call => call[2] === 'rename')!.slice(3)).toEqual([launch.pane, agentName(launch.name, launch.pane)]);
-      expect(calls.find(call => call[2] === 'prompt')![3]).toBe(agentName(launch.name, launch.pane));
+      expect(calls.find(call => call[2] === 'prompt')![3]).toBe(launch.pane);
       expect(launch).toMatchObject({ name: 'ticket_a', ticket: params.ticket, workspace: 'w7',
         pane: 'w7:p1', worktree: fixture!.worktree, delivery: { record: fixture!.record, delivery_root: fixture!.root,
           ticket_run: join(fixture!.root, 'ticket-run.md'), verification: join(fixture!.root, 'final-verification-report.md') } });
@@ -302,8 +331,8 @@ test.each([
       expect(create).toContain('SOFTWARE_FACTORY_ASSIGNMENT_ID=code-1-review-ticket_a');
     }
     expect(command).not.toContain('OTEL_EXPORTER_OTLP_TRACES_HEADERS');
-    const aliases = calls.filter(call => call[2] === 'rename').map(call => call[4]);
-    for (const call of calls.filter(call => call[2] === 'prompt')) expect(aliases).toContain(call[3]);
+    const routes = calls.filter(call => call[2] === 'rename').flatMap(call => call.slice(3));
+    for (const call of calls.filter(call => call[2] === 'prompt')) expect(routes).toContain(call[3]);
     expect(calls.find(call => call[1] === 'agent' && call[2] === 'prompt')![4]).toContain(isTicket ? fixture.dispatch : '/code/round-01/');
   }
   span.end();

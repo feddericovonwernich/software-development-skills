@@ -69,6 +69,12 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   let session = '';
   const spawn = Bun.spawn;
   spyOn(Bun, 'spawn').mockImplementation(((args: string[], options: Bun.SpawnOptions) => {
+    if (args[4] === 'runtime') {
+      const pane = args[6];
+      const agent = { cwd, pane_id: pane, workspace_id: 'w7', agent_status: 'idle',
+        agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: session } };
+      return { stdout: JSON.stringify({ ok: true, data: { pane, status: 'idle', agent } }), stderr: '', exited: Promise.resolve(0) };
+    }
     if (args[0] === cli || (args[0] === 'python3' && [cli, layout].includes(args[1]))) return spawn(args, options);
     external.push(args);
     if (args[0] !== 'herdr') throw new Error('Unexpected external operation');
@@ -78,9 +84,7 @@ test('herdr_spawn checks structured identity and round before reserving a worker
       const path = external.findLast(call => call[2] === 'create')!.find(value => value.startsWith('SOFTWARE_FACTORY_DISPATCH='))!.split('=')[1];
       expect(existsSync(`${path}.execution.active.json`)).toBe(true);
     }
-    const result = cmd === 'tab list' ? { tabs: [] } : cmd === 'tab create' ? { root_pane: { pane_id: 'w7:p2' } }
-      : cmd === 'agent get' ? { agent: { agent_status: 'idle', pane_id: 'w7:p2', workspace_id: 'w7',
-        agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: session } } } : {};
+    const result = cmd === 'tab list' ? { tabs: [] } : cmd === 'tab create' ? { root_pane: { pane_id: 'w7:p2' } } : {};
     return { stdout: JSON.stringify({ result }), stderr: '', exited: Promise.resolve(0) };
   }) as typeof Bun.spawn);
   const identity = { name: 'implementer', assignment_id: 'code-author', gate: 'architecture', round: '1',

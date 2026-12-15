@@ -97,6 +97,8 @@ def _worker(snapshot, item, entries, round_path, worktree):
         if not claim and (partial or state not in ('not_started', 'unclaimed')):
             raise Failure('continuity_original', 'No matching launch claim for this state')
         state = ('interrupted' if runtime in _SETTLED else runtime)
+        if state == 'missing' and not partial and data['execution_state'] == 'active' and session:
+            return dict(data, state=state, publication='missing', action='reconcile_absence')
         if state in ('interrupted', 'missing') and not partial and premature_exit(entry):
             return dict(data, state=state, publication='missing', action='reconcile_retirement')
         if state == 'interrupted' and not partial and os.path.lexists(dispatch + '.continuity.continue.json'):
@@ -170,6 +172,10 @@ def _delivery(opened, snapshot, coordinator, pending=(), *, ticket_attempt=None)
             worker.pop('wake', None)
     if state == 'attention' and coordinator in _SETTLED and ticket_attempt is not None:
         pending_workers = [w for w in workers if w['publication'] not in ('accepted', 'retired')]
+        if len(pending_workers) == 1 and pending_workers[0].get('action') == 'reconcile_absence':
+            worker = pending_workers[0]
+            if not os.path.lexists(worker['dispatch'] + '.continuity.absence.json'):
+                worker['wake'] = dict(_exit_binding(worker['dispatch'], worker['outcome']), missing=True)
         if len(pending_workers) == 1 and pending_workers[0].get('action') == 'reconcile_retirement':
             worker = pending_workers[0]
             if worker['state'] == 'interrupted' and not os.path.lexists(worker['dispatch'] + '.continuity.retirement.json'):
