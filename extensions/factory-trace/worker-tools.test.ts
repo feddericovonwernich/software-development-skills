@@ -105,12 +105,28 @@ test.each(['author', 'fixer', 'planner', 'verifier'])('%s only gets assignment o
   await expect(call('assignment_context')).rejects.toThrow('No active');
 });
 
+test('authored text is not passed as an execution file on capture or submission', async () => {
+  const { call } = worker('author');
+  const text = 'I believe the integration passed.';
+  expect(await call('capture_evidence', { content: text }))
+    .toEqual(['assignment', 'capture', pin, '--authored-evidence', expect.any(String)]);
+  expect(await call('submit_outcome', { body, evidence_content: text }))
+    .toEqual(['assignment', 'complete', pin, '--authored-evidence', expect.any(String)]);
+});
+
 test('unfinished work and structured safety stops use the blocked transport', async () => {
   const { call } = worker('author');
   const prefix = ['assignment', 'block', pin];
   for (const disposition of ['PARTIAL', 'NO_PROGRESS']) {
     expect(await call('submit_outcome', { body, disposition })).toEqual([...prefix, '--disposition', disposition]);
   }
+  const handoff = { category: 'dependency_repair', reason: 'Storage rejects iterator input' };
+  const partial = { body, disposition: 'PARTIAL', handoff, evidence_files: ['scratch/failure.log'] };
+  expect(await call('submit_outcome', partial)).toEqual([...prefix, '--disposition', 'PARTIAL',
+    '--handoff', JSON.stringify(handoff), '--evidence', 'scratch/failure.log']);
+  await expect(call('submit_outcome', { ...partial, disposition: 'COMPLETE' })).rejects.toThrow();
+  await expect(call('submit_outcome', { ...partial, handoff: { ...handoff, category: 'voluntary' } })).rejects.toThrow();
+  await expect(call('submit_outcome', { ...partial, handoff: { ...handoff, reason: ' ' } })).rejects.toThrow();
   const impediment = { category: 'authorization', operation: 'Publish a release', observation: 'No owner approval',
     impact: 'Release cannot proceed', resolution: 'Ask the release owner' };
   expect(await call('report_blocker', { body, impediment, evidence_refs: ['logs/approval'] }))
@@ -124,6 +140,7 @@ test('reviewers publish only verdicts; evidence sources are exclusive', async ()
   const submit = (params: object) => call('submit_verdict', { body, verdict: 'REQUEST_CHANGES', ...params });
   const prefix = ['artifact', 'verdict', pin, '--verdict', 'REQUEST_CHANGES'];
   expect(await submit({ evidence_files: ['a', 'b'] })).toEqual([...prefix, '--evidence-file', 'a', '--evidence-file', 'b']);
+  expect(await submit({ evidence_content: body })).toEqual([...prefix, '--authored-evidence', expect.any(String)]);
   expect(await submit({ evidence_refs: ['a', 'b'] })).toEqual([...prefix, '--evidence-ref', 'a', '--evidence-ref', 'b']);
   expect(await submit({ evidence_not_applicable: 'text only' })).toEqual([...prefix, '--evidence-not-applicable', 'text only']);
   await expect(submit({ evidence_files: ['a'], evidence_refs: ['b'] })).rejects.toThrow('only one');

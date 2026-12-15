@@ -59,11 +59,58 @@ class FactoryProgressTest(HandoffFixture):
                 _progress.baseline(self.root, dispatch, writes)
                 log.write_text(f'checked {writes}\n')
                 body.write_text(f'completed {writes}\n')
+                digest = hashlib.sha256(log.read_bytes()).hexdigest()
                 fields = {'status': 'COMPLETE', 'evidence': [
-                    {'path': 'proof/check.log', 'sha256': hashlib.sha256(log.read_bytes()).hexdigest()}]}
+                    {'path': f'final/round-01/evidence/worktree/{digest}/check.log', 'sha256': digest}]}
                 _progress.publish_fields(self.root, dispatch, fields, [body])
                 self.assertEqual(fields['disposition'], 'NO_PROGRESS')
                 self.assertEqual(fields['progress']['changed_paths'], {})
+
+    def test_duplicate_bytes_and_basename_do_not_hide_an_unrelated_product(self):
+        dispatch = {'gate': 'code', 'role': 'author'}
+        _progress.baseline(self.root, dispatch, [])
+        for folder in ('src', 'scratch'):
+            (self.root / folder).mkdir()
+            (self.root / folder / 'result.txt').write_bytes(b'0\n')
+        digest = hashlib.sha256(b'0\n').hexdigest()
+        fields = {'status': 'COMPLETE', 'evidence': [
+            {'path': f'final/round-01/evidence/worktree/scratch/{digest}/result.txt', 'sha256': digest}]}
+        _progress.publish_fields(self.root, dispatch, fields)
+        self.assertEqual(list(fields['progress']['changed_paths']), ['src/result.txt'])
+        self.assertEqual(fields['progress']['publication_inputs'], ['scratch/result.txt'])
+
+    def test_cosmetic_edits_match_both_committed_and_dirty_baselines(self):
+        product = self.root / 'result.py'
+        product.write_text('def count():\n    return "a b"\n')
+        self.git('add', 'result.py')
+        self.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Baseline')
+        for note in ('first', 'second'):
+            dispatch = {'gate': 'code', 'role': 'author', 'persistence': True}
+            _progress.baseline(self.root, dispatch, ['result.py'])
+            product.write_text(f'# {note}\ndef count():\n    return  "a b"  # {note}\n')
+            pair = _progress.observe(self.root, dispatch, [])['fingerprints']['result.py']
+            self.assertEqual(pair['before'], pair['after'])
+        product.write_text('def count():\n    return "ab"\n')
+        pair = _progress.observe(self.root, dispatch, [])['fingerprints']['result.py']
+        self.assertNotEqual(pair['before'], pair['after'])
+
+    def test_progress_preserves_operators_indentation_and_preprocessor_directives(self):
+        edits = {
+            'floor.py': ('def rate(n): return n // 4\n', 'def rate(n): return n // 2\n'),
+            'branch.py': ('def f(x):\n    if x:\n        x += 1\n    return x\n',
+                          'def f(x):\n    if x:\n        x += 1\n        return x\n'),
+            'limits.h': ('#define COUNT 1\n', '#define COUNT 2\n'),
+            'config.yaml': ('mode:\n  enabled: true\n', 'mode:\nenabled: true\n'),
+        }
+        for name, (before, _) in edits.items():
+            (self.root / name).write_text(before)
+        dispatch = {'gate': 'code', 'role': 'author', 'persistence': True}
+        _progress.baseline(self.root, dispatch, edits)
+        for name, (_, after) in edits.items():
+            (self.root / name).write_text(after)
+        pairs = _progress.observe(self.root, dispatch, [])['fingerprints']
+        for name in edits:
+            self.assertNotEqual(pairs[name]['before'], pairs[name]['after'], name)
 
     def test_protected_checkout_and_retained_inputs_are_not_product_progress(self):
         review = self.review_round()

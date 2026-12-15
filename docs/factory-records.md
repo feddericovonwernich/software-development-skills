@@ -118,9 +118,13 @@ Reviewers call `factory_review_source` with a `review_sources` ID (for example `
 
 `objective inspect RECORD [PREREQUISITE]` projects accepted attempts, evidence, retry decisions, retained capability, permitted next actions and any remaining checkpoint. The original dispatch and publication receipt, not terminal text, identify the work. `BLOCKED` on a worker transport does not change ticket status. An interrupted launch has no invented outcome.
 
-For a useful unfinished change use `assignment block DISPATCH --disposition PARTIAL --body FILE --evidence LOG`. For a genuine impediment use `assignment block DISPATCH --body FILE --impediment '{"category":"dependency","operation":"compile","observation":"local module unavailable","impact":"cannot run assertions","resolution":"restore pinned dependency"}' --evidence LOG`. Categories: `missing_input`, `invalid_input`, `environment`, `dependency`, `access`, `authorization`, `conflicting_requirements`, `uncertain_effects`, `capability`, `unknown`, `missing_deliverable`. Never perform an unauthorized operation to get evidence. A missing deliverable or unsupported claim is no progress. Captured paths and log digests are facts, not proof of technical sufficiency.
+For an evidenced stop use `assignment block DISPATCH --disposition PARTIAL --handoff '{"category":"dependency_repair","reason":"Restore the failing storage contract before wiring the gateway"}' --body FILE --evidence LOG`. Other handoff categories are `authorized_pause` and `resource_limit`. If the work is still actionable, keep implementing; a partial result is not a successful milestone. Keep actual check logs in the assigned scratch directory, outside product paths. An implementation file may support the observation, but is not execution proof.
+
+For a genuine impediment use `assignment block DISPATCH --body FILE --impediment '{"category":"dependency","operation":"compile","observation":"local module unavailable","impact":"cannot run assertions","resolution":"restore pinned dependency"}' --evidence LOG`. Categories: `missing_input`, `invalid_input`, `environment`, `dependency`, `access`, `authorization`, `conflicting_requirements`, `uncertain_effects`, `capability`, `unknown`, `missing_deliverable`. Never perform an unauthorized operation to get evidence. A missing deliverable or unsupported claim is no progress. Captured paths and log digests are facts, not proof of technical sufficiency.
 
 `retry.exhausted` describes consumed alternatives, not whether a verified checkpoint can advance. Follow the top-level `objective inspect` actions. Settle a reserved attempt using its original identity and actual model before continuing. A clean, evidenced, accepted and resolved `PARTIAL` whose scoped changes still match the checkout can justify one continuation per checkpoint, including a fixer reopening an earlier dependency. The factory binds that continuation to the original outcome. It does not grant another model upgrade or strategy. Repeating partial work does not restore the allowance. `exhausted` as an objective action permits a blocked handoff with a specific owner decision; `reconcile` does not.
+
+If a pending checkpoint needs smaller milestones, supply `--milestones FILE` on its next eligible implementation dispatch. Use the same `{id,writes,check}` shape, with 2–6 ordered milestones narrowed to the parent. The last child is followed by a fresh check of the original parent. Reuse the immutable child plan on continuation. Decomposition never grants a retry.
 
 For example, give `dispatch prepare` this `--steps` file once, then keep the same prerequisite through each accepted checkpoint and the final independently reviewed decision:
 
@@ -132,6 +136,20 @@ For example, give `dispatch prepare` this `--steps` file once, then keep the sam
 ```
 
 No path grants authority over protected inputs. Each step depends on all earlier steps. Use `continuity delivery RECORD` in the delivery checkout or `continuity factory RUN` in the planning checkout for read-only lifecycle observations. See the [recovery rules](../skills/software-development/sdlc-orchestrator/workflow.md#keep-the-objective-active) for settlement, repair and escalation.
+
+### Renew an exhausted objective
+
+A reset renews the ordinary attempts, strategy and capability reservation for **one** exhausted implementation prerequisite. The scheduling owner must first accept and reconcile the current managed `BLOCKED` handoff, establish writer inactivity and clear uncertain effects. Keep scheduling ownership for the decision. From the planning checkout:
+
+```sh
+"$F" --root "$PLANNING" retry reset-request "$RECORD" "$PREREQUISITE" --reason "$REASON_FILE" --recovery-plan "$PLAN_FILE"
+# Present data.form unchanged via the coordinator's native ask. Only after affirmative approval:
+"$F" --root "$PLANNING" retry reset-apply "$RECORD" "$PREREQUISITE" --request "$REQUEST"
+```
+
+Use short plain-text files. The request digest binds the specific delivery, product, ledger, plan and owner session. A chat reply, edited prompt, denial, cancellation or command-line flag is not approval. If state changes, reconcile before proposing another round. After an uncertain apply, inspect the ledger and repeat only the identical apply; it cannot grant another round. The local OMP session and Herdr are trusted records, not an isolation boundary against another process with the same OS privileges.
+
+`retry inspect` reports `round`, `roundStalls`, `strategiesUsed` and `upgradesUsed` separately from `totalStalls`, `historicalStrategies` and `historicalUpgrades`. Earlier ledgers begin in round 1. A retained model at the policy ceiling can use the capability slot for a fresh diagnosis without another model increase. Recheck scheduling and use [blocked replacement](#blocked-replacement); never relaunch a closed assignment or change pins, tests, gate requirements or external authority.
 
 ### Publication integrity
 

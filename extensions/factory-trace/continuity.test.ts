@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { installContinuity, recordLaunchHost } from './continuity';
+import { workerPrompt } from './retirement';
 import extension from './index';
 
 const env = { ...process.env };
@@ -219,6 +220,130 @@ test('only the launched ticket pane and session can claim a ready worker on the 
       expect(w.messages).toHaveLength(expected);
     }
     expect(JSON.parse(readFileSync(`${dispatch}.continuity.wake.json`, 'utf8')).session).toBe('owner');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('only a clean stop of the exact implementation session continues once and records a repeated exit', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'worker-wake-'));
+  try {
+    const dispatch = join(dir, 'dispatch.md'), outcome = join(dir, 'outcome.md');
+    const claim = `${dispatch}.launch.json`, host = `${dispatch}.launch.host.json`;
+    writeFileSync(dispatch, 'dispatch');
+    writeFileSync(claim, 'claim');
+    writeFileSync(host, 'host');
+    const hash = (file: string) => new Bun.CryptoHasher('sha256').update(readFileSync(file)).digest('hex');
+    const continuation = { dispatch, outcome, dispatch_sha256: hash(dispatch), claim_sha256: hash(claim), host_sha256: hash(host) };
+    const report = { state: 'interrupted', action: 'continue_current_assignment', pane: 'w1:p1',
+      session: { id: 'factory-1', path: '/session.jsonl' }, continuation };
+    const agent = { pane_id: 'w1:p1', workspace_id: 'w1', agent_status: 'done',
+      agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: 'factory-1' } };
+    spyOn(Bun, 'spawn').mockImplementation(((args: string[]) => {
+      expect(args).toEqual(['herdr', 'agent', 'get', 'w1:p1']);
+      return { exited: Promise.resolve(0), stdout: JSON.stringify({ result: { agent } }) };
+    }) as typeof Bun.spawn);
+    const launch = () => {
+      const w = coordinator('worker');
+      Object.assign(process.env, { SOFTWARE_FACTORY_DISPATCH: dispatch, SOFTWARE_FACTORY_GATE: 'code',
+        SOFTWARE_FACTORY_ASSIGNMENT_ROLE: 'author', SOFTWARE_FACTORY_TICKET_ID: 'test', SOFTWARE_FACTORY_WORKER_NAME: 'author',
+        SOFTWARE_FACTORY_ASSIGNMENT_ID: 'count', SOFTWARE_FACTORY_ATTEMPT: '1' });
+      installContinuity(w.pi, '/factory', w.component, async (_factory, _cwd, args) => {
+        expect(args).toEqual(['worker', dispatch]);
+        return report;
+      });
+      w.hooks.before_agent_start({ reason: 'prompt', prompt: workerPrompt(dispatch, false) }, w.ctx);
+      return w;
+    };
+    for (const stop of ['input', 'session_switch', 'ask', 'factory_report_blocker']) {
+      const w = launch();
+      if (w.hooks[stop]) w.hooks[stop]();
+      else w.hooks.tool_call({ toolName: stop });
+      w.end();
+      await setImmediate();
+      expect(w.messages).toEqual([]);
+    }
+    const w = launch();
+    w.end({ messages: [{ role: 'assistant', stopReason: 'aborted', content: [] }] });
+    await setImmediate();
+    report.session.id = 'wrong';
+    w.end();
+    await setImmediate();
+    report.session.id = 'factory-1';
+    agent.agent_status = 'working';
+    w.end();
+    await setImmediate();
+    agent.agent_status = 'idle';
+    writeFileSync(`${outcome}.receipt.json`, 'partial');
+    w.end();
+    await setImmediate();
+    rmSync(`${outcome}.receipt.json`);
+    expect(w.messages).toEqual([]);
+    w.end();
+    await setImmediate();
+    expect(w.messages).toEqual([[expect.objectContaining({ content: expect.stringContaining('NO_PROGRESS') }), { triggerTurn: true }]]);
+    expect(JSON.parse(readFileSync(`${dispatch}.continuity.continue.json`, 'utf8'))).toEqual(continuation);
+    const restarted = launch();
+    restarted.end();
+    await setImmediate();
+    expect(restarted.messages).toEqual([]);
+    report.action = 'reconcile_continuation';
+    w.end();
+    await setImmediate();
+    expect(() => readFileSync(`${dispatch}.continuity.exit.json`)).toThrow();
+    w.hooks.agent_start();
+    w.end();
+    await setImmediate();
+    expect(JSON.parse(readFileSync(`${dispatch}.continuity.exit.json`, 'utf8'))).toEqual(continuation);
+    expect(w.notices.at(-1)).toContain('reconcile retirement');
+    expect(w.messages).toHaveLength(1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an idle owner observes the second worker exit after first seeing an interrupted claim', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'owner-wait-'));
+  try {
+    const dispatch = join(dir, 'dispatch.md'), outcome = join(dir, 'outcome.md');
+    const claim = `${dispatch}.launch.json`, host = `${dispatch}.launch.host.json`;
+    writeFileSync(dispatch, 'dispatch');
+    writeFileSync(claim, 'claim');
+    writeFileSync(host, 'host');
+    const hash = (file: string) => new Bun.CryptoHasher('sha256').update(readFileSync(file)).digest('hex');
+    const wake = { dispatch, outcome, dispatch_sha256: hash(dispatch), claim_sha256: hash(claim), host_sha256: hash(host) };
+    const owner = coordinator('ticket_orchestrator');
+    Object.assign(process.env, { SOFTWARE_FACTORY_DELIVERY_RECORD: '/pin', SOFTWARE_FACTORY_ATTEMPT: '1' });
+    const agent = { pane_id: 'w1:p1', workspace_id: 'w1', agent_status: 'idle',
+      agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: owner.state.session } };
+    const firstStop = Promise.withResolvers<void>(), retirement = Promise.withResolvers<void>();
+    let reads = 0;
+    spyOn(Bun, 'spawn').mockImplementation(((args: string[]) => {
+      if (args[0] === 'herdr') return { exited: Promise.resolve(0), stdout: JSON.stringify({ result: { agent } }) };
+      reads++;
+      if (reads === 2) firstStop.resolve();
+      if (reads === 3) retirement.resolve();
+      const data = { ticket_attempt: 1, state: reads === 1 ? 'waiting' : 'attention',
+        coordinator: 'idle', coordinator_pane: 'w1:p1', coordinator_session: { id: owner.state.session },
+        workers: [{ assignment: 'count', attempt: 1, dispatch, outcome, pane: 'w1:p2', publication: 'missing',
+          ...[{}, { state: 'working', runtime: 'working' }, { state: 'interrupted', action: 'reconcile_publication' },
+            { state: 'interrupted', action: 'reconcile_retirement', wake }][Math.min(3, reads)] }] };
+      return { exited: Promise.resolve(0), stdout: JSON.stringify({ ok: true, data }) };
+    }) as typeof Bun.spawn);
+    installContinuity(owner.pi, '/factory', owner.component);
+    owner.end();
+    await firstStop.promise;
+    await setImmediate();
+    writeFileSync(`${dispatch}.continuity.continue.json`, JSON.stringify(wake));
+    await setImmediate();
+    expect(owner.messages).toEqual([]);
+    writeFileSync(`${dispatch}.continuity.exit.json`, JSON.stringify(wake));
+    await retirement.promise;
+    await setImmediate();
+    owner.end();
+    await setImmediate();
+    expect(owner.messages).toEqual([[expect.objectContaining({ content: expect.stringContaining('retirement authority') }),
+      { triggerTurn: true }]]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

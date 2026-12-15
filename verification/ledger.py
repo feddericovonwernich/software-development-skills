@@ -399,11 +399,13 @@ def _steps(root, brief, closure, protected):
             if outcome.get('disposition', outcome['status']) == 'COMPLETE':
                 if not outcome['evidence']:
                     raise ValueError('Accepted checkpoint has no original evidence')
-                completed = min(completed + 1, len(ids))
-                high_water = max(high_water, completed)
-                if dispatch['step'] == 'integrate':
-                    integrated = (item, outcome)
-                    continue
+                # A completed child leaves the parent (including integrate) outstanding.
+                if not dispatch.get('milestone'):
+                    completed = min(completed + 1, len(ids))
+                    high_water = max(high_water, completed)
+                    if dispatch['step'] == 'integrate':
+                        integrated = (item, outcome)
+                        continue
             earlier_evidence.update(e['sha256'] for e in outcome.get('evidence', []))
     if integrated is None:
         raise ValueError('Missing accepted integration dispatch')
@@ -411,6 +413,7 @@ def _steps(root, brief, closure, protected):
     reference = {'path': Path(item['outcome']).relative_to(root).as_posix(), 'sha256': item['outcome_sha256']}
     digest = bound.get(proof['evidence'])
     if (outcome['status'] != 'COMPLETE' or reference not in inputs['producers'] or not digest
+            or 'execution_proof' in outcome.get('progress', {}) and digest not in outcome['progress']['execution_proof']
             or digest in earlier_evidence or not any(e['path'] == proof['evidence'] and e['sha256'] == digest
                                                      for e in outcome['evidence'])):
         raise ValueError('Final behavior must bind distinct reviewed evidence from the original integration outcome')

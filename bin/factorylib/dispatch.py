@@ -213,7 +213,15 @@ def prepare(args):
             baseline(args.root, metadata, writes)
             if 'step' in metadata:
                 step = next(s for s in metadata['steps'] if s['id'] == metadata['step'])
-                body += f"\n\nAssigned checkpoint: {step['id']}. Write only {step['writes']}. Verify: {step['check']}\n"
+                unit = metadata.get('milestone', step)
+                body += f"\n\nCheckpoint: {step['id']}. Parent acceptance: {step['check']}\n"
+                if 'milestone' in metadata:
+                    body += f"Complete only the assigned milestone: {unit['id']}. The parent requires separate verification.\n"
+                elif 'recheck' in metadata:
+                    body += 'Reverify the original contract with fresh evidence; unchanged working code need not be edited.\n'
+                body += (f"Write only {writes}. Verify: {unit['check']}\n"
+                         "Continue while actionable. Retain fresh execution evidence; PARTIAL requires a verified "
+                         "intermediate result and an eligible handoff. NO_PROGRESS requires diagnostic evidence.\n")
             if fields['gate'] in ('code', 'final') and args.role in ('author', 'fixer'):
                 body += ('\nImplement the assigned behavior. Its absence is not a missing prerequisite. '
                          'Retain actual check results. Report partial work or a specific impediment if unsafe '
@@ -521,6 +529,7 @@ def register(parser):
     action.add_argument('--writer', required=True)
     action.add_argument('--body', required=True)
     action.add_argument('--steps', type=Path, help='Ordered JSON checkpoints on the first decomposed implementation attempt')
+    action.add_argument('--milestones', type=Path, help='Split the current checkpoint once into 2–6 ordered JSON obligations')
     action.add_argument('--restart-step', help='Reopen an earlier checkpoint and its dependents for correction')
     action.add_argument('--write-scope', action='append', default=[], help='Allowed product path, repeatable')
     action.set_defaults(handler=prepare)

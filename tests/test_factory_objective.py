@@ -41,6 +41,19 @@ class ObjectiveTest(unittest.TestCase):
                   '--writer', self.writer, '--digest', digest(self.original))
         return metadata(self.original)['disposition']
 
+    def no_progress(self):
+        return self.submit('block', '--disposition', 'NO_PROGRESS', '--evidence', self.log)
+
+    def partial(self, reason='Need a fresh context for the remaining implementation'):
+        handoff = dict(category='resource_limit', reason=reason)
+        return self.submit('block', '--disposition', 'PARTIAL', '--handoff', json.dumps(handoff),
+                           '--evidence', self.log)
+
+    def reject_completion(self):
+        self.call('assignment', 'complete', self.dispatch, '--body', self.body, '--evidence', self.log,
+                  status=1, violation='continuation_required')
+        self.assertFalse(self.original.exists())
+
     def inspect(self):
         objectives = self.call('objective', 'inspect', self.f.record, 'counts')['objectives']
         self.assertEqual(len(objectives), 1)
@@ -126,7 +139,7 @@ class ObjectiveTest(unittest.TestCase):
         for number in (1, 2):
             self.prepare(number)
             self.record(number, 'resolved', violation='objective_pending')
-            self.assertEqual(self.submit('block'), 'NO_PROGRESS')
+            self.assertEqual(self.no_progress(), 'NO_PROGRESS')
             self.record(number, 'stalled')
         self.prepare(3, violation='retry_halted')
         self.record(3, 'strategy', '--reason', 'Different actor', violation='strategy_fields_required')
@@ -168,7 +181,7 @@ class ObjectiveTest(unittest.TestCase):
             if number >= 3:
                 self.assertEqual(reserved['model'], UPGRADE)
             if number < 4:
-                self.assertEqual(self.submit('block'), 'NO_PROGRESS')
+                self.assertEqual(self.no_progress(), 'NO_PROGRESS')
                 self.record(number, 'stalled', *(['--actual-model', UPGRADE] if number == 3 else []))
 
     def exhaust(self, *, authority=False):
@@ -178,7 +191,7 @@ class ObjectiveTest(unittest.TestCase):
             self.record(4, 'resolved', '--actual-model', UPGRADE, '--reason', 'Owner approved export',
                         '--expected', 'Local export passes')
         else:
-            self.assertEqual(self.submit('block'), 'NO_PROGRESS')
+            self.assertEqual(self.no_progress(), 'NO_PROGRESS')
             self.record(4, 'stalled', '--actual-model', UPGRADE)
         self.prepare(5, violation='objective_held')
 
@@ -248,7 +261,7 @@ class ObjectiveTest(unittest.TestCase):
         self.log.write_bytes(subprocess.check_output(
             [sys.executable, '-B', '-c', 'from counts import count; print(count([]), count([1]))'], cwd=self.f.root))
         self.assertEqual(self.log.read_bytes(), b'0 0\n')
-        self.assertEqual(self.submit('block', '--disposition', 'PARTIAL', '--evidence', self.log), 'PARTIAL')
+        self.assertEqual(self.partial(), 'PARTIAL')
 
     def escalation(self, number):
         state = self.inspect()
@@ -260,6 +273,223 @@ class ObjectiveTest(unittest.TestCase):
         self.call(*self.f.block, '--decision', decision)
         self.assertEqual(metadata(self.report)['decision'], decision)
         self.assertEqual(metadata(self.outcome)['status'], 'BLOCKED')
+
+    def milestones(self, name='counts.py'):
+        path = self.f.delivery / 'milestones.json'
+        path.write_text(json.dumps([
+            dict(id='empty', writes=[name], check='Verify the empty list returns zero'),
+            dict(id='many', writes=[name], check='Verify two items return two'),
+        ]))
+        return path
+
+    def verify_count(self, expression, expected, module='counts'):
+        output = subprocess.check_output([sys.executable, '-B', '-c',
+                                          f'from {module} import count; print({expression})'], cwd=self.f.root)
+        self.assertEqual(output.decode().strip(), expected)
+        self.log.write_bytes(f'{module}: {expression} -> '.encode() + output)
+        self.assertEqual(self.submit('complete', '--evidence', self.log), 'COMPLETE')
+        return self.original
+
+    def test_verified_milestones_advance_without_retries(self):
+        self.strategy('--steps', self.plan())
+        plan = self.milestones()
+        self.product.write_text('def load(runs): return list(runs)\n')
+        self.log.write_bytes(subprocess.check_output(
+            [sys.executable, '-B', '-c', 'from counts import load; print(load(iter([1, 2])))'], cwd=self.f.root))
+        self.assertEqual(self.log.read_bytes(), b'[1, 2]\n')
+        self.assertEqual(self.partial(), 'PARTIAL')
+        self.assertTrue(self.settled(4)['canDecompose'])
+        self.advance(5, 'storage', '--milestones', plan)
+        plan.unlink()
+        self.product.write_text('def load(runs): return list(runs)\ndef count(runs):\n    if not load(runs): return 0\n')
+        first = self.verify_count('count([])', '0')
+        state = self.settled(5)
+        self.assertEqual(state['nextMilestone']['id'], 'many')
+        self.assertEqual(state['verifiedMilestones'], 1)
+        self.advance(6, 'storage')
+        self.product.write_text('def load(runs): return list(runs)\ndef count(runs): return len(load(runs))\n')
+        second = self.verify_count('count([1, 2])', '2')
+        state = self.settled(6)
+        self.assertEqual(state['verifiedMilestones'], 2)
+        self.assertEqual(state['nextStep']['id'], 'storage')
+        self.assertIsNone(state['nextMilestone'])
+        self.advance(7, 'storage')
+        self.assertEqual(metadata(Path(self.dispatch))['recheck']['after'], digest(second))
+        parent = self.verify_count('count([]), count([1, 2])', '0 2')
+        self.assertEqual(metadata(parent)['progress']['changed_paths'], {})
+        self.assertEqual(self.settled(7)['nextStep']['id'], 'integrate')
+        self.advance(8, 'integrate')
+        self.integrate()
+        inputs = self.f.design_inputs(self.f.round, metadata(self.original)['evidence'][0])
+        self.f.bound_review('final', 'ticket', 2, 'light', inputs, [first, second, parent, self.original])
+
+    def test_milestones_reject_cosmetic_reverted_and_recycled_work(self):
+        self.product.write_text('def count(runs): return -1\n')
+        self.prepare(1, '--steps', self.plan(), '--milestones', self.milestones())
+        self.product.write_text('def count(runs): return 0\n')
+        self.verify_count('count([])', '0')
+        self.prepare(2)
+        self.product.write_text('def count(runs): return len(runs)\n')
+        self.reject_completion()  # Same evidence bytes, even though product code changed.
+        self.log.write_text('Replayed the empty fixture')
+        self.product.write_text('def count(runs):  return 0  # formatting only\n')
+        self.reject_completion()
+        self.product.write_text('def count(runs): return -1\n')
+        self.reject_completion()
+        self.assertEqual(self.inspect()['verifiedMilestones'], 1)
+        self.product.write_text('def count(runs): return len(runs)\n')
+        self.verify_count('count([1, 2])', '2')
+        self.prepare(3)
+        self.reject_completion()  # Parent cannot reuse the last child's evidence.
+
+    def test_dependency_repair_rechecks_children(self):
+        self.prepare(1, '--steps', self.plan())
+        self.product.write_text('def count(runs): return len(runs)\n')
+        self.verify_count('count([])', '0')
+        self.prepare(2, '--milestones', self.milestones('cli.py'))
+        cli = self.f.root / 'cli.py'
+        cli.write_text('from counts import count\nif __name__ == "__main__": print(count([]))\n')
+        self.verify_count('count([])', '0', 'cli')
+        self.prepare(3, '--restart-step', 'storage', role='fixer')
+        self.product.write_text('def count(runs): return sum(1 for _ in runs)\n')
+        repair = self.verify_count('count(iter([1]))', '1')
+        state = self.inspect()
+        self.assertEqual(state['nextMilestone']['id'], 'empty')
+        self.prepare(4)
+        self.assertEqual(metadata(Path(self.dispatch))['recheck']['after'], digest(repair))
+        self.log.write_text('cli: count([]) -> 0\n')
+        self.reject_completion()
+        rechecked = self.verify_count('count(iter([]))', '0', 'cli')
+        self.assertFalse(metadata(rechecked)['progress']['changed_paths'])
+        state = self.inspect()
+        self.assertEqual(state['nextMilestone']['id'], 'many')
+        self.assertEqual(state['verifiedMilestones'], 1)
+        self.prepare(5)
+        self.assertNotIn('recheck', metadata(Path(self.dispatch)))
+
+    def test_restarted_dependency_requires_each_child_without_rewriting_unchanged_siblings(self):
+        plan = self.plan()
+        steps = json.loads(plan.read_text())
+        steps[-1]['writes'].append('display.py')
+        plan.write_text(json.dumps(steps))
+        children = self.milestones('cli.py')
+        units = json.loads(children.read_text())
+        units[1]['writes'] = ['display.py']
+        children.write_text(json.dumps(units))
+
+        self.prepare(1, '--steps', plan)
+        self.product.write_text('def count(runs): return len(runs)\n')
+        self.verify_count('count([])', '0')
+        self.prepare(2, '--milestones', children)
+        cli = self.f.root / 'cli.py'
+        cli.write_text('from counts import count\nif __name__ == "__main__": print(count([]))\n')
+        self.verify_count('count([])', '0', 'cli')
+        self.prepare(3)
+        (self.f.root / 'display.py').write_text('from cli import count\n')
+        self.verify_count('count([1, 2])', '2', 'display')
+        old_log = self.log.read_bytes()
+        self.prepare(4)
+        self.verify_count('count([]), count([1, 2])', '0 2', 'display')
+
+        self.prepare(5, '--restart-step', 'storage', role='fixer')
+        self.product.write_text('def count(runs): return sum(1 for _ in runs)\n')
+        repair = self.verify_count('count(iter([1]))', '1')
+        self.prepare(6, '--restart-step', 'integrate', role='fixer', violation='invalid_steps')
+        self.prepare(6, role='fixer')
+        self.assertEqual(metadata(Path(self.dispatch))['milestone'], units[0])
+        cli.write_text('from counts import count\nif __name__ == "__main__": print(count(iter([])))\n')
+        self.verify_count('count(iter([]))', '0', 'cli')
+        self.prepare(7, role='fixer')
+        dispatch = metadata(Path(self.dispatch))
+        self.assertEqual(dispatch['milestone'], units[1])
+        self.assertEqual(dispatch['recheck']['after'], digest(repair))
+        self.log.write_bytes(old_log)
+        self.reject_completion()
+        second = self.verify_count('count(iter([1, 2]))', '2', 'display')
+        self.assertEqual(metadata(second)['progress']['changed_paths'], {})
+        self.prepare(8, role='fixer')
+        self.assertEqual(metadata(Path(self.dispatch))['recheck']['after'], digest(second))
+        self.verify_count('count(iter([])), count(iter([1, 2]))', '0 2', 'display')
+        self.assertEqual(self.inspect()['actions'], ['review'])
+
+    def test_decomposition_preserves_parent_contract(self):
+        plan = self.plan()
+        self.prepare(1, '--steps', plan)
+        self.product.write_text('def count(runs): return len(runs)\n')
+        storage = self.verify_count('count([])', '0')
+        path = self.milestones('cli.py')
+        one, two = json.loads(path.read_text())
+        for invalid in ([one], [one] * 7, [one, dict(two, id=one['id'])], [one, dict(two, id='storage')],
+                        [one, dict(two, writes=['cli.py.extra'])], [one, dict(two, check=' ')],
+                        [one, dict(two, milestones=[one, two])], [one, dict(two, check=one['check'])]):
+            path.write_text(json.dumps(invalid))
+            self.prepare(2, '--milestones', path, violation='invalid_steps')
+        self.prepare(2, '--milestones', self.milestones('cli.py'))
+        child = metadata(Path(self.dispatch))
+        self.assertEqual(child['steps'], json.loads(plan.read_text()))
+        self.assertEqual(child['milestone'], one)
+        self.assertTrue(child['persistence'])
+        cli = self.f.root / 'cli.py'
+        cli.write_text('from counts import count\n')
+        first = self.verify_count('count([])', '0', 'cli')
+        self.prepare(3, '--restart-step', 'integrate', role='fixer', violation='invalid_steps')
+        self.prepare(3, '--milestones', path, violation='invalid_steps')
+        self.prepare(3)
+        cli.write_text('from counts import count\nif __name__ == "__main__": print(count([]))\n')
+        second = self.verify_count('count([1, 2])', '2', 'cli')
+        inputs = self.f.design_inputs(self.f.round, metadata(second)['evidence'][0])
+        self.f.bound_review('final', 'ticket', 2, 'light', inputs, [storage, first, second],
+                            violation='integration_required')
+        self.prepare(4)
+        parent = metadata(Path(self.dispatch))
+        self.assertNotIn('milestone', parent)
+        self.assertEqual(parent['steps'], child['steps'])
+        self.log.write_bytes(subprocess.check_output([sys.executable, '-B', cli]))
+        self.assertEqual(self.submit('complete', '--evidence', self.log, '--evidence', cli), 'COMPLETE')
+        originals = [storage, first, second, self.original]
+        execution, source = metadata(self.original)['evidence']
+        inputs['evidence'] = [source]
+        self.f.bound_review('final', 'ticket', 2, 'light', inputs, originals, violation='integration_required')
+        inputs['evidence'] = [execution]
+        self.f.bound_review('final', 'ticket', 2, 'light', inputs, originals)
+
+    def reset_projection(self):
+        # Replay the ledger in memory, without writing an authorization or bypassing the CLI approval path.
+        from factorylib._layout import layout
+        from factorylib.objective import _decision
+        from factorylib.retry import _state
+        objective = self.inspect()
+        self.assertTrue(objective['resetAvailable'])
+        retry = objective['retry']
+        last = objective['attempts'][-1]
+        event = dict(disposition='reset', sequence=len(retry['records']) + 1, round=retry['round'] + 1,
+                     assignment=last['assignment'], attempt=last['attempt'], objective_history=True)
+        records = [*retry['records'], event]
+        opened = layout('open', self.f.record, '--worktree', self.f.root)
+        decision = _decision(objective['attempts'], dict(_state(records), records=records),
+                             opened, metadata(Path(opened['ticket_run'])))
+        self.assertEqual(decision['resetAction'], 'resume_authorized')
+        self.assertFalse(decision['resetAvailable'])
+        return decision
+
+    def test_decomposition_cannot_bypass_exhaustion(self):
+        plan = self.milestones()
+        self.strategy('--steps', self.plan(), '--milestones', plan)
+        self.assertEqual(self.no_progress(), 'NO_PROGRESS')
+        self.record(4, 'stalled', '--actual-model', UPGRADE)
+        self.prepare(5, '--milestones', plan, role='fixer', violation='objective_held')
+        self.prepare(5, '--milestones', plan, prerequisite='replacement', violation='objective_changed')
+        state = self.inspect()
+        self.assertEqual(state['actions'], ['exhausted'])
+        self.assertEqual(state['resetAction'], 'request_reset')
+        self.assertTrue(state['resetAvailable'])
+        self.assertFalse(state['canDecompose'])
+        self.assertEqual(state['nextMilestone']['id'], 'empty')
+        self.assertEqual(state['retry']['totalStalls'], 4)
+        renewed = self.reset_projection()
+        self.assertIn('continue', renewed['actions'])
+        self.assertFalse(renewed['canDecompose'])
+        self.assertEqual(renewed['nextMilestone'], state['nextMilestone'])
 
     def test_strategy_completion_advances(self):
         self.strategy('--steps', self.plan())
@@ -276,7 +506,7 @@ class ObjectiveTest(unittest.TestCase):
         cli = self.f.root / 'cli.py'
         cli.write_text('from counts import count\nprint(count([]))\n')
         self.log.write_text('CLI entrypoint added; storage must handle iterators')
-        self.submit('block', '--disposition', 'PARTIAL', '--evidence', self.log)
+        self.partial()
         self.settled(5)
         self.advance(6, 'storage', '--restart-step', 'storage', role='fixer')
         self.product.write_text('def count(runs): return len(list(runs))\n')
@@ -287,7 +517,8 @@ class ObjectiveTest(unittest.TestCase):
         self.advance(7, 'integrate', role='fixer')
         self.integrate(recheck=True)
         inputs = self.f.design_inputs(self.f.round, metadata(self.original)['evidence'][0])
-        review = self.f.bound_review('final', 'ticket', 2, 'light', inputs, [first, repair, self.original])
+        originals = [first, repair, self.original]
+        review = self.f.bound_review('final', 'ticket', 2, 'light', inputs, originals)
         self.assertEqual(self.inspect()['actions'], ['review'])
         rejection = self.f.publish(review, 'independent', inputs['evidence'][0], verdict='REQUEST_CHANGES')
         state = self.inspect()
@@ -303,12 +534,20 @@ class ObjectiveTest(unittest.TestCase):
             [sys.executable, '-B', '-c', 'from counts import count; print(count(iter([1])))'], cwd=self.f.root))
         self.assertEqual(self.submit('complete', '--evidence', self.log), 'COMPLETE')
         self.settled(8)
+        originals.append(self.original)
         self.prepare(9, '--restart-step', 'storage', role='fixer', violation='invalid_steps')
         self.advance(9, 'integrate', role='fixer')
         output = subprocess.check_output([sys.executable, '-B', self.f.root / 'cli.py'])
         self.log.write_bytes(b'CLI after repair: ' + output)
         self.assertEqual(self.submit('complete', '--evidence', self.log), 'COMPLETE')
         self.assertEqual(self.settled(9)['actions'], ['review'])
+        inputs['evidence'] = metadata(self.original)['evidence']
+        review = self.f.bound_review('final', 'ticket', 4, 'light', inputs, [*originals, self.original])
+        rejection = self.f.publish(review, 'independent', inputs['evidence'][0], verdict='REQUEST_CHANGES')
+        decision = self.reset_projection()
+        self.assertEqual(decision['actions'], ['repair'])
+        self.assertEqual(decision['rejected_by'], digest(rejection))
+        self.assertEqual(decision['restartSteps'], ['storage', 'integrate'])
 
     def test_settled_partial_continues(self):
         self.partial_storage()
@@ -333,7 +572,7 @@ class ObjectiveTest(unittest.TestCase):
         failure = subprocess.run([sys.executable, '-B', cli], capture_output=True)
         self.assertIn(b'TypeError', failure.stderr)
         self.log.write_bytes(failure.stderr)
-        self.assertEqual(self.submit('block', '--disposition', 'PARTIAL', '--evidence', self.log), 'PARTIAL')
+        self.assertEqual(self.partial(), 'PARTIAL')
         stale = metadata(self.original)['evidence'][0]
         self.assertIn('repair', self.settled(5)['actions'])
         self.prepare(6, '--restart-step', 'storage', violation='invalid_steps')
@@ -362,8 +601,9 @@ class ObjectiveTest(unittest.TestCase):
         self.log.write_bytes(subprocess.check_output(
             [sys.executable, '-B', '-c', 'from counts import count; print("two:", count([1, 2]))'], cwd=self.f.root))
         self.assertEqual(self.log.read_bytes(), b'two: 0\n')
-        self.assertEqual(self.submit('block', '--disposition', 'PARTIAL', '--evidence', self.log), 'PARTIAL')
-        self.settled(5)
+        self.reject_completion()
+        self.assertEqual(self.no_progress(), 'NO_PROGRESS')
+        self.record(5, 'stalled', '--actual-model', UPGRADE)
         self.record(6, 'strategy', *STRATEGY, violation='strategy_not_allowed')
         self.record(6, 'upgraded', '--model', UPGRADE, *UPGRADE_REASON, violation='upgrade_not_allowed')
         self.escalation(6)
@@ -377,7 +617,7 @@ class ObjectiveTest(unittest.TestCase):
                    if not (r['assignment'] == 'counts-4' and r['disposition'] == 'prepared')]
         self.assertFalse(_demonstrated(unbound, state['attempts']))
         self.advance(5, 'integrate')
-        self.assertEqual(self.submit('block'), 'NO_PROGRESS')
+        self.assertEqual(self.no_progress(), 'NO_PROGRESS')
         self.record(5, 'stalled', '--actual-model', UPGRADE)
         self.assertEqual(self.inspect()['retry']['totalStalls'], 4)
         self.escalation(6)
@@ -436,7 +676,7 @@ class ObjectiveTest(unittest.TestCase):
         cli = self.f.root / 'cli.py'
         cli.write_text('from counts import count\nprint(count(iter([])))\n')
         self.log.write_text('CLI fails on iterators')
-        self.submit('block', '--disposition', 'PARTIAL', '--evidence', self.log)
+        self.partial()
         self.record(2, 'resolved')
         self.prepare(3, '--restart-step', 'storage', role='fixer')
         self.call('dispatch', 'settle', self.dispatch, '--authorized', '--writer-inactive',
@@ -459,7 +699,7 @@ class ObjectiveTest(unittest.TestCase):
         self.assertEqual(self.submit('complete', '--evidence', self.log), 'COMPLETE')
         self.prepare(8, role='fixer')
         self.log.write_text('No further product change')
-        self.assertEqual(self.submit('complete', '--evidence', self.log), 'NO_PROGRESS')
+        self.reject_completion()
 
     def test_partial_drift_cannot_unlock_an_exhausted_dispatch(self):
         self.partial_storage()
@@ -471,9 +711,9 @@ class ObjectiveTest(unittest.TestCase):
     def test_repeated_partial_work_before_halt_counts_as_stalls(self):
         for n in (1, 2, 3):
             self.prepare(n, *(['--steps', self.plan()] if n == 1 else []))
-            self.product.write_text(f'def count(runs): return 0  # pass {n}\n')
-            self.log.write_text(f'count([1]) still returns zero after pass {n}')
-            self.assertEqual(self.submit('block', '--disposition', 'PARTIAL', '--evidence', self.log), 'PARTIAL')
+            self.product.write_text(f'def count(runs): return len(runs[:{n}])\n')
+            self.log.write_text(f'count(range(4)) still truncates to {n}')
+            self.assertEqual(self.partial(), 'PARTIAL')
             if n == 1:
                 self.record(n, 'resolved')
             else:
@@ -500,7 +740,7 @@ class ObjectiveTest(unittest.TestCase):
         self.record(5, 'resolved', '--actual-model', UPGRADE, violation='objective_pending')
         self.storage()
         self.advance(6, 'integrate')
-        self.assertEqual(self.submit('block'), 'NO_PROGRESS')
+        self.assertEqual(self.no_progress(), 'NO_PROGRESS')
         self.record(6, 'resolved', '--actual-model', UPGRADE, violation='recovery_required')
         self.record(6, 'stalled', '--actual-model', UPGRADE)
         self.escalation(7)

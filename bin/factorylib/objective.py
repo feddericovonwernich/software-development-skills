@@ -6,12 +6,13 @@ from pathlib import Path
 from . import _progress, retry
 from ._layout import layout
 from .core import Failure, component, load_note, result
+from .git import in_scope
 from .handoff import _validate, retained_inputs, writer_ledger
 from .hold import holds_at
 from .round import locked, validate_history
 
 
-def _history(opened, brief, *, target=None):
+def _history(opened, brief, *, target=None, include_plans=False):
     from .dispatch import launch_status, never_launched
     root = Path(opened['delivery_root'])
     for link in brief['rounds']:
@@ -29,43 +30,57 @@ def _history(opened, brief, *, target=None):
                     raise
                 state = 'claimed'
             if state == 'settled' and never_launched(item):
-                continue
+                if not include_plans:
+                    continue
+                state = 'never_launched'
             attempt = {name: item[name] for name in ('assignment', 'attempt', 'writer', 'prerequisite', 'dispatch')}
             attempt.update(gate=key[0], scope=key[1], disposition='PENDING', launch=state)
-            if state in ('settled', 'accepted'):
+            if state in ('settled', 'accepted') or include_plans:
+                if state in ('unclaimed', 'not_started', 'claimed'):
+                    layout('verify', root, item['dispatch'], item['sha256'])
                 dispatch, _ = load_note(Path(item['dispatch']))
-                for name in ('step', 'steps', 'restart_step', 'model', 'approved_tests', 'progress_from', 'rejected_by'):
+                for name in ('step', 'steps', 'milestone', 'milestones', 'restart_step', 'model',
+                             'approved_tests', 'progress_from', 'rejected_by'):
                     if name in dispatch:
                         attempt[name] = dispatch[name]
-                if state == 'settled':
-                    attempt['disposition'] = 'INTERRUPTED'
-                else:
-                    outcome, digest = _validate(link, item['assignment'], item['attempt'])
-                    attempt.update(disposition=outcome.get('disposition', outcome['status']),
-                                   outcome_sha256=digest, evidence=outcome.get('evidence', []))
-                    for name in ('impediment', 'progress'):
-                        if name in outcome:
-                            attempt[name] = outcome[name]
+            if state == 'settled':
+                from .continuity import premature_exit
+                attempt['disposition'] = 'NO_PROGRESS' if premature_exit(item) else 'INTERRUPTED'
+            elif state == 'accepted':
+                outcome, digest = _validate(link, item['assignment'], item['attempt'])
+                attempt.update(disposition=outcome.get('disposition', outcome['status']),
+                               outcome_sha256=digest, evidence=outcome.get('evidence', []))
+                for name in ('impediment', 'progress'):
+                    if name in outcome:
+                        attempt[name] = outcome[name]
             yield attempt
 
 
-def _steps(path):
+def _steps(path, *, parent=None, reserved=()):
     try:
         steps = json.loads(path.read_text())
     except ValueError as exc:
         raise Failure('invalid_steps', 'Use an ordered JSON list of implementation checkpoints') from exc
-    if not isinstance(steps, list) or not 2 <= len(steps) <= 12:
-        raise Failure('invalid_steps', 'Define 2–12 ordered checkpoints including integration')
-    seen = set()
+    limit = 6 if parent else 12
+    if not isinstance(steps, list) or not 2 <= len(steps) <= limit:
+        raise Failure('invalid_steps', f'Define 2–{limit} ordered obligations')
+    seen = set(reserved)
+    obligations = set()
     for step in steps:
         if (not isinstance(step, dict) or set(step) != {'id', 'writes', 'check'}
                 or component(step['id']) in seen or not isinstance(step['check'], str) or not step['check'].strip()
                 or not isinstance(step['writes'], list) or not step['writes']
                 or any(not isinstance(p, str) or not Path(p).parts or Path(p).is_absolute()
-                       or '..' in Path(p).parts or str(Path(p)) != p for p in step['writes'])):
+                       or '..' in Path(p).parts or str(Path(p)) != p or not _progress._product(p)
+                       or '\0' in p for p in step['writes'])):
             raise Failure('invalid_steps', 'Each unique checkpoint needs relative writes and a falsifiable check')
+        if parent:
+            obligation = frozenset(step['writes']), ' '.join(step['check'].split())
+            if obligation in obligations or not all(in_scope(p, parent['writes']) for p in step['writes']):
+                raise Failure('invalid_steps', 'Milestones need distinct checks within the parent write scope')
+            obligations.add(obligation)
         seen.add(step['id'])
-    if steps[-1]['id'] != 'integrate':
+    if not parent and steps[-1]['id'] != 'integrate':
         raise Failure('invalid_steps', 'Last checkpoint must integrate the original behavior')
     return steps
 
@@ -77,9 +92,39 @@ def _next(history, steps, tests):
             continue
         if item.get('restart_step'):
             completed = next(i for i, step in enumerate(steps) if step['id'] == item['restart_step'])
-        if item['disposition'] == 'COMPLETE' and completed < len(steps) and item['step'] == steps[completed]['id']:
+        if (item['disposition'] == 'COMPLETE' and not item.get('milestone')
+                and completed < len(steps) and item['step'] == steps[completed]['id']):
             completed += 1
     return steps[completed] if completed < len(steps) else None
+
+
+def _children(history, step, milestones, tests):
+    """Only an accepted child advances the ordered prefix. A dependency repair invalidates it."""
+    completed = 0
+    last = None
+    for item in history:
+        if item.get('approved_tests') != tests:
+            continue
+        if item.get('restart_step'):
+            # Reopening this completed parent corrects its own contract, not an individual child.
+            completed = len(milestones) if item['restart_step'] == step and 'milestones' in item else 0
+            last = None
+        if (item.get('step') == step and item['disposition'] == 'COMPLETE'
+                and completed < len(milestones) and item.get('milestone') == milestones[completed]):
+            completed += 1
+            last = item
+    return (milestones[completed] if completed < len(milestones) else None), last
+
+
+def _survives(history, tree, paths=None):
+    # Successive children can extend the same file; only its latest accepted bytes must survive.
+    products = {}
+    for item in history:
+        if item['disposition'] in ('COMPLETE', 'PARTIAL') and _evidenced(item):
+            products.update(item['progress']['changed_paths'])
+    if paths is None:
+        paths = products
+    return bool(paths) and all(_progress._file(tree, name)[0] == products[name] for name in paths)
 
 
 def check_settlement(opened, fields, records):
@@ -113,12 +158,13 @@ def check_settlement(opened, fields, records):
 def prepare(opened, brief, metadata, args):
     implementation = metadata['gate'] in ('code', 'final') and metadata['role'] in ('author', 'fixer')
     if not implementation:
-        if args.steps or args.write_scope or args.restart_step:
+        if args.steps or args.milestones or args.write_scope or args.restart_step:
             raise Failure('invalid_steps', 'Only implementation dispatches can specify product writes')
         return []
-    history = [item for item in _history(opened, brief, target=(metadata['gate'], metadata['scope']))
-               if item['launch'] not in ('not_started', 'unclaimed')]
-    if any(item['disposition'] == 'PENDING' for item in history):
+    registered = list(_history(opened, brief, target=(metadata['gate'], metadata['scope']), include_plans=True))
+    history = [item for item in registered if item['launch'] not in ('not_started', 'unclaimed', 'never_launched')]
+    if (any(item['disposition'] == 'PENDING' for item in history)
+            or any(a['launch'] in ('not_started', 'unclaimed') and ('steps' in a or args.steps) for a in registered)):
         raise Failure('objective_pending', 'Reconcile the existing producer before assigning more work')
     writes = args.write_scope
     if history:
@@ -152,15 +198,18 @@ def prepare(opened, brief, metadata, args):
                         a.get('restart_step') == args.restart_step and a.get('approved_tests') == metadata.get('approved_tests')
                         for a in attempts)):
                 raise Failure('invalid_steps', 'Dependency restart already used; continue the current checkpoint')
-    steps = next((item['steps'] for item in history if 'steps' in item), None)
+    plan = next((item for item in registered if 'steps' in item), None)
+    if plan and plan['prerequisite'] != args.prerequisite:
+        raise Failure('objective_changed', 'Continue the original checkpoint objective')
+    steps = plan['steps'] if plan else None
     if args.steps:
         if steps:
             raise Failure('invalid_steps', 'Continue the registered checkpoints; do not replace the plan')
         steps = _steps(args.steps)
+    if args.milestones and (not steps or args.restart_step):
+        raise Failure('invalid_steps', 'Only decompose the current unfinished checkpoint')
     if args.restart_step:
-        if (not steps or args.steps or args.role != 'fixer' or not any(
-                item.get('step') == args.restart_step and item['disposition'] == 'COMPLETE'
-                and item.get('approved_tests') == metadata.get('approved_tests') for item in history)):
+        if not steps or args.steps or args.role != 'fixer':
             raise Failure('invalid_steps', 'Only a fixer may reopen a completed step on the same approved inputs')
         metadata['restart_step'] = args.restart_step
     if steps:
@@ -169,16 +218,39 @@ def prepare(opened, brief, metadata, args):
         pending_step = _next(history, steps, metadata.get('approved_tests'))
         step = pending_step
         if args.restart_step:
-            index = next(i for i, s in enumerate(steps) if s['id'] == args.restart_step)
-            if step and index > steps.index(step):
-                raise Failure('invalid_steps', 'Cannot skip a pending dependency')
+            index = next((i for i, s in enumerate(steps) if s['id'] == args.restart_step), None)
+            if index is None or (pending_step and index >= steps.index(pending_step)):
+                raise Failure('invalid_steps', 'Only reopen checkpoints in the currently verified prefix')
             step = steps[index]
         elif not step:
             step = steps[-1]
-        metadata.update(steps=steps, step=step['id'])
-        writes = step['writes']
-        # A repair invalidates downstream proof, not necessarily downstream code.
-        if args.restart_step or pending_step:
+        metadata.update(steps=steps, step=step['id'], persistence=True,
+                        fresh_after_repair=sorted({e['sha256'] for a in history for e in a.get('evidence', [])}))
+        prior = {}
+        for a in history:
+            for name, hashes in a.get('progress', {}).get('fingerprints', {}).items():
+                prior.setdefault(name, set()).update(hashes.values())
+        if prior:
+            metadata['milestone_exclude'] = {name: sorted(values, key=str) for name, values in prior.items()}
+        plans = {a['step']: a['milestones'] for a in registered if 'milestones' in a}
+        milestones = plans.get(step['id'])
+        if args.milestones:
+            if milestones or not pending_step:
+                raise Failure('invalid_steps', 'Do not replace or nest a checkpoint decomposition')
+            reserved = {s['id'] for s in steps}
+            reserved.update(m['id'] for children in plans.values() for m in children)
+            milestones = _steps(args.milestones, parent=step, reserved=reserved)
+        if milestones:
+            metadata['milestones'] = milestones
+            if pending_step and not args.restart_step:
+                tests = metadata.get('approved_tests')
+                child, last = _children(history, step['id'], milestones, tests)
+                if child:
+                    metadata['milestone'] = child
+                elif last and _current_children(history, metadata, Path(args.root)):
+                    metadata['recheck'] = {'after': last['outcome_sha256']}
+        writes = metadata.get('milestone', step)['writes']
+        if (args.restart_step or pending_step) and 'recheck' not in metadata:
             _repair_proof(history, metadata, Path(args.root))
     return writes
 
@@ -187,19 +259,16 @@ def _repair_proof(history, metadata, tree):
     tests = metadata.get('approved_tests')
     prior = [a for a in history if a.get('approved_tests') == tests and 'step' in a]
     restart = next((i for i in reversed(range(len(prior))) if prior[i].get('restart_step')), None)
-    if not metadata.get('restart_step') and restart is None:
-        return
-    metadata['fresh_after_repair'] = sorted({e['sha256'] for a in history for e in a.get('evidence', [])})
-    if metadata.get('restart_step') or metadata['step'] == prior[restart]['step']:
+    if restart is None or metadata.get('restart_step') or metadata['step'] == prior[restart]['step']:
         return
     repaired = next((a for a in prior[restart:] if a['step'] == prior[restart]['step']
-                     and a['disposition'] == 'COMPLETE'), None)
-    # A successful evidence-only recheck does not replace the product fingerprint.
-    previous = next((a for a in reversed(prior[:restart]) if a['step'] == metadata['step']
-                     and a.get('progress', {}).get('changed_paths')), None)
-    if (repaired and previous and previous['disposition'] in ('COMPLETE', 'PARTIAL')
-            and _evidenced(previous) and all(_progress._file(tree, name)[0] == expected
-                for name, expected in previous['progress']['changed_paths'].items())):
+                     and not a.get('milestone') and a['disposition'] == 'COMPLETE'), None)
+    # Scope eligibility to this unit's product, but use the latest accepted bytes on shared paths.
+    paths = {name for a in prior[:restart] if a['step'] == metadata['step']
+             and a.get('milestone') == metadata.get('milestone')
+             and a['disposition'] in ('COMPLETE', 'PARTIAL') and _evidenced(a)
+             for name in a['progress']['changed_paths']}
+    if repaired and _survives((a for a in prior if a['step'] == metadata['step']), tree, paths):
         metadata['recheck'] = {'after': repaired['outcome_sha256']}
 
 
@@ -210,20 +279,25 @@ def require_integration(history, inputs):
     if latest['disposition'] != 'COMPLETE':
         raise Failure('unaccepted_handoff', 'The latest implementation has not completed')
     if 'steps' in latest:
-        if _next(history, latest['steps'], latest.get('approved_tests')) or latest['step'] != 'integrate':
+        if (latest.get('milestone') or latest['step'] != 'integrate'
+                or _next(history, latest['steps'], latest.get('approved_tests'))):
             raise Failure('integration_required', 'Complete every checkpoint and the integrated behavior before review')
-        evidence = {entry['sha256'] for entry in latest['evidence']}
+        proof = latest.get('progress', {}).get('execution_proof')
+        evidence = set(proof) if proof is not None else {entry['sha256'] for entry in latest['evidence']}
         prior = {e['sha256'] for item in history[:-1] for e in item.get('evidence', [])}
         if not (evidence - prior).intersection(e['sha256'] for e in inputs['evidence']):
             raise Failure('integration_required', 'Bind fresh integrated evidence, not a checkpoint result')
 
 
 def _demonstrated(records, attempts):
+    start = next((i + 1 for i in reversed(range(len(records))) if records[i]['disposition'] == 'reset'), 0)
+    if start:
+        records = records[start:]
     originals = {(a['assignment'], a['attempt']): a for a in attempts if a['disposition'] != 'PENDING'}
     prepared = {(r['assignment'], r['attempt']): r['dispatch'] for r in records if r['disposition'] == 'prepared'}
     for record in records:
         kind = record['disposition']
-        if kind in ('stalled', 'upgraded', 'strategy'):
+        if kind in ('stalled', 'upgraded', 'retained', 'strategy'):
             key = record['assignment'], record['attempt']
             original = originals.get(key)
             if not original or (kind == 'stalled' and original['disposition'] == 'COMPLETE'):
@@ -235,7 +309,7 @@ def _demonstrated(records, attempts):
 
 def _settlement(state, latest):
     for r in reversed(state['records']):
-        if (r['assignment'], r['attempt']) != (latest['assignment'], latest['attempt']):
+        if r['disposition'] == 'reset' or (r['assignment'], r['attempt']) != (latest['assignment'], latest['attempt']):
             continue
         if latest['disposition'] == 'IMPEDIMENT':
             return r if r['disposition'] == 'resolved' and r.get('reason') and r.get('expected') else None
@@ -267,20 +341,26 @@ def _current_partial(item, tree):
     return not _progress._incomplete(current) and current['changed_paths'] == progress['changed_paths']
 
 
+def _current_children(attempts, latest, tree):
+    return _survives((a for a in attempts if a.get('step') == latest['step']
+                      and a.get('approved_tests') == latest.get('approved_tests')), tree)
+
+
 def check_launch(opened, brief, fields):
     if any(h['state'] == 'unknown' for h in holds_at(Path(opened['delivery_root']))):
         raise Failure('objective_held', 'Reconcile unknown effects before launch')
     if not fields.get('progress_from'):
         return
     target = fields['gate'], fields['scope']
-    previous = None
-    for item in _history(opened, brief, target=target):
-        if item['dispatch'] == fields['dispatch']:
-            continue
-        if item['launch'] not in ('not_started', 'unclaimed'):
-            previous = item
-    if not previous or previous.get('outcome_sha256') != fields['progress_from']:
+    attempts = [a for a in _history(opened, brief, target=target)
+                if a['dispatch'] != fields['dispatch'] and a['launch'] not in ('not_started', 'unclaimed')]
+    if not attempts or attempts[-1].get('outcome_sha256') != fields['progress_from']:
         raise Failure('dispatch_stale', 'Continuation no longer follows the accepted original')
+    previous = attempts[-1]
+    if (previous.get('milestones') and previous['disposition'] == 'COMPLETE'
+            and previous.get('approved_tests') == fields.get('approved_tests')
+            and not _current_children(attempts, previous, Path(opened['worktree']))):
+        raise Failure('dispatch_stale', 'Milestone progress changed before launch')
     if fields.get('rejected_by') and fields['rejected_by'] not in _rejections(opened, brief, previous):
         raise Failure('dispatch_stale', 'The review no longer requires this correction')
     if (previous['disposition'] == 'PARTIAL' and previous.get('approved_tests') == fields.get('approved_tests')
@@ -314,7 +394,17 @@ def _decision(attempts, state, opened, brief):
     latest = attempts[-1]
     disposition = latest['disposition']
     next_step = _next(attempts, latest['steps'], latest.get('approved_tests')) if 'steps' in latest else None
-    decision = dict(nextStep=next_step, canBlock=False)
+    decision = dict(nextStep=next_step, canBlock=False,
+                    verifiedMilestones=len({a['milestone']['id'] for a in attempts
+                                            if a.get('milestone') and a['disposition'] == 'COMPLETE'}))
+    if next_step:
+        milestones = next((a['milestones'] for a in attempts if a.get('step') == next_step['id']
+                           and 'milestones' in a), None)
+        decision['canDecompose'] = not milestones
+        if milestones:
+            decision['nextMilestone'], _ = _children(attempts, next_step['id'], milestones, latest.get('approved_tests'))
+    reset = next((r for r in reversed(state['records']) if r['disposition'] == 'reset'), None)
+    resumed = reset and (reset['assignment'], reset['attempt']) == (latest['assignment'], latest['attempt'])
     settlement = _settlement(state, latest)
     pending = state['pending']
     if (disposition == 'PENDING' or state['unknown']
@@ -329,17 +419,22 @@ def _decision(attempts, state, opened, brief):
     elif ((disposition in ('PARTIAL', 'NO_PROGRESS') and not settlement)
           or pending and (pending['assignment'], pending['attempt']) == (latest['assignment'], latest['attempt'])):
         actions = ['settle']
-    elif disposition == 'COMPLETE':
+    elif (disposition == 'COMPLETE' and
+          (not next_step or not latest.get('milestones') or _current_children(attempts, latest, Path(opened['worktree'])))):
         actions = ['review']
         if next_step:
             actions = ['continue']
             decision['progress_from'] = latest['outcome_sha256']
-        elif latest.get('step') == 'integrate' and state['haltEquivalent']:
+        elif latest.get('step') == 'integrate' and (state['haltEquivalent'] or resumed):
             rejection = next(_rejections(opened, brief, latest), None)
             if rejection:
-                # One review correction, independent of any pre-review partial repair.
+                # A new authorized round can correct a rejected integration on the same pin.
+                start = 0
+                if reset:
+                    start = next(i + 1 for i, a in enumerate(attempts) if
+                                 (a['assignment'], a['attempt']) == (reset['assignment'], reset['attempt']))
                 used = any(a.get('rejected_by') and a.get('approved_tests') == latest.get('approved_tests')
-                           for a in attempts)
+                           for a in attempts[start:])
                 if not used:
                     actions = ['repair']
                     decision.update(rejected_by=rejection, restartSteps=[s['id'] for s in latest['steps']],
@@ -366,6 +461,11 @@ def _decision(attempts, state, opened, brief):
             or decision['canBlock'] and 'continue' in actions
             or state['exhausted'] and 'continue' in actions and not decision.get('progress_from')):
         raise Failure('objective_inconsistent', 'Recovery must allow a verified next action or a supported escalation')
+    decision['resetAvailable'] = actions == ['exhausted'] and latest['gate'] in ('code', 'final')
+    if decision['resetAvailable']:
+        decision['resetAction'] = 'request_reset'
+    elif resumed and actions not in (['reconcile'], ['settle']):
+        decision['resetAction'] = 'resume_authorized'
     return dict(decision, actions=actions)
 
 

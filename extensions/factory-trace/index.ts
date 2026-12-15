@@ -269,6 +269,10 @@ export default function (pi: ExtensionAPI) {
         process.exit(1);
       }
       if (ctx.agent.kind !== 'main') return;
+      if (component === 'factory_orchestrator') {
+        const session = ctx.sessionManager.getSessionFile();
+        if (session) process.env.SOFTWARE_FACTORY_OWNER_SESSION = session;
+      }
       const required = component === 'ticket_orchestrator' ? ['herdr_spawn', 'herdr_review_continue', 'factory_telemetry']
         : component === 'factory_orchestrator' ? ['herdr_ticket_spawn', 'factory_telemetry']
         : !dispatch ? []
@@ -289,11 +293,20 @@ export default function (pi: ExtensionAPI) {
   const component = process.env.SOFTWARE_FACTORY_COMPONENT ?? (traceparent ? 'worker' : 'factory_orchestrator');
   installWriteGuard(pi, component);
   installContinuity(pi, factory, component);
-  if (component === 'factory_orchestrator' && process.env.SOFTWARE_FACTORY_CUSTOMER_CHANNEL === 'message') {
-    pi.on('tool_call', event => {
-      if (event.toolName === 'ask') {
-        return { block: true, reason: 'Message-only customer. Ask in your final reply and wait for their response.' };
+  const channel = process.env.SOFTWARE_FACTORY_CUSTOMER_CHANNEL;
+  if (component === 'factory_orchestrator' && (channel === 'message' || channel === 'message-reset')) {
+    pi.on('tool_call', async (event, ctx) => {
+      if (event.toolName !== 'ask') return;
+      if (channel === 'message-reset') {
+        const html = event.input.html;
+        const request = typeof html === 'string' && /^<form><p>Retry request ([a-f0-9]{64})<\/p><p>([\w-]+) \//.exec(html);
+        if (request) {
+          const data = await ticketCommand(ctx.cwd, 'retry', 'reset-form', request[2], '--request', request[1])
+            .catch(() => undefined);
+          if (data?.form === html) return;
+        }
       }
+      return { block: true, reason: 'Message-only customer. Ask in your final reply and wait for their response.' };
     });
   }
   const dispatch = process.env.SOFTWARE_FACTORY_DISPATCH;

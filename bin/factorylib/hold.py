@@ -7,6 +7,7 @@ from ._layout import layout
 from ._records import publish, render
 from .core import Failure, component, load_note
 from .retry import _lock, _root
+from .round import locked
 
 
 def _effect(value):
@@ -102,7 +103,7 @@ def record(args):
         raise Failure("duplicate_effect", "Effect names must be unique per attempt")
     root = _root(args.record, args.root)
     directory = root / "holds"
-    with _lock(directory, create=True):
+    with locked(root), _lock(directory, create=True):
         events = _events(directory)
         if any(event["attempt"] == attempt for event in events):
             raise Failure("attempt_used", "Replay attempt already has an immutable hold record")
@@ -116,7 +117,7 @@ def resolve(args):
         raise Failure("authorization_required", "An explicit authorization is required to resolve a hold")
     root = _root(args.record, args.root)
     directory = root / "holds"
-    with _lock(directory, create=True):
+    with locked(root), _lock(directory, create=True):
         evidence = _evidence(root, args.evidence, args.sha256)
         events = _events(directory)
         holds = {item["attempt"]: item for item in _projection(events, root)}

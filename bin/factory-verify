@@ -52,6 +52,12 @@ def arguments():
     return parser.parse_args()
 
 
+def _journal_digest(project, run_id):
+    journal = project / '.sdlc/orchestrations' / run_id / 'factory/factory-run.md'
+    if journal.is_file() and journal.resolve() == journal:
+        return delivery.digest(journal)
+
+
 def execute(args, run):
     m, history = ex.load(run)
     project = Path(m['project'])
@@ -64,7 +70,8 @@ def execute(args, run):
         assessment = json.loads(args.assessment.read_text())
         if not isinstance(assessment, dict):
             raise ValueError('expected assessment object')
-        if assessment.get('verdict') == 'PASS' or (scenario is ex.gateway and assessment.get('recovery') == 'PASS'):
+        gateway = scenario in (ex.gateway, ex.incremental, ex.reset)
+        if assessment.get('verdict') == 'PASS' or (gateway and assessment.get('recovery') == 'PASS'):
             if not {'launch', 'started', 'observation', 'accepted_checkout'} <= kinds:
                 raise ValueError('missing launch, customer request, observation or acceptance')
             accepted = next(e for e in reversed(history) if e['kind'] == 'accepted_checkout')
@@ -83,11 +90,14 @@ def execute(args, run):
             if checkout not in live.checkouts(project) or ex.git(checkout, 'rev-parse', 'HEAD') != accepted['revision'] or ex.git(checkout, 'status', '--porcelain'):
                 raise ValueError('delivery changed since acceptance')
             verify_build(project, history)
-            if scenario in (ex.interruption, ex.rejection, ex.orphan, ex.gateway) and assessment.get('recovery') != 'PASS':
+            if scenario in (ex.incremental, ex.reset) and (not accepted.get('journal_sha256')
+                    or accepted['journal_sha256'] != _journal_digest(project, m['id'])):
+                raise ValueError('Expected the final pinned handoff at product acceptance')
+            if (gateway or scenario in (ex.interruption, ex.rejection, ex.orphan)) and assessment.get('recovery') != 'PASS':
                 raise ValueError('Qualification requires demonstrated recovery')
             if scenario is ex.ambiguous:
                 delivery.current(m, checkout)
-            if scenario is ex.gateway:
+            if gateway:
                 proof = scenario.verify(run, m, history, checkout)
                 if isinstance(assessment.get('evidence'), list) and assessment['evidence']:
                     assessment['evidence'].append(proof)
@@ -124,8 +134,11 @@ def execute(args, run):
         if ex.git(checkout, 'status', '--porcelain'):
             raise ValueError('accept the committed delivery on a clean worktree')
         ex.git(checkout, 'ls-files', '--error-unmatch', scenario.SCRIPT)
+        pin = {}
+        if scenario in (ex.incremental, ex.reset):
+            pin['journal_sha256'] = _journal_digest(project, m['id'])
         result = acceptance.accept(run, scenario, checkout)
-        event(run, 'accepted_checkout', checkout=str(checkout), evidence_sha256=hashlib.sha256((run / result['evidence']).read_bytes()).hexdigest(), **result)
+        event(run, 'accepted_checkout', checkout=str(checkout), evidence_sha256=hashlib.sha256((run / result['evidence']).read_bytes()).hexdigest(), **pin, **result)
         return result
     if action == 'observe':
         if 'launch' not in kinds or not 0 <= args.seconds <= 300:

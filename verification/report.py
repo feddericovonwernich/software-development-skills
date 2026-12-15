@@ -103,7 +103,8 @@ def _coordinator_metrics(run, manifest, launch, ledger):
                   wall_seconds=_elapsed({"time": manifest["created"]}, ledger[-1]) if ledger else None)
     if not launch or launch.get("project") != str(project):
         return result
-    root = project / ".software-factory/verification-sessions" / manifest["id"]
+    root = (Path(launch["session_dir"]) if manifest.get("scenario") == "reset"
+            else project / ".software-factory/verification-sessions" / manifest["id"])
     if root.resolve() != root or not root.is_dir():
         return result
     files = list(root.rglob("*.jsonl"))

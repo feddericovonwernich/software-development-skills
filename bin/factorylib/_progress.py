@@ -1,8 +1,10 @@
 """Observe scoped worktree changes without treating them as approval."""
 
 import hashlib
+from io import BytesIO
 import os
 from pathlib import Path, PurePosixPath
+import re
 import stat
 
 from .core import Failure, load_note
@@ -15,6 +17,12 @@ _SAFE_STOPS = ('access', 'authorization', 'uncertain_effects', 'conflicting_requ
 _CATEGORIES = ('missing_input', 'invalid_input', 'environment', 'dependency',
                *_SAFE_STOPS, 'capability', 'unknown', 'missing_deliverable')
 _IMPEDIMENT_FIELDS = ('category', 'operation', 'observation', 'impact', 'resolution')
+_HANDOFFS = ('dependency_repair', 'resource_limit', 'authorized_pause')
+# A conservative churn check, not a substitute for reviewing the changed behavior.
+_C_STYLE = ('.c', '.cc', '.cpp', '.h', '.hpp', '.js', '.jsx', '.mjs', '.ts', '.tsx', '.java', '.go', '.rs')
+_C_TRIVIA = re.compile(rb'''("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)'''
+                       rb'''|(?<!\S)//.*|/\*.*?\*/|\s+''')
+_EMPTY = hashlib.sha256(b'').hexdigest()
 
 
 def implementation(fields):
@@ -38,7 +46,31 @@ def _candidates(root, head, writes):
     return {name for name in changed if _product(name)}
 
 
-def _file(root, name, git_hash=None):
+def _fingerprint(name, lines):
+    if name.endswith(('.py', '.pyi', '.pyw')):
+        import ast
+        raw = b''.join(lines)
+        try:
+            module = ast.parse(raw)
+            if not module.body:
+                return None
+            return hashlib.sha256(ast.dump(module).encode()).hexdigest()
+        except (SyntaxError, ValueError, RecursionError):
+            # A partial file can be invalid; keep its exact bytes until it parses.
+            return hashlib.sha256(raw).hexdigest()
+    c_style = name.endswith(_C_STYLE)
+    digest = hashlib.sha256()
+    for line in lines:
+        if c_style:
+            line = _C_TRIVIA.sub(lambda match: match[1] or b' ', line).strip()
+        if line.strip():
+            digest.update(line.rstrip())
+            digest.update(b'\n')
+    value = digest.hexdigest()
+    return value if value != _EMPTY else None
+
+
+def _file(root, name, git_hash=None, *, fingerprints=None):
     target = root / name
     if target.parent.resolve() != target.parent:
         return None, None  # Never read through a symlinked directory.
@@ -62,16 +94,22 @@ def _file(root, name, git_hash=None):
         content.update(chunk)
         if oid:
             oid.update(chunk)
+        return chunk
 
     if mode == '120000':
         update(link)
+        if fingerprints is not None:
+            fingerprints[name] = content.hexdigest()
     else:
         fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, 'rb') as source:
             if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
                 raise Failure('invalid_progress', 'Product path changed during capture')
-            for chunk in iter(lambda: source.read(128 * 1024), b''):
-                update(chunk)
+            if fingerprints is not None:
+                fingerprints[name] = _fingerprint(name, map(update, source))
+            else:
+                for chunk in iter(lambda: source.read(128 * 1024), b''):
+                    update(chunk)
     return {'mode': mode, 'sha256': content.hexdigest()}, (mode, oid.hexdigest()) if oid else None
 
 
@@ -152,9 +190,13 @@ def baseline(root, metadata, writes):
     head = git(root, 'rev-parse', '--verify', 'HEAD', check=False)
     head = head.stdout.strip() if head.returncode == 0 else None
     try:
-        dirty = {name: _file(root, name)[0] for name in sorted(_candidates(root, head, writes))}
+        fingerprints = {} if metadata.get('persistence') else None
+        dirty = {name: _file(root, name, fingerprints=fingerprints if not writes or in_scope(name, writes) else None)[0]
+                 for name in sorted(_candidates(root, head, writes))}
         metadata['progress_baseline'] = {'head': head, 'writes': writes, 'dirty': dirty,
                                          'protected': _approved(root, metadata)}
+        if fingerprints is not None:
+            metadata['progress_baseline']['fingerprints'] = fingerprints
     except (OSError, UnicodeError) as exc:
         raise Failure('invalid_progress', 'Cannot capture the dispatch baseline') from exc
 
@@ -176,10 +218,14 @@ def observe(root, dispatch, evidence, publication_inputs=()):
     try:
         candidates = _candidates(root, head, writes) | dirty.keys()
         original = {name: entry for name, entry in _tree(root, head) if name in candidates}
-        captures = {(PurePosixPath(item['path']).name, item.get('sha256')) for item in evidence}
+        fingerprints = {} if dispatch.get('persistence') else None
+        if fingerprints is not None:
+            progress['fingerprints'] = {}
         for name in sorted(candidates - protected.keys()):
             previous = original.get(name)
-            after, oid = _file(root, name, ('sha1' if len(head) == 40 else 'sha256') if previous else None)
+            scoped = not writes or in_scope(name, writes)
+            after, oid = _file(root, name, ('sha1' if len(head) == 40 else 'sha256') if previous else None,
+                               fingerprints=fingerprints if scoped else None)
             if name in dirty:
                 unchanged = after == dirty[name]
             elif previous:
@@ -188,11 +234,18 @@ def observe(root, dispatch, evidence, publication_inputs=()):
                 unchanged = after is None
             if unchanged:
                 continue
-            if writes and not in_scope(name, writes):
+            if not scoped:
                 progress['outside_scope'].append(name)
-            elif name not in publication_inputs and not (
-                    after and (PurePosixPath(name).name, after['sha256']) in captures):
+            elif name not in publication_inputs:
                 progress['changed_paths'][name] = after
+                if fingerprints is not None:
+                    before = base['fingerprints'].get(name)
+                    if previous and name not in dirty:
+                        from .closure import _git
+                        blob = _git(root, 'cat-file', 'blob', previous[1])
+                        before = (hashlib.sha256(blob).hexdigest() if previous[0] == '120000'
+                                  else _fingerprint(name, BytesIO(blob)))
+                    progress['fingerprints'][name] = {'before': before, 'after': fingerprints.get(name)}
         inputs['changed_paths'] = [name for name in sorted(protected) if _file(root, name)[0] != protected[name]]
     except (Failure, OSError, UnicodeError):
         progress['error'] = 'observation_failed'
@@ -239,6 +292,41 @@ def _needs_change(dispatch, evidence):
     return not any(e.get('sha256') not in excluded for e in evidence)
 
 
+def _require_eligible(tree, dispatch, fields, disposition, impediment, progress, evidence, sources):
+    from ._publication import execution_proof
+
+    def reject(reason):
+        raise Failure('continuation_required', 'Continue the current assignment. ' + reason)
+
+    if disposition == 'IMPEDIMENT':
+        if not _substantiated(impediment, evidence):
+            reject('Describe a concrete impediment and retain diagnostics, or report an explicit unsuccessful attempt.')
+        if impediment['category'] in _SAFE_STOPS:
+            return
+    if disposition == 'NO_PROGRESS' and 'disposition' not in fields:
+        reject('Report NO_PROGRESS explicitly with diagnostic evidence.')
+    if disposition == 'PARTIAL':
+        handoff = fields.get('handoff')
+        if (not isinstance(handoff, dict) or handoff.keys() != {'category', 'reason'}
+                or handoff['category'] not in _HANDOFFS or not isinstance(handoff['reason'], str)
+                or len(handoff['reason'].split()) < 2):
+            reject('PARTIAL requires a concrete handoff: dependency_repair, resource_limit or authorized_pause.')
+    advance = disposition in ('COMPLETE', 'PARTIAL')
+    if advance:
+        if _incomplete(progress):
+            reject('Restore approved inputs and resolve changes outside the checkpoint scope.')
+        if disposition == 'PARTIAL' or not dispatch.get('recheck') or progress['changed_paths']:
+            excluded = dispatch.get('milestone_exclude', {})
+            if not any(pair['before'] != pair['after'] and pair['after'] not in excluded.get(name, ())
+                       for name, pair in progress['fingerprints'].items()):
+                reject('Make a substantive scoped product change, not a cosmetic edit or reversion.')
+    proof = execution_proof(tree, dispatch, evidence, progress, sources, fresh=advance)
+    if not proof:
+        reject('Retain fresh execution output in scratch_dir, separate from source and outcome text.' if advance
+               else 'Retain diagnostic evidence in scratch_dir, separate from source and outcome text.')
+    progress['execution_proof'] = proof
+
+
 def publish_fields(tree, dispatch, fields, sources=()):
     status = fields.get('status')
     impediment = _impediment(fields)
@@ -248,12 +336,15 @@ def publish_fields(tree, dispatch, fields, sources=()):
         raise Failure('invalid_outcome', 'Status and assignment disposition conflict')
     if impediment and disposition != 'IMPEDIMENT':
         raise Failure('invalid_impediment', 'Report impediments with the IMPEDIMENT disposition')
+    if 'handoff' in fields and disposition != 'PARTIAL':
+        raise Failure('invalid_outcome', 'Handoff is only valid for PARTIAL')
     evidence = fields.get('evidence', [])
     if not isinstance(evidence, list):
         raise Failure('invalid_evidence', 'Evidence must be a list of retained references')
     refs = [item for item in evidence if isinstance(item, dict) and isinstance(item.get('path'), str)]
-    requires_change = _needs_change(dispatch, refs)
-    publication_inputs = set()
+    from ._publication import worktree_input
+    publication_inputs = {name for ref in refs
+                          if (name := worktree_input(ref, authored_only=dispatch.get('persistence')))}
     for source in sources:
         path = Path(source).resolve()
         if path.is_relative_to(tree):
@@ -264,13 +355,17 @@ def publish_fields(tree, dispatch, fields, sources=()):
     changed = bool(progress['changed_paths'])
     if disposition == 'COMPLETE' and progress['outside_scope']:
         raise Failure('outside_scope', 'Completion cannot include changes outside the assigned write scope')
-    if disposition == 'IMPEDIMENT' and not _substantiated(impediment, evidence):
-        disposition = 'NO_PROGRESS'
-    elif disposition == 'COMPLETE' and (_stale_proof(dispatch, refs) or requires_change and not changed or
-                                       'progress_baseline' in dispatch and _incomplete(progress)):
-        disposition = 'PARTIAL' if changed else 'NO_PROGRESS'
-    elif disposition == 'PARTIAL' and not (changed or evidence and not requires_change):
-        disposition = 'NO_PROGRESS'
+    if dispatch.get('persistence'):
+        _require_eligible(tree, dispatch, fields, disposition, impediment, progress, evidence, sources)
+    else:
+        requires_change = _needs_change(dispatch, refs)
+        if disposition == 'IMPEDIMENT' and not _substantiated(impediment, evidence):
+            disposition = 'NO_PROGRESS'
+        elif disposition == 'COMPLETE' and (_stale_proof(dispatch, refs) or requires_change and not changed or
+                                           'progress_baseline' in dispatch and _incomplete(progress)):
+            disposition = 'PARTIAL' if changed else 'NO_PROGRESS'
+        elif disposition == 'PARTIAL' and not (changed or evidence and not requires_change):
+            disposition = 'NO_PROGRESS'
     fields.update(disposition=disposition, status='COMPLETE' if disposition == 'COMPLETE' else 'BLOCKED',
                   progress=progress)
     if impediment:
@@ -285,7 +380,7 @@ def validate(tree, dispatch, outcome, accepted):
         raise Failure('invalid_outcome', 'Status and assignment disposition conflict')
     if disposition == 'IMPEDIMENT' and not _substantiated(_impediment(outcome), outcome.get('evidence')):
         raise Failure('invalid_impediment', 'Impediment is not substantiated')
-    if disposition != 'COMPLETE':
+    if disposition != 'COMPLETE' and not (dispatch.get('persistence') and disposition == 'PARTIAL'):
         return
     if 'progress_baseline' not in dispatch:
         if implementation(dispatch):
