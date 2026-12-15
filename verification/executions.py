@@ -182,9 +182,17 @@ def releases(m, checkout, root, *, historical=(), interrupted=None):
             continue
         info = delivery.factory(checkout, 'execution', 'inspect', path)
         expected = 'retired' if path == interrupted else 'released'
+        publication = row.get('handoff', row).get('outcome_sha256')
+        if not publication and path != interrupted:
+            # resume-check validated the settlement; rejection is not acceptance.
+            settlement = delivery.note(path + '.settled.md')
+            publication = settlement['rejected_sha256']
+            if (not publication or settlement['claim_sha256'] != info['claim_sha256']
+                    or settlement['receipt_sha256'] != info['receipt_sha256']):
+                raise ValueError('Rejected publication differs from the released execution')
         if (info['state'] != expected or info['generation'] != row['attempt'] or info['record'] != brief['record']
                 or info['run'] != m['id'] or info['execution_id'] in executions or info['worktree'] != str(checkout)
-                or info['outcome_sha256'] != row.get('handoff', row).get('outcome_sha256')):
+                or info['outcome_sha256'] != publication):
             raise ValueError('Expected unique released execution for every new accepted publication')
         executions[info['execution_id']] = path
     _implementation(rows, interrupted, historical)
