@@ -78,6 +78,33 @@ def _matches(ref, expected):
         return False
 
 
+def _live_session(pane, row, refs):
+    ref = reference(row)
+    if _matches(ref, refs):
+        return True
+    # An empty OMP session advertises its future transcript before the first prompt.
+    # Only the foreground launch argument can corroborate that pending identity.
+    if not ref or ref[0] != 'path' or 'path' in refs or 'id' not in refs:
+        return False
+    path = Path(ref[1])
+    if not path.name.endswith('_' + refs['id'] + '.jsonl'):
+        return False
+    if path.resolve() != path or os.path.lexists(path):
+        return None
+    try:
+        proc = subprocess.run(['herdr', 'pane', 'process-info', '--pane', pane], capture_output=True,
+                              timeout=2, check=True)
+        info = json.loads(proc.stdout)['result']['process_info']
+        foreground, = info['foreground_processes']
+        if (info['pane_id'] == pane and foreground['name'] == 'omp' and foreground['cwd'] == row['cwd']
+                and [arg for arg in foreground['argv'] if arg.startswith('--session-id')]
+                == ['--session-id=' + refs['id']]):
+            return True
+    except (KeyError, TypeError, ValueError, AttributeError, OSError, subprocess.SubprocessError):
+        return None
+    return None
+
+
 def _shell_only(pane, row):
     if row.get('agent') or row.get('agent_session'):
         return False
@@ -100,7 +127,13 @@ def locate(view, original, refs=None, cwd=None):
     panes, agents = view
     pane = original
     if refs:
-        matches = [key for key, row in agents.items() if _matches(reference(row), refs)]
+        matches = []
+        for key, row in agents.items():
+            match = _live_session(key, row, refs)
+            if match is None:
+                return 'unknown', original
+            if match:
+                matches.append(key)
         if not matches and (original not in panes or original not in agents and _shell_only(original, panes[original])):
             return 'missing', original
         if len(matches) != 1:

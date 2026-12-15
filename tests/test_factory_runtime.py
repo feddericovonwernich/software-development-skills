@@ -40,6 +40,19 @@ class RuntimeTest(StructuredHerdr, HandoffFixture):
         self.assertEqual(moved['session'], {'id': 'worker-session'})
         self.factory(*self.reserve, status=1)
 
+    def test_pending_transcript_needs_matching_foreground_launch(self):
+        path = self.root / 'pending_worker-session.jsonl'
+        worker = dict(self.moved, agent_session=dict(self.moved['agent_session'], kind='path', value=str(path)))
+        self.assertEqual(self.inspect(worker)['state'], 'unknown')
+        proc = dict(name='omp', cwd=str(self.root), argv=['omp', '--session-id=other'])
+        worker['process_info'] = dict(pane_id=worker['pane_id'], foreground_processes=[proc])
+        self.assertEqual(self.inspect(worker)['state'], 'unknown')
+        proc['argv'][1] = '--session-id=worker-session'
+        self.assertEqual(self.inspect(worker)['pane'], worker['pane_id'])
+        self.assertEqual(self.inspect(worker, self.worker)['state'], 'unknown')
+        path.write_text('{"type":"session","id":"other"}\n')
+        self.assertEqual(self.inspect(worker)['state'], 'unknown')
+
     def test_vf062(self):
         other = agent('w1:p2', 'other-session', 'counter', 'done', self.root)
         self.assertEqual(self.inspect(other)['state'], 'unknown')
