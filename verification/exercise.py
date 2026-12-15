@@ -11,10 +11,10 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from verification import acceptance, ambiguous, bugfix, feature, interruption, orphan, rejection, wordcount
+from verification import acceptance, ambiguous, bugfix, feature, interruption, ledger, orphan, rejection, wordcount
 from verification.core import event, events, now
 
-SCENARIOS = {'wordcount': wordcount, 'bugfix': bugfix, 'feature': feature,
+SCENARIOS = {'wordcount': wordcount, 'bugfix': bugfix, 'feature': feature, 'ledger': ledger,
              'ambiguous': ambiguous, 'interruption': interruption, 'rejection': rejection, 'orphan': orphan}
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / '.sdlc/verifications'
@@ -91,6 +91,17 @@ def build(project):
     return result
 
 
+def install_bundle(project, revision):
+    with tempfile.TemporaryDirectory() as tmp:
+        archive = Path(tmp) / 'snapshot.tar'
+        subprocess.run(['git', '-C', ROOT, 'archive', '-o', archive, revision, 'bin', 'deploy', 'extensions',
+                        'docs', 'skills/software-development', 'obsidian-vault'], check=True)
+        with tarfile.open(archive) as snapshot:
+            snapshot.extractall(tmp, filter='data')
+        subprocess.run([Path(tmp) / 'bin/install-software-factory', 'install', project, '--source', tmp],
+                       check=True, stdout=subprocess.DEVNULL)
+
+
 def install(run, m):
     project = Path(m['project'])
     if project.is_symlink() or any(project.iterdir()):
@@ -103,14 +114,7 @@ def install(run, m):
             (project / name).write_text(text, encoding='utf-8')
         git(project, 'add', *scenario.FILES)
         git(project, 'commit', '-qm', f'Add {scenario.SCRIPT} and unit tests')
-    with tempfile.TemporaryDirectory() as tmp:
-        archive = Path(tmp) / 'snapshot.tar'
-        subprocess.run(['git', '-C', ROOT, 'archive', '-o', archive, m['candidate'], 'bin', 'deploy', 'extensions',
-                        'docs', 'skills/software-development', 'obsidian-vault'], check=True)
-        with tarfile.open(archive) as snapshot:
-            snapshot.extractall(tmp, filter='data')
-        subprocess.run([Path(tmp) / 'bin/install-software-factory', 'install', project, '--source', tmp],
-                       check=True, stdout=subprocess.DEVNULL)
+    install_bundle(project, m['candidate'])
     (project / '.gitignore').write_text('/.sdlc/\n/.software-factory/\n/.omp/\n__pycache__/\n')
     git(project, 'add', '.gitignore', 'obsidian-vault')
     git(project, 'commit', '-qm', 'Install planning policies')

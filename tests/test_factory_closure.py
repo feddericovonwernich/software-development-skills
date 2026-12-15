@@ -1918,6 +1918,9 @@ class FactoryClosureTest(HandoffFixture):
         for scope, base, head in (('slice-01', self.base, self.first), ('slice-02', self.first, self.head)):
             before = self.bind(scope + '-baseline', base, f'{base} setup passed; expected count missing\n')
             after = self.bind(scope + '-candidate', head, f'{head} setup and behavior passed\n')
+            assertion = self.retain(scope + '-test.py', 'assert count([]) == 0\n' if scope == 'slice-02'
+                                    else 'assert count([1]) == 1\n')
+            before[0].update(artifact=[assertion], technical_artifact=assertion['path'])
             rounds.append(self.review('tests', scope, inputs=before))
             if scope == 'slice-01':
                 producer = self.factory('round', 'create', self.record, 'code', '1', '--scope', scope,
@@ -2241,13 +2244,23 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.assertFalse(outcome.exists())
         self.assertFalse(report.exists())
 
+    def block_for_unconfirmed_replay(self, transition):
+        transition('Blocked', status=1)
+        self.factory(*self.block, status=1, violation='recovery_required')
+        self.factory('hold', 'record', self.record, 'unconfirmed-replay', '--effect', 'demo')
+        transition('Blocked')
+        handoff = self.factory(*self.block)
+        proof = self.retain('replay-resolution.log', 'No submission occurred')
+        self.factory('hold', 'resolve', self.record, 'unconfirmed-replay', '--authorized',
+                     '--evidence', proof['path'], '--sha256', proof['sha256'])
+        return handoff
+
     def test_rejected_producer_cannot_take_ownership(self):
         _, _, _, _, outcome, assignment, transition = self.blocked_factory()
         original = self.publish(self.round, 'author', self.capture_evidence(self.round), accept=False, reserve=True)
         self.factory('dispatch', 'settle', original.with_name('dispatch.md'), '--authorized', '--reject-incomplete',
                      '--writer-inactive', '--digest', digest(original), '--reason', 'Missing replay')
-        transition('Blocked')
-        self.factory(*self.block)
+        self.block_for_unconfirmed_replay(transition)
         replacement = assignment(2, 'worker-author', resume_outcome_sha256=digest(outcome))
         self.factory('run', 'handover', self.record, '--attempt', '2', '--owner', 'worker-author',
                      '--dispatch-sha256', digest(replacement), status=1, violation='review_independence')
@@ -2257,8 +2270,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         pending = self.factory('dispatch', 'prepare', self.round, 'author', '--assignment', 'pending',
                                '--writer', 'worker', '--attempt', '1', '--body', self.block_body)
         self.factory('dispatch', 'reserve', pending['dispatch'], '--digest', pending['sha256'])
-        transition('Blocked')
-        handoff = self.factory(*self.block)
+        handoff = self.block_for_unconfirmed_replay(transition)
         manifest = planning / 'schedule.json'
         item = dict(id='DEM-T-001', status='Blocked', queue=None, confirmed=True, planning_verified=True,
                     active=False, pi_authorized=False, dependencies=[], writes=[str(ticket)], effects=['demo'])

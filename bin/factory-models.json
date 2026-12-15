@@ -2,5 +2,6 @@
   "factoryOrchestrator": "openai-codex/gpt-6.2-sol",
   "ticketOrchestrator": "openai-codex/gpt-6.1-terra",
   "architecture": "openai-codex/gpt-6.1-terra",
-  "worker": "openai-codex/gpt-6-luna"
+  "worker": "openai-codex/gpt-6-luna",
+  "retryUpgradeModel": "openai-codex/gpt-6.2-sol"
 }

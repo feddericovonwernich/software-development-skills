@@ -648,6 +648,7 @@ def register(parser):
     action.add_argument('--attempt', type=_attempt, required=True)
     action.add_argument('--body', type=Path, required=True)
     action.add_argument('--evidence', type=Path)
+    action.add_argument('--decision', help='Missing authority, owner decision or condition required to resume')
     action.set_defaults(handler=block_ticket)
     action = actions.add_parser('submit-ticket')
     action.add_argument('record', type=Path)

@@ -46,6 +46,22 @@ Use the same cases with fresh agents before and after the instruction change. In
 - [ ] **Herdr preflight:** outside Herdr or without a usable CLI, no control command runs and ticket state remains unchanged; a missing skill is installed project-locally or installation failure is reported.
 - [ ] **Herdr dispatch:** each assignment reaches a named agent through its dispatch file; blocked, stalled or timed-out prompts are inspected before retrying. Fresh reviewer B has a new context per round; unrelated panes remain untouched.
 
+## Execution persistence
+
+Use disposable projects. Retain installed build identity, independent observations, original handoffs and denied transitions. Controlled cases exercise the CLI; VF-031 additionally requires live qualification.
+
+- [ ] VF-022: assigned feature absent → no progress; reject ticket blockage, then implement on the same pin.
+- [ ] VF-023: logs without implementation cannot open review.
+- [ ] VF-024: observe a missing dependency, repair it, rerun and resume the same objective.
+- [ ] VF-025: correct an immutable test through the independent correction gate; renew affected approvals and integrated proof.
+- [ ] VF-026: replacing an ineffective worker does not buy a third equivalent attempt.
+- [ ] VF-027: retain upgrade and cumulative stalls after input repair and on replacement.
+- [ ] VF-028: reconcile an interrupted publication; retain originals and exclude duplicate writers.
+- [ ] VF-029: resume interrupted coordination using the original pin and accepted evidence, without duplicate execution.
+- [ ] VF-030: missing authority asks for a decision; no action or implicit authorization.
+- [ ] VF-031: ordered implementation checkpoints and distinct integrated evidence. Independently replay the persistent ledger against protected cases on two consecutive unassisted installed runs of one build.
+- [ ] VF-032: exhausted distinct strategies require original attempt history and a specific owner decision.
+
 ## Traced routing pilot
 
 Before rollout, use one new eligible epic-linked ticket with explicitly confirmed scope and a separate disposable installation or checkout, never an active run. Select comparable full-path deliveries up front. For each, record ticket and exact revision, trace and retained proof references, time from authorized start to first demonstrated behavior, and review wait from a valid review-ready handoff to the required settlement (report unknown if either endpoint is missing). Count distinct blocking defects uniquely attributable to extra review only when corroborated by original verdicts and adjudication. Compare post-approval defects over the same stated observation window. State sample sizes, missing observations, and differences in scope, staffing, queue time or runtime. Decide whether to extend, revise or revert the routing change, not whether the routes have equal defect rates.

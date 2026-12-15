@@ -1,6 +1,6 @@
 """Ticket readiness inspection and authorized transitions."""
 
-import fcntl
+from contextlib import nullcontext
 import os
 from pathlib import Path
 import re
@@ -167,6 +167,50 @@ def validate(args, identity_only=False):
     return result({'id': identifier, 'path': str(path), 'delivery_ready': not violations}, judgment_required=('Assess scenario coverage, scope ownership, sibling overlap, confirmation, demo replay ownership and verification target authorization.',), violations=violations)
 
 
+def _blocking_pin(root, ticket, recovery):
+    from ._layout import _helper, layout
+    from .journal import _open
+
+    assigned = os.environ.get('SOFTWARE_FACTORY_DELIVERY_RECORD')
+    runs = root / _helper['RUNS']
+    if runs.resolve() != runs:
+        raise Failure('unsafe_path', 'Expected a canonical planning run directory')
+    record = None
+    # Only inspect the exact planning locator, never search delivery trees or rank runs by age.
+    for run in runs.iterdir() if runs.is_dir() else ():
+        if recovery and run.name != recovery['successor']:
+            continue
+        factory = run / 'factory'
+        directory = factory / ticket
+        if run.is_symlink() or factory.is_symlink() or directory.is_symlink():
+            continue
+        candidate = directory / 'delivery.json'
+        if not os.path.lexists(candidate):
+            continue
+        index = factory / 'factory-run.md'
+        layout('factory', run.name, ticket, index)
+        if not candidate.is_file():
+            raise Failure('invalid_layout', 'Expected a regular planning delivery record')
+        journal = _open(index, {'run': run.name}, allow_legacy=True)
+        if journal:
+            history = journal[2].get(ticket)
+            if not history or history[-1].get('record') != str(candidate):
+                raise Failure('dispatch_identity', 'Delivery record differs from the planning journal')
+            if history[-1].get('handoff', {}).get('outcome_status') == 'COMPLETE':
+                continue
+        if record:
+            raise Failure('dispatch_identity', 'Reconcile multiple planning pins for this ticket')
+        record = str(candidate)
+    if record and assigned and assigned != record:
+        raise Failure('dispatch_identity', 'Use the pinned planning delivery record')
+    if not (record or assigned):
+        return None
+    opened = layout('open', record or assigned)
+    if opened['ticket'] != ticket or opened['planning_root'] != str(root):
+        raise Failure('dispatch_identity', 'Use the pinned ticket and planning checkout')
+    return opened
+
+
 def transition(args):
     if not args.authorize or not args.reason or not args.reason.strip():
         raise Failure('authorization_required', 'Explicit authorization and a reason are required')
@@ -179,9 +223,10 @@ def transition(args):
         raise Failure('invalid_recovery', 'Return to the authorized successor planning branch')
     if path.is_symlink() or path.absolute() != path.resolve():
         raise Failure('unsafe_path', 'Ticket path must not contain symlinks')
-    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+    from .round import locked
+    opened = _blocking_pin(args.root, identifier, recovery) if args.to == 'Blocked' else None
+    delivery = locked(Path(opened['delivery_root'])) if opened else nullcontext()
+    with delivery, locked(folder):
         original = path.read_bytes()
         metadata, body = load_note(path)
         old = metadata.get('status')
@@ -193,6 +238,15 @@ def transition(args):
             raise Failure('invalid_transition', 'Requested ticket transition is not permitted')
         if args.to == 'Blocked' and args.reason not in body:
             raise Failure('blocker_missing', 'Record the blocker reason in the ticket body before blocking')
+        if opened:
+            from .objective import require_blockable
+            brief = Path(opened['ticket_run'])
+            if brief.is_symlink() or not brief.is_file():
+                raise Failure('brief_missing', 'Expected the original delivery brief')
+            fields, _ = load_note(brief)
+            if fields.get('record') != opened['record']:
+                raise Failure('dispatch_identity', 'Delivery brief differs from the planning pin')
+            require_blockable(opened, fields, args.reason)
         if args.to == 'In Progress' and not args.preflight:
             raise Failure('preflight_required', 'Explicit capability preflight attestation is required')
         args.resume = old in ('In Progress', 'Blocked')
@@ -245,8 +299,6 @@ def transition(args):
                 temporary.unlink(missing_ok=True)
         return result({'id': identifier, 'path': str(path), 'from': old, 'to': args.to,
                        'reason': args.reason}, judgment_required=checked['judgment_required'])
-    finally:
-        os.close(fd)
 
 
 def register(parser):

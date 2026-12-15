@@ -105,6 +105,19 @@ test.each(['author', 'fixer', 'planner', 'verifier'])('%s only gets assignment o
   await expect(call('assignment_context')).rejects.toThrow('No active');
 });
 
+test('unfinished work and structured safety stops use the blocked transport', async () => {
+  const { call } = worker('author');
+  const prefix = ['assignment', 'block', pin];
+  for (const disposition of ['PARTIAL', 'NO_PROGRESS']) {
+    expect(await call('submit_outcome', { body, disposition })).toEqual([...prefix, '--disposition', disposition]);
+  }
+  const impediment = { category: 'authorization', operation: 'Publish a release', observation: 'No owner approval',
+    impact: 'Release cannot proceed', resolution: 'Ask the release owner' };
+  expect(await call('report_blocker', { body, impediment, evidence_refs: ['logs/approval'] }))
+    .toEqual([...prefix, '--impediment', JSON.stringify(impediment), '--evidence-ref', 'logs/approval']);
+  await expect(call('report_blocker', { body, impediment: { ...impediment, resolution: ' ' } })).rejects.toThrow();
+});
+
 test('reviewers publish only verdicts; evidence sources are exclusive', async () => {
   const { names, call } = worker('reviewer');
   expect(names).toEqual(['factory_assignment_context', 'factory_capture_evidence', 'factory_submit_verdict']);

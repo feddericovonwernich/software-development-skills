@@ -11,6 +11,10 @@ The factory is the only user-facing coordinator. It owns intake, confirmation, s
 
 Here `factory` means `.software-factory/bin/factory` from the project root, or `<factory-source>/bin/factory` from a source checkout; it is not assumed on PATH. Put `--root ROOT` before the domain. Commands return JSON `ok`, `violations`, `judgment_required`, `data` and exit 0 on success, 1 on failure, 2 on usage errors. Stop affected work on nonzero exit or violations and resolve applicable judgment independently. Mechanical success is not authority, confirmation, attribution, semantic review or approval.
 
+## Persistence
+
+At a settled boundary use `factory --root PLANNING_ROOT continuity factory RUN` and the pinned `factory --root WORKTREE objective inspect RECORD`. Apply the [objective recovery rules](../sdlc-orchestrator/workflow.md#keep-the-objective-active) before accepting blockage. For actionable work, reconcile originals and have the current owner execute the next safe action now; if that owner is gone, use the authorized same-pin recovery path. Do not just relay a worker's recommendation or return missing implementation to the user. Preserve legitimate waits, requested pauses, authority questions and uncertain effects; never send another launch to resolve ambiguity. Return a concrete decision, not an open-ended request to continue.
+
 ## Intake, capability and ownership
 
 When the approved implementation workspace is the existing repository root, use `project check` and `project init` with `--reuse-root` in that checkout. No second implementation folder or planning worktree is needed for bootstrap. Keep the ticket's delivery worktree separate.

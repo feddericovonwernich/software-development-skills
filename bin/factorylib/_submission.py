@@ -1,6 +1,8 @@
 """Dispatch-bound worker operations; publication stays in artifact."""
 
+import argparse
 import hashlib
+import json
 import os
 import re
 from pathlib import Path
@@ -101,7 +103,22 @@ def _submit(args):
         raise Failure('invalid_evidence', 'Complete work requires retained evidence')
     fields = {key: dispatch[key] for key in (*_IDENTITY, 'approved_inputs', 'approved_tests') if key in dispatch}
     fields.update(status='COMPLETE' if args.operation == 'complete' else 'BLOCKED', evidence=evidence)
-    return _publish_outcome(root, paths, fields, body, retry=True)
+    if args.operation == 'block':
+        if args.disposition:
+            fields['disposition'] = args.disposition
+        if args.impediment is not None:
+            fields['impediment'] = args.impediment
+    return _publish_outcome(root, paths, fields, body, tree=args.root, sources=(args.body,), retry=True)
+
+
+def _impediment_json(value):
+    try:
+        impediment = json.loads(value)
+        if not isinstance(impediment, dict):
+            raise ValueError
+        return impediment
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError('Expected an impediment JSON object') from exc
 
 
 def register(actions):
@@ -115,3 +132,6 @@ def register(actions):
             action.add_argument('--body', type=Path, required=True)
             action.add_argument('--evidence', dest='evidence_file', type=Path, action='append', default=[])
             action.add_argument('--evidence-ref', action='append', default=[])
+        if operation == 'block':
+            action.add_argument('--disposition', choices=('PARTIAL', 'IMPEDIMENT', 'NO_PROGRESS'))
+            action.add_argument('--impediment', type=_impediment_json, metavar='JSON')

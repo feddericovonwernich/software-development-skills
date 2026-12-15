@@ -114,6 +114,23 @@ Reviewers call `factory_review_source` with a `review_sources` ID (for example `
 "$F" --root "$WORKTREE" assignment block "$DISPATCH" --body blocker.md
 ```
 
+### Execution objectives
+
+`objective inspect RECORD [PREREQUISITE]` projects accepted attempts, evidence, retry decisions, retained capability, permitted next actions and any remaining checkpoint. The original dispatch and publication receipt, not terminal text, identify the work. `BLOCKED` on a worker transport does not change ticket status. An interrupted launch has no invented outcome.
+
+For a useful unfinished change use `assignment block DISPATCH --disposition PARTIAL --body FILE --evidence LOG`. For a genuine impediment use `assignment block DISPATCH --body FILE --impediment '{"category":"dependency","operation":"compile","observation":"local module unavailable","impact":"cannot run assertions","resolution":"restore pinned dependency"}' --evidence LOG`. Categories: `missing_input`, `invalid_input`, `environment`, `dependency`, `access`, `authorization`, `conflicting_requirements`, `uncertain_effects`, `capability`, `unknown`, `missing_deliverable`. Never perform an unauthorized operation to get evidence. A missing deliverable or unsupported claim is no progress. Captured paths and log digests are facts, not proof of technical sufficiency.
+
+For example, give `dispatch prepare` this `--steps` file once, then keep the same prerequisite through each accepted checkpoint and the final independently reviewed decision:
+
+```json
+[
+  {"id":"storage","writes":["store.py"],"check":"Reload persisted records in a second process"},
+  {"id":"integrate","writes":["cli.py"],"check":"Exercise the original CLI against persistent data"}
+]
+```
+
+No path grants authority over protected inputs. Each step depends on all earlier steps. Use `continuity delivery RECORD` in the delivery checkout or `continuity factory RUN` in the planning checkout for read-only lifecycle observations. See the [recovery rules](../skills/software-development/sdlc-orchestrator/workflow.md#keep-the-objective-active) for settlement, repair and escalation.
+
 ### Publication integrity
 
 The CLI retains a sibling `.receipt.json` before publishing each worker outcome or verdict. Handoff checks compare assignment, producer, operation, dispatch digest, original digest and evidence. After interruption the assigned writer can retry the same dispatch and identical submission. Never amend an original, adopt an unreceipted file or regenerate historical receipts. Finish existing runs on their original installed version.

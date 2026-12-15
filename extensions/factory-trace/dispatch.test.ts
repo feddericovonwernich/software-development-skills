@@ -7,6 +7,7 @@ import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-ho
 import { context, trace } from '@opentelemetry/api';
 import { TracerProvider } from '@opentelemetry/sdk-trace';
 import factory from './index';
+import { retryUpgradeModel } from '../../bin/factory-models.json';
 import { z } from 'zod';
 
 const saved = { ...process.env };
@@ -141,7 +142,7 @@ test('herdr_spawn checks structured identity and round before reserving a worker
     data('retry', 'record', record, 'review', '--assignment', `prior-${n}`, '--attempt', n, '--disposition', 'stalled');
   }
   data('retry', 'record', record, 'review', '--assignment', 'code-b', '--attempt', '1', '--disposition', 'upgraded',
-    '--model', 'local/reasoner', '--prior-model', 'local/small', '--authorizer', 'owner', '--policy', 'approved',
+    '--model', retryUpgradeModel, '--prior-model', 'local/small', '--authorizer', 'owner', '--policy', 'approved',
     '--reason', 'Two inconclusive reviews', '--expected', 'Identify the missing criterion');
   const reviewer = data('dispatch', 'prepare', review.round, 'fresh-b', '--assignment', 'code-b',
     '--attempt', '1', '--writer', 'reviewer-b', '--body', instructions, '--prerequisite', 'review');
@@ -155,7 +156,7 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   expect(environment).toContain(`SOFTWARE_FACTORY_AUDIT_SHA256=${packet.audit_sha256}`);
   const commands = external.filter(args => args[2] === 'run');
   expect(commands[0]![4]).not.toContain('--model=');
-  expect(commands[1]![4]).toContain('--model=local/reasoner');
+  expect(commands[1]![4]).toContain(`--model=${retryUpgradeModel}`);
   const messages = external.filter(args => args[2] === 'prompt').map(args => args[4]);
   expect(messages[0]).toContain(`factory_assignment_context for ${dispatch}. Create or edit the work files`);
   expect(messages[1]).toContain(`factory_assignment_context for ${reviewer.dispatch}. Review only`);

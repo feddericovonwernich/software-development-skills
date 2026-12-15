@@ -78,6 +78,10 @@ def block_ticket(args):
         if _launch(ticket['dispatch'], expected) != (True, False):
             raise Failure('launch_claim_invalid', 'Expected the original matching ticket launch claim')
         fields = _fields(ticket, evidence)
+        from .objective import require_blockable
+        require_blockable(opened, brief, args.decision)
+        if args.decision:
+            fields['decision'] = args.decision
         link = _report(opened, brief, fields, body)
         fields.update(report=str(root / link['path']), report_sha256=link['sha256'])
         digest = publish_or_recover(Path(ticket['outcome']), render(fields, body))
@@ -93,6 +97,7 @@ def validate_blocked_link(opened, ticket, link, report):
     expected = _fields(ticket, report.get('evidence'))
     if (any(report.get(k) != v or outcome.get(k) != v for k, v in expected.items())
             or report.get('preflight_ticket_sha256') != outcome.get('preflight_ticket_sha256')
+            or report.get('decision') != outcome.get('decision')
             or outcome.get('report') != str(path) or outcome.get('report_sha256') != link['sha256']
             or body != load_note(path)[1]):
         raise Failure('invalid_resume', 'Ticket outcome does not match the current blocked report and launch')

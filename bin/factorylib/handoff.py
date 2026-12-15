@@ -5,6 +5,7 @@ import json
 from pathlib import Path, PurePosixPath
 import re
 
+from . import _progress
 from ._layout import layout
 from ._publication import verify_receipt
 from .artifact import _assignment
@@ -199,6 +200,9 @@ def _validate(path, assignment, attempt, worktree=None):
             if status == 'COMPLETE' and not evidence:
                 raise Failure('invalid_evidence', 'Complete work requires retained evidence')
         verify_receipt(entry, metadata, digest)
+        if identity['role'] not in _REVIEWERS:
+            dispatch, _ = load_note(Path(paths['dispatch']))
+            _progress.validate(tree, dispatch, metadata, 'outcome_sha256' in entry)
         return metadata, digest
     except (OSError, UnicodeError, KeyError, StopIteration, TypeError) as exc:
         raise Failure('invalid_handoff', 'Cannot validate assignment handoff') from exc

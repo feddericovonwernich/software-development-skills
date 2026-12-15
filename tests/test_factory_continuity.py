@@ -1,0 +1,253 @@
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from test_factory_handoff import HandoffFixture, digest, metadata
+import test_factory_journal as journal_fixture
+from test_factory_run_layout import RUN
+
+
+def bind(dispatch, pane, session):
+    dispatch = Path(dispatch)
+    claim = Path(str(dispatch) + '.launch.json')
+    host = Path(str(dispatch) + '.launch.host.json')
+    host.write_text(json.dumps(dict(pane=pane, workspace=pane.split(':')[0], id=session,
+                                    claim_sha256=digest(claim), dispatch_sha256=digest(dispatch))))
+    return claim, host
+
+
+def agent(pane, session, writer, status, cwd):
+    fingerprint = hashlib.sha256(json.dumps([writer, pane], separators=(',', ':')).encode()).hexdigest()[:12]
+    return dict(pane_id=pane, workspace_id=pane.split(':')[0], name=f'{writer[:19]}-{fingerprint}',
+                cwd=str(cwd), agent_status=status,
+                agent_session=dict(source='herdr:omp', agent='omp', kind='id', value=session))
+
+
+class StructuredHerdr:
+    def install_snapshot(self):
+        bin_dir = Path(self.enterContext(TemporaryDirectory(prefix='continuity-herdr-')))
+        self.snapshot = bin_dir / 'snapshot.json'
+        herdr = bin_dir / 'herdr'
+        herdr.write_text(f'''#!{sys.executable}
+import json, pathlib, sys
+args = sys.argv[1:]
+assert args in [['pane', 'list'], ['agent', 'list']], args
+snapshot = json.loads(pathlib.Path(__file__).with_name('snapshot.json').read_text())
+key = 'panes' if args[0] == 'pane' else 'agents'
+print(json.dumps({{'result': {{key: snapshot[key]}}}}))
+''')
+        herdr.chmod(0o700)
+        self.enterContext(patch.dict(os.environ, HERDR_ENV='1', PATH=f'{bin_dir}:{os.environ["PATH"]}'))
+
+    def observe(self, *agents, extra_panes=()):
+        self.snapshot.write_text(json.dumps(dict(agents=agents, panes=[*agents, *extra_panes])))
+
+
+class WorkerContinuityTest(StructuredHerdr, HandoffFixture):
+    initial_gate = 'final'
+
+    def test_vf028_retains_claim_until_explicit_settlement(self):
+        self.install_snapshot()
+        self.enterContext(patch.dict(os.environ, SOFTWARE_FACTORY_DELIVERY_RECORD=str(self.record), HERDR_PANE_ID='w1:p1'))
+        body = self.root / 'dispatch-body.md'
+        body.write_text('Produce AC1.')
+        prepared = self.factory('dispatch', 'prepare', self.round, 'author', '--assignment', 'ac1',
+                                '--attempt', '1', '--writer', 'author', '--body', body)
+        dispatch, outcome = (prepared[key] for key in ('dispatch', 'outcome'))
+        reserve = ('dispatch', 'reserve', dispatch, '--digest', prepared['sha256'])
+        self.factory(*reserve)
+        claim, host = bind(dispatch, 'w1:p2', 'worker-session')
+        original_claim, original_host = claim.read_bytes(), host.read_bytes()
+        own = agent('w1:p1', 'owner-session', 'orchestrator', 'idle', self.root)
+
+        def inspect():
+            data = self.factory('continuity', 'delivery', self.record)
+            self.assertEqual(claim.read_bytes(), original_claim)
+            self.assertEqual(host.read_bytes(), original_host)
+            return data, data['workers'][0]
+
+        for status, expected in [('working', 'waiting'), ('blocked', 'blocked'), ('done', 'attention')]:
+            self.observe(own, agent('w1:p2', 'worker-session', 'author', status, self.root))
+            delivery, worker = inspect()
+            self.assertEqual(delivery['state'], expected)
+            self.assertEqual(worker['state'], 'interrupted' if status == 'done' else status)
+            self.assertEqual(worker['publication'], 'missing')
+        self.assertEqual(worker['action'], 'reconcile_publication')
+        self.assertEqual(delivery['recovery_command'], ['objective', 'inspect', str(self.record)])
+        self.factory(*reserve, status=1)
+
+        receipt = Path(outcome + '.receipt.json')
+        receipt.write_text('Committed before interruption')
+        self.assertEqual(inspect()[1]['publication'], 'partial')
+        self.observe(own, agent('w1:p2', 'replacement-session', 'author', 'done', self.root))
+        self.assertEqual(inspect()[1]['state'], 'unknown')
+        self.observe(own, agent('w2:p2', 'worker-session', 'author', 'done', self.root))
+        self.assertEqual(inspect()[1]['state'], 'unknown')
+        self.observe(own, extra_panes=[dict(pane_id='w1:p2', workspace_id='w1')])
+        self.assertEqual(inspect()[1]['state'], 'unknown')
+        self.observe(own)
+        self.assertEqual(inspect()[1]['state'], 'missing')
+        with patch.dict(os.environ, HERDR_ENV='0'):
+            self.assertEqual(inspect()[1]['state'], 'unknown')
+        self.factory('dispatch', 'settle', dispatch, '--authorized', '--writer-inactive',
+                     '--digest', digest(receipt), '--reason', 'Controlled lost pane; writer independently checked inactive')
+        self.assertEqual(inspect()[1]['publication'], 'retired')
+        self.factory(*reserve, status=1)
+
+    def test_only_receipted_unaccepted_original_is_ready(self):
+        self.install_snapshot()
+        self.enterContext(patch.dict(os.environ, SOFTWARE_FACTORY_DELIVERY_RECORD=str(self.record), HERDR_PANE_ID='w1:p1'))
+        evidence = self.capture_evidence(self.round)
+        fields, body = self.root / 'fields.json', self.root / 'body.md'
+        fields.write_text(json.dumps(dict(writer='worker-author', status='COMPLETE', evidence=[evidence])))
+        body.write_text('Implemented the zero count for an empty run list.')
+        prepared = self.factory('dispatch', 'prepare', self.round, 'author', '--assignment', 'author-1',
+                                '--attempt', '1', '--writer', 'worker-author', '--body', body)
+        dispatch, outcome = prepared['dispatch'], Path(prepared['outcome'])
+        self.factory('dispatch', 'reserve', dispatch, '--digest', prepared['sha256'])
+        bind(dispatch, 'w1:p2', 'worker-session')
+        (self.root / 'summary.py').write_text('def summary(runs):\n    return len(runs)\n')
+        self.factory('artifact', 'publish', self.record, outcome.relative_to(self.delivery), '--fields', fields, '--body', body)
+        own = agent('w1:p1', 'owner-session', 'orchestrator', 'idle', self.root)
+        sender = agent('w1:p2', 'worker-session', 'worker-author', 'done', self.root)
+        read = ('continuity', 'delivery', self.record)
+        self.observe(own)
+        observed = self.factory(*read)['workers'][0]
+        self.assertEqual((observed['state'], observed.get('action')), ('settled', 'validate_handoff'), observed)
+        self.assertNotIn('wake', observed)
+        self.observe(own, sender)
+        receipt = Path(str(outcome) + '.receipt.json')
+        observed = self.factory(*read)['workers'][0]
+        self.assertEqual(observed['wake']['outcome_sha256'], digest(outcome))
+        self.assertEqual(observed['wake']['receipt_sha256'], digest(receipt))
+        original = receipt.read_bytes()
+        receipt.unlink()
+        self.assertEqual(self.factory(*read)['workers'][0]['publication'], 'invalid')
+        receipt.write_bytes(original)
+        self.factory('handoff', 'accept', self.round, 'author-1', '1', '--digest', digest(outcome), '--writer', 'worker-author')
+        self.assertEqual(self.factory(*read)['workers'][0]['publication'], 'accepted')
+
+
+class TicketContinuityTest(StructuredHerdr, HandoffFixture):
+    # Reuse the real managed journal fixture without inheriting its unrelated tests.
+    fixture = journal_fixture.CoordinatorJournalTest
+    git, cli, save, start = fixture.git, fixture.cli, fixture.save, fixture.start
+    ticket = fixture.ticket
+
+    def setUp(self):
+        self.fixture.setUp(self)
+        self.install_snapshot()
+
+    def test_vf029_same_pin_wait_interrupt_and_handoff(self):
+        prepared = self.start()
+        pin = self.cli(*self.pin)
+        record = Path(pin['record'])
+        own = agent('w1:p1', 'factory-session', 'factory', 'idle', self.root)
+        reserve = ('assignment', 'reserve-ticket', self.factory, RUN, self.ticket,
+                   '--attempt', '1', '--digest', prepared['sha256'])
+        self.observe(own)
+        command = ('continuity', 'factory', RUN)
+        self.assertEqual(self.cli(*command)['tickets'][0]['state'], 'prepared')
+        self.cli(*reserve)
+        claim, host = bind(pin['dispatch'], 'w2:p1', 'ticket-session')
+        self.assertEqual(self.cli(*command)['tickets'][0]['state'], 'unknown')
+        with patch.object(self, 'root', self.worktree):
+            opened = self.cli('run', 'init', RUN, self.ticket, '--factory-run', self.factory, '--owner', 'original')
+        self.cli('ticket', 'transition', 'demo', self.ticket, '--to', 'In Progress', '--authorize',
+                 '--preflight', '--reason', 'Approved summary design')
+        delivery = Path(opened['delivery_root'])
+        with patch.object(self, 'root', self.worktree):
+            self.cli('run', 'route', record, '--mode', 'full', '--predecessor', 'absent',
+                     '--reason', 'No existing summary executable')
+            round_file = Path(self.cli('round', 'create', record, 'architecture', '1',
+                                       '--binding', 'a' * 64, '--decision', 'Design summary counts')['round'])
+            worker = self.cli('dispatch', 'prepare', round_file, 'author', '--assignment', 'design',
+                              '--attempt', '1', '--writer', 'designer', '--body', self.body)
+            launch = ('dispatch', 'reserve', worker['dispatch'], '--digest', worker['sha256'])
+            self.cli(*launch)
+            worker_claim, worker_host = bind(worker['dispatch'], 'w2:p2', 'design-session')
+            design = self.root / 'design.md'
+            design.write_text('Count entries with len(runs); an empty list returns zero.')
+            destination = (round_file.parent / 'evidence/design.md').relative_to(delivery)
+            evidence = self.cli('evidence', 'capture', record, design, destination)
+            fields = self.root / 'fields.json'
+            fields.write_text(json.dumps(dict(writer='designer', status='COMPLETE', evidence=[evidence])))
+            outcome = Path(worker['outcome'])
+            self.cli('artifact', 'publish', record, outcome.relative_to(delivery), '--fields', fields, '--body', design)
+        sender = agent('w2:p2', 'design-session', 'designer', 'done', self.worktree)
+        originals = {p: p.read_bytes() for p in (claim, host, record, self.factory, worker_claim, worker_host,
+                                                Path(worker['dispatch']), outcome, Path(str(outcome) + '.receipt.json'),
+                                                delivery / destination)}
+
+        def observe(status):
+            self.observe(own, sender, *([agent('w2:p1', 'ticket-session', 'original', status, self.worktree)] if status else []))
+            data = self.cli(*command)
+            self.assertEqual(data['coordinator'], 'idle')
+            for path, before in originals.items():
+                self.assertEqual(path.read_bytes(), before)
+            return data['tickets'][0]
+
+        self.assertEqual(observe('working')['state'], 'working')
+        self.assertEqual(observe('blocked')['state'], 'blocked')
+        self.assertEqual(observe('done')['action'], 'reconcile_same_pin')
+        interrupted = observe(None)
+        self.assertEqual((interrupted['state'], interrupted['record'], interrupted['attempt']), ('interrupted', str(record), 1))
+        self.assertEqual(interrupted['action'], 'reconcile_same_pin')
+        pending, = interrupted['delivery']['workers']
+        self.assertEqual(pending['publication'], 'ready')
+        self.assertNotIn('wake', pending)
+        self.cli(*reserve, status=1)
+        observe('idle')
+        with patch.object(self, 'root', self.worktree):
+            self.cli(*launch, status=1)
+            resumed = self.cli('run', 'resume-check', record, status=1, violation='outcome_missing')
+            self.assertEqual((resumed['record'], resumed['owner']), (str(record), 'original'))
+            inspection = self.cli('continuity', 'delivery', record)
+            self.assertEqual((inspection['coordinator_pane'], inspection['coordinator_session']),
+                             ('w2:p1', {'id': 'ticket-session'}))
+            ready, = inspection['workers']
+            self.assertEqual(ready['wake']['outcome_sha256'], digest(outcome))
+            self.assertEqual(ready['action'], 'validate_handoff')
+            identity = (round_file, ready['assignment'], str(ready['attempt']))
+            validated = self.cli('handoff', 'validate', *identity)
+            self.assertEqual(validated['outcome']['evidence'], [evidence])
+            self.cli('handoff', 'accept', *identity, '--writer', ready['writer'], '--digest', validated['sha256'])
+            accepted, = metadata(round_file)['assignments']
+            self.assertEqual(accepted['outcome_sha256'], digest(outcome))
+            checked = self.cli('run', 'resume-check', record)
+            self.assertEqual(checked['ownership'], resumed['ownership'])
+            self.assertEqual(checked['rounds'][0]['assignments'][0]['launchState'], 'accepted')
+            self.assertEqual(list(delivery.rglob('*.launch.json')), [worker_claim])
+            self.assertEqual(list(record.parent.glob('*.launch.json')), [claim])
+        settled, = observe('idle')['delivery']['workers']
+        self.assertEqual(settled['publication'], 'accepted')
+        self.assertNotIn('wake', settled)
+        self.assertIsNone(settled['action'])
+
+        identity = (self.factory, RUN, self.ticket)
+        self.cli('question', 'create', *identity, '--assignment', pin['assignment'],
+                 '--writer', 'original', '--body', self.body)
+        waiting = observe('idle')
+        self.assertEqual((waiting['state'], waiting['delivery']['questions']), ('blocked', [1]))
+        self.assertNotIn('action', waiting)
+        self.cli('question', 'answer', *identity, '1', '--assignment', pin['assignment'],
+                 '--writer', pin['writer'], '--body', self.body)
+        self.assertEqual(observe('idle')['state'], 'idle')
+
+        self.cli('ticket', 'transition', 'demo', self.ticket, '--to', 'Blocked', '--authorize',
+                 '--reason', 'Missing baseline')
+        with patch.object(self, 'root', self.worktree):
+            self.cli('assignment', 'block-ticket', record, '--attempt', '1', '--body', self.body)
+        handoff = observe('done')
+        self.assertEqual((handoff['state'], handoff['action'], handoff['outcome_status']),
+                         ('handoff_ready', 'inspect_ticket_handoff', 'BLOCKED'))
+        self.assertNotIn('wake', handoff)
+        self.save(self.inspection, *self.inspect)
+        self.cli(*self.accept)
+        self.assertEqual(self.cli(*command)['tickets'][0]['state'], 'blocked')
+        self.assertEqual(claim.read_bytes(), originals[claim])
+        self.assertEqual(record.read_bytes(), originals[record])

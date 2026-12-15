@@ -156,7 +156,8 @@ PI = (TICKET.replace('DEM-T-001', 'DEM-PI-001').replace('version: 1.4', 'version
 
 def ticket_project(root):
     folder = project(root)
-    shutil.copytree(FACTORY.parents[1] / 'obsidian-vault/tickets-system/templates', folder.parent / 'templates')
+    templates = Path(__file__).resolve().parents[1] / 'obsidian-vault/tickets-system/templates'
+    shutil.copytree(templates, folder.parent / 'templates')
     return folder
 
 

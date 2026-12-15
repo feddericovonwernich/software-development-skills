@@ -5,7 +5,7 @@ import json
 from pathlib import Path, PurePosixPath
 import re
 
-from . import _submission
+from . import _progress, _submission
 from ._layout import layout
 from ._records import publish, render
 from .core import Failure, load_note
@@ -164,6 +164,9 @@ def _publish_report(opened, relative, fields, body):
     index, brief_body = load_note(brief)
     validate_history(index)
     check_report_fields(fields, index)
+    if fields['status'] == 'BLOCKED':
+        from .objective import require_blockable
+        require_blockable(opened, index, fields.get('decision'))
     current_report(opened, index, publishing=True)
     links = index.setdefault('reports', [])
     owner = index['ownership'][-1]['owner'] if index.get('ownership') else index['owner']
@@ -233,7 +236,7 @@ def _publish(args):
     if report:
         with locked(root):
             return _publish_report(opened, relative, fields, body)
-    return _publish_outcome(root, paths, fields, body)
+    return _publish_outcome(root, paths, fields, body, tree=args.root, sources=(args.fields, args.body))
 
 
 def _verdict(args):
@@ -264,8 +267,8 @@ def _verdict(args):
     return _publish_outcome(root, paths, fields, body, retry=True)
 
 
-def _publish_outcome(root, paths, fields, body, *, retry=False):
-    from .handoff import _REVIEWERS, _validate_verdict
+def _publish_outcome(root, paths, fields, body, *, tree=None, sources=(), retry=False):
+    from .handoff import _REVIEWERS, _evidence, _validate_verdict
     _submission.check_worker(fields, paths)
     target = Path(paths['outcome'])
     if fields['role'] in _REVIEWERS:
@@ -281,7 +284,12 @@ def _publish_outcome(root, paths, fields, body, *, retry=False):
     try:
         with locked(Path(paths['round']).parent):
             _submission.active(paths)
-            if fields['role'] in _REVIEWERS and fields['verdict'] == 'APPROVED':
+            if fields['role'] not in _REVIEWERS:
+                dispatch, _ = load_note(Path(paths['dispatch']))
+                if 'impediment' in fields:
+                    _evidence(fields.get('evidence', []), root)
+                _progress.publish_fields(tree, dispatch, fields, sources)
+            elif fields['verdict'] == 'APPROVED':
                 from .handoff import bound_evidence, check_approval_evidence
                 check_approval_evidence(fields, bound_evidence(paths, root))
             text = render(fields, body)
@@ -297,6 +305,8 @@ def _publish_outcome(root, paths, fields, body, *, retry=False):
               'status': fields.get('status'), 'sha256': hashlib.sha256(text.encode('utf-8')).hexdigest()}
     if fields['role'] in _REVIEWERS:
         result['verdict'] = fields['verdict']
+    else:
+        result.update({key: fields[key] for key in ('disposition', 'progress', 'impediment') if key in fields})
     return result
 
 
