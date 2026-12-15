@@ -116,15 +116,22 @@ def _children(history, step, milestones, tests):
     return (milestones[completed] if completed < len(milestones) else None), last
 
 
-def _survives(history, tree, paths=None):
-    # Successive children can extend the same file; only its latest accepted bytes must survive.
-    products = {}
-    for item in history:
-        if item['disposition'] in ('COMPLETE', 'PARTIAL') and _evidenced(item):
-            products.update(item['progress']['changed_paths'])
-    if paths is None:
-        paths = products
-    return bool(paths) and all(_progress._file(tree, name)[0] == products[name] for name in paths)
+def _survives(history, tree, steps, paths):
+    # Scope eligibility to the unit, but any later checkpoint may have extended a shared file.
+    if not paths:
+        return False
+    for item in reversed(history):
+        if (item.get('steps') != steps or item['disposition'] not in ('COMPLETE', 'PARTIAL')
+                or not _evidenced(item)):
+            continue
+        changes = item['progress']['changed_paths']
+        for name in paths.intersection(changes):
+            if _progress._file(tree, name)[0] != changes[name]:
+                return False
+            paths.remove(name)
+        if not paths:
+            return True
+    return False
 
 
 def check_settlement(opened, fields, records):
@@ -244,32 +251,55 @@ def prepare(opened, brief, metadata, args):
             metadata['milestones'] = milestones
             if pending_step and not args.restart_step:
                 tests = metadata.get('approved_tests')
-                child, last = _children(history, step['id'], milestones, tests)
+                child, _ = _children(history, step['id'], milestones, tests)
                 if child:
                     metadata['milestone'] = child
-                elif last and _current_children(history, metadata, Path(args.root)):
-                    metadata['recheck'] = {'after': last['outcome_sha256']}
         writes = metadata.get('milestone', step)['writes']
-        if (args.restart_step or pending_step) and 'recheck' not in metadata:
-            _repair_proof(history, metadata, Path(args.root))
+        if pending_step and not args.restart_step:
+            after = _recheck_after(history, metadata, Path(args.root))
+            if after:
+                metadata['recheck'] = {'after': after}
     return writes
 
 
-def _repair_proof(history, metadata, tree):
-    tests = metadata.get('approved_tests')
-    prior = [a for a in history if a.get('approved_tests') == tests and 'step' in a]
-    restart = next((i for i in reversed(range(len(prior))) if prior[i].get('restart_step')), None)
-    if restart is None or metadata.get('restart_step') or metadata['step'] == prior[restart]['step']:
+def _recheck_after(history, metadata, tree):
+    """Reuse surviving product bytes, never the earlier proof or completed position."""
+    tests, step = metadata.get('approved_tests'), metadata['step']
+    if metadata.get('milestones') and not metadata.get('milestone'):
+        child, last = _children(history, step, metadata['milestones'], tests)
+        if child:
+            return
+        if last:
+            return last['outcome_sha256'] if _current_children(history, metadata, tree) else None
+
+    # An explicit restart must actually correct its own contract. A later partial
+    # can supply that change, even if intervening attempts produced no progress.
+    dependency = repaired = None
+    paths = set()
+    source = None
+    for item in history:
+        same_tests = item.get('approved_tests') == tests
+        if same_tests and item.get('restart_step'):
+            if item['restart_step'] == step:
+                source = None
+                paths.clear()
+            repaired = None
+            dependency = item['restart_step']
+        if (dependency and same_tests and item.get('step') == dependency and dependency != step
+                and item['disposition'] == 'COMPLETE' and not item.get('milestone')):
+            repaired = item['outcome_sha256']
+        if (item.get('steps') == metadata['steps'] and item.get('step') == step
+                and item.get('milestone') == metadata.get('milestone')
+                and item['disposition'] in ('COMPLETE', 'PARTIAL') and _evidenced(item)):
+            source = item
+            paths.update(item['progress']['changed_paths'])
+    if not source:
         return
-    repaired = next((a for a in prior[restart:] if a['step'] == prior[restart]['step']
-                     and not a.get('milestone') and a['disposition'] == 'COMPLETE'), None)
-    # Scope eligibility to this unit's product, but use the latest accepted bytes on shared paths.
-    paths = {name for a in prior[:restart] if a['step'] == metadata['step']
-             and a.get('milestone') == metadata.get('milestone')
-             and a['disposition'] in ('COMPLETE', 'PARTIAL') and _evidenced(a)
-             for name in a['progress']['changed_paths']}
-    if repaired and _survives((a for a in prior if a['step'] == metadata['step']), tree, paths):
-        metadata['recheck'] = {'after': repaired['outcome_sha256']}
+    if not repaired and source.get('approved_tests') == tests:
+        if source['disposition'] != 'PARTIAL' or not _current_partial(source, tree):
+            return
+    if _survives(history, tree, metadata['steps'], paths):
+        return repaired or source['outcome_sha256']
 
 
 def require_integration(history, inputs):
@@ -342,18 +372,31 @@ def _current_partial(item, tree):
 
 
 def _current_children(attempts, latest, tree):
-    return _survives((a for a in attempts if a.get('step') == latest['step']
-                      and a.get('approved_tests') == latest.get('approved_tests')), tree)
+    step, milestones = latest['step'], latest['milestones']
+    child, _ = _children(attempts, step, milestones, latest.get('approved_tests'))
+    # A pending sibling may still need repairs. Only bind paths credited to the
+    # verified prefix, including the original product behind evidence-only rechecks.
+    verified = milestones[:milestones.index(child)] if child else milestones
+    paths = {name for a in attempts if a.get('steps') == latest['steps'] and a.get('step') == step
+             and (a.get('milestone') in verified or not child and not a.get('milestone'))
+             and a['disposition'] in ('COMPLETE', 'PARTIAL') and _evidenced(a)
+             for name in a['progress']['changed_paths']}
+    return _survives(attempts, tree, latest['steps'], paths)
 
 
 def check_launch(opened, brief, fields):
     if any(h['state'] == 'unknown' for h in holds_at(Path(opened['delivery_root']))):
         raise Failure('objective_held', 'Reconcile unknown effects before launch')
-    if not fields.get('progress_from'):
+    if not fields.get('progress_from') and not fields.get('recheck'):
         return
     target = fields['gate'], fields['scope']
     attempts = [a for a in _history(opened, brief, target=target)
                 if a['dispatch'] != fields['dispatch'] and a['launch'] not in ('not_started', 'unclaimed')]
+    if (fields.get('recheck') and fields.get('persistence')
+            and _recheck_after(attempts, fields, Path(opened['worktree'])) != fields['recheck']['after']):
+        raise Failure('dispatch_stale', 'The product backing this recheck changed before launch')
+    if not fields.get('progress_from'):
+        return
     if not attempts or attempts[-1].get('outcome_sha256') != fields['progress_from']:
         raise Failure('dispatch_stale', 'Continuation no longer follows the accepted original')
     previous = attempts[-1]

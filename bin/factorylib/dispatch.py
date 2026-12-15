@@ -217,11 +217,12 @@ def prepare(args):
                 body += f"\n\nCheckpoint: {step['id']}. Parent acceptance: {step['check']}\n"
                 if 'milestone' in metadata:
                     body += f"Complete only the assigned milestone: {unit['id']}. The parent requires separate verification.\n"
-                elif 'recheck' in metadata:
-                    body += 'Reverify the original contract with fresh evidence; unchanged working code need not be edited.\n'
+                if 'recheck' in metadata:
+                    body += 'Reverify this unit with fresh evidence; unchanged working code need not be edited.\n'
                 body += (f"Write only {writes}. Verify: {unit['check']}\n"
-                         "Continue while actionable. Retain fresh execution evidence; PARTIAL requires a verified "
-                         "intermediate result and an eligible handoff. NO_PROGRESS requires diagnostic evidence.\n")
+                         "Submit COMPLETE with fresh execution evidence when this unit passes, even if later "
+                         "checkpoints remain. Continue while actionable. PARTIAL requires a verified intermediate "
+                         "result and a specific reason this unit cannot finish. NO_PROGRESS requires diagnostic evidence.\n")
             if fields['gate'] in ('code', 'final') and args.role in ('author', 'fixer'):
                 body += ('\nImplement the assigned behavior. Its absence is not a missing prerequisite. '
                          'Retain actual check results. Report partial work or a specific impediment if unsafe '

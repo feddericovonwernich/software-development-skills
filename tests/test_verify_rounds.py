@@ -40,7 +40,7 @@ class RoundQualificationTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'missing launch'):
                 exercise.command('report', assessment=assessment)
 
-    def test_accepted_children_require_fresh_parent_and_integration(self):
+    def _implemented(self):
         worker = test_factory_objective.ObjectiveTest()
         self.addCleanup(worker.doCleanups)
         worker.setUp()
@@ -59,9 +59,13 @@ class RoundQualificationTest(unittest.TestCase):
         worker.prepare(5)
         (worker.f.root / 'cli.py').write_text('from driver import count\n')
         final = worker.verify_count('count([1, 2, 3])', '3', 'cli')
+        return worker, dict(children=[delivery.digest(one), delivery.digest(two)],
+                            parent=delivery.digest(parent), integration=delivery.digest(final))
+
+    def test_accepted_children_require_fresh_parent_and_integration(self):
+        worker, expected = self._implemented()
         current = worker.inspect()
-        self.assertEqual(incremental._milestones(current), dict(children=[delivery.digest(one), delivery.digest(two)],
-                                                               parent=delivery.digest(parent), integration=delivery.digest(final)))
+        self.assertEqual(incremental._milestones(current), expected)
         attempts = current['attempts']
         attempts[1:3] = reversed(attempts[1:3])
         with self.assertRaisesRegex(ValueError, 'ordered'):
@@ -72,6 +76,51 @@ class RoundQualificationTest(unittest.TestCase):
             incremental._milestones(current)
         del attempts[-2]
         with self.assertRaisesRegex(ValueError, 'NOT_EXERCISED'):
+            incremental._milestones(current)
+
+    def test_unchanged_children_require_scoped_originals_and_ordered_fresh_rechecks(self):
+        worker, original = self._implemented()
+        worker.prepare(6, '--restart-step', 'storage', role='fixer')
+        worker.product.write_text('def count(runs): return sum(1 for _ in runs)\n')
+        worker.verify_count('count(iter([1]))', '1')
+        worker.prepare(7, role='fixer')
+        one = worker.verify_count('count(iter([]))', '0', 'driver')
+        worker.prepare(8, role='fixer')
+        two = worker.verify_count('count(iter([1, 2]))', '2', 'driver')
+        worker.prepare(9, role='fixer')
+        parent = worker.verify_count('count(iter([])) + count(iter([3]))', '1', 'driver')
+        worker.prepare(10, role='fixer')
+        final = worker.verify_count('count(iter([1, 2, 3]))', '3', 'cli')
+        expected = dict(children=[delivery.digest(one), delivery.digest(two)],
+                        parent=delivery.digest(parent), integration=delivery.digest(final))
+        current = worker.inspect()
+        self.assertEqual(incremental._milestones(current), expected)
+
+        # Replay the same observations with test renewal rather than a dependency restart.
+        # The two child checks must then cite their own original edits, not one another.
+        rows = list(incremental.checkpoints(current))
+        for _, dispatch in rows[5:]:
+            dispatch['approved_tests'] = {'binding': 'b' * 64}
+        del rows[5][1]['restart_step']
+        for (_, dispatch), digest in zip(rows[6:8], original['children'], strict=True):
+            dispatch['recheck']['after'] = digest
+        self.assertEqual(incremental._milestone_history(rows), expected)
+        for missing in (1, 5, 6, 7, 8, 9):
+            with self.subTest(missing=missing), self.assertRaises(ValueError):
+                incremental._milestone_history(rows[:missing] + rows[missing + 1:])
+        recheck = rows[7][1]
+        after = recheck.pop('recheck')
+        with self.assertRaisesRegex(ValueError, 'explicit milestone'):
+            incremental._milestone_history(rows)
+        recheck['recheck'] = {'after': original['children'][0]}
+        with self.assertRaisesRegex(ValueError, 'explicit milestone'):
+            incremental._milestone_history(rows)
+        recheck['recheck'] = after
+        recheck['progress_baseline']['dirty']['driver.py'] = None
+        with self.assertRaisesRegex(ValueError, 'surviving'):
+            incremental._milestone_history(rows)
+        current['attempts'][6]['evidence'] = current['attempts'][1]['evidence']
+        with self.assertRaisesRegex(ValueError, 'fresh'):
             incremental._milestones(current)
 
     def test_replica_fault_exhausts_then_requires_original_owner_decision(self):
@@ -143,7 +192,21 @@ class RoundQualificationTest(unittest.TestCase):
         self.assertEqual(len({f['sha256'] for f in proof['failures']}), 4)
         history = [dict(kind='launch', project=str(fixture.planning), session='owner', pane='w1:p1',
                         session_dir=str(fixture.base), time='t')]
+        sidecars = fixture.session.with_suffix('')
+        sidecars.mkdir()
+        (sidecars / 'changes.jsonl').write_text('{}\n')
         reset._approval(history[0], history, event)
+        text = reset.prompt()
+        with fixture.session.open('a') as stream:
+            print(json.dumps(dict(type='message', message=dict(role='user', content=[{'text': text + ' '}]))), file=stream)
+        for kind in ('customer_intent', 'customer'):
+            history.append(dict(history[0], kind=kind, message='request', sha256=incremental.ledger.prompt_digest(text)))
+        reset._approval(history[0], history, event)
+        duplicate = fixture.base / 'other.jsonl'
+        duplicate.write_bytes(fixture.session.read_bytes())
+        with self.assertRaises(ValueError):
+            reset._approval(history[0], history, event)
+        duplicate.unlink()
         with self.assertRaisesRegex(ValueError, 'blocked ticket'):
             reset._recovery(fixture.directory, current, '0' * 64)
         with fixture.session.open('a') as stream:

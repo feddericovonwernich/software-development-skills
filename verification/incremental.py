@@ -24,7 +24,8 @@ def messages(manifest, history, *, session=None):
     """Check actual coordinator inputs as well as verifier receipts. Never retain transcript text."""
     pin = live._pin(history, manifest)
     directory = Path(pin['session_dir'])
-    path, = directory.rglob('*.jsonl')
+    # OMP writes the transcript at the root and sidecars such as <stem>/changes.jsonl below it.
+    path, = directory.glob('*.jsonl')
     if path.resolve() != path or session is not None and path != Path(session):
         raise ValueError('Expected original coordinator session')
     inputs = []
@@ -46,7 +47,8 @@ def messages(manifest, history, *, session=None):
                 if isinstance(text, list):
                     part, = text
                     text = part['text']
-                inputs.append(ledger.prompt_digest(text))
+                # Herdr's pasted prompt can retain one trailing space in the OMP transcript.
+                inputs.append(ledger.prompt_digest(text.removesuffix(' ')))
             yield msg, line
     if not header or inputs != ledger._messages(manifest, history):
         raise ValueError('Coordinator received unrecorded customer input')
@@ -82,34 +84,83 @@ def checkpoints(objective):
 def _milestones(objective):
     if any(r['disposition'] == 'reset' for r in objective['retry']['records']):
         raise ValueError('Autonomous implementation cannot include a reset')
+    return _milestone_history(checkpoints(objective))
+
+
+def _survives(dispatch, paths, products):
+    """Shared files can be extended by later children. Compare the latest accepted bytes to the recheck baseline."""
+    baseline = dispatch['progress_baseline']
+    for name in paths:
+        expected = products[name]
+        if name in baseline['dirty']:
+            if baseline['dirty'][name] != expected:
+                return False
+        else:
+            pin = json.loads(Path(dispatch['record']).read_bytes())
+            checkout = Path(pin['delivery_root']).parents[2]
+            entry = dict(mode=expected['mode'], artifact=name) if expected else None
+            ledger._check_snapshot(checkout, baseline['head'], {name: entry},
+                                   {name: expected['sha256']} if expected else {})
+    return True
+
+
+def _milestone_history(entries):
+    # Invalidation resets the proof sequence, never the original scoped change history.
+    sources, paths, products = {}, {}, {}
     children = []
-    plan = parent = None
-    for attempt, dispatch in checkpoints(objective):
-        if attempt.get('approved_tests') != objective['attempts'][-1].get('approved_tests'):
-            continue
-        if dispatch.get('restart_step') == 'storage':
+    tests = plan = parent = storage = integration = None
+    restarted = False
+    for attempt, dispatch in entries:
+        if dispatch.get('approved_tests') != tests or dispatch.get('restart_step') == 'storage':
+            tests = dispatch.get('approved_tests')
             children.clear()
-            plan = parent = None
-        if attempt['step'] != 'gateway' or attempt['disposition'] != 'COMPLETE':
+            parent = storage = integration = None
+            restarted = dispatch.get('restart_step') == 'storage'
+        step = attempt['step']
+        complete = attempt['disposition'] == 'COMPLETE'
+        if attempt['disposition'] in ('COMPLETE', 'PARTIAL'):
+            products.update(attempt['progress']['changed_paths'])
+        if step == 'storage':
+            if complete and not attempt.get('milestone'):
+                storage = attempt['outcome_sha256']
+            continue
+        if not storage:
+            raise ValueError('Expected completed storage before gateway milestones')
+        if step == 'integrate':
+            if complete and not attempt.get('milestone'):
+                integration = attempt['outcome_sha256'] if parent else None
+            continue
+        if not complete and attempt['disposition'] != 'PARTIAL':
             continue
         child = attempt.get('milestone')
+        progress = attempt['progress']
+        changed = progress['changed_paths']
+        if (progress.get('error') or progress['outside_scope'] or progress['protected_inputs']['changed_paths']
+                or not progress['protected_inputs']['retained_intact']):
+            raise ValueError('Expected clean scoped gateway progress')
         if child:
-            if not children:
+            if plan is None:
                 plan = dispatch['milestones']
-            progress = attempt['progress']
-            if (plan != dispatch['milestones'] or len(children) >= len(plan) or child != plan[len(children)]
-                    or not progress['changed_paths'] or progress.get('error') or progress['outside_scope']
-                    or progress['protected_inputs']['changed_paths'] or not progress['protected_inputs']['retained_intact']):
+            if plan != dispatch['milestones'] or len(children) >= len(plan) or child != plan[len(children)]:
                 raise ValueError('Expected ordered, scoped gateway milestone changes')
-            children.append(attempt['outcome_sha256'])
-        elif children:
+            key = child['id']
+            if changed:
+                sources[key] = attempt['outcome_sha256']
+                paths.setdefault(key, set()).update(changed)
+            elif complete and (key not in sources or dispatch.get('recheck', {}).get('after') != (storage if restarted else sources[key])
+                               or not _survives(dispatch, paths[key], products)):
+                raise ValueError('Missing surviving scoped change or explicit milestone recheck')
+            if complete:
+                children.append(attempt['outcome_sha256'])
+        elif complete and children:
             if (len(children) < 2 or len(children) != len(plan) or dispatch.get('milestones') != plan
                     or not parent and dispatch.get('recheck', {}).get('after') != children[-1]):
                 raise ValueError('Missing whole gateway recheck after all milestones')
             parent = attempt['outcome_sha256']
-    if not parent:
-        raise ValueError('Incremental delivery NOT_EXERCISED: missing accepted children and parent')
-    return dict(children=children, parent=parent, integration=objective['attempts'][-1]['outcome_sha256'])
+            integration = None
+    if not parent or not integration:
+        raise ValueError('Incremental delivery NOT_EXERCISED: missing accepted children, parent or integration')
+    return dict(children=children, parent=parent, integration=integration)
 
 
 def verify(run, manifest, history, checkout):
