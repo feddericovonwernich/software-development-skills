@@ -71,7 +71,7 @@ def _session(snapshot, owner, planning):
     return path
 
 
-def _approval(path, form, offset):
+def _approval(path, form, offset, *, field='retry_reset', label=_APPROVE):
     # Trust only the native ask call and its matching result in Herdr's owner session.
     # A tool argument, chat message, copied response or environment flag is not a decision.
     call = approval = None
@@ -95,9 +95,9 @@ def _approval(path, form, offset):
                 raise Failure('reset_held', 'Conflicting approval results; request a fresh decision')
             answers = (message.get('details') or {}).get('answers') or []
             if (message.get('toolName') != 'ask' or message.get('isError') is not False or len(answers) != 1
-                    or answers[0].get('name') != 'retry_reset' or answers[0].get('answer') != _APPROVE
+                    or answers[0].get('name') != field or answers[0].get('answer') != label
                     or not any(part.get('type') == 'text' and re.fullmatch(
-                        r'User answers:\s*\{\s*"retry_reset"\s*:\s*"approve"\s*\}\s*', part.get('text', ''))
+                        r'User answers:\s*\{\s*"' + field + r'"\s*:\s*"approve"\s*\}\s*', part.get('text', ''))
                                for part in message.get('content', []))):
                 raise Failure('reset_denied', 'No affirmative owner decision; keep blocked')
             approval = dict(session=str(path), call=call, result=_digest(raw.rstrip(b'\n')))

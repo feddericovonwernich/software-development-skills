@@ -282,7 +282,7 @@ def _continuation(args, snapshot):
         if snapshot[1][worker['pane']].get('cwd') != str(args.root):
             raise Failure('continuity_held', 'Worker is not in its delivery checkout')
         from . import _reconcile
-        if any(w is not worker and not _reconcile.closed(opened, w) for w in delivery['workers']):
+        if not _reconcile.closed(opened, (w for w in delivery['workers'] if w is not worker)):
             raise Failure('continuity_held', 'Reconcile other writers before continuing')
         ledger, _ = load_note(Path(paths['round']))
         brief, _, _ = dispatch._active_brief(opened, ledger, paths['round'], fields['role'], fields['writer'], fields['prerequisite'])

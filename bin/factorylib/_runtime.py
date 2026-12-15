@@ -155,7 +155,7 @@ def require_inactive(view, worktree, *, controller=None):
     for pane, row in view[1].items():
         if pane == exempt or row.get('agent_status') in SETTLED:
             continue
-        for name in ('cwd', 'foreground_cwd'):
-            value = row.get(name)
-            if value and Path(value).resolve().is_relative_to(worktree):
-                raise Failure('execution_held', 'A writer may still be active in this checkout')
+        locations = [row.get(k) for k in ('cwd', 'foreground_cwd') if row.get(k)]
+        if not locations or any(not isinstance(p, str) or not Path(p).is_absolute()
+                                or Path(p).resolve().is_relative_to(worktree) for p in locations):
+            raise Failure('execution_held', 'A writer may still be active in this checkout')

@@ -20,7 +20,7 @@ def _history(opened):
 def classify(state, runtime, session, *, never_launched=False):
     if never_launched and state == 'legacy':
         return 'not_launched'
-    if runtime in ('working', 'blocked'):
+    if runtime in ('working', 'blocked') or runtime == 'unknown' and session:
         return 'held'
     if state in ('released', 'retired'):
         return state
@@ -33,10 +33,23 @@ def classify(state, runtime, session, *, never_launched=False):
     return 'held'
 
 
-def closed(opened, row):
-    state = classify(row['execution_state'], row['runtime'], row.get('session'),
-                     never_launched=row.get('never_launched', False))
-    return state not in ('held', 'legacy_unknown')
+def _classifications(opened, workers, writers, current=None):
+    for row in workers:
+        writers[row['dispatch']] = classify(row.get('execution_state'), row['runtime'], row.get('session'),
+                                             never_launched=row.get('never_launched', False))
+    if opened['factory_run'] and 'legacy_unknown' in writers.values():
+        from . import _legacy
+        for entry in _history(opened) or []:
+            if 'handoff' not in entry:
+                continue
+            for path in _legacy.approved(opened, entry, writers if entry == current else None):
+                if writers.get(path) == 'legacy_unknown':
+                    writers[path] = 'attested'
+    return writers
+
+
+def closed(opened, workers):
+    return all(state not in ('held', 'legacy_unknown') for state in _classifications(opened, workers, {}).values())
 
 
 def project(opened, entry, view):
@@ -56,8 +69,7 @@ def project(opened, entry, view):
     for row in delivery['workers']:
         if row['publication'] not in ('accepted', 'retired'):
             raise Failure('execution_held', 'Unresolved worker publication')
-        writers[row['dispatch']] = classify(row['execution_state'], row['runtime'], row.get('session'),
-                                             never_launched=row.get('never_launched', False))
+    _classifications(opened, delivery['workers'], writers, entry)
     action = 'hold' if 'held' in writers.values() else 'proceed'
     if action == 'proceed' and 'legacy_unknown' in writers.values():
         action = 'request_legacy'
@@ -101,6 +113,8 @@ def inspect(args):
 
 
 def register(actions):
+    from . import _legacy
+    _legacy.register(actions)
     action = actions.add_parser('reconcile')
     action.add_argument('record', type=Path)
     action.set_defaults(handler=inspect)
