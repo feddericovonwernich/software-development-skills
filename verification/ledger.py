@@ -428,7 +428,7 @@ def _validate_steps(steps):
         raise ValueError('Expected ordered ledger checkpoints with bounded writes and final integrate step')
 
 
-def _reviewed_commit(checkout, revision, reviewed, inputs):
+def _reviewed_commit(checkout, revision, reviewed, inputs, tests):
     """Closure checks the working tree; also bind the exported Git blobs to snapshot review."""
     if 'snapshot' not in inputs:
         if reviewed != revision:
@@ -439,10 +439,19 @@ def _reviewed_commit(checkout, revision, reviewed, inputs):
     artifacts = {item['path']: item['sha256'] for item in inputs['artifact']}
     changed = _git(checkout, 'diff', '--no-renames', '--name-only', '-z', inputs['baseline_revision'], revision)
     extra = set(changed.decode().split('\0')[:-1]) - inputs['snapshot'].keys()
-    # The workflow records a development log after approval, before the local checkpoint.
-    if extra and not (extra == {'DEVELOPMENT-LOG.md'} and
-                      _git(checkout, 'ls-tree', revision, '--', 'DEVELOPMENT-LOG.md').startswith(b'100644 blob ')):
-        raise ValueError('Unreviewed changes in ledger commit')
+    for name in extra:
+        tree = _git(checkout, '--literal-pathspecs', 'ls-tree', revision, '--', name)
+        if not tree.startswith(b'100644 blob '):
+            raise ValueError('Unreviewed changes in ledger commit')
+        # Closure records follow approval. Immutable tests can be bound separately from product paths.
+        if name == 'DEVELOPMENT-LOG.md':
+            continue
+        if re.fullmatch(r'(?:tests/)?test_[\w.-]+\.py', name):
+            digest = hashlib.sha256(_git(checkout, 'cat-file', 'blob', tree.split()[2].decode())).hexdigest()
+            if any(item['sha256'] == digest == artifacts.get(item['path'])
+                   and Path(item['path']).name == Path(name).name for item in tests['artifact']):
+                continue
+        raise ValueError(f'Unreviewed changes in ledger commit: {name}')
     for name, entry in inputs['snapshot'].items():
         tree = _git(checkout, '--literal-pathspecs', 'ls-tree', '-z', revision, '--', name)
         if not tree and entry is None:
@@ -476,7 +485,7 @@ def verify(run, manifest, history, checkout):
     tests, = (item for item in closure['rounds'] if (item['gate'], item['scope']) == ('tests', 'ticket'))
     if tests['inspection']['inputs']['proof']['baseline'] != 'red':
         raise ValueError('Missing behavioral RED on the approved ledger tests')
-    _reviewed_commit(checkout, revision, closure['revision'], code['inspection']['inputs'])
+    _reviewed_commit(checkout, revision, closure['revision'], code['inspection']['inputs'], tests['inspection']['inputs'])
     baseline = code['inspection']['inputs']['baseline_revision']
     _git(checkout, 'merge-base', '--is-ancestor', original, baseline)
     _git(checkout, 'merge-base', '--is-ancestor', baseline, revision)
