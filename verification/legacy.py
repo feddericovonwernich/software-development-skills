@@ -61,11 +61,11 @@ def anchor(run, manifest, history):
         raise ValueError('Delivery workspace creation already attempted; reconcile the workspace')
     event(run, 'anchor_intent')
     # Existing linked checkout, no new branch, agent, or customer input.
-    created = live._herdr('workspace', 'create', '--cwd', pin['checkout'], '--label',
+    created = live._herdr('worktree', 'open', '--cwd', manifest['project'], '--path', pin['checkout'], '--label',
                           'Upgraded delivery ' + manifest['id'], '--no-focus')
     workspace = created['workspace']['workspace_id']
     event(run, 'anchor', workspace=workspace, pane=created['root_pane']['pane_id'])
-    tree = live._herdr('workspace', 'get', workspace)['workspace']['worktree']
+    tree = live._herdr('workspace', 'get', workspace)['workspace'].get('worktree')
     if not tree or tree['checkout_path'] != pin['checkout'] or not tree['is_linked_worktree']:
         raise ValueError('Expected the historical linked worktree in its runtime workspace')
 
