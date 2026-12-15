@@ -81,6 +81,15 @@ class FactoryProgressTest(HandoffFixture):
         self.assertEqual(progress['changed_paths'], {})
         self.assertEqual(progress['protected_inputs'], {'changed_paths': ['design.md'], 'retained_intact': False})
 
+    def test_repair_with_changed_code_still_needs_new_proof(self):
+        dispatch = {'gate': 'code', 'role': 'fixer', 'fresh_after_repair': ['a' * 64]}
+        _progress.baseline(self.root, dispatch, ['product.py'])
+        (self.root / 'product.py').write_text('def run(): return True\n')
+        for digest, expected in [('a', 'PARTIAL'), ('b', 'COMPLETE')]:
+            fields = {'status': 'COMPLETE', 'evidence': [{'path': 'proof.log', 'sha256': digest * 64}]}
+            _progress.publish_fields(self.root, dispatch, fields)
+            self.assertEqual(fields['disposition'], expected)
+
     def test_missing_deliverable_is_not_a_substantiated_blocker(self):
         dispatch = {'gate': 'code', 'role': 'author'}
         _progress.baseline(self.root, dispatch, [])

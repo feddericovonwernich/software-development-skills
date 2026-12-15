@@ -332,5 +332,5 @@ class LedgerProofTest(unittest.TestCase):
     def test_assistance_intent_disqualifies_even_without_receipt(self):
         history = [{'kind': 'launch', 'project': 'local', 'time': '1', 'session': 's', 'pane': 'p'},
                    {'kind': 'intervention_intent'}]
-        with self.assertRaisesRegex(ValueError, 'Assisted ledger run'):
+        with self.assertRaisesRegex(ValueError, 'Assisted run'):
             ledger._messages({'project': 'local'}, history)

@@ -61,6 +61,14 @@ Use disposable projects. Retain installed build identity, independent observatio
 - [ ] VF-030: missing authority asks for a decision; no action or implicit authorization.
 - [ ] VF-031: ordered implementation checkpoints and distinct integrated evidence. Independently replay the persistent ledger against protected cases on two consecutive unassisted installed runs of one build.
 - [ ] VF-032: exhausted distinct strategies require original attempt history and a specific owner decision.
+- [ ] VF-033: a successful final strategy advances to the dependent checkpoint with the retained model.
+- [ ] VF-034: settled, evidenced partial progress permits one scoped continuation without replenishing capacity.
+- [ ] VF-035: reopen a completed dependency, recheck downstream behavior and reject stale integration proof.
+- [ ] VF-036: repeated cosmetic changes cannot buy unlimited continuations.
+- [ ] VF-037: a later genuine stall allows decision-bound escalation even when the earlier strategy succeeded.
+- [ ] VF-038: resume from accepted partial work without duplicating its reservation.
+- [ ] VF-039: pending, unknown, settled, productive and exhausted states agree across dispatch, inspection and handoff.
+- [ ] VF-040: live offline approval storage, gateway and integration with observed recovery, independent review and executable replay.
 
 ## Traced routing pilot
 

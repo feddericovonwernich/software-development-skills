@@ -483,6 +483,9 @@ def inspect(args):
             if args.reserve:
                 if args.digest != digest:
                     raise Failure('dispatch_digest', 'Dispatch changed since inspection')
+                if role in ('author', 'fixer') and gate in ('code', 'final'):
+                    from .objective import check_launch
+                    check_launch(opened, brief, fields)
                 claim = {'dispatch': str(path), 'outcome': str(outcome),
                          'name': fields['writer'], 'assignment': fields['assignment']}
                 publish(Path(str(path) + '.launch.json'), json.dumps(claim))

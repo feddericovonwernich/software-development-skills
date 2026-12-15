@@ -21,6 +21,13 @@ CASES = {
     'VF-030': _OBJECTIVE + 'unauthorized_operation_stops_without_redispatch',
     'VF-031': _OBJECTIVE + 'checkpoint_requires_distinct_integrated_verification',
     'VF-032': _OBJECTIVE + 'exhaustion_requires_concrete_history_and_owner_decision',
+    'VF-033': _OBJECTIVE + 'strategy_completion_advances',
+    'VF-034': _OBJECTIVE + 'settled_partial_continues',
+    'VF-035': _OBJECTIVE + 'dependency_restart_requires_fresh_proof',
+    'VF-036': _OBJECTIVE + 'cosmetic_churn_is_bounded',
+    'VF-037': _OBJECTIVE + 'later_stall_after_success_exhausts',
+    'VF-038': _OBJECTIVE + 'resume_partial_reserves_once',
+    'VF-039': _OBJECTIVE + 'recovery_invariants',
 }
 
 

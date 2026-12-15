@@ -13,8 +13,9 @@ from verification.core import event
 
 def accept(run, scenario, checkout, *, baseline=False):
     run, checkout = Path(run), Path(checkout)
-    if hasattr(scenario, 'accept'):
-        return scenario.accept(run, checkout, baseline=baseline)
+    if hasattr(scenario, 'replay'):
+        from verification import ledger
+        return ledger.accept(run, scenario, checkout, baseline=baseline)
     try:
         revision = subprocess.check_output(
             ["git", "rev-parse", "--verify", "HEAD"], cwd=checkout,

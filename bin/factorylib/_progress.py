@@ -223,11 +223,20 @@ def _incomplete(progress):
             or not inputs['retained_intact'])
 
 
+def _stale_proof(dispatch, evidence):
+    excluded = dispatch.get('fresh_after_repair')
+    return excluded is not None and not any(e.get('sha256') not in excluded for e in evidence)
+
+
 def _needs_change(dispatch, evidence):
     if not implementation(dispatch):
         return False
     recheck = dispatch.get('recheck')
-    return not recheck or not any(e.get('sha256') not in recheck['exclude'] for e in evidence)
+    if not recheck:
+        return True
+    # Old dispatches kept the exclusion set on the recheck itself.
+    excluded = recheck.get('exclude', dispatch.get('fresh_after_repair', ()))
+    return not any(e.get('sha256') not in excluded for e in evidence)
 
 
 def publish_fields(tree, dispatch, fields, sources=()):
@@ -257,7 +266,7 @@ def publish_fields(tree, dispatch, fields, sources=()):
         raise Failure('outside_scope', 'Completion cannot include changes outside the assigned write scope')
     if disposition == 'IMPEDIMENT' and not _substantiated(impediment, evidence):
         disposition = 'NO_PROGRESS'
-    elif disposition == 'COMPLETE' and (requires_change and not changed or
+    elif disposition == 'COMPLETE' and (_stale_proof(dispatch, refs) or requires_change and not changed or
                                        'progress_baseline' in dispatch and _incomplete(progress)):
         disposition = 'PARTIAL' if changed else 'NO_PROGRESS'
     elif disposition == 'PARTIAL' and not (changed or evidence and not requires_change):
@@ -283,7 +292,8 @@ def validate(tree, dispatch, outcome, accepted):
             raise Failure('invalid_progress', 'Implementation has no dispatch baseline')
         return
     progress = outcome.get('progress', {})
-    if _incomplete(progress) or _needs_change(dispatch, outcome['evidence']) and not progress['changed_paths']:
+    if (_incomplete(progress) or _stale_proof(dispatch, outcome['evidence'])
+            or _needs_change(dispatch, outcome['evidence']) and not progress['changed_paths']):
         raise Failure('invalid_progress', 'Completion lacks clean scoped progress')
     if not accepted:
         current = observe(tree, dispatch, outcome['evidence'], progress['publication_inputs'])

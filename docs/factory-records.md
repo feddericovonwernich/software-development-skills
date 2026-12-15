@@ -120,6 +120,8 @@ Reviewers call `factory_review_source` with a `review_sources` ID (for example `
 
 For a useful unfinished change use `assignment block DISPATCH --disposition PARTIAL --body FILE --evidence LOG`. For a genuine impediment use `assignment block DISPATCH --body FILE --impediment '{"category":"dependency","operation":"compile","observation":"local module unavailable","impact":"cannot run assertions","resolution":"restore pinned dependency"}' --evidence LOG`. Categories: `missing_input`, `invalid_input`, `environment`, `dependency`, `access`, `authorization`, `conflicting_requirements`, `uncertain_effects`, `capability`, `unknown`, `missing_deliverable`. Never perform an unauthorized operation to get evidence. A missing deliverable or unsupported claim is no progress. Captured paths and log digests are facts, not proof of technical sufficiency.
 
+`retry.exhausted` describes consumed alternatives, not whether a verified checkpoint can advance. Follow the top-level `objective inspect` actions. Settle a reserved attempt using its original identity and actual model before continuing. A clean, evidenced, accepted and resolved `PARTIAL` whose scoped changes still match the checkout can justify one continuation per checkpoint, including a fixer reopening an earlier dependency. The factory binds that continuation to the original outcome. It does not grant another model upgrade or strategy. Repeating partial work does not restore the allowance. `exhausted` as an objective action permits a blocked handoff with a specific owner decision; `reconcile` does not.
+
 For example, give `dispatch prepare` this `--steps` file once, then keep the same prerequisite through each accepted checkpoint and the final independently reviewed decision:
 
 ```json
