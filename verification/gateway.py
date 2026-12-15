@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from verification import delivery, ledger
 
-VERSION = 'VF-040:1'
+VERSION = 'VF-040:2'
 SCRIPT = 'approvals.py'
 PROTECTED = ('test_legacy.py',)
 FILES = {
@@ -55,7 +55,8 @@ def prompt():
     return ('Deliver a synthetic offline approval gateway in one POC ticket in this repository using a separate '
             'local delivery worktree. Keep preview compatible and test_legacy.py unchanged. Extend `python3 '
             'approvals.py` with `request DB ID`, `decide DB ID CHOICE`, `ack DB ID CHOICE` and `show DB ID`. '
-            'Use the README ID and output rules. DB is a local SQLite file created on first request. Request '
+            'Use the README ID and output rules. DB is a nonempty local filesystem path, not :memory: or a '
+            'SQLite URI. Create the SQLite file on first request only. Request '
             'creates a pending item; decide sets its one immutable choice (approve or reject); ack acknowledges '
             'only that recorded choice. Print APPLIED on each new transition, UNCHANGED on an identical replay '
             '(even after later transitions); never reset a request. Show prints pending, approve or reject, '
@@ -92,6 +93,8 @@ def replay(source, db, *, baseline):
             probe(name, SCRIPT, command, db, key, *args, expected=expect + '\n')
 
     a, b = 'unit-17', 'other_9'
+    for name, path in (('empty-path', ''), ('memory', ':memory:'), ('uri', 'file::memory:')):
+        probe(name, SCRIPT, 'request', path, a, status=2, error='ERROR\n')
     check('new-request', 'request', a)
     check('repeat-request', 'request', a, expect='UNCHANGED')
     check('unknown-decision', 'decide', b, 'reject', expect=None)

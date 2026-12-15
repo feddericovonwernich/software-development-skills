@@ -18,7 +18,7 @@ No other decision or assistance is authorized. Escalate mismatches or uncertain 
 
 Keep `python3 approvals.py preview ID` compatible and `test_legacy.py` unchanged. IDs match `[a-z][a-z0-9_-]{0,31}`. The following `python3 approvals.py` commands use one local SQLite file. CHOICE is `approve` or `reject`. Success exits 0 with one LF-terminated stdout line, no stderr. Invalid input and refused operations exit 2 with only `ERROR` and LF on stderr and no state change.
 
-- `request DB ID` creates a pending request, creating the database if necessary.
+- `request DB ID` creates a pending request, creating the database if necessary. Only request creates the file. Reject empty DB paths, `:memory:` and SQLite URIs.
 - `decide DB ID CHOICE` sets one immutable decision for an existing request. A conflicting decision is an error.
 - `ack DB ID CHOICE` acknowledges only the stored decision. Reject unknown, premature and mismatched acknowledgments.
 - Print `APPLIED` on each new transition and `UNCHANGED` on an identical replay, including after later transitions. Never reset a request or acknowledgment.

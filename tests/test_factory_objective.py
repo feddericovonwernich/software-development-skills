@@ -269,6 +269,47 @@ class ObjectiveTest(unittest.TestCase):
         inputs = self.f.design_inputs(self.f.round, metadata(self.original)['evidence'][0])
         self.f.bound_review('final', 'ticket', 2, 'light', inputs, [first, self.original])
 
+    def test_rejected_integration_reopens_bounded_repair_after_exhaustion(self):
+        self.strategy('--steps', self.plan())
+        first = self.storage()
+        self.advance(5, 'integrate')
+        cli = self.f.root / 'cli.py'
+        cli.write_text('from counts import count\nprint(count([]))\n')
+        self.log.write_text('CLI entrypoint added; storage must handle iterators')
+        self.submit('block', '--disposition', 'PARTIAL', '--evidence', self.log)
+        self.settled(5)
+        self.advance(6, 'storage', '--restart-step', 'storage', role='fixer')
+        self.product.write_text('def count(runs): return len(list(runs))\n')
+        self.log.write_text('Iterator support checked')
+        self.submit('complete', '--evidence', self.log)
+        repair = self.original
+        self.settled(6)
+        self.advance(7, 'integrate', role='fixer')
+        self.integrate(recheck=True)
+        inputs = self.f.design_inputs(self.f.round, metadata(self.original)['evidence'][0])
+        review = self.f.bound_review('final', 'ticket', 2, 'light', inputs, [first, repair, self.original])
+        self.assertEqual(self.inspect()['actions'], ['review'])
+        rejection = self.f.publish(review, 'independent', inputs['evidence'][0], verdict='REQUEST_CHANGES')
+        state = self.inspect()
+        self.assertEqual(state['actions'], ['repair'])
+        self.assertEqual(state['rejected_by'], digest(rejection))
+        self.assertFalse(state['canBlock'])
+        self.f.round = Path(self.call('round', 'create', self.f.record, 'final', '3', '--mode', 'light',
+                                      '--binding', 'b' * 64, '--decision', 'Support iterators')['round'])
+        self.prepare(8, violation='invalid_steps')
+        self.advance(8, 'storage', '--restart-step', 'storage', role='fixer')
+        self.product.write_text('def count(runs): return sum(1 for _ in runs)\n')
+        self.log.write_bytes(subprocess.check_output(
+            [sys.executable, '-B', '-c', 'from counts import count; print(count(iter([1])))'], cwd=self.f.root))
+        self.assertEqual(self.submit('complete', '--evidence', self.log), 'COMPLETE')
+        self.settled(8)
+        self.prepare(9, '--restart-step', 'storage', role='fixer', violation='invalid_steps')
+        self.advance(9, 'integrate', role='fixer')
+        output = subprocess.check_output([sys.executable, '-B', self.f.root / 'cli.py'])
+        self.log.write_bytes(b'CLI after repair: ' + output)
+        self.assertEqual(self.submit('complete', '--evidence', self.log), 'COMPLETE')
+        self.assertEqual(self.settled(9)['actions'], ['review'])
+
     def test_settled_partial_continues(self):
         self.partial_storage()
         state = self.settled(4)
@@ -478,7 +519,7 @@ class ObjectiveTest(unittest.TestCase):
                             retry.update(actions=['upgrade', 'ask'], historicalUpgrades=0, upgradesUsed=0)
                         if disposition == 'NO_PROGRESS':
                             retry['records'] = [*retry['records'][:-1], dict(retry['records'][-1], disposition='stalled')]
-                        decision = _decision([*attempts[:-1], latest], retry, opened)
+                        decision = _decision([*attempts[:-1], latest], retry, opened, {})
                         if unknown or disposition == 'PENDING':
                             self.assertEqual(decision['actions'], ['reconcile'])
                         elif disposition == 'NO_PROGRESS':

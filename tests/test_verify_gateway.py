@@ -40,7 +40,7 @@ if sys.argv[1] == 'preview':
     sys.exit(main(sys.argv[1:]))
 command, path, key, *args = sys.argv[1:]
 try:
-    if not re.fullmatch(r'[a-z][a-z0-9_-]{0,31}', key):
+    if not path or path == ':memory:' or path.startswith('file:') or not re.fullmatch(r'[a-z][a-z0-9_-]{0,31}', key):
         raise ValueError
     with sqlite3.connect(path) as db:
         db.execute('CREATE TABLE IF NOT EXISTS requests(id PRIMARY KEY, state)')

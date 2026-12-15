@@ -6,7 +6,7 @@ from pathlib import Path
 from . import _progress, retry
 from ._layout import layout
 from .core import Failure, component, load_note, result
-from .handoff import _validate, writer_ledger
+from .handoff import _validate, retained_inputs, writer_ledger
 from .hold import holds_at
 from .round import locked, validate_history
 
@@ -34,7 +34,7 @@ def _history(opened, brief, *, target=None):
             attempt.update(gate=key[0], scope=key[1], disposition='PENDING', launch=state)
             if state in ('settled', 'accepted'):
                 dispatch, _ = load_note(Path(item['dispatch']))
-                for name in ('step', 'steps', 'restart_step', 'model', 'approved_tests', 'progress_from'):
+                for name in ('step', 'steps', 'restart_step', 'model', 'approved_tests', 'progress_from', 'rejected_by'):
                     if name in dispatch:
                         attempt[name] = dispatch[name]
                 if state == 'settled':
@@ -130,7 +130,7 @@ def prepare(opened, brief, metadata, args):
         attempts = [a for a in history if a['prerequisite'] == args.prerequisite]
         if attempts:
             state = retry.project(root, args.prerequisite)
-            decision = _decision(attempts, state, opened)
+            decision = _decision(attempts, state, opened, brief)
             repaired = (latest.get('outcome_sha256') and metadata.get('approved_tests')
                         and latest.get('approved_tests') != metadata['approved_tests'])
             if decision['actions'] == ['reconcile']:
@@ -139,13 +139,18 @@ def prepare(opened, brief, metadata, args):
                 raise Failure('recovery_required', 'Settle the accepted original before recovery')
             if decision['canBlock'] and not repaired:
                 raise Failure('objective_held', 'Escalate exhausted recovery')
+            if decision.get('rejected_by') and not repaired:
+                if not args.restart_step or args.role != 'fixer':
+                    raise Failure('invalid_steps', 'Reopen the rejected checkpoint with a scoped fixer')
+                metadata['rejected_by'] = decision['rejected_by']
             if repaired or decision.get('progress_from'):
                 metadata['progress_from'] = latest['outcome_sha256']
             elif (state['pending'] or {}).get('verified_progress'):
                 raise Failure('objective_held', 'Reconcile the interrupted progress reservation before retrying')
-            if (args.restart_step and state['haltEquivalent'] and any(
-                    a.get('restart_step') == args.restart_step and a.get('approved_tests') == metadata.get('approved_tests')
-                    for a in attempts)):
+            if (args.restart_step and state['haltEquivalent'] and not metadata.get('rejected_by')
+                    and not state['pending'] and any(
+                        a.get('restart_step') == args.restart_step and a.get('approved_tests') == metadata.get('approved_tests')
+                        for a in attempts)):
                 raise Failure('invalid_steps', 'Dependency restart already used; continue the current checkpoint')
     steps = next((item['steps'] for item in history if 'steps' in item), None)
     if args.steps:
@@ -276,12 +281,36 @@ def check_launch(opened, brief, fields):
             previous = item
     if not previous or previous.get('outcome_sha256') != fields['progress_from']:
         raise Failure('dispatch_stale', 'Continuation no longer follows the accepted original')
+    if fields.get('rejected_by') and fields['rejected_by'] not in _rejections(opened, brief, previous):
+        raise Failure('dispatch_stale', 'The review no longer requires this correction')
     if (previous['disposition'] == 'PARTIAL' and previous.get('approved_tests') == fields.get('approved_tests')
             and not _current_partial(previous, Path(opened['worktree']))):
         raise Failure('dispatch_stale', 'Partial progress changed before launch')
 
 
-def _decision(attempts, state, opened):
+def _rejections(opened, brief, latest):
+    """Only the current review of this exact integrated original can fund a repair."""
+    from .review import _latest
+    root = Path(opened['delivery_root'])
+    for link in reversed(brief['rounds']):
+        fields = writer_ledger(link, root, opened['record'])
+        if (fields['gate'], fields['scope']) != (latest['gate'], latest['scope']):
+            continue
+        if 'manifest' not in fields:
+            if any(a['dispatch'] == latest['dispatch'] for a in fields['assignments']):
+                break
+            continue
+        inputs = retained_inputs(fields, root)['inputs']
+        if any(p['sha256'] == latest['outcome_sha256'] for p in inputs.get('producers', [])):
+            for seat in _latest(fields['assignments']).values():
+                if seat.get('outcome_sha256'):
+                    verdict, digest = _validate(link, seat['assignment'], seat['attempt'])
+                    if verdict['verdict'] == 'REQUEST_CHANGES':
+                        yield digest
+        break
+
+
+def _decision(attempts, state, opened, brief):
     latest = attempts[-1]
     disposition = latest['disposition']
     next_step = _next(attempts, latest['steps'], latest.get('approved_tests')) if 'steps' in latest else None
@@ -301,9 +330,25 @@ def _decision(attempts, state, opened):
           or pending and (pending['assignment'], pending['attempt']) == (latest['assignment'], latest['attempt'])):
         actions = ['settle']
     elif disposition == 'COMPLETE':
-        actions = ['continue'] if next_step else ['review']
+        actions = ['review']
         if next_step:
+            actions = ['continue']
             decision['progress_from'] = latest['outcome_sha256']
+        elif latest.get('step') == 'integrate' and state['haltEquivalent']:
+            rejection = next(_rejections(opened, brief, latest), None)
+            if rejection:
+                # One review correction, independent of any pre-review partial repair.
+                used = any(a.get('rejected_by') and a.get('approved_tests') == latest.get('approved_tests')
+                           for a in attempts)
+                if not used:
+                    actions = ['repair']
+                    decision.update(rejected_by=rejection, restartSteps=[s['id'] for s in latest['steps']],
+                                    progress_from=latest['outcome_sha256'])
+                elif state['exhausted']:
+                    decision['canBlock'] = _demonstrated(state['records'], attempts)
+                    actions = ['exhausted'] if decision['canBlock'] else ['reconcile']
+                else:
+                    actions = state['actions']
     elif (disposition == 'PARTIAL' and settlement['disposition'] == 'resolved'
           and not _consumed(attempts) and _current_partial(latest, Path(opened['worktree']))):
         actions = ['continue']
@@ -333,7 +378,7 @@ def project(opened, brief):
     for (gate, scope, key), attempts in grouped.items():
         state = retry.project(root, key)
         objectives.append(dict(gate=gate, scope=scope, prerequisite=key, attempts=attempts,
-                               retry=state, **_decision(attempts, state, opened)))
+                               retry=state, **_decision(attempts, state, opened, brief)))
     return objectives
 
 
