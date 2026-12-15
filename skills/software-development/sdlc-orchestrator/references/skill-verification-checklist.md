@@ -81,6 +81,15 @@ Use disposable projects. Retain installed build identity, independent observatio
 - [ ] VF-058: live incremental delivery with independently verified child, parent and integration behavior.
 - [ ] VF-059: live exhausted delivery, one genuine owner decision, same-pin recovery and independent acceptance.
 
+## Execution identity and historical recovery
+
+- [ ] VF-060–065: preserve identity across a unique session move in the same checkout; reject pane reuse, duplicates and missing or unavailable host evidence.
+- [ ] VF-066–069: distinguish live publication from release, fence stale actors and recover identity after restart.
+- [ ] VF-070–073: interrupt launch and release, race replacement and reject late writes without losing originals.
+- [ ] VF-074–080: reconcile accepted and explicitly retired historical writers; hold unknowns, conflicts, stale decisions and uncertain effects. Require separate renewal and identical decisions from equivalent runtime observations.
+- [ ] VF-081–084: in disposable live installations demonstrate normal delivery, relocation, coordinator restart and interrupted worker recovery.
+- [ ] VF-085–086: generate and verify ordinary and complex predecessor histories offline with pinned tools and no agents. Upgrade with a fresh owner, genuine native decisions, independent delivery and product replay. For the complex moved-coordinator BLOCKED case retain 54 accepted and 7 retired workers, 11 stalls and verified storage; resume partial gateway work on the same pin after separate renewal. Reject unresolved writers, conflicting evidence, stale approval and outstanding effects.
+
 ## Traced routing pilot
 
 Before rollout, use one new eligible epic-linked ticket with explicitly confirmed scope and a separate disposable installation or checkout, never an active run. Select comparable full-path deliveries up front. For each, record ticket and exact revision, trace and retained proof references, time from authorized start to first demonstrated behavior, and review wait from a valid review-ready handoff to the required settlement (report unknown if either endpoint is missing). Count distinct blocking defects uniquely attributable to extra review only when corroborated by original verdicts and adjudication. Compare post-approval defects over the same stated observation window. State sample sizes, missing observations, and differences in scope, staffing, queue time or runtime. Decide whether to extend, revise or revert the routing change, not whether the routes have equal defect rates.

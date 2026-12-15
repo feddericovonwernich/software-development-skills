@@ -62,6 +62,11 @@ def current(manifest, checkout):
         claim = json.loads(claim_path.read_bytes())
         expected = {k: attempt[k] for k in ('dispatch', 'record', 'outcome', 'assignment', 'attempt', 'dispatch_sha256', 'feedback')}
         expected['name'] = owner['owner']
+        if 'execution_id' in claim or 'generation' in claim:
+            execution = factory(checkout, 'execution', 'inspect', attempt['dispatch'])
+            if execution['state'] != 'released' or execution['outcome_sha256'] != handoff['outcome_sha256']:
+                raise ValueError('Ticket execution was not released on its original handoff')
+            expected.update(execution_id=execution['execution_id'], generation=i)
         if (claim_path.is_symlink() or not isinstance(claim, dict)
                 or not {'name', 'dispatch', 'record', 'outcome'} <= claim.keys()
                 or any(k not in expected or type(v) is not type(expected[k]) or v != expected[k] for k, v in claim.items())):

@@ -103,11 +103,19 @@ def _coordinator_metrics(run, manifest, launch, ledger):
                   wall_seconds=_elapsed({"time": manifest["created"]}, ledger[-1]) if ledger else None)
     if not launch or launch.get("project") != str(project):
         return result
-    root = (Path(launch["session_dir"]) if manifest.get("scenario") == "reset"
-            else project / ".software-factory/verification-sessions" / manifest["id"])
+    restart = [entry for entry in ledger if entry.get("kind") == "restart_launch"]
+    if restart:
+        if len(restart) != 1 or restart[0].get("session") == launch.get("session"):
+            return result
+        first, second = (_coordinator_metrics(run, manifest, pin, []) for pin in (launch, restart[0]))
+        for key in result:
+            if first[key] is not None and second[key] is not None:
+                result[key] = first[key] + second[key]
+        return result
+    root = Path(launch.get("session_dir") or project / ".software-factory/verification-sessions" / manifest["id"])
     if root.resolve() != root or not root.is_dir():
         return result
-    files = list(root.rglob("*.jsonl"))
+    files = list(root.glob("*.jsonl"))
     if len(files) != 1 or files[0].resolve() != files[0]:
         return result
     try:

@@ -47,6 +47,11 @@ CASES = {
     'VF-055': _RESET + 'legacy',
     'VF-056': _RESET + 'restart',
     'VF-057': _RESET + 'decision',
+    **{f'VF-{n:03d}': f'{suite}.test_vf{n:03d}' for suite, cases in (
+        ('test_factory_execution.ExecutionTest', (60, 67, 68, 70, 71, 72, 73)),
+        ('test_factory_runtime.RuntimeTest', (61, 62, 63, 64, 65, 66, 69, 80)),
+        ('test_factory_legacy.LegacyTest', range(74, 80)),
+    ) for n in cases},
 }
 
 

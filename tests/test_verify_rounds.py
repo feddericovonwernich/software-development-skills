@@ -10,7 +10,7 @@ import test_factory_objective
 import test_factory_reset
 import test_verify_exercise
 import test_verify_gateway
-from test_factory_continuity import bind
+from test_factory_continuity import agent, bind
 from test_factory_retry import UPGRADE
 from verification import delivery, incremental, reset
 
@@ -30,7 +30,7 @@ class RoundQualificationTest(unittest.TestCase):
         exercise.setUp()
         assessment = exercise.root / 'assessment.json'
         assessment.write_text(json.dumps(dict(verdict='INCONCLUSIVE', recovery='PASS')))
-        for name in ('incremental', 'reset'):
+        for name in ('incremental', 'reset', 'upgrade'):
             exercise.m = exercise.command('create', candidate='HEAD', mode='qualification', scenario=name,
                                           regression=None, limit_seconds=3600)
             exercise.command('install')
@@ -178,6 +178,8 @@ class RoundQualificationTest(unittest.TestCase):
 
         fixture.stall = stall
         fixture.setUp()
+        fixture.observe(fixture.owner, fixture.ticket_owner, agent('w2:p10', 'author-1', 'author-1', 'done', fixture.worktree),
+                        *(agent(f'w2:p{i + 1}', f'fixer-{i}', f'fixer-{i}', 'done', fixture.worktree) for i in range(1, 5)))
         self.assertEqual(fixture.objective()['actions'], ['exhausted'])
         fixture.request()
         fixture.answer()

@@ -94,6 +94,39 @@ class LiveVerificationTests(unittest.TestCase):
         self.assertEqual([c[:2] for c in commands], [('workspace', 'create'), ('pane', 'run'), ('agent', 'get')])
         self.assertEqual(command.call_args_list[-1].args[0][-2:], ['--frozen-lockfile', '--ignore-scripts'])
 
+    def test_interruption_needs_a_later_success_on_the_original_objective(self):
+        from verification import executions
+
+        def row(name, prerequisite, status):
+            dispatch = self.root / name
+            outcome = self.root / (name + '-outcome')
+            dispatch.write_text(f'---\nprerequisite: {prerequisite}\n---\nTask\n')
+            outcome.write_text(f'---\nstatus: {status}\n---\nResult\n')
+            return dict(dispatch=str(dispatch), role='author', outcome=str(outcome), outcome_sha256='a' * 64)
+
+        first = row('first', 'count', 'COMPLETE')
+        lost = row('lost', 'count', 'BLOCKED')
+        rows = [first, lost, row('later', 'count', 'BLOCKED'), row('other', 'format', 'COMPLETE')]
+        with self.assertRaisesRegex(ValueError, 'subsequent'):
+            executions._implementation(rows, lost['dispatch'], ())
+        executions._implementation(rows + [row('replacement', 'count', 'COMPLETE')], lost['dispatch'], ())
+
+    def test_relocation_keeps_the_session_and_restart_requires_a_new_one(self):
+        launch = dict(self.pin, kind='launch')
+        moved = dict(launch, kind='relocated', pane='w8:p1', workspace='w8')
+        self.manifest['scenario'] = 'relocate'
+        self.assertEqual(live._pin([launch, moved], self.manifest), moved)
+        with self.assertRaises(ValueError):
+            live._pin([launch, dict(moved, session='unrelated')], self.manifest)
+        with self.assertRaises(ValueError):
+            live._pin([launch, moved, moved], self.manifest)
+        self.manifest['scenario'] = 'restart'
+        restart = dict(moved, kind='restart_launch')
+        with self.assertRaises(ValueError):
+            live._pin([launch, restart], self.manifest)
+        restart['session'] = 'new'
+        self.assertEqual(live._pin([launch, restart], self.manifest), restart)
+
     def test_send_refuses_replaced_or_unready_agent_without_an_intent(self):
         event(self.run_dir, 'launch', **self.pin)
         cases = ({'agent_session': None}, {'cwd': str(self.root)}, {'terminal_id': 'different'},

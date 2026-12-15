@@ -11,6 +11,8 @@ The command derives frontmatter identity (`record`, `run`, `ticket`, `gate`, `sc
 
 Workers use `factory_assignment_context` and submit their own [outcome](agent-outcome.md) or [verdict](review-verdict.md) through the assigned native tool or dispatch-bound CLI. Give workers authorized source and scratch paths, not permission to edit original handoffs. The factory derives capture records and publishes the receipt.
 
+For managed work, use only the assigned session and generation. If authority is stale, stop and report it; never recreate launch credentials or publish from another session. Finish the turn cleanly after submission. Native lifecycle handles activation and release.
+
 ## Assignment body
 
 Ticket and acceptance criteria: `<ticket path + version; criterion IDs and required behavior>`
