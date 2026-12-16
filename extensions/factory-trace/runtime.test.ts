@@ -36,6 +36,10 @@ esac\n`, { mode: 0o700 });
     sends.length = 0;
     await promptAgent(cwd, old.pane_id, 'worker-1', 'next review');
     expect(sends).toEqual([['herdr', 'agent', 'prompt', moved.pane_id, 'next review']]);
+    await expect(promptAgent(cwd, old.pane_id, 'worker-1', 'do not send', { path: file, pane: old.pane_id }))
+      .rejects.toThrow('target changed');
+    await expect(promptAgent(cwd, moved.pane_id, 'worker-1', 'do not send', { path: join(cwd, 'another.jsonl'), pane: moved.pane_id }))
+      .rejects.toThrow('unique idle');
     for (const rows of [[old], [old, { ...moved, cwd: '/unrelated' }],
       [moved, { ...old, agent_session: { ...old.agent_session, value: 'worker-1' } }]]) {
       inventory(...rows);

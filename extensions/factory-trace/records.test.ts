@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { z } from 'zod';
 import { trace } from '@opentelemetry/api';
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 import factory from './index';
@@ -16,8 +17,7 @@ test('expected review pairs export before verdicts; stale, malformed and duplica
   try {
     type Tool = { name: string; execute: (id: string, params: { kind: string; record: string }) => Promise<{ content: { text: string }[] }> };
     const tools = new Map<string, Tool>();
-    const string = { regex: () => string, min: () => string, optional: () => string };
-    factory({ on: () => {}, registerTool: (tool: Tool) => tools.set(tool.name, tool), zod: { object: () => ({}), string: () => string } } as unknown as Parameters<typeof factory>[0]);
+    factory({ on: () => {}, registerTool: (tool: Tool) => tools.set(tool.name, tool), zod: z } as unknown as Parameters<typeof factory>[0]);
     const send = async (kind: string, record: Record<string, string>) => {
       const tool = tools.get('factory_telemetry');
       if (!tool) throw new Error('Telemetry tool missing');

@@ -6,8 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import factory from './index';
-import { agentName } from './records';
-import { continueReview, prepareReview, reviewPrompt, type Reservation } from './continuation';
+import { prepareReview, reviewPrompt, type Reservation } from './continuation';
 
 const saved = { ...process.env };
 const cwd = process.cwd();
@@ -222,7 +221,8 @@ test('managed reviewer follows the verified reservation only during its active t
       return { name, assignment_id: `review-${round}`, attempt: '1', gate: 'code', round, review_scope: 'ticket',
         review_pair_id: 'a'.repeat(64), review_binding_id: 'b'.repeat(64), dispatch, verdict };
     };
-    const first = await prepareReview(worktree, make('1'));
+    const digest = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
+    const first = await prepareReview(worktree, make('1'), { action: 'start', token: 'a'.repeat(64), name }, async () => {});
     process.env.SOFTWARE_FACTORY_REVIEW_START = first.path;
     const { hooks, call } = worker('reviewer', first.assignment.dispatch, worktree);
     const journal: unknown[] = [];
@@ -246,10 +246,11 @@ test('managed reviewer follows the verified reservation only during its active t
       expect(await fire('tool_call', { toolName: 'factory_assignment_context', input: {} })).toMatchObject({ block: true });
     };
     await turn(first.assignment);
-    await continueReview(worktree, { ...make('2'), pane, host_session_id: session, preceding_assignment_id: 'review-1',
-      preceding_attempt: '1', preceding_verdict_digest: createHash('sha256').update('findings').digest('hex') },
-      async () => ({ cwd: worktree, name: agentName(name, pane), pane_id: pane, workspace_id: 'w1', agent_status: 'idle',
-        agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: session } }), turn);
+    const next = await prepareReview(worktree, make('2'), { action: 'continue', token: 'b'.repeat(64), name, pane, session,
+      restart_from: first.path, host_start: first.path, preceding_reservation_digest: first.digest,
+      preceding_verdict_digest: digest(first.assignment.verdict), host_digest: digest(`${first.path}.host.json`),
+      settlement_digest: digest(join(root, 'review-control', first.assignment.series, 'review-1.1.settled.json')) }, async () => {});
+    await turn(next.assignment);
     await expect(call('assignment_context')).rejects.toThrow('No active');
   } finally {
     rmSync(worktree, { recursive: true, force: true });

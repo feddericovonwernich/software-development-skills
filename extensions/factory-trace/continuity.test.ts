@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { installContinuity, recordLaunchHost } from './continuity';
+import { reviewPrompt } from './continuation';
 import { workerPrompt } from './retirement';
 import extension from './index';
 
@@ -229,16 +230,20 @@ test('only the launched ticket pane and session can claim a ready worker on the 
   }
 });
 
-test('only a clean stop of the exact implementation session continues once and records a repeated exit', async () => {
+test.each(['implementation', 'contextual', 'fresh', 'independent'])(
+  'only a clean stop of the exact %s session continues once and records a repeated exit', async mode => {
   const dir = mkdtempSync(join(tmpdir(), 'worker-wake-'));
   try {
-    const dispatch = join(dir, 'dispatch.md'), outcome = join(dir, 'outcome.md');
+    const reviewer = mode !== 'implementation';
+    const dispatch = join(dir, 'dispatch.md'), outcome = join(dir, reviewer ? 'verdict.md' : 'outcome.md');
     const claim = `${dispatch}.launch.json`, host = `${dispatch}.launch.host.json`;
     writeFileSync(dispatch, 'dispatch');
     writeFileSync(claim, 'claim');
     writeFileSync(host, 'host');
     const hash = (file: string) => new Bun.CryptoHasher('sha256').update(readFileSync(file)).digest('hex');
     const continuation = { dispatch, outcome, dispatch_sha256: hash(dispatch), claim_sha256: hash(claim), host_sha256: hash(host) };
+    const first = `${dispatch}.continuity.continue.json`, second = `${dispatch}.continuity.exit.json`;
+    const requests: string[][] = [];
     const report = { state: 'interrupted', action: 'continue_current_assignment', pane: 'w4:p9',
       session: { id: 'factory-1', path: '/session.jsonl' }, continuation };
     const agent = { pane_id: 'w4:p9', workspace_id: 'w4', agent_status: 'done',
@@ -250,14 +255,22 @@ test('only a clean stop of the exact implementation session continues once and r
     const launch = () => {
       const w = coordinator('worker');
       Object.assign(process.env, { SOFTWARE_FACTORY_DISPATCH: dispatch, SOFTWARE_FACTORY_GATE: 'code',
-        SOFTWARE_FACTORY_ASSIGNMENT_ROLE: 'author', SOFTWARE_FACTORY_TICKET_ID: 'test', SOFTWARE_FACTORY_WORKER_NAME: 'author',
-        SOFTWARE_FACTORY_ASSIGNMENT_ID: 'count', SOFTWARE_FACTORY_ATTEMPT: '1' });
-      installContinuity(w.pi, '/factory', w.component, async (_factory, _cwd, args) => {
-        expect(args).toEqual(['worker', dispatch]);
-        return report;
+        SOFTWARE_FACTORY_ASSIGNMENT_ROLE: reviewer ? 'reviewer' : 'author', SOFTWARE_FACTORY_TICKET_ID: 'test',
+        SOFTWARE_FACTORY_WORKER_NAME: mode, SOFTWARE_FACTORY_ASSIGNMENT_ID: 'count', SOFTWARE_FACTORY_ATTEMPT: '1' });
+      if (mode === 'contextual') {
+        process.env.SOFTWARE_FACTORY_REVIEW_START = join(dir, 'start.json');
+        process.env.SOFTWARE_FACTORY_DISPATCH = join(dir, 'prior.md');
+      }
+      const defer = installContinuity(w.pi, '/factory', w.component, async (_factory, _cwd, args) => {
+        requests.push(args);
+        return { ...report, stop_sha256: report.action === 'reconcile_continuation' ? undefined : hash(first) };
       });
-      w.hooks.before_agent_start({ reason: 'prompt', prompt: workerPrompt(dispatch, false) }, w.ctx);
-      return w;
+      const prompt = mode === 'contextual' ? reviewPrompt({ dispatch, assignment_id: 'count', attempt: '1' }) :
+        workerPrompt(dispatch, reviewer);
+      w.hooks.before_agent_start({ reason: 'prompt', prompt }, w.ctx);
+      process.env.SOFTWARE_FACTORY_DISPATCH = dispatch;
+      const settle = mock(() => {});
+      return { ...w, settle, defer: () => { if (reviewer) defer(dispatch, settle); } };
     };
     for (const stop of ['input', 'session_switch', 'ask', 'factory_report_blocker']) {
       const w = launch();
@@ -270,6 +283,8 @@ test('only a clean stop of the exact implementation session continues once and r
     const w = launch();
     w.end({ messages: [{ role: 'assistant', stopReason: 'aborted', content: [] }] });
     await setImmediate();
+    expect(requests).toEqual([]);
+    writeFileSync(first, JSON.stringify(continuation));
     report.session.id = 'wrong';
     w.end();
     await setImmediate();
@@ -284,21 +299,32 @@ test('only a clean stop of the exact implementation session continues once and r
     rmSync(`${outcome}.receipt.json`);
     expect(w.messages).toEqual([]);
     w.end();
+    w.defer();
     await setImmediate();
-    expect(w.messages).toEqual([[expect.objectContaining({ content: expect.stringContaining('NO_PROGRESS') }), { triggerTurn: true }]]);
-    expect(JSON.parse(readFileSync(`${dispatch}.continuity.continue.json`, 'utf8'))).toEqual(continuation);
+    const args = ['worker', dispatch, '--stop', 'factory-1', '/session.jsonl'];
+    expect(requests.at(-1)).toEqual(args);
+    expect(w.messages).toEqual([[expect.objectContaining({
+      content: expect.stringContaining(reviewer ? 'factory_submit_verdict' : 'NO_PROGRESS'),
+    }), { triggerTurn: true }]]);
+    expect(w.settle).not.toHaveBeenCalled();
+    report.action = 'reconcile_continuation';
     const restarted = launch();
     restarted.end();
+    restarted.defer();
     await setImmediate();
     expect(restarted.messages).toEqual([]);
-    report.action = 'reconcile_continuation';
+    expect(restarted.settle).toHaveBeenCalledTimes(reviewer ? 1 : 0);
     w.end();
     await setImmediate();
-    expect(() => readFileSync(`${dispatch}.continuity.exit.json`)).toThrow();
+    expect(() => readFileSync(second)).toThrow();
     w.hooks.agent_start();
+    report.action = 'reconcile_retirement';
+    writeFileSync(second, JSON.stringify(continuation));
     w.end();
+    w.defer();
     await setImmediate();
-    expect(JSON.parse(readFileSync(`${dispatch}.continuity.exit.json`, 'utf8'))).toEqual(continuation);
+    expect(requests.at(-1)).toEqual([...args, '--resumed', hash(first)]);
+    expect(w.settle).toHaveBeenCalledTimes(reviewer ? 1 : 0);
     expect(w.hooks.tool_call({ toolName: 'bash' })).toMatchObject({ block: true });
     expect(launch().hooks.tool_call({ toolName: 'write' })).toMatchObject({ block: true });
     expect(w.notices.at(-1)).toContain('reconcile retirement');
@@ -430,7 +456,7 @@ test.each(['inspect-ticket', 'reserve-ticket'])('ticket %s gets 60 seconds and n
   }) as typeof Bun.spawn);
   const tools = new Map<string, Function>();
   const schema = { regex: () => schema, min: () => schema, optional: () => schema };
-  extension({ on: () => {}, zod: { object: () => ({}), string: () => schema },
+  extension({ on: () => {}, zod: { object: () => ({ strict: () => ({}) }), string: () => schema },
     registerTool: (tool: { name: string; execute: Function }) => tools.set(tool.name, tool.execute) } as unknown as ExtensionAPI);
   context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
   const span = trace.wrapSpanContext({ traceId: '1'.repeat(32), spanId: '1'.repeat(16), traceFlags: 1 });
