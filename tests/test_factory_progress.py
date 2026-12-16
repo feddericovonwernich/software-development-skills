@@ -6,7 +6,7 @@ from test_factory_cli import FACTORY
 from test_factory_handoff import HandoffFixture, metadata
 
 sys.path.insert(0, str(FACTORY.parent))
-from factorylib import _progress
+from factorylib.recovery import _progress
 
 
 class FactoryProgressTest(HandoffFixture):

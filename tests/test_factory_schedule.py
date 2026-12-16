@@ -26,7 +26,7 @@ class FactoryOwnershipTest(unittest.TestCase):
 
     def test_lifecycle_and_owner_check(self):
         with patch.object(sys, 'path', [str(FACTORY.parent), *sys.path]):
-            from factorylib.schedule import require_owner, Failure
+            from factorylib.delivery.schedule import require_owner, Failure
         owner = self.factory('schedule', 'acquire')
         self.assertEqual(owner, {'run': self.run, 'pane': 'w7:p1', 'factory_run': str(self.brief)})
         self.assertEqual(json.loads(self.metadata.read_bytes()), owner)
@@ -46,7 +46,7 @@ class FactoryOwnershipTest(unittest.TestCase):
 
     def test_failed_publication_leaves_no_partial_lock(self):
         with patch.object(sys, 'path', [str(FACTORY.parent), *sys.path]):
-            from factorylib import schedule
+            from factorylib.delivery import schedule
         with patch.object(schedule, '_publish_lock', side_effect=OSError('publication failed')):
             with self.assertRaisesRegex(OSError, 'publication failed'):
                 schedule.acquire(self)

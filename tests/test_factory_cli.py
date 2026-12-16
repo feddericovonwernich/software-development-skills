@@ -2,6 +2,7 @@ import importlib.util
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -156,3 +157,34 @@ class FactoryRecordsTest(unittest.TestCase):
                                       'SOFTWARE_FACTORY_SOURCE_REVISION': revision}):
             self.assertEqual(records.producer(), {
                 'factoryBuild': 'unknown', 'factorySourceRevision': revision})
+
+
+class FactoryLayoutTest(unittest.TestCase):
+    """Keep factorylib navigable: shared foundations at the top, commands in domain packages."""
+
+    LIB = FACTORY.parent / 'factorylib'
+    FOUNDATIONS = {'__init__', 'commands', 'core', '_layout', '_records'}
+
+    def test_top_level_holds_only_shared_foundations(self):
+        self.assertEqual({path.stem for path in self.LIB.glob('*.py')}, self.FOUNDATIONS)
+
+    def test_every_public_domain_module_is_a_command_named_after_it(self):
+        modules = {f'{path.parent.name}.{path.stem}' for path in self.LIB.glob('*/*.py')
+                   if not path.stem.startswith('_')}
+        with patch.object(sys, 'path', [str(FACTORY.parent), *sys.path]):
+            from factorylib.commands import COMMANDS
+        self.assertEqual(set(COMMANDS.values()), modules)
+        for name, module in COMMANDS.items():
+            self.assertEqual(module.rpartition('.')[2], name)
+
+    def test_factory_files_resolve_from_core_home(self):
+        # Module depth changes when code moves between packages; only core may anchor HOME.
+        anchored = [path.relative_to(self.LIB).as_posix() for path in self.LIB.rglob('*.py')
+                    if '__file__' in path.read_text() and path.name != 'core.py']
+        self.assertEqual(anchored, [])
+        with patch.object(sys, 'path', [str(FACTORY.parent), *sys.path]):
+            from factorylib.core import HOME
+            from factorylib.recovery.retry import _upgrade_model
+        self.assertEqual(HOME, FACTORY.parent.parent)
+        models = json.loads((FACTORY.parent / 'factory-models.json').read_text())
+        self.assertEqual(_upgrade_model(), models['retryUpgradeModel'])

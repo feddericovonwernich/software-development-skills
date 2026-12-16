@@ -620,8 +620,8 @@ class ObjectiveTest(unittest.TestCase):
     def reset_projection(self):
         # Replay the ledger in memory, without writing an authorization or bypassing the CLI approval path.
         from factorylib._layout import layout
-        from factorylib.objective import _decision
-        from factorylib.retry import _state
+        from factorylib.recovery.objective import _decision
+        from factorylib.recovery.retry import _state
         objective = self.inspect()
         self.assertTrue(objective['resetAvailable'])
         retry = objective['retry']
@@ -775,7 +775,7 @@ class ObjectiveTest(unittest.TestCase):
     def test_later_stall_after_success_exhausts(self):
         self.strategy('--steps', self.plan())
         self.storage()
-        from factorylib.objective import _demonstrated
+        from factorylib.recovery.objective import _demonstrated
         state = self.inspect()
         unbound = [r for r in state['retry']['records']
                    if not (r['assignment'] == 'counts-4' and r['disposition'] == 'prepared')]
@@ -802,7 +802,7 @@ class ObjectiveTest(unittest.TestCase):
 
     def test_interrupted_progress_preparation_requires_original_change(self):
         from factorylib._layout import layout
-        from factorylib.retry import dispatch_slot
+        from factorylib.recovery.retry import dispatch_slot
         self.partial_storage()
         self.settled(4)
         dispatch = layout('paths', str(self.f.record), 'final', '1', '--role', 'author',
@@ -910,7 +910,7 @@ class ObjectiveTest(unittest.TestCase):
         self.escalation(7)
 
     def check_decision_matrix(self, state):
-        from factorylib.objective import _decision
+        from factorylib.recovery.objective import _decision
         opened = {'delivery_root': self.f.delivery, 'worktree': self.f.root}
         attempts = state['attempts']
         for exhausted in (False, True):

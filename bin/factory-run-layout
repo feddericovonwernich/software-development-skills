@@ -156,7 +156,7 @@ def pin(run, ticket, checkout, factory_run, planning_root=None):
             temporary.unlink()
     links["record"] = record
     if factory_run:
-        from factorylib._durable import capture_pin
+        from factorylib.delivery._durable import capture_pin
         from factorylib.core import Failure
         try:
             capture_pin(links)

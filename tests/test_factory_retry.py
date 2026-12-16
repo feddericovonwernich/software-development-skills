@@ -11,7 +11,7 @@ import test_factory_round
 with patch.object(sys, 'path', [str(test_factory_round.FACTORY.parent), *sys.path]):
     from factorylib._layout import layout
     from factorylib.core import Failure
-    from factorylib.retry import dispatch_slot, project
+    from factorylib.recovery.retry import dispatch_slot, project
 
 
 UPGRADE = 'openai-codex/gpt-6.2-sol'

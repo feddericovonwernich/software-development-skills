@@ -5,10 +5,10 @@ from pathlib import Path
 import runpy
 import subprocess
 
-from .core import Failure
+from .core import HOME, Failure
 
 
-_helper = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'factory-run-layout'))
+_helper = runpy.run_path(str(HOME / 'bin/factory-run-layout'))
 validation_pass = _helper['validation_pass']
 
 

@@ -8,9 +8,8 @@ import importlib
 import json
 import os
 from pathlib import Path
-import pkgutil
 
-import factorylib
+from factorylib.commands import COMMANDS
 from factorylib.core import Failure, json_safe, result
 
 
@@ -28,10 +27,9 @@ def main():
         parser = Parser(prog='factory', allow_abbrev=False)
         parser.add_argument('--root', type=Path, default=Path.cwd())
         domains = parser.add_subparsers(dest='domain', required=True)
-        for module in pkgutil.iter_modules(factorylib.__path__):
-            if module.name != 'core' and not module.name.startswith('_'):
-                importlib.import_module(f'factorylib.{module.name}').register(
-                    domains.add_parser(module.name, allow_abbrev=False))
+        for name, module in COMMANDS.items():
+            importlib.import_module(f'factorylib.{module}').register(
+                domains.add_parser(name, allow_abbrev=False))
         args = parser.parse_args()
         args.root = args.root.resolve()
         if (os.environ.get('SOFTWARE_FACTORY_COMPONENT') == 'ticket_orchestrator'
@@ -40,7 +38,7 @@ def main():
             pin = layout('open', os.environ.get('SOFTWARE_FACTORY_DELIVERY_RECORD', ''))
             if str(args.root) != pin['planning_root']:
                 raise Failure('invalid_layout', 'Use the pinned planning checkout for this operation')
-            from factorylib import intake, project, question, ticket
+            from factorylib.planning import intake, project, question, ticket
             if args.handler not in (project.inspect, intake.validate, ticket.validate, ticket.transition, question.create):
                 raise Failure('dispatch_identity', 'This planning operation belongs to the factory coordinator')
             if args.domain == 'ticket' and args.id != pin['ticket']:
@@ -49,18 +47,18 @@ def main():
                 if any(getattr(args, key) != pin[key] for key in ('factory_run', 'run', 'ticket')):
                     raise Failure('dispatch_identity', 'Only question create for the assigned ticket is permitted')
         if args.domain == 'schedule':
-            from factorylib._durable import check_schedule
+            from factorylib.delivery._durable import check_schedule
             check_schedule(args)
         # Serialize a managed operation with revocation. Lifecycle transitions take
         # their own lock; passive coordinator observations must survive release.
-        from factorylib import _authority, execution
+        from factorylib.delivery import _authority, execution
         dispatch = _authority.writer(args)
         with execution.fenced(dispatch) if dispatch else nullcontext():
             data = args.handler(args)
         report = data if isinstance(data, dict) and {'ok', 'violations', 'judgment_required', 'data'} <= data.keys() else result(data)
         status = 0 if report['ok'] and not report['violations'] else 1
         if status == 0:
-            from factorylib._durable import capture
+            from factorylib.delivery._durable import capture
             try:
                 capture(args, report['data'])
             except (Failure, OSError, RuntimeError) as exc:

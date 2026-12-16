@@ -7,7 +7,7 @@ import test_factory_round as rounds
 import test_factory_run_layout as layout
 
 with patch.object(sys, 'path', [str(layout.HELPER.parent), *sys.path]):
-    from factorylib._preserve import inspect_source, preserve, verify
+    from factorylib.recovery._preserve import inspect_source, preserve, verify
     from factorylib.core import Failure
 
 
