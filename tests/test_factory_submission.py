@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 
-from test_factory_handoff import HandoffFixture, digest, metadata
+from support.handoff import HandoffFixture, digest, metadata
 
 
 class FactorySubmissionTest(HandoffFixture):

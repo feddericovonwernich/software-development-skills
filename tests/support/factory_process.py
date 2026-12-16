@@ -32,7 +32,9 @@ import threading
 import traceback
 from unittest.mock import patch
 
-FACTORY = Path(__file__).resolve().parents[1] / 'bin/factory'
+from support import ROOT
+
+FACTORY = ROOT / 'bin/factory'
 _SUPPORTED = {'cwd', 'env', 'capture_output', 'stdout', 'stderr', 'text', 'timeout', 'check'}
 _LOADED = OrderedDict()  # installation identity -> (bin/factory module, its factorylib modules)
 _KEEP = 8

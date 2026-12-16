@@ -20,7 +20,7 @@ class Context:
 
     def test_sources(self):
         for suite in self.suites:
-            for path in sorted(Path(suite).glob('*.py')):
+            for path in sorted(Path(suite).rglob('*.py')):
                 yield path, ast.parse(path.read_text(), filename=str(path))
 
     @property

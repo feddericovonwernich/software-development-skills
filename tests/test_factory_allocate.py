@@ -9,9 +9,9 @@ import unittest
 
 import yaml
 
-import factory_process
 from guards.rules.tests import process_policy
-from test_factory_cli import FACTORY, project
+from support import factory_process
+from support.cli import FACTORY, project
 
 
 def frontmatter(path):
@@ -121,7 +121,7 @@ class FactoryAllocationTest(unittest.TestCase):
 
     @process_policy.real_processes('concurrency')
     def test_pi_allocation_serializes_feedback_and_authorized_template_is_ready(self):
-        from test_factory_vault import INTAKE, SOURCE, TICKET
+        from support.vault import INTAKE, SOURCE, TICKET
         evidence = self.root / 'pi.json'
         fields = dict(feedback_entry_ids='alice:1, bob:2', actor_role='alice/author', run_ticket='run DEM-T-001',
                       observation='Counts missing', impact='Cannot verify', affected_tool='summary')

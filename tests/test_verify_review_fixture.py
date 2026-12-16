@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-import factory_process
+from support import factory_process
 from verification import delivery, interruption, legacy, review_fixture, review_recovery
 from verification.exercise import build, git
 

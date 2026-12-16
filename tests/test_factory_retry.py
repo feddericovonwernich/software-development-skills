@@ -5,26 +5,20 @@ import sys
 import unittest
 from unittest.mock import patch
 
-import test_factory_round
+from support import rounds
+from support.retry import STRATEGY, UPGRADE, UPGRADE_REASON
 
 
-with patch.object(sys, 'path', [str(test_factory_round.FACTORY.parent), *sys.path]):
+with patch.object(sys, 'path', [str(rounds.FACTORY.parent), *sys.path]):
     from factorylib._layout import layout
     from factorylib.core import Failure
     from factorylib.recovery.retry import dispatch_slot, project
 
 
-UPGRADE = 'openai-codex/gpt-6.2-sol'
-UPGRADE_REASON = ('--authorizer', 'orchestrator', '--expected', 'AC1 compiles without errors',
-                  '--prior-model', 'openai-codex/gpt-6.1-terra', '--reason', 'Diagnosis stalled',
-                  '--policy', 'approved')
-STRATEGY = ('--reason', 'Isolate the failing compile boundary', '--expected', 'Fixture compiles in isolation')
-
-
 class FactoryRetryTest(unittest.TestCase):
     initial_gate = 'architecture'
-    setUp = test_factory_round.FactoryRoundTest.setUp
-    factory = test_factory_round.FactoryRoundTest.factory
+    setUp = rounds.RoundFixture.setUp
+    factory = rounds.RoundFixture.factory
 
     def inspect(self):
         return self.factory('retry', 'inspect', self.record, 'compile')

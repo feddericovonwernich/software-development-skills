@@ -3,60 +3,18 @@ from pathlib import Path
 import tempfile
 import unittest
 
-import test_verify_exercise
-import worktree
+from support import exercise
+from support import worktree
+from support.gateway import CANDIDATE
 from verification import exercise as ex, gateway, ledger
 from verification.core import event
 
 
-# Executable reference delivery for the external replay, not an installed fixture.
-CANDIDATE = gateway.FILES[gateway.SCRIPT].split("if __name__ == '__main__':")[0] + '''import sqlite3
-
-
-def apply(command, db, key, choice=None):
-    old = db.execute('SELECT state FROM requests WHERE id=?', (key,)).fetchone()
-    if command == 'request':
-        if old:
-            return 'UNCHANGED'
-        state = 'pending'
-    elif not old:
-        raise ValueError
-    elif command == 'show':
-        return old[0]
-    elif choice not in ('approve', 'reject'):
-        raise ValueError
-    elif command == 'decide' and old[0] == 'pending':
-        state = choice
-    elif command == 'ack' and old[0] == choice:
-        state = choice + ':ack'
-    elif old[0] == choice + ':ack' or command == 'decide' and old[0] == choice:
-        return 'UNCHANGED'
-    else:
-        raise ValueError
-    db.execute('INSERT OR REPLACE INTO requests VALUES (?, ?)', (key, state))
-    return 'APPLIED'
-
-
-if sys.argv[1] == 'preview':
-    sys.exit(main(sys.argv[1:]))
-command, path, key, *args = sys.argv[1:]
-try:
-    if not path or path == ':memory:' or path.startswith('file:') or not re.fullmatch(r'[a-z][a-z0-9_-]{0,31}', key):
-        raise ValueError
-    with sqlite3.connect(path) as db:
-        db.execute('CREATE TABLE IF NOT EXISTS requests(id PRIMARY KEY, state)')
-        print(apply(command, db, key, *args))
-except ValueError:
-    print('ERROR', file=sys.stderr)
-    sys.exit(2)
-'''
-
-
 class GatewayExerciseTest(unittest.TestCase):
-    command = test_verify_exercise.ExerciseTest.command
+    command = exercise.ExerciseFixture.command
 
     def test_installed_predecessor_guarded_replay_and_nonqualifying_product_success(self):
-        test_verify_exercise.ExerciseTest.setUp(self)
+        exercise.ExerciseFixture.setUp(self)
         self.m = self.command('create', candidate=worktree.revision(), mode='qualification', scenario='gateway',
                               regression=None, limit_seconds=3600)
         self.run = ex.RUNS / self.m['id']

@@ -1,11 +1,10 @@
 """guards/HISTORY.md records every rule, and only rules that exist or existed."""
-from pathlib import Path
 import re
 import unittest
 
 from guards import rules
 
-HISTORY = Path(__file__).resolve().parents[1] / 'HISTORY.md'
+HISTORY = rules.ROOT / 'guards/HISTORY.md'
 FIELDS = ('Scope', 'Added', 'Prevents', 'Incident', 'Comply')
 
 

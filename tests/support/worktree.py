@@ -12,7 +12,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
+from support import ROOT
+
 # A fixed identity and date make the same working tree produce the same commit.
 _IDENTITY = {
     'GIT_AUTHOR_NAME': 'factory tests', 'GIT_AUTHOR_EMAIL': 'tests@localhost.invalid',

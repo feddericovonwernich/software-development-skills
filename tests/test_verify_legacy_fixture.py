@@ -4,9 +4,9 @@ from pathlib import Path
 import tempfile
 import unittest
 
-import factory_process
 from guards.rules.tests import process_policy
-import worktree
+from support import factory_process
+from support import worktree
 from verification import delivery, legacy_fixture
 from verification.exercise import build, git
 

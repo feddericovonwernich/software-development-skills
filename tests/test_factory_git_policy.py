@@ -6,10 +6,8 @@ import subprocess
 import tempfile
 import unittest
 
-import factory_process
-
-
-FACTORY = Path(__file__).resolve().parents[1] / 'bin/factory'
+from support import factory_process
+from support.cli import FACTORY
 
 
 class FactoryGitPolicyTest(unittest.TestCase):

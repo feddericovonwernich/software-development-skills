@@ -6,8 +6,8 @@ import subprocess
 import tempfile
 import unittest
 
-import factory_process
-from test_factory_cli import FACTORY, project
+from support import factory_process
+from support.cli import FACTORY, project
 
 
 class FactoryInspectionTest(unittest.TestCase):

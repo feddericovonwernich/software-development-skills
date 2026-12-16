@@ -8,21 +8,21 @@ import unittest
 from unittest.mock import patch
 
 from guards.rules.tests import process_policy
-import test_factory_journal as journal
-import test_factory_run_layout as layout
-from test_factory_cli import FACTORY
+from support import journal
+from support import run_layout as layout
+from support.cli import FACTORY
 
 
 class DurableCoordinationTest(unittest.TestCase):
-    git = journal.CoordinatorJournalTest.git
-    cli = journal.CoordinatorJournalTest.cli
-    ticket = journal.CoordinatorJournalTest.ticket
-    save = journal.CoordinatorJournalTest.save
-    start = journal.CoordinatorJournalTest.start
+    git = journal.JournalFixture.git
+    cli = journal.JournalFixture.cli
+    ticket = journal.JournalFixture.ticket
+    save = journal.JournalFixture.save
+    start = journal.JournalFixture.start
     history = ('archive', 'inspect', layout.RUN)
 
     def setUp(self):
-        journal.CoordinatorJournalTest.setUp(self)
+        journal.JournalFixture.setUp(self)
         self.common = self.planning / '.git/software-factory'
 
     def test_history_survives_planning_worktree_loss_but_does_not_replace_live_pin(self):

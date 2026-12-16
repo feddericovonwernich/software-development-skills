@@ -6,20 +6,20 @@ import sys
 import unittest
 from unittest.mock import patch
 
-import test_factory_journal as journal
-import test_factory_run_layout as layout
-from test_factory_handoff import metadata
-from test_factory_vault import INTAKE, TICKET, ticket_project
+from support import journal
+from support import run_layout as layout
+from support.handoff import metadata
+from support.vault import INTAKE, TICKET, ticket_project
 
 
 class RecoveryTest(unittest.TestCase):
-    git = journal.CoordinatorJournalTest.git
-    cli = journal.CoordinatorJournalTest.cli
-    ticket = journal.CoordinatorJournalTest.ticket
-    save = journal.CoordinatorJournalTest.save
+    git = journal.JournalFixture.git
+    cli = journal.JournalFixture.cli
+    ticket = journal.JournalFixture.ticket
+    save = journal.JournalFixture.save
 
     def setUp(self):
-        journal.CoordinatorJournalTest.setUp(self)
+        journal.JournalFixture.setUp(self)
         self.factory.unlink()
         self.cli('schedule', 'acquire')
         self.cli(*self.init)

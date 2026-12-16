@@ -8,9 +8,10 @@ import tempfile
 import unittest
 
 from guards.rules.tests import process_policy
+from support import ROOT
 
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = ROOT
 PROJECT = b'''---
 name: Orchard Planner
 projectKey: ORC

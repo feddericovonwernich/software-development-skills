@@ -9,7 +9,7 @@ import unittest
 from guards import rules
 from guards.rules.code import layout, locks
 
-SOURCE = Path(__file__).resolve().parents[2] / 'bin/factorylib'
+SOURCE = rules.ROOT / 'bin/factorylib'
 
 
 class CodeRulesTest(unittest.TestCase):

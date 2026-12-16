@@ -1,33 +1,18 @@
 import json
 import os
 from pathlib import Path
-import unittest
 from unittest.mock import patch
 
-import test_factory_question as question
-import test_factory_round as rounds
-import test_factory_run_layout as layout
-from test_factory_vault import INTAKE, TICKET, ticket_project
+from support import question
+from support import run_layout as layout
+from support.checkout_access import CheckoutAccessFixture
+from support.vault import INTAKE, TICKET, ticket_project
 
 
-class CheckoutAccessTest(unittest.TestCase):
-    git = layout.FactoryRunLayoutTest.git
-    paths = layout.FactoryRunLayoutTest.layout
-    cli = rounds.FactoryRoundTest.factory
-
-    def setUp(self):
-        layout.FactoryRunLayoutTest.setUp(self)
-        self.root = self.worktree
-        self.record = self.factory.parent / layout.TICKET / 'delivery.json'
-        self.env = {'SOFTWARE_FACTORY_COMPONENT': 'ticket_orchestrator',
-                    'SOFTWARE_FACTORY_DELIVERY_RECORD': str(self.record),
-                    'SOFTWARE_FACTORY_RUN_ID': layout.RUN, 'SOFTWARE_FACTORY_TICKET_ID': layout.TICKET,
-                    'SOFTWARE_FACTORY_ASSIGNMENT_ID': 'ticket-1', 'SOFTWARE_FACTORY_WORKER_NAME': 'worker-1',
-                    'SOFTWARE_FACTORY_ATTEMPT': '1'}
-
+class CheckoutAccessTest(CheckoutAccessFixture):
     def test_dispatch_uses_only_the_assigned_pin_and_planning_checkout(self):
         self.record.parent.mkdir()
-        dispatch = question.FactoryQuestionTest.dispatch(self, 1)
+        dispatch = question.QuestionFixture.dispatch(self, 1)
         pin = self.paths('pin', layout.RUN, layout.TICKET, self.worktree, '--factory-run', self.factory)
         original = self.record.read_bytes()
         init = ('run', 'init', layout.RUN, layout.TICKET, '--owner', 'worker-1')
@@ -61,7 +46,7 @@ class CheckoutAccessTest(unittest.TestCase):
             body.write_text('Which base?')
             scope = (self.factory, layout.RUN, layout.TICKET)
             args = ('--assignment', 'ticket-1', '--body', body)
-            question.FactoryQuestionTest.dispatch(self, 2)
+            question.QuestionFixture.dispatch(self, 2)
             with patch.dict(os.environ, SOFTWARE_FACTORY_ASSIGNMENT_ID='ticket-2',
                             SOFTWARE_FACTORY_WORKER_NAME='worker-2', SOFTWARE_FACTORY_ATTEMPT='2'):
                 self.cli('question', 'create', *scope, '--writer', 'worker-1', *args,

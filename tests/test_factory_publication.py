@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from test_factory_handoff import HandoffFixture, digest, metadata
+from support.handoff import HandoffFixture, digest, metadata
 
 
 class PublicationTest(HandoffFixture):

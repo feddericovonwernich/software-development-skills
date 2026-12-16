@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 import unittest
 
-import worktree
+from support import worktree
 
 
 class WorktreeRevisionTest(unittest.TestCase):

@@ -1,15 +1,15 @@
 import json
 import unittest
 
-import factory_process
-from test_factory_cli import FACTORY
-import test_factory_vault
+from support import factory_process
+from support import vault
+from support.cli import FACTORY
 
 
 class FactoryTransitionTest(unittest.TestCase):
-    setUp = test_factory_vault.FactoryVaultTest.setUp
-    snapshot = test_factory_vault.FactoryVaultTest.snapshot
-    validate = test_factory_vault.FactoryVaultTest.validate
+    setUp = vault.VaultFixture.setUp
+    snapshot = vault.VaultFixture.snapshot
+    validate = vault.VaultFixture.validate
 
     def transition(self, target, reason, *flags, error=None):
         before = self.snapshot()

@@ -4,17 +4,17 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-import factory_process
-import test_factory_closure
-from test_factory_handoff import digest, metadata
-import test_factory_round
+from support import closure
+from support import factory_process
+from support import rounds
+from support.handoff import digest, metadata
 
 
 class ReplacementTest(unittest.TestCase):
-    cli = test_factory_round.FactoryRoundTest.factory
+    cli = rounds.RoundFixture.factory
 
     def setUp(self):
-        f = self.fixture = test_factory_closure.FactoryClosureTest()
+        f = self.fixture = closure.ClosureFixture()
         self.addCleanup(f.doCleanups)
         f.setUp()
         self.root, self.ticket, self.original, self.report, self.outcome, _, transition = f.blocked_factory()
@@ -37,7 +37,7 @@ class ReplacementTest(unittest.TestCase):
         self.addCleanup(env.stop)
 
     def reconcile(self, dispatch, handoff):
-        proc = factory_process.run([test_factory_round.FACTORY, '--root', self.root, 'assignment', 'reconcile-ticket', self.index,
+        proc = factory_process.run([rounds.FACTORY, '--root', self.root, 'assignment', 'reconcile-ticket', self.index,
                                'run-2', 'DEM-T-001', '--attempt', str(handoff['attempt']),
                                '--dispatch-sha256', digest(dispatch), '--outcome-sha256', handoff['outcome_sha256']],
                               capture_output=True, timeout=10)

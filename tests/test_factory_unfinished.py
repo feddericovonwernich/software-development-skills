@@ -9,17 +9,17 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from guards.rules.tests import process_policy
-import test_factory_cli
-import test_factory_journal
-from test_factory_continuity import StructuredHerdr, agent, bind
-from test_factory_execution import authority
-from test_factory_handoff import digest
-from test_factory_run_layout import RUN
+from support import cli
+from support import journal
+from support.continuity import StructuredHerdr, agent, bind
+from support.execution import authority
+from support.handoff import digest
+from support.run_layout import RUN
 
 
 class UnfinishedTest(StructuredHerdr, unittest.TestCase):
     def setUp(self):
-        f = self.f = test_factory_journal.CoordinatorJournalTest()
+        f = self.f = journal.JournalFixture()
         self.addCleanup(f.doCleanups)
         f.setUp()
         self.install_snapshot()
@@ -37,7 +37,7 @@ class UnfinishedTest(StructuredHerdr, unittest.TestCase):
                         '--attempt', '1', '--digest', prepared['sha256'])
         self.launch = f.cli(*self.reserve)
         self.dispatch = self.launch['dispatch']
-        subprocess.run([test_factory_cli.FACTORY.with_name('factory-run-layout'), 'pin', RUN, f.ticket,
+        subprocess.run([cli.FACTORY.with_name('factory-run-layout'), 'pin', RUN, f.ticket,
                         f.worktree, '--factory-run', f.factory], check=True, capture_output=True, timeout=10)
         self.actor = dict(authority(self.launch), SOFTWARE_FACTORY_COMPONENT='ticket_orchestrator',
                           SOFTWARE_FACTORY_TICKET_ID=f.ticket, SOFTWARE_FACTORY_DELIVERY_RECORD=self.record,
@@ -82,7 +82,7 @@ class UnfinishedTest(StructuredHerdr, unittest.TestCase):
         self.assertEqual(f.cli(*self.inspect)['action'], 'resume')
         with patch.dict(os.environ, SOFTWARE_FACTORY_OWNER_SESSION_ID='different'):
             f.cli(*self.resume, status=1)
-        procs = [subprocess.Popen([test_factory_cli.FACTORY, '--root', f.root, *self.resume],
+        procs = [subprocess.Popen([cli.FACTORY, '--root', f.root, *self.resume],
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
         reports = [json.loads(proc.communicate(timeout=10)[0]) for proc in procs]
         self.assertCountEqual([p.returncode for p in procs], [0, 1], reports)

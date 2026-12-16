@@ -3,8 +3,8 @@ import sys
 import unittest
 from unittest.mock import patch
 
-import test_factory_round as rounds
-import test_factory_run_layout as layout
+from support import rounds
+from support import run_layout as layout
 
 with patch.object(sys, 'path', [str(layout.HELPER.parent), *sys.path]):
     from factorylib.recovery._preserve import inspect_source, preserve, verify
@@ -12,11 +12,11 @@ with patch.object(sys, 'path', [str(layout.HELPER.parent), *sys.path]):
 
 
 class PreserveTest(unittest.TestCase):
-    git = layout.FactoryRunLayoutTest.git
-    cli = rounds.FactoryRoundTest.factory
+    git = layout.RunLayoutFixture.git
+    cli = rounds.RoundFixture.factory
 
     def setUp(self):
-        layout.FactoryRunLayoutTest.setUp(self)
+        layout.RunLayoutFixture.setUp(self)
         self.delivery = self.root
         self.root = self.worktree
         self.delivery.mkdir(parents=True)

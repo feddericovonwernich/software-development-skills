@@ -1,14 +1,14 @@
 import json
 import unittest
 
-import factory_process
-import test_factory_round
-from test_factory_cli import FACTORY
+from support import factory_process
+from support import rounds
+from support.cli import FACTORY
 
 
 class FactoryHoldTest(unittest.TestCase):
-    setUp = test_factory_round.FactoryRoundTest.setUp
-    factory = test_factory_round.FactoryRoundTest.factory
+    setUp = rounds.RoundFixture.setUp
+    factory = rounds.RoundFixture.factory
 
     def holds(self):
         return self.factory('hold', 'inspect', self.record)['holds']
