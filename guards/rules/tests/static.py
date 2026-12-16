@@ -95,6 +95,48 @@ def test_paths_from_root(context):
                 break
 
 
+# Test packages beyond factorylib's domains, and why each exists.
+EXTRA_PACKAGES = {
+    'cli': 'entry points, the installer and the OMP wrapper, run as real programs',
+    'harness': 'the test harness itself',
+    'verify': 'factory-verify',
+}
+
+
+def tests_mirror_domains(context):
+    """tests/ mirrors factorylib: one package per domain, shared code only in support/."""
+    from ..code.layout import _commands
+    tests = context.root / 'tests'
+    domains = {path.parent.name for path in context.factorylib.glob('*/__init__.py')}
+    allowed = domains | set(EXTRA_PACKAGES)
+    _, _, commands = _commands(context)
+    for path in sorted(tests.glob('*.py')):
+        if path.name != '__init__.py':
+            yield path, 1, ('test modules live in a domain package: move it to tests/<domain>/, '
+                            'and shared code to tests/support/')
+    for folder in sorted(p for p in tests.iterdir() if p.is_dir() and p.name != '__pycache__'):
+        if folder.name == 'support':
+            continue
+        if folder.name not in allowed:
+            yield folder, 1, (f'tests/{folder.name} is not a factorylib domain ({", ".join(sorted(domains))}) '
+                              f'or one of {", ".join(sorted(EXTRA_PACKAGES))}')
+            continue
+        if not (folder / '__init__.py').is_file():
+            yield folder, 1, 'a test package needs an __init__.py, or unittest discovery skips it'
+        for nested in sorted(p for p in folder.iterdir() if p.is_dir() and p.name != '__pycache__'):
+            yield nested, 1, 'test packages are flat: put this module in its domain package'
+        for module in sorted(folder.glob('*.py')):
+            if module.name == '__init__.py':
+                continue
+            if not module.name.startswith('test_'):
+                yield module, 1, 'shared helpers live in tests/support/, not in a test package'
+                continue
+            command = module.stem.removeprefix('test_')
+            owner = (commands or {}).get(command, '').partition('.')[0]
+            if owner and owner != folder.name:
+                yield module, 1, f'tests the {command} command, which belongs to {owner}: move it to tests/{owner}/'
+
+
 RULES = (
     Rule('no-sleep', 'tests', 'time.sleep in tests', per_file(_tests, no_sleeping)),
     Rule('install-working-tree', 'tests', "installing candidate='HEAD' instead of worktree.revision()",
@@ -105,4 +147,6 @@ RULES = (
          fixtures_in_support),
     Rule('test-paths-from-root', 'tests', '__file__-relative paths in tests outside support/__init__.py',
          test_paths_from_root),
+    Rule('tests-mirror-domains', 'tests', 'test modules outside the domain package that mirrors factorylib',
+         tests_mirror_domains),
 )

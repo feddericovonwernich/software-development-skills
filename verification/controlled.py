@@ -9,18 +9,18 @@ import unittest
 from verification.exercise import ROOT, build, git, install_bundle
 
 
-_OBJECTIVE = 'test_factory_objective.ObjectiveTest.test_'
-_PERSISTENCE = 'test_factory_persistence.PersistenceTest.test_'
-_RESET = 'test_factory_reset.ResetTest.test_'
+_OBJECTIVE = 'recovery.test_objective.ObjectiveTest.test_'
+_PERSISTENCE = 'handoffs.test_persistence.PersistenceTest.test_'
+_RESET = 'recovery.test_reset.ResetTest.test_'
 CASES = {
     'VF-022': _OBJECTIVE + 'missing_deliverable_cannot_block_a_ticket',
     'VF-023': _OBJECTIVE + 'completion_without_implementation_never_advances',
     'VF-024': _OBJECTIVE + 'dependency_repair_resumes_on_original_pin',
-    'VF-025': 'test_factory_closure.FactoryClosureTest.test_staged_correction_preserves_plan_and_prior_green',
+    'VF-025': 'review.test_closure.FactoryClosureTest.test_staged_correction_preserves_plan_and_prior_green',
     'VF-026': _OBJECTIVE + 'two_stalls_require_a_different_strategy',
-    'VF-027': 'test_factory_retry.FactoryRetryTest.test_stalls_and_upgrade_survive_repairs_and_strategy_uses_retained_model',
-    'VF-028': 'test_factory_continuity.WorkerContinuityTest.test_vf028_retains_claim_until_explicit_settlement',
-    'VF-029': 'test_factory_continuity.TicketContinuityTest.test_vf029_same_pin_wait_interrupt_and_handoff',
+    'VF-027': 'recovery.test_retry.FactoryRetryTest.test_stalls_and_upgrade_survive_repairs_and_strategy_uses_retained_model',
+    'VF-028': 'recovery.test_continuity.WorkerContinuityTest.test_vf028_retains_claim_until_explicit_settlement',
+    'VF-029': 'recovery.test_continuity.TicketContinuityTest.test_vf029_same_pin_wait_interrupt_and_handoff',
     'VF-030': _OBJECTIVE + 'unauthorized_operation_stops_without_redispatch',
     'VF-031': _OBJECTIVE + 'checkpoint_requires_distinct_integrated_verification',
     'VF-032': _OBJECTIVE + 'exhaustion_requires_concrete_history_and_owner_decision',
@@ -49,13 +49,13 @@ CASES = {
     'VF-056': _RESET + 'restart',
     'VF-057': _RESET + 'decision',
     **{f'VF-{n:03d}': f'{suite}.test_vf{n:03d}' for suite, cases in (
-        ('test_factory_execution.ExecutionTest', (60, 67, 68, 70, 71, 72, 73)),
-        ('test_factory_runtime.RuntimeTest', (61, 62, 63, 64, 65, 66, 69, 80)),
-        ('test_factory_legacy.LegacyTest', range(74, 80)),
-        ('test_factory_review.ReviewTest', (*range(87, 96), 106)),
-        ('test_factory_review_approval.ReviewTransitionTest', (96, 97, 98, 99, 102, 103, 104)),
-        ('test_factory_continuity.ReviewerContinuityTest', (100, 101)),
-        ('test_factory_unfinished.UnfinishedTest', (105,)),
+        ('delivery.test_execution.ExecutionTest', (60, 67, 68, 70, 71, 72, 73)),
+        ('integrations.test_runtime.RuntimeTest', (61, 62, 63, 64, 65, 66, 69, 80)),
+        ('recovery.test_legacy.LegacyTest', range(74, 80)),
+        ('review.test_review.ReviewTest', (*range(87, 96), 106)),
+        ('review.test_review_approval.ReviewTransitionTest', (96, 97, 98, 99, 102, 103, 104)),
+        ('recovery.test_continuity.ReviewerContinuityTest', (100, 101)),
+        ('delivery.test_unfinished.UnfinishedTest', (105,)),
     ) for n in cases},
 }
 

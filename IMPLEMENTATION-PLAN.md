@@ -519,13 +519,13 @@ I will preserve and run the repository's relevant existing checks:
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover \
-  -s tests -p 'test_factory_install.py'
+  -s tests -p 'test_install.py'
 
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover \
-  -s tests -p 'test_software_factory_omp.py'
+  -s tests -p 'test_omp_wrapper.py'
 
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover \
-  -s tests -p 'test_factory_run_layout.py'
+  -s tests -p 'test_run_layout.py'
 
 bash -n bin/start-software-factory
 bash -n bin/software-factory-omp
