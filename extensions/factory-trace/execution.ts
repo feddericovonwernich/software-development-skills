@@ -72,7 +72,10 @@ export function installExecutionGuard(pi: ExtensionAPI, factory: string, compone
       try {
         await executionCommand(factory, ctx.cwd, 'guard', binding);
         if (state === 'running' && current === binding) return;
-      } catch { hold(); }
+      } catch {
+        // A transient runtime conflict denies this call. Only a fresh successful
+        // guard may admit another; session changes and release remain fenced.
+      }
     }
     return { block: true, reason: 'Execution is not active for this assignment. Stop and reconcile the original launch.' };
   });

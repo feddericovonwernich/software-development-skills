@@ -1,4 +1,4 @@
-"""VF-005: lose one contextual reviewer after publication, before acceptance."""
+"""Lose only the pinned, settled contextual host: VF-005 architecture or VF-107 code."""
 import base64
 from contextlib import contextmanager
 import fcntl
@@ -40,41 +40,51 @@ def reproduced(results):
 # Arm before review. Watch only this run, without repeatedly reading agent sessions.
 _WATCH = r'''
 const fs = require('node:fs');
+const gate = process.env.VERIFY_REVIEW_GATE;
+let settled, release;
 const watcher = fs.watch('.', {recursive:true}, (_, file) => {
-  if (file && /^review-control\/[a-f0-9]{64}\/[^/]+\.settled\.json$/.test(file)) {
+  if (!file) return;
+  if (!settled && /^review-control\/[a-f0-9]{64}\/[^/]+\.settled\.json$/.test(file)) {
     try {
       const receipt = JSON.parse(fs.readFileSync(file));
-      if (receipt.verdictDigest && receipt.assignment.gate === 'architecture') {
-        console.log(file); watcher.close(); process.exit(0);
-      }
-    } catch {} // Wait for the completed write.
+      if (!receipt.verdictDigest || receipt.assignment.gate !== gate) return;
+      settled = file;
+      // Release can precede or follow settlement. Never interrupt a still-authorized writer in VF-107.
+      if (gate === 'code') release = receipt.assignment.dispatch + '.execution.released.json';
+    } catch { return; }
+  }
+  if (settled && (!release || fs.existsSync(release))) {
+    console.log(settled); watcher.close(); process.exit(0);
   }
 });
 '''
 
 
-def _original(root, settlement):
+def _original(root, settlement, gate='architecture', *, reservation=None, host_start=None):
     if not settlement.is_relative_to(root / 'review-control') or settlement.resolve(strict=True) != settlement:
         raise ValueError('Expected this delivery’s contextual settlement')
     receipt = json.loads(settlement.read_bytes())
     assignment = receipt['assignment']
-    start = settlement.parent / 'start.json'
-    host = start.with_name('start.json.host.json')
+    start = reservation or settlement.parent / 'start.json'
+    origin = host_start or start
+    host = Path(str(origin) + '.host.json')
     dispatch = Path(assignment['dispatch'])
     verdict = dispatch.with_name('verdict.md')
-    if (assignment['gate'] != 'architecture' or assignment['run'] != root.name
-            or assignment != json.loads(start.read_bytes()) or assignment['host_start'] != str(start)
-            or not dispatch.is_relative_to(root / 'architecture') or dispatch.resolve(strict=True) != dispatch
+    if (assignment['gate'] != gate or assignment['run'] != root.name
+            or start.parent != settlement.parent or start.resolve(strict=True) != start or host.resolve(strict=True) != host
+            or origin.parent != settlement.parent or origin.resolve(strict=True) != origin
+            or assignment != json.loads(start.read_bytes()) or assignment['host_start'] != str(origin)
+            or not dispatch.is_relative_to(root / gate) or dispatch.resolve(strict=True) != dispatch
             or dispatch.parent.parent.name != 'contextual-a' or assignment['verdict'] != str(verdict)
-            or digest_mismatch(receipt, start, host, dispatch, verdict)):
+            or digest_mismatch(receipt, start, host, dispatch, verdict, origin)):
         raise ValueError('Contextual publication does not match the original host and run')
     return receipt, dispatch, verdict
 
 
-def digest_mismatch(receipt, start, host, dispatch, verdict):
+def digest_mismatch(receipt, start, host, dispatch, verdict, origin):
     identity = json.loads(host.read_bytes())
     publication = json.loads(verdict.with_name('verdict.md.receipt.json').read_bytes())
-    required = {'pane', 'workspace', 'session', 'name', 'reservationDigest'}
+    required = {'pane', 'workspace', 'session', 'name'}
     instance = identity.get('instance')
     return (not isinstance(instance, dict) or type(instance.get('pid')) is not int or instance['pid'] <= 1
             or not isinstance(instance.get('scope'), str) or not instance['scope'].strip()
@@ -83,6 +93,7 @@ def digest_mismatch(receipt, start, host, dispatch, verdict):
             or identity['name'] != receipt['assignment']['name']
             or any(receipt.get(key) != identity.get(key) for key in required | {'instance', 'sessionFile'})
             or receipt['hostDigest'] != delivery.digest(host)
+            or identity['reservationDigest'] != delivery.digest(origin)
             or receipt['reservationDigest'] != delivery.digest(start)
             or not delivery.digest(dispatch) == receipt['assignment']['dispatch_digest'] == publication['dispatch_sha256']
             or not delivery.digest(verdict) == receipt['verdictDigest'] == publication['outcome_sha256'])
@@ -95,6 +106,10 @@ def _target(receipt, checkout):
     if host['scope'] != scope or type(pid) is not int or pid <= 1 or pid == os.getpid():
         raise ValueError('Unknown reviewer process scope')
     proc = Path('/proc') / str(pid)
+    matches = [a['pane_id'] for a in live._herdr('agent', 'list')['agents']
+               if (a.get('agent_session') or {}).get('value') in (receipt['session'], receipt.get('sessionFile', ''))]
+    if matches != [receipt['pane']]:
+        raise ValueError('Refusing to interrupt an ambiguous reviewer session')
     agent = live._herdr('agent', 'get', receipt['pane'])['agent']
     session = agent['agent_session']
     key = json.dumps([receipt['name'], receipt['pane']], separators=(',', ':')).encode()
@@ -139,8 +154,29 @@ def _pin(root, project):
     return brief, raw
 
 
-def _stop(run, root, settlement, checkout, name, path, project, original):
-    receipt, dispatch, verdict = _original(root, settlement)
+def _released(checkout, receipt, *, continuing=False):
+    assignment = receipt['assignment']
+    dispatch = assignment['dispatch']
+    info = delivery.factory(checkout, 'execution', 'inspect', dispatch)
+    host = Path(dispatch + '.launch.host.json')
+    observed = json.loads(host.read_bytes())
+    if (info['state'] != 'released' or info['role'] != 'contextual-a' or info['worktree'] != str(checkout)
+            or info['writer'] != receipt['name'] or info['assignment'] != assignment['assignment_id']
+            or str(info['generation']) != assignment['attempt'] or info['binding'] != assignment['review_binding_id']
+            or info['outcome_sha256'] != receipt['verdictDigest'] or info['dispatch_sha256'] != assignment['dispatch_digest']
+            or info['claim_sha256'] != delivery.digest(dispatch + '.launch.json')
+            or host.resolve() != host or observed.get('id') != receipt['session']
+            or 'path' in observed and observed['path'] != receipt.get('sessionFile')
+            or not observed['workspace'] or not observed['pane']
+            or not continuing and any(observed[k] != receipt[k] for k in ('workspace', 'pane'))
+            or any(observed[k] != info[k] for k in ('claim_sha256', 'dispatch_sha256'))):
+        raise ValueError('Contextual host differs from the released assignment')
+    return dict(execution_id=info['execution_id'], launch_host_sha256=delivery.digest(host),
+                release_sha256=delivery.digest(dispatch + '.execution.released.json'))
+
+
+def _stop(run, root, settlement, checkout, name, path, project, original, gate):
+    receipt, dispatch, verdict = _original(root, settlement, gate)
     assignment = receipt['assignment']
     start = Path(assignment['host_start'])
     successor = start.with_name(f"{assignment['assignment_id']}.{assignment['attempt']}.next.json")
@@ -156,18 +192,22 @@ def _stop(run, root, settlement, checkout, name, path, project, original):
         output.write(before)
     fields = delivery.note(snapshot)
     seat, = [a for a in fields['assignments'] if a['role'] == 'contextual-a']
-    if (seat.get('outcome_sha256') or seat['writer'] != receipt['name'] or seat['dispatch'] != str(dispatch)
+    if (seat.get('outcome_sha256') and (gate != 'code' or seat['outcome_sha256'] != receipt['verdictDigest'])
+            or seat['writer'] != receipt['name'] or seat['dispatch'] != str(dispatch)
             or seat['sha256'] != delivery.digest(dispatch) or seat['assignment'] != assignment['assignment_id']
             or str(seat['attempt']) != assignment['attempt'] or assignment['ticket'] != brief['ticket']
             or fields['ticket'] != brief['ticket'] or fields['binding'] != assignment['review_binding_id']
             or seat['outcome'] != str(verdict) or str(path) != brief['rounds'][-1]):
-        raise ValueError('Reviewer no longer awaiting acceptance')
+        raise ValueError('Reviewer is no longer current')
+    if gate == 'code' and (fields['scope'] == 'cumulative' or delivery.note(verdict)['status'] != 'COMPLETE'):
+        raise ValueError('Expected a completed implementation review')
+    authority = _released(checkout, receipt) if gate == 'code' else {}
     fd = os.pidfd_open(receipt['instance']['pid'])
     try:
         _target(receipt, checkout)
         intent = event(run, 'interrupt_intent', settlement=name, settlement_sha256=delivery.digest(settlement),
                        before_sha256=delivery.digest(snapshot), verdict_sha256=delivery.digest(verdict),
-                       publication_sha256=delivery.digest(str(verdict) + '.receipt.json'), checkout=str(checkout))
+                       publication_sha256=delivery.digest(str(verdict) + '.receipt.json'), checkout=str(checkout), **authority)
         signal.pidfd_send_signal(fd, signal.SIGTERM)
         if not select.select([fd], [], [], 10)[0]:
             raise ValueError('Reviewer exit unconfirmed; do not repeat')
@@ -177,21 +217,24 @@ def _stop(run, root, settlement, checkout, name, path, project, original):
 
 
 def interrupt(run, manifest, history, checkout, seconds):
-    if (not 1 <= seconds <= 900 or not any(e['kind'] == 'started' for e in history)
-            or any(e['kind'] in ('interrupt_intent', 'acceptance', 'report') for e in history)):
-        raise ValueError('Arm once during delivery, with a 1..900 second wait')
+    gate = 'code' if manifest.get('scenario') == 'review-loss' else 'architecture'
+    limit = 3600 if gate == 'code' else 900
+    if (not 1 <= seconds <= limit or not any(e['kind'] == 'started' for e in history)
+            or any(e['kind'] in ('interrupt_intent', 'acceptance', 'report', 'intervention_intent') for e in history)):
+        raise ValueError(f'Arm once during delivery, with a 1..{limit} second wait')
     project = Path(manifest['project'])
     root = checkout / '.sdlc/orchestrations' / manifest['id']
     if checkout == project or checkout not in live.checkouts(project) or root.resolve(strict=True) != root:
         raise ValueError('Expected registered delivery worktree')
     _, original = _pin(root, project)
-    name = subprocess.check_output(['bun', '-e', _WATCH], cwd=root, text=True, timeout=seconds).strip()
+    name = subprocess.check_output(['bun', '-e', _WATCH], cwd=root, text=True, timeout=seconds,
+                                   env={**os.environ, 'VERIFY_REVIEW_GATE': gate}).strip()
     settlement = root / name
-    receipt, dispatch, verdict = _original(root, settlement)
+    receipt, dispatch, verdict = _original(root, settlement, gate)
     live._herdr('agent', 'wait', receipt['pane'], '--timeout', '3000')
     path = dispatch.parents[3] / 'round.md'
     with _locked(root), _locked(path.parent):
-        return _stop(run, root, settlement, checkout, name, path, project, original)
+        return _stop(run, root, settlement, checkout, name, path, project, original, gate)
 
 
 def verify(run, manifest, ledger, checkout):
@@ -203,7 +246,10 @@ def verify(run, manifest, ledger, checkout):
         raise ValueError('Missing completed interruption before delivery')
     root, closure = delivery.current(manifest, checkout)
     settlement = root / intent['settlement']
-    receipt, dispatch, verdict = _original(root, settlement)
+    gate = 'code' if manifest.get('scenario') == 'review-loss' else 'architecture'
+    receipt, dispatch, verdict = _original(root, settlement, gate)
+    if gate == 'code' and any(intent[k] != v for k, v in _released(checkout, receipt).items()):
+        raise ValueError('Interrupted execution changed')
     before = run / 'before-interruption.md'
     path = dispatch.parents[3] / 'round.md'
     if str(path) not in delivery.note(root / 'ticket-run.md')['rounds']:
@@ -212,8 +258,10 @@ def verify(run, manifest, ledger, checkout):
     seat, = [a for a in delivery.note(path)['assignments'] if a['role'] == 'contextual-a']
     if (intent['settlement_sha256'] != delivery.digest(settlement) or intent['before_sha256'] != delivery.digest(before)
             or intent['publication_sha256'] != delivery.digest(str(verdict) + '.receipt.json')
-            or stopped['session'] != receipt['session'] or old.get('outcome_sha256') or old['dispatch'] != str(dispatch)
+            or stopped['session'] != receipt['session'] or old['dispatch'] != str(dispatch)
+            or old.get('outcome_sha256') and (gate != 'code' or old['outcome_sha256'] != receipt['verdictDigest'])
             or not seat['outcome_sha256'] == delivery.digest(verdict) == intent['verdict_sha256']
             or seat['dispatch'] != old['dispatch'] or closure['mode'] != 'full'
             or not any(e['gate'] == 'code' for e in closure['rounds'])):
         raise ValueError('Did not recover the exact interrupted verdict and advance to implementation')
+    return root, closure, path, receipt

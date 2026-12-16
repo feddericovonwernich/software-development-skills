@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+from unittest import TestCase
 from unittest.mock import patch
 
 from test_factory_handoff import HandoffFixture, digest, metadata
@@ -183,6 +184,111 @@ class WorkerContinuityTest(StructuredHerdr, HandoffFixture):
         receipt.write_bytes(original)
         self.factory('handoff', 'accept', self.round, 'author-1', '1', '--digest', digest(outcome), '--writer', 'worker-author')
         self.assertEqual(self.factory(*read)['workers'][0]['publication'], 'accepted')
+
+
+class ReviewerContinuityTest(TestCase):
+    def reviewers(self, *, continued=False):
+        from test_factory_execution import authority
+        from test_factory_review import ReviewFixture
+
+        for role in ('fresh-b', 'independent'):
+            f = ReviewFixture()
+            self.addCleanup(f.doCleanups)
+            f.setUp()
+            if role == 'fresh-b':
+                f.predecessor(managed=True, live=True, finish=continued)
+                if continued:
+                    f.successor(writer='context')
+                    contextual = f.continue_active()
+                    f.review = f.new_review
+            else:
+                f.initial_gate = 'final'
+                HandoffFixture.setUp(f)
+                f.review = f.review_round()
+                f.body = f.root / 'body.md'
+            prepared = f.factory('dispatch', 'prepare', f.review, role, '--assignment', 'review',
+                                 '--attempt', '1', '--writer', 'reviewer', '--body', f.body)
+            with patch.dict(os.environ, SOFTWARE_FACTORY_EXECUTION_PROTOCOL='1'):
+                launch = f.factory('dispatch', 'reserve', prepared['dispatch'], '--digest', prepared['sha256'])
+            session = 'reviewer-session'
+            bind(prepared['dispatch'], 'w1:p2', session)
+            actor = dict(authority(launch), SOFTWARE_FACTORY_COMPONENT='worker')
+            with patch.dict(os.environ, actor):
+                f.factory('execution', 'activate', prepared['dispatch'])
+            live = agent('w1:p2', session, 'reviewer', 'idle', f.root)
+            if role == 'independent':
+                f.observe(f.producer, live)
+                yield f, launch, actor, session
+            elif continued:
+                working = dict(f.reviewer, agent_status='working')
+                stop = ('continuity', 'worker', launch['dispatch'], '--stop', session, str(f.root / 'session.jsonl'))
+                with patch.dict(os.environ, actor):
+                    f.observe(dict(f.producer, agent_status='working'), working, live)
+                    f.factory(*stop, status=1, violation='continuity_held')
+                    f.observe(f.producer, working, live)
+                    invalid = Path(str(f.start) + '.invalidated')
+                    invalid.touch()
+                    f.factory(*stop, status=1, violation='review_held')
+                    invalid.unlink()
+                self.assertFalse(Path(launch['dispatch'] + '.continuity.continue.json').exists())
+                yield f, launch, actor, session
+                f.observe(f.producer, f.reviewer, live)
+                yield f, contextual, f.actor, f.session
+            else:
+                f.observe(f.producer, f.reviewer, dict(live, agent_status='working'))
+                yield f, f.launch, f.actor, f.session
+                f.observe(f.producer, f.reviewer, live)
+                yield f, launch, actor, session
+
+    def test_vf100(self):
+        for f, launch, actor, session in self.reviewers(continued=True):
+            with self.subTest(role=launch['review_mode']):
+                dispatch = launch['dispatch']
+                stop = ('continuity', 'worker', dispatch, '--stop', session, str(f.root / 'session.jsonl'))
+                first = Path(dispatch + '.continuity.continue.json')
+                receipt = Path(launch['outcome'] + '.receipt.json')
+                with patch.dict(os.environ, actor):
+                    f.factory(*stop[:-2], 'wrong-session', stop[-1], status=1, violation='continuity_held')
+                    receipt.write_text('partial')
+                    f.factory(*stop, status=1, violation='continuity_held')
+                    self.assertEqual(receipt.read_text(), 'partial')
+                    self.assertFalse(first.exists())
+                    receipt.unlink()
+                    claim = f.factory(*stop)
+                    self.assertEqual(claim['action'], 'continue_current_assignment')
+                    self.assertEqual(claim['stop_sha256'], digest(first))
+                    self.assertEqual(json.loads(first.read_bytes()), claim['continuation'])
+                    replay = f.factory(*stop)
+                    self.assertEqual(replay['action'], 'reconcile_continuation')
+                    self.assertNotIn('stop_sha256', replay)
+                    verdict = f.factory('artifact', 'verdict', dispatch, '--verdict', 'BLOCKED', '--body', f.body)
+                    f.factory(*stop, '--resumed', claim['stop_sha256'], status=1, violation='continuity_held')
+                    self.assertEqual(digest(first), claim['stop_sha256'])
+                    self.assertEqual(digest(Path(verdict['outcome'])), verdict['sha256'])
+                    self.assertFalse(Path(dispatch + '.continuity.exit.json').exists())
+
+    def test_vf101(self):
+        for f, launch, actor, session in self.reviewers():
+            with self.subTest(role=launch['review_mode']):
+                dispatch = launch['dispatch']
+                stop = ('continuity', 'worker', dispatch, '--stop', session, str(f.root / 'session.jsonl'))
+                retained = [Path(dispatch + suffix) for suffix in ('', '.launch.json', '.launch.host.json')]
+                originals = [path.read_bytes() for path in retained]
+                last = Path(dispatch + '.continuity.exit.json')
+                with patch.dict(os.environ, actor):
+                    claim = f.factory(*stop)
+                    f.factory(*stop, '--resumed', '0' * 64, status=1, violation='continuity_held')
+                    self.assertFalse(last.exists())
+                    resumed = (*stop, '--resumed', claim['stop_sha256'])
+                    self.assertEqual(f.factory(*resumed)['action'], 'reconcile_retirement')
+                    f.factory(*resumed, status=1, violation='continuity_held')
+                delivery = f.factory('continuity', 'delivery', f.record)
+                row, = (w for w in delivery['workers'] if w['dispatch'] == dispatch)
+                self.assertEqual((row['publication'], row['action']), ('missing', 'reconcile_retirement'))
+                self.assertEqual(digest(last), claim['stop_sha256'])
+                self.assertEqual([path.read_bytes() for path in retained], originals)
+                self.assertFalse(Path(launch['outcome']).exists())
+                self.assertFalse(Path(dispatch + '.settled.md').exists())
 
 
 class TicketContinuityTest(StructuredHerdr, HandoffFixture):

@@ -56,7 +56,10 @@ def _pin(run, manifest, history):
 
 
 def anchor(run, manifest, history):
-    pin = _pin(run, manifest, history)
+    open_checkout(run, manifest, history, _pin(run, manifest, history))
+
+
+def open_checkout(run, manifest, history, pin):
     if any(row['kind'] == 'anchor_intent' for row in history):
         raise ValueError('Delivery workspace creation already attempted; reconcile the workspace')
     event(run, 'anchor_intent')

@@ -55,13 +55,17 @@ export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unkn
       if (response.ok !== true) throw new Error(stderr.trim() || stdout.trim() || `Factory ${action} failed`);
       if (action === 'context' && readSource && Array.isArray(response.data.review_sources)) {
         const sources = new Map<string, Source>();
-        for (const item of response.data.review_sources) {
-          item.id = `S${sources.size + 1}`;
+        // OMP clips wide lines. Put the source handles before long paths and dispatch text.
+        const review_sources = response.data.review_sources;
+        for (const [index, item] of review_sources.entries()) {
+          item.id = `S${index + 1}`;
           const evidence = item.kind === 'current_evidence' ? relative(response.data.delivery_root, item.path) : undefined;
           sources.set(item.id, { path: item.path, evidence, purpose: item.purpose });
+          review_sources[index] = { id: item.id, kind: item.kind, purpose: item.purpose, ...item };
         }
         packet = { dispatch, sources };
-        return { content: [{ type: 'text' as const, text: JSON.stringify(response) }] };
+        response.data = { review_sources, ...response.data };
+        return { content: [{ type: 'text' as const, text: JSON.stringify(response, null, 2) }] };
       }
       if (action === 'complete' || action === 'block' || action === 'verdict') {
         submitted?.(response.data.outcome, response.data.sha256);
@@ -79,7 +83,7 @@ export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unkn
   });
   if (reviewer && readSource) pi.registerTool({
     name: 'factory_review_source', label: 'Read verified review source',
-    description: 'Read the full UTF-8 text for a review_sources ID from factory_assignment_context, e.g. S3. Do not copy the path.',
+    description: 'Pass {"source":"S1"} using an ID from factory_assignment_context review_sources. Returns UTF-8 text, not a .data object.',
     parameters: z.object({ source: z.string().regex(/^S[1-9]\d*$/) }).strict(),
     async execute(_id, { source }) {
       const item = packetSource(source);

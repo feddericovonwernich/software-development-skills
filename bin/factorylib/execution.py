@@ -66,18 +66,22 @@ def _binding(dispatch, fields, digest, claim, claim_sha, worktree):
                 execution_id=claim['execution_id'], generation=claim['generation'], worktree=worktree, state='reserved')
 
 
+def managed():
+    return os.environ.get(_ENV + 'PROTOCOL') == '1'
+
+
 def reserve(claim, digest, worktree):
     """Called only after dispatch, ownership and retry checks under their existing locks."""
     dispatch = claim['dispatch']
     path = Path(dispatch + '.launch.json')
-    managed = os.environ.get(_ENV + 'PROTOCOL') == '1'
+    is_managed = managed()
     if (os.environ.get(_ENV + 'DISPATCH') == dispatch or
-            managed and os.environ.get('SOFTWARE_FACTORY_COMPONENT') not in ('factory_orchestrator', 'ticket_orchestrator')):
+            is_managed and os.environ.get('SOFTWARE_FACTORY_COMPONENT') not in ('factory_orchestrator', 'ticket_orchestrator')):
         raise Failure('execution_stale', 'Only a coordinator may reserve a new execution')
     with _locked(dispatch):
         if os.path.lexists(path) or any(os.path.lexists(_event(dispatch, s)) for s in _EVENTS):
             raise Failure('launch_conflict', 'Already reserved; reconcile the original execution')
-        if not managed:
+        if not is_managed:
             publish(path, json.dumps(claim))
             return {}
         raw = _read(dispatch)
@@ -196,6 +200,9 @@ def _authority(info, *, activating=False):
         raise Failure('execution_stale', 'Expected the assigned execution, dispatch and generation')
     if activating:
         return  # The launcher still has its own worker/assignment environment.
+    if info.get('role') == 'ticket_orchestrator':
+        from . import upgrade
+        upgrade.guard(info)
     for key, field in (('RUN_ID', 'run'), ('TICKET_ID', 'ticket'), ('ASSIGNMENT_ID', 'assignment'),
                        ('WORKER_NAME', 'writer'), ('ATTEMPT', 'attempt'), ('DELIVERY_RECORD', 'record')):
         if env.get('SOFTWARE_FACTORY_' + key) not in (None, '', str(info[field])):
@@ -290,10 +297,10 @@ def _change(args):
             _check_publication(info)
             info.update(**_snapshot(info))
         else:
-            from . import _runtime
+            from . import _reconcile, _runtime
             view = _runtime.snapshot()
             runtime, _, session = _runtime.host(view, dispatch, info['claim_sha256'], info['worktree'])
-            if view is None or runtime in ('working', 'blocked') or (runtime == 'unknown' and session):
+            if view is None or _reconcile.obstructed(runtime, session):
                 raise Failure('execution_held', 'Reconcile the current writer before retirement')
             if info['worktree']:
                 _runtime.require_inactive(view, info['worktree'], controller=parent)

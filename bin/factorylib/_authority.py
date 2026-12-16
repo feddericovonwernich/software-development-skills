@@ -10,7 +10,7 @@ from .core import load_note
 def writer(args):
     handler = args.handler
     actor = os.environ.get('SOFTWARE_FACTORY_EXECUTION_DISPATCH')
-    if args.domain in ('execution', 'runtime') or args.domain == 'continuity' and args.scope != 'worker':
+    if args.domain in ('execution', 'runtime', 'upgrade') or args.domain == 'continuity' and args.scope != 'worker':
         return None
     if handler is ticket.transition:
         from .recovery import require_access

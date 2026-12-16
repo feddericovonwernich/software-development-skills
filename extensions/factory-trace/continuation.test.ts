@@ -6,10 +6,9 @@ import { dirname, join } from 'node:path';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { context, trace } from '@opentelemetry/api';
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
-import { continueReview, prepareReview, recordReviewNotSubmitted, reviewPrompt } from './continuation';
-import type { Reservation, ReviewParams } from './continuation';
+import { installReviewWorker, prepareReview, reviewDecision, reviewPrompt } from './continuation';
+import type { Reservation, ReviewDecision, ReviewParams } from './continuation';
 import factory from './index';
-import { agentName } from './records';
 
 const saved = { ...process.env };
 let cwd: string;
@@ -39,17 +38,29 @@ function worker() {
   context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
   type Handler = (data: unknown, ctx: unknown) => unknown;
   const handlers = new Map<string, Handler[]>();
-  const reminders: unknown[] = [];
   const schema = { regex: () => schema, min: () => schema, optional: () => schema };
   factory({
     on(event: string, cb: Handler) { handlers.set(event, [...(handlers.get(event) ?? []), cb]); },
-    sendMessage(message: unknown, options: unknown) { reminders.push({ message, options }); },
     registerTool() {}, zod: { object: () => ({}), string: () => schema },
   } as unknown as Parameters<typeof factory>[0]);
   const journal: { id: string; type: string; message: { role: string; content: string } }[] = [];
   const ctx = { cwd, isIdle: () => true, hasPendingMessages: () => false, ui: { notify() {} }, sessionManager: { getSessionId: () => process.env.SOFTWARE_FACTORY_REVIEW_SESSION,
     getSessionFile: () => join(cwd, 'host-transcript'), getBranch: () => journal, getLeafId: () => journal.at(-1)?.id ?? null } };
-  return { exporter, journal, reminders, fire: (event: string, data: unknown) => handlers.get(event)?.map(cb => cb(data, ctx)) };
+  return { exporter, journal, fire: (event: string, data: unknown) => handlers.get(event)?.map(cb => cb(data, ctx)) };
+}
+
+function start(params: ReviewParams) {
+  return prepareReview(cwd, params, { action: 'start', name: params.name, token: sha(params.dispatch) }, async () => {});
+}
+
+function successor(previous: Reservation, next: ReviewParams): ReviewDecision {
+  const p = previous.assignment;
+  const receipt = join(dirname(previous.path), `${p.assignment_id}.${p.attempt}.settled.json`);
+  return reviewDecision({ name: next.name, token: sha(next.dispatch), session, host_start: p.host_start,
+    restart_from: previous.path, preceding_reservation_digest: previous.digest,
+    host_digest: sha(readFileSync(`${p.host_start}.host.json`, 'utf8')), settlement_digest: sha(readFileSync(receipt, 'utf8')),
+    preceding_verdict_digest: sha(readFileSync(p.verdict, 'utf8')),
+    ...(p.name === next.name ? { action: 'continue', pane: 'w1:p1' } : { action: 'replace', restart_reason: 'pane_lost' }) }, next.name);
 }
 
 test('two corrections retain one verified session and isolate execution, audit, and transcript turns', async () => {
@@ -70,11 +81,11 @@ test('two corrections retain one verified session and isolate execution, audit, 
       review_pair_id: sha(`pair-${n}`), review_binding_id: sha(`binding-${n}`), dispatch, verdict, audit_manifest };
   };
   const rounds = [1, 2, 3, 4].map(make);
-  const first = await prepareReview(cwd, rounds[0]!);
+  const first = await start(rounds[0]!);
   process.env.SOFTWARE_FACTORY_REVIEW_START = first.path;
   process.env.SOFTWARE_FACTORY_REVIEW_SESSION = session;
   writeFileSync(input, 'evidence');
-  const { exporter, journal, reminders, fire } = worker();
+  const { exporter, journal, fire } = worker();
   fire('session_start', {});
   let submitted = 0;
   const submit = async (assignment: typeof first.assignment) => {
@@ -85,12 +96,6 @@ test('two corrections retain one verified session and isolate execution, audit, 
     journal.push({ id: `turn-${submitted}`, type: 'message', message: { role: 'user', content: prompt } });
     fire('tool_result', { toolName: 'read', details: { resolvedPath: input, displayContent: { text: 'evidence' } } });
     trace.getTracer('fixture').startSpan(`native-turn-${submitted}`).end();
-    if (submitted === 1) {
-      fire('agent_end', { messages: [{ role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'APPROVED' }] }] });
-      expect(reminders).toEqual([{ message: expect.objectContaining({ content: expect.stringContaining('factory_submit_verdict') }),
-        options: { triggerTurn: true } }]);
-      expect(existsSync(join(dirname(first.path), 'review-1.1.settled.json'))).toBe(false);
-    }
     writeFileSync(assignment.verdict, `original-${submitted}`);
     fire('agent_end', { willContinue: true });
     fire('agent_end', { awaitingAsyncWork: true });
@@ -98,46 +103,42 @@ test('two corrections retain one verified session and isolate execution, audit, 
     fire('agent_end', {});
   };
   await submit(first.assignment);
-  const live = async () => ({ cwd, name: agentName(name, pane), pane_id: pane, workspace_id: 'w1', agent_status: 'idle',
-    agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: session } });
-  const params = (n: number) => ({ ...rounds[n - 1]!, name, pane, host_session_id: session,
-    preceding_attempt: '1', preceding_assignment_id: `review-${n - 1}`, preceding_verdict_digest: sha(`original-${n - 1}`) });
-  // The original exists, but loss of the live host or a stale predecessor digest never submits work.
-  await expect(continueReview(cwd, { ...params(2), preceding_verdict_digest: sha('stale') }, live, submit)).rejects.toThrow('did not verify');
-  await expect(continueReview(cwd, params(2), async () => ({ ...await live(), agent_session: undefined }), submit)).rejects.toThrow('not the recorded settled');
-  await expect(continueReview(cwd, params(2), async () => ({ ...await live(), cwd: '/other' }), submit))
-    .rejects.toThrow('not the recorded settled');
+  const second = rounds[1]!;
+  const decision = successor(first, second);
+  const claim = async () => {};
   const retained = `${first.assignment.verdict}.retained`;
   renameSync(first.assignment.verdict, retained);
   symlinkSync(retained, first.assignment.verdict);
-  await expect(continueReview(cwd, params(2), live, submit)).rejects.toThrow('canonical');
+  await expect(prepareReview(cwd, second, decision, claim)).rejects.toThrow('canonical');
   rmSync(first.assignment.verdict);
   renameSync(retained, first.assignment.verdict);
-  await expect(continueReview(cwd, params(2), live, submit, async () => { throw new Error('reserve timeout'); }))
+  await expect(prepareReview(cwd, second, decision, async () => { throw new Error('reserve timeout'); }))
     .rejects.toThrow('reserve timeout');
   expect(submitted).toBe(1);
-  expect((await continueReview(cwd, params(2), live, submit)).review_pair_id).toBe(params(2).review_pair_id);
-  const next = { ...rounds[2]!, name };
-  const previous = rounds[1]!.verdict;
-  writeFileSync(previous, 'changed after settlement');
-  await expect(continueReview(cwd, next, live, submit)).rejects.toThrow('verdict did not verify');
-  writeFileSync(previous, 'original-2');
-  const moved = await continueReview(cwd, next, async (target, expected) => {
-    expect(target).toBe(pane);
-    expect(expected).toBe(session);
-    return { ...await live(), name: undefined, pane_id: 'w3:p4', workspace_id: 'w3' };
-  }, async (assignment, target) => {
-    expect(target).toBe('w3:p4');
-    expect(assignment.preceding_verdict_digest).toBe(sha('original-2'));
-    await submit(assignment);
-  });
-  expect(moved.pane).toBe('w3:p4');
-  // No ledger/index is involved: a written original and a durable reservation prevent duplicate dispatch.
-  await expect(continueReview(cwd, params(3), live, submit)).rejects.toThrow('already has an original');
-  let ambiguous = 0;
-  await expect(continueReview(cwd, params(4), live, async () => { ambiguous++; throw new Error('ambiguous Herdr response'); })).rejects.toThrow('ambiguous');
-  await expect(continueReview(cwd, params(4), live, submit)).rejects.toThrow('Latest contextual predecessor did not verify');
-  expect([submitted, ambiguous]).toEqual([3, 1]);
+  const continued = await prepareReview(cwd, second, decision, claim);
+  expect(continued.assignment.host_start).toBe(first.path);
+  expect(continued.assignment.review_pair_id).toBe(second.review_pair_id);
+  await submit(continued.assignment);
+  const next = rounds[2]!;
+  const resolved = successor(continued, next);
+  await expect(prepareReview(cwd, next, resolved, async () => {
+    writeFileSync(second.verdict, 'changed during reservation');
+  })).rejects.toThrow('predecessor verdict changed');
+  writeFileSync(second.verdict, 'original-2');
+  const prepared = await prepareReview(cwd, next, resolved, claim);
+  expect(prepared.assignment.preceding_verdict_digest).toBe(sha('original-2'));
+  const receipt = join(dirname(first.path), 'review-2.1.settled.json');
+  const original = readFileSync(receipt);
+  writeFileSync(receipt, '{}');
+  expect(fire('input', { source: 'interactive', text: reviewPrompt(prepared.assignment) })).toEqual([{ handled: true }]);
+  writeFileSync(receipt, original);
+  await submit(prepared.assignment);
+  await expect(prepareReview(cwd, next, resolved, claim)).rejects.toThrow('already has an original');
+  const final = rounds[3]!;
+  const competing = await Promise.allSettled([1, 2].map(() => prepareReview(cwd, final, successor(prepared, final), claim)));
+  expect(competing.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+  expect(competing.filter(result => result.status === 'rejected')).toHaveLength(1);
+  expect(submitted).toBe(3);
   const spans = exporter.getFinishedSpans();
   const executions = spans.filter(span => span.name === 'factory.assignment');
   expect(executions.map(span => [span.attributes['software_factory.host_session_id'], span.attributes['software_factory.session_start_mode'],
@@ -162,127 +163,168 @@ function assignment(root: string, n: number, name: string) {
 
 test('failed claim leaves no hostless reservation blocking an unsubmitted review', async () => {
   const params = assignment(fixture(), 1, 'reviewer_a');
-  await expect(prepareReview(cwd, params, undefined, async () => { throw new Error('reserve timeout'); }))
-    .rejects.toThrow('reserve timeout');
-  const first = await prepareReview(cwd, params);
+  await expect(prepareReview(cwd, params, { action: 'start', name: params.name, token: sha(params.dispatch) },
+    async () => { throw new Error('reserve timeout'); })).rejects.toThrow('reserve timeout');
+  const first = await start(params);
   expect(JSON.parse(readFileSync(first.path, 'utf8')).assignment_id).toBe(params.assignment_id);
 });
 
-function approvalFor(first: Reservation, replacement: ReviewParams) {
-  return { decision: 'approve_contextual_restart', run, ticket, series: first.assignment.series,
-    preceding_assignment_id: first.assignment.assignment_id, preceding_attempt: first.assignment.attempt, preceding_reservation_digest: first.digest,
-    assignment_id: replacement.assignment_id, attempt: replacement.attempt, round: replacement.round, name: replacement.name,
-    review_binding_id: replacement.review_binding_id, dispatch_digest: sha(readFileSync(replacement.dispatch, 'utf8')) };
-}
-
-test.each([true, false])('recovery preserves originals and permits pane-loss replacement only with settlement (settled: %s)', async settled => {
+test.each(['pane_lost', 'owner_approved'])('CLI replacement preserves originals and a clean new session across boots: %s', async reason => {
   const root = fixture();
-  const first = await prepareReview(cwd, assignment(root, 1, 'reviewer_a'));
-  const pane = 'w1:p1';
-  const child = Bun.spawn([process.execPath, '-e', `
-    import { installReviewWorker, reviewPrompt } from ${JSON.stringify(import.meta.resolve('./continuation'))};
-    import { readFileSync, writeFileSync } from 'node:fs';
-    const path = ${JSON.stringify(first.path)};
-    const assignment = JSON.parse(readFileSync(path, 'utf8'));
-    const journal = [];
-    const ctx = { cwd: process.cwd(), isIdle: () => true, sessionManager: {
-      getSessionId: () => process.env.SOFTWARE_FACTORY_REVIEW_SESSION, getSessionFile: () => path + '.transcript', getBranch: () => journal,
-    } };
-    const hooks = new Map();
-    const fire = (name, event) => hooks.get(name)(event, ctx);
-    installReviewWorker({ on: (name, cb) => hooks.set(name, cb) }, path, () => () => {});
-    fire('session_start', {});
-    const prompt = reviewPrompt(assignment);
-    fire('input', { source: 'interactive', text: prompt });
-    fire('before_agent_start', { reason: 'prompt', prompt });
-    journal.push({ type: 'message', id: 'original-turn', message: { role: 'user', content: prompt } });
-    writeFileSync(assignment.verdict, 'original verdict and findings');
-    if (${settled}) fire('agent_end', {});
-    console.log('ready');
-    await new Response(Bun.stdin.stream()).text();
-  `], { cwd, env: { ...process.env, HERDR_PANE_ID: pane, SOFTWARE_FACTORY_WORKER_NAME: first.assignment.name,
-    SOFTWARE_FACTORY_REVIEW_SESSION: session }, stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' });
-  try {
-    const output = child.stdout.getReader();
-    expect(new TextDecoder().decode((await output.read()).value)).toBe('ready\n');
-    output.releaseLock();
-    const receipt = join(dirname(first.path), 'review-1.1.settled.json');
-    const originals = [first.path, first.assignment.dispatch, first.assignment.verdict, ...(settled ? [receipt] : [])];
-    const original = originals.map(path => readFileSync(path, 'utf8'));
-    const params = { ...assignment(root, 2, 'reviewer_a_replacement'), restart_from: first.path,
-      preceding_verdict_digest: sha(original[2]!) };
-    const lost = async (oldPane: string, workspace: string) => oldPane === pane && workspace === 'w1';
-    await expect(prepareReview(cwd, params, lost)).rejects.toThrow('still live');
-    child.kill();
-    await child.exited;
-    process.env.HERDR_WORKSPACE_ID = 'w2';
-    if (!settled) {
-      await expect(prepareReview(cwd, params, lost)).rejects.toThrow('verdict did not verify');
-      const restart_approval = join(root, 'owner-answer.json');
-      writeFileSync(restart_approval, JSON.stringify(approvalFor(first, params)));
-      await expect(prepareReview(cwd, { ...params, restart_approval, preceding_verdict_digest: sha('wrong original') })).rejects.toThrow('verdict did not verify');
-      const replacement = await prepareReview(cwd, { ...params, restart_approval });
-      expect(replacement.assignment).toMatchObject({ restart_reason: 'owner_approved', preceding_verdict_digest: sha(original[2]!) });
-      expect(originals.map(path => readFileSync(path, 'utf8'))).toEqual(original);
-      expect(existsSync(params.verdict)).toBe(false);
-      return;
-    }
-    await expect(prepareReview(cwd, params, async () => false)).rejects.toThrow('verified pane loss');
-    await expect(prepareReview(cwd, params, async () => { throw new Error('inventory unavailable'); })).rejects.toThrow('inventory unavailable');
-    await expect(prepareReview(cwd, { ...params, restart_from: `${first.path}.copy` }, lost)).rejects.toThrow('latest reservation');
-    await expect(prepareReview(cwd, { ...params, preceding_verdict_digest: sha('wrong original') }, lost)).rejects.toThrow('verdict did not verify');
-    const sameRound = { ...params, round: '1', attempt: '2' };
-    await expect(prepareReview(cwd, { ...sameRound, review_pair_id: first.assignment.review_pair_id }, lost)).rejects.toThrow('new round');
-    await expect(prepareReview(cwd, { ...sameRound, review_binding_id: first.assignment.review_binding_id }, lost)).rejects.toThrow('new round');
-    expect(existsSync(join(dirname(first.path), 'review-1.1.next.json'))).toBe(false);
-    const replacement = await prepareReview(cwd, params, lost);
-    expect(replacement.assignment).toMatchObject({ preceding_assignment_id: 'review-1', preceding_attempt: '1',
-      preceding_reservation_digest: sha(original[0]!), preceding_verdict_digest: sha(original[2]!), restart_reason: 'pane_lost' });
-    expect(existsSync(params.verdict)).toBe(false);
-    await expect(prepareReview(cwd, params, lost)).rejects.toThrow('latest reservation');
-    const newSession = '01910000-0000-7000-8000-000000000001';
-    Object.assign(process.env, { SOFTWARE_FACTORY_REVIEW_START: replacement.path, SOFTWARE_FACTORY_REVIEW_SESSION: newSession,
-      SOFTWARE_FACTORY_WORKER_NAME: params.name, HERDR_PANE_ID: 'w2:p1' });
-    const { exporter, journal, fire } = worker();
-    const prompt = reviewPrompt(replacement.assignment);
-    expect(fire('input', { source: 'interactive', text: prompt })).toEqual([{ handled: true }]);
-    journal.push({ type: 'message', id: 'original-turn', message: { role: 'user', content: 'prior transcript' } });
-    expect(() => fire('session_start', {})).toThrow('empty OMP session');
-    journal.length = 0;
-    fire('session_start', {});
-    expect(fire('input', { source: 'interactive', text: prompt })).toEqual([undefined]);
-    fire('before_agent_start', { reason: 'prompt', prompt });
-    journal.push({ type: 'message', id: 'replacement-turn', message: { role: 'user', content: prompt } });
-    writeFileSync(params.verdict, 'new attributed verdict on the new binding');
-    fire('agent_end', {});
-    expect(originals.map(path => readFileSync(path, 'utf8'))).toEqual(original);
-    expect(exporter.getFinishedSpans().find(span => span.name === 'factory.assignment')?.attributes).toMatchObject({
-      'software_factory.worker.name': params.name, 'software_factory.host_session_id': newSession, 'software_factory.session_start_mode': 'restarted',
-      'software_factory.review_binding_id': params.review_binding_id, 'software_factory.restart_reason': 'pane_lost',
-      'software_factory.dispatch_turn_id': 'replacement-turn', 'software_factory.assignment_settled': true,
-    });
-  } finally {
-    if (child.exitCode === null) child.kill();
-    await child.exited;
-  }
+  const first = await start(assignment(root, 1, 'reviewer_a'));
+  const host = `${first.path}.host.json`;
+  const receipt = join(dirname(first.path), 'review-1.1.settled.json');
+  writeFileSync(host, JSON.stringify({ session, pane: 'w1:p1', workspace: 'w1', name: first.assignment.name,
+    instance: { pid: 42, start: '100', scope: 'previous-boot/pid:[42]' }, reservationDigest: first.digest }));
+  writeFileSync(first.assignment.verdict, 'original verdict and findings');
+  writeFileSync(receipt, JSON.stringify({ reservationDigest: first.digest, turn: 'original', assignment: first.assignment,
+    hostDigest: sha(readFileSync(host, 'utf8')), verdictDigest: sha(readFileSync(first.assignment.verdict, 'utf8')) }));
+  const originals = [first.path, first.assignment.dispatch, first.assignment.verdict, host, receipt];
+  const original = originals.map(path => readFileSync(path, 'utf8'));
+  const params = assignment(root, 2, 'reviewer_a_replacement');
+  const approval = reason === 'owner_approved' ? sha('verified inactivity approval') : undefined;
+  const decision = reviewDecision({ ...successor(first, params), restart_reason: reason, restart_approval_digest: approval }, params.name);
+  expect(() => reviewDecision({ action: 'request_decision', reason: 'inactivity approval required' }, params.name))
+    .toThrow('inactivity approval required');
+  expect(() => reviewDecision({ ...decision, token: undefined }, params.name)).toThrow('Incomplete');
+  expect(() => reviewDecision(decision, 'incorrect_writer')).toThrow('Incomplete');
+  const replacement = await prepareReview(cwd, params, decision, async () => {});
+  expect(replacement.assignment).toMatchObject({ preceding_assignment_id: 'review-1', preceding_attempt: '1',
+    preceding_reservation_digest: sha(original[0]!), preceding_verdict_digest: sha(original[2]!), restart_reason: reason });
+  expect(JSON.parse(readFileSync(replacement.path, 'utf8')).restart_approval_digest).toBe(approval);
+  expect(existsSync(params.verdict)).toBe(false);
+  const newSession = '01910000-0000-7000-8000-000000000001';
+  Object.assign(process.env, { SOFTWARE_FACTORY_REVIEW_START: replacement.path, SOFTWARE_FACTORY_REVIEW_SESSION: newSession,
+    SOFTWARE_FACTORY_WORKER_NAME: params.name, HERDR_WORKSPACE_ID: 'w2', HERDR_PANE_ID: 'w2:p1' });
+  const { exporter, journal, fire } = worker();
+  const prompt = reviewPrompt(replacement.assignment);
+  expect(fire('input', { source: 'interactive', text: prompt })).toEqual([{ handled: true }]);
+  journal.push({ type: 'message', id: 'original-turn', message: { role: 'user', content: 'prior transcript' } });
+  expect(() => fire('session_start', {})).toThrow('empty OMP session');
+  journal.length = 0;
+  fire('session_start', {});
+  expect(fire('input', { source: 'interactive', text: prompt })).toEqual([undefined]);
+  fire('before_agent_start', { reason: 'prompt', prompt });
+  journal.push({ type: 'message', id: 'replacement-turn', message: { role: 'user', content: prompt } });
+  writeFileSync(params.verdict, 'new attributed verdict on the new binding');
+  fire('agent_end', {});
+  expect(originals.map(path => readFileSync(path, 'utf8'))).toEqual(original);
+  expect(exporter.getFinishedSpans().find(span => span.name === 'factory.assignment')?.attributes).toMatchObject({
+    'software_factory.worker.name': params.name, 'software_factory.host_session_id': newSession, 'software_factory.session_start_mode': 'restarted',
+    'software_factory.review_binding_id': params.review_binding_id, 'software_factory.restart_reason': reason,
+    'software_factory.dispatch_turn_id': 'replacement-turn', 'software_factory.assignment_settled': true,
+  });
 });
 
-test('other restart paths require a bound owner decision and positive pre-prompt closure evidence', async () => {
+test('a retired unstarted reservation consumes its slot and rejects late host evidence', async () => {
   const root = fixture();
-  const first = await prepareReview(cwd, assignment(root, 1, 'reviewer_a'));
-  const replacement = { ...assignment(root, 2, 'reviewer_a_replacement'), restart_from: first.path,
-    round: '1', attempt: '2', review_pair_id: first.assignment.review_pair_id, review_binding_id: first.assignment.review_binding_id,
-    restart_approval: join(root, 'owner-answer.json') };
-  const approval = approvalFor(first, replacement);
-  writeFileSync(replacement.restart_approval, JSON.stringify(approval));
-  await expect(prepareReview(cwd, replacement)).rejects.toThrow('writer state is ambiguous');
-  recordReviewNotSubmitted(first, { pane: 'w1:p1', name: first.assignment.name, workspace: 'w1', session });
-  writeFileSync(replacement.restart_approval, JSON.stringify({ ...approval, attempt: '3' }));
-  await expect(prepareReview(cwd, replacement)).rejects.toThrow('not bound');
-  writeFileSync(replacement.restart_approval, JSON.stringify(approval));
-  const restarted = await prepareReview(cwd, replacement);
-  expect(restarted.assignment).toMatchObject({ round: '1', attempt: '2', review_binding_id: first.assignment.review_binding_id,
-    restart_reason: 'owner_approved', restart_approval_digest: sha(JSON.stringify(approval)) });
+  const first = await start(assignment(root, 1, 'reviewer_a'));
+  const next = assignment(root, 2, 'replacement');
+  const { dispatch } = first.assignment;
+  writeFileSync(`${dispatch}.settled.md`, 'verified retirement');
+  const resolved = { action: 'replace', name: next.name, token: sha(next.dispatch), unstarted: true,
+    restart_from: first.path, host_start: first.path, preceding_reservation_digest: first.digest,
+    restart_reason: 'retired', retirement_digest: sha('verified retirement') };
+  for (const conflict of [{ unstarted: undefined }, { session }, { settlement_digest: sha('turn') }, { action: 'continue' }]) {
+    expect(() => reviewDecision({ ...resolved, ...conflict }, next.name)).toThrow('Incomplete');
+  }
+  const decision = reviewDecision(resolved, next.name);
+  const path = join(dirname(first.path), 'review-1.1.next.json');
+  for (const conflict of [`${first.path}.host.json`, `${dispatch}.launch.host.json`, `${dispatch}.execution.active.json`,
+                          `${first.path}.not-submitted.json`, `${path}.host.json`]) {
+    await expect(prepareReview(cwd, next, decision, async () => writeFileSync(conflict, '{}'))).rejects.toThrow('host');
+    expect(existsSync(path)).toBe(false);
+    rmSync(conflict);
+  }
+  const replacement = await prepareReview(cwd, next, decision, async () => {});
+  expect(replacement.path).toBe(path);
+  expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({ restart_from: first.path, host_start: path,
+    preceding_reservation_digest: first.digest, preceding_retirement_digest: resolved.retirement_digest });
+  await expect(prepareReview(cwd, next, decision, async () => {})).rejects.toThrow('already exists');
+  expect(sha(readFileSync(first.path, 'utf8'))).toBe(first.digest);
+  Object.assign(process.env, { SOFTWARE_FACTORY_REVIEW_START: path, SOFTWARE_FACTORY_REVIEW_SESSION: session,
+    SOFTWARE_FACTORY_WORKER_NAME: next.name, HERDR_PANE_ID: 'w1:p2' });
+  const { fire } = worker();
+  fire('session_start', {});
+  const input = { source: 'interactive', text: reviewPrompt(replacement.assignment) };
+  writeFileSync(`${first.path}.host.json`, '{}');
+  expect(fire('input', input)).toEqual([{ handled: true }]);
+  rmSync(`${first.path}.host.json`);
+  expect(fire('input', input)).toEqual([undefined]);
+});
+
+test.each([true, false])('unpublished retirement permits only a new host, native settlement present: %s', async settled => {
+  const root = fixture();
+  const first = await start(assignment(root, 1, 'reviewer_a'));
+  const { dispatch, verdict, name } = first.assignment;
+  const host = JSON.stringify({ session, pane: 'w1:p1', workspace: 'w1', name, reservationDigest: first.digest });
+  writeFileSync(`${first.path}.host.json`, host);
+  const receipt = join(dirname(first.path), 'review-1.1.settled.json');
+  const settlement = JSON.stringify({ ...JSON.parse(host), hostDigest: sha(host), assignment: first.assignment, turn: 'unpublished' });
+  if (settled) writeFileSync(receipt, settlement);
+  const retirement = `${dispatch}.settled.md`;
+  writeFileSync(retirement, 'verified retirement');
+  const next = assignment(root, 2, 'replacement');
+  const resolved = { action: 'replace', name: next.name, token: sha(next.dispatch), session, host_start: first.path,
+    restart_from: first.path, preceding_reservation_digest: first.digest, host_digest: sha(host), restart_reason: 'retired',
+    retirement_digest: sha('verified retirement'), ...(settled ? { settlement_digest: sha(settlement) } : {}) };
+  expect(() => reviewDecision({ ...resolved, action: 'continue', pane: 'w1:p1' }, next.name)).toThrow('Incomplete');
+  expect(() => reviewDecision({ ...resolved, restart_reason: 'pane_lost' }, next.name)).toThrow('Incomplete');
+  expect(() => reviewDecision({ ...resolved, preceding_verdict_digest: sha('invented') }, next.name)).toThrow('Incomplete');
+  const decision = reviewDecision(resolved, next.name);
+  const reserve = () => prepareReview(cwd, next, decision, async () => {});
+  writeFileSync(retirement, 'changed');
+  await expect(reserve()).rejects.toThrow('retirement or publication changed');
+  writeFileSync(retirement, 'verified retirement');
+  writeFileSync(verdict, 'late');
+  await expect(reserve()).rejects.toThrow('retirement or publication changed');
+  rmSync(verdict);
+  writeFileSync(receipt, 'unexpected');
+  await expect(reserve()).rejects.toThrow('host or settlement changed');
+  if (settled) writeFileSync(receipt, settlement);
+  else rmSync(receipt);
+  const replacement = await reserve();
+  const record = JSON.parse(readFileSync(replacement.path, 'utf8'));
+  expect(record).toMatchObject({ name: 'replacement', restart_from: first.path, host_start: replacement.path,
+    preceding_retirement_digest: resolved.retirement_digest });
+  expect(record).not.toHaveProperty('preceding_verdict_digest');
+  expect(record.preceding_settlement_digest).toBe(settled ? sha(settlement) : undefined);
+  Object.assign(process.env, { SOFTWARE_FACTORY_REVIEW_START: replacement.path, SOFTWARE_FACTORY_REVIEW_SESSION: 'new-session',
+    SOFTWARE_FACTORY_WORKER_NAME: next.name, HERDR_PANE_ID: 'w1:p2' });
+  const { fire } = worker();
+  fire('session_start', {});
+  const input = { source: 'interactive', text: reviewPrompt(replacement.assignment) };
+  writeFileSync(`${verdict}.receipt.json`, 'late receipt');
+  expect(fire('input', input)).toEqual([{ handled: true }]);
+  rmSync(`${verdict}.receipt.json`);
+  expect(fire('input', input)).toEqual([undefined]);
+});
+
+test.each([true, false])('settlement deferred across publication continuation respects invalidation: %s', async invalidated => {
+  const first = await start(assignment(fixture(), 1, 'reviewer_a'));
+  const { name, verdict, dispatch } = first.assignment;
+  Object.assign(process.env, { SOFTWARE_FACTORY_WORKER_NAME: name, HERDR_PANE_ID: 'w1:p1', SOFTWARE_FACTORY_REVIEW_SESSION: session });
+  const hooks = new Map<string, Function>();
+  const journal: object[] = [];
+  const ctx = { cwd, isIdle: () => true, sessionManager: { getBranch: () => journal, getSessionId: () => session, getSessionFile: () => undefined } };
+  const prompt = reviewPrompt(first.assignment);
+  let finish: () => void;
+  const active = installReviewWorker({ on: (event: string, cb: Function) => hooks.set(event, cb) } as unknown as Parameters<typeof factory>[0],
+    first.path, () => () => {}, (path, settle) => { expect(path).toBe(dispatch); finish = settle; });
+  hooks.get('session_start')!({}, ctx);
+  hooks.get('input')!({ source: 'interactive', text: prompt }, ctx);
+  hooks.get('before_agent_start')!({ reason: 'prompt', prompt }, ctx);
+  journal.push({ type: 'message', id: 'initial', message: { role: 'user', content: prompt } });
+  hooks.get('agent_end')!({}, ctx);
+  expect(active()).toBe(dispatch);
+  const path = join(dirname(first.path), 'review-1.1.settled.json');
+  expect(existsSync(path)).toBe(false);
+  if (invalidated) hooks.get('session_shutdown')!({}, ctx);
+  else writeFileSync(verdict, 'continued verdict');
+  finish!();
+  expect(active()).toBeUndefined();
+  if (invalidated) expect(existsSync(path)).toBe(false);
+  else expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({ turn: 'initial', verdictDigest: sha('continued verdict') });
 });
 
 test.each([false, true])('fresh review telemetry marks only terminal settlement, not shutdown (settled: %s)', settled => {

@@ -367,7 +367,13 @@ def check(args):
 
 
 def register(parser):
-    action = parser.add_subparsers(required=True).add_parser('check')
+    from . import _review_approval, _review_recovery
+    actions = parser.add_subparsers(required=True)
+    _review_approval.register(actions)
+    action = actions.add_parser('resolve')
+    action.add_argument('dispatch')
+    action.set_defaults(handler=_review_recovery.inspect)
+    action = actions.add_parser('check')
     action.add_argument('round_file')
     action.add_argument('--binding', required=True)
     action.set_defaults(handler=check)

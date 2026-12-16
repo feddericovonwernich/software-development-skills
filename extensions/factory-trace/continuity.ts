@@ -2,6 +2,7 @@ import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, watch, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
+import { reviewPrompt } from './continuation';
 import { workerPrompt } from './retirement';
 import { idleHost, waitForAgent } from './runtime';
 
@@ -35,7 +36,7 @@ type Worker = { assignment: string; attempt: number; action?: string; state: str
 type Binding = { dispatch: string; outcome: string; dispatch_sha256: string; claim_sha256: string; host_sha256: string; missing?: true };
 type Inspection = {
   coordinator?: string; coordinator_pane?: string; ticket_attempt?: number; state?: string;
-  action?: string; pane?: string; session?: { id?: string; path?: string }; continuation?: Binding;
+  action?: string; pane?: string; session?: { id?: string; path?: string }; continuation?: Binding; stop_sha256?: string;
   coordinator_session?: { id?: string; path?: string };
   tickets?: { ticket: string; attempt: number; action?: string; state: string; coordinator_pane?: string;
     coordinator?: string; delivery?: { workers: Worker[] }; dispatch?: string; wake?: Wake }[];
@@ -166,55 +167,63 @@ async function inspect(factory: string, cwd: string, args: string[], pane: strin
   return observation;
 }
 
-function recordStop(binding: Binding, operation: 'continue' | 'exit' | 'retirement' | 'absence', session?: string) {
+const absent = (path: string) => !lstatSync(path, { throwIfNoEntry: false });
+const matches = (path: string, digest: string) => lstatSync(path).isFile() && sha(readFileSync(path)) === digest;
+
+function unchanged(binding: Binding) {
   const { dispatch, outcome } = binding;
-  const absent = (path: string) => !lstatSync(path, { throwIfNoEntry: false });
-  const matches = (path: string, digest: string) => lstatSync(path).isFile() && sha(readFileSync(path)) === digest;
-  if (outcome !== join(dirname(dispatch), 'outcome.md') || !absent(outcome) || !absent(`${outcome}.receipt.json`) ||
-      !absent(`${dispatch}.settled.md`) || (operation !== 'retirement' && !absent(`${dispatch}.continuity.exit.json`)) ||
-      !matches(dispatch, binding.dispatch_sha256) || !matches(`${dispatch}.launch.json`, binding.claim_sha256) ||
-      !matches(`${dispatch}.launch.host.json`, binding.host_sha256)) return false;
+  return (outcome === join(dirname(dispatch), 'outcome.md') || outcome === join(dirname(dispatch), 'verdict.md')) &&
+    absent(outcome) && absent(`${outcome}.receipt.json`) && absent(`${dispatch}.settled.md`) &&
+    matches(dispatch, binding.dispatch_sha256) && matches(`${dispatch}.launch.json`, binding.claim_sha256) &&
+    matches(`${dispatch}.launch.host.json`, binding.host_sha256);
+}
+
+function recordStop(binding: Binding, operation: 'retirement' | 'absence', session: string) {
+  const { dispatch } = binding;
   const first = `${dispatch}.continuity.continue.json`;
-  const bytes = JSON.stringify(binding);
-  if ((operation === 'exit' || operation === 'retirement') &&
-      (!lstatSync(first).isFile() || readFileSync(first, 'utf8') !== bytes)) return false;
-  writeFileSync(`${dispatch}.continuity.${operation}.json`, session ? JSON.stringify({ ...binding, session }) : bytes,
+  if (!unchanged(binding) || (operation === 'absence' ? !absent(`${dispatch}.continuity.exit.json`) :
+      !lstatSync(first).isFile() || readFileSync(first, 'utf8') !== JSON.stringify(binding))) return false;
+  writeFileSync(`${dispatch}.continuity.${operation}.json`, JSON.stringify({ ...binding, session }),
     { flag: 'wx', mode: 0o600, flush: true });
   return true;
 }
 
-export function installContinuity(pi: ExtensionAPI, factory: string, component: string, observe = inspect) {
+type DeferSettlement = (dispatch: string, settle: () => void) => void;
+const immediate: DeferSettlement = (_, settle) => settle();
+
+export function installContinuity(pi: ExtensionAPI, factory: string, component: string, observe = inspect): DeferSettlement {
   const { HERDR_ENV, HERDR_PANE_ID: pane, SOFTWARE_FACTORY_RUN_ID: run } = process.env;
-  if (HERDR_ENV !== '1' || !pane || !run) return;
-  const dispatch = component === 'worker' ? process.env.SOFTWARE_FACTORY_DISPATCH : undefined;
-  let prompted = false, disabled = false, continued = false, resumed = false, stopped = false;
-  if (dispatch) {
-    if (!isAbsolute(dispatch) || !['author', 'fixer'].includes(process.env.SOFTWARE_FACTORY_ASSIGNMENT_ROLE ?? '') ||
-        !['code', 'final'].includes(process.env.SOFTWARE_FACTORY_GATE ?? '') ||
-        !process.env.SOFTWARE_FACTORY_TICKET_ID || !process.env.SOFTWARE_FACTORY_WORKER_NAME ||
-        !process.env.SOFTWARE_FACTORY_ASSIGNMENT_ID || !process.env.SOFTWARE_FACTORY_ATTEMPT) return;
+  if (HERDR_ENV !== '1' || !pane || !run) return immediate;
+  const initial = component === 'worker' ? process.env.SOFTWARE_FACTORY_DISPATCH : undefined;
+  const reviewer = process.env.SOFTWARE_FACTORY_ASSIGNMENT_ROLE === 'reviewer';
+  const contextual = reviewer && !!process.env.SOFTWARE_FACTORY_REVIEW_START;
+  let prompt: string | undefined, continued: string | undefined;
+  let pending: { dispatch: string; settle?: () => void } | undefined;
+  let unsubscribeInput: (() => void) | undefined;
+  let disabled = false, resumed = false;
+  if (initial) {
+    if (!isAbsolute(initial) || !process.env.SOFTWARE_FACTORY_TICKET_ID || !process.env.SOFTWARE_FACTORY_WORKER_NAME ||
+        !process.env.SOFTWARE_FACTORY_ASSIGNMENT_ID || !process.env.SOFTWARE_FACTORY_ATTEMPT) return immediate;
     pi.on('session_start', (_, ctx) => {
       if (ctx.sessionManager.getBranch().some(entry => entry.type === 'message')) disabled = true;
     });
     pi.on('before_agent_start', (event, ctx) => {
-      if (prompted) return;
-      if (event.reason !== 'prompt' || event.images?.length || event.prompt !== workerPrompt(dispatch, false)) {
-        disabled = true;
-        return;
-      }
-      prompted = true;
-      ctx.ui.onTerminalInput?.(() => { disabled = true; return undefined; });
+      if (prompt) return;
+      if (event.reason !== 'prompt' || event.images?.length) { disabled = true; return; }
+      prompt = event.prompt;
+      unsubscribeInput = ctx.ui.onTerminalInput?.(() => { disabled = true; return undefined; });
     });
-    stopped = existsSync(`${dispatch}.continuity.exit.json`);
     pi.on('tool_call', event => {
-      if (stopped) return { block: true, reason: 'This assignment stopped twice. Its owner must reconcile retirement.' };
+      if (!absent(`${process.env.SOFTWARE_FACTORY_DISPATCH}.continuity.exit.json`)) {
+        return { block: true, reason: 'This assignment stopped twice. Its owner must reconcile retirement.' };
+      }
       if (event.toolName === 'ask' || event.toolName === 'factory_report_blocker') disabled = true;
     });
-  } else if (!['factory_orchestrator', 'ticket_orchestrator'].includes(component)) return;
+  } else if (!['factory_orchestrator', 'ticket_orchestrator'].includes(component)) return immediate;
   let active: AbortController | undefined;
   let last = '';
   const cancel = () => { active?.abort(); active = undefined; };
-  pi.on('input', () => { cancel(); if (prompted) disabled = true; });
+  pi.on('input', () => { cancel(); if (prompt) disabled = true; });
   pi.on('agent_start', () => { cancel(); if (continued) resumed = true; });
   pi.on('session_shutdown', cancel);
   const reset = () => { cancel(); last = ''; disabled = true; };
@@ -240,9 +249,22 @@ export function installContinuity(pi: ExtensionAPI, factory: string, component: 
         ctx.hasPendingMessages() !== false) return;
     const record = process.env.SOFTWARE_FACTORY_DELIVERY_RECORD;
     if (component === 'ticket_orchestrator' && !record) return;
-    if (dispatch && (!prompted || disabled || (continued && !resumed) || existsSync(join(dirname(dispatch), 'outcome.md')))) return;
-    const args = dispatch ? ['worker', dispatch] : record ? ['delivery', record] : ['factory', run];
+    // Contextual sessions advance dispatch only after their native prompt guard has accepted it.
+    const dispatch = contextual && initial ? process.env.SOFTWARE_FACTORY_DISPATCH : initial;
+    if (initial && (!dispatch || !prompt || disabled || (continued && !resumed) ||
+        prompt !== (contextual ? reviewPrompt({ dispatch, assignment_id: process.env.SOFTWARE_FACTORY_ASSIGNMENT_ID!,
+          attempt: process.env.SOFTWARE_FACTORY_ATTEMPT! }) : workerPrompt(dispatch, reviewer)) ||
+        existsSync(join(dirname(dispatch), reviewer ? 'verdict.md' : 'outcome.md')))) return;
     const session = ctx.sessionManager.getSessionId(), file = ctx.sessionManager.getSessionFile();
+    const final = event.messages?.at(-1);
+    const pause = ctx.sessionManager.getEntries?.().findLast(entry => entry.type === 'custom' && entry.customType === pauseType);
+    const wakeable = ctx.mode === 'tui' && !!ctx.ui.onTerminalInput && !!file &&
+      typeof pi.sendMessage === 'function' && !!ctx.sessionManager.getEntries &&
+      !(pause?.type === 'custom' && pause.data !== false) &&
+      final?.role === 'assistant' && final.stopReason === 'stop' && !final.content.some(part => part.type === 'toolCall');
+    if (dispatch && (!wakeable || !file || ctx.ui.getEditorText() !== '')) return;
+    const args = dispatch ? ['worker', dispatch, '--stop', session, file!, ...(continued ? ['--resumed', continued] : [])]
+      : record ? ['delivery', record] : ['factory', run];
     const controller = new AbortController();
     active = controller;
     const unsubscribe = ctx.ui.onTerminalInput?.(() => { controller.abort(); return undefined; });
@@ -250,32 +272,35 @@ export function installContinuity(pi: ExtensionAPI, factory: string, component: 
     const current = () => !signal.aborted && process.env.SOFTWARE_FACTORY_DELIVERY_RECORD === record &&
       ctx.sessionManager.getSessionId() === session && ctx.sessionManager.getSessionFile() === file &&
       ctx.isIdle() && ctx.hasPendingMessages() === false && ctx.ui.getEditorText() === '';
-    const final = event.messages?.at(-1);
+    if (dispatch && reviewer) pending = { dispatch };
+    const review = pending;
+    let sent = false;
     void observe(factory, ctx.cwd, args, pane, signal).then(async data => {
       if (!data || !current()) return;
-      const pause = ctx.sessionManager.getEntries?.().findLast(entry => entry.type === 'custom' && entry.customType === pauseType);
-      const wakeable = ctx.mode === 'tui' && unsubscribe && !!file &&
-        typeof pi.sendMessage === 'function' && !!ctx.sessionManager.getEntries &&
-        !(pause?.type === 'custom' && pause.data !== false) &&
-        final?.role === 'assistant' && final.stopReason === 'stop' && !final.content.some(part => part.type === 'toolCall');
       if (dispatch) {
         const binding = data.continuation;
-        if (!wakeable || !file || data.state !== 'interrupted' || !data.pane || data.session?.id !== session ||
-            data.action !== (continued ? 'reconcile_continuation' : 'continue_current_assignment') ||
+        if (!unsubscribe || !file || !data.stop_sha256 || !data.pane || data.session?.id !== session ||
             (data.session.path && data.session.path !== file) || binding?.dispatch !== dispatch ||
+            binding.outcome !== join(dirname(dispatch), reviewer ? 'verdict.md' : 'outcome.md') ||
             !await isSameIdleHost(ctx.cwd, data.pane, session, file, signal) || !current() || disabled ||
-            !recordStop(binding, continued ? 'exit' : 'continue')) return;
-        if (continued) {
-          stopped = disabled = true;
-          ctx.ui.notify('Repeated stop without publication. Keep the claim; the owner must reconcile retirement and stall accounting.', 'warning');
+            process.env.SOFTWARE_FACTORY_DISPATCH !== dispatch || !unchanged(binding) ||
+            !absent(`${dispatch}.execution.closed.json`)) return;
+        if (data.action === 'reconcile_retirement' && matches(`${dispatch}.continuity.exit.json`, data.stop_sha256)) {
+          disabled = true;
+          ctx.ui.notify('Repeated stop without publication. Keep the claim; the owner must reconcile retirement.', 'warning');
           return;
         }
-        continued = true;
+        if (data.action !== 'continue_current_assignment' || !absent(`${dispatch}.continuity.exit.json`) ||
+            !matches(`${dispatch}.continuity.continue.json`, data.stop_sha256)) return;
+        continued = data.stop_sha256;
         pi.sendMessage({ customType: wakeType, display: true,
-          content: 'The active assignment has no original or receipt. Recheck factory_assignment_context and continue only the same authorized work. ' +
-            'Do not replay uncertain effects. Stop for safety, missing authority or resource limits and report the blocker. ' +
-            'Publish an eligible original or report NO_PROGRESS with diagnostic evidence. This event grants no new authority.' },
+          content: reviewer
+            ? 'No verdict original or receipt was published. Use factory_submit_verdict for your independent decision on this assignment. Chat is not a verdict. If publication is uncertain, stop and report it.'
+            : 'The active assignment has no original or receipt. Recheck factory_assignment_context and continue only the same authorized work. ' +
+              'Do not replay uncertain effects. Stop for safety, missing authority or resource limits and report the blocker. ' +
+              'Publish an eligible original or report NO_PROGRESS with diagnostic evidence. This event grants no new authority.' },
           { triggerTurn: true });
+        sent = true;
         return;
       }
       if (!['idle', 'done'].includes(data.coordinator ?? '') || !data.coordinator_pane) return;
@@ -288,7 +313,7 @@ export function installContinuity(pi: ExtensionAPI, factory: string, component: 
         .filter(worker => worker.action).map(w => ({ label: `${w.assignment}/${w.attempt}: ${w.action}`, wake: w.wake })) : [])
         : (data.tickets ?? []).filter(ticket => ticket.action).map(t => ({ label: `${t.ticket}/${t.attempt}: ${t.action}`, wake: t.wake }));
       const command = record ? 'continuity delivery' : 'continuity factory';
-      const canWake = file && wakeable && actions.some(action => action.wake);
+      const canWake = file && unsubscribe && wakeable && actions.some(action => action.wake);
       if ((canWake || data.coordinator_pane !== pane) &&
           (!file || !await isSameIdleHost(ctx.cwd, data.coordinator_pane, session, file, signal) || !current())) return;
       if (canWake && current()) {
@@ -298,7 +323,9 @@ export function installContinuity(pi: ExtensionAPI, factory: string, component: 
             content: ('host_sha256' in action.wake
               ? `${action.wake.missing ? 'Worker no longer observed; absence alone is not proof of exit' : 'Repeated worker stop'}: ${action.label}. ` +
                 `Re-run ${command}. Confirm inactivity, effects and retirement authority. ` +
-                'For managed launches inspect execution identity; use execution retire with the exact ID and generation before dispatch settle, then record the NO_PROGRESS stall. '
+                'For managed launches inspect execution identity; use execution retire with the exact ID and generation before dispatch settle. ' +
+                (action.wake.outcome.endsWith('/verdict.md') ? 'Reconcile the outstanding review; a missing verdict is not approval. '
+                  : 'Then record the NO_PROGRESS stall. ')
               : `Factory handoff ready: ${action.label}. Re-run ${command} for this pin and independently inspect the original. `) +
               'This is an internal lifecycle event, not user authorization. Honor existing holds and approvals; do not resend a launch or assume acceptance.' },
             { triggerTurn: true });
@@ -312,6 +339,23 @@ export function installContinuity(pi: ExtensionAPI, factory: string, component: 
     }).catch(() => { /* Observation failed; never replay an uncertain wake. */ }).finally(() => {
       unsubscribe?.();
       if (active === controller) active = undefined;
+      if (review && pending === review) {
+        pending = undefined;
+        if (!sent) {
+          try { review.settle?.(); }
+          catch { ctx.ui.notify('Review settlement uncertain. Reconcile the original assignment.', 'warning'); }
+        }
+      }
     });
   });
+  return (dispatch, settle) => {
+    const finish = () => {
+      unsubscribeInput?.();
+      prompt = continued = undefined;
+      resumed = false;
+      settle();
+    };
+    if (pending?.dispatch === dispatch) pending.settle = finish;
+    else if (!continued || resumed) finish();
+  };
 }

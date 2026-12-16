@@ -1,0 +1,168 @@
+"""VF-105: exercise the selected installation on an unfinished managed delivery."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+import test_factory_cli
+import test_factory_journal
+from test_factory_continuity import StructuredHerdr, agent, bind
+from test_factory_execution import authority
+from test_factory_handoff import digest
+from test_factory_run_layout import RUN
+
+
+class UnfinishedTest(StructuredHerdr, unittest.TestCase):
+    def setUp(self):
+        f = self.f = test_factory_journal.CoordinatorJournalTest()
+        self.addCleanup(f.doCleanups)
+        f.setUp()
+        self.install_snapshot()
+        self.owner = agent('w1:p1', 'owner', 'factory', 'working', f.root)
+        self.observe(self.owner)
+        owner = f.base / 'owner.jsonl'
+        owner.write_text(json.dumps(dict(type='session', id='owner', cwd=str(f.root))) + '\n')
+        self.enterContext(patch.dict(os.environ, SOFTWARE_FACTORY_EXECUTION_PROTOCOL='1',
+                                     SOFTWARE_FACTORY_OWNER_SESSION_ID='owner', SOFTWARE_FACTORY_OWNER_SESSION=str(owner),
+                                     SOFTWARE_FACTORY_BUILD='sha256:' + 'a' * 64))
+        prepared = f.start()
+        pin = f.cli(*f.pin)
+        self.record = pin['record']
+        self.reserve = ('assignment', 'reserve-ticket', f.factory, RUN, f.ticket,
+                        '--attempt', '1', '--digest', prepared['sha256'])
+        self.launch = f.cli(*self.reserve)
+        self.dispatch = self.launch['dispatch']
+        subprocess.run([test_factory_cli.FACTORY.with_name('factory-run-layout'), 'pin', RUN, f.ticket,
+                        f.worktree, '--factory-run', f.factory], check=True, capture_output=True, timeout=10)
+        self.actor = dict(authority(self.launch), SOFTWARE_FACTORY_COMPONENT='ticket_orchestrator',
+                          SOFTWARE_FACTORY_TICKET_ID=f.ticket, SOFTWARE_FACTORY_DELIVERY_RECORD=self.record,
+                          SOFTWARE_FACTORY_ASSIGNMENT_ID=pin['assignment'], SOFTWARE_FACTORY_WORKER_NAME='original',
+                          HERDR_PANE_ID='w2:p1', HERDR_WORKSPACE_ID='w2')
+        self.session = str(uuid4())
+        self.transcript = f.base / f'{self.session}.jsonl'
+        self.transcript.write_text(json.dumps(dict(type='session', id=self.session, cwd=str(f.worktree))) + '\n')
+        claim, host = bind(self.dispatch, 'w2:p1', self.session)
+        host.write_text(json.dumps(dict(json.loads(host.read_bytes()), path=str(self.transcript))))
+        with patch.object(f, 'root', f.worktree), patch.dict(os.environ, self.actor):
+            f.cli('execution', 'activate', self.dispatch)
+            f.cli('run', 'init', RUN, f.ticket, '--record', self.record, '--owner', 'original')
+            self.before = f.cli('run', 'resume-check', self.record)
+        originals = [Path(self.record), Path(self.dispatch), claim, host, f.factory,
+                     *Path(self.dispatch).parent.glob('*.execution.*.json')]
+        self.originals = {p: (p.stat().st_ino, digest(p)) for p in originals}
+        os.environ['SOFTWARE_FACTORY_BUILD'] = 'sha256:' + 'b' * 64
+        self.inspect = ('upgrade', 'inspect', self.dispatch)
+        self.resume = ('upgrade', 'resume', self.dispatch, '--pane', 'w3:p1')
+        self.prompt = ('upgrade', 'prompt', self.dispatch)
+        self.guard = ('execution', 'guard', self.dispatch)
+        self.shell = dict(pane_id='w3:p1', workspace_id='w3', process_info=dict(
+            pane_id='w3:p1', shell_pid=44, foreground_process_group_id=44, foreground_processes=[dict(pid=44)]))
+
+    def test_vf105(self):
+        f = self.f
+        original = agent('w2:p1', self.session, 'original', 'idle', f.worktree)
+        moved = agent('w2:p5', self.session, 'original', 'idle', f.worktree)
+        for hosts, action in [([original], 'stop_required'), ([moved], 'stop_required'),
+                              ([dict(original, agent_status='working')], 'wait'), ([original, moved], 'hold'),
+                              ([agent('w2:p1', 'different', 'unrelated', 'idle', f.worktree)], 'hold')]:
+            self.observe(self.owner, *hosts, extra_panes=[self.shell])
+            self.assertEqual(f.cli(*self.inspect)['action'], action)
+            f.cli(*self.resume, status=1)
+        self.observe(self.owner, extra_panes=[self.shell])
+        original_header = self.transcript.read_bytes()
+        self.transcript.write_text(json.dumps(dict(type='session', id=self.session, cwd=str(f.root))) + '\n')
+        f.cli(*self.resume, status=1)
+        self.transcript.write_bytes(original_header)
+        self.assertEqual(f.cli(*self.inspect)['action'], 'resume')
+        with patch.dict(os.environ, SOFTWARE_FACTORY_OWNER_SESSION_ID='different'):
+            f.cli(*self.resume, status=1)
+        procs = [subprocess.Popen([test_factory_cli.FACTORY, '--root', f.root, *self.resume],
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
+        reports = [json.loads(proc.communicate(timeout=10)[0]) for proc in procs]
+        self.assertCountEqual([p.returncode for p in procs], [0, 1], reports)
+        launch, = [r['data'] for r in reports if r['ok']]
+        self.assertEqual((launch['dispatch'], launch['attempt'], launch['worktree']), (self.dispatch, 1, str(f.worktree)))
+        self.assertEqual(launch['session'], dict(id=self.session, path=str(self.transcript)))
+        with patch.object(f, 'root', f.worktree), patch.dict(os.environ, self.actor):
+            f.cli(*self.guard, status=1, violation='execution_stale')
+        resumed = dict(self.actor, HERDR_PANE_ID=launch['pane'], HERDR_WORKSPACE_ID='w3',
+                       SOFTWARE_FACTORY_UPGRADE=launch['upgrade_sha256'], SOFTWARE_FACTORY_UPGRADE_INSTANCE=str(uuid4()))
+        host = agent(launch['pane'], self.session, 'original', 'idle', f.worktree)
+        self.observe(self.owner, host)
+        f.cli(*self.prompt, status=1)
+        with patch.object(f, 'root', f.worktree), patch.dict(os.environ, resumed):
+            attach = ('upgrade', 'attach', self.dispatch, '--path', self.transcript, '--id')
+            f.cli(*attach, 'wrong', status=1)
+            f.cli(*attach, self.session)
+            f.cli(*attach, self.session, status=1)
+            f.cli(*self.guard, status=1, violation='execution_stale')
+        self.assertEqual(f.cli(*self.inspect)['action'], 'prompt')
+        self.assertEqual(f.cli(*self.prompt)['session'], launch['session'])
+        self.assertEqual(f.cli(*self.inspect)['action'], 'reconcile_prompt')
+        f.cli(*self.prompt, status=1)
+        f.cli(*self.resume, status=1)
+        f.cli(*self.reserve, status=1)
+        with patch.object(f, 'root', f.worktree), patch.dict(os.environ, resumed):
+            self.observe(self.owner, host, moved)
+            f.cli(*self.guard, status=1, violation='execution_stale')
+            self.observe(self.owner, dict(host, agent_status='working'))
+            with patch.dict(os.environ, SOFTWARE_FACTORY_UPGRADE_INSTANCE='duplicate'):
+                f.cli(*self.guard, status=1, violation='execution_stale')
+            with patch.dict(os.environ, SOFTWARE_FACTORY_BUILD='sha256:' + 'c' * 64):
+                f.cli(*self.guard, status=1, violation='upgrade_held')
+            self.assertEqual(f.cli(*self.guard)['execution_id'], self.launch['execution_id'])
+            self.assertEqual(f.cli('run', 'resume-check', self.record), self.before)
+            self.assertEqual({p: (p.stat().st_ino, digest(p)) for p in self.originals}, self.originals)
+            f.cli('run', 'route', self.record, '--mode', 'light', '--predecessor', 'present',
+                  '--replay-required', '--reason', 'Resume the original delivery')
+            f.cli('assignment', 'block-ticket', self.record, '--attempt', '1', '--body', f.body)
+            f.cli('execution', 'release', self.dispatch)
+        self.assertEqual(f.cli(*self.inspect)['action'], 'hold')
+        f.save(f.inspection, *f.inspect)
+        f.cli(*f.accept)
+
+    def test_missing_brief_never_recommends_stopping_the_only_host(self):
+        f = self.f
+        brief = Path(json.loads(Path(self.record).read_bytes())['delivery_root']) / 'ticket-run.md'
+        brief.rename(f.base / 'saved-brief.md')
+        idle = agent('w2:p1', self.session, 'original', 'idle', f.worktree)
+        for hosts in ([idle], []):
+            self.observe(self.owner, *hosts, extra_panes=[self.shell])
+            self.assertEqual(f.cli(*self.inspect)['action'], 'hold')
+            f.cli(*self.resume, status=1, violation='upgrade_held')
+        self.assertFalse(Path(self.dispatch + '.upgrade.json').exists())
+
+    def test_lost_startup_requires_missing_pane_and_keeps_reservation(self):
+        f = self.f
+        self.observe(self.owner, extra_panes=[self.shell])
+        first = f.cli(*self.resume)
+        host = agent(first['pane'], self.session, 'original', 'idle', f.worktree)
+        self.observe(self.owner, host)
+        actor = dict(self.actor, HERDR_PANE_ID=first['pane'], HERDR_WORKSPACE_ID='w3',
+                     SOFTWARE_FACTORY_UPGRADE=first['upgrade_sha256'], SOFTWARE_FACTORY_UPGRADE_INSTANCE=str(uuid4()))
+        attach = ('upgrade', 'attach', self.dispatch, '--id', self.session, '--path', self.transcript)
+        updated = 'sha256:' + 'c' * 64
+        with patch.object(f, 'root', f.worktree), patch.dict(os.environ, actor):
+            with patch.dict(os.environ, SOFTWARE_FACTORY_BUILD=updated):
+                f.cli(*attach, status=1, violation='upgrade_held')
+            f.cli(*attach)
+        os.environ['SOFTWARE_FACTORY_BUILD'] = updated
+        f.cli(*self.prompt, status=1, violation='upgrade_held')
+        self.observe(self.owner, extra_panes=[self.shell])
+        f.cli(*self.resume, status=1)
+        shell = dict(self.shell, pane_id='w3:p2', process_info=dict(self.shell['process_info'], pane_id='w3:p2'))
+        self.observe(self.owner, extra_panes=[shell])
+        second = f.cli(*self.resume[:-1], 'w3:p2')
+        self.assertNotEqual(first['upgrade_sha256'], second['upgrade_sha256'])
+        self.assertEqual(digest(Path(self.dispatch + '.upgrade.json')), first['upgrade_sha256'])
+        with patch.object(f, 'root', f.worktree), patch.dict(os.environ, actor):
+            f.cli(*attach, status=1)
+            with patch.dict(os.environ, HERDR_PANE_ID=second['pane'], SOFTWARE_FACTORY_UPGRADE=second['upgrade_sha256'],
+                            SOFTWARE_FACTORY_UPGRADE_INSTANCE=str(uuid4())):
+                self.assertEqual(f.cli(*attach)['build'], updated)
+        self.observe(self.owner, agent(second['pane'], self.session, 'original', 'idle', f.worktree))
+        self.assertEqual(f.cli(*self.prompt)['pane'], second['pane'])

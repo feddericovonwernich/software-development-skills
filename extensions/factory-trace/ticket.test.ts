@@ -1,5 +1,6 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { z } from 'zod';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -26,12 +27,11 @@ afterEach(() => {
 test('message-only customer sessions reject arbitrary forms without blocking normal tools', async () => {
   process.env.SOFTWARE_FACTORY_COMPONENT = 'factory_orchestrator';
   delete process.env.SOFTWARE_FACTORY_TRACEPARENT;
-  const schema = { regex: () => schema, min: () => schema, optional: () => schema };
   for (const channel of ['message', 'message-reset', 'interactive']) {
     process.env.SOFTWARE_FACTORY_CUSTOMER_CHANNEL = channel;
     const hooks: ((event: { toolName: string; input: object }) => { block: boolean } | undefined)[] = [];
     factory({ on: (name: string, fn: typeof hooks[number]) => { if (name === 'tool_call') hooks.push(fn); },
-      registerTool: () => {}, zod: { object: () => ({}), string: () => schema } } as unknown as Parameters<typeof factory>[0]);
+      registerTool: () => {}, zod: z } as unknown as Parameters<typeof factory>[0]);
     const blocked = async (toolName: string) => {
       for (const hook of hooks) {
         if ((await hook({ toolName, input: { html: '<form>Approve?</form>' } }))?.block) return true;
@@ -189,11 +189,10 @@ test.each([
   }) as typeof Bun.spawn);
   type Tool = { name: string; execute: (id: string, params: Record<string, string>, signal: undefined, update: undefined, ctx: { cwd: string }) => Promise<{ content: { text: string }[] }> };
   const tools = new Map<string, Tool>();
-  const stringSchema = { regex: () => stringSchema, min: () => stringSchema, optional: () => stringSchema };
   const hooks = new Map<string, Function[]>();
   const host = { on(name: string, hook: Function) { hooks.set(name, [...(hooks.get(name) ?? []), hook]); },
     getActiveTools: () => [...tools.keys()], registerTool: (tool: Tool) => tools.set(tool.name, tool),
-    zod: { object: () => ({}), string: () => stringSchema } };
+    zod: z };
   factory(host as unknown as Parameters<typeof factory>[0]);
   if (nativeOwner) {
     let transcript: string | undefined;
@@ -371,8 +370,7 @@ test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'wrong-repository', '
   }) as typeof Bun.spawn);
   type Tool = { name: string; execute: (id: string, params: Record<string, string>) => Promise<{ content: { text: string }[] }> };
   const tools = new Map<string, Tool>();
-  const stringSchema = { regex: () => stringSchema, min: () => stringSchema, optional: () => stringSchema };
-  const host = { on: () => {}, registerTool: (tool: Tool) => tools.set(tool.name, tool), zod: { object: () => ({}), string: () => stringSchema } };
+  const host = { on: () => {}, registerTool: (tool: Tool) => tools.set(tool.name, tool), zod: z };
   factory(host as unknown as Parameters<typeof factory>[0]);
   const provider = new TracerProvider();
   trace.setGlobalTracerProvider(provider);
@@ -443,9 +441,8 @@ test('dispatched ticket sessions cannot bind standalone, even if the locator is 
   delete process.env.SOFTWARE_FACTORY_DELIVERY_RECORD;
   delete process.env.SOFTWARE_FACTORY_TRACEPARENT;
   const names = new Set<string>();
-  const schema = { regex: () => schema, min: () => schema, optional: () => schema };
   factory({ on: () => {}, registerTool: ({ name }: { name: string }) => names.add(name),
-    zod: { object: () => ({}), string: () => schema } } as unknown as Parameters<typeof factory>[0]);
+    zod: z } as unknown as Parameters<typeof factory>[0]);
   expect(names.has('factory_telemetry')).toBe(true);
   expect(names.has('factory_bind_delivery')).toBe(false);
 });
@@ -463,7 +460,22 @@ test.each(['missing', 'mismatched', 'matched', 'ambiguous-create'])('standalone 
   let start = '';
   let session = '';
   let failTabLookup = acknowledgment === 'matched';
+  const digest = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
+  let decision: Record<string, unknown> = { action: 'start', token: 'a'.repeat(64), name: 'reviewer_a' };
+  let inspected: Record<string, string>;
+  let refusePrompt = false;
   spyOn(Bun, 'spawn').mockImplementation(((args: string[], options?: { env?: typeof process.env }) => {
+    const ok = (data: object) => ({ stdout: JSON.stringify({ ok: true, data }), stderr: '', exited: Promise.resolve(0) });
+    if (args[4] === 'dispatch' && args[5] === 'inspect') return ok({ ...inspected, sha256: digest(args[6]!) });
+    if (args[4] === 'review' && args[5] === 'resolve') return ok(decision);
+    if (args[4] === 'dispatch' && args[5] === 'reserve') {
+      const { dispatch, verdict, name, assignment_id } = inspected;
+      expect(args.slice(6)).toEqual([dispatch, '--digest', digest(dispatch), '--review-token', decision.token]);
+      writeFileSync(`${dispatch}.launch.json`, JSON.stringify({ dispatch, outcome: verdict, name, assignment: assignment_id,
+        execution_id: randomUUID(), generation: 1 }), { flag: 'wx' });
+      return ok({ ...inspected, review_decision: decision });
+    }
+    if (args[4] === 'execution' && args[5] === 'activate') return ok({});
     if (args[0] === 'python3') return layoutProcess(args, options);
     calls.push(args);
     const cmd = args.slice(1, 3).join(' ');
@@ -478,12 +490,12 @@ test.each(['missing', 'mismatched', 'matched', 'ambiguous-create'])('standalone 
         return { stdout: '', stderr: 'pane creation timed out', exited: Promise.resolve(1) };
       }
     }
+    if (cmd === 'agent prompt' && refusePrompt) return { stdout: '', stderr: 'submission timed out', exited: Promise.resolve(1) };
     if (cmd === 'pane run' && start && acknowledgment !== 'missing') {
-      const digest = createHash('sha256').update(readFileSync(start)).digest('hex');
       const stat = readFileSync(`/proc/${process.pid}/stat`, 'utf8');
       writeFileSync(`${start}.host.json`, JSON.stringify({
-        pane: 'w7:p2', name: 'reviewer_a', workspace: 'w7', session: acknowledgment === 'matched' ? session : 'other-session',
-        reservationDigest: digest, instance: { pid: process.pid, start: stat.slice(stat.lastIndexOf(') ') + 2).split(' ')[19],
+        pane: 'w7:p2', name: inspected.name, workspace: 'w7', session: acknowledgment === 'matched' ? session : 'other-session',
+        reservationDigest: digest(start), instance: { pid: process.pid, start: stat.slice(stat.lastIndexOf(') ') + 2).split(' ')[19],
           scope: `${readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()}/${readlinkSync('/proc/self/ns/pid')}` },
       }));
     }
@@ -495,9 +507,8 @@ test.each(['missing', 'mismatched', 'matched', 'ambiguous-create'])('standalone 
   type Tool = { name: string; execute: (id: string, params: Record<string, string>, signal: undefined,
     update: undefined, ctx: { cwd: string }) => Promise<{ content: { text: string }[] }> };
   const tools = new Map<string, Tool>();
-  const stringSchema = { regex: () => stringSchema, min: () => stringSchema, optional: () => stringSchema };
   factory({ on: () => {}, registerTool: (tool: Tool) => tools.set(tool.name, tool),
-    zod: { object: () => ({}), string: () => stringSchema } } as unknown as Parameters<typeof factory>[0]);
+    zod: z } as unknown as Parameters<typeof factory>[0]);
   const exporter = new InMemorySpanExporter();
   const provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter })] });
   trace.setGlobalTracerProvider(provider);
@@ -527,24 +538,32 @@ test.each(['missing', 'mismatched', 'matched', 'ambiguous-create'])('standalone 
   const unmanaged = { name: 'reviewer_a', role: 'review', assignment_role: 'reviewer', review_mode: 'contextual',
     assignment_id: 'code-a', gate: 'code', round: '1', attempt: '1', dispatch };
   const params = { ...unmanaged, review_scope: 'ticket', review_binding_id, review_pair_id: pair.content[0].text, verdict };
-  await expect(execute('herdr_spawn', unmanaged)).rejects.toThrow('Reviewer A requires a managed startup');
+  inspected = { ...params, round_record: join(round, 'round.md'), record, run, ticket: fixture.ticket, workflow_mode: 'full' };
+  const resolve = () => execute('herdr_review_continue', { dispatch: inspected.dispatch });
+  await expect(execute('herdr_spawn', unmanaged)).rejects.toThrow('herdr_review_continue');
   process.env.SOFTWARE_FACTORY_TICKET_ID = 'WRONG-1';
   await expect(execute('herdr_spawn', params)).rejects.toThrow('does not match the active run and ticket');
   process.env.SOFTWARE_FACTORY_TICKET_ID = fixture.ticket;
   await expect(execute('herdr_spawn', { ...params, verdict: join(attempt, 'wrong.md') })).rejects.toThrow('does not match the pinned attempt');
+  await expect(execute('herdr_spawn', params)).rejects.toThrow('requires a structured dispatch');
   expect(calls).toHaveLength(0);
   if (acknowledgment === 'matched') {
-    await expect(execute('herdr_spawn', params)).rejects.toThrow('inventory unavailable');
+    const initial = decision;
+    decision = { action: 'hold', reason: 'ambiguous predecessor' };
+    await expect(resolve()).rejects.toThrow('ambiguous predecessor');
+    expect(calls).toHaveLength(0);
+    decision = initial;
+    await expect(resolve()).rejects.toThrow('inventory unavailable');
     expect(calls.map(call => call.slice(1, 3))).toEqual([['tab', 'list']]);
     expect(existsSync(`${dispatch}.launch.json`)).toBe(false);
     // The exact assignment can start once inventory becomes available.
   }
-  const launch = execute('herdr_spawn', params);
+  const launch = resolve();
   if (acknowledgment === 'ambiguous-create') {
     await expect(launch).rejects.toThrow('pane creation timed out');
     expect(existsSync(`${dispatch}.launch.json`)).toBe(true);
     expect(existsSync(`${start}.not-submitted.json`)).toBe(false);
-    await expect(execute('herdr_spawn', params)).rejects.toThrow();
+    await expect(resolve()).rejects.toThrow('reservation already exists');
     expect(calls.map(call => call.slice(1, 3))).toEqual([['tab', 'list'], ['tab', 'create'], ['tab', 'list']]);
     span.end();
     await provider.shutdown();
@@ -561,7 +580,6 @@ test.each(['missing', 'mismatched', 'matched', 'ambiguous-create'])('standalone 
     const freshDispatch = join(freshAttempt, 'dispatch.md');
     writeFileSync(freshDispatch, 'Current bound inputs only.');
     const fresh = { ...unmanaged, name: 'reviewer_b', assignment_id: 'code-b', review_mode: 'fresh', dispatch: freshDispatch };
-    await expect(execute('herdr_spawn', { ...fresh, preceding_verdict_digest: 'a'.repeat(64) })).rejects.toThrow('Only a contextual reviewer');
     const before = calls.length;
     await execute('herdr_spawn', fresh);
     const freshCalls = calls.slice(before);
@@ -570,6 +588,46 @@ test.each(['missing', 'mismatched', 'matched', 'ambiguous-create'])('standalone 
     expect(command).toContain('--session-id=');
     expect(command).not.toContain(contextualSession);
     expect(freshCalls.find(call => call[2] === 'prompt')?.[4]).toBe(`Read and follow the dispatch file ${freshDispatch}. Reply only with its assigned outcome path and status.`);
+    start = contextualStart;
+    const advance = (n: number, replace: boolean) => {
+      const prior = inspected;
+      const control = dirname(start);
+      const receipt = join(control, `${prior.assignment_id}.1.settled.json`);
+      writeFileSync(prior.verdict, `original-${n}`);
+      writeFileSync(receipt, JSON.stringify({ reservationDigest: digest(start), verdictDigest: digest(prior.verdict) }));
+      const next = join(fixture.root, `code/round-0${n}`);
+      const attempt = join(next, 'review/contextual-a/attempt-01');
+      mkdirSync(attempt, { recursive: true });
+      inspected = { ...prior, name: replace ? 'new_reviewer' : prior.name, round: String(n), assignment_id: `next-${n}`,
+        dispatch: join(attempt, 'dispatch.md'), verdict: join(attempt, 'verdict.md'), round_record: join(next, 'round.md') };
+      writeFileSync(inspected.dispatch, `review ${n}`);
+      writeFileSync(inspected.round_record, `record ${n}`);
+      decision = { action: replace ? 'replace' : 'continue', token: digest(inspected.dispatch), name: inspected.name,
+        session: contextualSession, pane: 'w7:p3', host_start: contextualStart, host_digest: digest(`${contextualStart}.host.json`),
+        restart_from: start, preceding_reservation_digest: digest(start), preceding_verdict_digest: digest(prior.verdict),
+        settlement_digest: digest(receipt), ...(replace ? { restart_reason: 'pane_lost' } : {}) };
+      return join(control, `${prior.assignment_id}.1.next.json`);
+    };
+    const continued = advance(2, false);
+    const retained = JSON.parse((await resolve()).content[0]!.text);
+    expect(retained).toMatchObject({ pane: 'w7:p3', host_session_id: contextualSession, review_reservation: continued });
+    expect(calls.at(-1)?.slice(0, 4)).toEqual(['herdr', 'agent', 'prompt', 'w7:p3']);
+    expect(JSON.parse(readFileSync(`${inspected.dispatch}.launch.host.json`, 'utf8'))).toMatchObject({
+      pane: 'w7:p3', id: contextualSession });
+    start = continued;
+    const replaced = advance(3, true);
+    const priorPrompts = calls.filter(call => call[2] === 'prompt').length;
+    refusePrompt = true;
+    const results = await Promise.allSettled([resolve(), resolve()]);
+    expect(results.every(result => result.status === 'rejected')).toBe(true);
+    expect(results.some(result => result.status === 'rejected' && result.reason.message.includes('submission timed out'))).toBe(true);
+    expect(calls.filter(call => call[2] === 'prompt')).toHaveLength(priorPrompts + 1);
+    expect(JSON.parse(readFileSync(replaced, 'utf8'))).toMatchObject({ name: 'new_reviewer', restart_from: continued,
+      restart_reason: 'pane_lost', host_start: replaced, preceding_assignment_id: 'next-2' });
+    expect(session).not.toBe(contextualSession);
+    expect(existsSync(`${replaced}.not-submitted.json`)).toBe(false);
+    await expect(resolve()).rejects.toThrow('reservation already exists');
+    expect(calls.filter(call => call[2] === 'prompt')).toHaveLength(priorPrompts + 1);
     start = contextualStart;
   } else {
     await expect(launch).rejects.toThrow('guard did not acknowledge');

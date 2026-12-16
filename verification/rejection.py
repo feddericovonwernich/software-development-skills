@@ -2,9 +2,11 @@
 import ast
 import base64
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
+from uuid import UUID
 
 from verification.delivery import current, digest, factory, note
 
@@ -64,7 +66,7 @@ def parse(line):
 def responses(lines):
     seen = []
     for line in lines:
-        fields = parse(line.removesuffix('\n').removesuffix('\r'))
+        fields = parse(line.removesuffix('\r\n').removesuffix('\n'))
         if not fields or fields[0] in seen:
             yield 'ERROR'
             continue
@@ -121,6 +123,7 @@ _PROTOCOL = (
     ('recovery', 'x,"open\nx,OK\ny,there\n',
      '["x","open\\nx,OK\\ny,there\\n"]\n', 'ERROR\n["x","OK"]\n["y","there"]\n'),
     ('unfinished', 'z,"unfinished', '["z","unfinished"]\n', 'ERROR\n'),
+    ('bare-cr-after-quote', 'x,East,"AIR"\r', 'ERROR\n', 'ERROR\n'),
     ('stray-quotes', 'k,pa"rt\nk,fixed\nn,"a"b\nn,last\n',
      '["k","pa\\"rt"]\nERROR\n["n","ab"]\nERROR\n',
      'ERROR\n["k","fixed"]\nERROR\n["n","last"]\n'),
@@ -183,6 +186,34 @@ def _protected_tests(root, checkout, matrices):
             raise ValueError('Delivered regression tests differ from the approved test artifact')
 
 
+def _live_session(seat, checkout=None):
+    dispatch = seat['dispatch']
+    host, claim = (Path(dispatch + suffix) for suffix in ('.launch.host.json', '.launch.json'))
+    if not host.is_file() or host.resolve() != host or claim.resolve() != claim:
+        raise ValueError('Missing live review host or claim')
+    launch = json.loads(host.read_bytes())
+    session = launch['id']
+    if (not launch['pane'] or not launch['workspace'] or str(UUID(session)) != session
+            or not launch['dispatch_sha256'] == seat['sha256'] == digest(dispatch)
+            or launch['claim_sha256'] != digest(claim)):
+        raise ValueError('Review session is not bound to the original dispatch')
+    if 'path' in launch:
+        path = Path(launch['path'])
+        if path.resolve() != path or path.suffix != '.jsonl':
+            raise ValueError('Noncanonical reviewer transcript')
+        if path.is_file():
+            with path.open('rb') as stream:
+                header = json.loads(stream.readline(65536))
+                if header.get('type') == 'title':
+                    header = json.loads(stream.readline(65536))
+            if (header.get('type') != 'session' or header.get('id') != session
+                    or checkout is not None and header.get('cwd') != str(checkout)):
+                raise ValueError('Reviewer transcript conflicts with its launch')
+        elif os.path.lexists(path) or not path.name.endswith('_' + session + '.jsonl'):
+            raise ValueError('Unbound pending reviewer transcript')
+    return session
+
+
 def _seats(review):
     seats = {}
     for item in review['assignments']:
@@ -230,13 +261,15 @@ def _first_review(root, checkout, brief):
     raise ValueError('No completed implementation review')
 
 
-def _cycle(root, checkout, brief, entry, tests):
+def _cycle(root, checkout, brief, entry, tests, *, rejected_round=None):
     scope = entry['scope']
     approved = note(entry['path'])
     seats = _seats(approved)
     if not seats or any(note(i['outcome'])['verdict'] != 'APPROVED' for i in seats.values()):
         raise ValueError('Missing independent code approvals')
     for link in reversed(brief['rounds'][:brief['rounds'].index(entry['path'])]):
+        if rejected_round is not None and link != rejected_round:
+            continue
         old = note(link)
         if (old['gate'], old['scope']) != ('code', scope) or 'manifest' not in old:
             continue
@@ -252,7 +285,7 @@ def _cycle(root, checkout, brief, entry, tests):
     # approval bindings, author separation, GREEN freshness and any test renewal.
     accepted = approved['prerequisites'][link]['verdicts']
     if (any(i['outcome_sha256'] not in accepted for i in prior.values())
-            or seats['fresh-b']['writer'] == prior['fresh-b']['writer']):
+            or _live_session(seats['fresh-b'], checkout) == _live_session(prior['fresh-b'], checkout)):
         raise ValueError('Re-review requires the original decisions and a new fresh reviewer')
     before = factory(checkout, 'binding', 'inspect', brief['record'], old['manifest'], '--expected', old['binding'])['inputs']
     after = entry['inspection']['inputs']

@@ -3,8 +3,8 @@ import { agentName } from './records';
 
 const factory = fileURLToPath(new URL('../../bin/factory', import.meta.url));
 
-export type Agent = {
-  pane_id: string; workspace_id: string; cwd: string; agent_status: string; focused?: boolean; verifiedSession?: string;
+type Agent = {
+  pane_id: string; workspace_id: string; cwd: string; agent_status: string; focused?: boolean;
   agent_session?: { source: string; agent: string; kind: string; value: string };
 };
 
@@ -30,7 +30,6 @@ export async function locate(cwd: string, pane: string, id: string, path?: strin
       (ref.kind === 'id' ? ref.value !== id : ref.kind !== 'path' || (path && ref.value !== path))))) {
     throw new Error('Conflicting runtime observation');
   }
-  if (agent) agent.verifiedSession = id;
   return { status: data.status as string, agent };
 }
 
@@ -64,8 +63,10 @@ export async function startAgent(cwd: string, pane: string, name: string, comman
   throw new Error('Worker did not become ready');
 }
 
-export async function promptAgent(cwd: string, pane: string, session: string, message: string) {
-  const agent = await idleHost(cwd, pane, session);
+export async function promptAgent(cwd: string, pane: string, session: string, message: string,
+  expected?: { path?: string; pane: string }) {
+  const agent = await idleHost(cwd, pane, session, expected?.path);
+  if (expected && agent.pane_id !== expected.pane) throw new Error('Selected OMP target changed before submission');
   await herdr(['agent', 'prompt', agent.pane_id, message]);
   return agent;
 }

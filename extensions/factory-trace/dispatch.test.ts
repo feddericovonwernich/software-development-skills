@@ -214,8 +214,17 @@ test('herdr_spawn checks structured identity and round before reserving a worker
 
   const contextual = data('dispatch', 'prepare', review.round, 'contextual-a', '--assignment', 'code-a',
     '--attempt', '1', '--writer', 'reviewer-a', '--body', instructions, '--prerequisite', 'review-a');
-  await expect(execute({ round_record: review.round, name: 'reviewer-a', dispatch: contextual.dispatch }))
-    .rejects.toThrow('guard did not acknowledge');
+  const resume = tools.get('herdr_review_continue')!;
+  const intent = { dispatch: contextual.dispatch };
+  await expect(execute({ ...intent, round_record: review.round, name: 'reviewer-a' })).rejects.toThrow('herdr_review_continue');
+  expect(existsSync(`${contextual.dispatch}.launch.json`)).toBe(false);
+  for (const key of ['restart_from', 'restart_approval', 'preceding_verdict_digest']) {
+    expect(() => resume.parameters.parse({ ...intent, [key]: 'forged' })).toThrow();
+    expect(() => tool.parameters.parse({ ...intent, name: 'reviewer-a', [key]: 'forged' })).toThrow();
+  }
+  const launch = context.with(trace.setSpan(context.active(), span), () =>
+    resume.execute('call', resume.parameters.parse(intent), undefined, undefined, { cwd }));
+  await expect(launch).rejects.toThrow('guard did not acknowledge');
   const start = external.flat().find(arg => arg.startsWith('SOFTWARE_FACTORY_REVIEW_START='))!.split('=')[1];
   expect(external.at(-1)).toEqual(['herdr', 'pane', 'close', 'w7:p2']);
   expect(existsSync(`${start}.not-submitted.json`)).toBe(true);

@@ -186,22 +186,16 @@ def handover(args):
 
 
 def _brief_owner(opened, brief):
-    from .assignment import _current_scope, _inspect_ticket, ownership
+    from .assignment import active_ticket, ownership
     owner = ownership(opened, brief)[-1]
     name = component(owner['owner'])
     env = os.environ
     role = env.get('SOFTWARE_FACTORY_COMPONENT')
     if opened['factory_run']:
-        if role != 'ticket_orchestrator' or not owner.get('attempt'):
-            raise Failure('dispatch_identity', 'Expected the assigned ticket orchestrator')
-        scope = _current_scope(opened, owner)
-        ticket = _inspect_ticket(SimpleNamespace(**scope, root=Path(opened['planning_root']),
-                                                 worktree=opened['worktree'], attempt=owner['attempt']))
-        if (ticket['sha256'] != owner['sha256'] or ticket['orchestrator'] != name
-                or env.get('SOFTWARE_FACTORY_WORKER_NAME') != name
+        ticket = active_ticket(opened, owner)
+        if (role != 'ticket_orchestrator' or env.get('SOFTWARE_FACTORY_WORKER_NAME') != name
                 or env.get('SOFTWARE_FACTORY_ASSIGNMENT_ID') != ticket['assignment']
-                or env.get('SOFTWARE_FACTORY_ATTEMPT', '1') != str(owner['attempt'])
-                or os.path.lexists(ticket['outcome'])):
+                or env.get('SOFTWARE_FACTORY_ATTEMPT', '1') != str(owner['attempt'])):
             raise Failure('dispatch_identity', 'Expected the active ticket owner, assignment and attempt')
         execution.guard(owner['dispatch'])
     elif (role not in (None, 'factory_orchestrator')

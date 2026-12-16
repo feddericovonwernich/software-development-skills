@@ -19,6 +19,10 @@ Before changing the factory or diagnosing a blocker, read the [Software Factory 
 - [Closure checks](docs/factory-closure.md) and [handoff records](docs/factory-records.md) are installed under `.software-factory/docs/`. Structural success never substitutes for judgment or authorization.
 - `tests/`: Python CLI, workflow, installation and wrapper tests. Extension tests and the review report (`report.ts`) live in `extensions/factory-trace/`.
 
+## Decision ownership gate
+
+Before designing a workflow transition and independently before approving changes to authority, recovery, eligibility or publication, load [decision-ownership-review](skills/factory-maintenance/decision-ownership-review/SKILL.md). Include its verdict and equivalent-input evidence in the review. Resolve competing policy implementations before approval.
+
 ## Checks
 
 From the source root with Python 3.11+ and PyYAML, run the checks relevant to the changed files. Narrow discovery to a filename for a targeted check:

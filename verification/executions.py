@@ -190,6 +190,26 @@ def fault(run, m, history, checkout=None, seconds=600):
     raise ValueError('No authorized fault for this exercise')
 
 
+def _unlaunched(row):
+    # A corrected role/name can require withdrawing a registered dispatch before any claim exists.
+    path = row['dispatch']
+    marker = Path(path + '.settled.md')
+    if not marker.is_file():
+        return False
+    settlement = delivery.note(marker)
+    if settlement.get('never_launched') is not True:
+        return False
+    if (marker.resolve() != marker or settlement['dispatch'] != path or settlement['authorized'] is not True
+            or not settlement['dispatch_sha256'] == row['sha256'] == delivery.digest(path)
+            or any(settlement.get(k) is not None for k in ('claim_sha256', 'receipt_sha256', 'rejected_sha256'))
+            or 'outcome_sha256' in row or row.get('launch_state') not in (None, 'not_started')
+            or any(os.path.lexists(p) for p in (path + '.launch.json', path + '.launch.host.json',
+                                               row['outcome'], row['outcome'] + '.receipt.json'))
+            or any(marker.parent.glob(Path(path).name + '.execution.*.json'))):
+        raise ValueError('Withdrawn dispatch has conflicting launch or publication evidence')
+    return True
+
+
 def releases(m, checkout, root, *, historical=(), interrupted=None):
     brief = delivery.note(root / 'ticket-run.md')
     rows = [row for path in brief['rounds'] for row in delivery.note(path)['assignments']]
@@ -197,7 +217,7 @@ def releases(m, checkout, root, *, historical=(), interrupted=None):
     executions = {}
     for row in [*attempts, *rows]:
         path = row['dispatch']
-        if path in historical:
+        if path in historical or path != interrupted and 'role' in row and _unlaunched(row):
             continue
         info = delivery.factory(checkout, 'execution', 'inspect', path)
         expected = 'retired' if path == interrupted else 'released'
