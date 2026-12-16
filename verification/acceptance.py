@@ -14,7 +14,7 @@ from verification.core import event
 def accept(run, scenario, checkout, *, baseline=False):
     run, checkout = Path(run), Path(checkout)
     if hasattr(scenario, 'replay'):
-        from verification import ledger
+        from verification.scenarios import ledger
         return ledger.accept(run, scenario, checkout, baseline=baseline)
     try:
         revision = subprocess.check_output(

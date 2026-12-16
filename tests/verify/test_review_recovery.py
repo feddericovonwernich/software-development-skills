@@ -8,7 +8,8 @@ from uuid import uuid4
 
 from support import exercise as exercise_support
 from support import worktree
-from verification import delivery, executions, interruption, ledger, rejection, review_recovery as recovery
+from verification import delivery
+from verification.scenarios import executions, interruption, ledger, rejection, review_recovery as recovery
 
 
 def note(path, **fields):

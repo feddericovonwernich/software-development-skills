@@ -12,7 +12,8 @@ import tempfile
 from unittest.mock import patch
 from uuid import uuid4
 
-from verification import delivery, legacy_fixture
+from verification import delivery
+from verification.fixtures import legacy_fixture
 
 
 PRECURSOR = '5cff61d96d16f3989e6e5451228d762f9ac2bed2'

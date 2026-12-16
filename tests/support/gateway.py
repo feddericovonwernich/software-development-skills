@@ -1,6 +1,6 @@
 """The approval gateway exercise."""
 
-from verification import gateway
+from verification.scenarios import gateway
 
 
 # Executable reference delivery for the external replay, not an installed fixture.

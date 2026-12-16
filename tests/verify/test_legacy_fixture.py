@@ -7,8 +7,9 @@ import unittest
 from guards.rules.tests import process_policy
 from support import factory_process
 from support import worktree
-from verification import delivery, legacy_fixture
+from verification import delivery
 from verification.exercise import build, git
+from verification.fixtures import legacy_fixture
 
 
 class LegacyFixtureTest(unittest.TestCase):

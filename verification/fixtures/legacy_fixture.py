@@ -10,7 +10,8 @@ import tarfile
 import tempfile
 from functools import partial
 
-from verification import delivery, orphan
+from verification import delivery
+from verification.scenarios import orphan
 
 # Before persistent objectives, repair reset the consecutive stall allowance. Replay
 # those incidents with the original tool, not by editing a modern retry ledger.

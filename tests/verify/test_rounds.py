@@ -14,7 +14,8 @@ from support import reset as reset_support
 from support import worktree
 from support.continuity import agent, bind
 from support.retry import UPGRADE
-from verification import delivery, incremental, reset
+from verification import delivery
+from verification.scenarios import incremental, reset
 
 
 def steps(directory):

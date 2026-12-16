@@ -131,7 +131,15 @@ Each entry gives:
 - **Added:** #76, 2026-12-16
 - **Prevents:** a module in `verification/` or `bin/factory-verify` using another verifier module's private helper (`module._name`, or `from verification.module import _name`), including through an alias.
 - **Incident:** scenarios had grown into one another. Thirty-one private helpers were borrowed across ten modules: `executions`, `legacy` and `review_recovery` used `live._herdr`, `ledger._git` and `rejection._seats`. Changing one scenario could silently break another, and no folder layout could separate them. #76 moved the shared helpers into `processes` and `qualify`, and gave deliberately reused scenario steps public names.
+- **Extended:** #77, 2026-12-16. Follows modules into `verification/scenarios/` and `verification/fixtures/` by their dotted names.
 - **Comply:** put a primitive several modules need in `verification/processes.py` (commands on the host) or `verification/qualify.py` (checks that a run qualifies). When one scenario deliberately builds on another, give that step a public name in its module. Tests may still test a module's private helpers.
+
+### verifier-layout
+- **Scope:** code
+- **Added:** #77, 2026-12-16
+- **Prevents:** scenario or fixture modules at the top of `verification/`. Also catches packages other than `scenarios/` and `fixtures/`, packages without `__init__.py`, nested packages, and modules in `scenarios/` that `exercise.SCENARIOS` does not register. The framework may import scenarios or fixtures only where `FRAMEWORK_USES` lists the dependency with its reason.
+- **Incident:** `verification/` held 23 modules in one folder. Nothing told a reader which ones made up the exercise framework, which were customer scenarios, and which generated offline history. #77 split them into the framework at the top, `scenarios/` and `fixtures/`. It also made the tooling fingerprint cover the subpackages: it had hashed only `verification/*.py`, so the move would otherwise have taken every scenario out of the fingerprint that identifies the verifier's tooling.
+- **Comply:** put a new scenario in `verification/scenarios/` and register it in `exercise.SCENARIOS`. Put generators of historical predecessor state in `verification/fixtures/`, and code shared by several modules in a framework module. A new framework-to-scenario dependency needs an entry in `FRAMEWORK_USES` with its reason.
 
 ## Retired
 

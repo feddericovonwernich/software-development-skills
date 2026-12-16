@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from verification import interruption as fault
 from verification.delivery import digest
+from verification.scenarios import interruption as fault
 
 
 class RecoveryTest(unittest.TestCase):

@@ -95,7 +95,7 @@ class LiveVerificationTests(unittest.TestCase):
         self.assertEqual(command.call_args_list[-1].args[0][-2:], ['--frozen-lockfile', '--ignore-scripts'])
 
     def test_rejects_unrecorded_coaching_and_non_authorizing_restart(self):
-        from verification import executions, ledger
+        from verification.scenarios import executions, ledger
 
         manifest = dict(self.manifest, scenario='restart')
         first = dict(self.pin, kind='launch', time='1')
@@ -124,7 +124,7 @@ class LiveVerificationTests(unittest.TestCase):
             executions._customer_inputs(manifest, history)
 
     def test_interruption_needs_a_later_success_on_the_original_objective(self):
-        from verification import executions
+        from verification.scenarios import executions
 
         def row(name, prerequisite, status):
             dispatch = self.root / name

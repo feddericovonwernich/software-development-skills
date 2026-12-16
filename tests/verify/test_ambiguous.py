@@ -5,8 +5,9 @@ import subprocess
 import tempfile
 import unittest
 
-from verification import acceptance, ambiguous, live
+from verification import acceptance, live
 from verification.core import event, events
+from verification.scenarios import ambiguous
 
 
 class InvoicingTest(unittest.TestCase):

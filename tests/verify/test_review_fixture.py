@@ -5,8 +5,10 @@ import tempfile
 import unittest
 
 from support import factory_process
-from verification import delivery, interruption, legacy, review_fixture, review_recovery
+from verification import delivery
 from verification.exercise import build, git
+from verification.fixtures import review_fixture
+from verification.scenarios import interruption, legacy, review_recovery
 
 
 class ReviewFixtureTest(unittest.TestCase):

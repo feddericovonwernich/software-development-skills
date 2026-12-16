@@ -160,5 +160,40 @@ class VerifierRulesTest(unittest.TestCase):
                                  ('verification/scenario.py', 11)])
 
 
+    def test_private_helpers_through_packages(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / 'verification/scenarios').mkdir(parents=True)
+        (root / 'verification/scenarios/__init__.py').write_text('')
+        (root / 'verification/scenarios/ledger.py').write_text('def _git(): pass\n')
+        (root / 'verification/scenarios/reset.py').write_text(
+            'from verification.scenarios import ledger\nfrom verification.scenarios.ledger import _git\nledger._git()\n')
+        found = sorted((Path(path).name, line)
+                       for path, line, _ in verifier.verifier_private_helpers(rules.Context(root=root)))
+        self.assertEqual(found, [('reset.py', 2), ('reset.py', 3)])
+
+    def test_verifier_layout(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        files = {
+            'verification/exercise.py': 'from verification import acceptance\nfrom verification.scenarios import wordcount\n',
+            'verification/acceptance.py': 'def accept():\n    from verification.scenarios import ledger\n',
+            'verification/live.py': 'from verification.fixtures import history\n',
+            'verification/scenarios/__init__.py': '',
+            'verification/scenarios/wordcount.py': '',
+            'verification/scenarios/ledger.py': '',
+            'verification/scenarios/helpers.py': '',
+            'verification/fixtures/history.py': 'from verification.scenarios import ledger\n',
+            'verification/misc/__init__.py': '',
+            'verification/scenarios/deep/case.py': '',
+        }
+        for name, source in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(source)
+        found = sorted((Path(path).relative_to(root / 'verification').as_posix(), message.split('.')[0].split(';')[0])
+                       for path, _, message in verifier.verifier_layout(rules.Context(root=root)))
+        self.assertEqual([path for path, _ in found], [
+            'fixtures', 'live.py', 'misc', 'scenarios/deep/case.py', 'scenarios/deep/case.py',
+            'scenarios/helpers.py', 'scenarios/ledger.py'])
+
+
 if __name__ == '__main__':
     unittest.main()

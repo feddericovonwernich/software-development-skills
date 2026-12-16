@@ -8,8 +8,9 @@ from unittest.mock import patch
 
 import yaml
 
-from verification import acceptance, ledger, processes, qualify, wordcount
+from verification import acceptance, processes, qualify
 from verification.core import event, events
+from verification.scenarios import ledger, wordcount
 
 
 # A real SQLite implementation for exercising the verifier without running the factory.

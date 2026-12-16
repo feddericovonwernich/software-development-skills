@@ -6,8 +6,9 @@ import unittest
 from support import exercise
 from support import worktree
 from support.gateway import CANDIDATE
-from verification import exercise as ex, gateway, ledger
+from verification import exercise as ex
 from verification.core import event
+from verification.scenarios import gateway, ledger
 
 
 class GatewayExerciseTest(unittest.TestCase):
