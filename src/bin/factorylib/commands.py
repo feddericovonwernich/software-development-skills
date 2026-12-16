@@ -7,7 +7,7 @@ packages are commands; modules prefixed with ``_`` are shared internals.
 COMMANDS = {
     'archive': 'delivery.archive',
     'artifact': 'handoffs.artifact',
-    'assignment': 'delivery.assignment',
+    'assignment': 'cli.assignment',
     'binding': 'review.binding',
     'closure': 'review.closure',
     'continuity': 'recovery.continuity',

@@ -367,7 +367,7 @@ def _resolve(opened, dispatch, check_approval):
     ledger, _, _, _ = handoff._round(paths['round'], opened['worktree'])
     brief, _, _ = launches._active_brief(opened, ledger, paths['round'], target['role'], target['writer'], target['prerequisite'])
     if opened['factory_run']:
-        from ..delivery.assignment import active_ticket, ownership
+        from ..cli.assignment import active_ticket, ownership
         active_ticket(opened, ownership(opened, brief)[-1])
     item, = (row for row in ledger['assignments'] if row['dispatch'] == dispatch)
     if (launches._claim(item) or launches.launch_status(item) not in ('unclaimed', 'not_started')

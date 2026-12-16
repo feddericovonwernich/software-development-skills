@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 from .._layout import layout, validation_pass
 from .._records import publish, render
-from ..delivery.assignment import _dispatches, _factory_paths, _orchestrator, inspect_ticket, ownership
+from ..cli.assignment import _dispatches, _factory_paths, _orchestrator, inspect_ticket, ownership
 from ..core import Failure, component, load_note, result
 from ..handoffs.evidence import _reject_symlinks
 

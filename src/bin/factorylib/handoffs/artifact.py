@@ -95,7 +95,7 @@ def current_report(opened, brief, *, publishing=False, observations=None):
     reports = brief.get('reports', [])
     if not isinstance(reports, list) or any(brief.get(k) != opened[k] for k in ('record', 'run', 'ticket')):
         raise Failure('invalid_report', 'Invalid ticket report index')
-    from ..delivery.assignment import ownership
+    from ..cli.assignment import ownership
     history = ownership(opened, brief)
     current = None
     for number, link in enumerate(reports, 1):

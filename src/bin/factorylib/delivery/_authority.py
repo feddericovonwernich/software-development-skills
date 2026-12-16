@@ -25,13 +25,13 @@ def writer(args):
         recovery = require_access(args.root, args.id, os.environ.get('SOFTWARE_FACTORY_RUN_ID'))
         opened = ticket._blocking_pin(args.root, args.id, recovery)
     elif _is(handler, 'planning.question', 'create'):
-        from . import assignment
+        from ..cli import assignment
         matches = [str(row[1]) for row in assignment._dispatches(args.factory_run, args.run, args.ticket)
                    if row[3] == args.assignment]
         return matches[0] if len(matches) == 1 else actor
     else:
         if (_is(handler, 'delivery.run', 'set_route', 'append_brief') or _is(handler, 'delivery.round', 'create')
-                or _is(handler, 'recovery.retry', 'record') or _is(handler, 'delivery.assignment', '_submit_ticket')
+                or _is(handler, 'recovery.retry', 'record') or _is(handler, 'cli.assignment', '_submit_ticket')
                 or _is(handler, 'handoffs.artifact', '_publish')
                 and args.relative_dest.startswith('final-verification-report')):
             record = args.record
@@ -52,7 +52,7 @@ def writer(args):
     brief = Path(opened['ticket_run'])
     if not brief.is_file():
         return actor
-    from . import assignment
+    from ..cli import assignment
     owners = assignment.ownership(opened, load_note(brief)[0])
     target = owners[-1].get('dispatch', actor)
     if target and not actor and (_is(handler, 'handoffs.handoff', 'accept')

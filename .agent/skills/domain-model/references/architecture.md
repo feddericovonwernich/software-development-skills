@@ -17,7 +17,7 @@ From the inside out. A layer may import only the layers before it.
 1. **Kernel** (the top of factorylib: `core.py`, `_layout.py`, `_records.py`; see [ADR-002](../adr/ADR-002-kernel-stays-at-the-top.md)): results and failures, the run layout, hashing and atomic record publication. No workflow knowledge.
 2. **Records**, one package per aggregate (`<aggregate>/records.py`): the only code that opens, parses, validates and writes that aggregate's files. It translates historical formats into the current model, so legacy branches stop at this edge. It returns typed records, never a raw frontmatter dict.
 3. **Model** (`<aggregate>/model.py`): the aggregate, its invariants and its **decisions**. Pure: it takes records and observations and returns values. It never touches the file system, Herdr, Git or the clock.
-4. **Application** (`commands/`): one module per CLI command. It loads aggregates through their packages, gathers observations through adapters, asks the model for a decision and carries it out. It holds no policy of its own.
+4. **Application** (`cli/`): one module per CLI command. It loads aggregates through their packages, gathers observations through adapters, asks the model for a decision and carries it out. It holds no policy of its own.
 5. **Adapters** (`runtime/`): Herdr, Git, OMP sessions and telemetry. They report observations, such as whether a host is live, and perform effects. They decide nothing about the workflow.
 
 A decision returns one value with everything its consumers need, for example `Decision(action, reason, can_block, next=…)`. A command that needs a decision calls the owner; it never re-derives part of it, and it does not post-check the answer with a rule of its own.
@@ -48,13 +48,13 @@ The OMP extension (`src/extensions/factory-trace/`) and the bash scripts are cli
 |---|---|
 | `core.py`, `_layout.py`, `_records.py` | stay at the top as the kernel ([ADR-002](../adr/ADR-002-kernel-stays-at-the-top.md)) |
 | `planning/*` | `planning/` aggregates and their commands |
-| `delivery/dispatch.py`, `delivery/execution.py`, `handoffs/artifact.py`, `handoffs/_publication.py`, `handoffs/_submission.py`, `handoffs/handoff.py`, `handoffs/evidence.py`, `handoffs/feedback.py`, `recovery/_progress.py`, worker part of `recovery/continuity.py` | `delivery/assignment/` |
+| the decision rules of `recovery/_progress.py` (done: `delivery/assignment/model.py`), `delivery/dispatch.py`, `delivery/execution.py`, `handoffs/artifact.py`, `handoffs/_publication.py`, `handoffs/_submission.py`, `handoffs/handoff.py`, `handoffs/evidence.py`, `handoffs/feedback.py`, `recovery/_progress.py`, worker part of `recovery/continuity.py` | `delivery/assignment/` |
 | `recovery/retry.py`, `recovery/_reset.py`, settlement part of `recovery/objective.py` | `delivery/retry/` |
 | `delivery/round.py`, `review/binding.py`, `review/review.py`, `review/gate.py`, `review/_review_recovery.py`, `review/_review_approval.py`, review part of `recovery/objective.py` | `delivery/gate/` |
-| `delivery/run.py`, `delivery/journal.py`, `delivery/_durable.py`, `delivery/assignment.py`, `delivery/_authority.py`, `delivery/_approval.py`, `delivery/archive.py`, `recovery/hold.py`, `recovery/objective.py`, delivery and ticket parts of `recovery/continuity.py`, `recovery/_reconcile.py`, `recovery/recovery.py`, `recovery/_preserve.py`, `recovery/_legacy.py`, `review/closure.py`, `handoffs/_blocked.py` | `delivery/ticket/` |
+| `delivery/run.py`, `delivery/journal.py`, `delivery/_durable.py`, the ticket rules in `cli/assignment.py` (the `assignment` command, moved from `delivery/assignment.py`), `delivery/_authority.py`, `delivery/_approval.py`, `delivery/archive.py`, `recovery/hold.py`, `recovery/objective.py`, delivery and ticket parts of `recovery/continuity.py`, `recovery/_reconcile.py`, `recovery/recovery.py`, `recovery/_preserve.py`, `recovery/_legacy.py`, `review/closure.py`, `handoffs/_blocked.py` | `delivery/ticket/` |
 | `delivery/schedule.py` | `delivery/schedule/` |
 | `integrations/*` | `runtime/` |
-| command entry points of all of the above | `commands/` |
+| command entry points of all of the above | `cli/` |
 
 `recovery/` and `handoffs/` disappear. They are stages of the lifecycle, not domains, and their rules belong to the aggregates whose state they read.
 
@@ -62,7 +62,7 @@ The OMP extension (`src/extensions/factory-trace/`) and the bash scripts are cli
 
 Each is a ratchet: `guards/baselines/<rule>.json` lists today's crossings per file, the count must match exactly, and CI refuses a change that raises a rule's total. A rule becomes strict when its baseline is empty.
 
-- **layer-direction**: packages rank kernel, planning, assignment, retry, gate, ticket, schedule, runtime, commands, and an import points to a lower rank. So Delivery may use Planning but not the reverse, aggregates follow the order above, and commands sit on top. Runtime adapters import only the kernel. Packages from before the model rank as application code: nothing in the model may import them, and imports among them count.
+- **layer-direction**: packages rank kernel, planning, assignment, retry, gate, ticket, schedule, runtime, cli, and an import points to a lower rank. So Delivery may use Planning but not the reverse, aggregates follow the order above, and the CLI commands in `cli/` sit on top. Runtime adapters import only the kernel. Packages from before the model rank as application code: nothing in the model may import them, and imports among them count.
 - **aggregate-privacy**: other packages import an aggregate's package (`delivery.gate`), never its modules (`delivery.gate.records`), and no package imports another's `_` modules or names.
 - **records-through-repositories**: record files are parsed (`load_note`, `json.loads`, `yaml` loads) only in a `records.py` repository or the kernel. With every reader going through the owner, no other module has the facts to re-derive the owner's decisions.
 - **thin-native-clients**: the extension and the bash scripts spawn the CLI only through `cli.ts` and hard-code no seats, roles, dispositions, verdicts or record names.

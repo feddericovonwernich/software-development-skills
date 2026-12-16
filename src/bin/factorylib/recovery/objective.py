@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+from ..delivery.assignment import SAFE_STOPS, incomplete
 from . import _progress, retry
 from .._layout import layout
 from ..core import Failure, component, load_note, result
@@ -359,7 +360,7 @@ def _consumed(attempts):
 def _evidenced(item):
     progress = item.get('progress')
     return (item.get('evidence') and progress and progress['changed_paths']
-            and not _progress._incomplete(progress))
+            and not incomplete(progress))
 
 
 def _current_partial(item, tree):
@@ -368,7 +369,7 @@ def _current_partial(item, tree):
     dispatch, _ = load_note(Path(item['dispatch']))
     progress = item['progress']
     current = _progress.observe(tree, dispatch, item['evidence'], progress['publication_inputs'])
-    return not _progress._incomplete(current) and current['changed_paths'] == progress['changed_paths']
+    return not incomplete(current) and current['changed_paths'] == progress['changed_paths']
 
 
 def _current_children(attempts, latest, tree):
@@ -454,7 +455,7 @@ def _decision(attempts, state, opened, brief):
             or any(h['state'] == 'unknown' for h in holds_at(Path(opened['delivery_root'])))):
         actions = ['reconcile']
     elif disposition == 'IMPEDIMENT' and not settlement:
-        if latest['impediment']['category'] in _progress._SAFE_STOPS:
+        if latest['impediment']['category'] in SAFE_STOPS:
             actions = ['reconcile' if latest['impediment']['category'] == 'uncertain_effects' else 'ask']
             decision['canBlock'] = True
         else:

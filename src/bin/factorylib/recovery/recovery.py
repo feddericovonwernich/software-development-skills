@@ -214,7 +214,7 @@ def check_dispatch(root, fields, *, launch=False, worktree=None):
     if fields.get('recovery') != (state and state.get('adoption', state['digest'])):
         raise Failure('invalid_recovery', 'Dispatch must bind the original adoption decision')
     if state:
-        from ..delivery.assignment import _repository
+        from ..cli.assignment import _repository
         if _repository(fields['repository']) != state['source']['git_common_dir']:
             raise Failure('invalid_recovery', 'Successor must use the same implementation repository')
     if state and launch and fields['attempt'] == 1:

@@ -134,7 +134,8 @@ def tests_mirror_domains(context):
                 continue
             command = module.stem.removeprefix('test_')
             owner = (commands or {}).get(command, '').partition('.')[0]
-            if owner and owner != folder.name:
+            # Commands in cli/ are the application layer; their tests stay with the domain they exercise.
+            if owner and owner != 'cli' and owner != folder.name:
                 yield module, 1, f'tests the {command} command, which belongs to {owner}: move it to tests/{owner}/'
 
 

@@ -158,7 +158,7 @@ def _validate_verdict(metadata, body, root):
 
 
 def _independent(opened, brief, writer):
-    from ..delivery.assignment import ownership
+    from ..cli.assignment import ownership
     if any(writer == entry['owner'] for entry in ownership(opened, brief)):
         raise Failure('review_independence', 'A ticket orchestrator cannot write an assigned handoff')
 
