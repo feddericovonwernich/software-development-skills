@@ -2,6 +2,8 @@
 
 The target design for `src/bin/factorylib` and the code that talks to it. [The domain-model skill](../SKILL.md) explains how to work with it. Until the migration below is finished, the code does not match this document. The guards in `guards/rules/code/boundaries.py` hold the line in the meantime: today's crossings are listed in `guards/baselines/`, and `guards/ratchet.py` keeps the lists from growing.
 
+Decisions that shape or bend this design are recorded as ADRs in [adr/](../adr/README.md).
+
 ## Why
 
 The factory's rules are workflow decisions: does this submission count as progress, which reviewer may continue, may this ticket be blocked, is this retry budget spent. Today each CLI command opens the raw record files and works these answers out for itself. The same decision is computed at preparation, reservation, publication, validation, objective, continuity and in the native tools, and the copies drift. #71 and #63 are two of the results. #62 unified one decision without giving it a home, and #63 shows it drifting again.
@@ -12,7 +14,7 @@ The fix is ownership. Every record type has one owner, every decision is compute
 
 From the inside out. A layer may import only the layers before it.
 
-1. **Kernel** (`kernel/`): results and failures, the run layout, hashing, one atomic publication primitive and one append-only store. No workflow knowledge.
+1. **Kernel** (the top of factorylib: `core.py`, `_layout.py`, `_records.py`; see [ADR-002](../adr/ADR-002-kernel-stays-at-the-top.md)): results and failures, the run layout, hashing and atomic record publication. No workflow knowledge.
 2. **Records**, one package per aggregate (`<aggregate>/records.py`): the only code that opens, parses, validates and writes that aggregate's files. It translates historical formats into the current model, so legacy branches stop at this edge. It returns typed records, never a raw frontmatter dict.
 3. **Model** (`<aggregate>/model.py`): the aggregate, its invariants and its **decisions**. Pure: it takes records and observations and returns values. It never touches the file system, Herdr, Git or the clock.
 4. **Application** (`commands/`): one module per CLI command. It loads aggregates through their packages, gathers observations through adapters, asks the model for a decision and carries it out. It holds no policy of its own.
@@ -44,12 +46,12 @@ The OMP extension (`src/extensions/factory-trace/`) and the bash scripts are cli
 
 | Current | Target |
 |---|---|
-| `core.py`, `_layout.py`, `_records.py`, `delivery/_durable.py` | `kernel/` |
+| `core.py`, `_layout.py`, `_records.py` | stay at the top as the kernel ([ADR-002](../adr/ADR-002-kernel-stays-at-the-top.md)) |
 | `planning/*` | `planning/` aggregates and their commands |
 | `delivery/dispatch.py`, `delivery/execution.py`, `handoffs/artifact.py`, `handoffs/_publication.py`, `handoffs/_submission.py`, `handoffs/handoff.py`, `handoffs/evidence.py`, `handoffs/feedback.py`, `recovery/_progress.py`, worker part of `recovery/continuity.py` | `delivery/assignment/` |
 | `recovery/retry.py`, `recovery/_reset.py`, settlement part of `recovery/objective.py` | `delivery/retry/` |
 | `delivery/round.py`, `review/binding.py`, `review/review.py`, `review/gate.py`, `review/_review_recovery.py`, `review/_review_approval.py`, review part of `recovery/objective.py` | `delivery/gate/` |
-| `delivery/run.py`, `delivery/journal.py`, `delivery/assignment.py`, `delivery/_authority.py`, `delivery/_approval.py`, `delivery/archive.py`, `recovery/hold.py`, `recovery/objective.py`, delivery and ticket parts of `recovery/continuity.py`, `recovery/_reconcile.py`, `recovery/recovery.py`, `recovery/_preserve.py`, `recovery/_legacy.py`, `review/closure.py`, `handoffs/_blocked.py` | `delivery/ticket/` |
+| `delivery/run.py`, `delivery/journal.py`, `delivery/_durable.py`, `delivery/assignment.py`, `delivery/_authority.py`, `delivery/_approval.py`, `delivery/archive.py`, `recovery/hold.py`, `recovery/objective.py`, delivery and ticket parts of `recovery/continuity.py`, `recovery/_reconcile.py`, `recovery/recovery.py`, `recovery/_preserve.py`, `recovery/_legacy.py`, `review/closure.py`, `handoffs/_blocked.py` | `delivery/ticket/` |
 | `delivery/schedule.py` | `delivery/schedule/` |
 | `integrations/*` | `runtime/` |
 | command entry points of all of the above | `commands/` |
@@ -75,7 +77,7 @@ One step per pull request. Moves never change behaviour; behaviour changes never
 1. This design, the domain-model skill and an `AGENTS.md` pointer.
 2. Characterization tests in `tests/decisions/`: progress, review route, blockability, retry state. Add a family when a step reaches it, for example staged proof before review (#63) with GateRound.
 3. Ratchet guards in `guards/rules/code/boundaries.py`, with today's crossings as their baselines.
-4. Kernel and record repositories: round, dispatch, outcome and verdict, ticket run, launch and execution claims. Pure moves behind typed records.
+4. Record repositories: round, dispatch, outcome and verdict, ticket run, launch and execution claims. Pure moves behind typed records.
 5. Assignment aggregate, with one progress decision (#71, EP-044).
 6. GateRound aggregate: seats, one approval, proof preflight, review route (#63, EP-039, EP-041, EP-042).
 7. RetryBudget, then TicketDelivery and Schedule. `recovery/` and `handoffs/` dissolve.
