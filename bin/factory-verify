@@ -29,7 +29,7 @@ def arguments():
     create.add_argument('--mode', choices=['qualification', 'diagnostic', 'regression'], default='qualification')
     create.add_argument('--regression', type=Path)
     create.add_argument('--limit-seconds', type=int, default=3600)
-    interrupt = commands.add_parser('interrupt', help='VF-005 only: stop the settled architecture reviewer before acceptance')
+    interrupt = commands.add_parser('interrupt', help='Stop the settled VF-005 architecture or VF-107 code reviewer')
     interrupt.add_argument('run')
     interrupt.add_argument('--checkout', type=Path, required=True)
     interrupt.add_argument('--seconds', type=int, default=600)
@@ -69,7 +69,7 @@ def execute(args, run):
     project = Path(m['project'])
     scenario = ex.SCENARIOS[m['scenario']]
     kinds = {e['kind'] for e in history}
-    lifecycle = scenario is ex.legacy or m['scenario'] in ex.executions.SCENARIOS
+    lifecycle = scenario is ex.legacy or m['scenario'] in ex.executions.SCENARIOS or m['scenario'] in ex.review_recovery.SCENARIOS
     journal_bound = lifecycle or scenario in (ex.incremental, ex.reset)
     action = args.action
     if action == 'inspect':
@@ -148,7 +148,10 @@ def execute(args, run):
         pin = {}
         if journal_bound:
             pin['journal_sha256'] = _journal_digest(project, m['id'])
-        result = ex.legacy.accept(run, checkout) if scenario is ex.legacy else acceptance.accept(run, scenario, checkout)
+        if scenario is ex.legacy or m['scenario'] in ex.review_recovery.HISTORICAL:
+            result = scenario.accept(run, checkout)
+        else:
+            result = acceptance.accept(run, scenario, checkout)
         event(run, 'accepted_checkout', checkout=str(checkout), evidence_sha256=hashlib.sha256((run / result['evidence']).read_bytes()).hexdigest(), **pin, **result)
         return result
     if action == 'observe':
@@ -162,17 +165,19 @@ def execute(args, run):
             raise ValueError('Only the matching launched exercise can receive this fault')
         return ex.executions.fault(run, m, history, getattr(args, 'checkout', None), getattr(args, 'seconds', 600))
     if action == 'interrupt':
-        if scenario is not ex.interruption or 'launch' not in kinds:
-            raise ValueError('Only a launched VF-005 exercise can be interrupted')
-        return scenario.interrupt(run, m, history, args.checkout.resolve(strict=True), args.seconds)
+        if m['scenario'] not in ('interruption', 'review-loss') or 'launch' not in kinds:
+            raise ValueError('Only a launched VF-005 or VF-107 exercise can be interrupted')
+        if m['scenario'] == 'review-loss':
+            ex.review_recovery._inputs(m, history)
+        return ex.interruption.interrupt(run, m, history, args.checkout.resolve(strict=True), args.seconds)
     if action == 'launch':
         if 'launch_intent' in kinds or 'launch' in kinds:
             raise ValueError('launch already attempted; reconcile instead of relaunching')
         if scenario is ex.orphan:
             scenario.ready(m, history)
         event(run, 'preflight', **ex.prerequisites(m['models']))
-        if scenario is ex.legacy:
-            ex.legacy.anchor(run, m, history)
+        if hasattr(scenario, 'anchor'):
+            scenario.anchor(run, m, history)
         return live.launch(run, m)
     if 'launch' not in kinds:
         raise ValueError('launch first')

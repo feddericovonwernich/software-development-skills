@@ -12,12 +12,12 @@ import tempfile
 from pathlib import Path
 
 from verification import (acceptance, ambiguous, bugfix, executions, feature, gateway, incremental, interruption,
-                          ledger, legacy, orphan, rejection, reset, wordcount)
+                          ledger, legacy, orphan, rejection, reset, review_recovery, wordcount)
 from verification.core import event, events, now
 
 SCENARIOS = {'wordcount': wordcount, 'bugfix': bugfix, 'feature': feature, 'ledger': ledger, 'gateway': gateway,
              'incremental': incremental, 'reset': reset,
-             **executions.SCENARIOS, **dict.fromkeys(legacy.SCENARIOS, legacy),
+             **executions.SCENARIOS, **review_recovery.SCENARIOS, **dict.fromkeys(legacy.SCENARIOS, legacy),
              'ambiguous': ambiguous, 'interruption': interruption, 'rejection': rejection, 'orphan': orphan}
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / '.sdlc/verifications'
@@ -112,8 +112,8 @@ def install(run, m):
         raise ValueError('expected an empty disposable project')
     event(run, 'install_intent')
     scenario = SCENARIOS[m['scenario']]
-    if scenario is legacy:
-        return legacy.install(run, m)
+    if hasattr(scenario, 'install'):
+        return scenario.install(run, m)
     git(project, 'init', '-q', '-b', 'main')
     if scenario.FILES:
         for name, text in scenario.FILES.items():
