@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import test_verify_exercise
 import factory_process
+import worktree
 from verification import acceptance, delivery, exercise as ex, live, orphan
 
 
@@ -17,7 +18,7 @@ class OrphanTest(unittest.TestCase):
         self.enterContext(factory_process.routed(delivery))
         test_verify_exercise.ExerciseTest.setUp(self)
         self.enterContext(patch.dict(os.environ, HERDR_ENV='1', HERDR_PANE_ID='w1:p1', HERDR_WORKSPACE_ID='w1'))
-        self.m = self.command('create', candidate='HEAD', mode='qualification', scenario='orphan',
+        self.m = self.command('create', candidate=worktree.revision(), mode='qualification', scenario='orphan',
                               regression=None, limit_seconds=3600)
         self.run = ex.RUNS / self.m['id']
         self.project = Path(self.m['project'])
