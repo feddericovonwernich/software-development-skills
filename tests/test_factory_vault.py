@@ -1,10 +1,10 @@
 import json
 from pathlib import Path
 import shutil
-import subprocess
 import tempfile
 import unittest
 
+import factory_process
 from test_factory_cli import FACTORY, project
 
 
@@ -180,7 +180,7 @@ class FactoryVaultTest(unittest.TestCase):
 
     def validate(self, domain, identifier, status=0):
         before = self.snapshot()
-        result = subprocess.run(
+        result = factory_process.run(
             [FACTORY, '--root', self.root, domain, 'validate', 'demo', identifier],
             cwd=self.base, capture_output=True, text=True, timeout=10,
         )

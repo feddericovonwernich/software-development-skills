@@ -1,7 +1,7 @@
 import json
-import subprocess
 import unittest
 
+import factory_process
 import test_factory_round
 from test_factory_cli import FACTORY
 
@@ -42,7 +42,7 @@ class FactoryHoldTest(unittest.TestCase):
         proof = ('--evidence', evidence['path'], '--sha256', evidence['sha256'])
         for incomplete in (proof, ('--authorized',)):
             with self.subTest(options=incomplete):
-                result = subprocess.run([FACTORY, '--root', self.root, *resolve, *incomplete],
+                result = factory_process.run([FACTORY, '--root', self.root, *resolve, *incomplete],
                                         cwd=self.root, capture_output=True, text=True, timeout=10)
                 self.assertIn(result.returncode, (1, 2), result.stdout + result.stderr)
                 self.assertTrue(json.loads(result.stdout)['violations'])

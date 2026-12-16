@@ -6,6 +6,8 @@ import subprocess
 import tempfile
 import unittest
 
+import factory_process
+
 
 FACTORY = Path(__file__).resolve().parents[1] / 'bin/factory'
 
@@ -34,7 +36,7 @@ class FactoryGitPolicyTest(unittest.TestCase):
         return self.git('rev-parse', 'HEAD')
 
     def factory(self, *args, violation=None):
-        proc = subprocess.run([FACTORY, '--root', self.root, *args], env=self.env,
+        proc = factory_process.run([FACTORY, '--root', self.root, *args], env=self.env,
                               capture_output=True, text=True, timeout=10)
         self.assertEqual(proc.returncode, int(violation is not None), proc.stdout + proc.stderr)
         report = json.loads(proc.stdout)

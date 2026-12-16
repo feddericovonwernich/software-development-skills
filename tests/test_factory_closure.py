@@ -6,6 +6,7 @@ import sys
 
 import yaml
 
+import factory_process
 from test_factory_handoff import HandoffFixture, digest, metadata
 from test_factory_cli import FACTORY
 from test_factory_vault import TICKET, INTAKE, ticket_project
@@ -2118,7 +2119,7 @@ class FactoryClosureTest(HandoffFixture):
                                        '--binding', 'a' * 64, '--decision', 'Capture baseline')['round'])
         def transition(target, status=0):
             flags = ['--preflight'] if target == 'In Progress' else ['--manifest', self.root / 'closure.json'] if target == 'Done' else []
-            result = subprocess.run([FACTORY, '--root', planning, 'ticket', 'transition', 'demo', 'DEM-T-001',
+            result = factory_process.run([FACTORY, '--root', planning, 'ticket', 'transition', 'demo', 'DEM-T-001',
                                      '--authorize', '--reason', 'Waiting for verification' if target == 'Blocked' else 'Verified',
                                      '--to', target, *flags], capture_output=True)
             self.assertEqual(result.returncode, status, result.stdout)
@@ -2203,7 +2204,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
     def test_block_ticket_rejects_conflicts_before_creating_either_record(self):
         planning, _, original, report, outcome, assignment, _ = self.blocked_factory()
-        wrong_tree = subprocess.run([FACTORY, '--root', planning, *self.block], capture_output=True, timeout=10)
+        wrong_tree = factory_process.run([FACTORY, '--root', planning, *self.block], capture_output=True, timeout=10)
         self.assertEqual(wrong_tree.returncode, 1, wrong_tree.stdout + wrong_tree.stderr)
         claim = Path(str(original) + '.launch.json')
         identity = json.loads(claim.read_text())
@@ -2278,7 +2279,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
         def check(*flags, expected=1, holds=(), others=(), **changes):
             manifest.write_text(json.dumps(dict(limit=2, tickets=[dict(item, **changes), *others], holds=holds)))
-            proc = subprocess.run([FACTORY, '--root', planning, 'schedule', 'check', manifest,
+            proc = factory_process.run([FACTORY, '--root', planning, 'schedule', 'check', manifest,
                                    '--ticket', item['id'], *flags], capture_output=True, timeout=10)
             self.assertEqual(proc.returncode, expected, proc.stdout + proc.stderr)
             return json.loads(proc.stdout)['data']

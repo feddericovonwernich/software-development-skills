@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import yaml
 
+import factory_process
 import test_factory_round
 from test_factory_cli import FACTORY
 
@@ -304,7 +305,7 @@ class FactoryHandoffTest(HandoffFixture):
         file = self.delivery / 'scratch' / assignment / 'validation.json'
         file.parent.mkdir(parents=True, exist_ok=True)
         with file.open('wb') as output:
-            subprocess.run([FACTORY, '--root', self.root, 'handoff', 'validate', round_file, assignment, '1'],
+            factory_process.run([FACTORY, '--root', self.root, 'handoff', 'validate', round_file, assignment, '1'],
                            cwd=self.root, stdout=output, check=True, timeout=10)
         return file
 

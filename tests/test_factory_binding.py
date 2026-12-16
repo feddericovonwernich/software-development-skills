@@ -1,8 +1,8 @@
 import hashlib
 import json
-import subprocess
 import unittest
 
+import factory_process
 import test_factory_round
 from test_factory_cli import FACTORY
 
@@ -28,7 +28,7 @@ class FactoryBindingTest(unittest.TestCase):
         return {'path': path, 'sha256': hashlib.sha256(raw).hexdigest()}
 
     def inspect(self, *args, status=0):
-        result = subprocess.run(
+        result = factory_process.run(
             [FACTORY, '--root', self.root, 'binding', 'inspect', self.record, self.manifest, *args],
             cwd=self.root, capture_output=True, text=True, timeout=10,
         )

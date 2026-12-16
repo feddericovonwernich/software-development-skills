@@ -1,9 +1,9 @@
 import json
 from pathlib import Path
-import subprocess
 import tempfile
 import unittest
 
+import factory_process
 from test_factory_cli import FACTORY
 
 
@@ -20,7 +20,7 @@ class FactoryFeedbackTest(unittest.TestCase):
         }]}))
 
     def invoke(self, *args, status=0):
-        proc = subprocess.run([FACTORY, "--root", str(self.root), *args], cwd=self.root,
+        proc = factory_process.run([FACTORY, "--root", str(self.root), *args], cwd=self.root,
                               capture_output=True, text=True, timeout=10)
         self.assertEqual(proc.returncode, status, proc.stdout + proc.stderr)
         report = json.loads(proc.stdout)
