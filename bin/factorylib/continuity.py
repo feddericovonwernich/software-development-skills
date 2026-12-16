@@ -1,4 +1,4 @@
-"""Read-only lifecycle observations. No observation retires a writer or permits replay."""
+"""Lifecycle observations and bounded stop claims. Neither retires a writer or permits replay."""
 
 import hashlib
 import json
@@ -10,9 +10,10 @@ from . import _runtime, assignment, execution, journal, question
 from ._runtime import SETTLED as _SETTLED
 from ._layout import _helper, layout, validation_pass
 from ._publication import receipt_bytes
+from ._records import publish
 from .core import Failure, component, load_note
 from .dispatch import _claim
-from .handoff import _validate
+from .handoff import _REVIEWERS, _validate
 from .run import resume_check
 
 
@@ -32,6 +33,16 @@ def _exit_binding(dispatch, outcome):
                 host_sha256=_sha(_file(Path(dispatch + '.launch.host.json'))))
 
 
+def _stop_marker(path, binding):
+    raw = _file(path)
+    try:
+        if json.loads(raw.decode()) == binding:
+            return raw
+    except ValueError:
+        pass
+    raise Failure('continuity_original', 'Reconcile conflicting assignment stop records')
+
+
 def premature_exit(item):
     """Only a second clean exit without an original counts, never a wake reservation."""
     dispatch = item['dispatch']
@@ -40,12 +51,7 @@ def premature_exit(item):
         return False
     expected = _exit_binding(dispatch, item['outcome'])
     for marker in (Path(dispatch + '.continuity.continue.json'), last):
-        try:
-            if json.loads(_file(marker)) == expected:
-                continue
-        except ValueError:
-            pass
-        raise Failure('continuity_original', 'Reconcile conflicting worker exit records')
+        _stop_marker(marker, expected)
     return True
 
 
@@ -102,6 +108,7 @@ def _worker(snapshot, item, entries, round_path, worktree):
         if state in ('interrupted', 'missing') and not partial and premature_exit(entry):
             return dict(data, state=state, publication='missing', action='reconcile_retirement')
         if state == 'interrupted' and not partial and os.path.lexists(dispatch + '.continuity.continue.json'):
+            _stop_marker(Path(dispatch + '.continuity.continue.json'), _exit_binding(dispatch, item['outcome']))
             return dict(data, state=state, publication='missing', action='reconcile_continuation')
         return dict(data, state=state, publication='partial' if partial else 'missing',
                     action='reconcile_publication' if state in ('interrupted', 'missing') else None)
@@ -140,6 +147,7 @@ def _delivery(opened, snapshot, coordinator, pending=(), *, ticket_attempt=None)
     checked = resume_check(SimpleNamespace(record=opened['record'], root=Path(opened['worktree'])))
     if ticket_attempt is not None and checked['data']['ownership'][-1].get('attempt') != ticket_attempt:
         return dict(data, state='unknown', reason='Ticket dispatch and current delivery ownership differ')
+    contextual = {}
     for row in checked['data']['rounds']:
         path = Path(row['path'])
         fields, _ = load_note(path)
@@ -147,7 +155,16 @@ def _delivery(opened, snapshot, coordinator, pending=(), *, ticket_attempt=None)
         for item in row['assignments']:
             if item['dispatch'] not in entries:
                 raise Failure('continuity_original', 'Round assignment changed during inspection')
-            data['workers'].append(_worker(snapshot, item, entries, path, opened['worktree']))
+            worker = _worker(snapshot, item, entries, path, opened['worktree'])
+            data['workers'].append(worker)
+            entry = entries[item['dispatch']]
+            if (entry['role'] == 'contextual-a' and worker['publication'] in ('accepted', 'retired')
+                    and not worker.get('never_launched')):
+                contextual.setdefault((fields['gate'], fields['scope']), []).append((path, fields, entry, worker))
+    if contextual:
+        from ._review_recovery import observations
+        for history in contextual.values():
+            observations(opened, snapshot, history)
     violations = {error['code'] for error in checked['violations']}
     data['violations'] = checked['violations']
     data['pending_retries'] = [r['prerequisite'] for r in checked['data']['retries'] if r['pending']]
@@ -255,15 +272,46 @@ def _factory(args, snapshot):
     return dict(record=str(path), coordinator=coordinator, coordinator_pane=pane, tickets=tickets)
 
 
+def _stop(args, worker):
+    pin = worker['dispatch']
+    binding = _exit_binding(pin, worker['outcome'])
+    first = Path(pin + '.continuity.continue.json')
+    prior = _stop_marker(first, binding) if _original_exists(first) else None
+    if args.resumed is not None and args.stop is None:
+        raise Failure('continuity_held', 'Expected the session that resumed the assignment')
+    if args.stop is None or prior is not None and args.resumed is None:
+        # Observing a claim, even after a restart, does not prove that its turn ran.
+        action = 'reconcile_continuation' if prior is not None else 'continue_current_assignment'
+        return dict(worker, action=action, continuation=binding)
+    session, file = args.stop
+    host = worker['session']
+    if (worker['execution_state'] != 'active' or host.get('id') != session or host.get('path', file) != file
+            or os.path.lexists(worker['outcome']) or receipt_bytes(Path(worker['outcome'])) is not None):
+        raise Failure('continuity_held', 'Expected the active unpublished execution in its exact session')
+    if args.resumed is not None:
+        if prior is None or _sha(prior) != args.resumed:
+            raise Failure('continuity_held', 'Cannot identify the resumed continuation')
+        marker, action = Path(pin + '.continuity.exit.json'), 'reconcile_retirement'
+        text = prior.decode()
+    else:
+        marker, action = first, 'continue_current_assignment'
+        text = json.dumps(binding, ensure_ascii=False, separators=(',', ':'))
+    # The CLI holds the execution fence and delivery lock. Never retry an uncertain send.
+    publish(marker, text)
+    return dict(worker, action=action, continuation=binding, stop_sha256=_sha(text.encode()))
+
+
 def _continuation(args, snapshot):
     from . import _progress, dispatch, retry
+    from ._review_recovery import require_active
     from ._submission import registered
     from .round import locked
 
     fields, paths, root = registered(args)
     pin = fields['dispatch']
-    if fields['gate'] not in ('code', 'final') or fields['role'] not in ('author', 'fixer'):
-        raise Failure('continuity_held', 'Only active implementation workers can continue')
+    review = fields['role'] in _REVIEWERS
+    if not review and not _progress.implementation(fields):
+        raise Failure('continuity_held', 'Only implementation and review assignments can continue')
     with locked(root):
         opened = layout('open', args.record, '--worktree', args.root)
         if opened['factory_run']:
@@ -278,40 +326,60 @@ def _continuation(args, snapshot):
             delivery = ticket['delivery']
         else:
             delivery = _delivery(opened, snapshot, 'unknown')
-        candidates = [w for w in delivery['workers'] if w['publication'] not in ('accepted', 'retired')]
-        if (delivery['state'] != 'attention' or len(candidates) != 1 or candidates[0]['dispatch'] != pin
-                or candidates[0]['state'] != 'interrupted' or candidates[0]['publication'] != 'missing'
-                or candidates[0]['action'] not in ('reconcile_publication', 'reconcile_continuation')
-                or [v['code'] for v in delivery['violations']] != ['outcome_missing']):
-            raise Failure('continuity_held', 'Reconcile the original assignment and unresolved work')
-        worker = candidates[0]
-        if snapshot[1][worker['pane']].get('cwd') != str(args.root):
-            raise Failure('continuity_held', 'Worker is not in its delivery checkout')
-        from . import _reconcile
-        if not _reconcile.closed(opened, (w for w in delivery['workers'] if w is not worker)):
-            raise Failure('continuity_held', 'Reconcile other writers before continuing')
         ledger, _ = load_note(Path(paths['round']))
+        worker = next((w for w in delivery['workers'] if w['dispatch'] == pin), None)
+        if (delivery['state'] != 'attention' or not worker or worker['state'] != 'interrupted'
+                or worker['publication'] != 'missing'
+                or worker['action'] not in ('reconcile_publication', 'reconcile_continuation')
+                or {v['code'] for v in delivery['violations']} != {'outcome_missing'}):
+            raise Failure('continuity_held', 'Reconcile the original assignment and unresolved work')
+        # Independent seats in the same bound round may review concurrently, never
+        # another implementation writer, another attempt or an uncertain publication.
+        peers = {row['dispatch'] for row in ledger['assignments']
+                 if review and row['role'] in _REVIEWERS and row['role'] != fields['role']}
+        closed = []
+        working_peer = None
+        for other in delivery['workers']:
+            if other is worker:
+                continue
+            if other['publication'] in ('accepted', 'retired'):
+                closed.append(other)
+            elif not (other['dispatch'] in peers and other['publication'] in ('missing', 'ready')
+                      and other['state'] in ('unclaimed', 'working', 'interrupted', 'waiting', 'settled')
+                      and other.get('pane') != worker['pane']):
+                raise Failure('continuity_held', 'Reconcile the original assignment and unresolved work')
+            elif fields['role'] == 'fresh-b' and other['runtime'] == 'working':
+                if working_peer or other['execution_state'] != 'active':
+                    raise Failure('continuity_held', 'Reconcile the working contextual review execution')
+                working_peer = other
+        if working_peer:
+            # A retained session reports its current activity for every old launch.
+            # Attribute it only to the exact successor verified by the native chain.
+            predecessors = require_active(opened, working_peer['dispatch'])
+            closed = (w for w in closed if not (
+                w['dispatch'] in predecessors and w['publication'] == 'accepted' and w['runtime'] == 'working'
+                and w.get('instance') == 'live' and w['pane'] == working_peer['pane']
+                and w['session']['id'] == working_peer['session'].get('id')))
+        from . import _reconcile
+        if not _reconcile.closed(opened, closed):
+            raise Failure('continuity_held', 'Reconcile other writers before continuing')
         brief, _, _ = dispatch._active_brief(opened, ledger, paths['round'], fields['role'], fields['writer'], fields['prerequisite'])
         planning = brief.get('planning')
         if (opened['factory_run'] and not planning or planning and load_note(Path(planning['path']))[0].get('status') != 'In Progress'):
             raise Failure('continuity_held', 'Expected active delivery authority')
-        if _progress._incomplete(_progress.observe(args.root, fields, [])):
-            raise Failure('continuity_held', 'Reconcile the write scope and protected inputs')
-        if fields['gate'] == 'code' and fields.get('approved_tests') != dispatch._implementation_inputs(opened, fields, paths['round'], brief):
-            raise Failure('continuity_held', 'Reconcile original test approvals')
+        if review:
+            dispatch._review_packet(paths, root)
+            if fields['role'] == 'contextual-a':
+                require_active(opened, pin)
+        else:
+            if _progress._incomplete(_progress.observe(args.root, fields, [])):
+                raise Failure('continuity_held', 'Reconcile the write scope and protected inputs')
+            if fields['gate'] == 'code' and fields.get('approved_tests') != dispatch._implementation_inputs(opened, fields, paths['round'], brief):
+                raise Failure('continuity_held', 'Reconcile original test approvals')
         with retry.dispatch_slot(root, fields['prerequisite'], fields['assignment'], fields['attempt'], pin, preparing=False) as model:
             if fields.get('model') != model:
                 raise Failure('continuity_held', 'Reconcile the assigned model')
-        binding = _exit_binding(pin, worker['outcome'])
-        marker = Path(pin + '.continuity.continue.json')
-        if _original_exists(marker):
-            try:
-                if json.loads(_file(marker)) == binding:
-                    return dict(worker, action='reconcile_continuation', continuation=binding)
-            except ValueError:
-                pass
-            raise Failure('continuity_held', 'Reconcile an uncertain prior continuation')
-        return dict(worker, action='continue_current_assignment', continuation=binding)
+        return _stop(args, worker)
 
 
 def inspect(args):
@@ -365,5 +433,8 @@ def register(parser):
     commands = parser.add_subparsers(dest='scope', required=True)
     commands.add_parser('factory', help='Inspect latest managed journal pins').add_argument('run')
     commands.add_parser('delivery', help='Inspect assignments in a pinned checkout').add_argument('record', type=Path)
-    commands.add_parser('worker', help='Reconcile an interrupted implementation assignment').add_argument('dispatch', type=Path)
+    worker = commands.add_parser('worker', help='Reconcile an interrupted assignment')
+    worker.add_argument('dispatch', type=Path)
+    worker.add_argument('--stop', nargs=2, metavar=('SESSION', 'FILE'), help='Claim a clean native stop')
+    worker.add_argument('--resumed', help='Original claim digest observed by the resumed native turn')
     parser.set_defaults(handler=inspect)

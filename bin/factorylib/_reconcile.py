@@ -17,16 +17,24 @@ def _history(opened):
     return entries
 
 
-def classify(state, runtime, session, *, never_launched=False):
+def obstructed(runtime, session):
+    return runtime in ('working', 'blocked') or (runtime == 'unknown' and bool(session))
+
+
+def classify(state, runtime, session, *, never_launched=False, instance=None):
     if never_launched and state == 'legacy':
         return 'not_launched'
-    if runtime in ('working', 'blocked') or runtime == 'unknown' and session:
+    if obstructed(runtime, session):
         return 'held'
+    if instance is not None:
+        if not (instance == 'live' and runtime in _runtime.SETTLED
+                or instance in ('gone', 'different_boot') and runtime == 'missing'):
+            return 'held'
     if state in ('released', 'retired'):
         return state
     if state != 'legacy':
         return 'held'
-    if runtime in _runtime.SETTLED:
+    if runtime in _runtime.SETTLED or instance == 'gone':
         return 'observed_inactive'
     if runtime == 'missing' or runtime == 'unknown' and not session:
         return 'legacy_unknown'
@@ -36,7 +44,8 @@ def classify(state, runtime, session, *, never_launched=False):
 def _classifications(opened, workers, writers, current=None):
     for row in workers:
         writers[row['dispatch']] = classify(row.get('execution_state'), row['runtime'], row.get('session'),
-                                             never_launched=row.get('never_launched', False))
+                                             never_launched=row.get('never_launched', False),
+                                             instance=row.get('instance'))
     if opened['factory_run'] and 'legacy_unknown' in writers.values():
         from . import _legacy
         for entry in _history(opened) or []:

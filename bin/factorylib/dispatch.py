@@ -487,6 +487,13 @@ def inspect(args):
                 raise Failure('dispatch_held', 'Attempt is not available for launch')
             else:
                 digest = item['sha256']
+        reservation = {}
+        if args.reserve and role == 'contextual-a':
+            from ._review_recovery import require_launch
+            decision = require_launch(opened, str(path))
+            if (args.review_token or decision['action'] != 'start') and args.review_token != decision['token']:
+                raise Failure('review_stale', 'Resolve the current reviewer before reserving this assignment')
+            reservation['review_decision'] = decision
         with dispatch_slot(root, fields.get('prerequisite'), fields['assignment'], attempt,
                            str(path), preparing=False) as model:
             outcome = Path(paths['outcome'])
@@ -495,7 +502,6 @@ def inspect(args):
                     or Path(str(path) + '.settled.md').exists() or Path(str(path) + '.settled.md').is_symlink()):
                 raise Failure('dispatch_held', 'Dispatch is reserved, settled or conflicts with the retry ledger')
             packet = _review_packet(paths, root) if role in _REVIEWERS else {}
-            reservation = {}
             if args.reserve:
                 if brief.get('ownership'):
                     execution.guard(brief['ownership'][-1]['dispatch'])
@@ -506,7 +512,9 @@ def inspect(args):
                     check_launch(opened, brief, fields)
                 claim = {'dispatch': str(path), 'outcome': str(outcome),
                          'name': fields['writer'], 'assignment': fields['assignment']}
-                reservation = execution.reserve(claim, digest, opened['worktree'])
+                if role == 'contextual-a' and (args.review_token or opened['factory_run'] or execution.managed()):
+                    claim['review_token'] = decision['token']
+                reservation.update(execution.reserve(claim, digest, opened['worktree']))
     review = {'contextual-a': 'contextual', 'fresh-b': 'fresh', 'independent': 'independent'}.get(role)
     planning = gate == 'architecture' or (gate == 'tests' and scope == 'plan')
     assignment_role = 'planner' if planning and role == 'author' else role
@@ -549,6 +557,7 @@ def register(parser):
     action = actions.add_parser('reserve')
     action.add_argument('dispatch')
     action.add_argument('--digest', required=True)
+    action.add_argument('--review-token', help='Bind the contextual reservation to the resolved predecessor and action')
     action.set_defaults(handler=inspect, reserve=True)
     action = actions.add_parser('settle')
     action.add_argument('dispatch')

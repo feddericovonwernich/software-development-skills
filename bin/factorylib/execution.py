@@ -66,18 +66,22 @@ def _binding(dispatch, fields, digest, claim, claim_sha, worktree):
                 execution_id=claim['execution_id'], generation=claim['generation'], worktree=worktree, state='reserved')
 
 
+def managed():
+    return os.environ.get(_ENV + 'PROTOCOL') == '1'
+
+
 def reserve(claim, digest, worktree):
     """Called only after dispatch, ownership and retry checks under their existing locks."""
     dispatch = claim['dispatch']
     path = Path(dispatch + '.launch.json')
-    managed = os.environ.get(_ENV + 'PROTOCOL') == '1'
+    is_managed = managed()
     if (os.environ.get(_ENV + 'DISPATCH') == dispatch or
-            managed and os.environ.get('SOFTWARE_FACTORY_COMPONENT') not in ('factory_orchestrator', 'ticket_orchestrator')):
+            is_managed and os.environ.get('SOFTWARE_FACTORY_COMPONENT') not in ('factory_orchestrator', 'ticket_orchestrator')):
         raise Failure('execution_stale', 'Only a coordinator may reserve a new execution')
     with _locked(dispatch):
         if os.path.lexists(path) or any(os.path.lexists(_event(dispatch, s)) for s in _EVENTS):
             raise Failure('launch_conflict', 'Already reserved; reconcile the original execution')
-        if not managed:
+        if not is_managed:
             publish(path, json.dumps(claim))
             return {}
         raw = _read(dispatch)
