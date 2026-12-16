@@ -535,6 +535,7 @@ esac
         stub_bin.mkdir()
         for name, body in {
             'docker': '#!/bin/sh\nexit 0\n',
+            'omp': '#!/bin/sh\nexit 0\n',
             'bun': '#!/bin/sh\nexit 0\n',
             'curl': '#!/bin/sh\nexit 0\n',
             'flock': '#!/bin/sh\nexit 0\n',
