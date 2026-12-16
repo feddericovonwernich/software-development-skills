@@ -8,11 +8,11 @@ import re
 import shlex
 import shutil
 import stat
-import subprocess
 import tempfile
 import time
 from uuid import UUID, uuid4
 
+from verification import processes
 from verification.core import event, events
 
 
@@ -26,31 +26,6 @@ MAX_RECORD_BYTES = 256 * 1024
 MAX_RECORDS = 256
 
 
-def _command(args, *, timeout=10, **kwargs):
-    try:
-        return subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                              errors='replace', timeout=timeout, **kwargs)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise ValueError(f'{args[0]}: command unavailable or timed out') from exc
-
-
-def _herdr(*args, timeout=10):
-    if os.environ.get('HERDR_ENV') != '1':
-        raise ValueError('Live verification must run inside Herdr')
-    result = _command(['herdr', *args], timeout=timeout)
-    if result.returncode == 0:
-        # pane run acknowledges with exit status only. Launch still verifies the live session.
-        if args[:2] == ('pane', 'run') and not result.stdout.strip():
-            return {}
-        try:
-            data = json.loads(result.stdout)['result']
-            if isinstance(data, dict):
-                return data
-        except (ValueError, KeyError, TypeError):
-            pass
-    raise ValueError(f'Herdr {args[0]} {args[1]} did not return a successful result')
-
-
 def preflight(model):
     if os.environ.get('HERDR_ENV') != '1':
         raise ValueError('Live verification must run inside Herdr')
@@ -60,7 +35,7 @@ def preflight(model):
         if not shutil.which(tool):
             raise ValueError(f'Missing required executable: {tool}')
     provider, model_id = model.split('/', 1)
-    result = _command(['omp', 'models', 'find', model_id, '--json', '--no-extensions'])
+    result = processes.command(['omp', 'models', 'find', model_id, '--json', '--no-extensions'])
     try:
         available = result.returncode == 0 and any(
             (item['provider'], item['id']) == (provider, model_id)
@@ -70,7 +45,7 @@ def preflight(model):
         available = False
     if not available:
         raise ValueError('Exact model not found in the OMP catalog')
-    _herdr('pane', 'current', '--current')
+    processes.herdr('pane', 'current', '--current')
     return {'model': model, 'herdr': True}
 
 
@@ -81,16 +56,16 @@ def _project(manifest):
     return project
 
 
-def _live(pin, *, timeout=10):
-    result = _herdr('agent', 'get', pin['pane'], timeout=timeout)
-    return _verified_agent(pin, result)
+def live_agent(pin, *, timeout=10):
+    result = processes.herdr('agent', 'get', pin['pane'], timeout=timeout)
+    return verified_agent(pin, result)
 
 
-def _verified_agent(pin, result):
+def verified_agent(pin, result):
     agent = result.get('agent')
     if not isinstance(agent, dict):
         raise ValueError('Recorded pane has no verified OMP agent')
-    if (not _matches_session(pin, agent.get('agent_session'))
+    if (not matches_session(pin, agent.get('agent_session'))
             or (agent.get('workspace_id'), agent.get('pane_id'), agent.get('terminal_id'), agent.get('cwd'))
             != (pin['workspace'], pin['pane'], pin['terminal'], pin['project'])
             or agent.get('agent_status') not in STATUSES):
@@ -98,7 +73,7 @@ def _verified_agent(pin, result):
     return agent
 
 
-def _matches_session(pin, session):
+def matches_session(pin, session):
     if (not isinstance(session, dict) or session.get('source') != 'herdr:omp'
             or session.get('agent') != 'omp'):
         return False
@@ -115,7 +90,7 @@ def _matches_session(pin, session):
         return False
 
 
-def _pin(history, manifest):
+def recorded_launch(history, manifest):
     pins = [entry for entry in history if entry['kind'] == 'launch']
     if len(pins) != 1 or pins[0]['project'] != manifest['project']:
         raise ValueError('No unique recorded live launch for this project')
@@ -153,11 +128,11 @@ def launch(run, manifest, *, restart=False):
     if not os.access(wrapper, os.X_OK) or not skill.is_file() or root.resolve() != root:
         raise ValueError('Installed factory wrapper or skill is missing')
     installer = root / 'bin/install-software-factory'
-    build = _command([str(installer), 'build-id'], cwd=project)
+    build = processes.command([str(installer), 'build-id'], cwd=project)
     if build.returncode or build.stdout.strip() != installed[0]:
         raise ValueError('Installed factory build does not match the recorded build')
     extension = root / 'extensions/factory-trace'
-    deps = _command(['bun', 'install', '--cwd', str(extension), '--frozen-lockfile', '--ignore-scripts'],
+    deps = processes.command(['bun', 'install', '--cwd', str(extension), '--frozen-lockfile', '--ignore-scripts'],
                     cwd=project, timeout=60)
     if deps.returncode:
         raise ValueError('Could not install the pinned factory tracing dependencies')
@@ -185,7 +160,7 @@ def launch(run, manifest, *, restart=False):
     args = ['workspace', 'create', '--cwd', str(project), '--label', label, '--no-focus']
     for key, value in env.items():
         args.extend(('--env', f'{key}={value}'))
-    created = _herdr(*args)
+    created = processes.herdr(*args)
     try:
         workspace = created['workspace']['workspace_id']
         pane = created['root_pane']
@@ -206,11 +181,11 @@ def launch(run, manifest, *, restart=False):
                           f'--session-id={session}', f'--session-dir={sessions}',
                           '--append-system-prompt', f'Use the software-factory-orchestrator skill. Read and follow {skill}. '
                           f'{channel}'])
-    _herdr('pane', 'run', pin['pane'], command)
+    processes.herdr('pane', 'run', pin['pane'], command)
     deadline = time.monotonic() + min(30, manifest['limit_seconds'])
     while (remaining := deadline - time.monotonic()) > 0:
         try:
-            agent = _live(pin, timeout=min(remaining, 2))
+            agent = live_agent(pin, timeout=min(remaining, 2))
         except ValueError:
             pass
         else:
@@ -225,7 +200,7 @@ def send(run, manifest, text, intervention=False):
             or re.search(r'[\x00-\x08\x0b-\x1f\x7f-\x9f]', text)):
         raise ValueError('Expected nonempty bounded prompt text without leading dashes or terminal control characters')
     history = events(run)
-    pin = _pin(history, manifest)
+    pin = recorded_launch(history, manifest)
     pending = set()
     for entry in history:
         if entry['kind'] in {'customer_intent', 'intervention_intent'}:
@@ -234,49 +209,41 @@ def send(run, manifest, text, intervention=False):
             pending.discard(entry['message'])
     if pending:
         raise ValueError('Prior message submission is uncertain; inspect retained evidence before proceeding')
-    agent = _live(pin)
-    if agent.get('name') is None and _ready(pin, agent):
-        _herdr('agent', 'rename', pin['pane'], pin['name'])
-        agent = _live(pin)
-    if agent.get('name') != pin['name'] or not _ready(pin, agent):
+    agent = live_agent(pin)
+    if agent.get('name') is None and ready(pin, agent):
+        processes.herdr('agent', 'rename', pin['pane'], pin['name'])
+        agent = live_agent(pin)
+    if agent.get('name') != pin['name'] or not ready(pin, agent):
         raise ValueError('Recorded agent is not in the assigned checkout at a settled prompt')
     kind = 'intervention' if intervention else 'customer'
     fields = {'message': uuid4().hex, 'sha256': hashlib.sha256(text.encode('utf-8')).hexdigest(),
               'session': pin['session'], 'pane': pin['pane']}
     event(run, kind + '_intent', **fields)
     # The name is released on replacement; unlike a pane target it does not follow the next occupant.
-    result = _herdr('agent', 'prompt', pin['name'], text)
-    _verified_agent(pin, result)
+    result = processes.herdr('agent', 'prompt', pin['name'], text)
+    verified_agent(pin, result)
     event(run, kind, **fields)
     return {'kind': kind, **fields}
 
 
-def _ready(pin, agent):
+def ready(pin, agent):
     return (agent.get('foreground_cwd') in {None, pin['project']}
             and agent['agent_status'] in {'idle', 'done'})
 
 
-def _git(checkout, *args):
-    result = _command(['git', '--no-optional-locks', '-C', str(checkout), *args],
-                      env={key: value for key, value in os.environ.items() if not key.startswith('GIT_')})
-    if result.returncode:
-        raise ValueError('Could not verify the assigned Git worktrees')
-    return result.stdout
-
-
 def checkouts(project):
-    top, common = _git(project, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir').splitlines()
+    top, common = processes.git(project, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir').splitlines()
     if top != str(project) or project.resolve() != project:
         raise ValueError('Assigned project is not a canonical Git checkout')
     yield project
-    for entry in _git(project, 'worktree', 'list', '--porcelain', '-z').split('\0'):
+    for entry in processes.git(project, 'worktree', 'list', '--porcelain', '-z').split('\0'):
         if not entry.startswith('worktree '):
             continue
         checkout = Path(entry.removeprefix('worktree '))
         if checkout == project or not checkout.is_absolute() or not checkout.is_dir() or checkout.resolve() != checkout:
             continue
         try:
-            identity = _git(checkout, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir')
+            identity = processes.git(checkout, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir')
         except ValueError:
             continue
         if identity.splitlines() == [str(checkout), common]:
@@ -338,18 +305,18 @@ def observe(run, manifest, seconds):
     if type(seconds) is not int or not 0 <= seconds <= 300:
         raise ValueError('Expected whole seconds in 0..300')
     project = _project(manifest)
-    pin = _pin(events(run), manifest)
+    pin = recorded_launch(events(run), manifest)
     result = {key: pin[key] for key in ('workspace', 'pane', 'session')}
     result.update(status=None, identity_verified=False)
     try:
-        agent = _live(pin)
+        agent = live_agent(pin)
         wait = min(seconds, manifest['limit_seconds'])
         if wait and agent['agent_status'] not in SETTLED:
             try:
-                _herdr('agent', 'wait', pin['pane'], '--timeout', str(wait * 1000), timeout=wait + 2)
+                processes.herdr('agent', 'wait', pin['pane'], '--timeout', str(wait * 1000), timeout=wait + 2)
             except ValueError:
                 result['wait_unconfirmed'] = True
-            agent = _live(pin)
+            agent = live_agent(pin)
         result.update(status=agent['agent_status'], identity_verified=True)
     except ValueError:
         result['identity_unverified'] = True

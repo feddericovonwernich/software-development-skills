@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import yaml
 
-from verification import acceptance, ledger, wordcount
+from verification import acceptance, ledger, processes, qualify, wordcount
 from verification.core import event, events
 
 
@@ -82,7 +82,7 @@ class LedgerReplayTest(unittest.TestCase):
         return result
 
     def accept(self, **kwargs):
-        with patch.object(ledger, '_git', side_effect=self.git):
+        with patch.object(processes, 'git_output', side_effect=self.git):
             return acceptance.accept(self.run, ledger, self.checkout, **kwargs)
 
     def cases(self, result):
@@ -143,7 +143,7 @@ class LedgerReplayTest(unittest.TestCase):
 
     def test_refuses_checkout_dirt_protected_case_changes_and_tampered_baseline(self):
         original = self.installed()
-        with patch.object(ledger, '_git', return_value=b' M ledger.py\n'):
+        with patch.object(processes, 'git_output', return_value=b' M ledger.py\n'):
             with self.assertRaisesRegex(ValueError, 'clean committed checkout'):
                 acceptance.accept(self.run, ledger, self.checkout)
         self.files['test_legacy.py'] = ''
@@ -216,11 +216,11 @@ class LedgerProofTest(unittest.TestCase):
         history = [{'kind': 'launch'}, {'kind': 'customer'}, {'kind': 'started'},
                    {'kind': 'observation', 'identity_verified': True, 'status': 'idle'},
                    {'kind': 'acceptance', 'revision': 'candidate'}]
-        with (patch.object(ledger, '_messages', return_value=[ledger.prompt_digest(ledger.prompt())]),
-              patch.object(ledger, '_baseline', return_value='original'),
-              patch.object(ledger, '_retained', return_value={'original': 'original'}),
-              patch.object(ledger, '_clean_head', return_value='candidate'),
-              patch.object(ledger, '_git', return_value=b''),
+        with (patch.object(qualify, 'customer_messages', return_value=[ledger.prompt_digest(ledger.prompt())]),
+              patch.object(qualify, 'baseline', return_value='original'),
+              patch.object(qualify, 'retained', return_value={'original': 'original'}),
+              patch.object(qualify, 'clean_head', return_value='candidate'),
+              patch.object(processes, 'git_output', return_value=b''),
               patch.object(ledger.delivery, 'current', return_value=(self.root, closure))):
             ledger.verify(self.root, {}, history, self.root)
 
@@ -232,44 +232,44 @@ class LedgerProofTest(unittest.TestCase):
                                       (b'ledger.py\0extra\0', b'reviewed', 'Unreviewed'),
                                       (b'ledger.py\0', b'different', 'differs from approved')):
             with self.subTest(paths=paths, content=content), patch.object(
-                    ledger, '_git', side_effect=[paths, b'100644 blob oid\tledger.py\0', content]):
+                    processes, 'git_output', side_effect=[paths, b'100644 blob oid\tledger.py\0', content]):
                 if error:
                     with self.assertRaisesRegex(ValueError, error):
-                        ledger._reviewed_commit(self.root, 'commit', 'snapshot', inputs, {})
+                        qualify.reviewed_commit(self.root, 'commit', 'snapshot', inputs, {})
                 else:
-                    ledger._reviewed_commit(self.root, 'commit', 'snapshot', inputs, {})
+                    qualify.reviewed_commit(self.root, 'commit', 'snapshot', inputs, {})
 
     def test_head_form_snapshot_excludes_only_regular_closure_log(self):
         inputs = {'baseline_revision': 'base', 'revision': 'snapshot', 'snapshot': {}, 'artifact': []}
-        with patch.object(ledger, '_git', side_effect=[b'DEVELOPMENT-LOG.md\0', b'100644 blob oid\tDEVELOPMENT-LOG.md']):
-            ledger._reviewed_commit(self.root, 'commit', 'commit', inputs, {})
+        with patch.object(processes, 'git_output', side_effect=[b'DEVELOPMENT-LOG.md\0', b'100644 blob oid\tDEVELOPMENT-LOG.md']):
+            qualify.reviewed_commit(self.root, 'commit', 'commit', inputs, {})
         for reads in ([b'extra.py\0', b'100644 blob oid\textra.py'],
                       [b'DEVELOPMENT-LOG.md\0', b'120000 blob oid\tDEVELOPMENT-LOG.md']):
-            with patch.object(ledger, '_git', side_effect=reads), self.assertRaisesRegex(ValueError, 'Unreviewed'):
-                ledger._reviewed_commit(self.root, 'commit', 'commit', inputs, {})
+            with patch.object(processes, 'git_output', side_effect=reads), self.assertRaisesRegex(ValueError, 'Unreviewed'):
+                qualify.reviewed_commit(self.root, 'commit', 'commit', inputs, {})
 
     def test_separate_documentation_gate_must_bind_the_committed_bytes(self):
         inputs = {'baseline_revision': 'base', 'revision': 'snapshot', 'snapshot': {}, 'artifact': []}
         docs = {'snapshot': {'docs/guide.md': {'artifact': 'guide', 'mode': '100644'}},
                 'artifact': [{'path': 'guide', 'sha256': hashlib.sha256(b'approved').hexdigest()}]}
         for content in (b'approved', b'drift'):
-            with patch.object(ledger, '_git', side_effect=[b'docs/guide.md\0', b'100644 blob oid', content]):
+            with patch.object(processes, 'git_output', side_effect=[b'docs/guide.md\0', b'100644 blob oid', content]):
                 if content == b'approved':
-                    ledger._reviewed_commit(self.root, 'commit', 'snapshot', inputs, {}, [docs])
+                    qualify.reviewed_commit(self.root, 'commit', 'snapshot', inputs, {}, [docs])
                 else:
                     with self.assertRaisesRegex(ValueError, 'differs from approved'):
-                        ledger._reviewed_commit(self.root, 'commit', 'snapshot', inputs, {}, [docs])
+                        qualify.reviewed_commit(self.root, 'commit', 'snapshot', inputs, {}, [docs])
 
     def test_separate_test_source_must_match_both_approvals(self):
         artifact = {'path': 'tests/evidence/test_cli.py', 'sha256': hashlib.sha256(b'approved').hexdigest()}
         inputs = {'baseline_revision': 'base', 'revision': 'snapshot', 'snapshot': {}, 'artifact': [artifact]}
         for source, tests in ((b'approved', [artifact]), (b'drift', [artifact]), (b'approved', [])):
-            with patch.object(ledger, '_git', side_effect=[b'tests/test_cli.py\0', b'100644 blob oid', source]):
+            with patch.object(processes, 'git_output', side_effect=[b'tests/test_cli.py\0', b'100644 blob oid', source]):
                 if source == b'approved' and tests:
-                    ledger._reviewed_commit(self.root, 'commit', 'snapshot', inputs, {'artifact': tests})
+                    qualify.reviewed_commit(self.root, 'commit', 'snapshot', inputs, {'artifact': tests})
                 else:
                     with self.assertRaisesRegex(ValueError, 'Unreviewed'):
-                        ledger._reviewed_commit(self.root, 'commit', 'snapshot', inputs, {'artifact': tests})
+                        qualify.reviewed_commit(self.root, 'commit', 'snapshot', inputs, {'artifact': tests})
 
     def test_shared_patch_must_reconstruct_exact_committed_test(self):
         patch = self.root / 'test.patch'
@@ -278,10 +278,10 @@ class LedgerProofTest(unittest.TestCase):
         inputs = {'technical_artifact': patch.name,
                   'artifact': [{'path': patch.name, 'sha256': ledger.delivery.digest(patch)}]}
         digest = hashlib.sha256(b'assert True\n').hexdigest()
-        self.assertTrue(ledger._approved_patch(self.root, 'test_cli.py', digest, inputs, inputs))
-        self.assertFalse(ledger._approved_patch(self.root, 'other.py', digest, inputs, inputs))
-        self.assertFalse(ledger._approved_patch(self.root, 'test_cli.py', '0' * 64, inputs, inputs))
-        self.assertFalse(ledger._approved_patch(self.root, 'test_cli.py', digest, dict(inputs, artifact=[]), inputs))
+        self.assertTrue(qualify._approved_patch(self.root, 'test_cli.py', digest, inputs, inputs))
+        self.assertFalse(qualify._approved_patch(self.root, 'other.py', digest, inputs, inputs))
+        self.assertFalse(qualify._approved_patch(self.root, 'test_cli.py', '0' * 64, inputs, inputs))
+        self.assertFalse(qualify._approved_patch(self.root, 'test_cli.py', digest, dict(inputs, artifact=[]), inputs))
 
     def test_report_requires_candidate_test_red_not_just_existing_baseline(self):
         self.check_proof(baseline='red')
@@ -340,4 +340,4 @@ class LedgerProofTest(unittest.TestCase):
         history = [{'kind': 'launch', 'project': 'local', 'time': '1', 'session': 's', 'pane': 'p'},
                    {'kind': 'intervention_intent'}]
         with self.assertRaisesRegex(ValueError, 'Assisted run'):
-            ledger._messages({'project': 'local'}, history)
+            qualify.customer_messages({'project': 'local'}, history)

@@ -126,6 +126,13 @@ Each entry gives:
 - **Incident:** a finished implementation plan (`IMPLEMENTATION-PLAN.md` at the top of the repository), the audit behind it, its results and a superseded verification plan stayed next to the runtime guides after the work had landed in #48. Readers could not tell current guidance from history, and the verification plan restated rules that the verification skill now owns. #75 deleted them.
 - **Comply:** add a document to `GUIDES` if installed factories need it. Put contributor guidance in `AGENTS.md` or a skill. Keep plans and audits in the PR or issue that uses them.
 
+### verifier-private-helpers
+- **Scope:** code
+- **Added:** #76, 2026-12-16
+- **Prevents:** a module in `verification/` or `bin/factory-verify` using another verifier module's private helper (`module._name`, or `from verification.module import _name`), including through an alias.
+- **Incident:** scenarios had grown into one another. Thirty-one private helpers were borrowed across ten modules: `executions`, `legacy` and `review_recovery` used `live._herdr`, `ledger._git` and `rejection._seats`. Changing one scenario could silently break another, and no folder layout could separate them. #76 moved the shared helpers into `processes` and `qualify`, and gave deliberately reused scenario steps public names.
+- **Comply:** put a primitive several modules need in `verification/processes.py` (commands on the host) or `verification/qualify.py` (checks that a run qualifies). When one scenario deliberately builds on another, give that step a public name in its module. Tests may still test a module's private helpers.
+
 ## Retired
 
 None yet.

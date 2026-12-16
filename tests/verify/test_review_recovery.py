@@ -51,13 +51,13 @@ class ReviewRecoveryTest(unittest.TestCase):
         row = dict(dispatch=str(dispatch), sha256=delivery.digest(dispatch), outcome=str(outcome))
         note(self.folder / 'dispatch.md.settled.md', dispatch=row['dispatch'], dispatch_sha256=row['sha256'],
              authorized=True, never_launched=True, reason='New host requires a new writer')
-        self.assertTrue(executions._unlaunched(row))
+        self.assertTrue(executions.unlaunched(row))
         for name in ('dispatch.md.launch.json', 'dispatch.md.launch.host.json', 'dispatch.md.execution.reserved.json',
                      'verdict.md', 'verdict.md.receipt.json'):
             conflict = self.folder / name
             conflict.write_text('retained')
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'conflicting'):
-                executions._unlaunched(row)
+                executions.unlaunched(row)
             conflict.unlink()
 
     def test_fixed_historical_request_rejects_coaching_and_renewal(self):
@@ -149,13 +149,13 @@ class ReviewRecoveryTest(unittest.TestCase):
         header = dict(type='session', cwd=str(self.folder), id=b)
         path.write_text(json.dumps(dict(type='title')) + '\n' + json.dumps(header) + '\n')
         host.write_text(json.dumps(dict(launch, path=str(path))))
-        self.assertEqual(rejection._live_session(seat, self.folder), b)
+        self.assertEqual(rejection.live_session(seat, self.folder), b)
         named = self.folder / f'reviewer_{b}.jsonl'
         host.write_text(json.dumps(dict(launch, path=str(named))))
-        self.assertEqual(rejection._live_session(seat, self.folder), b)
+        self.assertEqual(rejection.live_session(seat, self.folder), b)
         named.write_text(json.dumps(dict(header, id=a)) + '\n')
         with self.assertRaisesRegex(ValueError, 'conflicts'):
-            rejection._live_session(seat, self.folder)
+            rejection.live_session(seat, self.folder)
         host.write_text(json.dumps(dict(launch, id=a)))
         with self.assertRaisesRegex(ValueError, 'distinct'):
             recovery._independent(seats)
@@ -251,12 +251,12 @@ class ReviewRecoveryTest(unittest.TestCase):
         launch = dict(json.loads(location.read_bytes()), pane='w2:p3', workspace='w2', path=receipt['sessionFile'])
         save(location, launch)
         with self.assertRaises(ValueError):
-            recovery.interruption._released(self.folder, receipt)
-        self.assertEqual(recovery.interruption._released(self.folder, receipt, continuing=True)['execution_id'], '1')
+            recovery.interruption.released(self.folder, receipt)
+        self.assertEqual(recovery.interruption.released(self.folder, receipt, continuing=True)['execution_id'], '1')
         for change in (dict(id='different'), dict(path='/different.jsonl')):
             save(location, dict(launch, **change))
             with self.assertRaises(ValueError):
-                recovery.interruption._released(self.folder, receipt, continuing=True)
+                recovery.interruption.released(self.folder, receipt, continuing=True)
 
         withdrawn, _ = replace(None, 2, None)
 

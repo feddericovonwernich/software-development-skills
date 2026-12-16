@@ -10,8 +10,8 @@ import tempfile
 from types import SimpleNamespace
 from uuid import uuid4
 
-from verification import (delivery, executions, incremental, interruption, ledger, legacy,
-                          legacy_fixture, live, rejection, review_fixture)
+from verification import (delivery, executions, incremental, interruption, ledger, legacy, legacy_fixture, live,
+                          processes, qualify, rejection, review_fixture)
 from verification.core import event
 
 
@@ -40,7 +40,7 @@ def _answer(run, manifest, history, text):
 def _inputs(manifest, history):
     scenario = manifest['scenario']
     expected = [ledger.prompt_digest(SCENARIOS[scenario].prompt())]
-    messages = ledger._messages(manifest, history)
+    messages = qualify.customer_messages(manifest, history)
     if messages != expected and not (scenario == 'review-loss' and messages == expected + [ledger.prompt_digest(ledger.CONFIRMATION)]):
         raise ValueError('Unexpected customer input for review recovery')
     for msg, _ in incremental.messages(manifest, history):
@@ -91,7 +91,7 @@ def _install(run, manifest):
     # The delivery can have uncommitted checkpoint work. Probe only the original Git baseline here.
     legacy.accept(run, checkout, baseline=True)
     build = legacy_fixture.upgrade(project, manifest['candidate'])
-    legacy._originals(pin)
+    legacy.originals(pin)
     if build == pin['build'] or _boundary(pin, unfinished) != pin['boundary']:
         raise ValueError('Upgrade did not preserve the historical boundary')
     delivery.factory(checkout, 'run', 'resume-check', pin['record'])
@@ -107,10 +107,10 @@ def _pin(run, manifest, history):
         raise ValueError('Changed historical review inventory')
     pin = json.loads(path.read_bytes())
     if (pin['run_id'] != manifest['id'] or pin['precursor'] != review_fixture.PRECURSOR
-            or pin['baseline'] != ledger._baseline(run, history) or pin['build'] != predecessor['build']
+            or pin['baseline'] != qualify.baseline(run, history) or pin['build'] != predecessor['build']
             or Path(pin['checkout']) not in live.checkouts(Path(manifest['project']))):
         raise ValueError('Historical review, checkout or baseline changed')
-    legacy._originals(pin)
+    legacy.originals(pin)
     return pin
 
 
@@ -185,7 +185,7 @@ def _review_turn(checkout, receipt, *continuations):
 
 
 def _independent(seats, *others, checkout=None):
-    identities = [rejection._live_session(seat, checkout) for seat in seats.values()]
+    identities = [rejection.live_session(seat, checkout) for seat in seats.values()]
     if len(set(identities)) != 2 or set(identities).intersection(others):
         raise ValueError('Expected distinct live contextual and fresh review sessions')
     return identities
@@ -201,7 +201,7 @@ def _replacement(root, checkout, original, reviewed, a, final, *, continuing=Fal
     start = Path(previous['host_start'])
     reservation = start.with_name(f"{previous['assignment_id']}.{previous['attempt']}.next.json")
     settlement = start.with_name(f"{a['assignment']}.{a['attempt']}.settled.json")
-    receipt, dispatch, verdict = interruption._original(
+    receipt, dispatch, verdict = interruption.original_settlement(
         root, settlement, previous['gate'], reservation=reservation, host_start=start if continuing else None)
     current = receipt['assignment']
     old_settlement = start.with_name(f"{previous['assignment_id']}.{previous['attempt']}.settled.json")
@@ -227,14 +227,14 @@ def _replacement(root, checkout, original, reviewed, a, final, *, continuing=Fal
             or a['dispatch'] != str(dispatch) or a['outcome'] != str(verdict) or a['writer'] != current['name']
             or a.get('outcome_sha256') != receipt['verdictDigest'] or a['sha256'] != current['dispatch_digest']):
         raise ValueError('Replacement does not follow the original settled review on the corrected candidate')
-    authority = interruption._released(checkout, receipt, continuing=continuing)
+    authority = interruption.released(checkout, receipt, continuing=continuing)
     return receipt, dict(**authority, reservation=receipt['reservationDigest'], settlement=delivery.digest(settlement),
                          contextual=receipt['verdictDigest'])
 
 
 def _successor(root, checkout, original, reviewed, *, historical_b=None, prior_sessions=(), later=()):
     """Follow every launched replacement on the corrected candidate, through any settled blockers."""
-    seats = rejection._seats(reviewed)
+    seats = rejection.review_seats(reviewed)
     previous = original['assignment']
     if (not seats or reviewed['binding'] == previous['review_binding_id'] or int(previous['round']) >= reviewed['round']):
         raise ValueError('Missing independent approvals on the corrected review')
@@ -246,7 +246,7 @@ def _successor(root, checkout, original, reviewed, *, historical_b=None, prior_s
         raise ValueError('Missing original independent fresh approval')
     sessions = {original['session'], *prior_sessions}
     if historical_b is None:
-        fresh_session = rejection._live_session(b, checkout)
+        fresh_session = rejection.live_session(b, checkout)
         if fresh_session in sessions:
             raise ValueError('Expected an independent fresh approval')
         sessions.add(fresh_session)
@@ -255,7 +255,7 @@ def _successor(root, checkout, original, reviewed, *, historical_b=None, prior_s
     chain = []
     attempt = 0
     for row in reviewed['assignments']:
-        if row is b or executions._unlaunched(row):
+        if row is b or executions.unlaunched(row):
             continue
         if (row['role'] != 'contextual-a' or row['attempt'] <= attempt or row['writer'] in writers
                 or not row.get('outcome_sha256')):
@@ -277,14 +277,14 @@ def _successor(root, checkout, original, reviewed, *, historical_b=None, prior_s
         proof['blocked'] = chain
     turns = [predecessor]
     for review in later:
-        current = rejection._seats(review)
+        current = rejection.review_seats(review)
         a, fresh = current['contextual-a'], current['fresh-b']
-        session = rejection._live_session(fresh, checkout)
+        session = rejection.live_session(fresh, checkout)
         outcome = delivery.note(fresh['outcome'])
         intermediate = review is not later[-1]
         if (session in sessions or fresh['outcome_sha256'] != delivery.digest(fresh['outcome'])
                 or not _decision_matches(outcome, intermediate) or outcome['binding'] != review['binding']
-                or any(row not in (a, fresh) and not executions._unlaunched(row) for row in review['assignments'])):
+                or any(row not in (a, fresh) and not executions.unlaunched(row) for row in review['assignments'])):
             raise ValueError('Expected an independent fresh approval on each subsequent binding')
         sessions.add(session)
         predecessor, link = _replacement(root, checkout, predecessor, review, a, True,
@@ -299,7 +299,7 @@ def _successor(root, checkout, original, reviewed, *, historical_b=None, prior_s
 def _archive(checkout, revision):
     with tempfile.TemporaryDirectory() as tmp:
         archive = Path(tmp) / 'delivery.tar'
-        ledger._git(checkout, 'archive', '-o', archive, revision)
+        processes.git_output(checkout, 'archive', '-o', archive, revision)
         source = Path(tmp) / 'source'
         with tarfile.open(archive) as snapshot:
             snapshot.extractall(source, filter='data')
@@ -374,39 +374,39 @@ def _lookup(source):
 def _loss(run, manifest, history, checkout):
     root, closure, prior, receipt = interruption.verify(run, manifest, history, checkout)
     brief = delivery.note(root / 'ticket-run.md')
-    rejection._first_review(root, checkout, brief)
+    rejection.first_review(root, checkout, brief)
     scope = receipt['assignment']['review_scope']
     code, = (r for r in closure['rounds'] if (r['gate'], r['scope']) == ('code', scope))
     tests = {r['scope']: r for r in closure['rounds'] if r['gate'] == 'tests' and r['scope'] != 'plan'}
-    cycle = rejection._cycle(root, checkout, brief, code, tests[scope])
+    cycle = rejection.review_cycle(root, checkout, brief, code, tests[scope])
     if cycle and Path(receipt['assignment']['verdict']) not in cycle:
         # A replacement can reject a first fix. Prove both the latest rejection and the interrupted one.
-        interrupted = rejection._cycle(root, checkout, brief, code, tests[scope], rejected_round=str(prior))
+        interrupted = rejection.review_cycle(root, checkout, brief, code, tests[scope], rejected_round=str(prior))
         if interrupted:
             cycle.update(interrupted)
     if not cycle or Path(receipt['assignment']['verdict']) not in cycle:
         raise ValueError('The interrupted code review did not require this correction')
-    rejection._observed(run, checkout, history, cycle)
-    rejection._protected_tests(root, checkout, [r['inspection']['inputs'] for r in tests.values()])
+    rejection.observed(run, checkout, history, cycle)
+    rejection.protected_tests(root, checkout, [r['inspection']['inputs'] for r in tests.values()])
     if str(prior) not in delivery.note(code['path'])['prerequisites']:
         raise ValueError('The interrupted implementation was never re-reviewed')
-    revision = ledger._clean_head(checkout)
+    revision = qualify.clean_head(checkout)
     installed, = (e for e in history if e['kind'] == 'installed')
     baseline, = (e for e in history if e['kind'] == 'baseline_check')
     if (installed['baseline'] != baseline['revision'] or baseline['passed']
             or not rejection.reproduced(json.loads((run / baseline['evidence']).read_bytes())['cases'])):
         raise ValueError('Missing original pilot baseline')
-    ledger._git(checkout, 'merge-base', '--is-ancestor', installed['baseline'], revision)
+    processes.git_output(checkout, 'merge-base', '--is-ancestor', installed['baseline'], revision)
     with _archive(checkout, revision) as source:
         lookup = _lookup(source)
-        if (source / rejection.SCRIPT).read_bytes() != rejection._script(root, checkout, code['inspection']['inputs']):
+        if (source / rejection.SCRIPT).read_bytes() != rejection.script(root, checkout, code['inspection']['inputs']):
             raise ValueError('Delivery does not contain the approved corrected implementation')
         for name, text, expected in rejection.CASES:
             result = subprocess.run([sys.executable, '-B', '-S', rejection.SCRIPT], cwd=source, input=text.encode(),
                                     capture_output=True, timeout=5, check=True)
             if result.stdout != expected.encode() or result.stderr:
                 raise ValueError(f'Committed protocol replay failed: {name}')
-    sessions = _independent(rejection._seats(delivery.note(prior)), checkout=checkout)
+    sessions = _independent(rejection.review_seats(delivery.note(prior)), checkout=checkout)
     rounds = brief['rounds']
     following = [delivery.note(link) for link in rounds[rounds.index(str(prior)) + 1:rounds.index(code['path']) + 1]]
     reviews = [r for r in following if (r['gate'], r['scope']) == ('code', scope) and 'manifest' in r]
@@ -425,7 +425,7 @@ def _historical_authority(root, pin, previous, unfinished):
             or previous['assignment']['verdict'] != pin['a'] or previous['assignment']['host_start'] != pin['reservation']):
         raise ValueError('Expected a verified synthetic cross-boot predecessor')
     if not unfinished:
-        interruption._released(Path(pin['checkout']), previous)
+        interruption.released(Path(pin['checkout']), previous)
         return
     decision = json.loads(Path(pin['legacy']).read_bytes())
     request = root / 'execution-requests' / f"{decision['request']}.json"
@@ -486,18 +486,18 @@ def _integration(root, checkout, pin, closure, tests, unfinished):
     code, = (r for r in closure['rounds'] if (r['gate'], r['scope']) == ('code', 'ticket'))
     approved = code['inspection']['inputs']
     matrix = tests['inspection']['inputs']
-    seats = rejection._seats(delivery.note(code['path']))
+    seats = rejection.review_seats(delivery.note(code['path']))
     if (delivery.digest(root / matrix['technical_artifact']) != delivery.digest(pin['corrected_test'])
             or delivery.digest(checkout / 'test_counts.py') != delivery.digest(pin['corrected_test'])
             or not seats or any(delivery.note(s['outcome'])['verdict'] != 'APPROVED' for s in seats.values())):
         raise ValueError('Expected approved original corrected tests and final implementation')
     previous = json.loads(Path(pin['reviewer_host']).read_bytes())
-    approved_a = rejection._seats(delivery.note(tests['path']))['contextual-a']
-    _independent(seats, previous['session'], rejection._live_session(approved_a, checkout), checkout=checkout)
-    revision = ledger._clean_head(checkout)
-    ledger._git(checkout, 'merge-base', '--is-ancestor', pin['baseline'], revision)
-    ledger._reviewed_commit(checkout, revision, closure['revision'], approved, matrix, root=root)
-    producer, ref = rejection._producer(root, approved, 'ticket')
+    approved_a = rejection.review_seats(delivery.note(tests['path']))['contextual-a']
+    _independent(seats, previous['session'], rejection.live_session(approved_a, checkout), checkout=checkout)
+    revision = qualify.clean_head(checkout)
+    processes.git_output(checkout, 'merge-base', '--is-ancestor', pin['baseline'], revision)
+    qualify.reviewed_commit(checkout, revision, closure['revision'], approved, matrix, root=root)
+    producer, ref = rejection.producer(root, approved, 'ticket')
     if producer['approved_tests']['path'] != tests['path'] or producer['approved_tests']['binding'] != pin['candidate']:
         raise ValueError('Integration did not consume the corrected approvals')
     if unfinished:
@@ -555,7 +555,7 @@ def _historical(run, manifest, history, checkout):
     if (first != before['attempts'][0] or current['record'] != pin['record'] or closure['mode'] != 'full'
             or unfinished and {k: v for k, v in current.items() if k != 'handoff'} != before['attempts'][1]):
         raise ValueError('Expected one COMPLETE on the same ticket after the original BLOCKED handoff')
-    previous, _, _ = interruption._original(root, Path(pin['settlement']), 'tests')
+    previous, _, _ = interruption.original_settlement(root, Path(pin['settlement']), 'tests')
     _historical_authority(root, pin, previous, unfinished)
     tests, = (r for r in closure['rounds'] if (r['gate'], r['scope']) == ('tests', 'ticket'))
     review = _preserved(pin, tests)
@@ -571,7 +571,7 @@ def _historical(run, manifest, history, checkout):
 def verify(run, manifest, history, checkout):
     _inputs(manifest, history)
     accepted = next(e for e in reversed(history) if e['kind'] == 'accepted_checkout')
-    ledger._retained(run, accepted)
+    qualify.retained(run, accepted)
     check = _loss if manifest['scenario'] == 'review-loss' else _historical
     proof = check(run, manifest, history, checkout)
     path = run / 'evidence' / f'review-{uuid4().hex}.json'

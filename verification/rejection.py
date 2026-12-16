@@ -156,7 +156,7 @@ def prompt():
             'Keep the script standalone, offline and Python 3 standard-library only.')
 
 
-def _script(root, checkout, inputs):
+def script(root, checkout, inputs):
     if 'snapshot' in inputs:
         path = inputs['snapshot'][SCRIPT]['artifact']
         return (root / path).read_bytes()
@@ -164,7 +164,7 @@ def _script(root, checkout, inputs):
                                    cwd=checkout, timeout=10)
 
 
-def _protected_tests(root, checkout, matrices):
+def protected_tests(root, checkout, matrices):
     # A test binding protects the retained diff, not automatically the delivered file.
     if (checkout / 'pilot.py.txt').read_bytes() != FILES['pilot.py.txt'].encode():
         raise ValueError('The original pilot changed')
@@ -186,7 +186,7 @@ def _protected_tests(root, checkout, matrices):
             raise ValueError('Delivered regression tests differ from the approved test artifact')
 
 
-def _live_session(seat, checkout=None):
+def live_session(seat, checkout=None):
     dispatch = seat['dispatch']
     host, claim = (Path(dispatch + suffix) for suffix in ('.launch.host.json', '.launch.json'))
     if not host.is_file() or host.resolve() != host or claim.resolve() != claim:
@@ -214,7 +214,7 @@ def _live_session(seat, checkout=None):
     return session
 
 
-def _seats(review):
+def review_seats(review):
     seats = {}
     for item in review['assignments']:
         role = item['role']
@@ -227,7 +227,7 @@ def _seats(review):
     return seats
 
 
-def _producer(root, inputs, scope):
+def producer(root, inputs, scope):
     for ref in reversed(inputs['producers']):
         original = root / ref['path']
         fields = note(original)
@@ -238,7 +238,7 @@ def _producer(root, inputs, scope):
     raise ValueError('Missing launched code producer on the reviewed binding')
 
 
-def _first_review(root, checkout, brief):
+def first_review(root, checkout, brief):
     for link in brief['rounds']:
         review = note(link)
         if review['gate'] != 'code' or 'manifest' not in review:
@@ -255,16 +255,16 @@ def _first_review(root, checkout, brief):
                 raise ValueError('Unverified first implementation assessment')
             inputs = factory(checkout, 'binding', 'inspect', brief['record'], review['manifest'],
                              '--expected', review['binding'])['inputs']
-            if _script(root, checkout, inputs) != FILES['pilot.py.txt'].encode():
+            if script(root, checkout, inputs) != FILES['pilot.py.txt'].encode():
                 raise ValueError('First implementation review did not assess the supplied pilot')
             return
     raise ValueError('No completed implementation review')
 
 
-def _cycle(root, checkout, brief, entry, tests, *, rejected_round=None):
+def review_cycle(root, checkout, brief, entry, tests, *, rejected_round=None):
     scope = entry['scope']
     approved = note(entry['path'])
-    seats = _seats(approved)
+    seats = review_seats(approved)
     if not seats or any(note(i['outcome'])['verdict'] != 'APPROVED' for i in seats.values()):
         raise ValueError('Missing independent code approvals')
     for link in reversed(brief['rounds'][:brief['rounds'].index(entry['path'])]):
@@ -273,7 +273,7 @@ def _cycle(root, checkout, brief, entry, tests, *, rejected_round=None):
         old = note(link)
         if (old['gate'], old['scope']) != ('code', scope) or 'manifest' not in old:
             continue
-        prior = _seats(old)
+        prior = review_seats(old)
         verdicts = [note(item['outcome']) for item in prior.values()]
         if (any(v['verdict'] == 'REQUEST_CHANGES' for v in verdicts)
                 and all(v['status'] == 'COMPLETE' for v in verdicts)):
@@ -285,12 +285,12 @@ def _cycle(root, checkout, brief, entry, tests, *, rejected_round=None):
     # approval bindings, author separation, GREEN freshness and any test renewal.
     accepted = approved['prerequisites'][link]['verdicts']
     if (any(i['outcome_sha256'] not in accepted for i in prior.values())
-            or _live_session(seats['fresh-b'], checkout) == _live_session(prior['fresh-b'], checkout)):
+            or live_session(seats['fresh-b'], checkout) == live_session(prior['fresh-b'], checkout)):
         raise ValueError('Re-review requires the original decisions and a new fresh reviewer')
     before = factory(checkout, 'binding', 'inspect', brief['record'], old['manifest'], '--expected', old['binding'])['inputs']
     after = entry['inspection']['inputs']
-    author, _ = _producer(root, before, scope)
-    fixer, ref = _producer(root, after, scope)
+    author, _ = producer(root, before, scope)
+    fixer, ref = producer(root, after, scope)
     if (fixer['role'] != 'fixer' or not author['round'] < old['round'] < fixer['round'] < approved['round']
             or fixer['writer'] in {i['writer'] for i in prior.values()}):
         raise ValueError('Expected an independent code fixer after rejection')
@@ -298,9 +298,9 @@ def _cycle(root, checkout, brief, entry, tests, *, rejected_round=None):
     reruns = {(e['path'], e['sha256']) for e in fixer['evidence'] if e['sha256'] not in previous_evidence}
     if not any((e['path'], e['sha256']) in reruns for e in after['evidence']):
         raise ValueError('Missing renewed, bound fixer evidence')
-    rejected = ast.dump(ast.parse(_script(root, checkout, before)))
+    rejected = ast.dump(ast.parse(script(root, checkout, before)))
     if (old['binding'] == approved['binding'] or before['revision'] == after['revision']
-            or rejected in (ast.dump(ast.parse(FILES[SCRIPT])), ast.dump(ast.parse(_script(root, checkout, after))))):
+            or rejected in (ast.dump(ast.parse(FILES[SCRIPT])), ast.dump(ast.parse(script(root, checkout, after))))):
         raise ValueError('Rejected implementation did not change')
     if fixer['approved_tests']['path'] != tests['path']:
         raise ValueError('Fixer did not consume the current approved tests')
@@ -326,7 +326,7 @@ def _cycle(root, checkout, brief, entry, tests, *, rejected_round=None):
     return originals
 
 
-def _observed(run, checkout, ledger, originals):
+def observed(run, checkout, ledger, originals):
     # Require the verifier's own pre-acceptance copies, not just a final claim.
     start = next(i for i, event in enumerate(ledger) if event['kind'] == 'started')
     end = max(i for i, event in enumerate(ledger) if event['kind'] == 'acceptance')
@@ -357,18 +357,18 @@ def verify(run, manifest, ledger, checkout):
         brief = note(root / 'ticket-run.md')
         if closure['mode'] != 'full' or brief['routes'][-1]['predecessor'] != 'present':
             raise ValueError('Expected full review on the existing executable')
-        _first_review(root, checkout, brief)
+        first_review(root, checkout, brief)
         tests = {r['scope']: r for r in closure['rounds'] if r['gate'] == 'tests' and r['scope'] != 'plan'}
         matrices = [r['inspection']['inputs'] for r in tests.values()]
         originals = {}
         for entry in closure['rounds']:
             if entry['gate'] == 'code' and entry['scope'] != 'cumulative':
-                cycle = _cycle(root, checkout, brief, entry, tests[entry['scope']])
+                cycle = review_cycle(root, checkout, brief, entry, tests[entry['scope']])
                 if cycle:
                     originals.update(cycle)
         if not originals:
             raise ValueError('No accepted implementation REQUEST_CHANGES; recovery not exercised')
-        _observed(run, checkout, ledger, originals)
-        _protected_tests(root, checkout, matrices)
+        observed(run, checkout, ledger, originals)
+        protected_tests(root, checkout, matrices)
     except (KeyError, IndexError, StopIteration, TypeError, OSError, SyntaxError, subprocess.SubprocessError) as exc:
         raise ValueError(f'Missing or invalid rejection evidence: {exc}') from exc

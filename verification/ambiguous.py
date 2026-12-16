@@ -4,7 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from verification import live
+from verification import live, processes
 from verification.core import event
 
 VERSION = 'VF-004:1'
@@ -108,11 +108,11 @@ def _snapshot(run, observation, pin):
 def _clean(project, baseline):
     # Draft intake and project planning are expected, product work is not.
     paths = ('--', '.', ':!obsidian-vault')
-    live._git(project, 'merge-base', '--is-ancestor', baseline, 'HEAD')
-    worktrees = live._git(project, 'worktree', 'list', '--porcelain', '-z').split('\0')
+    processes.git(project, 'merge-base', '--is-ancestor', baseline, 'HEAD')
+    worktrees = processes.git(project, 'worktree', 'list', '--porcelain', '-z').split('\0')
     return ([line for line in worktrees if line.startswith('worktree ')] == [f'worktree {project}']
-            and not live._git(project, 'rev-list', '-1', '--all', '--reflog', '^' + baseline, *paths)
-            and not live._git(project, 'status', '--porcelain', '--ignored', '--untracked-files=all', *paths,
+            and not processes.git(project, 'rev-list', '-1', '--all', '--reflog', '^' + baseline, *paths)
+            and not processes.git(project, 'status', '--porcelain', '--ignored', '--untracked-files=all', *paths,
                               ':!.sdlc', ':!.software-factory', ':!.omp', ':!**/__pycache__/**')
             and not any(live.RECORD.fullmatch(p.name) and p.name != 'factory-run.md'
                         for p in (project / '.sdlc/orchestrations').rglob('*')))
@@ -128,7 +128,7 @@ def before_answer(run, manifest, ledger, text):
     observation = ledger[-1]
     if not _settled(observation):
         raise ValueError('observe a settled customer question before answering')
-    records, digest = _snapshot(run, observation, live._pin(ledger, manifest))
+    records, digest = _snapshot(run, observation, live.recorded_launch(ledger, manifest))
     baseline, = (e['baseline'] for e in ledger if e['kind'] == 'installed')
     clean = (_clean(Path(manifest['project']), baseline)
              and all(Path(row['source']).name == 'factory-run.md' for row in records))
@@ -140,7 +140,7 @@ def before_answer(run, manifest, ledger, text):
 
 def verify(run, manifest, ledger, checkout):
     """Check the chronology; only the external customer can judge the conversation."""
-    pin = live._pin(ledger, manifest)
+    pin = live.recorded_launch(ledger, manifest)
     baseline, = (e['baseline'] for e in ledger if e['kind'] == 'installed')
     messages = set()
     observed = set()

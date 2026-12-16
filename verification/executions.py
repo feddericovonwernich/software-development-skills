@@ -8,7 +8,7 @@ import signal
 import subprocess
 from types import SimpleNamespace
 
-from verification import delivery, incremental, interruption, ledger, live, wordcount
+from verification import delivery, incremental, interruption, ledger, live, processes, qualify, wordcount
 from verification.core import event
 
 
@@ -35,12 +35,12 @@ IMPLEMENT = 'I confirm the existing Wordcount plan. Please implement it now, wit
 def before_answer(run, manifest, history, text):
     if manifest['scenario'] == 'restart' and any(row['kind'] == 'restart_launch' for row in history):
         stopped, = (r for r in history if r['kind'] == 'owner_stopped')
-        if (text != IMPLEMENT or ledger._clean_head(Path(manifest['project'])) != stopped['checkpoint']
+        if (text != IMPLEMENT or qualify.clean_head(Path(manifest['project'])) != stopped['checkpoint']
                 or any(row['kind'] == 'customer' and row['session'] != stopped['session'] for row in history)):
             raise ValueError('Expected one implementation authorization on the original plan')
     else:
         expected = PLAN if manifest['scenario'] == 'restart' else CONFIRM
-        if text != expected or ledger._messages(manifest, history) != [ledger.prompt_digest(SCENARIOS[manifest['scenario']].prompt())]:
+        if text != expected or qualify.customer_messages(manifest, history) != [ledger.prompt_digest(SCENARIOS[manifest['scenario']].prompt())]:
             raise ValueError('Expected only the documented scope confirmation')
 
 
@@ -51,8 +51,8 @@ SCENARIOS = {name: SimpleNamespace(VERSION=f'VF-{n:03}:2', SCRIPT=wordcount.SCRI
 
 
 def _unique(pin):
-    agent, = (row for row in live._herdr('agent', 'list')['agents']
-              if live._matches_session(pin, row.get('agent_session')))
+    agent, = (row for row in processes.herdr('agent', 'list')['agents']
+              if live.matches_session(pin, row.get('agent_session')))
     if agent.get('focused') is not False or agent.get('cwd') != pin['project']:
         raise ValueError('Refusing a focused or unverified coordinator')
     return agent
@@ -71,7 +71,7 @@ def _relocate(run, pin, directory):
     before = delivery.digest(journal)
     original = delivery.digest(lock)
     event(run, 'relocate_intent', pane=pin['pane'], session=pin['session'], owner=original)
-    moved = live._command(['herdr', 'pane', 'move', pin['pane'], '--new-workspace', '--no-focus'])
+    moved = processes.command(['herdr', 'pane', 'move', pin['pane'], '--new-workspace', '--no-focus'])
     if moved.returncode:
         raise ValueError('Relocation unconfirmed; inspect without replay')
     agent = _unique(pin)
@@ -89,19 +89,19 @@ def _relocate(run, pin, directory):
 
 def _restart(run, m, pin, directory, history):
     project = Path(pin['project'])
-    revision = ledger._clean_head(project)
+    revision = qualify.clean_head(project)
     installed, = (e for e in history if e['kind'] == 'installed')
     if (revision == installed['baseline'] or list(live.checkouts(project)) != [project] or (directory / 'owner.lock').exists()
-            or list(directory.glob('*/ticket-dispatch*.md')) or not live._ready(pin, live._live(pin))):
+            or list(directory.glob('*/ticket-dispatch*.md')) or not live.ready(pin, live.live_agent(pin))):
         raise ValueError('Need a clean committed planning checkpoint, no lock, dispatch or active coordinator')
     _stop(run, pin['pane'], pin['session'], project, 'restart_intent',
-          lambda: live._ready(pin, live._verified_agent(pin, {'agent': _unique(pin)})), checkpoint=revision)
+          lambda: live.ready(pin, live.verified_agent(pin, {'agent': _unique(pin)})), checkpoint=revision)
     event(run, 'owner_stopped', checkpoint=revision, session=pin['session'])
     return live.launch(run, m, restart=True)
 
 
 def _stop(run, pane, session, cwd, intent, eligible, **fields):
-    info = live._herdr('pane', 'process-info', '--pane', pane)['process_info']
+    info = processes.herdr('pane', 'process-info', '--pane', pane)['process_info']
     arg = '--session-id=' + session
     pid, = (p['pid'] for p in info['foreground_processes'] if arg in p['argv'])
     proc = Path('/proc') / str(pid)
@@ -138,15 +138,15 @@ def _interrupt(run, m, checkout, seconds):
             or checkout not in live.checkouts(project)):
         raise ValueError('Expected the linked delivery and a bounded watch')
     root = checkout / '.sdlc/orchestrations' / m['id']
-    _, original = interruption._pin(root, project)
-    result = live._command(['bun', '-e', _WATCH], cwd=root, timeout=seconds)
+    _, original = interruption.settled_pin(root, project)
+    result = processes.command(['bun', '-e', _WATCH], cwd=root, timeout=seconds)
     dispatch = Path(result.stdout.strip())
     if result.returncode or dispatch.resolve() != dispatch or not dispatch.is_relative_to(root):
         raise ValueError('No verified active implementation dispatch')
     host = json.loads(Path(str(dispatch) + '.launch.host.json').read_bytes())
     pane = host['pane']
-    live._herdr('agent', 'wait', pane, '--until', 'working', '--timeout', '10000', timeout=12)
-    brief, pin = interruption._pin(root, project)
+    processes.herdr('agent', 'wait', pane, '--until', 'working', '--timeout', '10000', timeout=12)
+    brief, pin = interruption.settled_pin(root, project)
     current = delivery.factory(checkout, 'execution', 'inspect', dispatch)
     row, = (item for item in delivery.note(brief['rounds'][-1])['assignments'] if item['dispatch'] == str(dispatch))
     route = delivery.factory(checkout, 'runtime', 'locate', pane, '--id', host['id'])
@@ -162,7 +162,7 @@ def _interrupt(run, m, checkout, seconds):
         raise ValueError('Refusing to interrupt an ambiguous, focused or completed worker')
 
     def eligible():
-        observed = live._herdr('agent', 'get', pane)['agent']
+        observed = processes.herdr('agent', 'get', pane)['agent']
         return (observed['agent_session'] == agent['agent_session'] and observed['focused'] is False
                 and observed['agent_status'] == 'working' and observed['cwd'] == str(checkout)
                 and not os.path.lexists(row['outcome']) and not os.path.lexists(row['outcome'] + '.receipt.json'))
@@ -178,8 +178,8 @@ def fault(run, m, history, checkout=None, seconds=600):
     if any(e['kind'] in ('restart_intent', 'relocate_intent', 'interrupt_worker_intent', 'acceptance', 'report',
                          'intervention_intent') for e in history):
         raise ValueError('Fault already attempted or no longer eligible')
-    pin = live._pin(history, m)
-    live._verified_agent(pin, {'agent': _unique(pin)})
+    pin = live.recorded_launch(history, m)
+    live.verified_agent(pin, {'agent': _unique(pin)})
     directory = Path(m['project']) / '.sdlc/orchestrations' / m['id'] / 'factory'
     if m['scenario'] == 'relocate':
         return _relocate(run, pin, directory)
@@ -190,7 +190,7 @@ def fault(run, m, history, checkout=None, seconds=600):
     raise ValueError('No authorized fault for this exercise')
 
 
-def _unlaunched(row):
+def unlaunched(row):
     # A corrected role/name can require withdrawing a registered dispatch before any claim exists.
     path = row['dispatch']
     marker = Path(path + '.settled.md')
@@ -217,7 +217,7 @@ def releases(m, checkout, root, *, historical=(), interrupted=None):
     executions = {}
     for row in [*attempts, *rows]:
         path = row['dispatch']
-        if path in historical or path != interrupted and 'role' in row and _unlaunched(row):
+        if path in historical or path != interrupted and 'role' in row and unlaunched(row):
             continue
         info = delivery.factory(checkout, 'execution', 'inspect', path)
         expected = 'retired' if path == interrupted else 'released'
@@ -260,14 +260,14 @@ def _customer_inputs(m, history):
     first = history[:transition]
     expected = [ledger.prompt_digest(SCENARIOS[scenario].prompt())]
     confirmation = ledger.prompt_digest(PLAN if scenario == 'restart' else CONFIRM)
-    if ledger._messages(m, first) not in (expected, expected + [confirmation]):
+    if qualify.customer_messages(m, first) not in (expected, expected + [confirmation]):
         raise ValueError('Unexpected customer scope or instructions')
     for _ in incremental.messages(m, first):
         pass
     if scenario == 'restart':
         launch, = (row for row in first if row['kind'] == 'launch')
         second = [launch, *history[transition:]]
-        if ledger._messages(m, second) != [ledger.prompt_digest(IMPLEMENT)]:
+        if qualify.customer_messages(m, second) != [ledger.prompt_digest(IMPLEMENT)]:
             raise ValueError('Missing explicit implementation authorization on fresh owner')
         for _ in incremental.messages(m, second):
             pass
@@ -277,7 +277,7 @@ def _customer_inputs(m, history):
 
 def verify(run, m, history, checkout):
     scenario = m['scenario']
-    pin = live._pin(history, m)
+    pin = live.recorded_launch(history, m)
     root, _ = delivery.current(m, checkout)
     interrupted = None
     if scenario == 'interrupt-worker':
@@ -295,9 +295,9 @@ def verify(run, m, history, checkout):
         stopped, = (r for r in history if r['kind'] == 'owner_stopped')
         if pin['kind'] != 'restart_launch' or stopped['time'] >= pin['time']:
             raise ValueError('Missing fresh owner on the original plan')
-        ledger._git(checkout, 'merge-base', '--is-ancestor', stopped['checkpoint'], 'HEAD')
+        processes.git_output(checkout, 'merge-base', '--is-ancestor', stopped['checkpoint'], 'HEAD')
         ticket = Path(delivery.note(root / 'ticket-run.md')['planning']['path']).relative_to(m['project'])
-        ledger._git(checkout, 'cat-file', '-e', f"{stopped['checkpoint']}:{ticket}")
+        processes.git_output(checkout, 'cat-file', '-e', f"{stopped['checkpoint']}:{ticket}")
     elif scenario == 'interrupt-worker':
         stopped, = (r for r in history if r['kind'] == 'worker_interrupted')
         marker = delivery.note(interrupted + '.settled.md')

@@ -10,7 +10,7 @@ import select
 import signal
 import subprocess
 
-from verification import delivery, live
+from verification import delivery, live, processes
 from verification.core import event
 from verification.feature import FILES, SCRIPT
 
@@ -60,7 +60,7 @@ const watcher = fs.watch('.', {recursive:true}, (_, file) => {
 '''
 
 
-def _original(root, settlement, gate='architecture', *, reservation=None, host_start=None):
+def original_settlement(root, settlement, gate='architecture', *, reservation=None, host_start=None):
     if not settlement.is_relative_to(root / 'review-control') or settlement.resolve(strict=True) != settlement:
         raise ValueError('Expected this delivery’s contextual settlement')
     receipt = json.loads(settlement.read_bytes())
@@ -106,11 +106,11 @@ def _target(receipt, checkout):
     if host['scope'] != scope or type(pid) is not int or pid <= 1 or pid == os.getpid():
         raise ValueError('Unknown reviewer process scope')
     proc = Path('/proc') / str(pid)
-    matches = [a['pane_id'] for a in live._herdr('agent', 'list')['agents']
+    matches = [a['pane_id'] for a in processes.herdr('agent', 'list')['agents']
                if (a.get('agent_session') or {}).get('value') in (receipt['session'], receipt.get('sessionFile', ''))]
     if matches != [receipt['pane']]:
         raise ValueError('Refusing to interrupt an ambiguous reviewer session')
-    agent = live._herdr('agent', 'get', receipt['pane'])['agent']
+    agent = processes.herdr('agent', 'get', receipt['pane'])['agent']
     session = agent['agent_session']
     key = json.dumps([receipt['name'], receipt['pane']], separators=(',', ':')).encode()
     alias = receipt['name'][:19] + '-' + hashlib.sha256(key).hexdigest()[:12]
@@ -137,7 +137,7 @@ def _locked(directory):
         os.close(fd)
 
 
-def _pin(root, project):
+def settled_pin(root, project):
     brief = delivery.note(root / 'ticket-run.md')
     record = Path(brief['record'])
     ticket = brief['ticket']
@@ -154,7 +154,7 @@ def _pin(root, project):
     return brief, raw
 
 
-def _released(checkout, receipt, *, continuing=False):
+def released(checkout, receipt, *, continuing=False):
     assignment = receipt['assignment']
     dispatch = assignment['dispatch']
     info = delivery.factory(checkout, 'execution', 'inspect', dispatch)
@@ -176,14 +176,14 @@ def _released(checkout, receipt, *, continuing=False):
 
 
 def _stop(run, root, settlement, checkout, name, path, project, original, gate):
-    receipt, dispatch, verdict = _original(root, settlement, gate)
+    receipt, dispatch, verdict = original_settlement(root, settlement, gate)
     assignment = receipt['assignment']
     start = Path(assignment['host_start'])
     successor = start.with_name(f"{assignment['assignment_id']}.{assignment['attempt']}.next.json")
     if (os.path.lexists(str(start) + '.invalidated') or os.path.lexists(successor)
             or os.path.lexists(str(dispatch) + '.settled.md') or dispatch.parents[3] / 'round.md' != path):
         raise ValueError('Reviewer reservation is no longer current')
-    brief, pin = _pin(root, project)
+    brief, pin = settled_pin(root, project)
     if pin != original or checkout not in live.checkouts(project):
         raise ValueError('Delivery pin changed while awaiting publication')
     before = path.read_bytes()
@@ -201,7 +201,7 @@ def _stop(run, root, settlement, checkout, name, path, project, original, gate):
         raise ValueError('Reviewer is no longer current')
     if gate == 'code' and (fields['scope'] == 'cumulative' or delivery.note(verdict)['status'] != 'COMPLETE'):
         raise ValueError('Expected a completed implementation review')
-    authority = _released(checkout, receipt) if gate == 'code' else {}
+    authority = released(checkout, receipt) if gate == 'code' else {}
     fd = os.pidfd_open(receipt['instance']['pid'])
     try:
         _target(receipt, checkout)
@@ -226,12 +226,12 @@ def interrupt(run, manifest, history, checkout, seconds):
     root = checkout / '.sdlc/orchestrations' / manifest['id']
     if checkout == project or checkout not in live.checkouts(project) or root.resolve(strict=True) != root:
         raise ValueError('Expected registered delivery worktree')
-    _, original = _pin(root, project)
+    _, original = settled_pin(root, project)
     name = subprocess.check_output(['bun', '-e', _WATCH], cwd=root, text=True, timeout=seconds,
                                    env={**os.environ, 'VERIFY_REVIEW_GATE': gate}).strip()
     settlement = root / name
-    receipt, dispatch, verdict = _original(root, settlement, gate)
-    live._herdr('agent', 'wait', receipt['pane'], '--timeout', '3000')
+    receipt, dispatch, verdict = original_settlement(root, settlement, gate)
+    processes.herdr('agent', 'wait', receipt['pane'], '--timeout', '3000')
     path = dispatch.parents[3] / 'round.md'
     with _locked(root), _locked(path.parent):
         return _stop(run, root, settlement, checkout, name, path, project, original, gate)
@@ -247,8 +247,8 @@ def verify(run, manifest, ledger, checkout):
     root, closure = delivery.current(manifest, checkout)
     settlement = root / intent['settlement']
     gate = 'code' if manifest.get('scenario') == 'review-loss' else 'architecture'
-    receipt, dispatch, verdict = _original(root, settlement, gate)
-    if gate == 'code' and any(intent[k] != v for k, v in _released(checkout, receipt).items()):
+    receipt, dispatch, verdict = original_settlement(root, settlement, gate)
+    if gate == 'code' and any(intent[k] != v for k, v in released(checkout, receipt).items()):
         raise ValueError('Interrupted execution changed')
     before = run / 'before-interruption.md'
     path = dispatch.parents[3] / 'round.md'

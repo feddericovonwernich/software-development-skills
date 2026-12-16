@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from verification import delivery, gateway, ledger, live
+from verification import delivery, gateway, ledger, live, qualify
 from verification.gateway import FILES, PROTECTED, SCRIPT, portable, replay
 
 VERSION = 'VF-058:1'
@@ -22,7 +22,7 @@ def before_answer(run, manifest, history, text):
 
 def messages(manifest, history, *, session=None):
     """Check actual coordinator inputs as well as verifier receipts. Never retain transcript text."""
-    pin = live._pin(history, manifest)
+    pin = live.recorded_launch(history, manifest)
     directory = Path(pin['session_dir'])
     # OMP writes the transcript at the root and sidecars such as <stem>/changes.jsonl below it.
     path, = directory.glob('*.jsonl')
@@ -50,7 +50,7 @@ def messages(manifest, history, *, session=None):
                 # Herdr's pasted prompt can retain one trailing space in the OMP transcript.
                 inputs.append(ledger.prompt_digest(text.removesuffix(' ')))
             yield msg, line
-    if not header or inputs != ledger._messages(manifest, history):
+    if not header or inputs != qualify.customer_messages(manifest, history):
         raise ValueError('Coordinator received unrecorded customer input')
 
 
@@ -99,7 +99,7 @@ def _survives(dispatch, paths, products):
             pin = json.loads(Path(dispatch['record']).read_bytes())
             checkout = Path(pin['delivery_root']).parents[2]
             entry = dict(mode=expected['mode'], artifact=name) if expected else None
-            ledger._check_snapshot(checkout, baseline['head'], {name: entry},
+            qualify.check_snapshot(checkout, baseline['head'], {name: entry},
                                    {name: expected['sha256']} if expected else {})
     return True
 
