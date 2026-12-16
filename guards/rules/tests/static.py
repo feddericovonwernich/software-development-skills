@@ -61,14 +61,19 @@ def _in_support(path):
     return 'support' in Path(path).parts
 
 
+def _verification_sources(context):
+    for path in sorted((context.root / 'verification').rglob('*.py')):
+        yield path, ast.parse(path.read_text(), filename=str(path))
+
+
 def fixtures_in_support(context):
-    """Test modules share fixtures through support/, never by importing each other."""
-    for path, tree in context.test_sources():
+    """Tests and the verifier share fixtures through tests/support/, never by importing test modules."""
+    for path, tree in [*context.test_sources(), *_verification_sources(context)]:
         for node in ast.walk(tree):
             names = ([alias.name for alias in node.names] if isinstance(node, ast.Import)
                      else [node.module] if isinstance(node, ast.ImportFrom) and node.module and not node.level else [])
             for name in names:
-                if name.split('.')[0].startswith('test_'):
+                if any(part.startswith('test_') for part in name.split('.')):
                     yield path, node.lineno, (f'imports the test module {name}; move what it needs into '
                                               f'tests/support/ and import it from there')
         if _in_support(path):
@@ -96,7 +101,7 @@ RULES = (
          per_file(_tests, installs_use_the_working_tree)),
     Rule('no-test-named-helpers', 'tests', 'helper methods named test* that unittest would run as tests',
          per_file(_tests, helpers_are_not_named_test)),
-    Rule('fixtures-in-support', 'tests', 'test modules importing each other, and tests defined in support modules',
+    Rule('fixtures-in-support', 'tests', 'tests or the verifier importing test modules, and tests defined in support modules',
          fixtures_in_support),
     Rule('test-paths-from-root', 'tests', '__file__-relative paths in tests outside support/__init__.py',
          test_paths_from_root),

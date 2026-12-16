@@ -122,11 +122,20 @@ class StaticRulesTest(unittest.TestCase):
     def test_fixtures_in_support(self):
         context, suite = self.suite({
             'test_a.py': 'import test_b\nfrom test_c import helper\nfrom support.shared import Fixture\n',
-            'test_d.py': 'def run():\n    from test_e import late\n',
+            'test_d.py': 'def run():\n    from test_e import late\n    import delivery.test_dispatch\n',
             'support/shared.py': 'class Fixture:\n    def test_leaks(self):\n        pass\n\n    def helper(self):\n        pass\n',
         })
         found = [(Path(path).relative_to(suite).as_posix(), line) for path, line, _ in static.fixtures_in_support(context)]
-        self.assertEqual(sorted(found), [('support/shared.py', 2), ('test_a.py', 1), ('test_a.py', 2), ('test_d.py', 2)])
+        self.assertEqual(sorted(found), [('support/shared.py', 2), ('test_a.py', 1), ('test_a.py', 2), ('test_d.py', 2),
+                                         ('test_d.py', 3)])
+
+    def test_the_verifier_shares_fixtures_through_support(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / 'verification').mkdir()
+        (root / 'verification/fixture.py').write_text(
+            'def create():\n    from support.reset import ResetFixture\n    from test_factory_reset import ResetTest\n')
+        found = [(Path(path).name, line) for path, line, _ in static.fixtures_in_support(rules.Context(root=root))]
+        self.assertEqual(found, [('fixture.py', 3)])
 
     def test_test_paths_from_root(self):
         context, suite = self.suite({
