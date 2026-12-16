@@ -4,7 +4,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from testkit.rules import process_policy
+from guards.rules.tests import process_policy
 import test_factory_checkout_access as access
 from test_factory_handoff import digest, metadata
 import test_factory_question as question

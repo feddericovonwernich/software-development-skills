@@ -1,4 +1,4 @@
-"""The test-suite rules themselves: declarations, classification, verdicts and static checks."""
+"""The test rules themselves: declarations, classification, verdicts and static checks."""
 import ast
 import os
 from pathlib import Path
@@ -7,7 +7,8 @@ import tempfile
 import textwrap
 import unittest
 
-from testkit.rules import process_policy, static
+from guards import rules
+from guards.rules.tests import process_policy, static
 
 FACTORY = Path(__file__).resolve().parents[2] / 'bin/factory'
 
@@ -115,7 +116,8 @@ class StaticRulesTest(unittest.TestCase):
         suite = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (suite / 'test_waits.py').write_text('import time\n\ntime.sleep(1)\n')
         (suite / 'notes.txt').write_text('time.sleep(1)\n')
-        self.assertEqual(static.check([suite]), [f'{suite / "test_waits.py"}:3: sleeps; wait for the condition instead'])
+        self.assertEqual(rules.check(rules.Context(suites=(suite,))),
+                         [f'[no-sleep] {suite / "test_waits.py"}:3: sleeps; wait for the condition instead'])
 
 
 if __name__ == '__main__':

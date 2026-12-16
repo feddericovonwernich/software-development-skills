@@ -1,0 +1,95 @@
+# Guard history
+
+Every deterministic guard rule in `guards/rules/`, why it exists, and how to comply. `guards/run.py` enforces all of them on every run, and CI runs it on every pull request and every push to `main`. A test (`guards/tests/test_guards_history.py`) fails when a rule has no entry here, or an active entry has no rule.
+
+To add a rule, follow [deterministic-guards](../skills/factory-maintenance/deterministic-guards/SKILL.md). Entries are append-only. A retired rule moves to **Retired** with the reason and the PR that retired it; it is never deleted.
+
+Each entry gives:
+- **Scope**: `tests` and `code` rules check sources before any test runs; `runtime` rules check each test while it runs.
+- **Added**: the PR and date.
+- **Prevents**: the slop the rule makes impossible.
+- **Incident**: what happened that made the rule worth having.
+- **Comply**: what to do instead, and how to declare an exception if one is allowed.
+
+## Active
+
+### factorylib-foundations
+- **Scope:** code
+- **Added:** #64, 2026-12-16
+- **Prevents:** new modules dropped at the top of `bin/factorylib` instead of in their domain package.
+- **Incident:** factorylib had grown into a flat list of modules that agents and humans could not navigate. #64 grouped it into domain packages; this rule keeps it from flattening again.
+- **Comply:** put the module in `planning`, `delivery`, `handoffs`, `review`, `recovery` or `integrations`. Only `__init__`, `commands`, `core`, `_layout` and `_records` live at the top.
+
+### factorylib-commands
+- **Scope:** code
+- **Added:** #64, 2026-12-16
+- **Prevents:** public domain modules that are not a CLI command, and commands whose module has another name.
+- **Incident:** introduced with the #64 layout, where each public module is the command of the same name, so the CLI registry and the file tree tell the same story.
+- **Comply:** register a public module in `COMMANDS` under its own name, or prefix a helper module with `_`.
+
+### home-from-core
+- **Scope:** code
+- **Added:** #64, 2026-12-16
+- **Prevents:** paths computed from `__file__` outside `factorylib/core.py`.
+- **Incident:** `retry.py` located `factory-models.json` with `Path(__file__).parents[1]`. When #64 moved it into a package, the path pointed at the wrong directory.
+- **Comply:** resolve factory files from `core.HOME`.
+
+### authority-handlers-resolve
+- **Scope:** code
+- **Added:** #65, 2026-12-16
+- **Prevents:** authority checks in `delivery/_authority.py` that name a handler which does not exist.
+- **Incident:** #65 loads only the requested command, so `_authority` identifies handlers by module and function name instead of importing them. A misspelt or renamed handler would silently stop matching, and its authority check would no longer apply.
+- **Comply:** keep every `_is(handler, module, *names)` pointing at functions the module defines; rename both together.
+
+### locks-open-validation-pass
+- **Scope:** code
+- **Added:** #67, 2026-12-16
+- **Prevents:** locks that reuse Git membership observations made before the lock wait.
+- **Incident:** #67 shares run-root Git checks across one command (`validation_pass`), cutting thousands of Git calls. Another process may change the run while a command waits for a lock, so observations must be taken again after every lock.
+- **Comply:** open `validation_pass()` right after acquiring the lock. A file whose locked sections never resolve a layout can be listed in `NO_LAYOUT_LOCKS` in `guards/rules/code/locks.py`; the rule fails if that file later mentions layouts.
+
+### install-working-tree
+- **Scope:** tests
+- **Added:** #67 (as a test), moved to the guards in #68; 2026-12-16
+- **Prevents:** upgrade fixtures that install `candidate='HEAD'`.
+- **Incident:** the upgrade fixtures installed the last commit, so a branch's uncommitted changes, and in CI the branch under review, were never what the upgrade tests exercised.
+- **Comply:** install `worktree.revision()`, a snapshot of the files on disk.
+
+### no-real-factory-processes
+- **Scope:** runtime
+- **Added:** #68, 2026-12-16
+- **Prevents:** tests that start real `bin/factory` processes without a declared reason.
+- **Incident:** the suite took about 38 minutes serially, most of it starting a Python process for every CLI call. #66 ran the CLI inside the test process; new tests kept the old habit.
+- **Comply:** call `factory_process.run`, or `factory_process.routed(module)` for a helper module. Where the process itself is the subject, declare `@process_policy.real_processes(reason)` with `entry-point`, `concurrency`, `crash-injection` or `equivalence`.
+
+### no-installed-tools
+- **Scope:** runtime
+- **Added:** #68, 2026-12-16
+- **Prevents:** tests that run an installed `herdr`, `omp`, `docker`, `gh` or `curl`.
+- **Incident:** the OMP discovery test ran the developer's own `omp`, so its result depended on the machine. In #69 CI found `test_launcher_focuses_factory_workspace` passing only where `omp` is installed. The launcher only checked `command -v omp` and never ran it, which this rule cannot see.
+- **Comply:** put a stub first on `PATH` in a temporary directory, or declare `@process_policy.external_tools(name, reason=...)`.
+
+### cli-call-budget
+- **Scope:** runtime
+- **Added:** #68, 2026-12-16
+- **Prevents:** tests that make more than 200 CLI calls without a declared budget.
+- **Incident:** the longest test, a legacy history across two upgrades, makes about 280 calls and sets the suite's wall time. Long tests hide what they check and slow every run.
+- **Comply:** test less per case, or declare `@process_policy.cli_budget(calls, reason=...)`.
+
+### no-sleep
+- **Scope:** tests
+- **Added:** #68, 2026-12-16
+- **Prevents:** `time.sleep` in tests.
+- **Incident:** preventive. The suite had no sleeps when the rule was added, and sleeps are the usual way agents make timing-dependent tests pass, slowly and flakily.
+- **Comply:** wait for the condition itself: a file, a lock, a process exit.
+
+### no-test-named-helpers
+- **Scope:** tests
+- **Added:** #69, 2026-12-16
+- **Prevents:** helper methods named `test*` that take arguments.
+- **Incident:** while repairing the closure tests, a helper named `tested()` was collected and run by unittest as a test, and failed.
+- **Comply:** name helpers so they do not start with `test`. Arguments injected by `@patch` decorators are allowed.
+
+## Retired
+
+None yet.

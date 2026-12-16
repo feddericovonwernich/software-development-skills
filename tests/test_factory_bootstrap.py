@@ -8,7 +8,7 @@ import unittest
 import yaml
 
 import factory_process
-from testkit.rules import process_policy
+from guards.rules.tests import process_policy
 from test_factory_cli import FACTORY, project
 
 

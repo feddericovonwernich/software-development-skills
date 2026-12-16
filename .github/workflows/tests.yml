@@ -42,8 +42,8 @@ jobs:
         run: |
           bash -n bin/start-software-factory
           bash -n bin/software-factory-omp
-      - name: Test-suite rules and tests
-        run: python testkit/run.py
+      - name: Guard rules and tests
+        run: python guards/run.py
 
   extension:
     name: factory-trace extension

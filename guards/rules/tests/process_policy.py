@@ -1,4 +1,4 @@
-"""What a test may start, checked by testkit/run.py for every test.
+"""What a test may start, checked by guards/run.py for every test.
 
 The suite stays fast and safe only while tests follow three rules. Each is a
 count of what the test did, so the verdict is the same on every machine:
@@ -19,6 +19,8 @@ Declarations go on the test method or its class, next to the code they excuse.
 from pathlib import Path
 import shutil
 import tempfile
+
+from .._rule import Rule
 
 CLI_BUDGET = 200
 EXTERNAL_TOOLS = ('herdr', 'omp', 'docker', 'gh', 'curl')
@@ -89,15 +91,22 @@ def violations(counts, policy, *, real_cli=False):
     """Rule breaches for one test's counts: factory processes, real tools and CLI calls."""
     found = []
     if counts.get('factory') and not real_cli and 'real_processes' not in policy:
-        found.append(f"started {counts['factory']} real bin/factory process(es). Use factory_process.run "
+        found.append(f"[no-real-factory-processes] started {counts['factory']} real bin/factory process(es). Use factory_process.run "
                      f"(or factory_process.routed for a helper module), or declare "
                      f"@process_policy.real_processes(reason) with one of {sorted(REASONS)}.")
     for name, location in sorted(counts.get('tools', {}).items()):
         if name not in policy.get('external_tools', ()):
-            found.append(f'ran the installed {name} ({location}). Put a stub first on PATH in a temporary '
+            found.append(f'[no-installed-tools] ran the installed {name} ({location}). Put a stub first on PATH in a temporary '
                          f'directory, or declare @process_policy.external_tools({name!r}, reason=...).')
     budget = policy.get('cli_budget', CLI_BUDGET)
     if counts.get('cli', 0) > budget:
-        found.append(f"made {counts['cli']} CLI calls, over the budget of {budget}. Test less per case, or "
+        found.append(f"[cli-call-budget] made {counts['cli']} CLI calls, over the budget of {budget}. Test less per case, or "
                      f"declare @process_policy.cli_budget(calls, reason=...).")
     return found
+
+
+RULES = (
+    Rule('no-real-factory-processes', 'runtime', 'tests that start real bin/factory processes without a declared reason'),
+    Rule('no-installed-tools', 'runtime', 'tests that run an installed herdr, omp, docker, gh or curl instead of a stub'),
+    Rule('cli-call-budget', 'runtime', f'tests that make more than {CLI_BUDGET} CLI calls without a declared budget'),
+)

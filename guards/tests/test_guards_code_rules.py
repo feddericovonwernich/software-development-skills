@@ -1,0 +1,88 @@
+"""The factory code rules, on a copy of bin/factorylib with one defect introduced at a time."""
+import ast
+from pathlib import Path
+import shutil
+import tempfile
+import textwrap
+import unittest
+
+from guards import rules
+from guards.rules.code import layout, locks
+
+SOURCE = Path(__file__).resolve().parents[2] / 'bin/factorylib'
+
+
+class CodeRulesTest(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        shutil.copytree(SOURCE, root / 'bin/factorylib', ignore=shutil.ignore_patterns('__pycache__'))
+        self.context = rules.Context(root=root)
+        self.lib = self.context.factorylib
+
+    def breaches(self, rule):
+        return [(Path(path).relative_to(self.lib).as_posix(), message) for path, _, message in rule(self.context)]
+
+    def test_the_factory_follows_every_code_rule(self):
+        for rule in rules.registry():
+            if rule.scope == 'code':
+                with self.subTest(rule=rule.id):
+                    self.assertEqual(list(rule.check(self.context)), [])
+
+    def test_foundations_only_at_top(self):
+        (self.lib / 'helpers.py').write_text('')
+        self.assertEqual([path for path, _ in self.breaches(layout.foundations_only_at_top)], ['helpers.py'])
+
+    def test_public_modules_are_commands(self):
+        (self.lib / 'delivery/stray.py').write_text('')
+        (self.lib / 'delivery/_private.py').write_text('')
+        found = self.breaches(layout.public_modules_are_commands)
+        self.assertEqual([path for path, _ in found], ['delivery/stray.py'])
+        self.assertIn('register it in COMMANDS', found[0][1])
+        commands = self.lib / 'commands.py'
+        commands.write_text(commands.read_text().replace("'ticket': 'planning.ticket'", "'tickets': 'planning.ticket'"))
+        messages = [message for _, message in self.breaches(layout.public_modules_are_commands)]
+        self.assertIn("command 'tickets' must live in a module named tickets.py, not planning.ticket", messages)
+
+    def test_home_from_core(self):
+        module = self.lib / 'review/gate.py'
+        module.write_text(module.read_text() + '\nHERE = __file__\n')
+        self.assertEqual([path for path, _ in self.breaches(layout.home_from_core)], ['review/gate.py'])
+
+    def test_authority_handlers_resolve(self):
+        authority = self.lib / 'delivery/_authority.py'
+        call = next(node for node in ast.walk(ast.parse(authority.read_text()))
+                    if isinstance(node, ast.Call) and getattr(node.func, 'id', None) == '_is')
+        module, name = call.args[1].value, call.args[2].value
+        target = self.lib / (module.replace('.', '/') + '.py')
+        target.write_text(target.read_text().replace(f'def {name}(', f'def {name}_renamed('))
+        messages = [message for _, message in self.breaches(layout.authority_handlers_resolve)]
+        self.assertIn(f'_is names {module}.{name}, which {module} does not define', messages)
+
+    def test_locks_open_validation_pass(self):
+        (self.lib / 'delivery/_locking.py').write_text(textwrap.dedent('''
+            import fcntl
+            from .._layout import validation_pass
+
+            def stale(handle):
+                fcntl.flock(handle, fcntl.LOCK_EX)
+
+            def fresh(handle):
+                fcntl.flock(handle, fcntl.LOCK_EX)
+                with validation_pass():
+                    pass
+
+            def release(handle):
+                fcntl.flock(handle, fcntl.LOCK_UN)
+        '''))
+        found = self.breaches(locks.locks_open_validation_pass)
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0][0], 'delivery/_locking.py')
+        self.assertIn('stale takes a lock', found[0][1])
+        exempt = self.lib / sorted(locks.NO_LAYOUT_LOCKS)[0]
+        exempt.write_text(exempt.read_text() + '\n# resolves a layout now\n')
+        self.assertIn(exempt.relative_to(self.lib).as_posix(),
+                      [path for path, _ in self.breaches(locks.locks_open_validation_pass)])
+
+
+if __name__ == '__main__':
+    unittest.main()

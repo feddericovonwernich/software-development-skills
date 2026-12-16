@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Check the test-suite rules, then run every test in parallel, one test at a time per worker.
+"""Check the guard rules, then run every test in parallel, one test at a time per worker.
 
-    python3 testkit/run.py                 # everything, one worker per CPU
-    python3 testkit/run.py -j 8 closure    # tests whose id contains "closure"
+    python3 guards/run.py                 # everything, one worker per CPU
+    python3 guards/run.py -j 8 closure    # tests whose id contains "closure"
 
-Suites: tests/ (the factory's functionality) and testkit/tests/ (this tooling).
+Suites: tests/ (the factory's functionality) and guards/tests/ (the guards).
 The first runs exactly what `python3 -m unittest discover -s tests -p 'test_*.py'`
-finds. Before any test starts, the static rules in testkit/rules/static.py
-check the test sources. While a test runs, the rules in
-testkit/rules/process_policy.py check the processes it starts. Tests start
-slowest first, using durations recorded by earlier runs in
-testkit/.durations.json (local, not committed). Exits 0 only if every rule
-held and every test passed.
+finds. Before any test starts, the static rules in guards/rules/ check the test
+and factory sources. While a test runs, the runtime rules in
+guards/rules/tests/process_policy.py check the processes it starts. Every rule
+and why it exists is recorded in guards/HISTORY.md. Tests start slowest first,
+using durations recorded by earlier runs in guards/.durations.json (local, not
+committed). Exits 0 only if every rule held and every test passed.
 """
 import argparse
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -31,7 +31,7 @@ DURATIONS = KIT / '.durations.json'
 
 def import_paths(suites):
     # `python3 -m unittest` from the source root puts the root on sys.path: tests
-    # import `verification` and `testkit` from there. The runner itself imports
+    # import `verification` and `guards` from there. The runner itself imports
     # tests/factory_process.py.
     return list(dict.fromkeys([*(str(suite) for suite in suites), str(ROOT / 'tests'), str(ROOT)]))
 
@@ -91,7 +91,7 @@ def _account():
     import subprocess
 
     import factory_process
-    from testkit.rules import process_policy
+    from guards.rules.tests import process_policy
 
     start = subprocess.Popen.__init__
 
@@ -117,7 +117,7 @@ def _account():
 
 def run_one(test_id):
     import factory_process
-    from testkit.rules import process_policy
+    from guards.rules.tests import process_policy
 
     result = Collect()
     _counts.clear()
@@ -130,7 +130,7 @@ def run_one(test_id):
                                        real_cli=factory_process.forced_subprocess())
     if broken:
         result.outcome = 'error' if result.outcome == 'error' else 'fail'
-        result.details.append(f'{test_id}\nTest process policy (testkit/rules/process_policy.py): this test\n'
+        result.details.append(f'{test_id}\nGuard rules broken while running (guards/rules/tests/process_policy.py): this test\n'
                               + '\n'.join(f'  - {item}' for item in broken))
     return test_id, result.outcome, seconds, result.details
 
@@ -159,10 +159,10 @@ def main():
     paths = import_paths(suites)
     sys.path[:0] = paths
 
-    from testkit.rules import static
-    problems = static.check(suites)
+    from guards import rules
+    problems = rules.check(rules.Context(suites=suites))
     if problems:
-        print('Test-suite rules (testkit/rules/static.py):')
+        print('Guard rules broken (guards/rules/; why each exists: guards/HISTORY.md):')
         for problem in problems:
             print(f'  - {problem}')
         return 1

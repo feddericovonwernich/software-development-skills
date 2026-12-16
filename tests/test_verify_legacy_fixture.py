@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 import factory_process
-from testkit.rules import process_policy
+from guards.rules.tests import process_policy
 import worktree
 from verification import delivery, legacy_fixture
 from verification.exercise import build, git
