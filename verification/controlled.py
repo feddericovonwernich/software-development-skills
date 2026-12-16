@@ -51,6 +51,10 @@ CASES = {
         ('test_factory_execution.ExecutionTest', (60, 67, 68, 70, 71, 72, 73)),
         ('test_factory_runtime.RuntimeTest', (61, 62, 63, 64, 65, 66, 69, 80)),
         ('test_factory_legacy.LegacyTest', range(74, 80)),
+        ('test_factory_review.ReviewTest', (*range(87, 96), 106)),
+        ('test_factory_review_approval.ReviewTransitionTest', (96, 97, 98, 99, 102, 103, 104)),
+        ('test_factory_continuity.ReviewerContinuityTest', (100, 101)),
+        ('test_factory_unfinished.UnfinishedTest', (105,)),
     ) for n in cases},
 }
 
