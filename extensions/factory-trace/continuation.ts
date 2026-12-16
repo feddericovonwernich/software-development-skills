@@ -337,6 +337,7 @@ export function installReviewWorker(pi: ExtensionAPI, startPath: string,
   let last: { reservation: Reservation; turn: string } | undefined;
   let pending: Reservation | undefined;
   let finish: Finish | undefined;
+  let reminded = false;
   let invalidated = false;
   const invalidate = () => {
     if (invalidated) return;
@@ -409,6 +410,7 @@ export function installReviewWorker(pi: ExtensionAPI, startPath: string,
       if (a.audit_manifest) process.env.SOFTWARE_FACTORY_AUDIT_MANIFEST = a.audit_manifest;
       else delete process.env.SOFTWARE_FACTORY_AUDIT_MANIFEST;
     }
+    reminded = false;
     finish = start({ ...reviewAttributes(a), host_session_id: ctx.sessionManager.getSessionId(),
       session_start_mode: last ? 'resumed' : a.restart_reason ? 'restarted' : 'new' }, a.audit_manifest, a.audit_digest);
   });
@@ -416,6 +418,18 @@ export function installReviewWorker(pi: ExtensionAPI, startPath: string,
     if (!host || !pending || !finish || event.willContinue || event.awaitingAsyncWork) return;
     const a = pending.assignment;
     const manager = ctx.sessionManager;
+    const response = event.messages?.at(-1);
+    // Keep this exact assignment active for one clean stop without a publication.
+    if (!reminded && response?.role === 'assistant' && response.stopReason === 'stop' &&
+        !response.content.some(part => part.type === 'toolCall') && ctx.hasPendingMessages() === false &&
+        manager.getSessionId() === host.session && absent(a.verdict) && absent(`${a.verdict}.receipt.json`) &&
+        absent(`${a.dispatch}.settled.md`)) {
+      reminded = true;
+      pi.sendMessage({ customType: 'factory-review-publication', display: true,
+        content: 'No verdict original or receipt was published. Use factory_submit_verdict for your independent decision on this assignment. Chat is not a verdict. If publication is uncertain, stop and report it.' },
+        { triggerTurn: true });
+      return;
+    }
     let dispatchTurn: string | undefined;
     try {
       // The exact prompt occurs once. Use its persisted user entry ID, not a timestamp or assistant-loop index.

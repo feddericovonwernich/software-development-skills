@@ -39,15 +39,17 @@ function worker() {
   context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
   type Handler = (data: unknown, ctx: unknown) => unknown;
   const handlers = new Map<string, Handler[]>();
+  const reminders: unknown[] = [];
   const schema = { regex: () => schema, min: () => schema, optional: () => schema };
   factory({
     on(event: string, cb: Handler) { handlers.set(event, [...(handlers.get(event) ?? []), cb]); },
+    sendMessage(message: unknown, options: unknown) { reminders.push({ message, options }); },
     registerTool() {}, zod: { object: () => ({}), string: () => schema },
   } as unknown as Parameters<typeof factory>[0]);
   const journal: { id: string; type: string; message: { role: string; content: string } }[] = [];
-  const ctx = { cwd, isIdle: () => true, ui: { notify() {} }, sessionManager: { getSessionId: () => process.env.SOFTWARE_FACTORY_REVIEW_SESSION,
+  const ctx = { cwd, isIdle: () => true, hasPendingMessages: () => false, ui: { notify() {} }, sessionManager: { getSessionId: () => process.env.SOFTWARE_FACTORY_REVIEW_SESSION,
     getSessionFile: () => join(cwd, 'host-transcript'), getBranch: () => journal, getLeafId: () => journal.at(-1)?.id ?? null } };
-  return { exporter, journal, fire: (event: string, data: unknown) => handlers.get(event)?.map(cb => cb(data, ctx)) };
+  return { exporter, journal, reminders, fire: (event: string, data: unknown) => handlers.get(event)?.map(cb => cb(data, ctx)) };
 }
 
 test('two corrections retain one verified session and isolate execution, audit, and transcript turns', async () => {
@@ -72,7 +74,7 @@ test('two corrections retain one verified session and isolate execution, audit, 
   process.env.SOFTWARE_FACTORY_REVIEW_START = first.path;
   process.env.SOFTWARE_FACTORY_REVIEW_SESSION = session;
   writeFileSync(input, 'evidence');
-  const { exporter, journal, fire } = worker();
+  const { exporter, journal, reminders, fire } = worker();
   fire('session_start', {});
   let submitted = 0;
   const submit = async (assignment: typeof first.assignment) => {
@@ -83,6 +85,12 @@ test('two corrections retain one verified session and isolate execution, audit, 
     journal.push({ id: `turn-${submitted}`, type: 'message', message: { role: 'user', content: prompt } });
     fire('tool_result', { toolName: 'read', details: { resolvedPath: input, displayContent: { text: 'evidence' } } });
     trace.getTracer('fixture').startSpan(`native-turn-${submitted}`).end();
+    if (submitted === 1) {
+      fire('agent_end', { messages: [{ role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'APPROVED' }] }] });
+      expect(reminders).toEqual([{ message: expect.objectContaining({ content: expect.stringContaining('factory_submit_verdict') }),
+        options: { triggerTurn: true } }]);
+      expect(existsSync(join(dirname(first.path), 'review-1.1.settled.json'))).toBe(false);
+    }
     writeFileSync(assignment.verdict, `original-${submitted}`);
     fire('agent_end', { willContinue: true });
     fire('agent_end', { awaitingAsyncWork: true });
