@@ -112,6 +112,20 @@ Each entry gives:
 - **Incident:** 60 test modules sat at the top of `tests/` with a `test_factory_` prefix, so neither agents nor people could tell where a test belonged or where to add one. #74 moved them into one package per factorylib domain.
 - **Comply:** put a test module in `tests/<domain>/` for the factorylib package it tests. Name it `test_<command>.py` when it tests one command, and keep shared code in `tests/support/`. A new top-level package needs an entry in `EXTRA_PACKAGES` with its reason.
 
+### bin-holds-programs
+- **Scope:** code
+- **Added:** #75, 2026-12-16
+- **Prevents:** configuration and other non-executable files in `bin/`, and folders other than `factorylib`. Runtime data the installed CLI reads from beside itself must be listed, with its reason, in `BIN_DATA`; today that is only `factory-models.json`.
+- **Incident:** the OMP wrapper's two configuration overlays sat in `bin/` next to the programs. Nothing distinguished programs from data, so a reader of `bin/` could not tell what runs. #75 moved them to `deploy/omp/`.
+- **Comply:** put configuration in `deploy/<tool>/`, which the installer ships too. List data that must stay beside the CLI in `BIN_DATA` with its reason.
+
+### docs-are-installed-guides
+- **Scope:** code
+- **Added:** #75, 2026-12-16
+- **Prevents:** documents in `docs/` that the installer does not ship (`GUIDES` in `bin/install-software-factory`).
+- **Incident:** a finished implementation plan (`IMPLEMENTATION-PLAN.md` at the top of the repository), the audit behind it, its results and a superseded verification plan stayed next to the runtime guides after the work had landed in #48. Readers could not tell current guidance from history, and the verification plan restated rules that the verification skill now owns. #75 deleted them.
+- **Comply:** add a document to `GUIDES` if installed factories need it. Put contributor guidance in `AGENTS.md` or a skill. Keep plans and audits in the PR or issue that uses them.
+
 ## Retired
 
 None yet.

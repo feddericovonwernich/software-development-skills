@@ -7,7 +7,7 @@ import textwrap
 import unittest
 
 from guards import rules
-from guards.rules.code import layout, locks
+from guards.rules.code import layout, locks, repository
 
 SOURCE = rules.ROOT / 'bin/factorylib'
 
@@ -82,6 +82,48 @@ class CodeRulesTest(unittest.TestCase):
         exempt.write_text(exempt.read_text() + '\n# resolves a layout now\n')
         self.assertIn(exempt.relative_to(self.lib).as_posix(),
                       [path for path, _ in self.breaches(locks.locks_open_validation_pass)])
+
+
+
+class RepositoryRulesTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.context = rules.Context(root=self.root)
+        (self.root / 'bin/factorylib').mkdir(parents=True)
+        for name in ('bin/factory', 'bin/install-software-factory'):
+            shutil.copy2(rules.ROOT / name, self.root / name)
+        (self.root / 'bin/factory-models.json').write_text('{}')
+        (self.root / 'docs').mkdir()
+        for guide in ('factory-closure.md', 'factory-records.md'):
+            (self.root / 'docs' / guide).write_text('# Guide\n')
+
+    def breaches(self, rule):
+        return [Path(path).relative_to(self.root).as_posix() for path, _, _ in rule(self.context)]
+
+    def test_the_repository_follows_both_rules(self):
+        context = rules.Context()
+        self.assertEqual(list(repository.bin_holds_programs(context)), [])
+        self.assertEqual(list(repository.docs_are_installed_guides(context)), [])
+        self.assertEqual(self.breaches(repository.bin_holds_programs), [])
+        self.assertEqual(self.breaches(repository.docs_are_installed_guides), [])
+
+    def test_bin_holds_programs(self):
+        (self.root / 'bin/omp-fresh.yml').write_text('')
+        (self.root / 'bin/helpers').mkdir()
+        tool = self.root / 'bin/factory-tool'
+        tool.write_text('#!/bin/sh\n')
+        tool.chmod(0o755)
+        self.assertEqual(self.breaches(repository.bin_holds_programs), ['bin/helpers', 'bin/omp-fresh.yml'])
+
+    def test_docs_are_installed_guides(self):
+        (self.root / 'docs/implementation-plan.md').write_text('# Plan\n')
+        (self.root / 'docs/internal').mkdir()
+        (self.root / 'docs/internal/audit.md').write_text('# Audit\n')
+        self.assertEqual(self.breaches(repository.docs_are_installed_guides),
+                         ['docs/implementation-plan.md', 'docs/internal/audit.md'])
+        installer = self.root / 'bin/install-software-factory'
+        installer.write_text(installer.read_text().replace('GUIDES = {', 'SHIPPED = {', 1))
+        self.assertEqual(self.breaches(repository.docs_are_installed_guides), ['bin/install-software-factory'])
 
 
 if __name__ == '__main__':
