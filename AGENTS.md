@@ -28,19 +28,29 @@ Before designing a workflow transition and independently before approving change
 
 ## Checks
 
-From the source root with Python 3.11+ and PyYAML, run the checks relevant to the changed files. `tests/run.py` runs the Python tests in parallel, slowest first; pass words to run only tests whose id contains one (a file, class or test name):
+From the source root with Python 3.11+ and PyYAML, run the checks relevant to the changed files. `testkit/run.py` runs the Python tests in parallel, slowest first; pass words to run only tests whose id contains one (a file, class or test name):
 
 ```sh
-python3 tests/run.py
-python3 tests/run.py test_factory_ticket closure
+python3 testkit/run.py
+python3 testkit/run.py test_factory_ticket closure
 bash -n bin/start-software-factory
 bash -n bin/software-factory-omp
 (cd extensions/factory-trace && bun test)
 ```
 
-`python3 tests/run.py` finds the same tests as `python3 -m unittest discover -s tests -p 'test_*.py'`, which still works for a serial run.
+`tests/` holds the tests of the factory itself; `python3 -m unittest discover -s tests -p 'test_*.py'` still runs them serially, without the rules below. `testkit/` holds the tooling around them: the runner, the rules every test must follow (`testkit/rules/`) and the tests of that tooling (`testkit/tests/`). A new rule about how tests are written goes in `testkit/rules/`, never in `tests/`.
 
-Tests call the CLI through `tests/factory_process.py`: `factory_process.run` behaves like `subprocess.run` but runs `bin/factory` (or an installed copy) inside the test process, which is several times faster. Use it for new CLI calls. Keep real processes where the process is the subject: concurrency races, crash injection and the entry-point tests in `test_factory_cli.py` and the installer tests. Calls from other threads already use real processes. `FACTORY_TESTS_SUBPROCESS=1 python3 tests/run.py` runs every call as a real process to cross-check both modes.
+### Test-suite rules
+
+`testkit/run.py` enforces these deterministically; a breach fails the run with the fix in the message.
+
+- Before any test runs, `testkit/rules/static.py` checks the test sources: no sleeping (wait for the condition), and upgrade fixtures install `worktree.revision()`, never `HEAD`.
+- While each test runs, `testkit/rules/process_policy.py` counts what it starts:
+  - No real `bin/factory` processes. Call the CLI through `tests/factory_process.py`: `factory_process.run` behaves like `subprocess.run` but runs `bin/factory` (or an installed copy) inside the test process, several times faster, and `factory_process.routed(module)` sends a helper module's calls through it. Calls from other threads already use real processes. Where the process is the subject, declare it with `@process_policy.real_processes(reason)`, for `entry-point`, `concurrency`, `crash-injection` or `equivalence`.
+  - No installed `herdr`, `omp`, `docker`, `gh` or `curl`: put a stub first on `PATH` in a temporary directory, or declare `@process_policy.external_tools(name, reason=...)`.
+  - At most 200 CLI calls per test, or a declared `@process_policy.cli_budget(calls, reason=...)`.
+
+Declarations go on the test method or its class (`from testkit.rules import process_policy`). `FACTORY_TESTS_SUBPROCESS=1 python3 testkit/run.py` runs every call as a real process to cross-check both modes.
 
 The installer test for native skill discovery uses OMP when available. The extension tests require its Bun dependencies; install them with `bun install --cwd extensions/factory-trace --frozen-lockfile --ignore-scripts` if needed.
 

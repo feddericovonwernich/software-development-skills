@@ -8,6 +8,7 @@ import unittest
 import yaml
 
 import factory_process
+from testkit.rules import process_policy
 from test_factory_cli import FACTORY, project
 
 
@@ -186,6 +187,7 @@ class FactoryBootstrapTest(unittest.TestCase):
         self.system.symlink_to(original, target_is_directory=True)
         self.bootstrap('init', '--reuse-root', ok=False)
 
+    @process_policy.real_processes('crash-injection')
     def test_publication_failure_removes_only_new_directories(self):
         self.bootstrap('init', ok=False, fault='interrupt')
         self.assertFalse(self.folder.exists())
@@ -196,6 +198,7 @@ class FactoryBootstrapTest(unittest.TestCase):
         self.assertFalse(self.folder.exists())
         self.assertEqual(self.snapshot(self.app), before)
 
+    @process_policy.real_processes('crash-injection')
     def test_publication_race_preserves_other_writer_and_cleans_staging(self):
         report = self.bootstrap('init', ok=False, fault='race')
         note = self.folder / 'project.md'

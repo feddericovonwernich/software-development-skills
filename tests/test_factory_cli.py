@@ -12,6 +12,8 @@ from unittest.mock import patch
 
 import yaml
 
+from testkit.rules import process_policy
+
 
 FACTORY = Path(__file__).resolve().parents[1] / 'bin/factory'
 PROJECT = '''---
@@ -39,6 +41,7 @@ def project(root: Path, slug='demo') -> Path:
     return folder
 
 
+@process_policy.real_processes('entry-point')
 class FactoryCliTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix='factory cli ')

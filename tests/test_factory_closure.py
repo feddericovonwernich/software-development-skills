@@ -7,6 +7,7 @@ import sys
 import yaml
 
 import factory_process
+from testkit.rules import process_policy
 from test_factory_handoff import HandoffFixture, digest, metadata
 from test_factory_cli import FACTORY
 from test_factory_vault import TICKET, INTAKE, ticket_project
@@ -1690,6 +1691,7 @@ class FactoryClosureTest(HandoffFixture):
         self.gate(c, 1)
         self.check('full', [a, t, c], publish=False, status=1)
 
+    @process_policy.real_processes('concurrency')
     def test_cross_round_writer_reservation_is_atomic(self):
         architecture = self.review('architecture')
         self.review('tests')
@@ -2134,6 +2136,7 @@ class FactoryClosureTest(HandoffFixture):
         self.block = ('assignment', 'block-ticket', self.record, '--attempt', '1', '--body', self.block_body)
         return planning, ticket, original, blocked, outcome, assignment, transition
 
+    @process_policy.real_processes('crash-injection')
     def test_block_ticket_links_report_first_and_recovers_interrupted_publications(self):
         _, ticket, original, report, outcome, _, _ = self.blocked_factory()
         brief = self.delivery / 'ticket-run.md'

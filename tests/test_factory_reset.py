@@ -8,6 +8,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
+from testkit.rules import process_policy
 import test_factory_cli
 from test_factory_continuity import StructuredHerdr, agent, bind
 from test_factory_handoff import digest, metadata
@@ -199,6 +200,7 @@ class ResetTest(StructuredHerdr, unittest.TestCase):
         self.cli(*self.apply, status=1, violation='reset_stale')
         self.assertEqual(self.objective()['retry']['round'], 1)
 
+    @process_policy.real_processes('crash-injection')
     def test_interrupted(self):
         self.request()
         self.answer()

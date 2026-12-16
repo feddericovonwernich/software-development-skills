@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
+from testkit.rules import process_policy
 import test_factory_cli
 import test_factory_journal
 from test_factory_continuity import StructuredHerdr, agent, bind
@@ -62,6 +63,7 @@ class UnfinishedTest(StructuredHerdr, unittest.TestCase):
         self.shell = dict(pane_id='w3:p1', workspace_id='w3', process_info=dict(
             pane_id='w3:p1', shell_pid=44, foreground_process_group_id=44, foreground_processes=[dict(pid=44)]))
 
+    @process_policy.real_processes('concurrency')
     def test_vf105(self):
         f = self.f
         original = agent('w2:p1', self.session, 'original', 'idle', f.worktree)

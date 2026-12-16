@@ -10,6 +10,7 @@ import unittest
 import yaml
 
 import factory_process
+from testkit.rules import process_policy
 from test_factory_cli import FACTORY, project
 
 
@@ -118,6 +119,7 @@ class FactoryAllocationTest(unittest.TestCase):
                 self.assertIn(f'{label} ID: {identifier}', body)
                 self.assertIn(section, body)
 
+    @process_policy.real_processes('concurrency')
     def test_pi_allocation_serializes_feedback_and_authorized_template_is_ready(self):
         from test_factory_vault import INTAKE, SOURCE, TICKET
         evidence = self.root / 'pi.json'
@@ -157,6 +159,7 @@ class FactoryAllocationTest(unittest.TestCase):
         self.create('T')
         self.assertEqual(self.note.read_bytes(), raw.replace(b'T: 1  #', b'T: 2  #'))
 
+    @process_policy.real_processes('concurrency')
     def test_concurrent_allocations_do_not_lose_counter_updates(self):
         codes = ('T', 'E', None, 'T', None, 'E')
         with ThreadPoolExecutor(max_workers=len(codes)) as pool:
@@ -167,6 +170,7 @@ class FactoryAllocationTest(unittest.TestCase):
         self.assertEqual(metadata['nextTicketNumbers'], {'T': 3, 'E': 3, 'PI': 1})
         self.assertEqual(metadata['nextIntakeNumber'], 3)
 
+    @process_policy.real_processes('crash-injection')
     def test_post_publication_counter_failure_recovers_from_inventory(self):
         interrupt = """
 import runpy, sys

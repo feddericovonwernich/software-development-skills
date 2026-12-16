@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 from unittest.mock import patch
 
+from testkit.rules import process_policy
 import test_factory_cli
 import test_factory_execution
 from test_factory_continuity import agent, bind
@@ -179,6 +180,7 @@ class ReviewTransitionTest(ReviewFixture):
         token = self.resolve('replace')['token']
         return ('dispatch', 'reserve', self.current['dispatch'], '--digest', self.current['sha256'], '--review-token', token)
 
+    @process_policy.real_processes('concurrency')
     def test_vf097(self):
         args = self.replacement()
         cmd = [test_factory_cli.FACTORY, '--root', self.root, *args]
@@ -190,6 +192,7 @@ class ReviewTransitionTest(ReviewFixture):
         self.assertEqual(actual['execution_id'], winner['execution_id'])
         self.assertEqual(actual['state'], 'reserved')
 
+    @process_policy.real_processes('crash-injection')
     def test_vf098(self):
         args = self.replacement()
         claim = Path(self.current['dispatch'] + '.launch.json')
