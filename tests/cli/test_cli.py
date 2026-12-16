@@ -12,6 +12,7 @@ from unittest.mock import patch
 import yaml
 
 from guards.rules.tests import process_policy
+from support import ROOT
 from support.cli import FACTORY, PROJECT, project
 
 
@@ -143,11 +144,24 @@ class FactoryHomeTest(unittest.TestCase):
     def test_factory_files_resolve_from_core_home(self):
         # guards/rules/code/layout.py keeps every other module from anchoring paths on __file__.
         with patch.object(sys, 'path', [str(FACTORY.parent), *sys.path]):
-            from factorylib.core import HOME
+            from factorylib import core
             from factorylib.recovery.retry import _upgrade_model
-        self.assertEqual(HOME, FACTORY.parent.parent)
-        models = json.loads((FACTORY.parent / 'factory-models.json').read_text())
+        self.assertEqual(core.HOME, FACTORY.parent.parent)
+        models = json.loads(core.resource('bin/factory-models.json').read_text())
         self.assertEqual(_upgrade_model(), models['retryUpgradeModel'])
+
+    def test_resources_resolve_in_an_installation_and_a_checkout(self):
+        with patch.object(sys, 'path', [str(FACTORY.parent), *sys.path]):
+            from factorylib import core
+        if FACTORY == ROOT / 'src/bin/factory':
+            self.assertEqual(core.CHECKOUT_RESOURCES, ROOT / 'resources')
+        installed = Path('/project/.software-factory')
+        with patch.object(core, 'HOME', installed), patch.object(core, 'CHECKOUT_RESOURCES', None):
+            self.assertEqual(core.resource('bin/factory-models.json'), installed / 'bin/factory-models.json')
+            self.assertEqual(core.resource('skills/a/SKILL.md'), installed / 'skills/a/SKILL.md')
+        with patch.object(core, 'CHECKOUT_RESOURCES', ROOT / 'resources'):
+            self.assertEqual(core.resource('bin/factory-models.json'), ROOT / 'resources/factory-models.json')
+            self.assertEqual(core.resource('skills/a/SKILL.md'), ROOT / 'resources/skills/a/SKILL.md')
 
 
 def load_cli():

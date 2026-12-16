@@ -1,57 +1,173 @@
-"""Rules that keep the repository's top-level folders to the one thing each is for."""
+"""Rules that keep the repository's folders to the one thing each is for."""
 import ast
 import os
+import re
 
 from .._rule import Rule
 
-# Data the installed CLI reads from beside itself, with the reason it lives in bin/.
-BIN_DATA = {
-    'factory-models.json': 'startup and retry models, read at .software-factory/bin/ by installed factories',
+INSTALLER = 'src/bin/install-software-factory'
+# Everything at the top level besides dot-folders such as .agent/ and .github/, with what it holds.
+TOP_LEVEL = {
+    'src': 'code: the factory programs and factorylib, the trace extension and the external verifier',
+    'resources': 'what installations receive besides code: skills, guides, deployment configuration, '
+                 'vault policies and models',
+    'tests': 'the tests of the factory itself',
+    'guards': 'deterministic rules, their runner, tests and history',
+    'README.md': 'installation and use',
+    'AGENTS.md': 'the guide for agents working in this repository',
 }
+# Code in src/ that installations never receive, with the reason.
+UNSHIPPED_CODE = {'verification': 'the external verifier drives installed factories from a development checkout'}
+# Skill collections in resources/skills/, all installed. Skills only for agents working on this
+# repository live in .agent/skills/.
+SHIPPED_SKILLS = {'software-development'}
+
+
+def _literals(installer, *names):
+    found = {}
+    for node in ast.walk(ast.parse(installer.read_text())):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if getattr(target, 'id', None) in names:
+                    found[target.id] = (node.lineno, ast.literal_eval(node.value))
+    return found
+
+
+def source_layout(context):
+    """Code in src/, shipped resources in resources/, repository-only skills in .agent/skills/."""
+    root = context.root
+    for path in sorted(root.iterdir()):
+        if not path.name.startswith('.') and path.name not in TOP_LEVEL and path.name != '__pycache__':
+            yield path, 1, ('the top level holds only ' + ', '.join(sorted(TOP_LEVEL)) + ' and dot-folders: put code '
+                            'in src/, what installations receive in resources/ (mapped by SOURCES in '
+                            f'{INSTALLER}), and skills for agents working on this repository in .agent/skills/')
+    installer = root / INSTALLER
+    if not installer.is_file():
+        return
+    tables = _literals(installer, 'SOURCES', 'SOURCE_FILES')
+    if set(tables) != {'SOURCES', 'SOURCE_FILES'}:
+        yield installer, 1, 'the installer no longer defines SOURCES and SOURCE_FILES; update source-layout'
+        return
+    shipped = {*tables['SOURCES'][1].values(), *tables['SOURCE_FILES'][1]}
+    for folder, unshipped in (('src', UNSHIPPED_CODE), ('resources', {})):
+        if not (root / folder).is_dir():
+            continue
+        for path in sorted((root / folder).iterdir()):
+            name = f'{folder}/{path.name}'
+            if name not in shipped and path.name not in unshipped and path.name != '__pycache__':
+                yield path, 1, (f'{folder}/ holds only what SOURCES and SOURCE_FILES in {INSTALLER} ship'
+                                + (' and UNSHIPPED_CODE' if unshipped else '') + ': map it in the installer, or '
+                                'move it; repository-only agent skills go in .agent/skills/')
+    skills = root / 'resources/skills'
+    if skills.is_dir():
+        for path in sorted(skills.iterdir()):
+            if path.name not in SHIPPED_SKILLS:
+                yield path, 1, ('every installation receives resources/skills/: put skills for agents working on '
+                                'this repository in .agent/skills/, or add a shipped collection to SHIPPED_SKILLS')
+
+
+# A shipped resource reached from the runtime root: right in an installation, wrong in a checkout.
+ROOT_RESOURCE = re.compile(r'''(HOME\s*/\s*['"]|\$root/|\$\{root\}/?)(skills|deploy|docs|bin/factory-models\.json)\b''')
+# The resolvers' own definitions: the installed branch of each names the runtime root.
+RESOLVER_DEFINITION = re.compile(r'^\s*(const\s+)?(resources|models)\s*=')
+RESOLVERS = 'core.resource() in factorylib, $resources or $models in src/bin/ scripts, resources or models in the extension'
+
+
+def resources_through_resolver(context):
+    """Code reaches shipped resources through the one resolver of its language, never the runtime root."""
+    src = context.root / 'src'
+    files = [path for path in sorted((src / 'bin').rglob('*')) if path.is_file() and path.suffix in ('', '.py')]
+    files += [path for path in sorted((src / 'extensions').glob('*/*.ts')) if not path.name.endswith('.test.ts')]
+    for path in files:
+        if path.name == 'install-software-factory' or '__pycache__' in path.parts:
+            continue
+        for number, line in enumerate(path.read_text(errors='replace').splitlines(), 1):
+            if ROOT_RESOURCE.search(line) and not RESOLVER_DEFINITION.match(line):
+                yield path, number, ('installations keep resources beside the code, a checkout keeps them in '
+                                     f'resources/: reach them through {RESOLVERS}')
 
 
 def bin_holds_programs(context):
-    """bin/ holds executables, factorylib and listed runtime data; configuration goes to deploy/."""
-    folder = context.root / 'bin'
+    """src/bin/ holds executables and factorylib; data and configuration go to resources/."""
+    folder = context.root / 'src/bin'
     if not folder.is_dir():
         return
     for path in sorted(folder.iterdir()):
-        if path.name in BIN_DATA or path.name == '__pycache__':
+        if path.name == '__pycache__':
             continue
         if path.is_dir():
             if path.name != 'factorylib':
-                yield path, 1, 'bin/ holds programs: put code in bin/factorylib/ and configuration in deploy/'
+                yield path, 1, 'src/bin/ holds programs: put code in src/bin/factorylib/ and configuration in resources/deploy/'
         elif not os.access(path, os.X_OK):
-            yield path, 1, ('bin/ holds executables: put configuration in deploy/, or list runtime data the '
-                            'installed CLI reads from bin/ in BIN_DATA with its reason')
-
-
-def _guides(installer):
-    for node in ast.walk(ast.parse(installer.read_text())):
-        if isinstance(node, ast.Assign) and any(getattr(target, 'id', None) == 'GUIDES' for target in node.targets):
-            return node.lineno, ast.literal_eval(node.value)
-    return 1, None
+            yield path, 1, ('src/bin/ holds executables: put configuration in resources/deploy/ and other data '
+                            f'in resources/, mapped to its installed path by SOURCE_FILES in {INSTALLER}')
 
 
 def docs_are_installed_guides(context):
-    """docs/ holds only the guides the installer ships; plans and audits do not belong in the repository."""
-    installer = context.root / 'bin/install-software-factory'
-    docs = context.root / 'docs'
+    """resources/docs/ holds only the guides the installer ships; plans and audits do not belong in the repository."""
+    installer = context.root / INSTALLER
+    docs = context.root / 'resources/docs'
     if not installer.is_file() or not docs.is_dir():
         return
-    line, guides = _guides(installer)
+    guides = _literals(installer, 'GUIDES').get('GUIDES')
     if guides is None:
-        yield installer, line, 'the installer no longer defines GUIDES; update docs-are-installed-guides'
+        yield installer, 1, 'the installer no longer defines GUIDES; update docs-are-installed-guides'
         return
     for path in sorted(docs.rglob('*')):
-        if path.is_file() and path.relative_to(context.root).as_posix() not in guides:
-            yield path, 1, ('docs/ holds only guides the installer ships (GUIDES in bin/install-software-factory). '
+        if path.is_file() and 'docs/' + path.relative_to(docs).as_posix() not in guides[1]:
+            yield path, 1, (f'resources/docs/ holds only guides the installer ships (GUIDES in {INSTALLER}). '
                             'Add it to GUIDES if installed factories need it; put contributor guidance in '
                             'AGENTS.md or a skill; keep plans and audits in the PR or issue that uses them')
 
 
+def agent_skills_discoverable(context):
+    """Every skill in .agent/skills/ has a SKILL.md and an OMP link in .omp/skills/; every link resolves to one."""
+    skills, links = context.root / '.agent/skills', context.root / '.omp/skills'
+    names = {path.name for path in skills.iterdir() if path.is_dir()} if skills.is_dir() else set()
+    for name in sorted(names):
+        link = links / name
+        if not (skills / name / 'SKILL.md').is_file():
+            yield skills / name, 1, 'a skill folder in .agent/skills/ needs a SKILL.md'
+        if not link.is_symlink() or os.readlink(link) != f'../../.agent/skills/{name}':
+            yield link, 1, (f'agents working on this repository discover .agent/skills/{name} through OMP: link it '
+                            f'with `ln -s ../../.agent/skills/{name} .omp/skills/{name}`')
+    if links.is_dir():
+        for link in sorted(links.iterdir()):
+            if link.name not in names:
+                yield link, 1, ('.omp/skills/ links only to skills in .agent/skills/; this one is stale or points '
+                                'elsewhere: remove it, or move its skill to .agent/skills/')
+
+
+LINK = re.compile(r'\]\(([^)\s]+)\)')
+# Dot-folders that hold documentation; the rest hold tool state and local evidence.
+DOCUMENTED_DOT_FOLDERS = {'.agent', '.github'}
+
+
+def relative_links_resolve(context):
+    """Every relative Markdown link in the repository's documentation points at a file or folder that exists."""
+    for path in sorted(context.root.rglob('*.md')):
+        parts = path.relative_to(context.root).parts
+        if 'node_modules' in parts or any(p.startswith('.') and p not in DOCUMENTED_DOT_FOLDERS for p in parts[:-1]):
+            continue
+        for number, line in enumerate(path.read_text(errors='replace').splitlines(), 1):
+            for match in LINK.finditer(line):
+                target = match.group(1).split('#', 1)[0]
+                if target and not re.match(r'[a-z][a-z0-9+.-]*:', target) and not target.startswith('/') \
+                        and not os.path.lexists(path.parent / target):
+                    yield path, number, (f'links to {target}, which does not exist: a move left it behind. Point it '
+                                         'at the new location, relative to this file')
+
+
 RULES = (
-    Rule('bin-holds-programs', 'code', 'configuration and other non-executable files in bin/', bin_holds_programs),
-    Rule('docs-are-installed-guides', 'code', 'documents in docs/ that the installer does not ship',
+    Rule('source-layout', 'code', 'top-level folders besides src/, resources/, tests/ and guards/; unshipped '
+         'files in resources/; repository-only skills among shipped ones', source_layout),
+    Rule('resources-through-resolver', 'code', 'shipped resources reached from the runtime root',
+         resources_through_resolver),
+    Rule('agent-skills-discoverable', 'code', 'repository skills without an OMP link, and stale or foreign links '
+         'in .omp/skills/', agent_skills_discoverable),
+    Rule('relative-links-resolve', 'code', 'relative Markdown links to files or folders that do not exist',
+         relative_links_resolve),
+    Rule('bin-holds-programs', 'code', 'configuration and other non-executable files in src/bin/', bin_holds_programs),
+    Rule('docs-are-installed-guides', 'code', 'documents in resources/docs/ that the installer does not ship',
          docs_are_installed_guides),
 )

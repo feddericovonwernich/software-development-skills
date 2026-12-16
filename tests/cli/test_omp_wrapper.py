@@ -8,7 +8,7 @@ import unittest
 
 from support import ROOT
 
-WRAPPER = ROOT / 'bin/software-factory-omp'
+WRAPPER = ROOT / 'src/bin/software-factory-omp'
 VALID = """\
 OTEL_EXPORTER_OTLP_TRACES_ENDPOINT='http://localhost:3037/api/public/otel/v1/traces'
 OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Basic%20c2VjcmV0,x-langfuse-ingestion-version=4'

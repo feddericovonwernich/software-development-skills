@@ -2,35 +2,39 @@
 
 This repository contains reusable software-development skills and a local software factory that coordinates OMP agents through Herdr. See [README.md](README.md) for installation, updates, startup, and Langfuse access.
 
-Before changing the factory or diagnosing a blocker, read the [Software Factory Engineering Constitution](skills/software-development/software-factory-orchestrator/references/engineering-constitution.md). Keep judgment with people and models. Move repeatable mechanics into shared tooling, enforce invariants and design safe recovery rather than relying on longer prompts.
+Before changing the factory or diagnosing a blocker, read the [Software Factory Engineering Constitution](resources/skills/software-development/software-factory-orchestrator/references/engineering-constitution.md). Keep judgment with people and models. Move repeatable mechanics into shared tooling, enforce invariants and design safe recovery rather than relying on longer prompts.
 
-**External verifier:** before planning, conducting, resuming or diagnosing live factory verification, always load [software-factory-verification](skills/factory-maintenance/software-factory-verification/SKILL.md), including after compaction or session replacement. Work from this development checkout, not the customer repository.
+**External verifier:** before planning, conducting, resuming or diagnosing live factory verification, always load [software-factory-verification](.agent/skills/software-factory-verification/SKILL.md), including after compaction or session replacement. Work from this development checkout, not the customer repository.
 
 ## Where to look
 
-- `skills/software-development/`: canonical skills, with each skill's `SKILL.md` and supporting templates or references.
-- `skills/software-development/sdlc-orchestrator/workflow.md`: shared ticket-delivery workflow and review gates used by both SDLC orchestrators. Keep this the single workflow source of truth.
-- `skills/software-development/software-factory-orchestrator/SKILL.md`: factory-level intake and ticket coordination.
-- `skills/software-development/sdlc-herdr-orchestrator/SKILL.md`: ticket delivery using Herdr; `sdlc-orchestrator/SKILL.md` is the runtime-agnostic entry point.
-- `obsidian-vault/tickets-system/`: requirements and ticket constitutions and templates. `obsidian-vault/docs/` contains the project documentation guide.
-- `bin/install-software-factory`, `bin/start-software-factory`, and `bin/software-factory-omp`: installation and updates, factory startup, and the OMP telemetry wrapper.
-- `extensions/factory-trace/`: Herdr-spawn tools and OpenTelemetry context propagation. `deploy/` holds the configuration the installer ships with them: `deploy/langfuse/compose.yml` defines local Langfuse, and `deploy/omp/` holds the OMP wrapper's telemetry and fresh-reviewer overlays. `bin/` holds only programs, `factorylib/` and `factory-models.json`.
-- `bin/factory` and `bin/factorylib/`: JSON CLI and command modules. Use `./bin/factory --root CHECKOUT …` in source or `./.software-factory/bin/factory --root CHECKOUT …` after installation. Keep `bin/factory-run-layout` authoritative for pinned run paths.
+The repository has four homes: `src/` for code, `resources/` for what installations receive besides code, `.agent/skills/` for skills that only serve agents working on this repository, and `tests/` and `guards/` for checks. Installations keep one flat layout: `src/bin/` installs as `.software-factory/bin/`, `resources/skills/` as `.software-factory/skills/`, `resources/obsidian-vault/` as the project's `obsidian-vault/`, and so on (`SOURCES` in `src/bin/install-software-factory`).
+
+- `resources/skills/software-development/`: canonical skills, with each skill's `SKILL.md` and supporting templates or references. Every installation receives them.
+- `resources/skills/software-development/sdlc-orchestrator/workflow.md`: shared ticket-delivery workflow and review gates used by both SDLC orchestrators. Keep this the single workflow source of truth.
+- `resources/skills/software-development/software-factory-orchestrator/SKILL.md`: factory-level intake and ticket coordination.
+- `resources/skills/software-development/sdlc-herdr-orchestrator/SKILL.md`: ticket delivery using Herdr; `sdlc-orchestrator/SKILL.md` is the runtime-agnostic entry point.
+- `resources/obsidian-vault/tickets-system/`: requirements and ticket constitutions and templates. `resources/obsidian-vault/docs/` contains the project documentation guide.
+- `resources/deploy/`: configuration the installer ships: `langfuse/compose.yml` defines local Langfuse, and `omp/` holds the OMP wrapper's telemetry and fresh-reviewer overlays. `resources/factory-models.json` holds the startup and retry models, installed at `.software-factory/bin/factory-models.json`.
+- `.agent/skills/`: skills for agents working on this repository, never installed: [software-factory-verification](.agent/skills/software-factory-verification/SKILL.md), [decision-ownership-review](.agent/skills/decision-ownership-review/SKILL.md) and [deterministic-guards](.agent/skills/deterministic-guards/SKILL.md). Each is linked from `.omp/skills/` so OMP sessions here discover it.
+- `src/bin/install-software-factory`, `src/bin/start-software-factory`, and `src/bin/software-factory-omp`: installation and updates, factory startup, and the OMP telemetry wrapper. `src/bin/` holds only programs and `factorylib/`.
+- `src/extensions/factory-trace/`: Herdr-spawn tools and OpenTelemetry context propagation.
+- `src/bin/factory` and `src/bin/factorylib/`: JSON CLI and command modules. Use `./src/bin/factory --root CHECKOUT …` in source or `./.software-factory/bin/factory --root CHECKOUT …` after installation. Keep `src/bin/factory-run-layout` authoritative for pinned run paths.
   - `factorylib/commands.py` maps each `factory` command to its module. A public module in a domain package is a command named after it; `_`-prefixed modules are shared internals.
   - Domain packages: `planning/` (projects, intakes, tickets, questions, docs), `delivery/` (runs, rounds, dispatches, assignments, scheduling, writer authority), `handoffs/` (artifacts, evidence, submissions, publication, accepted handoffs), `review/` (bindings, gates, verdicts, closure), `recovery/` (objectives, retries, holds, continuity, resets, orphaned work) and `integrations/` (Herdr runtime, OMP upgrades, Git, telemetry).
-  - The top level holds only shared foundations: `core.py` (results, failures, `HOME`), `_layout.py` and `_records.py`. Resolve factory files from `core.HOME`, not `__file__` depth. Installed updaters require `factorylib/core.py` to stay at this path.
-- [Closure checks](docs/factory-closure.md) and [handoff records](docs/factory-records.md) are installed under `.software-factory/docs/`. `docs/` holds only guides the installer ships; plans and audits belong in their PR or issue. Structural success never substitutes for judgment or authorization.
-- `tests/`: Python CLI, workflow, installation and wrapper tests, in one package per factorylib domain (`tests/delivery/test_dispatch.py` tests `factorylib/delivery`'s `dispatch` command) plus `cli/` for entry points and the installer, `harness/` for the test harness and `verify/` for `factory-verify`. Shared fixtures and helpers live in `tests/support/`; test modules import from there, never from each other, and resolve repository paths from `support.ROOT`. Extension tests and the review report (`report.ts`) live in `extensions/factory-trace/`.
-- `bin/factory-verify` and `verification/`: the external verifier, never installed. The exercise framework (`core`, `exercise`, `live`, `delivery`, `acceptance`, `report`, `controlled`) sits at the top of `verification/`; live scenarios, each registered in `exercise.SCENARIOS`, live in `verification/scenarios/`, and offline generators of historical predecessor state in `verification/fixtures/`. Shared helpers live in `processes.py` (Git, Herdr and other commands) and `qualify.py` (checks that a run qualifies); a module uses only another module's public names.
+  - The top level holds only shared foundations: `core.py` (results, failures, `HOME`, `resource`), `_layout.py` and `_records.py`. Resolve code from `core.HOME`, not `__file__` depth, and shipped resources with `core.resource('skills/…')`, which finds them in an installation and in a checkout. The bash scripts use `$resources` and `$models`, the extension `resources` and `models`. Installed updaters require `factorylib/core.py` to stay at this path.
+- [Closure checks](resources/docs/factory-closure.md) and [handoff records](resources/docs/factory-records.md) are installed under `.software-factory/docs/`. `resources/docs/` holds only guides the installer ships; plans and audits belong in their PR or issue. Structural success never substitutes for judgment or authorization.
+- `tests/`: Python CLI, workflow, installation and wrapper tests, in one package per factorylib domain (`tests/delivery/test_dispatch.py` tests `factorylib/delivery`'s `dispatch` command) plus `cli/` for entry points and the installer, `harness/` for the test harness and `verify/` for `factory-verify`. Shared fixtures and helpers live in `tests/support/`; test modules import from there, never from each other, and resolve repository paths from `support.ROOT`. Extension tests and the review report (`report.ts`) live in `src/extensions/factory-trace/`.
+- `src/bin/factory-verify` and `src/verification/`: the external verifier, never installed. The exercise framework (`core`, `exercise`, `live`, `delivery`, `acceptance`, `report`, `controlled`) sits at the top of `src/verification/`; live scenarios, each registered in `exercise.SCENARIOS`, live in `scenarios/`, and offline generators of historical predecessor state in `fixtures/`. Shared helpers live in `processes.py` (Git, Herdr and other commands) and `qualify.py` (checks that a run qualifies); a module uses only another module's public names.
 - `guards/`: deterministic rules that keep slop out of tests and factory code, the runner that enforces them, and [their history](guards/HISTORY.md).
 
 ## Decision ownership gate
 
-Before designing a workflow transition and independently before approving changes to authority, recovery, eligibility or publication, load [decision-ownership-review](skills/factory-maintenance/decision-ownership-review/SKILL.md). Include its verdict and equivalent-input evidence in the review. Resolve competing policy implementations before approval.
+Before designing a workflow transition and independently before approving changes to authority, recovery, eligibility or publication, load [decision-ownership-review](.agent/skills/decision-ownership-review/SKILL.md). Include its verdict and equivalent-input evidence in the review. Resolve competing policy implementations before approval.
 
 ## Deterministic guards
 
-On all work in this repository, keep [deterministic-guards](skills/factory-maintenance/deterministic-guards/SKILL.md) in mind. When you fix slop, an agent-made pattern a machine could have refused, add a guard rule in `guards/rules/` in the same change and record it in [guards/HISTORY.md](guards/HISTORY.md). Never weaken or bypass a guard to make a change pass.
+On all work in this repository, keep [deterministic-guards](.agent/skills/deterministic-guards/SKILL.md) in mind. When you fix slop, an agent-made pattern a machine could have refused, add a guard rule in `guards/rules/` in the same change and record it in [guards/HISTORY.md](guards/HISTORY.md). Never weaken or bypass a guard to make a change pass.
 
 ## Checks
 
@@ -39,22 +43,22 @@ From the source root with Python 3.11+ and PyYAML, run the checks relevant to th
 ```sh
 python3 guards/run.py
 python3 guards/run.py review.test_closure delivery
-bash -n bin/start-software-factory
-bash -n bin/software-factory-omp
-(cd extensions/factory-trace && bun test)
+bash -n src/bin/start-software-factory
+bash -n src/bin/software-factory-omp
+(cd src/extensions/factory-trace && bun test)
 ```
 
 CI (`.github/workflows/tests.yml`) runs the same checks on every pull request and every push to `main`, on Python 3.11 and 3.12.
 
-`tests/` holds the tests of the factory itself; `python3 -m unittest discover -s tests -p 'test_*.py'` still runs them serially, without the guards. `guards/` holds every deterministic rule and its tooling: the runner, the rules (`guards/rules/tests/` for how tests are written, `guards/rules/code/` for factory code), their tests (`guards/tests/`) and [their history](guards/HISTORY.md). A breach fails the run, names the rule and says how to comply. The rules tests most often meet:
+`tests/` holds the tests of the factory itself; `PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_*.py'` still runs them serially, without the guards. `guards/` holds every deterministic rule and its tooling: the runner, the rules (`guards/rules/tests/` for how tests are written, `guards/rules/code/` for factory code), their tests (`guards/tests/`) and [their history](guards/HISTORY.md). A breach fails the run, names the rule and says how to comply. The rules tests most often meet:
 
-- No real `bin/factory` processes. Call the CLI through `tests/support/factory_process.py`: `factory_process.run` behaves like `subprocess.run` but runs `bin/factory` (or an installed copy) inside the test process, several times faster, and `factory_process.routed(module)` sends a helper module's calls through it. Calls from other threads already use real processes. Where the process is the subject, declare it with `@process_policy.real_processes(reason)`, for `entry-point`, `concurrency`, `crash-injection` or `equivalence`.
+- No real `src/bin/factory` processes. Call the CLI through `tests/support/factory_process.py`: `factory_process.run` behaves like `subprocess.run` but runs `src/bin/factory` (or an installed copy) inside the test process, several times faster, and `factory_process.routed(module)` sends a helper module's calls through it. Calls from other threads already use real processes. Where the process is the subject, declare it with `@process_policy.real_processes(reason)`, for `entry-point`, `concurrency`, `crash-injection` or `equivalence`.
 - No installed `herdr`, `omp`, `docker`, `gh` or `curl`: put a stub first on `PATH` in a temporary directory, or declare `@process_policy.external_tools(name, reason=...)`.
 - At most 200 CLI calls per test, or a declared `@process_policy.cli_budget(calls, reason=...)`.
 
 Declarations go on the test method or its class (`from guards.rules.tests import process_policy`). `FACTORY_TESTS_SUBPROCESS=1 python3 guards/run.py` runs every call as a real process to cross-check both modes.
 
-The installer test for native skill discovery uses OMP when available. The extension tests require its Bun dependencies; install them with `bun install --cwd extensions/factory-trace --frozen-lockfile --ignore-scripts` if needed.
+The installer test for native skill discovery uses OMP when available. The extension tests require its Bun dependencies; install them with `bun install --cwd src/extensions/factory-trace --frozen-lockfile --ignore-scripts` if needed.
 
 ## Operational boundaries
 

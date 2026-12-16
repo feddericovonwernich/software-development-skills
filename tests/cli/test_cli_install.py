@@ -60,7 +60,7 @@ class FactoryCliInstallTest(unittest.TestCase):
                 return result.stdout
 
             inspect = ('--root', target, 'project', 'inspect', 'orchard')
-            expected = json.loads(command(REPO / 'bin/factory', *inspect))
+            expected = json.loads(command(REPO / 'src/bin/factory', *inspect))
             self.assertIs(expected['ok'], True)
             self.assertEqual(expected['violations'], [])
             installed = target / '.software-factory/bin'
@@ -72,7 +72,7 @@ class FactoryCliInstallTest(unittest.TestCase):
                 self.assertEqual(metadata.read_bytes(), PROJECT)
                 self.assertEqual(notes.read_bytes(), b'Local notes\n')
 
-            command(REPO / 'bin/install-software-factory', 'install', target, '--source', REPO)
+            command(REPO / 'src/bin/install-software-factory', 'install', target, '--source', REPO)
             check_installation()
 
             cli = installed / 'factory'
@@ -99,10 +99,10 @@ class FactoryCliInstallTest(unittest.TestCase):
 
             # Change the executable in a disposable source so update cannot be a no-op.
             source = root / 'updated source'
-            for asset in ('bin', 'deploy', 'docs', 'extensions', 'skills', 'obsidian-vault'):
+            for asset in ('src/bin', 'src/extensions', 'resources'):
                 shutil.copytree(REPO / asset, source / asset,
                                 ignore=shutil.ignore_patterns('node_modules', '__pycache__'))
-            updated = source / 'bin/factory'
+            updated = source / 'src/bin/factory'
             with updated.open('ab') as script:
                 script.write(b'\n# Updated local release\n')
             command(installed / 'install-software-factory', 'update', '--source', source)
@@ -110,7 +110,7 @@ class FactoryCliInstallTest(unittest.TestCase):
             check_installation()
             for guide in ('factory-closure.md', 'factory-records.md'):
                 self.assertEqual((installed.parent / 'docs' / guide).read_bytes(),
-                                 (source / 'docs' / guide).read_bytes())
+                                 (source / 'resources/docs' / guide).read_bytes())
             self.assertEqual(created.read_bytes(), edited)
             garden = json.loads(command(cli, 'project', 'inspect', 'garden', cwd=target))['data']
             self.assertEqual(garden['projectKey'], 'GDN')

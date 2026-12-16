@@ -10,7 +10,7 @@ import unittest
 from support import ROOT
 
 
-HELPER = ROOT / 'bin/factory-run-layout'
+HELPER = ROOT / 'src/bin/factory-run-layout'
 
 
 RUN = "r-test"

@@ -9,7 +9,7 @@ from support.inspection import InspectionFixture
 
 class DocsValidationTest(InspectionFixture):
     def test_architecture_templates_validate_service_references_and_headings(self):
-        templates = ROOT / 'skills/software-development/project-architecture-design/references/templates'
+        templates = ROOT / 'resources/skills/software-development/project-architecture-design/references/templates'
         docs = self.root / 'obsidian-vault/docs/demo'
         docs.mkdir(parents=True)
         service = self.base / 'service'

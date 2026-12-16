@@ -34,7 +34,7 @@ from unittest.mock import patch
 
 from support import ROOT
 
-FACTORY = ROOT / 'bin/factory'
+FACTORY = ROOT / 'src/bin/factory'
 _SUPPORTED = {'cwd', 'env', 'capture_output', 'stdout', 'stderr', 'text', 'timeout', 'check'}
 _LOADED = OrderedDict()  # installation identity -> (bin/factory module, its factorylib modules)
 _KEEP = 8

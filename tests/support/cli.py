@@ -6,7 +6,7 @@ from support import ROOT
 
 # factory-verify runs controlled cases against an installed candidate by setting this
 # before any test module is imported; everything else tests the source checkout.
-FACTORY = Path(os.environ.get('FACTORY_TESTS_CLI') or ROOT / 'bin/factory')
+FACTORY = Path(os.environ.get('FACTORY_TESTS_CLI') or ROOT / 'src/bin/factory')
 
 
 PROJECT = '''---

@@ -153,7 +153,7 @@ Scenario: Show local count
 
 def ticket_project(root):
     folder = project(root)
-    templates = ROOT / 'obsidian-vault/tickets-system/templates'
+    templates = ROOT / 'resources/obsidian-vault/tickets-system/templates'
     shutil.copytree(templates, folder.parent / 'templates')
     return folder
 

@@ -10,7 +10,7 @@ import unittest
 from guards import rules
 from guards.rules.tests import process_policy, static
 
-FACTORY = rules.ROOT / 'bin/factory'
+FACTORY = rules.ROOT / 'src/bin/factory'
 
 
 class ProcessPolicyTest(unittest.TestCase):
@@ -131,8 +131,8 @@ class StaticRulesTest(unittest.TestCase):
 
     def test_the_verifier_shares_fixtures_through_support(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        (root / 'verification').mkdir()
-        (root / 'verification/fixture.py').write_text(
+        (root / 'src/verification').mkdir(parents=True)
+        (root / 'src/verification/fixture.py').write_text(
             'def create():\n    from support.reset import ResetFixture\n    from test_factory_reset import ResetTest\n')
         found = [(Path(path).name, line) for path, line, _ in static.fixtures_in_support(rules.Context(root=root))]
         self.assertEqual(found, [('fixture.py', 3)])
@@ -149,9 +149,9 @@ class StaticRulesTest(unittest.TestCase):
     def test_tests_mirror_domains(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         files = {
-            'bin/factorylib/delivery/__init__.py': '',
-            'bin/factorylib/review/__init__.py': '',
-            'bin/factorylib/commands.py': "COMMANDS = {'dispatch': 'delivery.dispatch', 'gate': 'review.gate'}\n",
+            'src/bin/factorylib/delivery/__init__.py': '',
+            'src/bin/factorylib/review/__init__.py': '',
+            'src/bin/factorylib/commands.py': "COMMANDS = {'dispatch': 'delivery.dispatch', 'gate': 'review.gate'}\n",
             'tests/__init__.py': '',
             'tests/test_stray.py': '',
             'tests/support/helpers.py': '',

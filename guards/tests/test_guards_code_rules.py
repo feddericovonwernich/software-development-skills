@@ -1,4 +1,4 @@
-"""The factory code rules, on a copy of bin/factorylib with one defect introduced at a time."""
+"""The factory code rules, on a copy of src/bin/factorylib with one defect introduced at a time."""
 import ast
 from pathlib import Path
 import shutil
@@ -9,13 +9,13 @@ import unittest
 from guards import rules
 from guards.rules.code import layout, locks, repository, verifier
 
-SOURCE = rules.ROOT / 'bin/factorylib'
+SOURCE = rules.ROOT / 'src/bin/factorylib'
 
 
 class CodeRulesTest(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        shutil.copytree(SOURCE, root / 'bin/factorylib', ignore=shutil.ignore_patterns('__pycache__'))
+        shutil.copytree(SOURCE, root / 'src/bin/factorylib', ignore=shutil.ignore_patterns('__pycache__'))
         self.context = rules.Context(root=root)
         self.lib = self.context.factorylib
 
@@ -89,42 +89,94 @@ class RepositoryRulesTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.context = rules.Context(root=self.root)
-        (self.root / 'bin/factorylib').mkdir(parents=True)
-        for name in ('bin/factory', 'bin/install-software-factory'):
+        (self.root / 'src/bin/factorylib').mkdir(parents=True)
+        for name in ('src/bin/factory', 'src/bin/install-software-factory'):
             shutil.copy2(rules.ROOT / name, self.root / name)
-        (self.root / 'bin/factory-models.json').write_text('{}')
-        (self.root / 'docs').mkdir()
+        for name in ('src/extensions/factory-trace', 'src/verification', 'resources/skills/software-development',
+                     'resources/deploy', 'resources/obsidian-vault', 'resources/docs', 'tests', 'guards', '.agent/skills'):
+            (self.root / name).mkdir(parents=True)
+        for name in ('resources/factory-models.json', 'README.md', 'AGENTS.md'):
+            (self.root / name).write_text('{}')
         for guide in ('factory-closure.md', 'factory-records.md'):
-            (self.root / 'docs' / guide).write_text('# Guide\n')
+            (self.root / 'resources/docs' / guide).write_text('# Guide\n')
 
     def breaches(self, rule):
         return [Path(path).relative_to(self.root).as_posix() for path, _, _ in rule(self.context)]
 
-    def test_the_repository_follows_both_rules(self):
-        context = rules.Context()
-        self.assertEqual(list(repository.bin_holds_programs(context)), [])
-        self.assertEqual(list(repository.docs_are_installed_guides(context)), [])
-        self.assertEqual(self.breaches(repository.bin_holds_programs), [])
-        self.assertEqual(self.breaches(repository.docs_are_installed_guides), [])
+    def test_the_repository_follows_every_repository_rule(self):
+        for rule in repository.RULES:
+            with self.subTest(rule=rule.id):
+                self.assertEqual(list(rule.check(rules.Context())), [])
+                self.assertEqual(self.breaches(rule.check), [])
+
+    def test_source_layout(self):
+        for name in ('bin', 'skills', 'src/scripts', 'resources/notes.md', 'resources/skills/factory-maintenance'):
+            (self.root / name).mkdir(parents=True)
+        (self.root / 'NOTES.md').write_text('')
+        (self.root / '.omp').mkdir()
+        self.assertEqual(self.breaches(repository.source_layout), [
+            'NOTES.md', 'bin', 'skills', 'src/scripts', 'resources/notes.md', 'resources/skills/factory-maintenance'])
+        installer = self.root / 'src/bin/install-software-factory'
+        installer.write_text(installer.read_text().replace('SOURCE_FILES = {', 'MAPPED = {', 1))
+        self.assertIn('src/bin/install-software-factory', self.breaches(repository.source_layout))
+
+    def test_resources_through_resolver(self):
+        files = {
+            'src/bin/factorylib/run.py': "template = HOME / 'skills/x.md'\npolicy = resource('skills/x.md')\n",
+            'src/bin/start-software-factory': 'compose=$root/deploy/x.yml\nresources=$root\nwrapper=$root/bin/omp\n',
+            'src/bin/software-factory-omp': 'models=$root/bin/factory-models.json\njq . "$root/bin/factory-models.json"\n',
+            'src/extensions/factory-trace/index.ts': 'const skill = `${root}skills/x`;\nconst resources = root;\n',
+            'src/extensions/factory-trace/index.test.ts': 'const skill = `${root}skills/x`;\n',
+        }
+        for name, source in files.items():
+            (self.root / name).write_text(source)
+        found = [(Path(path).relative_to(self.root).as_posix(), line)
+                 for path, line, _ in repository.resources_through_resolver(self.context)]
+        self.assertEqual(sorted(found), [('src/bin/factorylib/run.py', 1), ('src/bin/software-factory-omp', 2),
+                                         ('src/bin/start-software-factory', 1),
+                                         ('src/extensions/factory-trace/index.ts', 1)])
+
+    def test_agent_skills_discoverable(self):
+        for name in ('linked', 'unlinked', 'empty'):
+            (self.root / '.agent/skills' / name).mkdir()
+        for name in ('linked', 'unlinked'):
+            (self.root / '.agent/skills' / name / 'SKILL.md').write_text('# Skill\n')
+        (self.root / '.omp/skills').mkdir(parents=True)
+        (self.root / '.omp/skills/linked').symlink_to('../../.agent/skills/linked')
+        (self.root / '.omp/skills/empty').symlink_to('../../.agent/skills/empty')
+        (self.root / '.omp/skills/moved').symlink_to('../../resources/skills/moved')
+        self.assertEqual(self.breaches(repository.agent_skills_discoverable),
+                         ['.agent/skills/empty', '.omp/skills/unlinked', '.omp/skills/moved'])
+
+    def test_relative_links_resolve(self):
+        (self.root / 'AGENTS.md').write_text('See [guide](resources/docs/factory-closure.md#checks), [web](https://x.dev)'
+                                             ' and [anchor](#top).\nThen [old](skills/factory-maintenance/a/SKILL.md).\n')
+        (self.root / '.agent/skills/a').mkdir()
+        (self.root / '.agent/skills/a/SKILL.md').write_text('[up](../../../resources/skills/software-development)'
+                                                            ' [gone](../../software-development/x.md)\n')
+        (self.root / '.sdlc').mkdir()
+        (self.root / '.sdlc/evidence.md').write_text('[local](missing.md)\n')
+        found = [(Path(path).relative_to(self.root).as_posix(), line)
+                 for path, line, _ in repository.relative_links_resolve(self.context)]
+        self.assertEqual(found, [('.agent/skills/a/SKILL.md', 1), ('AGENTS.md', 2)])
 
     def test_bin_holds_programs(self):
-        (self.root / 'bin/omp-fresh.yml').write_text('')
-        (self.root / 'bin/helpers').mkdir()
-        tool = self.root / 'bin/factory-tool'
+        (self.root / 'src/bin/omp-fresh.yml').write_text('')
+        (self.root / 'src/bin/helpers').mkdir()
+        tool = self.root / 'src/bin/factory-tool'
         tool.write_text('#!/bin/sh\n')
         tool.chmod(0o755)
-        self.assertEqual(self.breaches(repository.bin_holds_programs), ['bin/helpers', 'bin/omp-fresh.yml'])
+        self.assertEqual(self.breaches(repository.bin_holds_programs), ['src/bin/helpers', 'src/bin/omp-fresh.yml'])
 
     def test_docs_are_installed_guides(self):
-        (self.root / 'docs/implementation-plan.md').write_text('# Plan\n')
-        (self.root / 'docs/internal').mkdir()
-        (self.root / 'docs/internal/audit.md').write_text('# Audit\n')
+        (self.root / 'resources/docs/implementation-plan.md').write_text('# Plan\n')
+        (self.root / 'resources/docs/internal').mkdir()
+        (self.root / 'resources/docs/internal/audit.md').write_text('# Audit\n')
         self.assertEqual(self.breaches(repository.docs_are_installed_guides),
-                         ['docs/implementation-plan.md', 'docs/internal/audit.md'])
-        installer = self.root / 'bin/install-software-factory'
+                         ['resources/docs/implementation-plan.md', 'resources/docs/internal/audit.md'])
+        installer = self.root / 'src/bin/install-software-factory'
         installer.write_text(installer.read_text().replace('GUIDES = {', 'SHIPPED = {', 1))
-        self.assertEqual(self.breaches(repository.docs_are_installed_guides), ['bin/install-software-factory'])
-
+        self.assertEqual(self.breaches(repository.docs_are_installed_guides), ['src/bin/install-software-factory'])
 
 
 class VerifierRulesTest(unittest.TestCase):
@@ -133,11 +185,11 @@ class VerifierRulesTest(unittest.TestCase):
 
     def test_verifier_private_helpers(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        (root / 'verification').mkdir()
-        (root / 'bin').mkdir()
+        (root / 'src/verification').mkdir(parents=True)
+        (root / 'src/bin').mkdir(parents=True)
         files = {
-            'verification/live.py': 'def _pin(): pass\ndef recorded_launch(): return _pin()\n',
-            'verification/scenario.py': textwrap.dedent('''
+            'src/verification/live.py': 'def _pin(): pass\ndef recorded_launch(): return _pin()\n',
+            'src/verification/scenario.py': textwrap.dedent('''
                 from verification import live, live as runtime
                 from verification.live import _pin, recorded_launch
                 import verification.live as direct
@@ -149,23 +201,23 @@ class VerifierRulesTest(unittest.TestCase):
                 def check():
                     return live._pin(), runtime._pin(), direct._pin()
             '''),
-            'bin/factory-verify': 'from verification import live\nlive._pin()\n',
+            'src/bin/factory-verify': 'from verification import live\nlive._pin()\n',
         }
         for name, source in files.items():
             (root / name).write_text(source)
         found = sorted((Path(path).relative_to(root).as_posix(), line)
                        for path, line, _ in verifier.verifier_private_helpers(rules.Context(root=root)))
-        self.assertEqual(found, [('bin/factory-verify', 2), ('verification/scenario.py', 3),
-                                 ('verification/scenario.py', 11), ('verification/scenario.py', 11),
-                                 ('verification/scenario.py', 11)])
+        self.assertEqual(found, [('src/bin/factory-verify', 2), ('src/verification/scenario.py', 3),
+                                 ('src/verification/scenario.py', 11), ('src/verification/scenario.py', 11),
+                                 ('src/verification/scenario.py', 11)])
 
 
     def test_private_helpers_through_packages(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        (root / 'verification/scenarios').mkdir(parents=True)
-        (root / 'verification/scenarios/__init__.py').write_text('')
-        (root / 'verification/scenarios/ledger.py').write_text('def _git(): pass\n')
-        (root / 'verification/scenarios/reset.py').write_text(
+        (root / 'src/verification/scenarios').mkdir(parents=True)
+        (root / 'src/verification/scenarios/__init__.py').write_text('')
+        (root / 'src/verification/scenarios/ledger.py').write_text('def _git(): pass\n')
+        (root / 'src/verification/scenarios/reset.py').write_text(
             'from verification.scenarios import ledger\nfrom verification.scenarios.ledger import _git\nledger._git()\n')
         found = sorted((Path(path).name, line)
                        for path, line, _ in verifier.verifier_private_helpers(rules.Context(root=root)))
@@ -174,21 +226,21 @@ class VerifierRulesTest(unittest.TestCase):
     def test_verifier_layout(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         files = {
-            'verification/exercise.py': 'from verification import acceptance\nfrom verification.scenarios import wordcount\n',
-            'verification/acceptance.py': 'def accept():\n    from verification.scenarios import ledger\n',
-            'verification/live.py': 'from verification.fixtures import history\n',
-            'verification/scenarios/__init__.py': '',
-            'verification/scenarios/wordcount.py': '',
-            'verification/scenarios/ledger.py': '',
-            'verification/scenarios/helpers.py': '',
-            'verification/fixtures/history.py': 'from verification.scenarios import ledger\n',
-            'verification/misc/__init__.py': '',
-            'verification/scenarios/deep/case.py': '',
+            'src/verification/exercise.py': 'from verification import acceptance\nfrom verification.scenarios import wordcount\n',
+            'src/verification/acceptance.py': 'def accept():\n    from verification.scenarios import ledger\n',
+            'src/verification/live.py': 'from verification.fixtures import history\n',
+            'src/verification/scenarios/__init__.py': '',
+            'src/verification/scenarios/wordcount.py': '',
+            'src/verification/scenarios/ledger.py': '',
+            'src/verification/scenarios/helpers.py': '',
+            'src/verification/fixtures/history.py': 'from verification.scenarios import ledger\n',
+            'src/verification/misc/__init__.py': '',
+            'src/verification/scenarios/deep/case.py': '',
         }
         for name, source in files.items():
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             (root / name).write_text(source)
-        found = sorted((Path(path).relative_to(root / 'verification').as_posix(), message.split('.')[0].split(';')[0])
+        found = sorted((Path(path).relative_to(root / 'src/verification').as_posix(), message.split('.')[0].split(';')[0])
                        for path, _, message in verifier.verifier_layout(rules.Context(root=root)))
         self.assertEqual([path for path, _ in found], [
             'fixtures', 'live.py', 'misc', 'scenarios/deep/case.py', 'scenarios/deep/case.py',

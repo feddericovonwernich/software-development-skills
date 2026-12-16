@@ -210,7 +210,7 @@ for line in sys.stdin:
 class ToolingFingerprintTest(unittest.TestCase):
     def test_fingerprint_covers_every_verifier_module(self):
         files = set(ex.tooling_files())
-        modules = {path.resolve() for path in (ROOT / 'verification').rglob('*.py') if '__pycache__' not in path.parts}
+        modules = {path.resolve() for path in (ROOT / 'src/verification').rglob('*.py') if '__pycache__' not in path.parts}
         self.assertGreater(len({p for p in modules if p.parent.name == 'scenarios'}), 10)
         self.assertEqual(modules - {path.resolve() for path in files}, set())
-        self.assertIn((ROOT / 'bin/factory-verify').resolve(), {path.resolve() for path in files})
+        self.assertIn((ROOT / 'src/bin/factory-verify').resolve(), {path.resolve() for path in files})
