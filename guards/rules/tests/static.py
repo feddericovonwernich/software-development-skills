@@ -98,6 +98,7 @@ def test_paths_from_root(context):
 # Test packages beyond factorylib's domains, and why each exists.
 EXTRA_PACKAGES = {
     'cli': 'entry points, the installer and the OMP wrapper, run as real programs',
+    'decisions': 'one workflow decision asked of every surface that answers it, across domains',
     'harness': 'the test harness itself',
     'verify': 'factory-verify',
 }
