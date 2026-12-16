@@ -25,7 +25,7 @@ class Context:
 
     @property
     def factorylib(self):
-        return self.root / 'bin/factorylib'
+        return self.root / 'src/bin/factorylib'
 
     def factory_sources(self):
         for path in sorted(self.factorylib.rglob('*.py')):

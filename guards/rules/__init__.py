@@ -3,7 +3,7 @@
 A new rule goes in rules/tests/ (how tests are written and what they may start)
 or rules/code/ (how factory code is written), is listed in its module's RULES,
 and gets an entry in guards/HISTORY.md. See
-skills/factory-maintenance/deterministic-guards/SKILL.md.
+.agent/skills/deterministic-guards/SKILL.md.
 """
 from pathlib import Path
 

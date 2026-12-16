@@ -2,7 +2,7 @@
 
 Every deterministic guard rule in `guards/rules/`, why it exists, and how to comply. `guards/run.py` enforces all of them on every run, and CI runs it on every pull request and every push to `main`. A test (`guards/tests/test_guards_history.py`) fails when a rule has no entry here, or an active entry has no rule.
 
-To add a rule, follow [deterministic-guards](../skills/factory-maintenance/deterministic-guards/SKILL.md). Entries are append-only. A retired rule moves to **Retired** with the reason and the PR that retired it; it is never deleted.
+To add a rule, follow [deterministic-guards](../.agent/skills/deterministic-guards/SKILL.md). Entries are append-only. A retired rule moves to **Retired** with the reason and the PR that retired it; it is never deleted.
 
 Each entry gives:
 - **Scope**: `tests` and `code` rules check sources before any test runs; `runtime` rules check each test while it runs.
@@ -118,6 +118,7 @@ Each entry gives:
 - **Prevents:** configuration and other non-executable files in `bin/`, and folders other than `factorylib`. Runtime data the installed CLI reads from beside itself must be listed, with its reason, in `BIN_DATA`; today that is only `factory-models.json`.
 - **Incident:** the OMP wrapper's two configuration overlays sat in `bin/` next to the programs. Nothing distinguished programs from data, so a reader of `bin/` could not tell what runs. #75 moved them to `deploy/omp/`.
 - **Comply:** put configuration in `deploy/<tool>/`, which the installer ships too. List data that must stay beside the CLI in `BIN_DATA` with its reason.
+- **Extended:** #79, 2026-12-16. Checks `src/bin/`. `factory-models.json` moved to `resources/` (installed at `bin/factory-models.json` through `SOURCE_FILES` in the installer), so `BIN_DATA` is gone and data goes to `resources/`.
 
 ### docs-are-installed-guides
 - **Scope:** code
@@ -125,6 +126,7 @@ Each entry gives:
 - **Prevents:** documents in `docs/` that the installer does not ship (`GUIDES` in `bin/install-software-factory`).
 - **Incident:** a finished implementation plan (`IMPLEMENTATION-PLAN.md` at the top of the repository), the audit behind it, its results and a superseded verification plan stayed next to the runtime guides after the work had landed in #48. Readers could not tell current guidance from history, and the verification plan restated rules that the verification skill now owns. #75 deleted them.
 - **Comply:** add a document to `GUIDES` if installed factories need it. Put contributor guidance in `AGENTS.md` or a skill. Keep plans and audits in the PR or issue that uses them.
+- **Extended:** #79, 2026-12-16. Checks `resources/docs/` against `GUIDES` in `src/bin/install-software-factory`.
 
 ### verifier-private-helpers
 - **Scope:** code
@@ -140,6 +142,34 @@ Each entry gives:
 - **Prevents:** scenario or fixture modules at the top of `verification/`. Also catches packages other than `scenarios/` and `fixtures/`, packages without `__init__.py`, nested packages, and modules in `scenarios/` that `exercise.SCENARIOS` does not register. The framework may import scenarios or fixtures only where `FRAMEWORK_USES` lists the dependency with its reason.
 - **Incident:** `verification/` held 23 modules in one folder. Nothing told a reader which ones made up the exercise framework, which were customer scenarios, and which generated offline history. #77 split them into the framework at the top, `scenarios/` and `fixtures/`. It also made the tooling fingerprint cover the subpackages: it had hashed only `verification/*.py`, so the move would otherwise have taken every scenario out of the fingerprint that identifies the verifier's tooling.
 - **Comply:** put a new scenario in `verification/scenarios/` and register it in `exercise.SCENARIOS`. Put generators of historical predecessor state in `verification/fixtures/`, and code shared by several modules in a framework module. A new framework-to-scenario dependency needs an entry in `FRAMEWORK_USES` with its reason.
+
+### source-layout
+- **Scope:** code
+- **Added:** #79, 2026-12-16
+- **Prevents:** anything at the top level besides `src/`, `resources/`, `tests/`, `guards/`, `README.md`, `AGENTS.md` and dot-folders; folders in `src/` and entries in `resources/` that the installer does not map (`SOURCES` and `SOURCE_FILES` in `src/bin/install-software-factory`, plus `UNSHIPPED_CODE`); and skill collections in `resources/skills/` besides the shipped ones.
+- **Incident:** code, shipped resources, repository-only skills and test tooling sat side by side at the top level, so neither agents nor people could tell what runs, what installations receive and what only serves this repository. Maintenance skills sat in `skills/` next to the shipped ones, kept out of installations only by an exception in the installer. #79 moved code to `src/`, shipped resources to `resources/` and the maintenance skills to `.agent/skills/`.
+- **Comply:** put code in `src/`, what installations receive in `resources/` with its installed path in the installer's `SOURCES` or `SOURCE_FILES`, and skills for agents working on this repository in `.agent/skills/`. Code installations never receive goes in `UNSHIPPED_CODE` with its reason.
+
+### resources-through-resolver
+- **Scope:** code
+- **Added:** #79, 2026-12-16
+- **Prevents:** factory code in `src/bin/` or the extension that reaches `skills/`, `deploy/`, `docs/` or `bin/factory-models.json` from the runtime root (`HOME /`, `$root/`, `${root}`).
+- **Incident:** installations keep resources beside the code, but since #79 a checkout keeps them in `resources/` beside `src/`. Every `HOME / 'skills/…'`, `$root/deploy/…` and `${root}bin/factory-models.json` worked when installed and broke from a checkout, where the tests and the verifier run.
+- **Comply:** use `core.resource(name)` in factorylib, `$resources` or `$models` in the `bin/` scripts, and `resources` or `models` in the extension. Each takes the installed path and resolves it in either layout.
+
+### agent-skills-discoverable
+- **Scope:** code
+- **Added:** #79, 2026-12-16
+- **Prevents:** a skill in `.agent/skills/` without a `SKILL.md` or without its `.omp/skills/<name>` link, and links in `.omp/skills/` that are stale or point outside `.agent/skills/`.
+- **Incident:** moving the maintenance skills out of `skills/factory-maintenance/` in #79 left `.omp/skills/software-factory-verification` dangling. OMP agents in this repository would have lost the verification skill silently; only a test that copies the repository noticed. The other two maintenance skills were never linked at all.
+- **Comply:** put skills for agents working on this repository in `.agent/skills/<name>/` and link each with `ln -s ../../.agent/skills/<name> .omp/skills/<name>`.
+
+### relative-links-resolve
+- **Scope:** code
+- **Added:** #79, 2026-12-16
+- **Prevents:** relative Markdown links, in the repository's documentation and skills, to files or folders that do not exist. Links in other dot-folders (tool state, local verification evidence) are not checked.
+- **Incident:** moving code to `src/`, resources to `resources/` and the maintenance skills to `.agent/skills/` in #79 broke 25 relative links in `AGENTS.md`, `README.md` and the moved skills, where `main` had none. Nothing failed; agents following those links would have found nothing.
+- **Comply:** point the link at the file's current location, relative to the linking file.
 
 ## Retired
 

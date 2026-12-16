@@ -10,7 +10,7 @@ import unittest
 import yaml
 
 from guards.rules.tests import process_policy
-from support import factory_process
+from support import ROOT, factory_process
 from support.cli import FACTORY, project
 
 
@@ -25,7 +25,7 @@ class FactoryAllocationTest(unittest.TestCase):
         self.root = Path(temp.name) / 'planning'
         self.folder = project(self.root)
         self.note = self.folder / 'project.md'
-        policies = FACTORY.parents[1] / 'obsidian-vault/tickets-system'
+        policies = ROOT / 'resources/obsidian-vault/tickets-system'
         for path in policies.glob('*.md'):
             shutil.copy(path, self.folder.parent)
         shutil.copytree(policies / 'templates', self.folder.parent / 'templates')

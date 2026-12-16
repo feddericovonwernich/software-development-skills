@@ -10,7 +10,7 @@ import unittest
 from guards.rules import ROOT
 
 GUARDS = ROOT / 'guards'
-FACTORY = GUARDS.parent / 'bin/factory'
+FACTORY = GUARDS.parent / 'src/bin/factory'
 
 
 class RunnerTest(unittest.TestCase):

@@ -30,10 +30,9 @@ DURATIONS = KIT / '.durations.json'
 
 
 def import_paths(suites):
-    # `python3 -m unittest` from the source root puts the root on sys.path: tests
-    # import `verification` and `guards` from there. The runner itself imports
+    # Tests import `guards` from the source root and `verification` from src/. The runner itself imports
     # tests/support/factory_process.py.
-    return list(dict.fromkeys([*(str(suite) for suite in suites), str(ROOT / 'tests'), str(ROOT)]))
+    return list(dict.fromkeys([*(str(suite) for suite in suites), str(ROOT / 'tests'), str(ROOT / 'src'), str(ROOT)]))
 
 
 def flatten(suite):

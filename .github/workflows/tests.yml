@@ -37,11 +37,11 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install PyYAML
-          bun install --cwd extensions/factory-trace --frozen-lockfile --ignore-scripts
+          bun install --cwd src/extensions/factory-trace --frozen-lockfile --ignore-scripts
       - name: Shell syntax
         run: |
-          bash -n bin/start-software-factory
-          bash -n bin/software-factory-omp
+          bash -n src/bin/start-software-factory
+          bash -n src/bin/software-factory-omp
       - name: Guard rules and tests
         run: python guards/run.py
 
@@ -55,7 +55,7 @@ jobs:
         with:
           bun-version: 1.4.4
       - name: Install dependencies
-        run: bun install --cwd extensions/factory-trace --frozen-lockfile --ignore-scripts
+        run: bun install --cwd src/extensions/factory-trace --frozen-lockfile --ignore-scripts
       - name: Test
-        working-directory: extensions/factory-trace
+        working-directory: src/extensions/factory-trace
         run: bun test

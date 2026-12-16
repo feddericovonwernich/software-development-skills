@@ -1,9 +1,9 @@
-"""Rules for the external verifier in verification/ and bin/factory-verify."""
+"""Rules for the external verifier in src/verification/ and src/bin/factory-verify."""
 import ast
 
 from .._rule import Rule
 
-# verification/ holds the exercise framework at the top, live scenarios in scenarios/ and offline
+# src/verification/ holds the exercise framework at the top, live scenarios in scenarios/ and offline
 # history generators in fixtures/. The framework depends on scenarios only where listed here.
 PACKAGES = {'scenarios', 'fixtures'}
 FRAMEWORK_USES = {
@@ -14,7 +14,7 @@ FRAMEWORK_USES = {
 
 def _modules(context):
     """{dotted name under verification: path}, e.g. 'scenarios.ledger'."""
-    folder = context.root / 'verification'
+    folder = context.root / 'src/verification'
     if not folder.is_dir():
         return {}
     return {'.'.join(path.relative_to(folder).with_suffix('').parts): path
@@ -22,7 +22,7 @@ def _modules(context):
 
 
 def _sources(context):
-    entry = context.root / 'bin/factory-verify'
+    entry = context.root / 'src/bin/factory-verify'
     for name, path in _modules(context).items():
         yield name, path, ast.parse(path.read_text(), filename=str(path))
     if entry.is_file():
@@ -68,19 +68,19 @@ def verifier_private_helpers(context):
 
 def _private(module, name):
     return (f'uses {module}.{name}, a private helper of another module. Move a shared primitive to '
-            f'verification/processes.py (commands) or verification/qualify.py (run checks), or give it a public '
+            f'src/verification/processes.py (commands) or src/verification/qualify.py (run checks), or give it a public '
             f'name in {module} when one scenario deliberately builds on another')
 
 
 def verifier_layout(context):
-    """Framework at the top of verification/, scenarios registered in scenarios/, history generators in fixtures/."""
-    folder = context.root / 'verification'
+    """Framework at the top of src/verification/, scenarios registered in scenarios/, history generators in fixtures/."""
+    folder = context.root / 'src/verification'
     if not folder.is_dir():
         return
     modules = _modules(context)
     for path in sorted(p for p in folder.iterdir() if p.is_dir() and p.name != '__pycache__'):
         if path.name not in PACKAGES:
-            yield path, 1, f'verification/ has only {", ".join(sorted(PACKAGES))}/ beside the framework modules'
+            yield path, 1, f'src/verification/ has only {", ".join(sorted(PACKAGES))}/ beside the framework modules'
         elif not (path / '__init__.py').is_file():
             yield path, 1, 'a verifier package needs an __init__.py with a docstring saying what belongs in it'
     for name, path in modules.items():

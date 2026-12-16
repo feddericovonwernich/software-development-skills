@@ -8,7 +8,7 @@ import unittest
 import yaml
 
 from guards.rules.tests import process_policy
-from support import factory_process
+from support import ROOT, factory_process
 from support.cli import FACTORY, project
 
 
@@ -44,7 +44,7 @@ class FactoryBootstrapTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name)
         self.root = self.base / 'planning'
-        shutil.copytree(FACTORY.parents[1] / 'obsidian-vault', self.root / 'obsidian-vault')
+        shutil.copytree(ROOT / 'resources/obsidian-vault', self.root / 'obsidian-vault')
         self.system = self.root / 'obsidian-vault/tickets-system'
         self.workspace = self.base / 'implementation'
         self.workspace.mkdir()

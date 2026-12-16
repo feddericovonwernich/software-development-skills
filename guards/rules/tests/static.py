@@ -62,7 +62,7 @@ def _in_support(path):
 
 
 def _verification_sources(context):
-    for path in sorted((context.root / 'verification').rglob('*.py')):
+    for path in sorted((context.root / 'src/verification').rglob('*.py')):
         yield path, ast.parse(path.read_text(), filename=str(path))
 
 

@@ -23,7 +23,7 @@ class ControlledCasesTest(unittest.TestCase):
         script = textwrap.dedent(f'''
             import json, sys
             from pathlib import Path
-            sys.path.insert(0, {str(ROOT)!r})
+            sys.path.insert(0, {str(ROOT / 'src')!r})
             from verification import controlled
             controlled.load(None, Path({candidate!r}))
             seen = {{name: str(module.FACTORY) for name, module in sys.modules.items()

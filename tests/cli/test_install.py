@@ -18,6 +18,20 @@ REPO = ROOT
 SKILL = Path('skills/software-development/software-factory-orchestrator/SKILL.md')
 REMOVED_SKILL = Path('skills/software-development/development-log-maintenance/SKILL.md')
 POLICY = Path('obsidian-vault/tickets-system/REQUIREMENTS-CONSTITUTION.md')
+# Where the source keeps what installations receive, by installed path. Earlier sources kept the
+# installed layout; the installer still reads it.
+SOURCES = {'bin/factory-models.json': 'resources/factory-models.json', 'bin': 'src/bin',
+           'extensions': 'src/extensions', 'deploy': 'resources/deploy', 'docs': 'resources/docs',
+           'obsidian-vault': 'resources/obsidian-vault', 'skills': 'resources/skills'}
+
+
+def source_path(installed):
+    """The source path of a file installed at .software-factory/<installed>, or at the project root for the vault."""
+    installed = Path(installed).as_posix()
+    for runtime, source in SOURCES.items():
+        if installed == runtime or installed.startswith(runtime + '/'):
+            return Path(source + installed[len(runtime):])
+    return Path(installed)
 
 
 class FactoryInstallTest(unittest.TestCase):
@@ -31,7 +45,7 @@ class FactoryInstallTest(unittest.TestCase):
         self.target = self.root / 'project with spaces'
         self.target.mkdir()
         self.factory = self.target / '.software-factory'
-        self.installer = self.source / 'bin/install-software-factory'
+        self.installer = self.src('bin/install-software-factory')
 
     def command(self, script, *args, env=None):
         return subprocess.run(
@@ -39,6 +53,9 @@ class FactoryInstallTest(unittest.TestCase):
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             timeout=30, env={**os.environ, 'HOME': str(self.root), **(env or {})},
         )
+
+    def src(self, installed):
+        return self.source / source_path(installed)
 
     def install(self):
         result = self.command(self.installer, 'install', self.target)
@@ -76,7 +93,7 @@ class FactoryInstallTest(unittest.TestCase):
 
     def test_install_creates_relative_links_for_all_factory_skills(self):
         self.install()
-        skills = self.source / 'skills/software-development'
+        skills = self.src('skills/software-development')
         names = {p.parent.name for p in skills.glob('*/SKILL.md')}
         self.assertTrue(names)
         for name in names:
@@ -96,7 +113,7 @@ class FactoryInstallTest(unittest.TestCase):
         shutil.copytree(self.target, relocated.parent, symlinks=True)
         self.assertEqual(identity(relocated), build_a)
 
-        with (self.source / SKILL).open('a') as note:
+        with (self.src(SKILL)).open('a') as note:
             note.write('\nAltered factory instructions.\n')
         result = self.update()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -117,7 +134,7 @@ class FactoryInstallTest(unittest.TestCase):
 
         git('init', '-q')
         git('remote', 'add', 'origin', 'https://github.com/feddericovonwernich/software-development-skills.git')
-        git('add', 'bin', 'deploy', 'docs', 'extensions', 'skills')
+        git('add', 'src', 'resources')
         tree = git('write-tree')
         revision = git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
                        'commit-tree', tree, '-m', 'Source fixture')
@@ -167,18 +184,21 @@ esac
         self.assertNotEqual(variant, before[0])
         self.assertEqual(revision, 'unknown')
 
-    def relayout(self, source, *, resources=True):
-        """Rearrange a copy of the source into the src/ and resources/ layout, fully or code first."""
-        moves = {'bin': 'src/bin', 'extensions': 'src/extensions', 'verification': 'src/verification'}
-        if resources:
-            moves.update({'bin/factory-models.json': 'resources/factory-models.json',
-                          'deploy': 'resources/deploy', 'docs': 'resources/docs',
-                          'obsidian-vault': 'resources/obsidian-vault', 'skills': 'resources/skills'})
-        moved = self.root / source
+    def earlier_layout(self, name, *, code_moved):
+        """A copy of the source in the layout before #79, which kept everything at the top level, or with only
+        the code moved to src/."""
+        moves = {'resources/factory-models.json': 'bin/factory-models.json', 'resources/deploy': 'deploy',
+                 'resources/docs': 'docs', 'resources/obsidian-vault': 'obsidian-vault', 'resources/skills': 'skills'}
+        if code_moved:
+            moves['resources/factory-models.json'] = 'src/bin/factory-models.json'
+        else:
+            moves.update({'src/bin': 'bin', 'src/extensions': 'extensions', 'src/verification': 'verification'})
+        moved = self.root / name
         shutil.copytree(self.source, moved)
-        for old in sorted(moves, key=lambda name: -name.count('/')):
-            (moved / moves[old]).parent.mkdir(parents=True, exist_ok=True)
-            (moved / old).rename(moved / moves[old])
+        # Folders first, so the models file lands in the bin/ that moved.
+        for new in sorted(moves, key=lambda path: path.endswith('.json')):
+            (moved / moves[new]).parent.mkdir(parents=True, exist_ok=True)
+            (moved / new).rename(moved / moves[new])
         return moved
 
     def installed(self, target):
@@ -189,19 +209,20 @@ esac
         self.install()
         expected = self.installed(self.target)
         self.assertIn('.software-factory/bin/factory-models.json', expected)
-        for name, resources in (('code moved', False), ('all moved', True)):
+        for name, code_moved, installer in (('installed layout', False, 'bin'), ('code moved', True, 'src/bin')):
             with self.subTest(name):
-                source = self.relayout(name, resources=resources)
+                source = self.earlier_layout(name, code_moved=code_moved)
                 target = self.root / (name + ' project')
                 target.mkdir()
-                result = self.command(source / 'src/bin/install-software-factory', 'install', target)
+                result = self.command(source / installer / 'install-software-factory', 'install', target)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(self.installed(target), expected)
                 result = self.command(self.factory / 'bin/install-software-factory', 'update', '--check', '--source', source)
                 self.assertEqual((result.returncode, result.stdout), (0, 'Software factory is up to date.\n'), result.stderr)
 
     def test_source_holding_both_layouts_is_refused(self):
-        source = self.relayout('both layouts')
+        source = self.root / 'both layouts'
+        shutil.copytree(self.source, source)
         (source / 'skills/software-development/stray').mkdir(parents=True)
         (source / 'skills/software-development/stray/SKILL.md').write_text('Left behind by a move\n')
         target = self.root / 'both project'
@@ -223,9 +244,9 @@ esac
         self.install()
         removed = REMOVED_SKILL.parent
         added = Path('skills/software-development/new-factory-skill')
-        shutil.rmtree(self.source / removed)
-        (self.source / added).mkdir()
-        (self.source / added / 'SKILL.md').write_text(
+        shutil.rmtree(self.src(removed))
+        (self.src(added)).mkdir()
+        (self.src(added) / 'SKILL.md').write_text(
             '---\nname: new-factory-skill\ndescription: A new skill\n---\n\nNew skill.\n')
         result = self.update()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -244,19 +265,19 @@ esac
             skills = {skill['name']: Path(skill['filePath']).resolve()
                       for skill in self.omp_skill_list()['skills']}
             self.assertNotIn('software-factory-verification', skills)
-            expected = list((self.source / 'skills/software-development').glob('*/SKILL.md'))
+            expected = list((self.src('skills/software-development')).glob('*/SKILL.md'))
             self.assertEqual(len(expected), 9)
             for path in expected:
                 self.assertEqual(skills.get(path.parent.name),
-                                 (self.factory / path.relative_to(self.source)).resolve())
+                                 (self.factory / 'skills/software-development' / path.parent.name / 'SKILL.md').resolve())
             return skills
 
         discovered()
-        added = self.source / 'skills/software-development/new-factory-skill'
+        added = self.src('skills/software-development/new-factory-skill')
         added.mkdir()
         (added / 'SKILL.md').write_text(
             '---\nname: new-factory-skill\ndescription: A new skill\n---\n\nNew skill.\n')
-        shutil.rmtree(self.source / REMOVED_SKILL.parent)
+        shutil.rmtree(self.src(REMOVED_SKILL).parent)
         result = self.update()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn(REMOVED_SKILL.parent.name, discovered())
@@ -286,10 +307,10 @@ esac
 
     def test_update_refuses_new_skill_link_collisions_atomically(self):
         self.install()
-        added = self.source / 'skills/software-development/new-factory-skill'
+        added = self.src('skills/software-development/new-factory-skill')
         added.mkdir()
         (added / 'SKILL.md').write_text('new skill\n')
-        (self.source / SKILL).write_text('upstream change\n')
+        (self.src(SKILL)).write_text('upstream change\n')
         link = self.target / '.omp/skills/new-factory-skill'
         for kind in ('directory', 'symlink'):
             with self.subTest(kind=kind):
@@ -326,7 +347,7 @@ esac
                     (link / 'SKILL.md').write_text('user skill\n')
                 note = self.target / 'user-note.txt'
                 note.write_text('user data\n')
-                (self.source / SKILL).write_text('upstream change\n')
+                (self.src(SKILL)).write_text('upstream change\n')
                 before = self.files()
                 result = self.update()
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -361,7 +382,8 @@ esac
 
     def test_install_copies_required_assets_and_rerun_preserves_changes(self):
         self.install()
-        modules = (path.relative_to(self.source) for path in (self.source / 'bin/factorylib').rglob('*.py'))
+        modules = (Path('bin/factorylib') / path.relative_to(self.src('bin/factorylib'))
+                   for path in self.src('bin/factorylib').rglob('*.py'))
         for path in (Path('bin/start-software-factory'), Path('bin/factory'),
                      Path('bin/factory-run-layout'), *modules,
                      Path('docs/factory-closure.md'), Path('docs/factory-records.md'),
@@ -369,12 +391,12 @@ esac
                      Path('extensions/factory-trace/index.ts'), SKILL):
             with self.subTest(path=path):
                 self.assertEqual((self.factory / path).read_bytes(),
-                                 (self.source / path).read_bytes())
+                                 (self.src(path)).read_bytes())
         for path in (POLICY, Path('obsidian-vault/docs/PROJECT-DOCS-GUIDE.md'),
                      Path('obsidian-vault/tickets-system/templates/ticket-template.md')):
             with self.subTest(path=path):
                 self.assertEqual((self.target / path).read_bytes(),
-                                 (self.source / path).read_bytes())
+                                 (self.src(path)).read_bytes())
         self.assertTrue((self.factory / '.install-manifest.json').is_file())
         self.assertTrue(os.access(self.factory / 'bin/install-software-factory', os.X_OK))
         owned = self.factory / SKILL
@@ -422,7 +444,7 @@ esac
                  'SOFTWARE_FACTORY_TRACEPARENT': '', 'EXISTING_SKILLS': str(existing)},
         )
         self.assertEqual((self.factory / 'bin/factory-models.json').read_bytes(),
-                         (self.source / 'bin/factory-models.json').read_bytes())
+                         (self.src('bin/factory-models.json')).read_bytes())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         args = json.loads(result.stdout)
         self.assertIn('--model=openai-codex/gpt-6.2-sol', args)
@@ -446,10 +468,10 @@ esac
         self.install()
         note = self.target / 'obsidian-vault/my project note.md'
         note.write_text('user data\n')
-        (self.source / SKILL).write_text('updated skill\n')
-        (self.source / REMOVED_SKILL).unlink()
+        (self.src(SKILL)).write_text('updated skill\n')
+        (self.src(REMOVED_SKILL)).unlink()
         new = SKILL.parent / 'new-reference.txt'
-        (self.source / new).write_text('new reference\n')
+        (self.src(new)).write_text('new reference\n')
         result = self.update()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((self.factory / SKILL).read_text(), 'updated skill\n')
@@ -464,28 +486,28 @@ esac
                 if self.factory.exists():
                     shutil.rmtree(self.target)
                     self.target.mkdir()
-                (self.source / SKILL).write_text('original skill\n')
+                (self.src(SKILL)).write_text('original skill\n')
                 self.install()
                 owned = self.factory / SKILL
                 if modification == 'modified':
                     owned.write_text('local edit\n')
                 else:
                     owned.unlink()
-                (self.source / SKILL).write_text('upstream edit\n')
+                (self.src(SKILL)).write_text('upstream edit\n')
                 new = SKILL.parent / 'new-reference.txt'
-                (self.source / new).write_text('new reference\n')
+                (self.src(new)).write_text('new reference\n')
                 before = self.files()
                 result = self.update()
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(self.files(), before)
-                (self.source / new).unlink()
+                (self.src(new)).unlink()
 
     def test_update_refuses_collision_with_unowned_file_atomically(self):
         self.install()
         new = SKILL.parent / 'new-reference.txt'
         (self.factory / new).write_text('local data\n')
-        (self.source / new).write_text('upstream data\n')
-        (self.source / SKILL).write_text('upstream change\n')
+        (self.src(new)).write_text('upstream data\n')
+        (self.src(SKILL)).write_text('upstream change\n')
         before = self.files()
         result = self.update()
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -501,8 +523,8 @@ esac
         self.assertEqual(existing.read_text(), 'project policy\n')
         self.assertTrue((self.target / 'obsidian-vault/tickets-system/templates/ticket-template.md').is_file())
         existing.write_text('edited project policy\n')
-        (self.source / POLICY).write_text('new upstream policy\n')
-        (self.source / SKILL).write_text('updated skill\n')
+        (self.src(POLICY)).write_text('new upstream policy\n')
+        (self.src(SKILL)).write_text('updated skill\n')
         result = self.update()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(existing.read_text(), 'edited project policy\n')
@@ -523,8 +545,8 @@ esac
         self.install()
         template = Path('obsidian-vault/tickets-system/templates/project-specific.md')
         (self.target / template).write_text('project template\n')
-        (self.source / template).write_text('upstream template\n')
-        (self.source / SKILL).write_text('updated skill\n')
+        (self.src(template)).write_text('upstream template\n')
+        (self.src(SKILL)).write_text('updated skill\n')
         result = self.update()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((self.target / template).read_text(), 'project template\n')
@@ -556,7 +578,7 @@ esac
 
     def test_check_and_noninteractive_startup_do_not_apply_available_update(self):
         self.install()
-        (self.source / SKILL).write_text('upstream change\n')
+        (self.src(SKILL)).write_text('upstream change\n')
         before = self.files()
         result = self.update('--check')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -608,7 +630,7 @@ exit 0
             script.write_text(body)
             script.chmod(0o755)
         result = self.command(
-            self.source / 'bin/start-software-factory',
+            self.src('bin/start-software-factory'),
             env={'HOME': str(self.root), 'XDG_STATE_HOME': str(state),
                  'PATH': str(stub_bin) + os.pathsep + os.environ['PATH']},
         )
@@ -638,7 +660,7 @@ exit 0
 
     def test_interactive_startup_requires_consent_to_update(self):
         self.install()
-        (self.source / SKILL).write_text('updated skill\n')
+        (self.src(SKILL)).write_text('updated skill\n')
         installed = self.factory / SKILL
         before = installed.read_text()
         for answer, expected_code, expected_content in (

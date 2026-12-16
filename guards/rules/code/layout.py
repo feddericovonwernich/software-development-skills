@@ -1,4 +1,4 @@
-"""Rules that keep bin/factorylib navigable and its modules relocatable."""
+"""Rules that keep src/bin/factorylib navigable and its modules relocatable."""
 import ast
 
 from .._rule import Rule
@@ -78,7 +78,7 @@ def authority_handlers_resolve(context):
 
 
 RULES = (
-    Rule('factorylib-foundations', 'code', 'non-foundation modules at the top of bin/factorylib',
+    Rule('factorylib-foundations', 'code', 'non-foundation modules at the top of src/bin/factorylib',
          foundations_only_at_top),
     Rule('factorylib-commands', 'code', 'public domain modules that are not a command of the same name',
          public_modules_are_commands),
