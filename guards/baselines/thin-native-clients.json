@@ -1,0 +1,11 @@
+{
+  "src/extensions/factory-trace/continuation.ts": 5,
+  "src/extensions/factory-trace/continuity.ts": 17,
+  "src/extensions/factory-trace/execution.ts": 4,
+  "src/extensions/factory-trace/index.ts": 20,
+  "src/extensions/factory-trace/retirement.ts": 12,
+  "src/extensions/factory-trace/runtime.ts": 3,
+  "src/extensions/factory-trace/upgrade.ts": 1,
+  "src/extensions/factory-trace/worker-tools.ts": 12,
+  "src/extensions/factory-trace/write-guard.ts": 1
+}

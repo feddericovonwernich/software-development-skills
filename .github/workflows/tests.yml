@@ -44,6 +44,8 @@ jobs:
           bash -n src/bin/software-factory-omp
       - name: Guard rules and tests
         run: python guards/run.py
+      - name: Boundary baselines only shrink
+        run: python guards/ratchet.py "${{ github.event.pull_request.base.sha || github.event.before }}"
 
   extension:
     name: factory-trace extension

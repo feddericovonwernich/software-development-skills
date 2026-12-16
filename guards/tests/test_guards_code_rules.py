@@ -7,7 +7,7 @@ import textwrap
 import unittest
 
 from guards import rules
-from guards.rules.code import layout, locks, repository, verifier
+from guards.rules.code import boundaries, layout, locks, repository, verifier
 
 SOURCE = rules.ROOT / 'src/bin/factorylib'
 
@@ -16,6 +16,12 @@ class CodeRulesTest(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         shutil.copytree(SOURCE, root / 'src/bin/factorylib', ignore=shutil.ignore_patterns('__pycache__'))
+        # Boundary ratchets read their baselines and the native sources beside factorylib.
+        shutil.copytree(rules.ROOT / 'guards/baselines', root / 'guards/baselines')
+        shutil.copytree(rules.ROOT / boundaries.EXTENSION, root / boundaries.EXTENSION,
+                        ignore=shutil.ignore_patterns('node_modules', '__pycache__'))
+        for script in boundaries.SCRIPTS:
+            shutil.copy2(rules.ROOT / script, root / script)
         self.context = rules.Context(root=root)
         self.lib = self.context.factorylib
 
@@ -261,3 +267,68 @@ class VerifierRulesTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class BoundaryRulesTest(unittest.TestCase):
+    """Boundary ratchets (guards/rules/code/boundaries.py)."""
+    setUp = CodeRulesTest.setUp
+
+    def ratchet(self, rule_id):
+        return [(Path(path).relative_to(self.context.root).as_posix(), message)
+                for path, _, message in dict((r.id, r) for r in rules.registry())[rule_id].check(self.context)]
+
+    def test_aggregate_privacy(self):
+        module = self.lib / 'planning/project.py'
+        module.write_text(module.read_text() + '\nfrom ..delivery.run import inspect_run\n')
+        self.assertEqual(self.ratchet('aggregate-privacy'), [])
+        module.write_text(module.read_text() + 'from ..delivery._durable import _read\n')
+        found = self.ratchet('aggregate-privacy')
+        self.assertEqual({path for path, _ in found}, {'src/bin/factorylib/planning/project.py'})
+        self.assertIn('delivery/_durable.py', found[0][1])
+        (self.lib / 'delivery/gate').mkdir()
+        (self.lib / 'delivery/gate/__init__.py').write_text('from .model import approved\n')
+        (self.lib / 'delivery/gate/model.py').write_text('def approved(): pass\n')
+        (self.lib / 'delivery/ticket').mkdir()
+        (self.lib / 'delivery/ticket/__init__.py').write_text('from ..gate import approved\nfrom ..gate.model import approved\n')
+        found = self.ratchet('aggregate-privacy')
+        ticket = [message for path, message in found if path == 'src/bin/factorylib/delivery/ticket/__init__.py']
+        self.assertEqual(len(ticket), 1)
+        self.assertIn('use the API of the delivery/gate package', ticket[0])
+
+    def test_layer_direction(self):
+        (self.lib / 'delivery/gate').mkdir()
+        (self.lib / 'delivery/gate/__init__.py').write_text('from ...core import Failure\n')
+        self.assertEqual(self.ratchet('layer-direction'), [])
+        (self.lib / 'delivery/gate/model.py').write_text('from ..ticket import model\nfrom ...review import gate\n')
+        (self.lib / 'delivery/ticket').mkdir()
+        (self.lib / 'delivery/ticket/__init__.py').write_text('')
+        (self.lib / 'delivery/ticket/model.py').write_text('from ..gate import model\n')
+        self.assertEqual(sorted(m.split('. ')[0] for _, m in self.ratchet('layer-direction')), [
+            'imports delivery/ticket/model.py from delivery/ticket, not below delivery/gate',
+            'imports review/gate.py from review, not below delivery/gate'])
+        (self.lib / 'runtime').mkdir()
+        (self.lib / 'runtime/herdr.py').write_text('from ..delivery.ticket import model\n')
+        self.assertIn('adapter imports delivery/ticket/model.py; adapters use only the kernel. 1 here, 0 allowed',
+                      [m.split(': follow')[0] for _, m in self.ratchet('layer-direction')][-1])
+
+    def test_records_through_repositories(self):
+        (self.lib / 'delivery/gate').mkdir()
+        (self.lib / 'delivery/gate/records.py').write_text('import json\njson.loads("{}")\n')
+        self.assertEqual(self.ratchet('records-through-repositories'), [])
+        (self.lib / 'delivery/gate/model.py').write_text('from ...core import load_note\nload_note(None)\n')
+        self.assertEqual([p for p, _ in self.ratchet('records-through-repositories')],
+                         ['src/bin/factorylib/delivery/gate/model.py'])
+
+    def test_thin_native_clients(self):
+        extension = self.context.root / boundaries.EXTENSION
+        (extension / 'cli.ts').write_text('export const run = () => Bun.spawn(["factory"]);\n')
+        self.assertEqual(self.ratchet('thin-native-clients'), [])
+        (extension / 'tool.ts').write_text('Bun.spawn(["factory"]);\nconst seat = "fresh-b";\n')
+        self.assertEqual(len(self.ratchet('thin-native-clients')), 2)
+
+    def test_a_fixed_crossing_lowers_its_baseline(self):
+        module = self.lib / 'delivery/_approval.py'
+        module.write_text(module.read_text().replace('from ..integrations import _runtime', 'from ..integrations import runtime as _runtime'))
+        found = self.ratchet('aggregate-privacy')
+        self.assertEqual([p for p, _ in found], ['src/bin/factorylib/delivery/_approval.py'])
+        self.assertIn('lower its entry to 0', found[0][1])
