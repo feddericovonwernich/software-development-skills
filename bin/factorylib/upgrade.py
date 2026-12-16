@@ -170,8 +170,6 @@ def _plan(args, owner, view):
         return dict(data, action='reconcile_prompt', reason='Prompt committed, delivery uncertain; inspect the original session, never repeat it')
     if status in ('working', 'blocked'):
         return dict(data, action='wait', reason='Original session is still active')
-    if not current and status in _runtime.SETTLED:
-        return dict(data, action='stop_required', reason='Have the operator stop only this verified idle session, then recheck')
     delivery = ticket.get('delivery', {})
     _require(not delivery.get('questions') and 'violations' in delivery and not any(
         v['code'] != 'outcome_missing' for v in delivery['violations']), 'Reconcile the delivery originals, questions and effects')
@@ -182,6 +180,8 @@ def _plan(args, owner, view):
         _require(_runtime.host(view, args.dispatch, info['claim_sha256'], info['worktree']) == (status, pane, session),
                  'Ticket session changed during reconciliation')
     _runtime.require_inactive(view, info['worktree'])
+    if not current and status in _runtime.SETTLED:
+        return dict(data, action='stop_required', reason='Have the operator stop only this verified idle session, then recheck')
     if current and current.receipt and status in _runtime.SETTLED:
         _current_build(current)
         target = current.receipt['session']

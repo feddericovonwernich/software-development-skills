@@ -125,6 +125,17 @@ class UnfinishedTest(StructuredHerdr, unittest.TestCase):
         f.save(f.inspection, *f.inspect)
         f.cli(*f.accept)
 
+    def test_missing_brief_never_recommends_stopping_the_only_host(self):
+        f = self.f
+        brief = Path(json.loads(Path(self.record).read_bytes())['delivery_root']) / 'ticket-run.md'
+        brief.rename(f.base / 'saved-brief.md')
+        idle = agent('w2:p1', self.session, 'original', 'idle', f.worktree)
+        for hosts in ([idle], []):
+            self.observe(self.owner, *hosts, extra_panes=[self.shell])
+            self.assertEqual(f.cli(*self.inspect)['action'], 'hold')
+            f.cli(*self.resume, status=1, violation='upgrade_held')
+        self.assertFalse(Path(self.dispatch + '.upgrade.json').exists())
+
     def test_lost_startup_requires_missing_pane_and_keeps_reservation(self):
         f = self.f
         self.observe(self.owner, extra_panes=[self.shell])
