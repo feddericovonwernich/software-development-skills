@@ -12,9 +12,9 @@ from ._rule import ROOT, Context, Rule
 
 def registry():
     """All rules, active ones only: retired rules live on in guards/HISTORY.md."""
-    from .code import layout, locks
+    from .code import layout, locks, repository
     from .tests import process_policy, static
-    rules = [*static.RULES, *process_policy.RULES, *layout.RULES, *locks.RULES]
+    rules = [*static.RULES, *process_policy.RULES, *layout.RULES, *locks.RULES, *repository.RULES]
     ids = [rule.id for rule in rules]
     duplicated = {rule_id for rule_id in ids if ids.count(rule_id) > 1}
     if duplicated:
