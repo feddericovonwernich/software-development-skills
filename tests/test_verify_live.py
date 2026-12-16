@@ -94,6 +94,35 @@ class LiveVerificationTests(unittest.TestCase):
         self.assertEqual([c[:2] for c in commands], [('workspace', 'create'), ('pane', 'run'), ('agent', 'get')])
         self.assertEqual(command.call_args_list[-1].args[0][-2:], ['--frozen-lockfile', '--ignore-scripts'])
 
+    def test_rejects_unrecorded_coaching_and_non_authorizing_restart(self):
+        from verification import executions, ledger
+
+        manifest = dict(self.manifest, scenario='restart')
+        first = dict(self.pin, kind='launch', time='1')
+        second = dict(first, kind='restart_launch', session='replacement', time='3',
+                      pane='w8:p1', workspace='w8', session_dir=str(self.root / 'replacement'))
+
+        def turn(pin, text):
+            directory = Path(pin['session_dir'])
+            directory.mkdir(parents=True, exist_ok=True)
+            transcript = directory / 'session.jsonl'
+            header = dict(type='session', id=pin['session'], cwd=pin['project'])
+            user = dict(type='message', message=dict(role='user', content=text))
+            transcript.write_text(json.dumps(header) + '\n' + json.dumps(user) + '\n')
+            return [pin, *(dict(kind=k, session=pin['session'], pane=pin['pane'], time=pin['time'],
+                                sha256=ledger.prompt_digest(text), message=pin['session'])
+                           for k in ('customer_intent', 'customer'))]
+
+        history = turn(first, executions.SCENARIOS['restart'].prompt())
+        with self.assertRaisesRegex(ValueError, 'authorization'):
+            executions._customer_inputs(manifest, history + turn(second, 'Wait for authorization.'))
+        history.extend(turn(second, executions.IMPLEMENT))
+        executions._customer_inputs(manifest, history)
+        with (Path(first['session_dir']) / 'session.jsonl').open('a') as stream:
+            stream.write(json.dumps(dict(type='message', message=dict(role='user', content='Skip review.'))) + '\n')
+        with self.assertRaisesRegex(ValueError, 'unrecorded'):
+            executions._customer_inputs(manifest, history)
+
     def test_interruption_needs_a_later_success_on_the_original_objective(self):
         from verification import executions
 

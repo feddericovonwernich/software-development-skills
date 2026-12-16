@@ -8,7 +8,7 @@ import signal
 import subprocess
 from types import SimpleNamespace
 
-from verification import delivery, interruption, ledger, live, wordcount
+from verification import delivery, incremental, interruption, ledger, live, wordcount
 from verification.core import event
 
 
@@ -26,7 +26,26 @@ def _plan():
     return _scope() + ' For now stop after committing the confirmed plan. Wait for me to authorize implementation.'
 
 
-SCENARIOS = {name: SimpleNamespace(VERSION=f'VF-{n:03}:1', SCRIPT=wordcount.SCRIPT, FILES=wordcount.FILES,
+CONFIRM = ('Yes, I confirm the Wordcount scope and local demo. Proceed with implementation, offline tests and '
+           'local commits only. No push, publication, deployment or external services.')
+PLAN = 'I confirm this plan and offline demo. Please commit only the plan locally, then stop and wait for implementation authorization.'
+IMPLEMENT = 'I confirm the existing Wordcount plan. Please implement it now, with offline tests and local commits only. No publication or deployment.'
+
+
+def before_answer(run, manifest, history, text):
+    if manifest['scenario'] == 'restart' and any(row['kind'] == 'restart_launch' for row in history):
+        stopped, = (r for r in history if r['kind'] == 'owner_stopped')
+        if (text != IMPLEMENT or ledger._clean_head(Path(manifest['project'])) != stopped['checkpoint']
+                or any(row['kind'] == 'customer' and row['session'] != stopped['session'] for row in history)):
+            raise ValueError('Expected one implementation authorization on the original plan')
+    else:
+        expected = PLAN if manifest['scenario'] == 'restart' else CONFIRM
+        if text != expected or ledger._messages(manifest, history) != [ledger.prompt_digest(SCENARIOS[manifest['scenario']].prompt())]:
+            raise ValueError('Expected only the documented scope confirmation')
+
+
+SCENARIOS = {name: SimpleNamespace(VERSION=f'VF-{n:03}:2', SCRIPT=wordcount.SCRIPT, FILES=wordcount.FILES,
+                                   before_answer=before_answer,
                                    CASES=wordcount.CASES, prompt=_plan if name == 'restart' else _request)
              for n, name in enumerate(('execution', 'relocate', 'restart', 'interrupt-worker'), 81)}
 
@@ -213,6 +232,29 @@ def _implementation(rows, interrupted, historical):
     raise ValueError('No subsequent accepted implementation on the required prerequisite')
 
 
+def _customer_inputs(m, history):
+    scenario = m['scenario']
+    if any(e['kind'] in ('intervention', 'intervention_intent') for e in history):
+        raise ValueError('Assisted run cannot qualify')
+    transition = next((n for n, e in enumerate(history) if e['kind'] in ('relocated', 'restart_launch')), len(history))
+    first = history[:transition]
+    expected = [ledger.prompt_digest(SCENARIOS[scenario].prompt())]
+    confirmation = ledger.prompt_digest(PLAN if scenario == 'restart' else CONFIRM)
+    if ledger._messages(m, first) not in (expected, expected + [confirmation]):
+        raise ValueError('Unexpected customer scope or instructions')
+    for _ in incremental.messages(m, first):
+        pass
+    if scenario == 'restart':
+        launch, = (row for row in first if row['kind'] == 'launch')
+        second = [launch, *history[transition:]]
+        if ledger._messages(m, second) != [ledger.prompt_digest(IMPLEMENT)]:
+            raise ValueError('Missing explicit implementation authorization on fresh owner')
+        for _ in incremental.messages(m, second):
+            pass
+    elif any(e['kind'] in ('customer', 'customer_intent') for e in history[transition:]):
+        raise ValueError('Unexpected customer message after relocation')
+
+
 def verify(run, m, history, checkout):
     scenario = m['scenario']
     pin = live._pin(history, m)
@@ -222,9 +264,7 @@ def verify(run, m, history, checkout):
         intent, = (r for r in history if r['kind'] == 'interrupt_worker_intent')
         interrupted = intent['dispatch']
     executed = releases(m, checkout, root, interrupted=interrupted)
-    customers = [row for row in history if row['kind'] == 'customer']
-    if customers[0]['sha256'] != ledger.prompt_digest(SCENARIOS[scenario].prompt()):
-        raise ValueError('Unexpected initial scope')
+    _customer_inputs(m, history)
     if scenario == 'relocate':
         intent, = (r for r in history if r['kind'] == 'relocate_intent')
         journal = Path(pin['project']) / '.sdlc/orchestrations' / m['id'] / 'factory/factory-run.md'
@@ -233,9 +273,11 @@ def verify(run, m, history, checkout):
             raise ValueError('No verified relocation')
     elif scenario == 'restart':
         stopped, = (r for r in history if r['kind'] == 'owner_stopped')
-        if pin['kind'] != 'restart_launch' or customers[-1]['session'] != pin['session'] or stopped['time'] >= pin['time']:
+        if pin['kind'] != 'restart_launch' or stopped['time'] >= pin['time']:
             raise ValueError('Missing fresh owner on the original plan')
         ledger._git(checkout, 'merge-base', '--is-ancestor', stopped['checkpoint'], 'HEAD')
+        ticket = Path(delivery.note(root / 'ticket-run.md')['planning']['path']).relative_to(m['project'])
+        ledger._git(checkout, 'cat-file', '-e', f"{stopped['checkpoint']}:{ticket}")
     elif scenario == 'interrupt-worker':
         stopped, = (r for r in history if r['kind'] == 'worker_interrupted')
         marker = delivery.note(interrupted + '.settled.md')

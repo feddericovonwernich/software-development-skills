@@ -101,6 +101,8 @@ def execute(args, run):
             if journal_bound and (not accepted.get('journal_sha256')
                     or accepted['journal_sha256'] != _journal_digest(project, m['id'])):
                 raise ValueError('Expected the final pinned handoff at product acceptance')
+            if m['scenario'] == 'execution' and assessment.get('recovery') != 'NOT_EXERCISED':
+                raise ValueError('Normal execution does not exercise recovery')
             if (gateway or lifecycle and m['scenario'] != 'execution' or scenario in (ex.interruption, ex.rejection, ex.orphan)) and assessment.get('recovery') != 'PASS':
                 raise ValueError('Qualification requires demonstrated recovery')
             if scenario is ex.ambiguous:
