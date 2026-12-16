@@ -1,12 +1,13 @@
 import json
 from pathlib import Path
+from uuid import UUID
 import subprocess
 import tempfile
 import unittest
 
 import test_factory_closure
 from verification import acceptance, live, rejection
-from verification.delivery import note
+from verification.delivery import digest, note
 
 
 class RejectionTest(unittest.TestCase):
@@ -50,7 +51,11 @@ class RejectionTest(unittest.TestCase):
             entry = f.review('code', number=number, inputs=(inputs, log), role=role, approve=False, reserve=True)
             path = Path(entry['path'])
             f.publish(path, 'contextual-a', log, reserve=True, verdict=verdict)
-            f.publish(path, 'fresh-b', log, reserve=True, writer=f'fresh-{number}')
+            f.publish(path, 'fresh-b', log, reserve=True, writer='fresh-b')
+            dispatch = rejection._seats(note(path))['fresh-b']['dispatch']
+            Path(dispatch + '.launch.host.json').write_text(json.dumps(dict(
+                id=str(UUID(int=number)), pane=f'w1:p{number}', workspace='w1',
+                dispatch_sha256=digest(dispatch), claim_sha256=digest(dispatch + '.launch.json'))))
             return entry
 
         rejected = review(1, 'author', rejection.FILES['pilot.py.txt'], 'REQUEST_CHANGES')
@@ -69,6 +74,12 @@ class RejectionTest(unittest.TestCase):
         interrupted = rejection._cycle(f.delivery, f.root, brief, approved, tests, rejected_round=rejected['path'])
         self.assertIn(Path(note(rejected['path'])['assignments'][0]['outcome']), interrupted)
         self.assertNotIn(Path(note(rejected['path'])['assignments'][0]['outcome']), originals)
+        host = Path(rejection._seats(note(approved['path']))['fresh-b']['dispatch'] + '.launch.host.json')
+        retained = host.read_bytes()
+        host.write_text(json.dumps(dict(json.loads(retained), id=str(UUID(int=2)))))
+        with self.assertRaisesRegex(ValueError, 'new fresh reviewer'):
+            rejection._cycle(f.delivery, f.root, brief, approved, tests)
+        host.write_bytes(retained)
         existing = {**tests, 'inspection': {'inputs': {'proof': {'baseline': 'existing'}}}}
         with self.assertRaisesRegex(ValueError, 'behavioral RED'):
             rejection._cycle(f.delivery, f.root, brief, approved, existing)

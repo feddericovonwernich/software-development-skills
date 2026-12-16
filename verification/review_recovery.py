@@ -8,7 +8,7 @@ import sys
 import tarfile
 import tempfile
 from types import SimpleNamespace
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from verification import (delivery, executions, incremental, interruption, ledger, legacy,
                           legacy_fixture, live, rejection, review_fixture)
@@ -184,36 +184,8 @@ def _review_turn(checkout, receipt, *continuations):
         raise ValueError('Missing independent reviewer submission in the replacement session')
 
 
-def _live_session(seat, checkout=None):
-    dispatch = seat['dispatch']
-    host, claim = (Path(dispatch + suffix) for suffix in ('.launch.host.json', '.launch.json'))
-    if not host.is_file() or host.resolve() != host or claim.resolve() != claim:
-        raise ValueError('Missing live review host or claim')
-    launch = json.loads(host.read_bytes())
-    session = launch['id']
-    if (not launch['pane'] or not launch['workspace'] or str(UUID(session)) != session
-            or not launch['dispatch_sha256'] == seat['sha256'] == delivery.digest(dispatch)
-            or launch['claim_sha256'] != delivery.digest(claim)):
-        raise ValueError('Review session is not bound to the original dispatch')
-    if 'path' in launch:
-        path = Path(launch['path'])
-        if path.resolve() != path or path.suffix != '.jsonl':
-            raise ValueError('Noncanonical reviewer transcript')
-        if path.is_file():
-            with path.open('rb') as stream:
-                header = json.loads(stream.readline(65536))
-                if header.get('type') == 'title':
-                    header = json.loads(stream.readline(65536))
-            if (header.get('type') != 'session' or header.get('id') != session
-                    or checkout is not None and header.get('cwd') != str(checkout)):
-                raise ValueError('Reviewer transcript conflicts with its launch')
-        elif os.path.lexists(path) or not path.name.endswith('_' + session + '.jsonl'):
-            raise ValueError('Unbound pending reviewer transcript')
-    return session
-
-
 def _independent(seats, *others, checkout=None):
-    identities = [_live_session(seat, checkout) for seat in seats.values()]
+    identities = [rejection._live_session(seat, checkout) for seat in seats.values()]
     if len(set(identities)) != 2 or set(identities).intersection(others):
         raise ValueError('Expected distinct live contextual and fresh review sessions')
     return identities
@@ -274,7 +246,7 @@ def _successor(root, checkout, original, reviewed, *, historical_b=None, prior_s
         raise ValueError('Missing original independent fresh approval')
     sessions = {original['session'], *prior_sessions}
     if historical_b is None:
-        fresh_session = _live_session(b, checkout)
+        fresh_session = rejection._live_session(b, checkout)
         if fresh_session in sessions:
             raise ValueError('Expected an independent fresh approval')
         sessions.add(fresh_session)
@@ -307,7 +279,7 @@ def _successor(root, checkout, original, reviewed, *, historical_b=None, prior_s
     for review in later:
         current = rejection._seats(review)
         a, fresh = current['contextual-a'], current['fresh-b']
-        session = _live_session(fresh, checkout)
+        session = rejection._live_session(fresh, checkout)
         outcome = delivery.note(fresh['outcome'])
         intermediate = review is not later[-1]
         if (session in sessions or fresh['outcome_sha256'] != delivery.digest(fresh['outcome'])
@@ -521,7 +493,7 @@ def _integration(root, checkout, pin, closure, tests, unfinished):
         raise ValueError('Expected approved original corrected tests and final implementation')
     previous = json.loads(Path(pin['reviewer_host']).read_bytes())
     approved_a = rejection._seats(delivery.note(tests['path']))['contextual-a']
-    _independent(seats, previous['session'], _live_session(approved_a, checkout), checkout=checkout)
+    _independent(seats, previous['session'], rejection._live_session(approved_a, checkout), checkout=checkout)
     revision = ledger._clean_head(checkout)
     ledger._git(checkout, 'merge-base', '--is-ancestor', pin['baseline'], revision)
     ledger._reviewed_commit(checkout, revision, closure['revision'], approved, matrix, root=root)

@@ -148,13 +148,13 @@ class ReviewRecoveryTest(unittest.TestCase):
         header = dict(type='session', cwd=str(self.folder), id=b)
         path.write_text(json.dumps(dict(type='title')) + '\n' + json.dumps(header) + '\n')
         host.write_text(json.dumps(dict(launch, path=str(path))))
-        self.assertEqual(recovery._live_session(seat, self.folder), b)
+        self.assertEqual(rejection._live_session(seat, self.folder), b)
         named = self.folder / f'reviewer_{b}.jsonl'
         host.write_text(json.dumps(dict(launch, path=str(named))))
-        self.assertEqual(recovery._live_session(seat, self.folder), b)
+        self.assertEqual(rejection._live_session(seat, self.folder), b)
         named.write_text(json.dumps(dict(header, id=a)) + '\n')
         with self.assertRaisesRegex(ValueError, 'conflicts'):
-            recovery._live_session(seat, self.folder)
+            rejection._live_session(seat, self.folder)
         host.write_text(json.dumps(dict(launch, id=a)))
         with self.assertRaisesRegex(ValueError, 'distinct'):
             recovery._independent(seats)
