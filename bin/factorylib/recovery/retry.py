@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import re
 
-from .._layout import layout
+from .._layout import layout, validation_pass
 from .._records import publish, render
 from ..core import HOME, Failure, component, load_note
 from ..delivery.round import locked
@@ -33,7 +33,8 @@ def _lock(directory, create=False):
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX if create else fcntl.LOCK_SH)
-        yield
+        with validation_pass():
+            yield
     finally:
         fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)

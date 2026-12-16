@@ -4,6 +4,7 @@ import tempfile
 import unittest
 
 import test_verify_exercise
+import worktree
 from verification import exercise as ex, gateway, ledger
 from verification.core import event
 
@@ -56,7 +57,7 @@ class GatewayExerciseTest(unittest.TestCase):
 
     def test_installed_predecessor_guarded_replay_and_nonqualifying_product_success(self):
         test_verify_exercise.ExerciseTest.setUp(self)
-        self.m = self.command('create', candidate='HEAD', mode='qualification', scenario='gateway',
+        self.m = self.command('create', candidate=worktree.revision(), mode='qualification', scenario='gateway',
                               regression=None, limit_seconds=3600)
         self.run = ex.RUNS / self.m['id']
         project = Path(self.m['project'])

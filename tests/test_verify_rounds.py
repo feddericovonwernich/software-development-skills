@@ -12,6 +12,7 @@ import test_verify_exercise
 import test_verify_gateway
 from test_factory_continuity import agent, bind
 from test_factory_retry import UPGRADE
+import worktree
 from verification import delivery, incremental, reset
 
 
@@ -31,7 +32,7 @@ class RoundQualificationTest(unittest.TestCase):
         assessment = exercise.root / 'assessment.json'
         assessment.write_text(json.dumps(dict(verdict='INCONCLUSIVE', recovery='PASS')))
         for name in ('incremental', 'reset', 'upgrade'):
-            exercise.m = exercise.command('create', candidate='HEAD', mode='qualification', scenario=name,
+            exercise.m = exercise.command('create', candidate=worktree.revision(), mode='qualification', scenario=name,
                                           regression=None, limit_seconds=3600)
             exercise.command('install')
             history = exercise.command('inspect')['events']

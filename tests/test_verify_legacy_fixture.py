@@ -5,8 +5,9 @@ import tempfile
 import unittest
 
 import factory_process
+import worktree
 from verification import delivery, legacy_fixture
-from verification.exercise import ROOT, build, git
+from verification.exercise import build, git
 
 
 class LegacyFixtureTest(unittest.TestCase):
@@ -27,7 +28,7 @@ class LegacyFixtureTest(unittest.TestCase):
         self.assertEqual(attempt['handoff']['outcome_sha256'], delivery.digest(pins['outcome']))
         self.assertEqual(delivery.note(pins['outcome'])['status'], 'BLOCKED')
         self.assertEqual(build(self.project), pins['build'])
-        revision = git(ROOT, 'rev-parse', 'HEAD')
+        revision = worktree.revision()
         installed = legacy_fixture.upgrade(self.project, revision)
         self.assertEqual(installed, build(self.project))
         self.assertEqual({path: delivery.digest(path) for path in pins['originals']}, pins['originals'])
@@ -72,4 +73,4 @@ class LegacyFixtureTest(unittest.TestCase):
         with cli.open('a') as stream:
             stream.write('\n# local change\n')
         with self.assertRaisesRegex(ValueError, 'archived source'):
-            legacy_fixture.upgrade(self.project, git(ROOT, 'rev-parse', 'HEAD'))
+            legacy_fixture.upgrade(self.project, worktree.revision())

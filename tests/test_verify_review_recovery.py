@@ -7,6 +7,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import test_verify_exercise
+import worktree
 from verification import delivery, executions, interruption, ledger, rejection, review_recovery as recovery
 
 
@@ -26,7 +27,7 @@ class ReviewRecoveryTest(unittest.TestCase):
         assessment = self.folder / 'assessment.json'
         assessment.write_text(json.dumps(dict(verdict='INCONCLUSIVE', recovery='PASS')))
         for scenario in ('review-loss', 'review-boot', 'review-upgrade'):
-            exercise.m = exercise.command('create', candidate='HEAD', mode='qualification', scenario=scenario,
+            exercise.m = exercise.command('create', candidate=worktree.revision(), mode='qualification', scenario=scenario,
                                           regression=None, limit_seconds=3600)
             with self.subTest(scenario=scenario), self.assertRaisesRegex(ValueError, 'missing launch'):
                 exercise.command('report', assessment=assessment)

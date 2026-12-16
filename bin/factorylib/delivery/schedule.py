@@ -10,7 +10,7 @@ import secrets
 import stat
 import subprocess
 
-from .._layout import _helper, layout
+from .._layout import _helper, layout, validation_pass
 from .assignment import blocked_resume
 from ..core import Failure, component, result
 
@@ -66,6 +66,7 @@ def _ownership(root, *, acquire=False):
 
         # Serialize publication and compare-and-remove, including concurrent same-pane calls.
         fcntl.flock(parent, fcntl.LOCK_EX)
+        stack.enter_context(validation_pass())  # Re-take Git observations after the wait.
         entries = os.listdir(parent)
         if 'run.md' in entries or (brief.name in entries and not stat.S_ISREG(
                 os.stat(brief.name, dir_fd=parent, follow_symlinks=False).st_mode)):

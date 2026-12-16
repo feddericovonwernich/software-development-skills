@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import worktree
 from verification import exercise as ex
 from verification.core import event
 
@@ -23,7 +24,7 @@ class ExerciseTest(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, {f'GIT_{role}_{key}': value for role in ('AUTHOR', 'COMMITTER')
                                                   for key, value in [('NAME', 'Test'), ('EMAIL', 'test@example.invalid')]}))
         self.cli = runpy.run_path(str(ex.ROOT / 'bin/factory-verify'))['main']
-        self.m = self.command('create', candidate='HEAD', mode='qualification', scenario='wordcount',
+        self.m = self.command('create', candidate=worktree.revision(), mode='qualification', scenario='wordcount',
                               regression=None, limit_seconds=3600)
         self.run = ex.RUNS / self.m['id']
         self.project = Path(self.m['project'])
@@ -72,7 +73,7 @@ class ExerciseTest(unittest.TestCase):
             self.command('report', assessment=assessment)
 
     def test_existing_report_fails_before_fix_then_passes_private_cases(self):
-        self.m = self.command('create', candidate='HEAD', mode='qualification', scenario='bugfix',
+        self.m = self.command('create', candidate=worktree.revision(), mode='qualification', scenario='bugfix',
                               regression=None, limit_seconds=3600)
         run = ex.RUNS / self.m['id']
         project = Path(self.m['project'])
@@ -108,7 +109,7 @@ class ExerciseTest(unittest.TestCase):
         event(self.run, 'launch', workspace='unused', pane='unused')
         with self.assertRaisesRegex(ValueError, 'VF-005'):
             self.command('interrupt', checkout=self.project, seconds=1)
-        self.m = self.command('create', candidate='HEAD', mode='qualification', scenario='interruption',
+        self.m = self.command('create', candidate=worktree.revision(), mode='qualification', scenario='interruption',
                               regression=None, limit_seconds=3600)
         self.command('install')
         run = ex.RUNS / self.m['id']
@@ -121,7 +122,7 @@ class ExerciseTest(unittest.TestCase):
             self.command('interrupt', checkout=Path(self.m['project']), seconds=1)
 
     def test_feature_distinguishes_predecessor_from_reservations_and_overship(self):
-        self.m = self.command('create', candidate='HEAD', mode='qualification', scenario='feature',
+        self.m = self.command('create', candidate=worktree.revision(), mode='qualification', scenario='feature',
                               regression=None, limit_seconds=3600)
         run = ex.RUNS / self.m['id']
         project = Path(self.m['project'])

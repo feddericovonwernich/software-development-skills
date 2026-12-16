@@ -259,3 +259,71 @@ class FactoryStartupTest(unittest.TestCase):
                 for name in names:
                     with self.subTest(handler=f'{module}.{name}'):
                         self.assertTrue(callable(getattr(loaded, name, None)))
+
+
+class FactoryValidationPassTest(unittest.TestCase):
+    """A command shares Git membership observations; every lock holder takes them again."""
+
+    # Locked sections here never resolve a run layout, so they have nothing to re-take.
+    NO_LAYOUT_LOCKS = {'planning/_allocate.py', 'planning/_bootstrap.py'}
+
+    def setUp(self):
+        self.enterContext(patch.object(sys, 'path', [str(FACTORY.parent), *sys.path]))
+        from factorylib import _layout
+        self.checked = _layout._helper['_checked_roots']
+        self.validation_pass = _layout.validation_pass
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+
+    def test_each_command_runs_in_one_pass(self):
+        cli = load_cli()
+        seen = []
+
+        def operate(args):
+            seen.append(self.checked.get())
+            return 0, cli.result({})
+
+        with patch.object(cli, 'operate', operate), patch.object(sys, 'argv', ['factory', 'git', 'inspect']), \
+                patch('builtins.print'):
+            self.assertEqual(cli.main(), 0)
+        self.assertEqual(len(seen), 1)
+        self.assertIsNotNone(seen[0])
+
+    def test_lock_holders_retake_observations(self):
+        from factorylib.delivery import execution, round
+        from factorylib.planning import question
+        from factorylib.recovery import retry
+        dispatch = self.directory / 'dispatch.md'
+        dispatch.write_text('dispatch\n')
+        locks = {
+            'round.locked': lambda: round.locked(self.directory),
+            'retry._lock': lambda: retry._lock(self.directory / 'retries' / 'ac1', create=True),
+            'question._locked': lambda: question._locked(self.directory),
+            'execution._locked': lambda: execution._locked(str(dispatch)),
+        }
+        for name, lock in locks.items():
+            with self.subTest(lock=name), self.validation_pass():
+                self.checked.get().add(('checkout', 'root'))
+                with lock():
+                    inside = self.checked.get()
+                    self.assertIsNotNone(inside)
+                    self.assertNotIn(('checkout', 'root'), inside)
+                self.assertIn(('checkout', 'root'), self.checked.get())
+
+    def test_every_lock_that_can_resolve_a_layout_opens_a_pass(self):
+        lib = FACTORY.parent / 'factorylib'
+        missing = []
+        for path in sorted(lib.rglob('*.py')):
+            relative = path.relative_to(lib).as_posix()
+            for function in ast.walk(ast.parse(path.read_text())):
+                if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                calls = {ast.unparse(node.func) for node in ast.walk(function) if isinstance(node, ast.Call)}
+                if 'fcntl.flock' in calls and 'validation_pass' not in calls and relative not in self.NO_LAYOUT_LOCKS:
+                    unlocks_only = all('LOCK_UN' in ast.unparse(node) for node in ast.walk(function)
+                                       if isinstance(node, ast.Call) and ast.unparse(node.func) == 'fcntl.flock')
+                    if not unlocks_only:
+                        missing.append(f'{relative}:{function.lineno} {function.name}')
+        self.assertEqual(missing, [], 'Open validation_pass() after acquiring the lock')
+        for relative in self.NO_LAYOUT_LOCKS:
+            source = (lib / relative).read_text()
+            self.assertNotIn('layout', source, f'{relative} now resolves layouts; open a pass after its lock')
