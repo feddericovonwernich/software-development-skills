@@ -5,6 +5,7 @@ import unittest
 
 import yaml
 
+from testkit.rules import process_policy
 import test_factory_handoff as handoff
 import test_factory_round
 import test_factory_run_layout as layout
@@ -271,6 +272,7 @@ class FactoryQuestionTest(unittest.TestCase):
         self.cli('question', 'create', *self.scope, '--assignment', 'ticket-1',
                  '--writer', 'factory', '--body', self.body, status=1)
 
+    @process_policy.real_processes('concurrency')
     def test_concurrent_questions_retain_both_bodies(self):
         other = self.root / 'other.md'
         other.write_text('Which checks are required?\n')

@@ -5,12 +5,16 @@ import subprocess
 import tempfile
 import unittest
 
+import factory_process
 import test_factory_closure
-from verification import acceptance, live, rejection
+from verification import acceptance, delivery, live, rejection
 from verification.delivery import digest, note
 
 
 class RejectionTest(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(factory_process.routed(delivery))
+
     def test_predecessor_reaches_protocol_and_loses_following_rows(self):
         with tempfile.TemporaryDirectory() as temp:
             run = Path(temp)

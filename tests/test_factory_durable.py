@@ -7,6 +7,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
+from testkit.rules import process_policy
 import test_factory_journal as journal
 import test_factory_run_layout as layout
 from test_factory_cli import FACTORY
@@ -80,6 +81,7 @@ class DurableCoordinationTest(unittest.TestCase):
         with patch.object(self, 'root', self.worktree):
             self.cli('run', 'inspect', record, status=1, violation='invalid_layout')
 
+    @process_policy.real_processes('crash-injection')
     def test_interrupted_capture_reuses_original_and_detects_corruption(self):
         self.factory.unlink()
         self.cli('schedule', 'acquire')

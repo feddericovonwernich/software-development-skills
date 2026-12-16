@@ -4,6 +4,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+from testkit.rules import process_policy
 import test_factory_checkout_access as access
 from test_factory_handoff import digest, metadata
 import test_factory_question as question
@@ -25,6 +26,7 @@ class BriefTest(unittest.TestCase):
         self.body = self.base / 'judgments.md'
         self.body.write_text(JUDGMENTS)
 
+    @process_policy.real_processes('concurrency')
     def test_standalone_snapshot_and_serialized_followups(self):
         folder = vault.ticket_project(self.planning)
         (folder / 'intakes').mkdir()

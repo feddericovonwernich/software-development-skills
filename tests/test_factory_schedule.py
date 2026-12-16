@@ -5,6 +5,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
+from testkit.rules import process_policy
 import test_factory_round
 from test_factory_cli import FACTORY
 
@@ -53,6 +54,7 @@ class FactoryOwnershipTest(unittest.TestCase):
         self.assertEqual(list(self.directory.iterdir()), [])
         self.factory('schedule', 'acquire')
 
+    @process_policy.real_processes('concurrency')
     def test_concurrent_acquisition_and_same_pane_retry(self):
         processes = [subprocess.Popen([FACTORY, '--root', self.root, 'schedule', 'acquire'],
                                       env=dict(os.environ, HERDR_PANE_ID=pane),

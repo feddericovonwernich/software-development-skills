@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import factory_process
+from testkit.rules import process_policy
 import test_factory_round
 import test_factory_run_layout as layout
 from test_factory_cli import FACTORY
@@ -81,6 +82,7 @@ class CoordinatorJournalTest(unittest.TestCase):
         self.assertEqual(self.factory.read_bytes(), original)
         self.assertTrue(original.endswith(narrative.encode()))
 
+    @process_policy.real_processes('crash-injection')
     def test_interrupted_init_retries_without_adopting_other_files(self):
         self.factory.unlink()
         self.cli('schedule', 'acquire')

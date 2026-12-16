@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 import unittest
 
+from testkit.rules import process_policy
+
 
 REPO = Path(__file__).resolve().parents[1]
 PROJECT = b'''---
@@ -33,6 +35,7 @@ Owner's planning notes.
 '''
 
 
+@process_policy.real_processes('entry-point')
 class FactoryCliInstallTest(unittest.TestCase):
     def test_installed_and_updated_cli_match_source_and_preserve_project(self):
         with tempfile.TemporaryDirectory(prefix='factory test ') as directory:

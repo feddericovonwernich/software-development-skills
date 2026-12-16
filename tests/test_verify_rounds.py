@@ -5,6 +5,7 @@ import subprocess
 import sys
 import unittest
 
+import factory_process
 import test_factory_cli
 import test_factory_objective
 import test_factory_reset
@@ -25,6 +26,9 @@ def steps(directory):
 
 
 class RoundQualificationTest(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(factory_process.routed(delivery))
+
     def test_installed_contracts_reach_predecessor_and_refuse_unsupported_recovery(self):
         exercise = test_verify_exercise.ExerciseTest()
         self.addCleanup(exercise.doCleanups)

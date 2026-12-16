@@ -8,6 +8,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
+from testkit.rules import process_policy
 import test_factory_cli
 import test_factory_journal
 from test_factory_continuity import bind
@@ -113,6 +114,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         with patch.dict(os.environ, self.actor):
             self.assertEqual(self.cli(*self.submit)['sha256'], digest(self.outcome))
 
+    @process_policy.real_processes('crash-injection')
     def test_vf070(self):
         self.worker(activate=False)
         claim = Path(self.dispatch + '.launch.json')
@@ -131,6 +133,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.assertFalse(claim.exists())
         self.assertFalse(self.outcome.exists())
 
+    @process_policy.real_processes('crash-injection')
     def test_vf071(self):
         self.worker()
         release = ('execution', 'release', self.dispatch)
@@ -153,6 +156,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             self.cli(*release)
             self.assertEqual(marker.read_bytes(), retained[1])
 
+    @process_policy.real_processes('concurrency')
     def test_vf072(self):
         f = test_factory_journal.CoordinatorJournalTest()
         self.addCleanup(f.doCleanups)

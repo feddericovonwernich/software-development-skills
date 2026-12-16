@@ -9,6 +9,8 @@ import tempfile
 import unittest
 import zipfile
 
+from testkit.rules import process_policy
+
 
 REPO = Path(__file__).resolve().parents[1]
 SKILL = Path('skills/software-development/software-factory-orchestrator/SKILL.md')
@@ -178,6 +180,7 @@ esac
         self.assertFalse((self.target / '.omp/skills' / removed.name).exists())
         self.assert_skill_link(SKILL.parent.name)
 
+    @process_policy.external_tools('omp', reason='checks that a plain OMP session discovers the installed skills')
     def test_plain_omp_discovers_installed_and_updated_skills(self):
         self.install()
         self.assertFalse((self.factory / 'bin/factory-verify').exists())

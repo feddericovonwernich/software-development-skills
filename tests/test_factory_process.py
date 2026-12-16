@@ -10,9 +10,11 @@ import unittest
 from unittest.mock import patch
 
 import factory_process
+from testkit.rules import process_policy
 from test_factory_cli import FACTORY, project
 
 
+@process_policy.real_processes('equivalence')
 class FactoryProcessTest(unittest.TestCase):
     def setUp(self):
         self.base = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='factory process '))).resolve()

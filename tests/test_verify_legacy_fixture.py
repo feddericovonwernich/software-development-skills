@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 import factory_process
+from testkit.rules import process_policy
 import worktree
 from verification import delivery, legacy_fixture
 from verification.exercise import build, git
@@ -43,6 +44,7 @@ class LegacyFixtureTest(unittest.TestCase):
         self.assertFalse(state['retry']['exhausted'])
         self.assertEqual(pins['initial_build'], pins['build'])
 
+    @process_policy.cli_budget(300, reason='builds a multi-round history under two historical releases')
     def test_complex_history_survives_both_upgrades(self):
         pins, state = self.predecessor(True)
         self.assertNotEqual(pins['initial_build'], pins['build'])
