@@ -1,3 +1,6 @@
+import argparse
+import ast
+import importlib.machinery
 import importlib.util
 import json
 from pathlib import Path
@@ -188,3 +191,71 @@ class FactoryLayoutTest(unittest.TestCase):
         self.assertEqual(HOME, FACTORY.parent.parent)
         models = json.loads((FACTORY.parent / 'factory-models.json').read_text())
         self.assertEqual(_upgrade_model(), models['retryUpgradeModel'])
+
+
+def load_cli():
+    with patch.object(sys, 'path', [str(FACTORY.parent), *sys.path]):
+        loader = importlib.machinery.SourceFileLoader('factory_cli', str(FACTORY))
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader('factory_cli', loader))
+        loader.exec_module(module)
+    return module
+
+
+def describe(parser):
+    """Everything argparse would act on: help, arguments, defaults and nested commands."""
+    tree = {'help': parser.format_help(), 'defaults': dict(parser._defaults), 'args': []}
+    for action in parser._actions:
+        tree['args'].append((type(action).__name__, action.dest, action.option_strings, action.nargs,
+                             action.required, action.default, action.type))
+        if isinstance(action, argparse._SubParsersAction):
+            tree[action.dest] = {name: describe(sub) for name, sub in action.choices.items()}
+    return tree
+
+
+class FactoryStartupTest(unittest.TestCase):
+    """Each call loads only its command; the result must be what the full CLI gives."""
+
+    def test_each_command_parses_as_in_the_full_cli(self):
+        cli = load_cli()
+        full = describe(cli.build_parser())
+        for name in cli.COMMANDS:
+            with self.subTest(command=name):
+                narrow = describe(cli.build_parser(name))
+                self.assertEqual(narrow['domain'][name], full['domain'][name])
+                self.assertEqual(narrow['help'], full['help'])
+
+    def test_requested_command_defers_to_the_full_parser_when_unsure(self):
+        cli = load_cli()
+        for argv, expected in ((['ticket', 'validate'], 'ticket'), (['--root', '/x', 'git', 'inspect'], 'git'),
+                               (['--root=/x', 'run'], 'run'), (['--root', 'ticket', 'git'], 'git'),
+                               ([], None), (['-h'], None), (['--', 'git'], None), (['nope'], None),
+                               (['--root'], None), (['--verbose', 'git'], None)):
+            with self.subTest(argv=argv):
+                self.assertEqual(cli.requested(argv), expected)
+
+    def test_narrow_parse_matches_full_parse_or_defers(self):
+        cli = load_cli()
+        for argv in (['--root', '/x', 'git', 'inspect'], ['ticket', 'validate', 'demo', 'DEM-T-1'],
+                     ['git', 'bogus'], ['--root', 'git', 'ticket', 'validate', 'demo', 'DEM-T-1']):
+            with self.subTest(argv=argv):
+                try:
+                    expected = vars(cli.build_parser().parse_args(argv))
+                except cli.Failure as exc:
+                    with self.assertRaises(cli.Failure) as narrow:
+                        cli.parse(argv)
+                    self.assertEqual((narrow.exception.code, str(narrow.exception)), (exc.code, str(exc)))
+                else:
+                    self.assertEqual(vars(cli.parse(argv)), expected)
+
+    def test_authority_handler_references_resolve(self):
+        source = FACTORY.parent / 'factorylib/delivery/_authority.py'
+        calls = [node for node in ast.walk(ast.parse(source.read_text()))
+                 if isinstance(node, ast.Call) and getattr(node.func, 'id', None) == '_is']
+        self.assertGreater(len(calls), 5)
+        with patch.object(sys, 'path', [str(FACTORY.parent), *sys.path]):
+            for call in calls:
+                module, *names = (arg.value for arg in call.args[1:])
+                loaded = importlib.import_module(f'factorylib.{module}')
+                for name in names:
+                    with self.subTest(handler=f'{module}.{name}'):
+                        self.assertTrue(callable(getattr(loaded, name, None)))

@@ -28,14 +28,17 @@ Before designing a workflow transition and independently before approving change
 
 ## Checks
 
-From the source root with Python 3.11+ and PyYAML, run the checks relevant to the changed files. Narrow discovery to a filename for a targeted check:
+From the source root with Python 3.11+ and PyYAML, run the checks relevant to the changed files. `tests/run.py` runs the Python tests in parallel, slowest first; pass words to run only tests whose id contains one (a file, class or test name):
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py'
+python3 tests/run.py
+python3 tests/run.py test_factory_ticket closure
 bash -n bin/start-software-factory
 bash -n bin/software-factory-omp
-(cd extensions/factory-trace && bun test worker.test.ts worker-tools.test.ts write-guard.test.ts ticket.test.ts records.test.ts continuation.test.ts dispatch.test.ts report.test.ts)
+(cd extensions/factory-trace && bun test)
 ```
+
+`python3 tests/run.py` finds the same tests as `python3 -m unittest discover -s tests -p 'test_*.py'`, which still works for a serial run.
 
 The installer test for native skill discovery uses OMP when available. The extension tests require its Bun dependencies; install them with `bun install --cwd extensions/factory-trace --frozen-lockfile --ignore-scripts` if needed.
 
