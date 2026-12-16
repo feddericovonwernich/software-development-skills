@@ -3,8 +3,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-import factory_process
-from test_factory_cli import FACTORY
+from support import factory_process
+from support.cli import FACTORY
 
 
 class FactoryFeedbackTest(unittest.TestCase):

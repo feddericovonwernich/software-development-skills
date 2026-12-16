@@ -1,55 +1,13 @@
-import hashlib
 import json
 import os
 from pathlib import Path
-import sys
-from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from test_factory_handoff import HandoffFixture, digest, metadata
-import test_factory_journal as journal_fixture
-from test_factory_run_layout import RUN
-
-
-def bind(dispatch, pane, session):
-    dispatch = Path(dispatch)
-    claim = Path(str(dispatch) + '.launch.json')
-    host = Path(str(dispatch) + '.launch.host.json')
-    host.write_text(json.dumps(dict(pane=pane, workspace=pane.split(':')[0], id=session,
-                                    claim_sha256=digest(claim), dispatch_sha256=digest(dispatch))))
-    return claim, host
-
-
-def agent(pane, session, writer, status, cwd):
-    fingerprint = hashlib.sha256(json.dumps([writer, pane], separators=(',', ':')).encode()).hexdigest()[:12]
-    return dict(pane_id=pane, workspace_id=pane.split(':')[0], name=f'{writer[:19]}-{fingerprint}',
-                cwd=str(cwd), agent_status=status,
-                agent_session=dict(source='herdr:omp', agent='omp', kind='id', value=session))
-
-
-class StructuredHerdr:
-    def install_snapshot(self):
-        bin_dir = Path(self.enterContext(TemporaryDirectory(prefix='continuity-herdr-')))
-        self.snapshot = bin_dir / 'snapshot.json'
-        herdr = bin_dir / 'herdr'
-        herdr.write_text(f'''#!{sys.executable}
-import json, pathlib, sys
-args = sys.argv[1:]
-snapshot = json.loads(pathlib.Path(__file__).with_name('snapshot.json').read_text())
-if args[:3] == ['pane', 'process-info', '--pane']:
-    row, = (p for p in snapshot['panes'] if p['pane_id'] == args[3])
-    print(json.dumps(dict(result=dict(process_info=row.get('process_info')))))
-    sys.exit()
-assert args in [['pane', 'list'], ['agent', 'list']], args
-key = 'panes' if args[0] == 'pane' else 'agents'
-print(json.dumps({{'result': {{key: snapshot[key]}}}}))
-''')
-        herdr.chmod(0o700)
-        self.enterContext(patch.dict(os.environ, HERDR_ENV='1', PATH=f'{bin_dir}:{os.environ["PATH"]}'))
-
-    def observe(self, *agents, extra_panes=()):
-        self.snapshot.write_text(json.dumps(dict(agents=agents, panes=[*agents, *extra_panes])))
+from support import journal as journal_fixture
+from support.continuity import StructuredHerdr, agent, bind
+from support.handoff import HandoffFixture, digest, metadata
+from support.run_layout import RUN
 
 
 class WorkerContinuityTest(StructuredHerdr, HandoffFixture):
@@ -188,8 +146,8 @@ class WorkerContinuityTest(StructuredHerdr, HandoffFixture):
 
 class ReviewerContinuityTest(TestCase):
     def reviewers(self, *, continued=False):
-        from test_factory_execution import authority
-        from test_factory_review import ReviewFixture
+        from support.execution import authority
+        from support.review import ReviewFixture
 
         for role in ('fresh-b', 'independent'):
             f = ReviewFixture()
@@ -293,7 +251,7 @@ class ReviewerContinuityTest(TestCase):
 
 class TicketContinuityTest(StructuredHerdr, HandoffFixture):
     # Reuse the real managed journal fixture without inheriting its unrelated tests.
-    fixture = journal_fixture.CoordinatorJournalTest
+    fixture = journal_fixture.JournalFixture
     git, cli, save, start = fixture.git, fixture.cli, fixture.save, fixture.start
     ticket = fixture.ticket
 

@@ -5,8 +5,8 @@ import subprocess
 import tempfile
 import unittest
 
-import factory_process
-import test_factory_closure
+from support import closure
+from support import factory_process
 from verification import acceptance, delivery, live, rejection
 from verification.delivery import digest, note
 
@@ -40,10 +40,10 @@ class RejectionTest(unittest.TestCase):
 
     def test_retain_both_decisions_and_fix_before_acceptance(self):
         # Exercise the real bound handoff and gate schemas, without launching agents.
-        f = test_factory_closure.FactoryClosureTest()
+        f = closure.ClosureFixture()
         self.addCleanup(f.doCleanups)
         f.setUp()
-        (f.root / '.software-factory').symlink_to(test_factory_closure.FACTORY.parents[1])
+        (f.root / '.software-factory').symlink_to(closure.FACTORY.parents[1])
         f.review('architecture')
         tests = f.gate(f.review('tests'))
 

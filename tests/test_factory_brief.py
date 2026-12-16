@@ -5,24 +5,24 @@ import unittest
 from unittest.mock import patch
 
 from guards.rules.tests import process_policy
-import test_factory_checkout_access as access
-from test_factory_handoff import digest, metadata
-import test_factory_question as question
-import test_factory_run_layout as layout
-import test_factory_vault as vault
+from support import checkout_access as access
+from support import question
+from support import run_layout as layout
+from support import vault
+from support.handoff import digest, metadata
 
 
 JUDGMENTS = 'Preflight: local tests and reviewer available.\nAuthority: local only.\nProof: empty summary shows zero.'
 
 
 class BriefTest(unittest.TestCase):
-    git = layout.FactoryRunLayoutTest.git
-    paths = layout.FactoryRunLayoutTest.layout
-    cli = access.CheckoutAccessTest.cli
-    dispatch = question.FactoryQuestionTest.dispatch
+    git = layout.RunLayoutFixture.git
+    paths = layout.RunLayoutFixture.layout
+    cli = access.CheckoutAccessFixture.cli
+    dispatch = question.QuestionFixture.dispatch
 
     def setUp(self):
-        access.CheckoutAccessTest.setUp(self)
+        access.CheckoutAccessFixture.setUp(self)
         self.body = self.base / 'judgments.md'
         self.body.write_text(JUDGMENTS)
 

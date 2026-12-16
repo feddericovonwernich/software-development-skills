@@ -7,9 +7,9 @@ import unittest
 
 import yaml
 
-import factory_process
 from guards.rules.tests import process_policy
-from test_factory_cli import FACTORY, project
+from support import factory_process
+from support.cli import FACTORY, project
 
 
 TYPES = {'E': {'name': 'Epic', 'level': 'epic'}, 'T': {'name': 'Task', 'level': 'ticket'}}

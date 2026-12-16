@@ -20,7 +20,7 @@ Before changing the factory or diagnosing a blocker, read the [Software Factory 
   - Domain packages: `planning/` (projects, intakes, tickets, questions, docs), `delivery/` (runs, rounds, dispatches, assignments, scheduling, writer authority), `handoffs/` (artifacts, evidence, submissions, publication, accepted handoffs), `review/` (bindings, gates, verdicts, closure), `recovery/` (objectives, retries, holds, continuity, resets, orphaned work) and `integrations/` (Herdr runtime, OMP upgrades, Git, telemetry).
   - The top level holds only shared foundations: `core.py` (results, failures, `HOME`), `_layout.py` and `_records.py`. Resolve factory files from `core.HOME`, not `__file__` depth. Installed updaters require `factorylib/core.py` to stay at this path.
 - [Closure checks](docs/factory-closure.md) and [handoff records](docs/factory-records.md) are installed under `.software-factory/docs/`. Structural success never substitutes for judgment or authorization.
-- `tests/`: Python CLI, workflow, installation and wrapper tests. Extension tests and the review report (`report.ts`) live in `extensions/factory-trace/`.
+- `tests/`: Python CLI, workflow, installation and wrapper tests. Shared fixtures and helpers live in `tests/support/`; test modules import from there, never from each other, and resolve repository paths from `support.ROOT`. Extension tests and the review report (`report.ts`) live in `extensions/factory-trace/`.
 - `guards/`: deterministic rules that keep slop out of tests and factory code, the runner that enforces them, and [their history](guards/HISTORY.md).
 
 ## Decision ownership gate
@@ -47,7 +47,7 @@ CI (`.github/workflows/tests.yml`) runs the same checks on every pull request an
 
 `tests/` holds the tests of the factory itself; `python3 -m unittest discover -s tests -p 'test_*.py'` still runs them serially, without the guards. `guards/` holds every deterministic rule and its tooling: the runner, the rules (`guards/rules/tests/` for how tests are written, `guards/rules/code/` for factory code), their tests (`guards/tests/`) and [their history](guards/HISTORY.md). A breach fails the run, names the rule and says how to comply. The rules tests most often meet:
 
-- No real `bin/factory` processes. Call the CLI through `tests/factory_process.py`: `factory_process.run` behaves like `subprocess.run` but runs `bin/factory` (or an installed copy) inside the test process, several times faster, and `factory_process.routed(module)` sends a helper module's calls through it. Calls from other threads already use real processes. Where the process is the subject, declare it with `@process_policy.real_processes(reason)`, for `entry-point`, `concurrency`, `crash-injection` or `equivalence`.
+- No real `bin/factory` processes. Call the CLI through `tests/support/factory_process.py`: `factory_process.run` behaves like `subprocess.run` but runs `bin/factory` (or an installed copy) inside the test process, several times faster, and `factory_process.routed(module)` sends a helper module's calls through it. Calls from other threads already use real processes. Where the process is the subject, declare it with `@process_policy.real_processes(reason)`, for `entry-point`, `concurrency`, `crash-injection` or `equivalence`.
 - No installed `herdr`, `omp`, `docker`, `gh` or `curl`: put a stub first on `PATH` in a temporary directory, or declare `@process_policy.external_tools(name, reason=...)`.
 - At most 200 CLI calls per test, or a declared `@process_policy.cli_budget(calls, reason=...)`.
 

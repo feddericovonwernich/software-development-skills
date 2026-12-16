@@ -5,15 +5,15 @@ import subprocess
 import sys
 import unittest
 
-import factory_process
-import test_factory_cli
-import test_factory_objective
-import test_factory_reset
-import test_verify_exercise
-import test_verify_gateway
-from test_factory_continuity import agent, bind
-from test_factory_retry import UPGRADE
-import worktree
+from support import cli as cli_support
+from support import exercise as exercise_support
+from support import factory_process
+from support import gateway
+from support import objective
+from support import reset as reset_support
+from support import worktree
+from support.continuity import agent, bind
+from support.retry import UPGRADE
 from verification import delivery, incremental, reset
 
 
@@ -30,7 +30,7 @@ class RoundQualificationTest(unittest.TestCase):
         self.enterContext(factory_process.routed(delivery))
 
     def test_installed_contracts_reach_predecessor_and_refuse_unsupported_recovery(self):
-        exercise = test_verify_exercise.ExerciseTest()
+        exercise = exercise_support.ExerciseFixture()
         self.addCleanup(exercise.doCleanups)
         exercise.setUp()
         assessment = exercise.root / 'assessment.json'
@@ -46,7 +46,7 @@ class RoundQualificationTest(unittest.TestCase):
                 exercise.command('report', assessment=assessment)
 
     def _implemented(self):
-        worker = test_factory_objective.ObjectiveTest()
+        worker = objective.ObjectiveFixture()
         self.addCleanup(worker.doCleanups)
         worker.setUp()
         worker.prepare(1, '--steps', steps(worker.f.delivery))
@@ -129,7 +129,7 @@ class RoundQualificationTest(unittest.TestCase):
             incremental._milestones(current)
 
     def test_replica_fault_exhausts_then_requires_original_owner_decision(self):
-        fixture = test_factory_reset.ResetTest()
+        fixture = reset_support.ResetFixture()
         self.addCleanup(fixture.doCleanups)
 
         def submit(number, step):
@@ -151,7 +151,7 @@ class RoundQualificationTest(unittest.TestCase):
                 command += ['-c', 'from counts import count; print(count([]))']
             elif step == 'gateway':
                 if number == 1:
-                    (tree / 'driver.py').write_text(test_verify_gateway.CANDIDATE.replace("command == 'ack'", 'False'))
+                    (tree / 'driver.py').write_text(gateway.CANDIDATE.replace("command == 'ack'", 'False'))
                 command += ['compatibility.py', 'driver.py']
             else:
                 (tree / 'cli.py').write_text('import driver\n')
@@ -163,7 +163,7 @@ class RoundQualificationTest(unittest.TestCase):
             if step == 'gateway':
                 self.assertIn(b'replica=pending' if failed else b'replica=approve', result.stdout)
                 if not failed:
-                    (tree / 'driver.py').write_text(test_verify_gateway.CANDIDATE)
+                    (tree / 'driver.py').write_text(gateway.CANDIDATE)
             fixture.log.write_bytes(result.stdout)
             operation = ('block', dispatch, '--disposition', 'NO_PROGRESS') if failed else ('complete', dispatch)
             fixture.delivery('assignment', *operation, '--body', fixture.body, '--evidence', fixture.log)
@@ -176,7 +176,7 @@ class RoundQualificationTest(unittest.TestCase):
             if number == 1:
                 cli = fixture.planning / '.software-factory/bin/factory'
                 cli.parent.mkdir(parents=True, exist_ok=True)
-                cli.symlink_to(test_factory_cli.FACTORY)
+                cli.symlink_to(cli_support.FACTORY)
                 (fixture.worktree / 'compatibility.py').write_text(reset.FILES['compatibility.py'])
                 submit(1, 'storage')
             submit(number, 'gateway')

@@ -4,69 +4,18 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
-import unittest
 from unittest.mock import patch
 
 from guards.rules.tests import process_policy
-import test_factory_cli
-import test_factory_journal
-from test_factory_continuity import bind
-from test_factory_handoff import HandoffFixture, digest
-from test_factory_run_layout import RUN
+from support import cli
+from support import journal
+from support.continuity import bind
+from support.execution import ExecutionFixture, authority
+from support.handoff import digest
+from support.run_layout import RUN
 
 
-def authority(launch):
-    return dict(SOFTWARE_FACTORY_EXECUTION_DISPATCH=launch['dispatch'],
-                SOFTWARE_FACTORY_EXECUTION_ID=launch['execution_id'],
-                SOFTWARE_FACTORY_EXECUTION_GENERATION=str(launch['generation']))
-
-
-class ExecutionTest(unittest.TestCase):
-    def setUp(self):
-        self.enterContext(patch.dict(os.environ, SOFTWARE_FACTORY_EXECUTION_PROTOCOL='1',
-                                     SOFTWARE_FACTORY_COMPONENT='factory_orchestrator'))
-
-    def worker(self, *, activate=True):
-        f = HandoffFixture()
-        self.addCleanup(f.doCleanups)
-        f.initial_gate = 'final'
-        f.setUp()
-        self.cli, self.root, self.round = f.factory, f.root, f.round
-        self.body = f.delivery / 'instructions.md'
-        self.body.write_text('Report the missing implementation input.\n')
-        prepared = self.cli('dispatch', 'prepare', self.round, 'author', '--assignment', 'counts',
-                            '--writer', 'counter', '--attempt', '1', '--body', self.body)
-        self.dispatch = prepared['dispatch']
-        self.outcome = Path(prepared['outcome'])
-        self.reserve = ('dispatch', 'reserve', self.dispatch, '--digest', prepared['sha256'])
-        self.submit = ('assignment', 'block', self.dispatch, '--body', self.body)
-        if activate:
-            self.launch = self.cli(*self.reserve)
-            self.actor = dict(authority(self.launch), SOFTWARE_FACTORY_COMPONENT='worker',
-                              SOFTWARE_FACTORY_ASSIGNMENT_ID='counts', SOFTWARE_FACTORY_WORKER_NAME='counter')
-            with patch.dict(os.environ, self.actor):
-                self.cli('execution', 'activate', self.dispatch)
-
-    def interrupt_after_link(self, destination, *args):
-        # Terminate the real CLI after the atomic publication but before it can
-        # report success, leaving its actual originals for the next process.
-        script = '''
-import os, runpy, sys
-_, destination, *sys.argv = sys.argv
-sys.path.insert(0, os.path.dirname(sys.argv[0]))
-link = os.link
-def interrupt(src, dst, **kwargs):
-    link(src, dst, **kwargs)
-    if str(dst) == destination:
-        os._exit(77)
-os.link = interrupt
-runpy.run_path(sys.argv[0], run_name='__main__')
-'''
-        proc = subprocess.run([sys.executable, '-c', script, destination, test_factory_cli.FACTORY,
-                               '--root', self.root, *args], cwd=self.root, capture_output=True, timeout=10)
-        self.assertEqual(proc.returncode, 77, proc.stdout + proc.stderr)
-
+class ExecutionTest(ExecutionFixture):
     def test_vf060(self):
         self.worker()
         claim, host = bind(self.dispatch, 'w1:p1', 'count-session')
@@ -158,10 +107,10 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
     @process_policy.real_processes('concurrency')
     def test_vf072(self):
-        f = test_factory_journal.CoordinatorJournalTest()
+        f = journal.JournalFixture()
         self.addCleanup(f.doCleanups)
         f.setUp()
-        from test_factory_continuity import StructuredHerdr
+        from support.continuity import StructuredHerdr
         StructuredHerdr.install_snapshot(f)
         StructuredHerdr.observe(f)
         session = f.base / 'owner.jsonl'
@@ -171,7 +120,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         pin = f.cli(*f.pin)
         launch = f.cli('assignment', 'reserve-ticket', f.factory, RUN, f.ticket,
                        '--attempt', '1', '--digest', first['sha256'])
-        subprocess.run([test_factory_cli.FACTORY.with_name('factory-run-layout'), 'pin', RUN, f.ticket,
+        subprocess.run([cli.FACTORY.with_name('factory-run-layout'), 'pin', RUN, f.ticket,
                         f.worktree, '--factory-run', f.factory], capture_output=True, check=True, timeout=10)
         record = pin['record']
         actor = dict(authority(launch), SOFTWARE_FACTORY_COMPONENT='ticket_orchestrator',
@@ -203,7 +152,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         f.cli(*f.pin)
         transfer = ('run', 'handover', record, '--attempt', '2', '--owner', 'second',
                     '--dispatch-sha256', prepared['sha256'], '--reserve')
-        procs = [subprocess.Popen([test_factory_cli.FACTORY, '--root', f.worktree, *transfer],
+        procs = [subprocess.Popen([cli.FACTORY, '--root', f.worktree, *transfer],
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
         reports = [json.loads(p.communicate(timeout=10)[0]) for p in procs]
         self.assertCountEqual([p.returncode for p in procs], [0, 1], reports)
@@ -224,7 +173,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.worker()
         retire = ('execution', 'retire', self.dispatch, '--execution-id', self.launch['execution_id'],
                   '--generation', '1', '--authorized', '--writer-inactive', '--reason', 'Verified stopped writer')
-        from test_factory_continuity import StructuredHerdr, agent
+        from support.continuity import StructuredHerdr, agent
         StructuredHerdr.install_snapshot(self)
         bind(self.dispatch, 'w1:p2', 'count-session')
         StructuredHerdr.observe(self, agent('w2:p1', 'count-session', 'counter', 'working', self.root))

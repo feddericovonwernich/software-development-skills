@@ -1,14 +1,13 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
-import unittest
 
 import yaml
 
 from guards.rules.tests import process_policy
-import test_factory_handoff as handoff
-import test_factory_round
-import test_factory_run_layout as layout
+from support import handoff
+from support import run_layout as layout
+from support.question import QuestionFixture
 
 
 class FactoryReconcileTest(handoff.HandoffFixture):
@@ -48,45 +47,7 @@ class FactoryReconcileTest(handoff.HandoffFixture):
                 path.write_bytes(original)
 
 
-class FactoryQuestionTest(unittest.TestCase):
-    git = layout.FactoryRunLayoutTest.git
-    cli = test_factory_round.FactoryRoundTest.factory
-
-    def setUp(self):
-        layout.FactoryRunLayoutTest.setUp(self)
-        self.ticket = self.factory.parent / layout.TICKET
-        self.ticket.mkdir()
-        self.record = self.ticket / 'delivery.json'
-        self.dispatch(1)
-        self.root = self.worktree
-        self.cli('run', 'init', layout.RUN, layout.TICKET, '--factory-run', self.factory, '--owner', 'worker-1')
-        self.root = self.planning
-        self.scope = (self.factory, layout.RUN, layout.TICKET)
-        self.body = self.root / 'body.md'
-        self.body.write_text('Which base should we use?\n')
-
-    def dispatch(self, attempt, draft=False):
-        paths = layout.FactoryRunLayoutTest.layout(
-            self, 'factory', layout.RUN, layout.TICKET, self.factory, '--attempt', str(attempt))
-        identity = {'run': layout.RUN, 'ticket': layout.TICKET, 'assignment': f'ticket-{attempt}',
-                    'attempt': attempt, 'orchestrator': f'worker-{attempt}', 'writer': 'factory',
-                    'repository': str(self.planning), 'base': 'HEAD', 'branch': 'delivery',
-                    'factory_run': str(self.factory), 'record': paths['record'], 'outcome': paths['outcome']}
-        path = self.planning / 'draft.md' if draft else Path(paths['dispatch'])
-        path.write_text('---\n' + yaml.safe_dump(identity) + '---\nDeliver AC1.\n')
-        return path
-
-    def exchange(self, attempt=1):
-        self.body.write_bytes(b'Which base?\r\nFor AC1.\r\n')
-        question = self.cli('question', 'create', *self.scope, '--assignment', f'ticket-{attempt}',
-                            '--writer', f'worker-{attempt}', '--body', self.body)
-        self.assertEqual(question['body_sha256'], handoff.digest(self.body))
-        self.body.write_bytes(b'Use the original base.\r\nOnly for AC1.\r\n')
-        answer = self.cli('question', 'answer', *self.scope, str(question['sequence']),
-                          '--assignment', f'ticket-{attempt}', '--writer', 'factory', '--body', self.body)
-        self.assertEqual(answer['body_sha256'], handoff.digest(self.body))
-        return question, answer
-
+class FactoryQuestionTest(QuestionFixture):
     def test_original_digests_and_selected_answer_survive_handover(self):
         question, answer = self.exchange()
         for key, data in (('question', question), ('answer', answer)):
@@ -225,7 +186,7 @@ class FactoryQuestionTest(unittest.TestCase):
         self.assertEqual(response.read_bytes(), saved)
 
     def test_reconcile_ticket_uses_orchestrator_for_outcome_identity(self):
-        paths = layout.FactoryRunLayoutTest.layout(
+        paths = layout.RunLayoutFixture.layout(
             self, 'factory', layout.RUN, layout.TICKET, self.factory, '--attempt', '1')
         dispatch = Path(paths['dispatch'])
         claim = Path(str(dispatch) + '.launch.json')

@@ -9,9 +9,9 @@ import threading
 import unittest
 from unittest.mock import patch
 
-import factory_process
 from guards.rules.tests import process_policy
-from test_factory_cli import FACTORY, project
+from support import factory_process
+from support.cli import FACTORY, project
 
 
 @process_policy.real_processes('equivalence')
@@ -20,7 +20,8 @@ class FactoryProcessTest(unittest.TestCase):
         self.base = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='factory process '))).resolve()
         self.root = self.base / 'planning'
         project(self.root)
-        self.assertFalse(factory_process.forced_subprocess(), 'Run without FACTORY_TESTS_SUBPROCESS')
+        if factory_process.forced_subprocess():
+            self.skipTest('Checks in-process runs, which FACTORY_TESTS_SUBPROCESS=1 turns off')
 
     def both(self, args, **options):
         with patch.dict(os.environ, FACTORY_TESTS_SUBPROCESS='1'):

@@ -7,7 +7,9 @@ import tempfile
 import textwrap
 import unittest
 
-GUARDS = Path(__file__).resolve().parents[1]
+from guards.rules import ROOT
+
+GUARDS = ROOT / 'guards'
 FACTORY = GUARDS.parent / 'bin/factory'
 
 

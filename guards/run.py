@@ -32,7 +32,7 @@ DURATIONS = KIT / '.durations.json'
 def import_paths(suites):
     # `python3 -m unittest` from the source root puts the root on sys.path: tests
     # import `verification` and `guards` from there. The runner itself imports
-    # tests/factory_process.py.
+    # tests/support/factory_process.py.
     return list(dict.fromkeys([*(str(suite) for suite in suites), str(ROOT / 'tests'), str(ROOT)]))
 
 
@@ -90,7 +90,7 @@ def _account():
     """Count what each test starts: real factory processes, real external tools and CLI calls."""
     import subprocess
 
-    import factory_process
+    from support import factory_process
     from guards.rules.tests import process_policy
 
     start = subprocess.Popen.__init__
@@ -116,7 +116,7 @@ def _account():
 
 
 def run_one(test_id):
-    import factory_process
+    from support import factory_process
     from guards.rules.tests import process_policy
 
     result = Collect()

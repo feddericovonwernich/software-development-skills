@@ -1,0 +1,50 @@
+"""Questions raised from dispatches."""
+from pathlib import Path
+import unittest
+
+import yaml
+
+from support import handoff
+from support import rounds
+from support import run_layout as layout
+
+
+class QuestionFixture(unittest.TestCase):
+    git = layout.RunLayoutFixture.git
+
+    cli = rounds.RoundFixture.factory
+
+    def setUp(self):
+        layout.RunLayoutFixture.setUp(self)
+        self.ticket = self.factory.parent / layout.TICKET
+        self.ticket.mkdir()
+        self.record = self.ticket / 'delivery.json'
+        self.dispatch(1)
+        self.root = self.worktree
+        self.cli('run', 'init', layout.RUN, layout.TICKET, '--factory-run', self.factory, '--owner', 'worker-1')
+        self.root = self.planning
+        self.scope = (self.factory, layout.RUN, layout.TICKET)
+        self.body = self.root / 'body.md'
+        self.body.write_text('Which base should we use?\n')
+
+    def dispatch(self, attempt, draft=False):
+        paths = layout.RunLayoutFixture.layout(
+            self, 'factory', layout.RUN, layout.TICKET, self.factory, '--attempt', str(attempt))
+        identity = {'run': layout.RUN, 'ticket': layout.TICKET, 'assignment': f'ticket-{attempt}',
+                    'attempt': attempt, 'orchestrator': f'worker-{attempt}', 'writer': 'factory',
+                    'repository': str(self.planning), 'base': 'HEAD', 'branch': 'delivery',
+                    'factory_run': str(self.factory), 'record': paths['record'], 'outcome': paths['outcome']}
+        path = self.planning / 'draft.md' if draft else Path(paths['dispatch'])
+        path.write_text('---\n' + yaml.safe_dump(identity) + '---\nDeliver AC1.\n')
+        return path
+
+    def exchange(self, attempt=1):
+        self.body.write_bytes(b'Which base?\r\nFor AC1.\r\n')
+        question = self.cli('question', 'create', *self.scope, '--assignment', f'ticket-{attempt}',
+                            '--writer', f'worker-{attempt}', '--body', self.body)
+        self.assertEqual(question['body_sha256'], handoff.digest(self.body))
+        self.body.write_bytes(b'Use the original base.\r\nOnly for AC1.\r\n')
+        answer = self.cli('question', 'answer', *self.scope, str(question['sequence']),
+                          '--assignment', f'ticket-{attempt}', '--writer', 'factory', '--body', self.body)
+        self.assertEqual(answer['body_sha256'], handoff.digest(self.body))
+        return question, answer

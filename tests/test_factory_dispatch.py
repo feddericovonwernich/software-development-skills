@@ -6,9 +6,9 @@ from unittest.mock import patch
 
 import yaml
 
-import factory_process
-from test_factory_cli import FACTORY
-from test_factory_handoff import HandoffFixture, digest, metadata
+from support import factory_process
+from support.cli import FACTORY
+from support.handoff import HandoffFixture, digest, metadata
 
 
 class FactoryDispatchTest(HandoffFixture):

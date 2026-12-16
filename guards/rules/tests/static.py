@@ -3,6 +3,7 @@
 Each rule takes one parsed test file and yields (line, message) for every breach.
 """
 import ast
+from pathlib import Path
 
 from .._rule import Rule, per_file
 
@@ -56,10 +57,47 @@ def _tests(context):
     return context.test_sources()
 
 
+def _in_support(path):
+    return 'support' in Path(path).parts
+
+
+def fixtures_in_support(context):
+    """Test modules share fixtures through support/, never by importing each other."""
+    for path, tree in context.test_sources():
+        for node in ast.walk(tree):
+            names = ([alias.name for alias in node.names] if isinstance(node, ast.Import)
+                     else [node.module] if isinstance(node, ast.ImportFrom) and node.module and not node.level else [])
+            for name in names:
+                if name.split('.')[0].startswith('test_'):
+                    yield path, node.lineno, (f'imports the test module {name}; move what it needs into '
+                                              f'tests/support/ and import it from there')
+        if _in_support(path):
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith('test'):
+                    yield path, node.lineno, (f'{node.name} is a test in a support module; every module that '
+                                              f'imports its class would run it. Keep tests in test modules')
+
+
+def test_paths_from_root(context):
+    """A path counted up from a module's own file breaks when the module moves."""
+    for path, tree in context.test_sources():
+        if _in_support(path) and Path(path).name == '__init__.py':  # defines support.ROOT
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and node.id == '__file__':
+                yield path, node.lineno, ('resolve repository paths from the shared root (support.ROOT in tests/, '
+                                     'guards.rules.ROOT in guards/), not __file__')
+                break
+
+
 RULES = (
     Rule('no-sleep', 'tests', 'time.sleep in tests', per_file(_tests, no_sleeping)),
     Rule('install-working-tree', 'tests', "installing candidate='HEAD' instead of worktree.revision()",
          per_file(_tests, installs_use_the_working_tree)),
     Rule('no-test-named-helpers', 'tests', 'helper methods named test* that unittest would run as tests',
          per_file(_tests, helpers_are_not_named_test)),
+    Rule('fixtures-in-support', 'tests', 'test modules importing each other, and tests defined in support modules',
+         fixtures_in_support),
+    Rule('test-paths-from-root', 'tests', '__file__-relative paths in tests outside support/__init__.py',
+         test_paths_from_root),
 )

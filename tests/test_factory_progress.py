@@ -2,8 +2,8 @@ import hashlib
 import subprocess
 import sys
 
-from test_factory_cli import FACTORY
-from test_factory_handoff import HandoffFixture, metadata
+from support.cli import FACTORY
+from support.handoff import HandoffFixture, metadata
 
 sys.path.insert(0, str(FACTORY.parent))
 from factorylib.recovery import _progress

@@ -6,8 +6,8 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-import test_verify_exercise
-import worktree
+from support import exercise as exercise_support
+from support import worktree
 from verification import delivery, executions, interruption, ledger, rejection, review_recovery as recovery
 
 
@@ -21,7 +21,7 @@ class ReviewRecoveryTest(unittest.TestCase):
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
     def test_recovery_claim_requires_live_acceptance_even_on_nonpass_report(self):
-        exercise = test_verify_exercise.ExerciseTest()
+        exercise = exercise_support.ExerciseFixture()
         self.addCleanup(exercise.doCleanups)
         exercise.setUp()
         assessment = self.folder / 'assessment.json'

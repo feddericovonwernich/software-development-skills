@@ -90,6 +90,20 @@ Each entry gives:
 - **Incident:** while repairing the closure tests, a helper named `tested()` was collected and run by unittest as a test, and failed.
 - **Comply:** name helpers so they do not start with `test`. Arguments injected by `@patch` decorators are allowed.
 
+### fixtures-in-support
+- **Scope:** tests
+- **Added:** #72, 2026-12-16
+- **Prevents:** test modules that import other test modules, and `test_*` methods defined in `tests/support/`.
+- **Incident:** 43 of 59 test modules imported other test modules for their fixtures. They assigned methods from foreign test classes (`setUp = FactoryRoundTest.setUp`) or instantiated them (`FactoryClosureTest()`). Changing one test file could break dozens of others, and the suite could not be reorganized. #72 moved every shared fixture into `tests/support/`. A test method in a support class would run again in every module that imports it, because unittest collects imported `TestCase` classes.
+- **Comply:** put shared fixtures and helpers in `tests/support/` and import them from there. Keep `test_*` methods in test modules.
+
+### test-paths-from-root
+- **Scope:** tests
+- **Added:** #72, 2026-12-16
+- **Prevents:** paths in tests computed from `__file__`, outside `tests/support/__init__.py`.
+- **Incident:** moving the shared fixtures one directory deeper in #72 silently pointed every `Path(__file__).parents[1]` at the wrong directory. Tests then failed to import `factorylib`. This is the test-side twin of `home-from-core`.
+- **Comply:** resolve repository paths from `support.ROOT` in `tests/` and from `guards.rules.ROOT` in `guards/`.
+
 ## Retired
 
 None yet.

@@ -4,13 +4,13 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-import test_factory_closure
-from test_factory_handoff import digest, metadata
+from support import closure
+from support.handoff import digest, metadata
 
 
 class TicketSubmissionTest(unittest.TestCase):
     def setUp(self):
-        f = self.fixture = test_factory_closure.FactoryClosureTest()
+        f = self.fixture = closure.ClosureFixture()
         self.addCleanup(f.doCleanups)
         f.setUp()
         self.planning, _, self.dispatch, self.report, self.outcome, self.assign, self.transition = f.blocked_factory()

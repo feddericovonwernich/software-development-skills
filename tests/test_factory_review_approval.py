@@ -6,11 +6,11 @@ import subprocess
 from unittest.mock import patch
 
 from guards.rules.tests import process_policy
-import test_factory_cli
-import test_factory_execution
-from test_factory_continuity import agent, bind
-from test_factory_handoff import digest, metadata
-from test_factory_review import ReviewFixture, _fingerprint, _native
+from support import cli
+from support import execution
+from support.continuity import agent, bind
+from support.handoff import digest, metadata
+from support.review import ReviewFixture, _fingerprint, _native
 
 
 class ReviewTransitionTest(ReviewFixture):
@@ -119,20 +119,20 @@ class ReviewTransitionTest(ReviewFixture):
         Path(str(path) + '.host.json').write_bytes(_native(host))
         live = agent(pane, session, launch['name'], 'idle', self.root)
         stop = ('continuity', 'worker', dispatch, '--stop', session, str(self.root / 'session.jsonl'))
-        with patch.dict(os.environ, test_factory_execution.authority(launch), SOFTWARE_FACTORY_COMPONENT='worker'):
+        with patch.dict(os.environ, execution.authority(launch), SOFTWARE_FACTORY_COMPONENT='worker'):
             self.factory('execution', 'activate', dispatch)
         return launch, live, stop, assignment, path, host
 
     def test_approved_restart_does_not_cover_a_different_legacy_host(self):
         launch, live, stop, *_ = self.approved_restart(history='restarted')
         self.observe(*self.coordinators, self.producer, live)
-        with patch.dict(os.environ, test_factory_execution.authority(launch), SOFTWARE_FACTORY_COMPONENT='worker'):
+        with patch.dict(os.environ, execution.authority(launch), SOFTWARE_FACTORY_COMPONENT='worker'):
             self.factory(*stop, status=1, violation='continuity_held')
         self.assertFalse(Path(launch['dispatch'] + '.continuity.continue.json').exists())
 
     def test_approved_restart_can_continue_only_with_original_evidence(self):
         launch, live, stop, *_ = self.approved_restart(history='continued')
-        with patch.dict(os.environ, test_factory_execution.authority(launch), SOFTWARE_FACTORY_COMPONENT='worker'):
+        with patch.dict(os.environ, execution.authority(launch), SOFTWARE_FACTORY_COMPONENT='worker'):
             self.observe(*self.coordinators, self.producer, live, self.reviewer)
             self.factory(*stop, status=1, violation='continuity_held')
             self.observe(*self.coordinators, self.producer, live)
@@ -150,12 +150,12 @@ class ReviewTransitionTest(ReviewFixture):
             peer = self.factory('dispatch', 'reserve', prepared['dispatch'], '--digest', prepared['sha256'])
         bind(peer['dispatch'], 'w2:p9', 'other-session')
         self.observe(*self.coordinators, self.producer, live, agent('w2:p9', 'other-session', peer['name'], 'idle', self.root))
-        actor = dict(test_factory_execution.authority(peer), SOFTWARE_FACTORY_COMPONENT='worker')
+        actor = dict(execution.authority(peer), SOFTWARE_FACTORY_COMPONENT='worker')
         stop = ('continuity', 'worker', peer['dispatch'], '--stop', 'other-session', str(self.root / 'other.jsonl'))
         with patch.dict(os.environ, actor):
             self.factory('execution', 'activate', peer['dispatch'])
             claim = self.factory(*stop)
-        with patch.dict(os.environ, test_factory_execution.authority(launch), SOFTWARE_FACTORY_COMPONENT='worker'):
+        with patch.dict(os.environ, execution.authority(launch), SOFTWARE_FACTORY_COMPONENT='worker'):
             verdict = self.factory('artifact', 'verdict', launch['dispatch'], '--verdict', 'REQUEST_CHANGES',
                                    '--body', self.body, '--evidence-ref', self.evidence['path'])
             self.factory('execution', 'release', launch['dispatch'])
@@ -183,7 +183,7 @@ class ReviewTransitionTest(ReviewFixture):
     @process_policy.real_processes('concurrency')
     def test_vf097(self):
         args = self.replacement()
-        cmd = [test_factory_cli.FACTORY, '--root', self.root, *args]
+        cmd = [cli.FACTORY, '--root', self.root, *args]
         processes = [subprocess.Popen(cmd, cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
         results = [p.communicate(timeout=20) for p in processes]
         self.assertEqual(sorted(p.returncode for p in processes), [0, 1], results)
@@ -196,7 +196,7 @@ class ReviewTransitionTest(ReviewFixture):
     def test_vf098(self):
         args = self.replacement()
         claim = Path(self.current['dispatch'] + '.launch.json')
-        test_factory_execution.ExecutionTest.interrupt_after_link(self, claim, *args)
+        execution.ExecutionFixture.interrupt_after_link(self, claim, *args)
         original = claim.read_bytes()
         self.factory(*args, status=1)
         self.assertEqual(claim.read_bytes(), original)

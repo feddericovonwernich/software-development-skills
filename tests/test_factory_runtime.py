@@ -3,8 +3,8 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 
-from test_factory_continuity import StructuredHerdr, agent, bind
-from test_factory_handoff import HandoffFixture, digest
+from support.continuity import StructuredHerdr, agent, bind
+from support.handoff import HandoffFixture, digest
 
 
 class RuntimeTest(StructuredHerdr, HandoffFixture):

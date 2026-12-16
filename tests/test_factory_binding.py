@@ -2,16 +2,16 @@ import hashlib
 import json
 import unittest
 
-import factory_process
-import test_factory_round
-from test_factory_cli import FACTORY
+from support import factory_process
+from support import rounds as rounds_support
+from support.cli import FACTORY
 
 
 class FactoryBindingTest(unittest.TestCase):
-    factory = test_factory_round.FactoryRoundTest.factory
+    factory = rounds_support.RoundFixture.factory
 
     def setUp(self):
-        test_factory_round.FactoryRoundTest.setUp(self)
+        rounds_support.RoundFixture.setUp(self)
         self.manifest = self.root / 'inputs.json'
         self.inputs = {
             'requirements': [self.capture('ac1', b'Keep originals')],

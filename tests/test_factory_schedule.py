@@ -6,15 +6,15 @@ import unittest
 from unittest.mock import patch
 
 from guards.rules.tests import process_policy
-import test_factory_round
-from test_factory_cli import FACTORY
+from support import rounds
+from support.cli import FACTORY
 
 
 class FactoryOwnershipTest(unittest.TestCase):
-    factory = test_factory_round.FactoryRoundTest.factory
+    factory = rounds.RoundFixture.factory
 
     def setUp(self):
-        test_factory_round.FactoryRoundTest.setUp(self)
+        rounds.RoundFixture.setUp(self)
         self.run = 'a' * 32
         self.directory = self.delivery.parent / self.run / 'factory'
         self.lock = self.directory / 'owner.lock'
@@ -117,8 +117,8 @@ class FactoryOwnershipTest(unittest.TestCase):
 
 
 class FactoryScheduleTest(unittest.TestCase):
-    setUp = test_factory_round.FactoryRoundTest.setUp
-    factory = test_factory_round.FactoryRoundTest.factory
+    setUp = rounds.RoundFixture.setUp
+    factory = rounds.RoundFixture.factory
 
     def ticket(self, number, **changes):
         name = f'DEM-T-{number:03}'

@@ -10,9 +10,10 @@ import unittest
 import zipfile
 
 from guards.rules.tests import process_policy
+from support import ROOT
 
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = ROOT
 SKILL = Path('skills/software-development/software-factory-orchestrator/SKILL.md')
 REMOVED_SKILL = Path('skills/software-development/development-log-maintenance/SKILL.md')
 POLICY = Path('obsidian-vault/tickets-system/REQUIREMENTS-CONSTITUTION.md')

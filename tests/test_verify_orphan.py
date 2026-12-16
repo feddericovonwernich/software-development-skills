@@ -5,18 +5,18 @@ import shutil
 import unittest
 from unittest.mock import patch
 
-import test_verify_exercise
-import factory_process
-import worktree
+from support import exercise
+from support import factory_process
+from support import worktree
 from verification import acceptance, delivery, exercise as ex, live, orphan
 
 
 class OrphanTest(unittest.TestCase):
-    command = test_verify_exercise.ExerciseTest.command
+    command = exercise.ExerciseFixture.command
 
     def setUp(self):
         self.enterContext(factory_process.routed(delivery))
-        test_verify_exercise.ExerciseTest.setUp(self)
+        exercise.ExerciseFixture.setUp(self)
         self.enterContext(patch.dict(os.environ, HERDR_ENV='1', HERDR_PANE_ID='w1:p1', HERDR_WORKSPACE_ID='w1'))
         self.m = self.command('create', candidate=worktree.revision(), mode='qualification', scenario='orphan',
                               regression=None, limit_seconds=3600)

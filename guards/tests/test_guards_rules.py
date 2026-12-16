@@ -10,7 +10,7 @@ import unittest
 from guards import rules
 from guards.rules.tests import process_policy, static
 
-FACTORY = Path(__file__).resolve().parents[2] / 'bin/factory'
+FACTORY = rules.ROOT / 'bin/factory'
 
 
 class ProcessPolicyTest(unittest.TestCase):
@@ -111,6 +111,31 @@ class StaticRulesTest(unittest.TestCase):
             def test_module_function(inputs):
                 pass
         '''), [6, 9, 22])
+
+    def suite(self, files):
+        suite = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name, source in files.items():
+            (suite / name).parent.mkdir(parents=True, exist_ok=True)
+            (suite / name).write_text(textwrap.dedent(source))
+        return rules.Context(suites=(suite,)), suite
+
+    def test_fixtures_in_support(self):
+        context, suite = self.suite({
+            'test_a.py': 'import test_b\nfrom test_c import helper\nfrom support.shared import Fixture\n',
+            'test_d.py': 'def run():\n    from test_e import late\n',
+            'support/shared.py': 'class Fixture:\n    def test_leaks(self):\n        pass\n\n    def helper(self):\n        pass\n',
+        })
+        found = [(Path(path).relative_to(suite).as_posix(), line) for path, line, _ in static.fixtures_in_support(context)]
+        self.assertEqual(sorted(found), [('support/shared.py', 2), ('test_a.py', 1), ('test_a.py', 2), ('test_d.py', 2)])
+
+    def test_test_paths_from_root(self):
+        context, suite = self.suite({
+            'test_a.py': 'from pathlib import Path\nHERE = Path(__file__).parent\n',
+            'support/__init__.py': 'from pathlib import Path\nROOT = Path(__file__).resolve().parents[2]\n',
+            'support/paths.py': 'DATA = __file__\n',
+        })
+        found = [Path(path).relative_to(suite).as_posix() for path, _, _ in static.test_paths_from_root(context)]
+        self.assertEqual(sorted(found), ['support/paths.py', 'test_a.py'])
 
     def test_check_reports_file_and_line(self):
         suite = Path(self.enterContext(tempfile.TemporaryDirectory()))

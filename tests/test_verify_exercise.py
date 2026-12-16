@@ -1,40 +1,17 @@
-import argparse
 import base64
 import json
 import os
 from pathlib import Path
-import runpy
 import subprocess
-import tempfile
-import unittest
 from unittest.mock import patch
 
-import worktree
+from support import worktree
+from support.exercise import ExerciseFixture
 from verification import exercise as ex
 from verification.core import event
 
 
-class ExerciseTest(unittest.TestCase):
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        self.enterContext(patch.object(ex, 'RUNS', self.root / 'runs'))
-        self.enterContext(patch.object(tempfile, 'tempdir', tmp.name))
-        self.enterContext(patch.dict(os.environ, {f'GIT_{role}_{key}': value for role in ('AUTHOR', 'COMMITTER')
-                                                  for key, value in [('NAME', 'Test'), ('EMAIL', 'test@example.invalid')]}))
-        self.cli = runpy.run_path(str(ex.ROOT / 'bin/factory-verify'))['main']
-        self.m = self.command('create', candidate=worktree.revision(), mode='qualification', scenario='wordcount',
-                              regression=None, limit_seconds=3600)
-        self.run = ex.RUNS / self.m['id']
-        self.project = Path(self.m['project'])
-
-    def command(self, action, **kwargs):
-        args = argparse.Namespace(action=action, **kwargs)
-        if action != 'create':
-            args.run = self.m['id']
-        return self.cli(args)
-
+class ExerciseTest(ExerciseFixture):
     def test_install_resume_accept_and_cleanup(self):
         installed = self.command('install')
         self.assertEqual(self.command('resume')['worktrees'], [str(self.project)])
