@@ -57,7 +57,7 @@ def reference(agent):
     return None
 
 
-def _matches(ref, expected):
+def _matches(ref, expected, *, cwd=None):
     if not ref:
         return False
     kind, value = ref
@@ -73,7 +73,8 @@ def _matches(ref, expected):
             header = json.loads(stream.readline(65536))
             if header.get('type') == 'title':
                 header = json.loads(stream.readline(65536))
-        return header.get('type') == 'session' and header.get('id') == session
+        return (header.get('type') == 'session' and header.get('id') == session
+                and (cwd is None or header.get('cwd') == str(cwd)))
     except (ValueError, AttributeError, OSError):
         return False
 
@@ -151,6 +152,28 @@ def locate(view, original, refs=None, cwd=None):
         return 'unknown', pane
     status = row.get('agent_status')
     return (status if status in (*SETTLED, 'working', 'blocked') else 'unknown'), pane
+
+
+def process(instance):
+    """Observe only the recorded Linux process, never the next occupant of its PID."""
+    pid, start, scope = (instance.get(key) for key in ('pid', 'start', 'scope'))
+    if (type(pid) is not int or not 0 < pid <= 2**31 - 1 or not re.fullmatch(r'[0-9]+', start)
+            or not re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/pid:\[[0-9]+\]', scope)):
+        raise Failure('runtime_identity', 'Malformed process identity')
+    boot, namespace = scope.split('/')
+    if boot != Path('/proc/sys/kernel/random/boot_id').read_text().strip():
+        return 'different_boot'  # A scope mismatch alone says nothing about inactivity.
+    if namespace != os.readlink('/proc/self/ns/pid'):
+        return 'unknown'
+    try:
+        raw = Path(f'/proc/{pid}/stat').read_bytes()
+    except FileNotFoundError:
+        return 'gone'
+    # The comm field is parenthesized and can itself contain spaces and parentheses.
+    ticks = raw.rsplit(b') ', 1)[1].split()[19]
+    if not ticks.isdigit():
+        return 'unknown'
+    return 'live' if ticks == start.encode() else 'gone'
 
 
 def owner(view, pin, cwd):

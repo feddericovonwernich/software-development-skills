@@ -196,6 +196,9 @@ def _authority(info, *, activating=False):
         raise Failure('execution_stale', 'Expected the assigned execution, dispatch and generation')
     if activating:
         return  # The launcher still has its own worker/assignment environment.
+    if info.get('role') == 'ticket_orchestrator':
+        from . import upgrade
+        upgrade.guard(info)
     for key, field in (('RUN_ID', 'run'), ('TICKET_ID', 'ticket'), ('ASSIGNMENT_ID', 'assignment'),
                        ('WORKER_NAME', 'writer'), ('ATTEMPT', 'attempt'), ('DELIVERY_RECORD', 'record')):
         if env.get('SOFTWARE_FACTORY_' + key) not in (None, '', str(info[field])):
@@ -290,10 +293,10 @@ def _change(args):
             _check_publication(info)
             info.update(**_snapshot(info))
         else:
-            from . import _runtime
+            from . import _reconcile, _runtime
             view = _runtime.snapshot()
             runtime, _, session = _runtime.host(view, dispatch, info['claim_sha256'], info['worktree'])
-            if view is None or runtime in ('working', 'blocked') or (runtime == 'unknown' and session):
+            if view is None or _reconcile.obstructed(runtime, session):
                 raise Failure('execution_held', 'Reconcile the current writer before retirement')
             if info['worktree']:
                 _runtime.require_inactive(view, info['worktree'], controller=parent)
