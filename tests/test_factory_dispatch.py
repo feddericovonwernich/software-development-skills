@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import yaml
 
+import factory_process
 from test_factory_cli import FACTORY
 from test_factory_handoff import HandoffFixture, digest, metadata
 
@@ -113,8 +114,12 @@ class FactoryDispatchTest(HandoffFixture):
             self.assertEqual(grant['source_ref'], hashlib.sha256(path.read_bytes()).hexdigest())
             self.assertTrue(grant['allowed'])
         packet.write_text('{"version":"sdlc-v1","sources":[]}')
-        self.factory('dispatch', 'reserve', prepared['dispatch'], '--digest', prepared['sha256'],
-                     status=1, violation='invalid_manifest')
+        # A contextual reviewer is reserved through the reviewer recovery decision, which holds it.
+        result = factory_process.run([FACTORY, '--root', self.root, 'dispatch', 'reserve', prepared['dispatch'],
+                                      '--digest', prepared['sha256']], capture_output=True, text=True, timeout=10)
+        violation, = json.loads(result.stdout)['violations']
+        self.assertEqual((result.returncode, violation['code']), (1, 'review_held'))
+        self.assertIn('Missing or changed review access manifest', violation['message'])
         self.assertFalse(Path(prepared['dispatch'] + '.launch.json').exists())
 
     def test_producer_outcome_cannot_double_as_fresh_evidence(self):
