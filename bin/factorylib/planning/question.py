@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 from types import SimpleNamespace
 
-from .._layout import layout
+from .._layout import layout, validation_pass
 from .._records import publish, render
 from ..delivery.assignment import _dispatches, _factory_paths, _orchestrator, inspect_ticket, ownership
 from ..core import Failure, component, load_note, result
@@ -45,7 +45,8 @@ def _locked(directory):
     descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX)
-        yield
+        with validation_pass():
+            yield
     finally:
         os.close(descriptor)
 
