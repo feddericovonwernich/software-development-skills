@@ -1,10 +1,15 @@
 import math
+from pathlib import Path
 import re
 
 try:
     import yaml
 except ModuleNotFoundError:
     raise SystemExit("factory requires PyYAML; install it with `python3 -m pip install PyYAML`") from None
+
+
+# Factory home: the source checkout or an installed .software-factory directory.
+HOME = Path(__file__).resolve().parents[2]
 
 
 class Failure(Exception):

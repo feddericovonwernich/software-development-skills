@@ -16,6 +16,9 @@ Before changing the factory or diagnosing a blocker, read the [Software Factory 
 - `bin/install-software-factory`, `bin/start-software-factory`, and `bin/software-factory-omp`: installation and updates, factory startup, and the OMP telemetry wrapper.
 - `extensions/factory-trace/`: Herdr-spawn tools and OpenTelemetry context propagation; `deploy/langfuse/compose.yml` defines local Langfuse.
 - `bin/factory` and `bin/factorylib/`: JSON CLI and command modules. Use `./bin/factory --root CHECKOUT …` in source or `./.software-factory/bin/factory --root CHECKOUT …` after installation. Keep `bin/factory-run-layout` authoritative for pinned run paths.
+  - `factorylib/commands.py` maps each `factory` command to its module. A public module in a domain package is a command named after it; `_`-prefixed modules are shared internals.
+  - Domain packages: `planning/` (projects, intakes, tickets, questions, docs), `delivery/` (runs, rounds, dispatches, assignments, scheduling, writer authority), `handoffs/` (artifacts, evidence, submissions, publication, accepted handoffs), `review/` (bindings, gates, verdicts, closure), `recovery/` (objectives, retries, holds, continuity, resets, orphaned work) and `integrations/` (Herdr runtime, OMP upgrades, Git, telemetry).
+  - The top level holds only shared foundations: `core.py` (results, failures, `HOME`), `_layout.py` and `_records.py`. Resolve factory files from `core.HOME`, not `__file__` depth. Installed updaters require `factorylib/core.py` to stay at this path.
 - [Closure checks](docs/factory-closure.md) and [handoff records](docs/factory-records.md) are installed under `.software-factory/docs/`. Structural success never substitutes for judgment or authorization.
 - `tests/`: Python CLI, workflow, installation and wrapper tests. Extension tests and the review report (`report.ts`) live in `extensions/factory-trace/`.
 
