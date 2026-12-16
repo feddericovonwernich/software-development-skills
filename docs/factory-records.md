@@ -137,6 +137,40 @@ For example, give `dispatch prepare` this `--steps` file once, then keep the sam
 
 No path grants authority over protected inputs. Each step depends on all earlier steps. Use `continuity delivery RECORD` in the delivery checkout or `continuity factory RUN` in the planning checkout for read-only lifecycle observations. See the [recovery rules](../skills/software-development/sdlc-orchestrator/workflow.md#keep-the-objective-active) for settlement, repair and escalation.
 
+### Reconcile writer authority
+
+For a managed ticket or worker, use the original dispatch and pinned delivery checkout. A reservation identifies one execution and generation for that assignment, attempt and scope. A pane is only an address: follow a move only when exactly one session matches the recorded identity and checkout. Never adopt a reused pane or a matching name.
+
+```sh
+"$F" --root "$WORKTREE" execution inspect "$DISPATCH"
+"$F" --root "$WORKTREE" execution reconcile "$RECORD"
+```
+
+`inspect` shows one writer; `reconcile` reads the delivery inventory without changing it. Check each writer and blocker, then follow `data.action` before replacement or renewal:
+
+- `proceed`: continue the normal handoff, effect and scheduling checks. This is not launch approval.
+- `hold`: wait for active writers. Investigate missing managed hosts without a terminal record, unavailable observations, duplicate sessions, unknown or unclaimed work and conflicting originals. Preserve evidence; never infer inactivity from silence, idle, publication or acceptance.
+- `request_legacy`: only for closed historical work with absent hosts and verified accepted originals or explicit retirements. Follow the owner procedure below. Never use it for a missing current writer.
+
+Native launch runs `execution activate DISPATCH`; `execution guard DISPATCH` checks the assigned actor, and native completion runs `execution release DISPATCH` after publication and a clean end. These are **not operator recovery commands**. Never copy launch credentials, force release or continue a stale generation. For an interrupted writer, independently verify it stopped and cannot publish, check late originals and effects, and obtain retirement authority. Only then use the exact identity from `inspect`:
+
+```sh
+"$F" --root "$WORKTREE" execution retire "$DISPATCH" --execution-id "$ID" --generation "$N" --authorized --writer-inactive --reason "$EVIDENCE"
+```
+
+Reconcile again. Retirement ends writer authority; it does not adjudicate output or settle a dispatch. Follow [attempt reconciliation](#reconcile-attempts) separately.
+
+For `request_legacy` on the accepted `BLOCKED` handoff, the scheduling owner alone reviews the full inventory and runs:
+
+```sh
+"$F" --root "$PLANNING" execution legacy-request "$RECORD"
+# Present data.form unchanged via native ask in this owner session.
+# Only after the human approves, use this request's digest:
+"$F" --root "$PLANNING" execution legacy-apply "$RECORD" --request "$REQUEST"
+```
+
+Stop on denial, cancellation or missing approval. A chat reply is not a native decision. If the inventory changes, reconcile afresh; never reuse stale approval. Apply records the decision for that snapshot without rewriting originals, clearing uncertain effects, granting work authority or restoring attempts. Run `execution reconcile` again. If exhausted, obtain a **separate** reset decision below.
+
 ### Renew an exhausted objective
 
 A reset renews the ordinary attempts, strategy and capability reservation for **one** exhausted implementation prerequisite. The scheduling owner must first accept and reconcile the current managed `BLOCKED` handoff, establish writer inactivity and clear uncertain effects. Keep scheduling ownership for the decision. From the planning checkout:

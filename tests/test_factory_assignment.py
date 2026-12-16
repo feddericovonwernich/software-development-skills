@@ -110,7 +110,9 @@ class TicketSubmissionTest(unittest.TestCase):
         fields = json.loads(claim.read_bytes())
         claim.unlink()
         self.submit('launch_claim_invalid')
-        for extra in ({'status': 'unknown'}, {'state': 'HOLD'}, {'attempt': True}, {'name': 'other'}):
+        claim.write_text(json.dumps({**fields, 'status': 'unknown'}))
+        self.submit('execution_stale')
+        for extra in ({'state': 'HOLD'}, {'attempt': True}, {'name': 'other'}):
             claim.write_text(json.dumps({**fields, **extra}))
             self.submit('launch_claim_invalid')
         claim.write_text(json.dumps(fields))

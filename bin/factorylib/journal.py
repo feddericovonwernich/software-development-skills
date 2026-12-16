@@ -68,6 +68,8 @@ def _pin(scope, saved, history):
         opened = layout('open', ticket['record'])
         with locked(Path(opened['delivery_root'])):
             _handoff(prior_scope, previous, opened, prior['outcome_sha256'], replacement=ticket)
+            from . import _reconcile as writers
+            writers.transfer(opened, previous['attempt'])
     ticket['dispatch_sha256'] = ticket.pop('sha256')
     return ticket
 
@@ -211,6 +213,8 @@ def _journal(args):
                 if saved != inspection:
                     raise Failure('journal_conflict', 'Handoff differs from the inspected original')
                 if 'handoff' not in entry:
+                    from .execution import require_closed
+                    require_closed(entry['dispatch'])
                     entry['handoff'] = links
                     replace(path, fields, body)
                 return checked

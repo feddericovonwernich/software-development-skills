@@ -34,6 +34,7 @@ export OTEL_SDK_DISABLED=false OTEL_TRACES_EXPORTER=otlp OTEL_TRACES_SAMPLER=alw
 export OTEL_RESOURCE_ATTRIBUTES="${OTEL_RESOURCE_ATTRIBUTES:+$OTEL_RESOURCE_ATTRIBUTES,}langfuse.trace.metadata.factory_run_id=$SOFTWARE_FACTORY_RUN_ID"
 component=${SOFTWARE_FACTORY_COMPONENT:-factory_orchestrator}
 case "$component" in factory_orchestrator|ticket_orchestrator|worker) ;; *) fail ;; esac
+export SOFTWARE_FACTORY_EXECUTION_PROTOCOL=1
 export OTEL_RESOURCE_ATTRIBUTES="$OTEL_RESOURCE_ATTRIBUTES,software_factory.schema_version=1,software_factory.component=$component"
 assignment=${SOFTWARE_FACTORY_ASSIGNMENT_ID:-}
 if [[ -n $assignment ]]; then

@@ -39,15 +39,17 @@ function worker() {
   context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
   type Handler = (data: unknown, ctx: unknown) => unknown;
   const handlers = new Map<string, Handler[]>();
+  const reminders: unknown[] = [];
   const schema = { regex: () => schema, min: () => schema, optional: () => schema };
   factory({
     on(event: string, cb: Handler) { handlers.set(event, [...(handlers.get(event) ?? []), cb]); },
+    sendMessage(message: unknown, options: unknown) { reminders.push({ message, options }); },
     registerTool() {}, zod: { object: () => ({}), string: () => schema },
   } as unknown as Parameters<typeof factory>[0]);
   const journal: { id: string; type: string; message: { role: string; content: string } }[] = [];
-  const ctx = { cwd, isIdle: () => true, ui: { notify() {} }, sessionManager: { getSessionId: () => process.env.SOFTWARE_FACTORY_REVIEW_SESSION,
+  const ctx = { cwd, isIdle: () => true, hasPendingMessages: () => false, ui: { notify() {} }, sessionManager: { getSessionId: () => process.env.SOFTWARE_FACTORY_REVIEW_SESSION,
     getSessionFile: () => join(cwd, 'host-transcript'), getBranch: () => journal, getLeafId: () => journal.at(-1)?.id ?? null } };
-  return { exporter, journal, fire: (event: string, data: unknown) => handlers.get(event)?.map(cb => cb(data, ctx)) };
+  return { exporter, journal, reminders, fire: (event: string, data: unknown) => handlers.get(event)?.map(cb => cb(data, ctx)) };
 }
 
 test('two corrections retain one verified session and isolate execution, audit, and transcript turns', async () => {
@@ -72,7 +74,7 @@ test('two corrections retain one verified session and isolate execution, audit, 
   process.env.SOFTWARE_FACTORY_REVIEW_START = first.path;
   process.env.SOFTWARE_FACTORY_REVIEW_SESSION = session;
   writeFileSync(input, 'evidence');
-  const { exporter, journal, fire } = worker();
+  const { exporter, journal, reminders, fire } = worker();
   fire('session_start', {});
   let submitted = 0;
   const submit = async (assignment: typeof first.assignment) => {
@@ -83,6 +85,12 @@ test('two corrections retain one verified session and isolate execution, audit, 
     journal.push({ id: `turn-${submitted}`, type: 'message', message: { role: 'user', content: prompt } });
     fire('tool_result', { toolName: 'read', details: { resolvedPath: input, displayContent: { text: 'evidence' } } });
     trace.getTracer('fixture').startSpan(`native-turn-${submitted}`).end();
+    if (submitted === 1) {
+      fire('agent_end', { messages: [{ role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'APPROVED' }] }] });
+      expect(reminders).toEqual([{ message: expect.objectContaining({ content: expect.stringContaining('factory_submit_verdict') }),
+        options: { triggerTurn: true } }]);
+      expect(existsSync(join(dirname(first.path), 'review-1.1.settled.json'))).toBe(false);
+    }
     writeFileSync(assignment.verdict, `original-${submitted}`);
     fire('agent_end', { willContinue: true });
     fire('agent_end', { awaitingAsyncWork: true });
@@ -90,16 +98,15 @@ test('two corrections retain one verified session and isolate execution, audit, 
     fire('agent_end', {});
   };
   await submit(first.assignment);
-  const live = async () => ({ name: agentName(name, pane), pane_id: pane, workspace_id: 'w1', agent_status: 'idle',
+  const live = async () => ({ cwd, name: agentName(name, pane), pane_id: pane, workspace_id: 'w1', agent_status: 'idle',
     agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: session } });
   const params = (n: number) => ({ ...rounds[n - 1]!, name, pane, host_session_id: session,
     preceding_attempt: '1', preceding_assignment_id: `review-${n - 1}`, preceding_verdict_digest: sha(`original-${n - 1}`) });
   // The original exists, but loss of the live host or a stale predecessor digest never submits work.
   await expect(continueReview(cwd, { ...params(2), preceding_verdict_digest: sha('stale') }, live, submit)).rejects.toThrow('did not verify');
   await expect(continueReview(cwd, params(2), async () => ({ ...await live(), agent_session: undefined }), submit)).rejects.toThrow('not the recorded settled');
-  process.env.HERDR_WORKSPACE_ID = 'w2';
-  await expect(continueReview(cwd, params(2), live, submit)).rejects.toThrow('not the recorded settled');
-  process.env.HERDR_WORKSPACE_ID = 'w1';
+  await expect(continueReview(cwd, params(2), async () => ({ ...await live(), cwd: '/other' }), submit))
+    .rejects.toThrow('not the recorded settled');
   const retained = `${first.assignment.verdict}.retained`;
   renameSync(first.assignment.verdict, retained);
   symlinkSync(retained, first.assignment.verdict);
@@ -115,14 +122,16 @@ test('two corrections retain one verified session and isolate execution, audit, 
   writeFileSync(previous, 'changed after settlement');
   await expect(continueReview(cwd, next, live, submit)).rejects.toThrow('verdict did not verify');
   writeFileSync(previous, 'original-2');
-  await continueReview(cwd, next, async target => {
+  const moved = await continueReview(cwd, next, async (target, expected) => {
     expect(target).toBe(pane);
-    return live();
+    expect(expected).toBe(session);
+    return { ...await live(), name: undefined, pane_id: 'w3:p4', workspace_id: 'w3' };
   }, async (assignment, target) => {
-    expect(target).toBe(pane);
+    expect(target).toBe('w3:p4');
     expect(assignment.preceding_verdict_digest).toBe(sha('original-2'));
     await submit(assignment);
   });
+  expect(moved.pane).toBe('w3:p4');
   // No ledger/index is involved: a written original and a durable reservation prevent duplicate dispatch.
   await expect(continueReview(cwd, params(3), live, submit)).rejects.toThrow('already has an original');
   let ambiguous = 0;

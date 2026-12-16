@@ -11,12 +11,13 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from verification import (acceptance, ambiguous, bugfix, feature, gateway, incremental, interruption,
-                          ledger, orphan, rejection, reset, wordcount)
+from verification import (acceptance, ambiguous, bugfix, executions, feature, gateway, incremental, interruption,
+                          ledger, legacy, orphan, rejection, reset, wordcount)
 from verification.core import event, events, now
 
 SCENARIOS = {'wordcount': wordcount, 'bugfix': bugfix, 'feature': feature, 'ledger': ledger, 'gateway': gateway,
              'incremental': incremental, 'reset': reset,
+             **executions.SCENARIOS, **dict.fromkeys(legacy.SCENARIOS, legacy),
              'ambiguous': ambiguous, 'interruption': interruption, 'rejection': rejection, 'orphan': orphan}
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / '.sdlc/verifications'
@@ -68,7 +69,8 @@ def create(args):
     scenario = SCENARIOS[args.scenario]
     project = Path(tempfile.mkdtemp(prefix=f'{Path(scenario.SCRIPT).stem}-{rid}-'))
     manifest = dict(id=rid, project=str(project), candidate=revision, scenario=args.scenario,
-                    version=scenario.VERSION, mode=args.mode, model=models['factoryOrchestrator'], models=models,
+                    version='VF-086:2' if args.scenario == 'upgrade-complex' else scenario.VERSION,
+                    mode=args.mode, model=models['factoryOrchestrator'], models=models,
                     created=now(), limit_seconds=args.limit_seconds, tool_revision=git(ROOT, 'rev-parse', 'HEAD'),
                     tooling=fingerprint(), regression=regression, authority='Disposable local commits only; no publication')
     manifest['project_inode'] = [project.stat().st_dev, project.stat().st_ino]
@@ -110,6 +112,8 @@ def install(run, m):
         raise ValueError('expected an empty disposable project')
     event(run, 'install_intent')
     scenario = SCENARIOS[m['scenario']]
+    if scenario is legacy:
+        return legacy.install(run, m)
     git(project, 'init', '-q', '-b', 'main')
     if scenario.FILES:
         for name, text in scenario.FILES.items():
@@ -135,17 +139,20 @@ def checkouts(project):
 def cleanup(run, project, history):
     if not any(x['kind'] == 'report' for x in history):
         raise ValueError('retain a report before cleanup')
-    if any(x['kind'] == 'launch' for x in history):
+    kinds = {x['kind'] for x in history}
+    for action in ('launch', 'anchor', 'restart_launch', 'relocate'):
+        if action + '_intent' in kinds and ('relocated' if action == 'relocate' else action) not in kinds:
+            raise ValueError('unresolved workspace creation; retain project')
+    locations = {'launch', 'relocated', 'restart_launch', 'anchor'}
+    if kinds & locations:
         if os.environ.get('HERDR_ENV') != '1':
             raise ValueError('check workspaces from Herdr before cleanup')
         workspaces = json.loads(subprocess.check_output(['herdr', 'workspace', 'list']))['result']['workspaces']
-        if any(w['workspace_id'] == e['workspace'] for e in history if e['kind'] == 'launch' for w in workspaces):
+        if any(w['workspace_id'] == e['workspace'] for e in history if e['kind'] in locations for w in workspaces):
             raise ValueError('close the exercise workspace after settlement first')
     m, _ = load(run)
     if m['project_inode'] != [project.stat().st_dev, project.stat().st_ino]:
         raise ValueError('original disposable directory was replaced')
-    if any(x['kind'] == 'launch_intent' for x in history) and not any(x['kind'] == 'launch' for x in history):
-        raise ValueError('unresolved workspace creation; retain project')
     prefix = Path(SCENARIOS[m['scenario']].SCRIPT).stem
     if project.is_symlink() or not project.name.startswith(f'{prefix}-{run.name}-') or checkouts(project) != [project]:
         raise ValueError('unexpected project identity or outstanding linked worktrees')

@@ -157,12 +157,16 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.replace_blocked(preflight=False)
 
     def replace_blocked(self, *, preflight):
+        from test_factory_continuity import StructuredHerdr, agent, bind
+        StructuredHerdr.install_snapshot(self)
+        StructuredHerdr.observe(self, agent('w2:p1', 'ticket-session', 'original', 'done', self.worktree))
         prepared = self.start()
         pin = self.cli(*self.pin)
         record = Path(pin['record'])
         claim = Path(pin['dispatch'] + '.launch.json')
         claim.write_text(json.dumps(dict(dispatch=pin['dispatch'], record=str(record), name='original',
                                          outcome=pin['outcome'], dispatch_sha256=prepared['sha256'])))
+        bind(pin['dispatch'], 'w2:p1', 'ticket-session')
         with patch.object(self, 'root', self.worktree):
             self.cli('run', 'init', layout.RUN, self.ticket, '--factory-run', self.factory, '--owner', 'original')
             self.cli('run', 'route', record, '--mode', 'light', '--predecessor', 'present',

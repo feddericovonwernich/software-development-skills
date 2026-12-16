@@ -4,7 +4,7 @@ import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-ho
 import { W3CTraceContextPropagator } from '@opentelemetry/core';
 import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import { fileURLToPath } from 'node:url';
-import { agentName, digest, emit, emitWorkflowRecord, fingerprint, id, ordinal } from './records';
+import { digest, emit, emitWorkflowRecord, fingerprint, id, ordinal } from './records';
 import { installAccessAudit } from './access';
 import { installWriteGuard } from './write-guard';
 import { randomUUID } from 'node:crypto';
@@ -14,6 +14,8 @@ import type { Reservation, ReviewParams } from './continuation';
 import { installWorkerTools } from './worker-tools';
 import { installRetirement, workerPrompt } from './retirement';
 import { installContinuity, recordLaunchHost } from './continuity';
+import { executionCommand, installExecutionGuard, reservedExecution, type Execution } from './execution';
+import { closeUnsubmitted, createDelivery, idleHost, locate, promptAgent, promptLegacy, reserveWorkerPane, splitDelivery, startAgent } from './runtime';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const wrapper = `${root}bin/software-factory-omp`;
@@ -44,26 +46,6 @@ function parentTrace(): string {
   return carrier.traceparent;
 }
 
-async function startAgent(pane: string, name: string, command: string) {
-  await herdr(['pane', 'run', pane, command]);
-  const deadline = Date.now() + 30_000;
-  while (Date.now() < deadline) {
-    try {
-      const info: { result: { agent: NonNullable<Parameters<typeof recordLaunchHost>[3]> } } =
-        JSON.parse(await herdr(['agent', 'get', pane]));
-      if (info.result.agent.agent_status === 'blocked') throw new Error('Worker is blocked during startup');
-      if (info.result.agent.agent_status === 'idle' || info.result.agent.agent_status === 'done') {
-        await herdr(['agent', 'rename', pane, agentName(name, pane)]);
-        return info.result.agent;
-      }
-    } catch (error) {
-      if (!(error instanceof Error) || !error.message.includes('agent_not_found')) throw error;
-    }
-    await Bun.sleep(250);
-  }
-  throw new Error('Worker did not become ready');
-}
-
 function prompt(dispatch: string): string {
   return `Read and follow the dispatch file ${dispatch}. Reply only with its assigned outcome path and status.`;
 }
@@ -74,31 +56,6 @@ function detail(error: unknown): string {
 
 const propagator = new W3CTraceContextPropagator();
 const getter = { keys: (carrier: Record<string, string>) => Object.keys(carrier), get: (carrier: Record<string, string>, key: string) => carrier[key] };
-
-async function herdr(args: string[]): Promise<string> {
-  const process = Bun.spawn(['herdr', ...args], { stdout: 'pipe', stderr: 'pipe', signal: AbortSignal.timeout(30_000) });
-  const [stdout, stderr, code] = await Promise.all([new Response(process.stdout).text(), new Response(process.stderr).text(), process.exited]);
-  if (code !== 0) throw new Error(`herdr ${args[0]} failed: ${stderr.trim()}`);
-  return stdout;
-}
-
-async function reviewPaneLost(pane: string, workspace: string) {
-  type Pane = { pane_id: string; workspace_id: string; agent?: string; agent_session?: unknown };
-  // A reopened delivery can have a new workspace ID and the old workspace may no longer exist.
-  const result: { panes?: Pane[] } = JSON.parse(await herdr(['pane', 'list'])).result;
-  if (!Array.isArray(result?.panes) || result.panes.some(entry => typeof entry?.pane_id !== 'string' || !entry.pane_id ||
-      typeof entry.workspace_id !== 'string' || !entry.workspace_id)) {
-    throw new Error('Could not verify contextual reviewer pane loss');
-  }
-  const previous = result.panes.find(entry => entry.pane_id === pane);
-  if (!previous) return true;
-  if (previous.workspace_id !== workspace || previous.agent || previous.agent_session) return false;
-  // An OMP session can exit while leaving its terminal shell behind.
-  const info = JSON.parse(await herdr(['pane', 'process-info', '--pane', pane])).result?.process_info;
-  return info?.pane_id === pane && Number.isSafeInteger(info.shell_pid) && info.shell_pid > 0 &&
-    info.foreground_process_group_id === info.shell_pid && Array.isArray(info.foreground_processes) &&
-    info.foreground_processes.length === 1 && info.foreground_processes[0]?.pid === info.shell_pid;
-}
 
 async function layout<T>(...args: string[]): Promise<T> {
   const proc = Bun.spawn(['python3', layoutHelper, ...args], { env: process.env, stdout: 'pipe', stderr: 'pipe', signal: AbortSignal.timeout(10_000) });
@@ -116,10 +73,15 @@ async function hasStructuredPrefix(path: string): Promise<boolean> {
   return (await Bun.file(path).slice(0, 3).text()) === '---';
 }
 
+function launchEnv() {
+  return { ...process.env, SOFTWARE_FACTORY_COMPONENT: process.env.SOFTWARE_FACTORY_COMPONENT || 'factory_orchestrator',
+    SOFTWARE_FACTORY_EXECUTION_PROTOCOL: '1' };
+}
+
 async function ticketCommand(cwd: string, ...args: string[]): Promise<Record<string, unknown>> {
   const signal = AbortSignal.timeout(60_000);
   const proc = Bun.spawn(['python3', factory, '--root', cwd, ...args],
-    { env: process.env, stdout: 'pipe', stderr: 'pipe', signal });
+    { env: args[1] === 'reserve-ticket' || args[1] === 'handover' ? launchEnv() : { ...process.env }, stdout: 'pipe', stderr: 'pipe', signal });
   const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   const operation = args.slice(0, 2).join(' ');
   if (signal.aborted) throw new Error(`Ticket ${operation} timed out after 60s. ${
@@ -136,7 +98,7 @@ async function inspectDispatch(cwd: string, dispatch: string, reserveDigest?: st
   const args = reserveDigest ? ['reserve', dispatch, '--digest', reserveDigest] : ['inspect', dispatch];
   const signal = AbortSignal.timeout(60_000);
   const proc = Bun.spawn(['python3', factory, '--root', cwd, 'dispatch', ...args],
-    { env: process.env, stdout: 'pipe', stderr: 'pipe', signal });
+    { env: reserveDigest ? launchEnv() : { ...process.env }, stdout: 'pipe', stderr: 'pipe', signal });
   const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   if (signal.aborted) throw new Error(`Dispatch ${args[0]} timed out after 60s. ${reserveDigest
     ? 'Reservation uncertain; reconcile the launch claim before retrying.' : 'Inspection did not reserve this attempt.'}`);
@@ -191,46 +153,7 @@ async function checkRoundDispatch(cwd: string, params: {
   return expected;
 }
 
-// A workspace has one ticket orchestrator. Serialize its parallel launches through
-// pane creation so a pending agent counts toward the limit before it starts.
 const preparingReplacement = new Set<string>();
-let workerLayout = Promise.resolve();
-function reserveWorkerPane(role: string | undefined, cwd: string, beforeCreate: () => Promise<string[]>): Promise<string> {
-  const reserve = workerLayout.then(async () => {
-    const workspace = process.env.HERDR_WORKSPACE_ID;
-    if (!workspace) throw new Error('Herdr caller workspace is required');
-    const label = role === 'planning' ? 'Planning' : role === 'review' ? 'Review' : 'Implementation';
-    const suffix = new RegExp(`^${label} ([2-9]|[1-9]\\d+)$`);
-    const listed: { result: { tabs: { label: string; tab_id: string; pane_count: number }[] } } = JSON.parse(await herdr(['tab', 'list', '--workspace', workspace]));
-    const tabs = listed.result.tabs.flatMap(tab => {
-      const number = tab.label === label ? 1 : Number(suffix.exec(tab.label)?.[1]);
-      return number ? [{ ...tab, number }] : [];
-    }).sort((a, b) => a.number - b.number);
-    const available = tabs.find(tab => tab.pane_count > 0 && tab.pane_count < 4);
-    if (!available) {
-      const next = (tabs.at(-1)?.number ?? 0) + 1;
-      const env = await beforeCreate();
-      const created: { result: { root_pane: { pane_id: string } } } = JSON.parse(await herdr([
-        'tab', 'create', '--workspace', workspace, '--label', next === 1 ? label : `${label} ${next}`, '--cwd', cwd, ...env, '--no-focus',
-      ]));
-      return created.result.root_pane.pane_id;
-    }
-    const listedPanes: { result: { panes: { tab_id: string; pane_id: string }[] } } = JSON.parse(await herdr(['pane', 'list', '--workspace', workspace]));
-    const first = listedPanes.result.panes.find(pane => pane.tab_id === available.tab_id);
-    if (!first) throw new Error('Worker tab no longer has its expected panes');
-    const { result: { layout } }: { result: { layout: { panes: { pane_id: string; rect: { x: number; y: number } }[] } } } = JSON.parse(await herdr(['pane', 'layout', '--pane', first.pane_id]));
-    if (layout.panes.length !== available.pane_count) throw new Error('Worker tab layout changed before reservation');
-    const panes = layout.panes.sort((a, b) => a.rect.x - b.rect.x || a.rect.y - b.rect.y);
-    const target = (panes.length === 3 ? panes.at(-1)! : panes[0]).pane_id;
-    const env = await beforeCreate();
-    const split: { result: { pane: { pane_id: string } } } = JSON.parse(await herdr([
-      'pane', 'split', target, '--direction', panes.length === 1 ? 'right' : 'down', '--cwd', cwd, ...env, '--no-focus',
-    ]));
-    return split.result.pane.pane_id;
-  });
-  workerLayout = reserve.then(() => {}, () => {});
-  return reserve;
-}
 
 const reviewMode = /^(contextual|fresh|independent)$/;
 const assignmentFields = ['assignment_id', 'gate', 'round', 'assignment_role', 'attempt', 'review_mode', 'review_pair_id', 'workflow_version', 'workflow_mode'] as const;
@@ -269,10 +192,6 @@ export default function (pi: ExtensionAPI) {
         process.exit(1);
       }
       if (ctx.agent.kind !== 'main') return;
-      if (component === 'factory_orchestrator') {
-        const session = ctx.sessionManager.getSessionFile();
-        if (session) process.env.SOFTWARE_FACTORY_OWNER_SESSION = session;
-      }
       const required = component === 'ticket_orchestrator' ? ['herdr_spawn', 'herdr_review_continue', 'factory_telemetry']
         : component === 'factory_orchestrator' ? ['herdr_ticket_spawn', 'factory_telemetry']
         : !dispatch ? []
@@ -291,6 +210,20 @@ export default function (pi: ExtensionAPI) {
   let installed = false;
   let workerSpan: Span | undefined;
   const component = process.env.SOFTWARE_FACTORY_COMPONENT ?? (traceparent ? 'worker' : 'factory_orchestrator');
+  if (component === 'factory_orchestrator' && startupModel) {
+    // The transcript can first appear after the empty startup session was announced.
+    const bindOwner = (_event: unknown, ctx: { agent: { kind: string }; sessionManager: {
+      getSessionId(): string; getSessionFile(): string | undefined } }) => {
+      if (ctx.agent.kind !== 'main') return;
+      process.env.SOFTWARE_FACTORY_OWNER_SESSION_ID = ctx.sessionManager.getSessionId();
+      const file = ctx.sessionManager.getSessionFile();
+      if (file) process.env.SOFTWARE_FACTORY_OWNER_SESSION = file;
+      else delete process.env.SOFTWARE_FACTORY_OWNER_SESSION;
+    };
+    pi.on('session_start', bindOwner);
+    pi.on('before_agent_start', bindOwner);
+    pi.on('tool_call', bindOwner);
+  }
   installWriteGuard(pi, component);
   installContinuity(pi, factory, component);
   const channel = process.env.SOFTWARE_FACTORY_CUSTOMER_CHANNEL;
@@ -299,9 +232,10 @@ export default function (pi: ExtensionAPI) {
       if (event.toolName !== 'ask') return;
       if (channel === 'message-reset') {
         const html = event.input.html;
-        const request = typeof html === 'string' && /^<form><p>Retry request ([a-f0-9]{64})<\/p><p>([\w-]+) \//.exec(html);
+        const request = typeof html === 'string' && /^<form><p>(Retry|Legacy) request ([a-f0-9]{64})<\/p><p>([\w-]+) \//.exec(html);
         if (request) {
-          const data = await ticketCommand(ctx.cwd, 'retry', 'reset-form', request[2], '--request', request[1])
+          const command = request[1] === 'Legacy' ? ['execution', 'legacy-form'] : ['retry', 'reset-form'];
+          const data = await ticketCommand(ctx.cwd, ...command, request[3], '--request', request[2])
             .catch(() => undefined);
           if (data?.form === html) return;
         }
@@ -378,6 +312,8 @@ export default function (pi: ExtensionAPI) {
     }
   }
 
+  installExecutionGuard(pi, factory, component, activeDispatch);
+
   if (component === 'factory_orchestrator') {
     pi.registerTool({
       name: 'factory_bind_delivery',
@@ -430,18 +366,15 @@ export default function (pi: ExtensionAPI) {
         const { name, assignment_id, attempt, gate, round, review_scope, review_binding_id, verdict } = inspected;
         const expected = await checkRoundDispatch(ctx.cwd, { ...inspected, dispatch });
         if (expected.round !== inspected.round_record) throw new Error('Unexpected contextual round');
-        let host: Parameters<typeof recordLaunchHost>[3];
         const result = await continueReview(ctx.cwd, { name, assignment_id, attempt, gate, round, review_scope,
           review_binding_id, dispatch, verdict, ...reviewPacket(inspected, {}) },
-          async pane => {
-            const agent = JSON.parse(await herdr(['agent', 'get', pane])).result.agent;
-            host = agent;
-            return agent;
-          },
-          async (assignment, pane) => observeLaunch(reviewAttributes(assignment), async prompting => {
-            recordLaunchHost(dispatch, pane, process.env.HERDR_WORKSPACE_ID!, host);
+          (pane, session, file) => idleHost(ctx.cwd, pane, session, file),
+          async (assignment, pane, session, host) => observeLaunch(reviewAttributes(assignment), async prompting => {
+            const execution = reservedExecution(dispatch);
+            recordLaunchHost(dispatch, pane, host.workspace_id, host, session);
+            await executionCommand(factory, ctx.cwd, 'activate', execution);
             prompting();
-            try { await herdr(['agent', 'prompt', agentName(name, pane), reviewPrompt(assignment)]); }
+            try { return (await promptAgent(ctx.cwd, pane, session, reviewPrompt(assignment))).pane_id; }
             catch (error) { throw new Error(`Contextual reviewer ${name}: ${detail(error)}; inspect before retrying`); }
           }), () => inspectDispatch(ctx.cwd, dispatch, inspected.sha256));
         return { content: [{ type: 'text', text: JSON.stringify(result) }] };
@@ -525,6 +458,7 @@ export default function (pi: ExtensionAPI) {
         throw new Error('Only a contextual reviewer can start or replace a review series');
       }
       let review: Reservation | undefined;
+      let execution: Execution | undefined;
       const session = randomUUID();
       return observeLaunch(fields, async prompting => {
         const command = `exec ${quote(wrapper)}${modelArg(params.model)} ${quote(`--session-id=${session}`)}`;
@@ -537,40 +471,59 @@ export default function (pi: ExtensionAPI) {
         if (feedback) env.push('--env', `SOFTWARE_FACTORY_FEEDBACK_ROOT=${feedback}`);
         if (params.audit_manifest) env.push('--env', `SOFTWARE_FACTORY_AUDIT_MANIFEST=${params.audit_manifest}`);
         if (auditDigest) env.push('--env', `SOFTWARE_FACTORY_AUDIT_SHA256=${auditDigest}`);
-        const pane = await reserveWorkerPane(params.role, ctx.cwd, async () => {
+        let workspace = process.env.HERDR_WORKSPACE_ID!;
+        if (ctx.sessionManager && process.env.HERDR_PANE_ID) {
+          const { agent } = await locate(ctx.cwd, process.env.HERDR_PANE_ID,
+            ctx.sessionManager.getSessionId(), ctx.sessionManager.getSessionFile());
+          if (!agent) throw new Error('Cannot uniquely resolve the launching coordinator in this checkout');
+          workspace = agent.workspace_id;
+        }
+        const pane = await reserveWorkerPane(params.role, ctx.cwd, workspace, async () => {
           const claim = async () => {
-            if (dispatchDigest) await inspectDispatch(ctx.cwd, params.dispatch, dispatchDigest);
-            else reserveAttempt(expected, params.name, params.assignment_id);
+            if (dispatchDigest) {
+              await inspectDispatch(ctx.cwd, params.dispatch, dispatchDigest);
+              execution = reservedExecution(params.dispatch);
+              for (const [key, value] of Object.entries(execution.env)) env.push('--env', `${key}=${value}`);
+            } else reserveAttempt(expected, params.name, params.assignment_id);
           };
           if (managed) {
-            review = await prepareReview(ctx.cwd, params as ReviewParams, reviewPaneLost, claim);
+            review = await prepareReview(ctx.cwd, params as ReviewParams, async (pane, _workspace, session, file) =>
+              (await locate(ctx.cwd, pane, session, file)).status === 'missing', claim);
             Object.assign(fields, reviewAttributes(review.assignment));
           } else await claim();
           if (review) env.push('--env', `SOFTWARE_FACTORY_REVIEW_START=${review.path}`, '--env', `SOFTWARE_FACTORY_REVIEW_SESSION=${session}`);
           return env;
         });
-        const target = { name: params.name, pane, session, workspace: process.env.HERDR_WORKSPACE_ID! };
+        const target = { name: params.name, pane, session, workspace };
         let promptAttempted = false;
+        let closeOnFailure = !execution;
         try {
-          const agent = await startAgent(pane, params.name, command);
-          if (review) verifyReviewHost(review, target, JSON.parse(await herdr(['agent', 'get', pane])).result.agent);
-          if (dispatchDigest) recordLaunchHost(params.dispatch, pane, target.workspace, agent, session);
+          const agent = await startAgent(ctx.cwd, pane, params.name, command, execution ? session : undefined);
+          if (execution) recordLaunchHost(params.dispatch, agent.pane_id, agent.workspace_id, agent, session);
+          if (review) {
+            // The host is identified, but its review guard may never have acknowledged startup.
+            closeOnFailure = true;
+            verifyReviewHost(review, target, agent);
+            closeOnFailure = false;
+          }
+          if (execution) await executionCommand(factory, ctx.cwd, 'activate', execution);
           promptAttempted = true;
           prompting();
           const message = review ? reviewPrompt(review.assignment) :
             dispatchDigest ? workerPrompt(params.dispatch, params.assignment_role === 'reviewer') : prompt(params.dispatch);
-          await herdr(['agent', 'prompt', agentName(params.name, pane), message]);
-          return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, pane,
+          const routed = execution ? await promptAgent(ctx.cwd, pane, session, message) : undefined;
+          if (!execution) await promptLegacy(params.name, pane, message);
+          return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, pane: routed?.pane_id ?? pane,
             ...(params.review_pair_id ? { review_pair_id: params.review_pair_id } : {}),
             ...(review ? { host_session_id: session, review_series_id: review.assignment.series, review_reservation: review.path } : {}) }) }] };
         } catch (error) {
-          if (!promptAttempted) {
+          if (!promptAttempted && closeOnFailure) {
             try {
-              await herdr(['pane', 'close', pane]);
+              await closeUnsubmitted(ctx.cwd, pane, execution ? session : undefined);
               if (review) recordReviewNotSubmitted(review, target);
             } catch { /* Without confirmed closure keep writer availability unknown. */ }
           }
-          throw new Error(`Worker ${params.name} in pane ${pane}: ${detail(error)}${promptAttempted ? '; inspect before retrying' : ''}`);
+          throw new Error(`Worker ${params.name} in pane ${pane}: ${detail(error)}${promptAttempted || execution ? '; inspect before retrying' : ''}`);
         }
       });
     },
@@ -644,11 +597,6 @@ export default function (pi: ExtensionAPI) {
         if (params.workspace && params.pane && params.worktree) {
           workspace = params.workspace;
           worktree = params.worktree;
-          const workspaceInfo: { result: { workspace: { workspace_id: string, worktree: { checkout_path: string, is_linked_worktree: boolean } | null } } } = JSON.parse(await herdr(['workspace', 'get', workspace]));
-          const paneInfo: { result: { pane: { pane_id: string, workspace_id: string } } } = JSON.parse(await herdr(['pane', 'get', params.pane]));
-          if (workspaceInfo.result.workspace.workspace_id !== workspace || !workspaceInfo.result.workspace.worktree?.is_linked_worktree || workspaceInfo.result.workspace.worktree.checkout_path !== worktree || paneInfo.result.pane.pane_id !== params.pane || paneInfo.result.pane.workspace_id !== workspace) {
-            throw new Error('Retry workspace, pane and worktree do not match Herdr metadata');
-          }
           navigation = await layout<LayoutNavigation>('open', planned.record, '--worktree', worktree);
           if (navigation.run !== run || navigation.ticket !== params.ticket) throw new Error('Pinned delivery identity does not match the ticket');
           // A shell is not a launch. Serialize preparation without claiming or transferring the ticket.
@@ -656,11 +604,7 @@ export default function (pi: ExtensionAPI) {
           preparingReplacement.add(planned.dispatch);
           try {
             if (lstatSync(`${planned.dispatch}.launch.json`, { throwIfNoEntry: false })) throw new Error('Ticket already reserved');
-            const splitArgs = ['pane', 'split', '--pane', params.pane, '--direction', 'right', '--cwd', worktree];
-            for (const value of env) splitArgs.push('--env', value);
-            const split = JSON.parse(await herdr([...splitArgs, '--no-focus'])).result.pane;
-            pane = split.pane_id;
-            if (!pane || split.workspace_id !== workspace || pane === params.pane) throw new Error('Unexpected split pane');
+            pane = await splitDelivery(workspace, params.pane, worktree, env);
             const checked = await ticketCommand(ctx.cwd, ...inspection, '--worktree', worktree);
             if (checked.sha256 !== dispatchDigest) throw new Error('Ticket dispatch changed during split');
             if (lstatSync(navigation.ticket_run, { throwIfNoEntry: false })) {
@@ -676,10 +620,7 @@ export default function (pi: ExtensionAPI) {
           }
         } else {
           await ticketCommand(ctx.cwd, ...reservation);
-          const created: { result: { workspace: { workspace_id: string }, root_pane: { pane_id: string }, worktree: { path: string } } } = JSON.parse(await herdr(['worktree', 'create', '--cwd', params.repository, '--branch', params.branch, '--base', params.base, '--label', params.name, '--no-focus']));
-          workspace = created.result.workspace.workspace_id;
-          pane = created.result.root_pane.pane_id;
-          worktree = created.result.worktree.path;
+          ({ workspace, pane, worktree } = await createDelivery(params));
         }
         let promptAttempted = false;
         try {
@@ -695,6 +636,8 @@ export default function (pi: ExtensionAPI) {
           }
           env.push(`SOFTWARE_FACTORY_DELIVERY_RECORD=${navigation.record}`, `SOFTWARE_FACTORY_FEEDBACK_ROOT=${planned.feedback}`);
           env.push(`SOFTWARE_FACTORY_ASSIGNMENT_ID=${ticketAssignment}`);
+          const execution = reservedExecution(planned.dispatch);
+          for (const [key, value] of Object.entries(execution.env)) env.push(`${key}=${value}`);
           const instructions = `Use the sdlc-herdr-orchestrator skill. Read its instructions at ${skill} and follow them for this session. ` +
             `Factory dispatch: use ${factory} with --root for the operation below. Open the existing pin with run inspect; ` +
             `if the brief is absent use run init RUN TICKET --record RECORD --owner ${params.name}. Never initialize or bind standalone. ` +
@@ -704,12 +647,14 @@ export default function (pi: ExtensionAPI) {
             `Other planning writes only: authorized assigned ticket updates, question create and own assignment feedback file. ` +
             `Do not edit factory records or other tickets. Checkout access: ${JSON.stringify(delivery.access)}`;
           const session = randomUUID();
-          const agent = await startAgent(pane, params.name, `exec env ${env.map(quote).join(' ')} ${quote(wrapper)}${model} ${quote(`--session-id=${session}`)} --append-system-prompt ${quote(instructions)}`);
-          recordLaunchHost(planned.dispatch, pane, workspace, agent, session);
+          const agent = await startAgent(worktree, pane, params.name, `exec env ${env.map(quote).join(' ')} ${quote(wrapper)}${model} ${quote(`--session-id=${session}`)} --append-system-prompt ${quote(instructions)}`, session);
+          recordLaunchHost(planned.dispatch, agent.pane_id, agent.workspace_id, agent, session);
+          await executionCommand(factory, worktree, 'activate', execution);
           promptAttempted = true;
           prompting();
-          await herdr(['agent', 'prompt', agentName(params.name, pane), prompt(params.dispatch)]);
-          return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, ticket: params.ticket, workspace, pane, worktree, delivery }) }] };
+          const routed = await promptAgent(worktree, pane, session, prompt(params.dispatch));
+          return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, ticket: params.ticket,
+            workspace: routed.workspace_id, pane: routed.pane_id, worktree, delivery }) }] };
         } catch (error) {
           throw new Error(`Ticket ${params.ticket} in workspace ${workspace}, pane ${pane}, worktree ${worktree}: ${detail(error)}${promptAttempted ? '; inspect before retrying' : '; workspace and worktree preserved'}`);
         }

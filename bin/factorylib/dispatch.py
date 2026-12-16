@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 
+from . import execution
 from ._layout import layout
 from ._publication import receipt_bytes, receipt_path, verify_receipt
 from ._records import publish, render
@@ -258,6 +259,8 @@ def prepare(args):
 
 def _claim(item):
     path = Path(item['dispatch'] + '.launch.json')
+    if execution.state(item['dispatch']) == 'uncertain':
+        raise Failure('launch_claim_invalid', 'Reconcile missing or conflicting launch originals')
     if path.is_symlink() or (path.exists() and not path.is_file()):
         raise Failure('launch_claim_invalid', 'Unsafe launch claim')
     if not path.exists():
@@ -375,6 +378,7 @@ def _registered(args):
 def settle(args):
     fields, paths, opened = _registered(args)
     with locked(Path(opened['delivery_root'])), locked(Path(paths['round']).parent):
+        execution.require_closed(paths['dispatch'])
         claim = _claim(fields)
         outcome = Path(paths['outcome'])
         ledger, _ = load_note(Path(paths['round']))
@@ -450,6 +454,7 @@ def _exclusive_writer(opened, fields, brief):
                 raise Failure('invalid_assignment', 'Invalid writer assignment')
             if (item.get('dispatch') != fields['dispatch'] and item['role'] in ('author', 'fixer')
                     and item['prerequisite'] == fields['prerequisite']):
+                execution.require_closed(item['dispatch'])
                 launch_status(item)
 
 
@@ -475,6 +480,7 @@ def inspect(args):
             if item['attempt'] > attempt:
                 raise Failure('dispatch_stale', 'A later attempt exists for this lane')
             if item['attempt'] < attempt:
+                execution.require_closed(item['dispatch'])
                 launch_status(item)
             elif (item.get('launch_state') not in (None, 'not_started') or item.get('outcome_sha256')
                   or item.get('prerequisite') != fields.get('prerequisite')):
@@ -489,7 +495,10 @@ def inspect(args):
                     or Path(str(path) + '.settled.md').exists() or Path(str(path) + '.settled.md').is_symlink()):
                 raise Failure('dispatch_held', 'Dispatch is reserved, settled or conflicts with the retry ledger')
             packet = _review_packet(paths, root) if role in _REVIEWERS else {}
+            reservation = {}
             if args.reserve:
+                if brief.get('ownership'):
+                    execution.guard(brief['ownership'][-1]['dispatch'])
                 if args.digest != digest:
                     raise Failure('dispatch_digest', 'Dispatch changed since inspection')
                 if role in ('author', 'fixer') and gate in ('code', 'final'):
@@ -497,7 +506,7 @@ def inspect(args):
                     check_launch(opened, brief, fields)
                 claim = {'dispatch': str(path), 'outcome': str(outcome),
                          'name': fields['writer'], 'assignment': fields['assignment']}
-                publish(Path(str(path) + '.launch.json'), json.dumps(claim))
+                reservation = execution.reserve(claim, digest, opened['worktree'])
     review = {'contextual-a': 'contextual', 'fresh-b': 'fresh', 'independent': 'independent'}.get(role)
     planning = gate == 'architecture' or (gate == 'tests' and scope == 'plan')
     assignment_role = 'planner' if planning and role == 'author' else role
@@ -507,7 +516,7 @@ def inspect(args):
               'assignment_id': identity['assignment'], 'assignment_role': 'reviewer' if review else assignment_role,
               'role': 'review' if review else 'planning' if planning else 'implementation', 'workflow_mode': identity['mode'],
               'workflow_version': 'sdlc-v1', 'layout': opened['layout'], 'scope': scope, 'binding': identity['binding'],
-              'outcome': paths['outcome'], 'sha256': digest}
+              'outcome': paths['outcome'], 'sha256': digest, **reservation}
     if 'model' in fields:
         result['model'] = fields['model']
     if scope not in ('ticket', 'cumulative'):

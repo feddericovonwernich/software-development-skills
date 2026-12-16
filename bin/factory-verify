@@ -33,6 +33,12 @@ def arguments():
     interrupt.add_argument('run')
     interrupt.add_argument('--checkout', type=Path, required=True)
     interrupt.add_argument('--seconds', type=int, default=600)
+    for name in ('relocate', 'restart', 'interrupt-worker'):
+        fault = commands.add_parser(name)
+        fault.add_argument('run')
+        if name == 'interrupt-worker':
+            fault.add_argument('--checkout', required=True, type=Path)
+            fault.add_argument('--seconds', type=int, default=600)
     for name in ('install', 'inspect', 'launch', 'start', 'observe', 'resume', 'answer', 'intervene', 'accept', 'report', 'cleanup'):
         p = commands.add_parser(name)
         p.add_argument('run')
@@ -63,6 +69,8 @@ def execute(args, run):
     project = Path(m['project'])
     scenario = ex.SCENARIOS[m['scenario']]
     kinds = {e['kind'] for e in history}
+    lifecycle = scenario is ex.legacy or m['scenario'] in ex.executions.SCENARIOS
+    journal_bound = lifecycle or scenario in (ex.incremental, ex.reset)
     action = args.action
     if action == 'inspect':
         return dict(manifest=m, events=history)
@@ -71,7 +79,7 @@ def execute(args, run):
         if not isinstance(assessment, dict):
             raise ValueError('expected assessment object')
         gateway = scenario in (ex.gateway, ex.incremental, ex.reset)
-        if assessment.get('verdict') == 'PASS' or (gateway and assessment.get('recovery') == 'PASS'):
+        if assessment.get('verdict') == 'PASS' or ((gateway or lifecycle) and assessment.get('recovery') == 'PASS'):
             if not {'launch', 'started', 'observation', 'accepted_checkout'} <= kinds:
                 raise ValueError('missing launch, customer request, observation or acceptance')
             accepted = next(e for e in reversed(history) if e['kind'] == 'accepted_checkout')
@@ -90,15 +98,18 @@ def execute(args, run):
             if checkout not in live.checkouts(project) or ex.git(checkout, 'rev-parse', 'HEAD') != accepted['revision'] or ex.git(checkout, 'status', '--porcelain'):
                 raise ValueError('delivery changed since acceptance')
             verify_build(project, history)
-            if scenario in (ex.incremental, ex.reset) and (not accepted.get('journal_sha256')
+            if journal_bound and (not accepted.get('journal_sha256')
                     or accepted['journal_sha256'] != _journal_digest(project, m['id'])):
                 raise ValueError('Expected the final pinned handoff at product acceptance')
-            if (gateway or scenario in (ex.interruption, ex.rejection, ex.orphan)) and assessment.get('recovery') != 'PASS':
+            if m['scenario'] == 'execution' and assessment.get('recovery') != 'NOT_EXERCISED':
+                raise ValueError('Normal execution does not exercise recovery')
+            if (gateway or lifecycle and m['scenario'] != 'execution' or scenario in (ex.interruption, ex.rejection, ex.orphan)) and assessment.get('recovery') != 'PASS':
                 raise ValueError('Qualification requires demonstrated recovery')
             if scenario is ex.ambiguous:
                 delivery.current(m, checkout)
-            if gateway:
-                proof = scenario.verify(run, m, history, checkout)
+            if gateway or lifecycle:
+                verifier = ex.executions if m['scenario'] in ex.executions.SCENARIOS else scenario
+                proof = verifier.verify(run, m, history, checkout)
                 if isinstance(assessment.get('evidence'), list) and assessment['evidence']:
                     assessment['evidence'].append(proof)
             elif hasattr(scenario, 'verify'):
@@ -135,9 +146,9 @@ def execute(args, run):
             raise ValueError('accept the committed delivery on a clean worktree')
         ex.git(checkout, 'ls-files', '--error-unmatch', scenario.SCRIPT)
         pin = {}
-        if scenario in (ex.incremental, ex.reset):
+        if journal_bound:
             pin['journal_sha256'] = _journal_digest(project, m['id'])
-        result = acceptance.accept(run, scenario, checkout)
+        result = ex.legacy.accept(run, checkout) if scenario is ex.legacy else acceptance.accept(run, scenario, checkout)
         event(run, 'accepted_checkout', checkout=str(checkout), evidence_sha256=hashlib.sha256((run / result['evidence']).read_bytes()).hexdigest(), **pin, **result)
         return result
     if action == 'observe':
@@ -146,6 +157,10 @@ def execute(args, run):
         return live.observe(run, m, args.seconds)
     if (datetime.now(timezone.utc) - datetime.fromisoformat(m['created'])).total_seconds() >= m['limit_seconds']:
         raise ValueError('exercise input deadline reached; inspect and report')
+    if action in ('relocate', 'restart', 'interrupt-worker'):
+        if action != m['scenario'] or 'started' not in kinds:
+            raise ValueError('Only the matching launched exercise can receive this fault')
+        return ex.executions.fault(run, m, history, getattr(args, 'checkout', None), getattr(args, 'seconds', 600))
     if action == 'interrupt':
         if scenario is not ex.interruption or 'launch' not in kinds:
             raise ValueError('Only a launched VF-005 exercise can be interrupted')
@@ -156,6 +171,8 @@ def execute(args, run):
         if scenario is ex.orphan:
             scenario.ready(m, history)
         event(run, 'preflight', **ex.prerequisites(m['models']))
+        if scenario is ex.legacy:
+            ex.legacy.anchor(run, m, history)
         return live.launch(run, m)
     if 'launch' not in kinds:
         raise ValueError('launch first')

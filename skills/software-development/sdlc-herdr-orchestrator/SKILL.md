@@ -33,7 +33,7 @@ For a new or resumed brief, use `factory --root WORKTREE run brief RECORD --body
 
 ## Dispatch and review
 
-Use the returned `pane` for Herdr waits and reads. `name` identifies the assignment writer, not the live Herdr alias.
+Use the returned `pane` for initial waits and reads only. After a move require a unique match for the bound session and checkout, never a name or reused pane. Native startup activates the execution; native completion releases it after publication and a clean end, not on idle. Follow [writer reconciliation](../../../docs/factory-records.md#reconcile-writer-authority) before retiring an interrupted execution or replacing a writer.
 
 For authored text such as an architecture proposal or staged test plan, request `factory_submit_outcome` with `evidence_content`. No draft write is needed. If drafts or test sources are needed, authorize the `scratch_dir` returned by `dispatch prepare` and `factory_assignment_context`, not the protected round evidence directory.
 

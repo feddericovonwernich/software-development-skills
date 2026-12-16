@@ -119,13 +119,29 @@ def _pin(history, manifest):
     pins = [entry for entry in history if entry['kind'] == 'launch']
     if len(pins) != 1 or pins[0]['project'] != manifest['project']:
         raise ValueError('No unique recorded live launch for this project')
-    return pins[0]
+    pin = pins[0]
+    for kind, scenario in (('relocated', 'relocate'), ('restart_launch', 'restart')):
+        changes = [row for row in history if row['kind'] == kind]
+        if not changes:
+            continue
+        if len(changes) != 1 or manifest.get('scenario') != scenario:
+            raise ValueError('Unexpected coordinator change')
+        current, = changes
+        if (current['project'] != pin['project'] or (current['session'] == pin['session']) != (kind == 'relocated')
+                or current['pane'] == pin['pane'] or current['workspace'] == pin['workspace']
+                or kind == 'relocated' and current['session_dir'] != pin['session_dir']):
+            raise ValueError('Coordinator change does not match this exercise')
+        pin = current
+    return pin
 
 
-def launch(run, manifest):
+def launch(run, manifest, *, restart=False):
     project = _project(manifest)
     history = events(run)
-    if any(entry['kind'] in {'launch_intent', 'launch'} for entry in history):
+    kind = 'restart_launch' if restart else 'launch'
+    if restart and (manifest['scenario'] != 'restart' or not history or history[-1]['kind'] != 'owner_stopped'):
+        raise ValueError('Restart requires a confirmed stop at the planning checkpoint')
+    if any(entry['kind'] in {kind + '_intent', kind} for entry in history):
         raise ValueError('Launch already attempted; inspect retained evidence, do not relaunch')
     installed = [entry['build'] for entry in history if entry['kind'] == 'installed']
     if len(installed) != 1 or not project.is_dir() or project.resolve() != project:
@@ -147,16 +163,16 @@ def launch(run, manifest):
         raise ValueError('Could not install the pinned factory tracing dependencies')
 
     run_id = manifest['id']
-    session = str(UUID(hex=run_id))
-    reset = manifest.get('scenario') == 'reset'
+    session = str(uuid4() if restart else UUID(hex=run_id))
+    reset = manifest.get('scenario') in ('reset', 'upgrade', 'upgrade-complex')
     # The scheduling owner's native decision must live outside the candidate planning checkout.
-    sessions = (Path(tempfile.mkdtemp(prefix=f'vf-owner-{run_id}-')) if reset
+    sessions = (Path(tempfile.mkdtemp(prefix=f'vf-owner-{run_id}-')) if reset or manifest.get('scenario') == 'restart'
                 else root / 'verification-sessions' / run_id)
     if sessions.resolve() != sessions:
         raise ValueError('Unsafe OMP session directory')
     name = f'vf-{run_id[:29]}'
     label = f'Factory verification {run_id}'
-    event(run, 'launch_intent', project=str(project), label=label, session=session)
+    event(run, kind + '_intent', project=str(project), label=label, session=session)
     state = os.environ.get('XDG_STATE_HOME') or str(Path.home() / '.local/state')
     env = {'XDG_STATE_HOME': state, 'SOFTWARE_FACTORY_RUN_ID': run_id,
            'SOFTWARE_FACTORY_COMPONENT': 'factory_orchestrator', 'SOFTWARE_FACTORY_PARENT_BUILD': installed[0],
@@ -178,14 +194,17 @@ def launch(run, manifest):
             raise ValueError('Herdr returned inconsistent launch identities')
     except (KeyError, TypeError) as exc:
         raise ValueError('Herdr failed to identify the newly created pane') from exc
-    event(run, 'launch', **pin)
-    forms = ('Only the factory retry-round decision form is available.' if reset
-             else 'Interactive forms are unavailable.')
+    event(run, kind, **pin)
+    if reset:
+        decisions = ('historical inactivity and retry-round' if manifest['scenario'] != 'reset' else 'retry-round')
+        channel = (f'Present {decisions} decisions only through native ask with the exact factory-generated form. '
+                   'Never request or accept these decisions through a chat message. No other forms are available.')
+    else:
+        channel = 'The customer uses asynchronous messages. Ask questions in your final reply and wait for a response.'
     command = shlex.join(['exec', str(wrapper), f"--model={manifest['model']}",
                           f'--session-id={session}', f'--session-dir={sessions}',
                           '--append-system-prompt', f'Use the software-factory-orchestrator skill. Read and follow {skill}. '
-                          'The customer uses asynchronous messages. Ask customer questions in your final reply '
-                          f'and wait for an explicit response. {forms}'])
+                          f'{channel}'])
     _herdr('pane', 'run', pin['pane'], command)
     deadline = time.monotonic() + min(30, manifest['limit_seconds'])
     while (remaining := deadline - time.monotonic()) > 0:

@@ -17,6 +17,11 @@ afterEach(() => {
   process.env = { ...env };
 });
 
+function located(agent: { pane_id: string; agent_status: string }, exited = Promise.resolve(0)) {
+  return { exited, stderr: '', stdout: JSON.stringify({ ok: true, data: { pane: agent.pane_id,
+    status: agent.agent_status, agent: { cwd: '/planning', ...agent } } }) };
+}
+
 function coordinator(component = 'factory_orchestrator') {
   Object.assign(process.env, { SOFTWARE_FACTORY_RUN_ID: 'run-1', HERDR_ENV: '1', HERDR_PANE_ID: 'w1:p1' });
   delete process.env.SOFTWARE_FACTORY_DELIVERY_RECORD;
@@ -123,14 +128,14 @@ test('an immutable ready receipt triggers one same-session turn, even across res
     writeFileSync(receipt, 'receipt');
     const sha = (s: string) => new Bun.CryptoHasher('sha256').update(s).digest('hex');
     const wake = { outcome, receipt, dispatch, outcome_sha256: sha('outcome'), receipt_sha256: sha('receipt') };
-    const live = { pane_id: 'w1:p1', workspace_id: 'w1', agent_status: 'idle',
+    const live = { pane_id: 'w8:p6', workspace_id: 'w8', agent_status: 'idle',
       agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: 'factory-1' } };
     let validation = Promise.resolve(0);
     spyOn(Bun, 'spawn').mockImplementation(((args: string[]) => {
-      expect(args).toEqual(['herdr', 'agent', 'get', 'w1:p1']);
-      return { exited: validation, stdout: JSON.stringify({ result: { agent: live } }) };
+      expect(args.slice(4, 7)).toEqual(['runtime', 'locate', 'w8:p6']);
+      return located(live, validation);
     }) as typeof Bun.spawn);
-    const report = async () => ({ coordinator: 'idle', coordinator_pane: 'w1:p1',
+    const report = async () => ({ coordinator: 'idle', coordinator_pane: 'w8:p6',
       tickets: [{ ticket: 'DEMO-1', attempt: 1, action: 'inspect_ticket_handoff', state: 'handoff_ready', wake }] });
     const w = coordinator();
     installContinuity(w.pi, '/factory', w.component, report);
@@ -212,8 +217,7 @@ test('only the launched ticket pane and session can claim a ready worker on the 
       w.ctx.sessionManager.getSessionFile = () => file;
       const agent = { pane_id: pane, workspace_id: 'w1', agent_status: 'idle',
         agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: session } };
-      spyOn(Bun, 'spawn').mockImplementation((() => ({ exited: Promise.resolve(0),
-        stdout: JSON.stringify({ result: { agent } }) })) as typeof Bun.spawn);
+      spyOn(Bun, 'spawn').mockImplementation((() => located(agent)) as typeof Bun.spawn);
       installContinuity(w.pi, '/factory', w.component, report);
       w.end();
       await setImmediate();
@@ -235,13 +239,13 @@ test('only a clean stop of the exact implementation session continues once and r
     writeFileSync(host, 'host');
     const hash = (file: string) => new Bun.CryptoHasher('sha256').update(readFileSync(file)).digest('hex');
     const continuation = { dispatch, outcome, dispatch_sha256: hash(dispatch), claim_sha256: hash(claim), host_sha256: hash(host) };
-    const report = { state: 'interrupted', action: 'continue_current_assignment', pane: 'w1:p1',
+    const report = { state: 'interrupted', action: 'continue_current_assignment', pane: 'w4:p9',
       session: { id: 'factory-1', path: '/session.jsonl' }, continuation };
-    const agent = { pane_id: 'w1:p1', workspace_id: 'w1', agent_status: 'done',
+    const agent = { pane_id: 'w4:p9', workspace_id: 'w4', agent_status: 'done',
       agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: 'factory-1' } };
     spyOn(Bun, 'spawn').mockImplementation(((args: string[]) => {
-      expect(args).toEqual(['herdr', 'agent', 'get', 'w1:p1']);
-      return { exited: Promise.resolve(0), stdout: JSON.stringify({ result: { agent } }) };
+      expect(args.slice(4, 7)).toEqual(['runtime', 'locate', 'w4:p9']);
+      return located(agent);
     }) as typeof Bun.spawn);
     const launch = () => {
       const w = coordinator('worker');
@@ -295,6 +299,8 @@ test('only a clean stop of the exact implementation session continues once and r
     w.end();
     await setImmediate();
     expect(JSON.parse(readFileSync(`${dispatch}.continuity.exit.json`, 'utf8'))).toEqual(continuation);
+    expect(w.hooks.tool_call({ toolName: 'bash' })).toMatchObject({ block: true });
+    expect(launch().hooks.tool_call({ toolName: 'write' })).toMatchObject({ block: true });
     expect(w.notices.at(-1)).toContain('reconcile retirement');
     expect(w.messages).toHaveLength(1);
   } finally {
@@ -319,7 +325,8 @@ test('an idle owner observes the second worker exit after first seeing an interr
     const firstStop = Promise.withResolvers<void>(), retirement = Promise.withResolvers<void>();
     let reads = 0;
     spyOn(Bun, 'spawn').mockImplementation(((args: string[]) => {
-      if (args[0] === 'herdr') return { exited: Promise.resolve(0), stdout: JSON.stringify({ result: { agent } }) };
+      if (args[0] === 'herdr') return { exited: Promise.resolve(0) };
+      if (args[4] === 'runtime') return located(agent);
       reads++;
       if (reads === 2) firstStop.resolve();
       if (reads === 3) retirement.resolve();
@@ -349,6 +356,39 @@ test('an idle owner observes the second worker exit after first seeing an interr
   }
 });
 
+test.each(['ticket', 'worker'])('a late %s release refreshes continuity before notifying its owner', async child => {
+  const dir = mkdtempSync(join(tmpdir(), 'await-release-'));
+  const dispatch = join(dir, 'dispatch.md');
+  try {
+    const ticket = child === 'ticket';
+    const w = coordinator(ticket ? 'factory_orchestrator' : 'ticket_orchestrator');
+    if (!ticket) Object.assign(process.env, { SOFTWARE_FACTORY_DELIVERY_RECORD: '/pin', SOFTWARE_FACTORY_ATTEMPT: '1' });
+    const inspected = Promise.withResolvers<void>();
+    const refreshed = Promise.withResolvers<void>();
+    let reads = 0;
+    spyOn(Bun, 'spawn').mockImplementation(((args: string[]) => {
+      if (args[0] === 'herdr') return { exited: Promise.resolve(0) };
+      const action = ++reads === 1 ? 'await_release' : 'inspect_handoff';
+      const entry = { dispatch, ticket: 'DEMO', assignment: 'one', attempt: 1, action };
+      const data = { coordinator: 'idle', coordinator_pane: 'w1:p1', state: 'attention',
+        ...(ticket ? { tickets: [entry] } : { workers: [entry], ticket_attempt: 1, coordinator_session: { id: w.state.session } }) };
+      (reads === 1 ? inspected : refreshed).resolve();
+      return { exited: Promise.resolve(0), stdout: JSON.stringify({ ok: true, data }) };
+    }) as typeof Bun.spawn);
+    installContinuity(w.pi, '/factory', w.component);
+    w.end();
+    await inspected.promise;
+    await setImmediate();
+    expect(w.notices).toEqual([]);
+    writeFileSync(`${dispatch}.execution.released.json`, '{}');
+    await refreshed.promise;
+    await setImmediate();
+    expect(w.notices[0]).toContain('inspect_handoff');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('launch host binds claim and exact OMP reference without replacing a prior observation', () => {
   const dir = mkdtempSync(join(tmpdir(), 'factory-continuity-'));
   try {
@@ -356,6 +396,7 @@ test('launch host binds claim and exact OMP reference without replacing a prior 
     writeFileSync(dispatch, 'dispatch');
     writeFileSync(claim, 'claim');
     const info = { pane_id: 'w1:p2', workspace_id: 'w1', agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: 'wrong' } };
+    expect(() => recordLaunchHost(dispatch, 'w1:p2', 'w1', {}, 'right')).toThrow('No verified OMP host session');
     expect(() => recordLaunchHost(dispatch, 'w1:p2', 'w1', info, 'right')).toThrow('Unexpected OMP host session');
     info.agent_session.kind = 'path';
     info.agent_session.value = join(dir, 'actual.jsonl');

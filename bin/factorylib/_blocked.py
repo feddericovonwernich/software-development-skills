@@ -4,6 +4,7 @@ import hashlib
 from pathlib import Path
 from types import SimpleNamespace
 
+from . import execution
 from ._layout import layout
 from ._records import render
 from .artifact import (_publish_report, _read_body, _read_evidence, _report_name,
@@ -77,6 +78,7 @@ def block_ticket(args):
         expected.update(name=owner['owner'], dispatch_sha256=owner['sha256'])
         if _launch(ticket['dispatch'], expected) != (True, False):
             raise Failure('launch_claim_invalid', 'Expected the original matching ticket launch claim')
+        execution.guard(ticket['dispatch'])
         fields = _fields(ticket, evidence)
         from .objective import require_blockable
         require_blockable(opened, brief, args.decision)

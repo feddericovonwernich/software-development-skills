@@ -8,6 +8,8 @@ From the project root, `factory` below means `.software-factory/bin/factory`, or
 
 For new records use the CLI-produced YAML frontmatter and the linked templates for substantive content. In particular outcomes carry the dispatched identity, `status`, evidence as relative `{path, sha256}` entries, and review verdicts carry `verdict`; `APPROVED` also carries `approved_decision` and `approved_binding` matching the assigned decision and binding. The binding manifest, exact revision and closure manifest follow [factory closure](../../../docs/factory-closure.md). Do not rewrite historical runs to this schema.
 
+For managed launches, work only in the assigned execution and generation. Stop on stale authority. Before recovery or replacement use `factory --root WORKTREE execution inspect DISPATCH` and `factory --root WORKTREE execution reconcile RECORD`. Publication, acceptance and idle are not release. Follow [writer reconciliation](../../../docs/factory-records.md#reconcile-writer-authority): hold affected work for active or uncertain writers, refer `request_legacy` to the scheduling owner, and on `proceed` still check handoffs, effects and authorization. Independently establish stop and retire an interrupted execution before settling its abandoned claim.
+
 High-value commands (use actual pinned paths, verified digests and explicitly authorized decisions):
 
 ```sh

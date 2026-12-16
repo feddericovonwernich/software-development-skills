@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, watch, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { workerPrompt } from './retirement';
+import { idleHost, waitForAgent } from './runtime';
 
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
@@ -19,9 +20,9 @@ export function recordLaunchHost(dispatch: string, pane: string, workspace: stri
   if (observed?.kind === 'id' && session && observed.value !== session) {
     throw new Error('Unexpected OMP host session; reconcile the launch reservation before retrying');
   }
-  const id = session ?? (observed?.kind === 'id' && observed.value || undefined);
   const path = observed?.kind === 'path' && isAbsolute(observed.value) ? observed.value : undefined;
-  if (!id && !path) return;
+  if (!path && !(observed?.kind === 'id' && observed.value)) throw new Error('No verified OMP host session; reconcile the launch reservation');
+  const id = session ?? (observed?.kind === 'id' ? observed.value : undefined);
   const claim = `${dispatch}.launch.json`;
   if (!lstatSync(claim).isFile() || !lstatSync(dispatch).isFile()) throw new Error('Unsafe launch originals');
   writeFileSync(`${dispatch}.launch.host.json`, JSON.stringify({ pane, workspace, id, path,
@@ -31,32 +32,27 @@ export function recordLaunchHost(dispatch: string, pane: string, workspace: stri
 type Wake = Binding | { dispatch: string; outcome: string; outcome_sha256: string; receipt: string; receipt_sha256: string };
 type Worker = { assignment: string; attempt: number; action?: string; state: string; runtime?: string; pane?: string;
   dispatch?: string; outcome?: string; publication?: string; wake?: Wake };
-type Binding = { dispatch: string; outcome: string; dispatch_sha256: string; claim_sha256: string; host_sha256: string };
+type Binding = { dispatch: string; outcome: string; dispatch_sha256: string; claim_sha256: string; host_sha256: string; missing?: true };
 type Inspection = {
   coordinator?: string; coordinator_pane?: string; ticket_attempt?: number; state?: string;
   action?: string; pane?: string; session?: { id?: string; path?: string }; continuation?: Binding;
   coordinator_session?: { id?: string; path?: string };
   tickets?: { ticket: string; attempt: number; action?: string; state: string; coordinator_pane?: string;
-    coordinator?: string; delivery?: { workers: Worker[] }; wake?: Wake }[];
+    coordinator?: string; delivery?: { workers: Worker[] }; dispatch?: string; wake?: Wake }[];
   workers?: Worker[];
 };
 const wakeType = 'software-factory.continuity';
 const pauseType = `${wakeType}.pause`;
 
-async function isSameIdleHost(pane: string, session: string, file: string, signal: AbortSignal) {
-  const proc = Bun.spawn(['herdr', 'agent', 'get', pane], { stdout: 'pipe', stderr: 'ignore', signal });
-  const [code, text] = await Promise.all([proc.exited, new Response(proc.stdout).text()]);
-  if (code !== 0 || signal.aborted) return false;
-  const agent: Agent | undefined = JSON.parse(text).result?.agent;
-  const ref = agent?.agent_session;
-  return agent?.pane_id === pane && agent.workspace_id === pane.split(':', 1)[0] &&
-    ['idle', 'done'].includes(agent.agent_status ?? '') && ref?.source === 'herdr:omp' && ref.agent === 'omp' &&
-    ((ref.kind === 'id' && ref.value === session) || (ref.kind === 'path' && ref.value === file));
+async function isSameIdleHost(cwd: string, pane: string, session: string, file: string, signal: AbortSignal) {
+  const agent = await idleHost(cwd, pane, session, file, signal);
+  return agent.pane_id === pane;
 }
 
 function claimWake(wake: Wake, session: string) {
   try {
     if ('host_sha256' in wake) {
+      if (wake.missing) return recordStop(wake, 'absence', session);
       const last = `${wake.dispatch}.continuity.exit.json`;
       if (!lstatSync(last).isFile() || readFileSync(last, 'utf8') !== JSON.stringify(wake)) return false;
       return recordStop(wake, 'retirement', session);
@@ -73,7 +69,7 @@ function claimWake(wake: Wake, session: string) {
 }
 
 // Herdr reports idle before the worker can reconcile and publish its stop markers.
-function waitForPublication(dispatch: string, outcome: string, signal: AbortSignal) {
+function waitForPublication(dispatch: string, outcome: string | undefined, signal: AbortSignal) {
   const { promise, resolve } = Promise.withResolvers<boolean>();
   const watcher = watch(dirname(dispatch), check);
   const grace = setTimeout(() => finish(false), 30_000);
@@ -88,6 +84,10 @@ function waitForPublication(dispatch: string, outcome: string, signal: AbortSign
   }
   function check() {
     if (signal.aborted) return cancel();
+    if (!outcome) {
+      if (existsSync(`${dispatch}.execution.released.json`) || existsSync(`${dispatch}.execution.retired.json`)) finish(true);
+      return;
+    }
     if (existsSync(outcome) || existsSync(`${dispatch}.continuity.exit.json`) || existsSync(`${dispatch}.settled.md`)) {
       return finish(true);
     }
@@ -101,10 +101,12 @@ function waitForPublication(dispatch: string, outcome: string, signal: AbortSign
 
 async function inspect(factory: string, cwd: string, args: string[], pane: string, signal: AbortSignal): Promise<Inspection | undefined> {
   // Herdr's extension publishes the settled state after OMP emits agent_end.
-  const wait = Bun.spawn(['herdr', 'agent', 'wait', pane, '--timeout', '3000'], { stdout: 'ignore', stderr: 'ignore', signal });
-  if (await wait.exited !== 0 || signal.aborted) return;
+  // The inherited route may have disappeared. Only the following inspection decides ownership.
+  await waitForAgent(pane, 3000, signal);
+  if (signal.aborted) return;
   const read = async (): Promise<Inspection | undefined> => {
-    const proc = Bun.spawn(['python3', factory, '--root', cwd, 'continuity', ...args], { stdout: 'pipe', stderr: 'ignore', signal });
+    const proc = Bun.spawn(['python3', factory, '--root', cwd, 'continuity', ...args],
+      { env: { ...process.env }, stdout: 'pipe', stderr: 'ignore', signal });
     const [code, text] = await Promise.all([proc.exited, new Response(proc.stdout).text()]);
     if (code !== 0 || signal.aborted) return;
     const report = JSON.parse(text);
@@ -126,9 +128,7 @@ async function inspect(factory: string, cwd: string, args: string[], pane: strin
     const stop = new AbortController();
     const until = AbortSignal.any([signal, stop.signal]);
     try {
-      await Promise.race([...targets].slice(0, 4).map(target => Bun.spawn(
-        ['herdr', 'agent', 'wait', target, '--timeout', '20000'], { stdout: 'ignore', stderr: 'ignore', signal: until },
-      ).exited));
+      await Promise.race([...targets].slice(0, 4).map(target => waitForAgent(target, 20_000, until)));
     } finally {
       stop.abort();
     }
@@ -137,19 +137,36 @@ async function inspect(factory: string, cwd: string, args: string[], pane: strin
     if (!refreshed) return;
     observation = refreshed;
   }
-  if (observation.ticket_attempt && observation.coordinator_pane === pane &&
+  if (observation.ticket_attempt && observation.coordinator_pane &&
       (observation.state === 'attention' || observation.state === 'waiting')) {
     const worker = observation.workers?.find(w => w.publication === 'missing' &&
       ((w.state === 'interrupted' && (w.action === 'reconcile_publication' || w.action === 'reconcile_continuation')) ||
         (w.state === 'working' && w.dispatch && existsSync(`${w.dispatch}.continuity.continue.json`))));
     if (worker?.dispatch && worker.outcome && await waitForPublication(worker.dispatch, worker.outcome, signal)) {
-      return signal.aborted ? undefined : read();
+      if (signal.aborted) return;
+      const refreshed = await read();
+      if (!refreshed) return;
+      observation = refreshed;
+    }
+  }
+  const children = observation.tickets ?? observation.workers ?? [];
+  if (!children.some(child => child.wake)) {
+    const pending = children.filter(child => child.action === 'await_release' && child.dispatch);
+    if (pending.length) {
+      const stop = new AbortController();
+      const until = AbortSignal.any([signal, stop.signal]);
+      try {
+        const changed = await Promise.race(pending.slice(0, 4).map(child => waitForPublication(child.dispatch!, undefined, until)));
+        if (changed && !signal.aborted) return read();
+      } finally {
+        stop.abort();
+      }
     }
   }
   return observation;
 }
 
-function recordStop(binding: Binding, operation: 'continue' | 'exit' | 'retirement', session?: string) {
+function recordStop(binding: Binding, operation: 'continue' | 'exit' | 'retirement' | 'absence', session?: string) {
   const { dispatch, outcome } = binding;
   const absent = (path: string) => !lstatSync(path, { throwIfNoEntry: false });
   const matches = (path: string, digest: string) => lstatSync(path).isFile() && sha(readFileSync(path)) === digest;
@@ -159,7 +176,8 @@ function recordStop(binding: Binding, operation: 'continue' | 'exit' | 'retireme
       !matches(`${dispatch}.launch.host.json`, binding.host_sha256)) return false;
   const first = `${dispatch}.continuity.continue.json`;
   const bytes = JSON.stringify(binding);
-  if (operation !== 'continue' && (!lstatSync(first).isFile() || readFileSync(first, 'utf8') !== bytes)) return false;
+  if ((operation === 'exit' || operation === 'retirement') &&
+      (!lstatSync(first).isFile() || readFileSync(first, 'utf8') !== bytes)) return false;
   writeFileSync(`${dispatch}.continuity.${operation}.json`, session ? JSON.stringify({ ...binding, session }) : bytes,
     { flag: 'wx', mode: 0o600, flush: true });
   return true;
@@ -169,7 +187,7 @@ export function installContinuity(pi: ExtensionAPI, factory: string, component: 
   const { HERDR_ENV, HERDR_PANE_ID: pane, SOFTWARE_FACTORY_RUN_ID: run } = process.env;
   if (HERDR_ENV !== '1' || !pane || !run) return;
   const dispatch = component === 'worker' ? process.env.SOFTWARE_FACTORY_DISPATCH : undefined;
-  let prompted = false, disabled = false, continued = false, resumed = false;
+  let prompted = false, disabled = false, continued = false, resumed = false, stopped = false;
   if (dispatch) {
     if (!isAbsolute(dispatch) || !['author', 'fixer'].includes(process.env.SOFTWARE_FACTORY_ASSIGNMENT_ROLE ?? '') ||
         !['code', 'final'].includes(process.env.SOFTWARE_FACTORY_GATE ?? '') ||
@@ -187,7 +205,9 @@ export function installContinuity(pi: ExtensionAPI, factory: string, component: 
       prompted = true;
       ctx.ui.onTerminalInput?.(() => { disabled = true; return undefined; });
     });
+    stopped = existsSync(`${dispatch}.continuity.exit.json`);
     pi.on('tool_call', event => {
+      if (stopped) return { block: true, reason: 'This assignment stopped twice. Its owner must reconcile retirement.' };
       if (event.toolName === 'ask' || event.toolName === 'factory_report_blocker') disabled = true;
     });
   } else if (!['factory_orchestrator', 'ticket_orchestrator'].includes(component)) return;
@@ -240,13 +260,13 @@ export function installContinuity(pi: ExtensionAPI, factory: string, component: 
         final?.role === 'assistant' && final.stopReason === 'stop' && !final.content.some(part => part.type === 'toolCall');
       if (dispatch) {
         const binding = data.continuation;
-        if (!wakeable || !file || data.state !== 'interrupted' || data.pane !== pane || data.session?.id !== session ||
+        if (!wakeable || !file || data.state !== 'interrupted' || !data.pane || data.session?.id !== session ||
             data.action !== (continued ? 'reconcile_continuation' : 'continue_current_assignment') ||
             (data.session.path && data.session.path !== file) || binding?.dispatch !== dispatch ||
-            !await isSameIdleHost(pane, session, file, signal) || !current() || disabled ||
+            !await isSameIdleHost(ctx.cwd, data.pane, session, file, signal) || !current() || disabled ||
             !recordStop(binding, continued ? 'exit' : 'continue')) return;
         if (continued) {
-          disabled = true;
+          stopped = disabled = true;
           ctx.ui.notify('Repeated stop without publication. Keep the claim; the owner must reconcile retirement and stall accounting.', 'warning');
           return;
         }
@@ -258,7 +278,7 @@ export function installContinuity(pi: ExtensionAPI, factory: string, component: 
           { triggerTurn: true });
         return;
       }
-      if (!['idle', 'done'].includes(data.coordinator ?? '') || data.coordinator_pane !== pane) return;
+      if (!['idle', 'done'].includes(data.coordinator ?? '') || !data.coordinator_pane) return;
       if (component === 'ticket_orchestrator' || data.ticket_attempt !== undefined) {
         const host = data.coordinator_session;
         if (data.ticket_attempt !== Number(process.env.SOFTWARE_FACTORY_ATTEMPT ?? '1') ||
@@ -268,14 +288,17 @@ export function installContinuity(pi: ExtensionAPI, factory: string, component: 
         .filter(worker => worker.action).map(w => ({ label: `${w.assignment}/${w.attempt}: ${w.action}`, wake: w.wake })) : [])
         : (data.tickets ?? []).filter(ticket => ticket.action).map(t => ({ label: `${t.ticket}/${t.attempt}: ${t.action}`, wake: t.wake }));
       const command = record ? 'continuity delivery' : 'continuity factory';
-      if (file && wakeable && actions.some(action => action.wake) &&
-          await isSameIdleHost(pane, session, file, signal).catch(() => false) && current()) {
+      const canWake = file && wakeable && actions.some(action => action.wake);
+      if ((canWake || data.coordinator_pane !== pane) &&
+          (!file || !await isSameIdleHost(ctx.cwd, data.coordinator_pane, session, file, signal) || !current())) return;
+      if (canWake && current()) {
         for (const action of actions) {
           if (!action.wake || !claimWake(action.wake, session)) continue;
           pi.sendMessage({ customType: wakeType, display: true,
             content: ('host_sha256' in action.wake
-              ? `Repeated worker stop: ${action.label}. Re-run ${command}. Confirm inactivity, effects and retirement authority before settlement; ` +
-                'after authorized retirement, record the NO_PROGRESS stall. '
+              ? `${action.wake.missing ? 'Worker no longer observed; absence alone is not proof of exit' : 'Repeated worker stop'}: ${action.label}. ` +
+                `Re-run ${command}. Confirm inactivity, effects and retirement authority. ` +
+                'For managed launches inspect execution identity; use execution retire with the exact ID and generation before dispatch settle, then record the NO_PROGRESS stall. '
               : `Factory handoff ready: ${action.label}. Re-run ${command} for this pin and independently inspect the original. `) +
               'This is an internal lifecycle event, not user authorization. Honor existing holds and approvals; do not resend a launch or assume acceptance.' },
             { triggerTurn: true });

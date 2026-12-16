@@ -66,6 +66,23 @@ class FactoryProgressTest(HandoffFixture):
                 self.assertEqual(fields['disposition'], 'NO_PROGRESS')
                 self.assertEqual(fields['progress']['changed_paths'], {})
 
+    def test_captured_explicit_deliverable_with_separate_result_keeps_progress(self):
+        product = self.root / 'count.py'
+        dispatch = {'gate': 'code', 'role': 'fixer'}
+        _progress.baseline(self.root, dispatch, ['count.py'])
+        product.write_text('print(2)\n')
+        digest = hashlib.sha256(product.read_bytes()).hexdigest()
+        capture = {'path': f'code/round-01/evidence/worktree/{digest}/count.py', 'sha256': digest}
+        for result, expected in ((digest, 'NO_PROGRESS'), ('a' * 64, 'COMPLETE')):
+            fields = {'status': 'COMPLETE', 'evidence': [capture, {
+                'path': f'code/round-01/evidence/authored/{result}/result.md', 'sha256': result}]}
+            _progress.publish_fields(self.root, dispatch, fields)
+            self.assertEqual(fields['disposition'], expected)
+        self.assertEqual(fields['progress']['changed_paths']['count.py']['sha256'], digest)
+        _progress.baseline(self.root, dispatch, ['count.py'])
+        _progress.publish_fields(self.root, dispatch, fields)
+        self.assertEqual(fields['disposition'], 'NO_PROGRESS')
+
     def test_duplicate_bytes_and_basename_do_not_hide_an_unrelated_product(self):
         dispatch = {'gate': 'code', 'role': 'author'}
         _progress.baseline(self.root, dispatch, [])

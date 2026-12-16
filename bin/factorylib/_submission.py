@@ -12,6 +12,8 @@ from .evidence import _capture, _reject_symlinks, _round_dir
 
 
 def check_worker(fields, paths):
+    from .execution import guard
+    guard(paths['dispatch'])
     pin = os.environ.get('SOFTWARE_FACTORY_DISPATCH')
     if pin and pin != paths['dispatch']:
         raise Failure('worker_mismatch', 'Use the active worker dispatch')

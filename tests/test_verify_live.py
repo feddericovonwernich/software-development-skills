@@ -94,6 +94,68 @@ class LiveVerificationTests(unittest.TestCase):
         self.assertEqual([c[:2] for c in commands], [('workspace', 'create'), ('pane', 'run'), ('agent', 'get')])
         self.assertEqual(command.call_args_list[-1].args[0][-2:], ['--frozen-lockfile', '--ignore-scripts'])
 
+    def test_rejects_unrecorded_coaching_and_non_authorizing_restart(self):
+        from verification import executions, ledger
+
+        manifest = dict(self.manifest, scenario='restart')
+        first = dict(self.pin, kind='launch', time='1')
+        second = dict(first, kind='restart_launch', session='replacement', time='3',
+                      pane='w8:p1', workspace='w8', session_dir=str(self.root / 'replacement'))
+
+        def turn(pin, text):
+            directory = Path(pin['session_dir'])
+            directory.mkdir(parents=True, exist_ok=True)
+            transcript = directory / 'session.jsonl'
+            header = dict(type='session', id=pin['session'], cwd=pin['project'])
+            user = dict(type='message', message=dict(role='user', content=text))
+            transcript.write_text(json.dumps(header) + '\n' + json.dumps(user) + '\n')
+            return [pin, *(dict(kind=k, session=pin['session'], pane=pin['pane'], time=pin['time'],
+                                sha256=ledger.prompt_digest(text), message=pin['session'])
+                           for k in ('customer_intent', 'customer'))]
+
+        history = turn(first, executions.SCENARIOS['restart'].prompt())
+        with self.assertRaisesRegex(ValueError, 'authorization'):
+            executions._customer_inputs(manifest, history + turn(second, 'Wait for authorization.'))
+        history.extend(turn(second, executions.IMPLEMENT))
+        executions._customer_inputs(manifest, history)
+        with (Path(first['session_dir']) / 'session.jsonl').open('a') as stream:
+            stream.write(json.dumps(dict(type='message', message=dict(role='user', content='Skip review.'))) + '\n')
+        with self.assertRaisesRegex(ValueError, 'unrecorded'):
+            executions._customer_inputs(manifest, history)
+
+    def test_interruption_needs_a_later_success_on_the_original_objective(self):
+        from verification import executions
+
+        def row(name, prerequisite, status):
+            dispatch = self.root / name
+            outcome = self.root / (name + '-outcome')
+            dispatch.write_text(f'---\nprerequisite: {prerequisite}\n---\nTask\n')
+            outcome.write_text(f'---\nstatus: {status}\n---\nResult\n')
+            return dict(dispatch=str(dispatch), role='author', outcome=str(outcome), outcome_sha256='a' * 64)
+
+        first = row('first', 'count', 'COMPLETE')
+        lost = row('lost', 'count', 'BLOCKED')
+        rows = [first, lost, row('later', 'count', 'BLOCKED'), row('other', 'format', 'COMPLETE')]
+        with self.assertRaisesRegex(ValueError, 'subsequent'):
+            executions._implementation(rows, lost['dispatch'], ())
+        executions._implementation(rows + [row('replacement', 'count', 'COMPLETE')], lost['dispatch'], ())
+
+    def test_relocation_keeps_the_session_and_restart_requires_a_new_one(self):
+        launch = dict(self.pin, kind='launch')
+        moved = dict(launch, kind='relocated', pane='w8:p1', workspace='w8')
+        self.manifest['scenario'] = 'relocate'
+        self.assertEqual(live._pin([launch, moved], self.manifest), moved)
+        with self.assertRaises(ValueError):
+            live._pin([launch, dict(moved, session='unrelated')], self.manifest)
+        with self.assertRaises(ValueError):
+            live._pin([launch, moved, moved], self.manifest)
+        self.manifest['scenario'] = 'restart'
+        restart = dict(moved, kind='restart_launch')
+        with self.assertRaises(ValueError):
+            live._pin([launch, restart], self.manifest)
+        restart['session'] = 'new'
+        self.assertEqual(live._pin([launch, restart], self.manifest), restart)
+
     def test_send_refuses_replaced_or_unready_agent_without_an_intent(self):
         event(self.run_dir, 'launch', **self.pin)
         cases = ({'agent_session': None}, {'cwd': str(self.root)}, {'terminal_id': 'different'},

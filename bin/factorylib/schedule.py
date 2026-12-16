@@ -6,7 +6,6 @@ from itertools import combinations
 import json
 import os
 from pathlib import Path
-import re
 import secrets
 import stat
 import subprocess
@@ -35,11 +34,9 @@ def _publish_lock(parent, staging, name=b'owner.lock'):
 @contextmanager
 def _ownership(root, *, acquire=False):
     env = os.environ
-    pane = env.get('HERDR_PANE_ID', '')
-    workspace = pane.partition(':')[0]
+    from . import _runtime
+    pane = _runtime.caller()
     if (env.get('SOFTWARE_FACTORY_COMPONENT') != 'factory_orchestrator'
-            or env.get('HERDR_ENV') != '1' or not re.fullmatch(r'w[0-9A-Za-z]+:p[0-9A-Za-z]+', pane)
-            or env.get('HERDR_WORKSPACE_ID', workspace) != workspace
             or env.get('SOFTWARE_FACTORY_WORKER_NAME') or env.get('SOFTWARE_FACTORY_TICKET_ID')):
         raise Failure('schedule_identity', 'Expected the factory coordinator in its Herdr pane')
     run = component(env.get('SOFTWARE_FACTORY_RUN_ID'))
@@ -74,6 +71,16 @@ def _ownership(root, *, acquire=False):
                 os.stat(brief.name, dir_fd=parent, follow_symlinks=False).st_mode)):
             raise Failure('invalid_layout', 'Unsafe or ambiguous factory brief')
         owner = {'run': run, 'pane': pane, 'factory_run': str(brief)}
+        if env.get('SOFTWARE_FACTORY_EXECUTION_PROTOCOL') == '1':
+            if env.get('SOFTWARE_FACTORY_OWNER_SESSION_ID'):
+                owner['session_id'] = env['SOFTWARE_FACTORY_OWNER_SESSION_ID']
+            elif env.get('SOFTWARE_FACTORY_OWNER_SESSION'):
+                session = Path(env['SOFTWARE_FACTORY_OWNER_SESSION'])
+                if not session.is_absolute() or session.resolve() != session or not session.is_file():
+                    raise Failure('schedule_identity', 'Expected the native scheduling session')
+                owner['session'] = str(session)
+            elif env.get('SOFTWARE_FACTORY_STARTUP_MODEL'):
+                raise Failure('schedule_identity', 'Missing native scheduling session')
         content = (json.dumps(owner, sort_keys=True) + '\n').encode()
         if acquire:
             staging = '.owner-' + secrets.token_hex(12)
@@ -96,9 +103,22 @@ def _ownership(root, *, acquire=False):
             fd = os.open('owner.json', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=lock)
             stack.callback(os.close, fd)
             info = os.fstat(fd)
-            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
-                    or os.read(fd, len(content) + 1) != content):
-                raise Failure('schedule_owner', 'Scheduling owner does not match this run and pane')
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 16384:
+                raise Failure('schedule_owner', 'Unsafe scheduling owner')
+            original = os.read(fd, info.st_size + 1)
+            if original != content:
+                try:
+                    pinned = json.loads(original)
+                    if not isinstance(pinned, dict) or not ('session' in owner or 'session_id' in owner):
+                        raise ValueError
+                    if dict(pinned, pane=pane) != owner or pinned.get('pane') == pane:
+                        raise ValueError
+                    status, located = _runtime.owner(_runtime.snapshot(), pinned, root)
+                    if status not in (*_runtime.SETTLED, 'working') or located != pane:
+                        raise ValueError
+                    owner = pinned
+                except (ValueError, TypeError):
+                    raise Failure('schedule_owner', 'Scheduling owner does not match this session') from None
         yield owner, parent, lock
 
 
@@ -259,6 +279,8 @@ def inspect(args):
             prior['pi_authorized'] = True
         if str(prior['attempt']) != attempt or prior['sha256'] != dispatch_sha:
             raise Failure('invalid_resume', 'Attempt or dispatch digest differs from current ownership')
+        from . import _reconcile
+        _reconcile.transfer(opened, prior['attempt'])
         resumed[identifier] = prior
         judgments.extend(pending)
     if resumed:

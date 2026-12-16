@@ -344,7 +344,16 @@ def publish_fields(tree, dispatch, fields, sources=()):
     refs = [item for item in evidence if isinstance(item, dict) and isinstance(item.get('path'), str)]
     from ._publication import worktree_input
     publication_inputs = {name for ref in refs
-                          if (name := worktree_input(ref, authored_only=dispatch.get('persistence')))}
+                          if (name := worktree_input(ref, authored_only=True))}
+    if not dispatch.get('persistence'):
+        # Capturing an explicit deliverable alongside a separate result must not
+        # hide a measured change. Broad scopes and authored inputs stay excluded.
+        writes = dispatch.get('progress_baseline', {}).get('writes', ()) if implementation(dispatch) else ()
+        results = {ref['sha256'] for ref in refs if ref.get('sha256') and not worktree_input(ref)}
+        for ref in refs:
+            name = worktree_input(ref)
+            if name and (name not in writes or not results or results == {ref.get('sha256')}):
+                publication_inputs.add(name)
     for source in sources:
         path = Path(source).resolve()
         if path.is_relative_to(tree):
