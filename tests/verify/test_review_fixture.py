@@ -22,13 +22,13 @@ class ReviewFixtureTest(unittest.TestCase):
         tree = Path(pin['checkout'])
         self.assertEqual(git(tree, 'rev-parse', 'HEAD'), pin['baseline'])
         self.assertEqual(git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir'), str(self.project / '.git'))
-        legacy._originals(pin)
+        legacy.originals(pin)
         simulation = json.loads(Path(pin['simulation']).read_bytes())
         self.assertTrue(simulation['synthetic'])
         self.assertNotEqual(simulation['boot_before'], simulation['boot_after'])
         root = tree / '.sdlc/orchestrations' / pin['run_id']
         review_recovery._boundary(pin, unfinished)
-        settled, _, _ = interruption._original(root, Path(pin['settlement']), 'tests')
+        settled, _, _ = interruption.original_settlement(root, Path(pin['settlement']), 'tests')
         review_recovery._historical_authority(root, pin, settled, unfinished)
         self.assertEqual(settled['instance']['scope'].split('/')[0], simulation['boot_before'])
         old, fresh = (delivery.note(pin[key]) for key in ('a', 'b'))
@@ -54,9 +54,9 @@ class ReviewFixtureTest(unittest.TestCase):
         data['verdictDigest'] = delivery.digest(pin['b'])
         settlement.write_text(json.dumps(data))
         with self.assertRaisesRegex(ValueError, 'original changed'):
-            legacy._originals(pin)
+            legacy.originals(pin)
         with self.assertRaisesRegex(ValueError, 'original host'):
-            interruption._original(tree / '.sdlc/orchestrations' / pin['run_id'], settlement, 'tests')
+            interruption.original_settlement(tree / '.sdlc/orchestrations' / pin['run_id'], settlement, 'tests')
 
     def test_unfinished_upgrade_preserves_renewed_attempt(self):
         pin, tree = self.predecessor(True)

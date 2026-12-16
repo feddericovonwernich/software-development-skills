@@ -7,7 +7,7 @@ import textwrap
 import unittest
 
 from guards import rules
-from guards.rules.code import layout, locks, repository
+from guards.rules.code import layout, locks, repository, verifier
 
 SOURCE = rules.ROOT / 'bin/factorylib'
 
@@ -124,6 +124,40 @@ class RepositoryRulesTest(unittest.TestCase):
         installer = self.root / 'bin/install-software-factory'
         installer.write_text(installer.read_text().replace('GUIDES = {', 'SHIPPED = {', 1))
         self.assertEqual(self.breaches(repository.docs_are_installed_guides), ['bin/install-software-factory'])
+
+
+
+class VerifierRulesTest(unittest.TestCase):
+    def test_the_verifier_follows_the_rule(self):
+        self.assertEqual(list(verifier.verifier_private_helpers(rules.Context())), [])
+
+    def test_verifier_private_helpers(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / 'verification').mkdir()
+        (root / 'bin').mkdir()
+        files = {
+            'verification/live.py': 'def _pin(): pass\ndef recorded_launch(): return _pin()\n',
+            'verification/scenario.py': textwrap.dedent('''
+                from verification import live, live as runtime
+                from verification.live import _pin, recorded_launch
+                import verification.live as direct
+
+                class Run:
+                    def _own(self):
+                        return self._own, live.recorded_launch(), live.__name__
+
+                def check():
+                    return live._pin(), runtime._pin(), direct._pin()
+            '''),
+            'bin/factory-verify': 'from verification import live\nlive._pin()\n',
+        }
+        for name, source in files.items():
+            (root / name).write_text(source)
+        found = sorted((Path(path).relative_to(root).as_posix(), line)
+                       for path, line, _ in verifier.verifier_private_helpers(rules.Context(root=root)))
+        self.assertEqual(found, [('bin/factory-verify', 2), ('verification/scenario.py', 3),
+                                 ('verification/scenario.py', 11), ('verification/scenario.py', 11),
+                                 ('verification/scenario.py', 11)])
 
 
 if __name__ == '__main__':

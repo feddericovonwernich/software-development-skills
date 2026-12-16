@@ -144,7 +144,7 @@ def create(project: Path, run_id: str, unfinished: bool):
     git(project, 'config', 'user.name', 'Demo owner')
     git(project, 'config', 'user.email', 'demo@example.invalid')
     install_bundle(project, PRECURSOR)
-    build = legacy_fixture._verified_build(project, PRECURSOR)
+    build = legacy_fixture.verified_build(project, PRECURSOR)
     (project / '.gitignore').write_text('/.sdlc/\n/.software-factory/\n/.omp/\n__pycache__/\n')
     (project / 'counts.py').write_text(_BASE)
     git(project, 'add', '.gitignore', 'counts.py', 'obsidian-vault')
@@ -169,7 +169,7 @@ def create(project: Path, run_id: str, unfinished: bool):
                        SOFTWARE_FACTORY_EXECUTION_PROTOCOL='1', SOFTWARE_FACTORY_OWNER_SESSION=str(owner),
                        HERDR_ENV='1', HERDR_PANE_ID='wOffline:pOwner', HERDR_WORKSPACE_ID='wOffline')
             cli = partial(delivery.factory, project, env=env)
-            plan = legacy_fixture._plan(project, cli)
+            plan = legacy_fixture.plan_project(project, cli)
             git(project, 'add', 'obsidian-vault')
             git(project, 'commit', '-qm', 'Confirm offline count requirements')
             baseline = git(project, 'rev-parse', 'HEAD')

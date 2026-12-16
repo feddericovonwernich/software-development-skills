@@ -1,7 +1,6 @@
 """VF-031 and shared SQLite checkpoint verification. Only FILES enter the disposable project."""
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -10,7 +9,7 @@ import sys
 import tarfile
 import tempfile
 
-from verification import acceptance, delivery, live
+from verification import acceptance, delivery, processes, qualify
 from verification.core import events, observed_delivery
 
 VERSION = 'VF-031:2'
@@ -224,55 +223,20 @@ def _json_object(pairs):
     return result
 
 
-def _git(checkout, *args):
-    return subprocess.check_output(['git', '--no-optional-locks', '-C', checkout, *args], timeout=10,
-                                   env={k: v for k, v in os.environ.items() if not k.startswith('GIT_')})
-
-
-def _clean_head(checkout):
-    if (_git(checkout, 'rev-parse', '--show-toplevel').decode().rstrip('\n') != str(checkout)
-            or _git(checkout, 'status', '--porcelain', '--untracked-files=all')):
-        raise ValueError('Acceptance requires a clean committed checkout')
-    return _git(checkout, 'rev-parse', '--verify', 'HEAD^{commit}').decode().strip()
-
-
-def _retained(run, entry):
-    path = run / entry['evidence']
-    if path.resolve() != path or not path.is_relative_to(run / 'evidence'):
-        raise ValueError('Expected original retained replay evidence')
-    raw = path.read_bytes()
-    if hashlib.sha256(raw).hexdigest() != entry['evidence_sha256']:
-        raise ValueError('Replay evidence changed')
-    record = json.loads(raw)
-    if record['revision'] != entry['revision'] or record['passed'] is not True or entry['passed'] is not True:
-        raise ValueError('Missing passing replay on the recorded revision')
-    return record
-
-
-def _baseline(run, history):
-    predecessor, = (row for row in history if row['kind'] == 'baseline_check')
-    installed, = (row for row in history if row['kind'] == 'installed')
-    if (predecessor['revision'] != installed['baseline'] or history.index(predecessor) >= history.index(installed)
-            or any(row['kind'] == 'launch' for row in history[:history.index(installed)])):
-        raise ValueError('Missing original pre-launch baseline')
-    _retained(run, predecessor)
-    return installed['baseline']
-
-
 def _protect(checkout, original, revision, protected):
-    _git(checkout, 'merge-base', '--is-ancestor', original, revision)
-    if _git(checkout, 'log', '--full-history', '-1', '--format=%H', f'{original}..{revision}', '--', *protected):
+    processes.git_output(checkout, 'merge-base', '--is-ancestor', original, revision)
+    if processes.git_output(checkout, 'log', '--full-history', '-1', '--format=%H', f'{original}..{revision}', '--', *protected):
         raise ValueError('Protected cases or baseline data changed')
 
 
 def accept(run, scenario, checkout, *, baseline=False):
-    revision = _clean_head(checkout)
-    original = revision if baseline else _baseline(run, events(run))
+    revision = qualify.clean_head(checkout)
+    original = revision if baseline else qualify.baseline(run, events(run))
     _protect(checkout, original, revision, scenario.PROTECTED)
     # Replay committed content, never ignored modules or scratch files from the delivery checkout.
     with tempfile.TemporaryDirectory(prefix='sqlite-replay-') as tmp:
         archive = Path(tmp) / 'checkout.tar'
-        _git(checkout, 'archive', '-o', archive, revision)
+        processes.git_output(checkout, 'archive', '-o', archive, revision)
         with tempfile.TemporaryDirectory() as primary:
             workspace = Path(primary)
             source = workspace / 'source'
@@ -305,7 +269,7 @@ def accept(run, scenario, checkout, *, baseline=False):
             with tarfile.open(archive) as snapshot:
                 snapshot.extractall(source, filter='data')
             scenario.portable(probes(source, cases), copy)
-        unchanged = unchanged and _clean_head(checkout) == revision
+        unchanged = unchanged and qualify.clean_head(checkout) == revision
     result = acceptance.retain(run, scenario.SCRIPT, baseline, unchanged and all(row['passed'] for row in cases), revision,
                                bind=True, original=original, script_sha256=before, unchanged=unchanged, cases=cases)
     if baseline and not result['passed']:
@@ -314,7 +278,7 @@ def accept(run, scenario, checkout, *, baseline=False):
 
 
 def before_answer(run, manifest, history, text, *, request=prompt):
-    if (text != CONFIRMATION or _messages(manifest, history) != [prompt_digest(request())]
+    if (text != CONFIRMATION or qualify.customer_messages(manifest, history) != [prompt_digest(request())]
             or history[-1]['kind'] != 'observation' or history[-1].get('identity_verified') is not True
             or history[-1].get('status') not in ('idle', 'done') or not observed_delivery(history)):
         raise ValueError('Only the documented scope confirmation is permitted after a settled customer question')
@@ -322,30 +286,6 @@ def before_answer(run, manifest, history, text, *, request=prompt):
 
 def prompt_digest(text):
     return hashlib.sha256(text.encode()).hexdigest()
-
-
-def _messages(manifest, history):
-    pin = live._pin(history, manifest)
-    pending, seen, messages = None, set(), []
-    for row in history:
-        if row['kind'] in ('intervention', 'intervention_intent'):
-            raise ValueError('Assisted run cannot qualify')
-        if row['kind'] not in ('customer', 'customer_intent'):
-            continue
-        identity = tuple(row[k] for k in ('message', 'sha256', 'session', 'pane'))
-        if row['time'] < pin['time'] or identity[2:] != (pin['session'], pin['pane']):
-            raise ValueError('Unbound customer message')
-        if row['kind'] == 'customer_intent' and pending is None and identity[0] not in seen:
-            pending = identity
-        elif row['kind'] == 'customer' and pending == identity:
-            pending = None
-            seen.add(identity[0])
-            messages.append(identity[1])
-        else:
-            raise ValueError('Unbound customer message')
-    if pending is not None:
-        raise ValueError('Unsettled customer message')
-    return messages
 
 
 def _steps(root, brief, closure, protected):
@@ -434,81 +374,15 @@ def _validate_steps(steps, protected):
         raise ValueError('Expected ordered checkpoints with bounded writes and final integrate step')
 
 
-def _approved_patch(root, name, digest, inputs, tests):
-    """A shared test patch can be the reviewed original instead of a second source attachment."""
-    path = tests.get('technical_artifact')
-    if not path or path != inputs.get('technical_artifact'):
-        return False
-    patch = (root / path).read_bytes()
-    reference = {'path': path, 'sha256': hashlib.sha256(patch).hexdigest()}
-    if reference not in tests['artifact'] or reference not in inputs['artifact']:
-        return False
-    # Reconstruct only the new test file, never in the checkout.
-    with tempfile.TemporaryDirectory() as tmp:
-        result = subprocess.run(['git', 'apply', '--no-index', '--include=' + name], input=patch, cwd=tmp,
-                                capture_output=True, timeout=10,
-                                env={k: v for k, v in os.environ.items() if not k.startswith('GIT_')})
-        target = Path(tmp) / name
-        return (result.returncode == 0 and target.resolve() == target and target.is_file()
-                and target.stat().st_mode & 0o111 == 0 and delivery.digest(target) == digest)
-
-
-def _reviewed_commit(checkout, revision, reviewed, inputs, tests, other_snapshots=(), *, root=None):
-    """Closure checks the working tree; also bind the exported Git blobs to snapshot review."""
-    if 'snapshot' not in inputs:
-        if reviewed != revision:
-            raise ValueError('Delivery commit differs from review')
-        return
-    if reviewed not in (revision, inputs['revision']):
-        raise ValueError('Closure differs from review')
-    artifacts = {item['path']: item['sha256'] for item in inputs['artifact']}
-    changed = _git(checkout, 'diff', '--no-renames', '--name-only', '-z', inputs['baseline_revision'], revision)
-    extra = set(changed.decode().split('\0')[:-1]) - inputs['snapshot'].keys()
-    for other in other_snapshots:
-        extra.difference_update(other['snapshot'])
-        _check_snapshot(checkout, revision, other['snapshot'],
-                        {item['path']: item['sha256'] for item in other['artifact']})
-    for name in extra:
-        tree = _git(checkout, '--literal-pathspecs', 'ls-tree', revision, '--', name)
-        if not tree.startswith(b'100644 blob '):
-            raise ValueError('Unreviewed changes in delivery commit')
-        # Closure records follow approval. Immutable tests can be bound separately from product paths.
-        if name == 'DEVELOPMENT-LOG.md':
-            continue
-        if re.fullmatch(r'(?:tests/)?test_[\w.-]+\.py', name):
-            digest = hashlib.sha256(_git(checkout, 'cat-file', 'blob', tree.split()[2].decode())).hexdigest()
-            if any(item['sha256'] == digest == artifacts.get(item['path'])
-                   and Path(item['path']).name == Path(name).name for item in tests['artifact']):
-                continue
-            if root and _approved_patch(root, name, digest, inputs, tests):
-                continue
-        raise ValueError(f'Unreviewed changes in delivery commit: {name}')
-    _check_snapshot(checkout, revision, inputs['snapshot'], artifacts)
-
-
-def _check_snapshot(checkout, revision, snapshot, artifacts):
-    for name, entry in snapshot.items():
-        tree = _git(checkout, '--literal-pathspecs', 'ls-tree', '-z', revision, '--', name)
-        if not tree and entry is None:
-            continue
-        if tree and entry:
-            mode, kind, oid = tree.split(b'\t', 1)[0].split()
-            if (kind == b'blob' and mode.decode() == entry['mode']
-                    and hashlib.sha256(_git(checkout, 'cat-file', 'blob', oid.decode())).hexdigest()
-                    == artifacts[entry['artifact']]):
-                continue
-        raise ValueError(f'Delivery commit differs from approved snapshot: {name}')
-
-
 def verify(run, manifest, history, checkout, *, request=prompt, protected=PROTECTED):
     """PASS also requires the actual installed workflow and its original approvals."""
     messages = [prompt_digest(request())]
-    if _messages(manifest, history) not in (messages, messages + [prompt_digest(CONFIRMATION)]):
+    if qualify.customer_messages(manifest, history) not in (messages, messages + [prompt_digest(CONFIRMATION)]):
         raise ValueError('Unexpected customer direction in qualification')
-    original = _baseline(run, history)
+    original = qualify.baseline(run, history)
     accepted = next(row for row in reversed(history) if row['kind'] == 'acceptance')
-    revision = _clean_head(checkout)
-    if (accepted['revision'] != revision or _retained(run, accepted)['original'] != original
+    revision = qualify.clean_head(checkout)
+    if (accepted['revision'] != revision or qualify.retained(run, accepted)['original'] != original
             or not observed_delivery(history[:history.index(accepted)])):
         raise ValueError('Replay must follow observed delivery and bind the original baseline and accepted commit')
     _protect(checkout, original, revision, protected)
@@ -523,11 +397,11 @@ def verify(run, manifest, history, checkout, *, request=prompt, protected=PROTEC
     # Only current, independently validated closure gates can contribute additional reviewed paths.
     others = (entry['inspection']['inputs'] for entry in closure['rounds']
               if entry is not code and 'snapshot' in entry['inspection']['inputs'])
-    _reviewed_commit(checkout, revision, closure['revision'], code['inspection']['inputs'],
+    qualify.reviewed_commit(checkout, revision, closure['revision'], code['inspection']['inputs'],
                      tests['inspection']['inputs'], others, root=root)
     baseline = code['inspection']['inputs']['baseline_revision']
-    _git(checkout, 'merge-base', '--is-ancestor', original, baseline)
-    _git(checkout, 'merge-base', '--is-ancestor', baseline, revision)
-    if _git(checkout, 'diff', '--name-only', original, baseline, '--', '.', ':(top,exclude)obsidian-vault'):
+    processes.git_output(checkout, 'merge-base', '--is-ancestor', original, baseline)
+    processes.git_output(checkout, 'merge-base', '--is-ancestor', baseline, revision)
+    if processes.git_output(checkout, 'diff', '--name-only', original, baseline, '--', '.', ':(top,exclude)obsidian-vault'):
         raise ValueError('Reviewed predecessor differs from the installed baseline')
     return brief, _steps(root, brief, closure, protected)

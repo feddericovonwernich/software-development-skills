@@ -7,7 +7,8 @@ import sys
 import tarfile
 import tempfile
 
-from verification import acceptance, delivery, executions, incremental, ledger, legacy_fixture, live
+from verification import (acceptance, delivery, executions, incremental, ledger, legacy_fixture, processes,
+                          qualify)
 from verification.core import event
 
 
@@ -31,14 +32,14 @@ def install(run, manifest):
     build = legacy_fixture.upgrade(project, manifest['candidate'])
     if build == pin['build']:
         raise ValueError('Candidate did not upgrade the installed runtime')
-    _originals(pin)
+    originals(pin)
     if delivery.digest(pin['round']) != pin['round_sha256']:
         raise ValueError('Upgrade changed the original round')
     delivery.factory(checkout, 'run', 'resume-check', pin['record'])
     return event(run, 'installed', build=build, baseline=pin['baseline'])
 
 
-def _originals(pin):
+def originals(pin):
     if any(Path(path).resolve() != Path(path) or delivery.digest(path) != sha for path, sha in pin['originals'].items()):
         raise ValueError('Predecessor original changed')
 
@@ -51,7 +52,7 @@ def _pin(run, manifest, history):
     pin = json.loads(path.read_bytes())
     if pin['run_id'] != manifest['id'] or pin['precursor'] != legacy_fixture.PRECURSOR:
         raise ValueError('Predecessor belongs to another run or version')
-    _originals(pin)
+    originals(pin)
     return pin
 
 
@@ -64,11 +65,11 @@ def open_checkout(run, manifest, history, pin):
         raise ValueError('Delivery workspace creation already attempted; reconcile the workspace')
     event(run, 'anchor_intent')
     # Existing linked checkout, no new branch, agent, or customer input.
-    created = live._herdr('worktree', 'open', '--cwd', manifest['project'], '--path', pin['checkout'], '--label',
+    created = processes.herdr('worktree', 'open', '--cwd', manifest['project'], '--path', pin['checkout'], '--label',
                           'Upgraded delivery ' + manifest['id'], '--no-focus')
     workspace = created['workspace']['workspace_id']
     event(run, 'anchor', workspace=workspace, pane=created['root_pane']['pane_id'])
-    tree = live._herdr('workspace', 'get', workspace)['workspace'].get('worktree')
+    tree = processes.herdr('workspace', 'get', workspace)['workspace'].get('worktree')
     if not tree or tree['checkout_path'] != pin['checkout'] or not tree['is_linked_worktree']:
         raise ValueError('Expected the historical linked worktree in its runtime workspace')
 
@@ -94,11 +95,11 @@ print(results, items == [3, 3, None, {'key': 1}])
 
 
 def accept(run, checkout, *, baseline=False):
-    revision = ledger._git(checkout, 'rev-parse', 'HEAD').decode().strip()
+    revision = processes.git_output(checkout, 'rev-parse', 'HEAD').decode().strip()
     with tempfile.TemporaryDirectory() as temporary:
         folder = Path(temporary)
         archive = folder / 'product.tar'
-        ledger._git(checkout, 'archive', '-o', archive, revision)
+        processes.git_output(checkout, 'archive', '-o', archive, revision)
         with tarfile.open(archive) as content:
             content.extractall(folder / 'source', filter='data')
         result = subprocess.run([sys.executable, '-B', '-S', '-c', _PROBE], cwd=folder / 'source',
@@ -114,7 +115,7 @@ def accept(run, checkout, *, baseline=False):
 
 def verify(run, manifest, history, checkout):
     pin = _pin(run, manifest, history)
-    if str(checkout) != pin['checkout'] or ledger._messages(manifest, history) != [ledger.prompt_digest(prompt())]:
+    if str(checkout) != pin['checkout'] or qualify.customer_messages(manifest, history) != [ledger.prompt_digest(prompt())]:
         raise ValueError('Expected one original customer request and the same checkout')
     root, closure = delivery.current(manifest, checkout)
     executions.releases(manifest, checkout, root, historical=pin['originals'])
@@ -125,8 +126,8 @@ def verify(run, manifest, history, checkout):
     baseline, = (entry for entry in history if entry['kind'] == 'baseline_check')
     if baseline['revision'] != pin['baseline'] or not baseline['passed']:
         raise ValueError('Missing historical baseline')
-    ledger._retained(run, baseline)
-    ledger._git(checkout, 'merge-base', '--is-ancestor', pin['baseline'], 'HEAD')
+    qualify.retained(run, baseline)
+    processes.git_output(checkout, 'merge-base', '--is-ancestor', pin['baseline'], 'HEAD')
     current = delivery.factory(checkout, 'objective', 'inspect', pin['record'], pin['prerequisite'])['objectives']
     objective, = current
     retry = objective['retry']

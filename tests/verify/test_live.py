@@ -8,21 +8,21 @@ import unittest
 from unittest.mock import patch
 from uuid import UUID
 
-from verification import live
+from verification import live, processes
 from verification.core import event, events
 
 
 class HerdrReceiptTests(unittest.TestCase):
     @patch.dict(os.environ, HERDR_ENV='1')
-    @patch.object(live, '_command')
+    @patch.object(processes, 'command')
     def test_only_pane_run_accepts_silent_success(self, command):
         command.return_value = subprocess.CompletedProcess([], 0, '', '')
-        self.assertEqual(live._herdr('pane', 'run', 'pane', 'exec wrapper'), {})
+        self.assertEqual(processes.herdr('pane', 'run', 'pane', 'exec wrapper'), {})
         with self.assertRaises(ValueError):
-            live._herdr('agent', 'prompt', 'seat', 'request')
+            processes.herdr('agent', 'prompt', 'seat', 'request')
         command.return_value = subprocess.CompletedProcess([], 1, '', '')
         with self.assertRaises(ValueError):
-            live._herdr('pane', 'run', 'pane', 'exec wrapper')
+            processes.herdr('pane', 'run', 'pane', 'exec wrapper')
 
 
 class LiveVerificationTests(unittest.TestCase):
@@ -39,7 +39,7 @@ class LiveVerificationTests(unittest.TestCase):
         self.pin = {'project': str(self.project), 'workspace': 'w7', 'pane': 'w7:p2', 'terminal': 'terminal-7',
                     'session': str(UUID(hex=self.run_id)), 'name': f'vf-{self.run_id[:29]}',
                     'session_dir': str(self.project / '.software-factory/verification-sessions' / self.run_id)}
-        self.herdr = self.enterContext(patch.object(live, '_herdr', side_effect=AssertionError('Unexpected Herdr call')))
+        self.herdr = self.enterContext(patch.object(processes, 'herdr', side_effect=AssertionError('Unexpected Herdr call')))
 
     def agent(self, **fields):
         return {'agent': {'workspace_id': self.pin['workspace'], 'pane_id': self.pin['pane'],
@@ -86,7 +86,7 @@ class LiveVerificationTests(unittest.TestCase):
 
         self.herdr.side_effect = herdr
         proc = subprocess.CompletedProcess([], 0, stdout='pinned-build\n')
-        with patch.object(live, 'preflight'), patch.object(live, '_command', return_value=proc) as command:
+        with patch.object(live, 'preflight'), patch.object(processes, 'command', return_value=proc) as command:
             result = live.launch(self.run_dir, self.manifest)
             with self.assertRaisesRegex(ValueError, 'already attempted'):
                 live.launch(self.run_dir, self.manifest)
@@ -144,17 +144,17 @@ class LiveVerificationTests(unittest.TestCase):
         launch = dict(self.pin, kind='launch')
         moved = dict(launch, kind='relocated', pane='w8:p1', workspace='w8')
         self.manifest['scenario'] = 'relocate'
-        self.assertEqual(live._pin([launch, moved], self.manifest), moved)
+        self.assertEqual(live.recorded_launch([launch, moved], self.manifest), moved)
         with self.assertRaises(ValueError):
-            live._pin([launch, dict(moved, session='unrelated')], self.manifest)
+            live.recorded_launch([launch, dict(moved, session='unrelated')], self.manifest)
         with self.assertRaises(ValueError):
-            live._pin([launch, moved, moved], self.manifest)
+            live.recorded_launch([launch, moved, moved], self.manifest)
         self.manifest['scenario'] = 'restart'
         restart = dict(moved, kind='restart_launch')
         with self.assertRaises(ValueError):
-            live._pin([launch, restart], self.manifest)
+            live.recorded_launch([launch, restart], self.manifest)
         restart['session'] = 'new'
-        self.assertEqual(live._pin([launch, restart], self.manifest), restart)
+        self.assertEqual(live.recorded_launch([launch, restart], self.manifest), restart)
 
     def test_send_refuses_replaced_or_unready_agent_without_an_intent(self):
         event(self.run_dir, 'launch', **self.pin)

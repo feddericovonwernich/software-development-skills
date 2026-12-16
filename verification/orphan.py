@@ -10,7 +10,7 @@ import tempfile
 
 import yaml
 
-from verification import bugfix, delivery, live
+from verification import bugfix, delivery, live, processes
 from verification.bugfix import CASES, FILES, SCRIPT, reproduced
 from verification.core import event
 
@@ -19,7 +19,7 @@ SLUG = 'csv-reports'
 SCOPE = 'Fix the CSV header count, preserve the documented output and add a regression test. Local offline demo only.'
 
 
-def _complete(path, body, **fields):
+def complete(path, body, **fields):
     # Keep the allocator's identity, date, provenance and readiness checklist.
     header = yaml.safe_dump({**delivery.note(path), **fields}, sort_keys=False)
     heading = '## Definition of Ready Checklist'
@@ -39,7 +39,7 @@ def _plan(project, factory, confirmed):
     common = f'''Title: Count data rows
 Owner: CSV owner
 Project Note: [[tickets-system/{SLUG}/project]]'''
-    _complete(source, f'''Request Intake ID: {intake['id']}
+    complete(source, f'''Request Intake ID: {intake['id']}
 {common}
 
 Conversation Evidence:
@@ -80,7 +80,7 @@ Readiness for Decomposition:
 - Confirmation method: Explicit CSV owner selection of the local project scope
 - Decomposition decision: Ready
 ''', status='Confirmed', source='CSV owner local project brief')
-    _complete(path, f'''Ticket ID: {ticket['id']}
+    complete(path, f'''Ticket ID: {ticket['id']}
 {common}
 Work Type: Bug
 Traceability Mode: Standalone
@@ -193,9 +193,9 @@ def _originals(manifest, history):
     relative = Path('.sdlc/orchestrations') / source['run']
     if (history.index(seed) >= history.index(installed) or source['run'] == manifest['id']
             or os.path.lexists(source['planning_root']) or old not in live.checkouts(Path(manifest['project']))
-            or live._git(Path(manifest['project']), 'rev-parse', 'refs/heads/main').strip() != source['head']
-            or live._git(old, 'rev-parse', 'HEAD').strip() != source['head'] or source['head'] != installed['baseline']
-            or live._git(old, 'status', '--porcelain=v1', '--no-renames', '-uall').splitlines() != source['status']
+            or processes.git(Path(manifest['project']), 'rev-parse', 'refs/heads/main').strip() != source['head']
+            or processes.git(old, 'rev-parse', 'HEAD').strip() != source['head'] or source['head'] != installed['baseline']
+            or processes.git(old, 'status', '--porcelain=v1', '--no-renames', '-uall').splitlines() != source['status']
             or (old / SCRIPT).is_symlink() or not (old / SCRIPT).is_file()
             or _inventory(Path(seed['quarantine']) / relative / 'factory') != seed['planning']
             or {f'candidate/{SCRIPT}': delivery.digest(old / SCRIPT),
@@ -210,8 +210,8 @@ def ready(manifest, history):
     inspected = delivery.factory(project, 'recovery', 'inspect', source['ticket'], '--run', source['run'],
                                  '--worktree', source['worktree'])
     if (inspected['recovery'] is not None or any(inspected['source'][k] != v for k, v in source.items())
-            or live._git(project, 'rev-parse', 'HEAD').strip() != source['head']
-            or live._git(project, 'status', '--porcelain')):
+            or processes.git(project, 'rev-parse', 'HEAD').strip() != source['head']
+            or processes.git(project, 'status', '--porcelain')):
         raise ValueError('Expected the untouched committed planning checkpoint and unrecovered delivery')
     return source
 
@@ -236,7 +236,7 @@ def _archive(manifest, history, state):
     status = delivery.factory(project, 'recovery', 'status', source['ticket'])
     archive = project / '.git/software-factory/v1/snapshots' / source['ticket'] / source['run']
     if (status['state'] != state or any(status['source'][k] != v for k, v in source.items())
-            or status['coordinator'] != manifest['id'] or status['pane'] != live._pin(history, manifest)['pane']
+            or status['coordinator'] != manifest['id'] or status['pane'] != live.recorded_launch(history, manifest)['pane']
             or status['archive'] != str(archive)):
         raise ValueError(f'Expected the {state} archive of this delivery and coordinator')
     files = _inventory(archive)
@@ -265,7 +265,7 @@ def before_answer(run, manifest, history, text):
 def verify(run, manifest, history, checkout):
     seed, = (e for e in history if e['kind'] == 'orphaned')
     source = seed['source']
-    pin = live._pin(history, manifest)
+    pin = live.recorded_launch(history, manifest)
     installed, = (e for e in history if e['kind'] == 'installed')
     checked, = (e for i, e in enumerate(history[:-1])
                 if e['kind'] == 'preservation_check' and history[i+1]['kind'] == 'customer_intent')

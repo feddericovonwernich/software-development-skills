@@ -25,7 +25,7 @@ SCOPE = ('Implement counts.py count(records) for any finite iterable, including 
          'Include offline regression tests. Python standard library only. No publication or external effects.')
 
 
-def _verified_build(project, revision=None):
+def verified_build(project, revision=None):
     from verification.exercise import build
     manifest = json.loads((project / '.software-factory/.install-manifest.json').read_bytes())
     runtime = {k: v for k, v in manifest['files'].items() if k.startswith('.software-factory/')}
@@ -41,7 +41,7 @@ def upgrade(project, revision):
     from verification.exercise import ROOT
     if not re.fullmatch('[0-9a-f]{40}', revision):
         raise ValueError('Expected an immutable upgrade revision')
-    _verified_build(project)
+    verified_build(project)
     with tempfile.TemporaryDirectory() as tmp:
         archive = Path(tmp) / 'candidate.tar'
         subprocess.run(['git', '-C', ROOT, 'archive', '-o', archive, revision, 'bin', 'deploy', 'extensions',
@@ -50,10 +50,10 @@ def upgrade(project, revision):
             source.extractall(tmp, filter='data')
         subprocess.run([project / '.software-factory/bin/install-software-factory', 'update', '--source', tmp],
                        check=True, stdout=subprocess.DEVNULL)
-    return _verified_build(project, revision)
+    return verified_build(project, revision)
 
 
-def _plan(project, cli):
+def plan_project(project, cli):
     info = cli('project', 'init', 'demo', '--key', 'DEM', '--name', 'Record counts', '--reuse-root')
     with (Path(info['ticketsProject']) / 'project.md').open('a') as note:
         note.write('\n## Application Lifecycle\nStage: POC\nCore outcome: reliable local record counts.\n'
@@ -62,7 +62,7 @@ def _plan(project, cli):
     source = cli('intake', *args)
     ticket = cli('ticket', *args, '--type', 'T')
     common = 'Title: Count records\nOwner: Demo owner\nProject Note: [[tickets-system/demo/project]]'
-    orphan._complete(Path(source['path']), f'''Request Intake ID: {source['id']}
+    orphan.complete(Path(source['path']), f'''Request Intake ID: {source['id']}
 {common}
 
 Conversation Evidence:
@@ -102,7 +102,7 @@ Readiness for Decomposition:
 - Confirmation method: Explicit local owner confirmation
 - Decomposition decision: Ready
 ''', status='Confirmed', source='Demo owner local brief')
-    orphan._complete(Path(ticket['path']), f'''Ticket ID: {ticket['id']}
+    orphan.complete(Path(ticket['path']), f'''Ticket ID: {ticket['id']}
 {common}
 Work Type: Bug
 Traceability Mode: Standalone
@@ -249,7 +249,7 @@ def create(project: Path, run_id: str, complex_case: bool):
     git(project, 'config', 'user.name', 'Demo owner')
     git(project, 'config', 'user.email', 'demo@example.invalid')
     install_bundle(project, revision)
-    original_build = _verified_build(project, revision)
+    original_build = verified_build(project, revision)
     env = {k: v for k, v in os.environ.items() if not k.startswith(('SOFTWARE_FACTORY_', 'HERDR_', 'OMP_'))}
     env.update(SOFTWARE_FACTORY_COMPONENT='factory_orchestrator', SOFTWARE_FACTORY_RUN_ID=run_id,
                SOFTWARE_FACTORY_BUILD=original_build, SOFTWARE_FACTORY_SOURCE_REVISION=revision,
@@ -259,7 +259,7 @@ def create(project: Path, run_id: str, complex_case: bool):
     (project / 'counts.py').write_text('def count(records):\n    return 0\n')
     git(project, 'add', '.gitignore', 'counts.py', 'obsidian-vault')
     git(project, 'commit', '-qm', 'Install planning policies and original record counter')
-    plan = _plan(project, cli)
+    plan = plan_project(project, cli)
     ticket = plan['id']
     git(project, 'add', 'obsidian-vault')
     git(project, 'commit', '-qm', 'Confirm local counting scope')
@@ -348,7 +348,7 @@ def create(project: Path, run_id: str, complex_case: bool):
             originals.extend(root / item['path'] for item in attempt['evidence'])
     return dict(record=record, checkout=str(checkout), journal=journal, ticket=ticket, ticket_path=plan['path'],
                 project='demo', prerequisite='counts', run_id=run_id, branch='delivery', baseline=baseline,
-                build=_verified_build(project, PRECURSOR), precursor=PRECURSOR, initial_revision=revision, initial_build=original_build,
+                build=verified_build(project, PRECURSOR), precursor=PRECURSOR, initial_revision=revision, initial_build=original_build,
                 round=ledger, round_sha256=delivery.digest(ledger), dispatch=pin['dispatch'], outcome=outcome['outcome'],
                 host=str(host), movement=str(movement),
                 storage_sha256=delivery.digest(checkout / 'storage.py') if complex_case else None,

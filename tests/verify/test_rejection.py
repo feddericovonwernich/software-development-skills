@@ -56,7 +56,7 @@ class RejectionTest(unittest.TestCase):
             path = Path(entry['path'])
             f.publish(path, 'contextual-a', log, reserve=True, verdict=verdict)
             f.publish(path, 'fresh-b', log, reserve=True, writer='fresh-b')
-            dispatch = rejection._seats(note(path))['fresh-b']['dispatch']
+            dispatch = rejection.review_seats(note(path))['fresh-b']['dispatch']
             Path(dispatch + '.launch.host.json').write_text(json.dumps(dict(
                 id=str(UUID(int=number)), pane=f'w1:p{number}', workspace='w1',
                 dispatch_sha256=digest(dispatch), claim_sha256=digest(dispatch + '.launch.json'))))
@@ -68,44 +68,44 @@ class RejectionTest(unittest.TestCase):
         f.gate(second, status=1)
         approved = f.gate(review(3, 'fixer', 'print("corrected")\n', 'APPROVED'))
         brief = note(f.delivery / 'ticket-run.md')
-        rejection._first_review(f.delivery, f.root, brief)
+        rejection.first_review(f.delivery, f.root, brief)
         abandoned = f.delivery / 'abandoned.md'
         unstaffed = {**note(rejected['path']), 'assignments': [], 'scope': 'earlier'}
         abandoned.write_text('---\n' + json.dumps(unstaffed) + '\n---\n')
         with self.assertRaisesRegex(ValueError, 'supplied pilot'):
-            rejection._first_review(f.delivery, f.root, {**brief, 'rounds': [abandoned, approved['path']]})
-        originals = rejection._cycle(f.delivery, f.root, brief, approved, tests)
-        interrupted = rejection._cycle(f.delivery, f.root, brief, approved, tests, rejected_round=rejected['path'])
+            rejection.first_review(f.delivery, f.root, {**brief, 'rounds': [abandoned, approved['path']]})
+        originals = rejection.review_cycle(f.delivery, f.root, brief, approved, tests)
+        interrupted = rejection.review_cycle(f.delivery, f.root, brief, approved, tests, rejected_round=rejected['path'])
         self.assertIn(Path(note(rejected['path'])['assignments'][0]['outcome']), interrupted)
         self.assertNotIn(Path(note(rejected['path'])['assignments'][0]['outcome']), originals)
-        host = Path(rejection._seats(note(approved['path']))['fresh-b']['dispatch'] + '.launch.host.json')
+        host = Path(rejection.review_seats(note(approved['path']))['fresh-b']['dispatch'] + '.launch.host.json')
         retained = host.read_bytes()
         host.write_text(json.dumps(dict(json.loads(retained), id=str(UUID(int=2)))))
         with self.assertRaisesRegex(ValueError, 'new fresh reviewer'):
-            rejection._cycle(f.delivery, f.root, brief, approved, tests)
+            rejection.review_cycle(f.delivery, f.root, brief, approved, tests)
         host.write_bytes(retained)
         existing = {**tests, 'inspection': {'inputs': {'proof': {'baseline': 'existing'}}}}
         with self.assertRaisesRegex(ValueError, 'behavioral RED'):
-            rejection._cycle(f.delivery, f.root, brief, approved, existing)
+            rejection.review_cycle(f.delivery, f.root, brief, approved, existing)
         with tempfile.TemporaryDirectory() as temp:
             run = Path(temp)
             snapshot = live._snapshot(run, f.root, 'run-1', {'identity_verified': True})
             ledger = [{'kind': 'started'}, {'kind': 'observation', 'identity_verified': True,
                                            'evidence': snapshot}, {'kind': 'acceptance'}]
             with self.assertRaisesRegex(ValueError, 'Missing observation'):
-                rejection._observed(run, f.root, [ledger[0], ledger[2], ledger[1]], originals)
-            rejection._observed(run, f.root, ledger, originals)
+                rejection.observed(run, f.root, [ledger[0], ledger[2], ledger[1]], originals)
+            rejection.observed(run, f.root, ledger, originals)
         # A new binding and two approvals alone cannot show a code repair or renewed checks.
         old = f.factory('binding', 'inspect', f.record, second['manifest'])['inputs']
         for field, error in [('snapshot', 'implementation did not change'), ('evidence', 'renewed')]:
             with self.subTest(field=field):
                 inputs = {**approved['inspection']['inputs'], field: old[field]}
                 with self.assertRaisesRegex(ValueError, error):
-                    rejection._cycle(f.delivery, f.root, brief, {**approved, 'inspection': {'inputs': inputs}}, tests)
+                    rejection.review_cycle(f.delivery, f.root, brief, {**approved, 'inspection': {'inputs': inputs}}, tests)
         brief['rounds'].remove(rejected['path'])
-        self.assertIsNone(rejection._cycle(f.delivery, f.root, brief, approved, tests, rejected_round=rejected['path']))
+        self.assertIsNone(rejection.review_cycle(f.delivery, f.root, brief, approved, tests, rejected_round=rejected['path']))
         brief['rounds'].remove(second['path'])
-        self.assertIsNone(rejection._cycle(f.delivery, f.root, brief, approved, tests))
+        self.assertIsNone(rejection.review_cycle(f.delivery, f.root, brief, approved, tests))
 
     def test_unreviewed_test_edit_does_not_hide_behind_the_approved_diff(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -119,7 +119,7 @@ class RejectionTest(unittest.TestCase):
             tests.write_text(corrected)
             (root / 'tests.patch').write_bytes(subprocess.check_output(['git', 'diff'], cwd=root))
             matrices = [{'technical_artifact': 'tests.patch'}]
-            rejection._protected_tests(root, root, matrices)
+            rejection.protected_tests(root, root, matrices)
             tests.write_text(corrected.replace('self.assertEqual', 'self.assertNotEqual'))
             with self.assertRaisesRegex(ValueError, 'regression tests differ'):
-                rejection._protected_tests(root, root, matrices)
+                rejection.protected_tests(root, root, matrices)
