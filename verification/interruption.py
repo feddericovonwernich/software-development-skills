@@ -60,29 +60,31 @@ const watcher = fs.watch('.', {recursive:true}, (_, file) => {
 '''
 
 
-def _original(root, settlement, gate='architecture', *, reservation=None):
+def _original(root, settlement, gate='architecture', *, reservation=None, host_start=None):
     if not settlement.is_relative_to(root / 'review-control') or settlement.resolve(strict=True) != settlement:
         raise ValueError('Expected this delivery’s contextual settlement')
     receipt = json.loads(settlement.read_bytes())
     assignment = receipt['assignment']
     start = reservation or settlement.parent / 'start.json'
-    host = Path(str(start) + '.host.json')
+    origin = host_start or start
+    host = Path(str(origin) + '.host.json')
     dispatch = Path(assignment['dispatch'])
     verdict = dispatch.with_name('verdict.md')
     if (assignment['gate'] != gate or assignment['run'] != root.name
             or start.parent != settlement.parent or start.resolve(strict=True) != start or host.resolve(strict=True) != host
-            or assignment != json.loads(start.read_bytes()) or assignment['host_start'] != str(start)
+            or origin.parent != settlement.parent or origin.resolve(strict=True) != origin
+            or assignment != json.loads(start.read_bytes()) or assignment['host_start'] != str(origin)
             or not dispatch.is_relative_to(root / gate) or dispatch.resolve(strict=True) != dispatch
             or dispatch.parent.parent.name != 'contextual-a' or assignment['verdict'] != str(verdict)
-            or digest_mismatch(receipt, start, host, dispatch, verdict)):
+            or digest_mismatch(receipt, start, host, dispatch, verdict, origin)):
         raise ValueError('Contextual publication does not match the original host and run')
     return receipt, dispatch, verdict
 
 
-def digest_mismatch(receipt, start, host, dispatch, verdict):
+def digest_mismatch(receipt, start, host, dispatch, verdict, origin):
     identity = json.loads(host.read_bytes())
     publication = json.loads(verdict.with_name('verdict.md.receipt.json').read_bytes())
-    required = {'pane', 'workspace', 'session', 'name', 'reservationDigest'}
+    required = {'pane', 'workspace', 'session', 'name'}
     instance = identity.get('instance')
     return (not isinstance(instance, dict) or type(instance.get('pid')) is not int or instance['pid'] <= 1
             or not isinstance(instance.get('scope'), str) or not instance['scope'].strip()
@@ -91,6 +93,7 @@ def digest_mismatch(receipt, start, host, dispatch, verdict):
             or identity['name'] != receipt['assignment']['name']
             or any(receipt.get(key) != identity.get(key) for key in required | {'instance', 'sessionFile'})
             or receipt['hostDigest'] != delivery.digest(host)
+            or identity['reservationDigest'] != delivery.digest(origin)
             or receipt['reservationDigest'] != delivery.digest(start)
             or not delivery.digest(dispatch) == receipt['assignment']['dispatch_digest'] == publication['dispatch_sha256']
             or not delivery.digest(verdict) == receipt['verdictDigest'] == publication['outcome_sha256'])
@@ -151,7 +154,7 @@ def _pin(root, project):
     return brief, raw
 
 
-def _released(checkout, receipt):
+def _released(checkout, receipt, *, continuing=False):
     assignment = receipt['assignment']
     dispatch = assignment['dispatch']
     info = delivery.factory(checkout, 'execution', 'inspect', dispatch)
@@ -164,7 +167,8 @@ def _released(checkout, receipt):
             or info['claim_sha256'] != delivery.digest(dispatch + '.launch.json')
             or host.resolve() != host or observed.get('id') != receipt['session']
             or 'path' in observed and observed['path'] != receipt.get('sessionFile')
-            or any(observed[k] != receipt[k] for k in ('workspace', 'pane'))
+            or not observed['workspace'] or not observed['pane']
+            or not continuing and any(observed[k] != receipt[k] for k in ('workspace', 'pane'))
             or any(observed[k] != info[k] for k in ('claim_sha256', 'dispatch_sha256'))):
         raise ValueError('Contextual host differs from the released assignment')
     return dict(execution_id=info['execution_id'], launch_host_sha256=delivery.digest(host),

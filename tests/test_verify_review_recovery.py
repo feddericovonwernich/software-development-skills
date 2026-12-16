@@ -98,6 +98,15 @@ class ReviewRecoveryTest(unittest.TestCase):
 
         check(prompt, submit)
         check(prompt, nested)
+        second = dict(receipt, turn='second', assignment=dict(dispatch='/d/next.md'))
+        follow = dict(prompt, id='second', message=dict(role='user', content='Factory review assignment b/1. /d/next.md'))
+        for rows in ((prompt, submit, follow, nested), (prompt, follow, nested), (prompt, submit, follow)):
+            transcript.write_text(''.join(json.dumps(row) + '\n' for row in (header, *rows)))
+            if len(rows) == 4:
+                recovery._review_turn(self.folder, receipt, second)
+            else:
+                with self.assertRaises(ValueError):
+                    recovery._review_turn(self.folder, receipt, second)
         command = dict(tool='factory_submit_verdict', mode='execute', exitCode=0)
         shell = dict(result, toolName='bash', details=dict(toolCommands=[command]))
         check(prompt, dict(nested, message=shell))
@@ -235,6 +244,18 @@ class ReviewRecoveryTest(unittest.TestCase):
                                   claim_sha256=claim, dispatch_sha256=row['sha256'], outcome_sha256=row['outcome_sha256'])
             save(Path(dispatch + '.execution.released.json'), info[dispatch])
             return row, receipt
+
+        moved, receipt = replace(original, 1, 'APPROVED')
+        location = Path(moved['dispatch'] + '.launch.host.json')
+        launch = dict(json.loads(location.read_bytes()), pane='w2:p3', workspace='w2', path=receipt['sessionFile'])
+        save(location, launch)
+        with self.assertRaises(ValueError):
+            recovery.interruption._released(self.folder, receipt)
+        self.assertEqual(recovery.interruption._released(self.folder, receipt, continuing=True)['execution_id'], '1')
+        for change in (dict(id='different'), dict(path='/different.jsonl')):
+            save(location, dict(launch, **change))
+            with self.assertRaises(ValueError):
+                recovery.interruption._released(self.folder, receipt, continuing=True)
 
         withdrawn, _ = replace(None, 2, None)
 

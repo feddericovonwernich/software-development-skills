@@ -148,11 +148,12 @@ def _submitted(msg):
     return False
 
 
-def _review_turn(checkout, receipt):
+def _review_turn(checkout, receipt, *continuations):
     # Corroborate the native guard's turn against the actual fresh session, not an agent name.
     session = Path(receipt['sessionFile'])
     if session.resolve() != session or session.suffix != '.jsonl' or not session.is_file():
         raise ValueError('Unbound reviewer transcript')
+    turns = iter((receipt, *continuations))
     header = prompt = submitted = False
     with session.open() as stream:
         for raw in stream:
@@ -171,14 +172,15 @@ def _review_turn(checkout, receipt):
                 if isinstance(text, list):
                     part, = text
                     text = part['text']
-                if (not header or prompt or not receipt['turn'] or entry['id'] != receipt['turn']
-                        or not text.startswith('Factory review assignment ')
-                        or receipt['assignment']['dispatch'] not in text):
+                expected = next(turns, None)
+                if (not header or prompt and not submitted or not expected or not expected['turn']
+                        or entry['id'] != expected['turn'] or not text.startswith('Factory review assignment ')
+                        or expected['assignment']['dispatch'] not in text):
                     raise ValueError('Unexpected reviewer input')
-                prompt = True
+                prompt, submitted = True, False
             if prompt and _submitted(msg):
                 submitted = True
-    if not (header and prompt and submitted):
+    if not (header and prompt and submitted) or next(turns, None):
         raise ValueError('Missing independent reviewer submission in the replacement session')
 
 
@@ -217,19 +219,25 @@ def _independent(seats, *others, checkout=None):
     return identities
 
 
-def _replacement(root, checkout, original, reviewed, a, final):
+def _replacement(root, checkout, original, reviewed, a, final, *, continuing=False):
     previous = original['assignment']
     start = Path(previous['host_start'])
     reservation = start.with_name(f"{previous['assignment_id']}.{previous['attempt']}.next.json")
     settlement = start.with_name(f"{a['assignment']}.{a['attempt']}.settled.json")
-    receipt, dispatch, verdict = interruption._original(root, settlement, previous['gate'], reservation=reservation)
+    receipt, dispatch, verdict = interruption._original(
+        root, settlement, previous['gate'], reservation=reservation, host_start=start if continuing else None)
     current = receipt['assignment']
     old_settlement = start.with_name(f"{previous['assignment_id']}.{previous['attempt']}.settled.json")
     claim = json.loads(Path(str(dispatch) + '.launch.json').read_bytes())
     outcome = delivery.note(verdict)
     expected = ('COMPLETE', 'APPROVED') if final else ('BLOCKED', 'BLOCKED')
-    if (current['restart_from'] != str(start) or current['restart_reason'] != 'pane_lost'
-            or current['review_token'] != claim['review_token'] or current['preceding_host_digest'] != original['hostDigest']
+    if continuing:
+        if ('restart_from' in current or 'restart_reason' in current or receipt['session'] != original['session']
+                or receipt['hostDigest'] != original['hostDigest'] or int(previous['round']) >= reviewed['round']):
+            raise ValueError('Changed contextual host during re-review')
+    elif current.get('restart_from') != str(start) or current.get('restart_reason') != 'pane_lost':
+        raise ValueError('Missing replacement after contextual host loss')
+    if (current['review_token'] != claim['review_token'] or current['preceding_host_digest'] != original['hostDigest']
             or current['preceding_settlement_digest'] != delivery.digest(old_settlement)
             or current['preceding_assignment_id'] != previous['assignment_id'] or current['preceding_attempt'] != previous['attempt']
             or current['preceding_reservation_digest'] != original['reservationDigest']
@@ -241,13 +249,12 @@ def _replacement(root, checkout, original, reviewed, a, final):
             or a['dispatch'] != str(dispatch) or a['outcome'] != str(verdict) or a['writer'] != current['name']
             or a.get('outcome_sha256') != receipt['verdictDigest'] or a['sha256'] != current['dispatch_digest']):
         raise ValueError('Replacement does not follow the original settled review on the corrected candidate')
-    authority = interruption._released(checkout, receipt)
-    _review_turn(checkout, receipt)
+    authority = interruption._released(checkout, receipt, continuing=continuing)
     return receipt, dict(**authority, reservation=receipt['reservationDigest'], settlement=delivery.digest(settlement),
                          contextual=receipt['verdictDigest'])
 
 
-def _successor(root, checkout, original, reviewed, *, historical_b=None, prior_sessions=()):
+def _successor(root, checkout, original, reviewed, *, historical_b=None, prior_sessions=(), later=()):
     """Follow every launched replacement on the corrected candidate, through any settled blockers."""
     seats = rejection._seats(reviewed)
     previous = original['assignment']
@@ -261,8 +268,10 @@ def _successor(root, checkout, original, reviewed, *, historical_b=None, prior_s
         raise ValueError('Missing original independent fresh approval')
     sessions = {original['session'], *prior_sessions}
     if historical_b is None:
-        _, fresh = _independent(seats, *prior_sessions, checkout=checkout)
-        sessions.add(fresh)
+        fresh_session = _live_session(b, checkout)
+        if fresh_session in sessions:
+            raise ValueError('Expected an independent fresh approval')
+        sessions.add(fresh_session)
     writers = {original['name'], b['writer']}
     predecessor = original
     chain = []
@@ -279,12 +288,29 @@ def _successor(root, checkout, original, reviewed, *, historical_b=None, prior_s
         if predecessor['session'] in sessions:
             raise ValueError('Expected distinct replacement sessions')
         sessions.add(predecessor['session'])
+        if row is not seats['contextual-a']:
+            _review_turn(checkout, predecessor)
         chain.append(link)
     proof = chain.pop()  # _seats requires the last contextual attempt to have launched and published.
     if historical_b is None:
         proof['fresh_host_sha256'] = delivery.digest(b['dispatch'] + '.launch.host.json')
     if chain:
         proof['blocked'] = chain
+    turns = [predecessor]
+    for review in later:
+        current = rejection._seats(review)
+        a, fresh = current['contextual-a'], current['fresh-b']
+        session = _live_session(fresh, checkout)
+        outcome = delivery.note(fresh['outcome'])
+        if (session in sessions or fresh['outcome_sha256'] != delivery.digest(fresh['outcome'])
+                or outcome['verdict'] != 'APPROVED' or outcome['status'] != 'COMPLETE' or outcome['binding'] != review['binding']
+                or any(row not in (a, fresh) and not executions._unlaunched(row) for row in review['assignments'])):
+            raise ValueError('Expected an independent fresh approval on each subsequent binding')
+        sessions.add(session)
+        predecessor, link = _replacement(root, checkout, predecessor, review, a, True, continuing=True)
+        turns.append(predecessor)
+        proof.setdefault('continuations', []).append(dict(**link, binding=review['binding'], fresh=fresh['outcome_sha256']))
+    _review_turn(checkout, *turns)
     return dict(**proof, previous=original['verdictDigest'], binding=reviewed['binding'], fresh=b['outcome_sha256'])
 
 
@@ -395,7 +421,10 @@ def _loss(run, manifest, history, checkout):
             if result.stdout != expected.encode() or result.stderr:
                 raise ValueError(f'Committed protocol replay failed: {name}')
     sessions = _independent(rejection._seats(delivery.note(prior)), checkout=checkout)
-    proof = _successor(root, checkout, receipt, delivery.note(code['path']), prior_sessions=sessions)
+    rounds = brief['rounds']
+    following = [delivery.note(link) for link in rounds[rounds.index(str(prior)) + 1:rounds.index(code['path']) + 1]]
+    reviews = [r for r in following if (r['gate'], r['scope']) == ('code', scope) and 'manifest' in r]
+    proof = _successor(root, checkout, receipt, reviews[0], prior_sessions=sessions, later=reviews[1:])
     proof['lookup'] = lookup
     executions.releases(manifest, checkout, root)
     return proof
