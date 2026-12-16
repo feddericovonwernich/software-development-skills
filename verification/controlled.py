@@ -1,5 +1,6 @@
 """Controlled faults are executable CLI exercises, never live qualification verdicts."""
 
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -59,17 +60,25 @@ CASES = {
 }
 
 
+def load(selected, factory):
+    """The selected cases, with every test fixture pointed at the given factory CLI."""
+    loaded = sorted(name for name in sys.modules if name == 'support' or name.startswith(('support.', 'test_')))
+    if loaded:
+        # A fixture imported earlier keeps the factory it saw then.
+        raise RuntimeError(f'Load controlled cases in a fresh process; already imported: {loaded[:3]}')
+    os.environ['FACTORY_TESTS_CLI'] = str(factory)
+    if str(ROOT / 'tests') not in sys.path:
+        sys.path.insert(0, str(ROOT / 'tests'))
+    return {scenario: unittest.defaultTestLoader.loadTestsFromName(CASES[scenario]) for scenario in selected or CASES}
+
+
 def run(selected):
     with tempfile.TemporaryDirectory(prefix='controlled-factory-') as tmp:
         project = Path(tmp)
         revision = git(ROOT, 'rev-parse', 'HEAD')
         install_bundle(project, revision)
-        sys.path.insert(0, str(ROOT / 'tests'))
-        import test_factory_cli
-        test_factory_cli.FACTORY = project / '.software-factory/bin/factory'
         results = {}
-        for scenario in selected or CASES:
-            suite = unittest.defaultTestLoader.loadTestsFromName(CASES[scenario])
+        for scenario, suite in load(selected, project / '.software-factory/bin/factory').items():
             outcome = unittest.TextTestRunner(verbosity=2).run(suite)
             results[scenario] = outcome.wasSuccessful() and outcome.testsRun > 0 and not outcome.skipped
         return {'kind': 'controlled', 'candidate': revision, 'build': build(project),

@@ -95,6 +95,7 @@ Each entry gives:
 - **Added:** #72, 2026-12-16
 - **Prevents:** test modules that import other test modules, and `test_*` methods defined in `tests/support/`.
 - **Incident:** 43 of 59 test modules imported other test modules for their fixtures. They assigned methods from foreign test classes (`setUp = FactoryRoundTest.setUp`) or instantiated them (`FactoryClosureTest()`). Changing one test file could break dozens of others, and the suite could not be reorganized. #72 moved every shared fixture into `tests/support/`. A test method in a support class would run again in every module that imports it, because unittest collects imported `TestCase` classes.
+- **Extended:** #73, 2026-12-16. It now also checks `verification/`. `review_fixture.py` imported `agent`, `StructuredHerdr` and `authority` from test modules after #72 had moved them. It kept working only because those test modules import the names back from support. The rule also catches package-qualified test modules such as `delivery.test_dispatch`.
 - **Comply:** put shared fixtures and helpers in `tests/support/` and import them from there. Keep `test_*` methods in test modules.
 
 ### test-paths-from-root

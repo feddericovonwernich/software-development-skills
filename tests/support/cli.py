@@ -1,10 +1,12 @@
 """The factory CLI under test and a minimal project."""
+import os
 from pathlib import Path
 
 from support import ROOT
 
-
-FACTORY = ROOT / 'bin/factory'
+# factory-verify runs controlled cases against an installed candidate by setting this
+# before any test module is imported; everything else tests the source checkout.
+FACTORY = Path(os.environ.get('FACTORY_TESTS_CLI') or ROOT / 'bin/factory')
 
 
 PROJECT = '''---

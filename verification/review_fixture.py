@@ -111,8 +111,8 @@ def _renew(cli, root, pin, owner, fixture):
     # Reuse the controlled CLI tests' ask transcripts only for these two
     # historical requests, never in the resumable ticket session. The synthetic
     # scheduling session is closed before installing the candidate.
-    from test_factory_legacy import LegacyTest
-    legacy = LegacyTest()
+    from support.legacy import LegacyFixture
+    legacy = LegacyFixture()
     legacy.f = fixture
     fixture.session = owner
     record = pin['record']
@@ -150,10 +150,10 @@ def create(project: Path, run_id: str, unfinished: bool):
     git(project, 'add', '.gitignore', 'counts.py', 'obsidian-vault')
     git(project, 'commit', '-qm', 'Install planning policies and reproduce zero counts')
     with patch.object(sys, 'path', [str(ROOT / 'tests'), *sys.path]):
-        from test_factory_continuity import agent
-        from test_factory_reset import ResetTest
-        from test_factory_execution import authority
-        fixture = ResetTest()
+        from support.continuity import StructuredHerdr, agent
+        from support.execution import authority
+        from support.reset import ResetFixture
+        fixture = ResetFixture()
         try:
             fixture.install_snapshot()
             sessions = Path(tempfile.mkdtemp(prefix='offline-sessions-', dir=project.parent))
@@ -162,7 +162,6 @@ def create(project: Path, run_id: str, unfinished: bool):
             coordinator['agent_session'].update(kind='path', value=str(owner))
             # Only a synthetic scheduling owner. No machine runtime observations
             # or subprocess calls to a real multiplexer participate in setup.
-            from test_factory_continuity import StructuredHerdr
             StructuredHerdr.observe(fixture, coordinator)
             env = {k: v for k, v in os.environ.items() if not k.startswith(('SOFTWARE_FACTORY_', 'HERDR_', 'OMP_'))}
             env.update(SOFTWARE_FACTORY_COMPONENT='factory_orchestrator', SOFTWARE_FACTORY_RUN_ID=run_id,
