@@ -127,10 +127,17 @@ def locate(view, original, refs=None, cwd=None):
     panes, agents = view
     pane = original
     if refs:
+        identity = refs
+        pinned = refs.get('path')
+        if pinned and 'id' in refs:
+            identity = {'id': refs['id']}
+            if os.path.lexists(pinned) and not _matches(('path', pinned), identity):
+                return 'unknown', original
         matches = []
         for key, row in agents.items():
-            match = _live_session(key, row, refs)
-            if match is None:
+            match = _live_session(key, row, identity)
+            ref = reference(row)
+            if match is None or (pinned and match and ref[0] == 'path' and ref[1] != pinned):
                 return 'unknown', original
             if match:
                 matches.append(key)

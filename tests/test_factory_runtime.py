@@ -53,6 +53,21 @@ class RuntimeTest(StructuredHerdr, HandoffFixture):
         path.write_text('{"type":"session","id":"other"}\n')
         self.assertEqual(self.inspect(worker)['state'], 'unknown')
 
+    def test_dual_reference_rejects_conflicting_header_and_duplicate_session(self):
+        path = self.root / 'session.jsonl'
+        other = self.root / 'other.jsonl'
+        args = ('runtime', 'locate', 'w1:p2', '--id', 'worker-session', '--path', path)
+        def at(row, file):
+            return dict(row, agent_session=dict(row['agent_session'], kind='path', value=str(file)))
+        self.observe(at(self.worker, path))
+        path.write_text('{"type":"session","id":"different"}\n')
+        self.assertEqual(self.factory(*args)['status'], 'unknown')
+        path.write_text('{"type":"session","id":"worker-session"}\n')
+        self.assertEqual(self.factory(*args)['status'], 'done')
+        other.write_bytes(path.read_bytes())
+        self.observe(at(self.worker, path), at(self.moved, other))
+        self.assertEqual(self.factory(*args)['status'], 'unknown')
+
     def test_vf062(self):
         other = agent('w1:p2', 'other-session', 'counter', 'done', self.root)
         self.assertEqual(self.inspect(other)['state'], 'unknown')
