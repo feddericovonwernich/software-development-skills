@@ -105,6 +105,13 @@ Each entry gives:
 - **Incident:** moving the shared fixtures one directory deeper in #72 silently pointed every `Path(__file__).parents[1]` at the wrong directory. Tests then failed to import `factorylib`. This is the test-side twin of `home-from-core`.
 - **Comply:** resolve repository paths from `support.ROOT` in `tests/` and from `guards.rules.ROOT` in `guards/`.
 
+### tests-mirror-domains
+- **Scope:** tests
+- **Added:** #74, 2026-12-16
+- **Prevents:** test modules at the top of `tests/`; test packages that are neither a factorylib domain nor one of `cli`, `harness` or `verify`; packages without `__init__.py`, which discovery skips silently; nested packages, and helpers inside test packages; a `test_<command>.py` outside the package that owns the command in `COMMANDS`.
+- **Incident:** 60 test modules sat at the top of `tests/` with a `test_factory_` prefix, so neither agents nor people could tell where a test belonged or where to add one. #74 moved them into one package per factorylib domain.
+- **Comply:** put a test module in `tests/<domain>/` for the factorylib package it tests. Name it `test_<command>.py` when it tests one command, and keep shared code in `tests/support/`. A new top-level package needs an entry in `EXTRA_PACKAGES` with its reason.
+
 ## Retired
 
 None yet.

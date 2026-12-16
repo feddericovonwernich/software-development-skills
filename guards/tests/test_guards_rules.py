@@ -146,6 +146,39 @@ class StaticRulesTest(unittest.TestCase):
         found = [Path(path).relative_to(suite).as_posix() for path, _, _ in static.test_paths_from_root(context)]
         self.assertEqual(sorted(found), ['support/paths.py', 'test_a.py'])
 
+    def test_tests_mirror_domains(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        files = {
+            'bin/factorylib/delivery/__init__.py': '',
+            'bin/factorylib/review/__init__.py': '',
+            'bin/factorylib/commands.py': "COMMANDS = {'dispatch': 'delivery.dispatch', 'gate': 'review.gate'}\n",
+            'tests/__init__.py': '',
+            'tests/test_stray.py': '',
+            'tests/support/helpers.py': '',
+            'tests/delivery/__init__.py': '',
+            'tests/delivery/test_dispatch.py': '',
+            'tests/delivery/test_gate.py': '',
+            'tests/delivery/helpers.py': '',
+            'tests/delivery/nested/test_deep.py': '',
+            'tests/review/test_closure.py': '',
+            'tests/verify/__init__.py': '',
+            'tests/verify/test_report.py': '',
+            'tests/misc/__init__.py': '',
+        }
+        for name, source in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(source)
+        found = sorted((Path(path).relative_to(root / 'tests').as_posix(), message.split(':')[0])
+                       for path, _, message in static.tests_mirror_domains(rules.Context(root=root)))
+        self.assertEqual(found, [
+            ('delivery/helpers.py', 'shared helpers live in tests/support/, not in a test package'),
+            ('delivery/nested', 'test packages are flat'),
+            ('delivery/test_gate.py', 'tests the gate command, which belongs to review'),
+            ('misc', 'tests/misc is not a factorylib domain (delivery, review) or one of cli, harness, verify'),
+            ('review', 'a test package needs an __init__.py, or unittest discovery skips it'),
+            ('test_stray.py', 'test modules live in a domain package'),
+        ])
+
     def test_check_reports_file_and_line(self):
         suite = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (suite / 'test_waits.py').write_text('import time\n\ntime.sleep(1)\n')
