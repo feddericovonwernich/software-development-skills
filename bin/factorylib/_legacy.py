@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import secrets
 
-from . import _durable, _progress, _reconcile, _reset, _runtime
+from . import _approval, _durable, _progress, _reconcile, _runtime
 from ._layout import layout, validation_pass
 from ._reset import _digest, _encode
 from .core import Failure, component, load_note
@@ -73,7 +73,7 @@ def approved(opened, entry, writers=None):
             request = _request(root, key)
             if (path.name != f'{key}.json' or request['pin'] != _digest(_encode(entry))
                     or request['record'] != opened['record'] or request['root'] != str(root)
-                    or receipt['approval'] != _approval(request, key)
+                    or receipt['approval'] != _decision(request, key)
                     or any(_original(d) != item for d, item in request['inventory'].items())):
                 raise Failure('legacy_invalid', 'Changed historical decision or originals')
             if snapshot is not None and (request['writers'] != writers or request['product'] != snapshot['product']
@@ -99,8 +99,8 @@ def _same_history(request, history):
     return True
 
 
-def _approval(request, key):
-    return _reset._approval(Path(request['session']), _form(request, key), request['offset'],
+def _decision(request, key):
+    return _approval.verify(Path(request['session']), _form(request, key), request['offset'],
                             field='legacy_inactive', label=_APPROVE)
 
 
@@ -124,7 +124,7 @@ def _snapshot(opened, entry, owner):
     return dict(run=opened['run'], ticket=opened['ticket'], record=opened['record'], attempt=entry['attempt'],
                 root=opened['delivery_root'], pin=_digest(_encode(entry)), inventory=inventory, writers=decision['writers'],
                 blocked=entry['handoff']['outcome_sha256'], **_evidence(opened),
-                session=str(_reset._session(view, owner, Path(opened['planning_root']))))
+                session=str(_approval.session(view, owner, Path(opened['planning_root']))))
 
 
 def decide(args):
@@ -158,7 +158,7 @@ def decide(args):
                 raise Failure('legacy_stale', 'Historical inventory or delivery changed; request a new decision')
             if args.operation == 'legacy-form':
                 return dict(form=_form(request, args.request))
-            receipt = dict(request=args.request, approval=_approval(request, args.request))
+            receipt = dict(request=args.request, approval=_decision(request, args.request))
             _durable._private(directory.parent, True)
             _durable._private(path.parent, True)
             _durable._publish(path, _encode(receipt))

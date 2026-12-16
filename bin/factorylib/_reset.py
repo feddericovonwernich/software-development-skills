@@ -3,13 +3,12 @@
 import hashlib
 from html import escape
 import json
-import os
 from pathlib import Path
 import re
 import secrets
 from types import SimpleNamespace
 
-from . import _durable, _progress, _reconcile, _runtime, journal, objective, retry
+from . import _approval, _durable, _progress, _reconcile, _runtime, journal, objective, retry
 from ._layout import layout
 from ._records import render
 from .artifact import _read_body
@@ -47,63 +46,6 @@ def _request(directory, key):
     if _digest(raw) != key:
         raise Failure('reset_invalid', 'Retry request changed')
     return json.loads(raw)
-
-
-def _session(snapshot, owner, planning):
-    status, pane = _runtime.owner(snapshot, owner, planning)
-    if status != 'working':
-        raise Failure('reset_held', 'Confirm the active scheduling owner in its planning pane')
-    kind, name = _runtime.reference(snapshot[1][pane])
-    path = Path(name if kind == 'path' else os.environ.get('SOFTWARE_FACTORY_OWNER_SESSION', ''))
-    if (not path.is_absolute() or not path.is_file() or path.resolve() != path
-            or path.suffix != '.jsonl' or path.is_relative_to(planning)):
-        raise Failure('reset_held', 'Expected the scheduling owner’s original OMP session')
-    try:
-        with path.open('rb') as source:
-            header = json.loads(next(source))
-            if header.get('type') == 'title':
-                header = json.loads(next(source))
-    except (StopIteration, ValueError, AttributeError) as exc:
-        raise Failure('reset_held', 'Cannot verify owner session header') from exc
-    if (not isinstance(header, dict) or header.get('type') != 'session' or header.get('cwd') != str(planning)
-            or not header.get('id') or kind == 'id' and header['id'] != name):
-        raise Failure('reset_held', 'Owner session identity changed')
-    return path
-
-
-def _approval(path, form, offset, *, field='retry_reset', label=_APPROVE):
-    # Trust only the native ask call and its matching result in Herdr's owner session.
-    # A tool argument, chat message, copied response or environment flag is not a decision.
-    call = approval = None
-    with path.open('rb') as source:
-        source.seek(offset)
-        for raw in source:
-            try:
-                message = json.loads(raw).get('message', {})
-            except (ValueError, AttributeError) as exc:
-                raise Failure('reset_held', 'Reconcile incomplete coordinator session') from exc
-            if message.get('role') == 'assistant':
-                for part in message.get('content', []):
-                    if (part.get('type') == 'toolCall' and part.get('name') == 'ask'
-                            and part.get('arguments', {}).get('html') == form):
-                        if call:
-                            raise Failure('reset_held', 'Multiple approval submissions; request a fresh decision')
-                        call = part.get('id')
-            if not call or message.get('role') != 'toolResult' or message.get('toolCallId') != call:
-                continue
-            if approval:
-                raise Failure('reset_held', 'Conflicting approval results; request a fresh decision')
-            answers = (message.get('details') or {}).get('answers') or []
-            if (message.get('toolName') != 'ask' or message.get('isError') is not False or len(answers) != 1
-                    or answers[0].get('name') != field or answers[0].get('answer') != label
-                    or not any(part.get('type') == 'text' and re.fullmatch(
-                        r'User answers:\s*\{\s*"' + field + r'"\s*:\s*"approve"\s*\}\s*', part.get('text', ''))
-                               for part in message.get('content', []))):
-                raise Failure('reset_denied', 'No affirmative owner decision; keep blocked')
-            approval = dict(session=str(path), call=call, result=_digest(raw.rstrip(b'\n')))
-    if approval is None:
-        raise Failure('approval_required', 'Use the exact returned form in the scheduling owner’s native ask tool')
-    return approval
 
 
 def _binding(data):
@@ -148,7 +90,7 @@ def _state(opened, owner, entry, key, snapshot):
                 delivery_root=opened['delivery_root'], prerequisite=key, step=last.get('step', target['gate']),
                 assignment=last['assignment'], attempt=last['attempt'], round=state['round'] + 1,
                 stalls=state['totalStalls'], ledger=_digest(_encode(state['records'])), holds=_digest(_encode(events)),
-                product=_digest(_encode(dispatch['progress_baseline'])), session=str(_session(snapshot, owner, planning)))
+                product=_digest(_encode(dispatch['progress_baseline'])), session=str(_approval.session(snapshot, owner, planning)))
 
 
 def _text(path):
@@ -185,7 +127,8 @@ def reset(args):
             request = _request(root, args.request)
             if any(request.get(k) != v for k, v in state.items()):
                 raise Failure('reset_stale', 'Execution state changed; reconcile before requesting a new decision')
-            approval = _approval(Path(state['session']), _form(request, args.request), request['offset'])
+            approval = _approval.verify(Path(state['session']), _form(request, args.request), request['offset'],
+                                        field='retry_reset', label=_APPROVE)
             directory = root / 'retries' / key
             with retry._lock(directory, create=True):
                 records = retry._records(directory, key)

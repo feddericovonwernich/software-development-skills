@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -502,6 +503,19 @@ def _current_scope(opened, owner, replacement=None):
             or any(p.name not in outcomes for p in directory.glob('outcome-*.md'))):
         raise Failure('invalid_resume', 'Stale or ambiguous ticket assignment')
     return scope
+
+
+def active_ticket(opened, owner):
+    """Check the current, unpublished ticket independently of the caller's role."""
+    if not owner.get('attempt'):
+        raise Failure('dispatch_identity', 'Expected the assigned ticket orchestrator')
+    scope = _current_scope(opened, owner)
+    ticket = _inspect_ticket(SimpleNamespace(**scope, root=Path(opened['planning_root']),
+                                             worktree=opened['worktree'], attempt=owner['attempt']))
+    if (ticket['sha256'] != owner['sha256'] or ticket['orchestrator'] != owner['owner']
+            or os.path.lexists(ticket['outcome'])):
+        raise Failure('dispatch_identity', 'Reconcile the original ticket outcome and settle outstanding dispatches')
+    return ticket
 
 
 def blocked_resume(opened, outcome_sha256, *, replacement=None, allow_pi=False, reconciliation=None, expected_status=None):

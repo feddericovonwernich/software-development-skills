@@ -15,6 +15,14 @@ Apply this principle when designing, changing or reviewing the factory and when 
 
 Split hybrid tasks at the decision. A reviewer should supply a verdict, findings and relevant evidence, not transcribe a digest or compute a destination. A matching digest proves which bytes were retained, not whether a test was meaningful. A successful command does not establish consent, authorship, approval or permission to publish.
 
+## One owner per workflow decision
+
+Trace the effect to its existing owner before adding a transition. The CLI owns workflow policy: runtime discovery supplies observations, execution and reconciliation govern writer authority, review binds the independent seats to the candidate, and objective recovery determines the next legal action and ticket blockage. The scheduling owner obtains decisions; the CLI checks their provenance. An assignment ending does not necessarily end its host session.
+
+A native tool may refuse to act if its verified target changes. It must not grant or veto the same transition using a second policy. A skill explains the decision, not a parallel algorithm. Reuse the owner's result at observation and mutation, rechecking changed evidence before the effect. Keep independent verification independent.
+
+Review equivalent inputs through every affected role, including historical and interrupted work. Require a regression showing the same authority result and an explicit next step for refusals. A stricter role-specific requirement, such as keeping reviewer B isolated, must be named and tested separately.
+
 ## Make the correct operation the easiest one
 
 - Give each role an operation named for its intent. Derive everything already known from authoritative records. Ask only for missing information or judgment. Reject contradictions rather than guessing.
