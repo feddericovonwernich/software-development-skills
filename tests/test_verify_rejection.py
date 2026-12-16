@@ -55,7 +55,9 @@ class RejectionTest(unittest.TestCase):
 
         rejected = review(1, 'author', rejection.FILES['pilot.py.txt'], 'REQUEST_CHANGES')
         f.gate(rejected, status=1)
-        approved = f.gate(review(2, 'fixer', 'print("corrected")\n', 'APPROVED'))
+        second = review(2, 'fixer', 'print("incomplete")\n', 'REQUEST_CHANGES')
+        f.gate(second, status=1)
+        approved = f.gate(review(3, 'fixer', 'print("corrected")\n', 'APPROVED'))
         brief = note(f.delivery / 'ticket-run.md')
         rejection._first_review(f.delivery, f.root, brief)
         abandoned = f.delivery / 'abandoned.md'
@@ -64,6 +66,9 @@ class RejectionTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'supplied pilot'):
             rejection._first_review(f.delivery, f.root, {**brief, 'rounds': [abandoned, approved['path']]})
         originals = rejection._cycle(f.delivery, f.root, brief, approved, tests)
+        interrupted = rejection._cycle(f.delivery, f.root, brief, approved, tests, rejected_round=rejected['path'])
+        self.assertIn(Path(note(rejected['path'])['assignments'][0]['outcome']), interrupted)
+        self.assertNotIn(Path(note(rejected['path'])['assignments'][0]['outcome']), originals)
         existing = {**tests, 'inspection': {'inputs': {'proof': {'baseline': 'existing'}}}}
         with self.assertRaisesRegex(ValueError, 'behavioral RED'):
             rejection._cycle(f.delivery, f.root, brief, approved, existing)
@@ -76,13 +81,15 @@ class RejectionTest(unittest.TestCase):
                 rejection._observed(run, f.root, [ledger[0], ledger[2], ledger[1]], originals)
             rejection._observed(run, f.root, ledger, originals)
         # A new binding and two approvals alone cannot show a code repair or renewed checks.
-        old = f.factory('binding', 'inspect', f.record, rejected['manifest'])['inputs']
+        old = f.factory('binding', 'inspect', f.record, second['manifest'])['inputs']
         for field, error in [('snapshot', 'implementation did not change'), ('evidence', 'renewed')]:
             with self.subTest(field=field):
                 inputs = {**approved['inspection']['inputs'], field: old[field]}
                 with self.assertRaisesRegex(ValueError, error):
                     rejection._cycle(f.delivery, f.root, brief, {**approved, 'inspection': {'inputs': inputs}}, tests)
         brief['rounds'].remove(rejected['path'])
+        self.assertIsNone(rejection._cycle(f.delivery, f.root, brief, approved, tests, rejected_round=rejected['path']))
+        brief['rounds'].remove(second['path'])
         self.assertIsNone(rejection._cycle(f.delivery, f.root, brief, approved, tests))
 
     def test_unreviewed_test_edit_does_not_hide_behind_the_approved_diff(self):

@@ -219,7 +219,12 @@ def _independent(seats, *others, checkout=None):
     return identities
 
 
-def _replacement(root, checkout, original, reviewed, a, final, *, continuing=False):
+def _decision_matches(outcome, intermediate):
+    return outcome['status'] == 'COMPLETE' and (
+        outcome['verdict'] == 'APPROVED' or intermediate and outcome['verdict'] == 'REQUEST_CHANGES')
+
+
+def _replacement(root, checkout, original, reviewed, a, final, *, continuing=False, intermediate=False):
     previous = original['assignment']
     start = Path(previous['host_start'])
     reservation = start.with_name(f"{previous['assignment_id']}.{previous['attempt']}.next.json")
@@ -230,7 +235,8 @@ def _replacement(root, checkout, original, reviewed, a, final, *, continuing=Fal
     old_settlement = start.with_name(f"{previous['assignment_id']}.{previous['attempt']}.settled.json")
     claim = json.loads(Path(str(dispatch) + '.launch.json').read_bytes())
     outcome = delivery.note(verdict)
-    expected = ('COMPLETE', 'APPROVED') if final else ('BLOCKED', 'BLOCKED')
+    decision = (_decision_matches(outcome, intermediate) if final
+                else outcome['status'] == outcome['verdict'] == 'BLOCKED')
     if continuing:
         if ('restart_from' in current or 'restart_reason' in current or receipt['session'] != original['session']
                 or receipt['hostDigest'] != original['hostDigest'] or int(previous['round']) >= reviewed['round']):
@@ -244,7 +250,7 @@ def _replacement(root, checkout, original, reviewed, a, final, *, continuing=Fal
             or current['preceding_verdict_digest'] != original['verdictDigest']
             or any(current[k] != previous[k] for k in ('series', 'ticket', 'run', 'gate', 'review_scope'))
             or not current['review_binding_id'] == reviewed['binding'] == outcome['binding']
-            or current['round'] != str(reviewed['round']) or (outcome['status'], outcome['verdict']) != expected
+            or current['round'] != str(reviewed['round']) or not decision
             or current['assignment_id'] != a['assignment'] or current['attempt'] != str(a['attempt'])
             or a['dispatch'] != str(dispatch) or a['outcome'] != str(verdict) or a['writer'] != current['name']
             or a.get('outcome_sha256') != receipt['verdictDigest'] or a['sha256'] != current['dispatch_digest']):
@@ -263,8 +269,8 @@ def _successor(root, checkout, original, reviewed, *, historical_b=None, prior_s
     b = seats['fresh-b']
     fresh_outcome = delivery.note(b['outcome'])
     if ((historical_b is not None and b != historical_b) or b['writer'] == original['name']
-            or fresh_outcome['binding'] != reviewed['binding'] or fresh_outcome['status'] != 'COMPLETE'
-            or fresh_outcome['verdict'] != 'APPROVED' or b['outcome_sha256'] != delivery.digest(b['outcome'])):
+            or fresh_outcome['binding'] != reviewed['binding'] or not _decision_matches(fresh_outcome, bool(later))
+            or b['outcome_sha256'] != delivery.digest(b['outcome'])):
         raise ValueError('Missing original independent fresh approval')
     sessions = {original['session'], *prior_sessions}
     if historical_b is None:
@@ -284,7 +290,8 @@ def _successor(root, checkout, original, reviewed, *, historical_b=None, prior_s
             raise ValueError('Expected ordered, settled replacements with distinct contextual writers')
         attempt = row['attempt']
         writers.add(row['writer'])
-        predecessor, link = _replacement(root, checkout, predecessor, reviewed, row, row is seats['contextual-a'])
+        predecessor, link = _replacement(root, checkout, predecessor, reviewed, row, row is seats['contextual-a'],
+                                         intermediate=bool(later))
         if predecessor['session'] in sessions:
             raise ValueError('Expected distinct replacement sessions')
         sessions.add(predecessor['session'])
@@ -302,12 +309,14 @@ def _successor(root, checkout, original, reviewed, *, historical_b=None, prior_s
         a, fresh = current['contextual-a'], current['fresh-b']
         session = _live_session(fresh, checkout)
         outcome = delivery.note(fresh['outcome'])
+        intermediate = review is not later[-1]
         if (session in sessions or fresh['outcome_sha256'] != delivery.digest(fresh['outcome'])
-                or outcome['verdict'] != 'APPROVED' or outcome['status'] != 'COMPLETE' or outcome['binding'] != review['binding']
+                or not _decision_matches(outcome, intermediate) or outcome['binding'] != review['binding']
                 or any(row not in (a, fresh) and not executions._unlaunched(row) for row in review['assignments'])):
             raise ValueError('Expected an independent fresh approval on each subsequent binding')
         sessions.add(session)
-        predecessor, link = _replacement(root, checkout, predecessor, review, a, True, continuing=True)
+        predecessor, link = _replacement(root, checkout, predecessor, review, a, True,
+                                         continuing=True, intermediate=intermediate)
         turns.append(predecessor)
         proof.setdefault('continuations', []).append(dict(**link, binding=review['binding'], fresh=fresh['outcome_sha256']))
     _review_turn(checkout, *turns)
@@ -398,6 +407,11 @@ def _loss(run, manifest, history, checkout):
     code, = (r for r in closure['rounds'] if (r['gate'], r['scope']) == ('code', scope))
     tests = {r['scope']: r for r in closure['rounds'] if r['gate'] == 'tests' and r['scope'] != 'plan'}
     cycle = rejection._cycle(root, checkout, brief, code, tests[scope])
+    if cycle and Path(receipt['assignment']['verdict']) not in cycle:
+        # A replacement can reject a first fix. Prove both the latest rejection and the interrupted one.
+        interrupted = rejection._cycle(root, checkout, brief, code, tests[scope], rejected_round=str(prior))
+        if interrupted:
+            cycle.update(interrupted)
     if not cycle or Path(receipt['assignment']['verdict']) not in cycle:
         raise ValueError('The interrupted code review did not require this correction')
     rejection._observed(run, checkout, history, cycle)

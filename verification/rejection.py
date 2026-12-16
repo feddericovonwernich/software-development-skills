@@ -231,13 +231,15 @@ def _first_review(root, checkout, brief):
     raise ValueError('No completed implementation review')
 
 
-def _cycle(root, checkout, brief, entry, tests):
+def _cycle(root, checkout, brief, entry, tests, *, rejected_round=None):
     scope = entry['scope']
     approved = note(entry['path'])
     seats = _seats(approved)
     if not seats or any(note(i['outcome'])['verdict'] != 'APPROVED' for i in seats.values()):
         raise ValueError('Missing independent code approvals')
     for link in reversed(brief['rounds'][:brief['rounds'].index(entry['path'])]):
+        if rejected_round is not None and link != rejected_round:
+            continue
         old = note(link)
         if (old['gate'], old['scope']) != ('code', scope) or 'manifest' not in old:
             continue
