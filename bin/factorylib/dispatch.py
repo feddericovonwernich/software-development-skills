@@ -236,9 +236,10 @@ def prepare(args):
                      'Predecessor RED means the original behavior should fail the new assertion, not that '
                      'the candidate failed. Check the actual failure and candidate results separately. '
                      'Evidence labels describe the bound purpose, not a verdict. '
-                     'Use factory_assignment_context for review_sources. Call factory_review_source with each '
-                     'source ID (for example S3) instead of copying paths. For omitted content use the exact '
-                     'packet path with :N-M:raw. Call factory_submit_verdict with verdict '
+                     'Read review_sources in the JSON text from factory_assignment_context. For each ID call '
+                     'factory_review_source with {"source":"S1"} (replace S1 with that ID). Read the returned '
+                     'text directly, not .data. For omitted content use the exact packet path with :N-M:raw. '
+                     'Call factory_submit_verdict with verdict '
                      '(APPROVED, REQUEST_CHANGES or BLOCKED) and body (your findings). For APPROVED cite '
                      'only current_evidence source IDs in evidence_refs. Only architecture and tests/plan reviews '
                      'may substitute evidence_not_applicable with a reason.\n')

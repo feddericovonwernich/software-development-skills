@@ -54,22 +54,26 @@ print(json.dumps(dict(ok=True, data=sys.argv[1:], assignment=os.environ['SOFTWAR
       expect(readFileSync(temporary!, 'utf8')).toBe(body);
     }
     if (sources && argv[5] === 'context') {
-      return { stdout: JSON.stringify({ ok: true, data: { review_sources: sources, delivery_root: worktree } }),
+      return { stdout: JSON.stringify({ ok: true, data: { delivery_root: worktree, review_sources: sources } }),
         stderr: '', exited: Promise.resolve(0) };
     }
     const failed = argv.includes('missing');
     return { stdout: JSON.stringify({ ok: !failed, data: argv.slice(4).filter(arg => arg !== temporary && arg !== '--body') }),
       stderr: failed ? 'missing evidence' : '', exited: Promise.resolve(failed ? 1 : 0) };
   }) as typeof Bun.spawn);
-  async function call(name: string, input = {}) {
+  async function text(name: string, input = {}) {
     const tool = tools.get(`factory_${name}`)!;
     const result = await tool.execute('id', tool.parameters.parse(input), undefined, undefined, { cwd: worktree });
-    if (name === 'review_source') return result.content[0]!.text;
-    const value = JSON.parse(result.content[0]!.text);
+    return result.content[0]!.text;
+  }
+  async function call(name: string, input = {}) {
+    const raw = await text(name, input);
+    if (name === 'review_source') return raw;
+    const value = JSON.parse(raw);
     if (process.env.SOFTWARE_FACTORY_REVIEW_START) expect(value.assignment).toBe(process.env.SOFTWARE_FACTORY_ASSIGNMENT_ID);
     return value.data;
   }
-  return { names: [...tools.keys()].sort(), hooks, call, cleaned: () => temporary && !existsSync(temporary) };
+  return { names: [...tools.keys()].sort(), hooks, call, text, cleaned: () => temporary && !existsSync(temporary) };
 }
 
 test('ticket startup checks its own active tools, not worker publication tools', () => {
@@ -151,8 +155,9 @@ test('reviewers publish only verdicts; evidence sources are exclusive', async ()
 });
 
 test('packet IDs read hashed paths and cite only evidence for the active dispatch', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'packet-'));
+  const tmp = mkdtempSync(join(tmpdir(), 'packet-'));
   try {
+    const root = join(tmp, 'long-directory/'.repeat(55));
     const name = `evidence/${'a'.repeat(64)}/test_wordcount.py`;
     const path = join(root, name);
     mkdirSync(join(root, 'evidence', 'a'.repeat(64)), { recursive: true });
@@ -165,15 +170,23 @@ test('packet IDs read hashed paths and cite only evidence for the active dispatc
     writeFileSync(policy, manifest);
     Object.assign(process.env, { SOFTWARE_FACTORY_REVIEW_MODE: 'fresh', SOFTWARE_FACTORY_AUDIT_MANIFEST: policy,
       SOFTWARE_FACTORY_AUDIT_SHA256: sha(manifest) });
-    const { call, hooks } = worker('reviewer', pin, root, [
+    const { call, hooks, text } = worker('reviewer', pin, root, [
       { kind: 'requirements', path: join(root, 'requirement') },
       { kind: 'current_evidence', path, purpose: 'Predecessor abc (red): baseline' },
     ]);
     hooks.get('before_agent_start')!({}, {});
     const read = () => call('review_source', { source: 'S2' });
     await expect(read()).rejects.toThrow('context');
-    const context = await call('assignment_context');
-    expect(context.review_sources[1].id).toBe('S2');
+    const raw = await text('assignment_context');
+    const visible = raw.split('\n').map(line => line.slice(0, 768)).join('\n');
+    const listing = visible.slice(0, visible.indexOf('"delivery_root"'));
+    expect(listing).toContain('"S1"');
+    expect(listing).toContain('"S2"');
+    expect(listing).toContain('"current_evidence"');
+    expect(listing).toContain('Predecessor abc (red): baseline');
+    const context = JSON.parse(raw).data;
+    expect(context.delivery_root).toBe(root);
+    expect(context.review_sources[1]).toMatchObject({ id: 'S2', path });
     expect(await read()).toBe(`[S2 | Predecessor abc (red): baseline]\n${body}`);
     await expect(call('review_source', { source: 'S1' })).rejects.toThrow('Not a current');
     const cite = (id: string) => call('submit_verdict', { body, verdict: 'APPROVED', evidence_refs: [id], evidence_not_applicable: '' });
@@ -182,7 +195,7 @@ test('packet IDs read hashed paths and cite only evidence for the active dispatc
     process.env.SOFTWARE_FACTORY_DISPATCH = '/next';
     await expect(read()).rejects.toThrow('context');
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true });
   }
 });
 
