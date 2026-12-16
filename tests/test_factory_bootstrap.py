@@ -1,13 +1,13 @@
 import json
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
 
 import yaml
 
+import factory_process
 from test_factory_cli import FACTORY, project
 
 
@@ -61,7 +61,7 @@ class FactoryBootstrapTest(unittest.TestCase):
             before = self.snapshot(self.base)
         prefix = [sys.executable, '-c', INTERRUPT, fault] if fault else []
         location = [] if '--reuse-root' in options else ['--workspace', workspace or self.workspace]
-        result = subprocess.run(
+        result = factory_process.run(
             [*prefix, FACTORY, '--root', self.root, 'project', action, slug, '--key', key,
              '--name', name, *location, *options],
             cwd=self.base, capture_output=True, text=True, timeout=10,

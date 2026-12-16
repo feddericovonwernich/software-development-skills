@@ -9,6 +9,7 @@ import unittest
 
 import yaml
 
+import factory_process
 from test_factory_cli import FACTORY, project
 
 
@@ -54,7 +55,7 @@ class FactoryAllocationTest(unittest.TestCase):
         args.extend(self.authorized if flags is None else flags)
         if reject:
             before = self.snapshot()
-        result = subprocess.run([FACTORY, '--root', self.root, *args, *extra], cwd=self.root,
+        result = factory_process.run([FACTORY, '--root', self.root, *args, *extra], cwd=self.root,
                                 capture_output=True, text=True, timeout=10)
         report = json.loads(result.stdout)
         self.assertIs(report['ok'], not reject, report)
@@ -145,7 +146,7 @@ class FactoryAllocationTest(unittest.TestCase):
                                     (ready.replace('Counts missing', ''), ['--allow-pi'], 1),
                                     (ready.replace('[x]', '[ ]', 1), ['--allow-pi'], 1)]:
             path.write_text(text)
-            result = subprocess.run([*validate, *flags], capture_output=True)
+            result = factory_process.run([*validate, *flags], capture_output=True)
             self.assertEqual(result.returncode, status, result.stdout)
 
     def test_counter_patch_preserves_comments_flow_style_crlf_and_body(self):

@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import test_verify_exercise
+import factory_process
 from verification import acceptance, delivery, exercise as ex, live, orphan
 
 
@@ -13,6 +14,7 @@ class OrphanTest(unittest.TestCase):
     command = test_verify_exercise.ExerciseTest.command
 
     def setUp(self):
+        self.enterContext(factory_process.routed(delivery))
         test_verify_exercise.ExerciseTest.setUp(self)
         self.enterContext(patch.dict(os.environ, HERDR_ENV='1', HERDR_PANE_ID='w1:p1', HERDR_WORKSPACE_ID='w1'))
         self.m = self.command('create', candidate='HEAD', mode='qualification', scenario='orphan',

@@ -6,6 +6,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
+import factory_process
 import test_factory_round
 import test_factory_run_layout as layout
 from test_factory_cli import FACTORY
@@ -36,7 +37,7 @@ class CoordinatorJournalTest(unittest.TestCase):
         self.reconcile = ('journal', 'reconcile', self.ticket, '--attempt', '1')
 
     def save(self, destination, *args):
-        proc = subprocess.run([FACTORY, '--root', self.root, *args], capture_output=True, timeout=10)
+        proc = factory_process.run([FACTORY, '--root', self.root, *args], capture_output=True, timeout=10)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         destination.write_bytes(proc.stdout)
         return json.loads(proc.stdout)['data']

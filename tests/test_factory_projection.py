@@ -1,9 +1,9 @@
 import json
 from pathlib import Path
-import subprocess
 import tempfile
 import unittest
 
+import factory_process
 from test_factory_cli import FACTORY, project
 
 
@@ -25,7 +25,7 @@ class FactoryProjectionTest(unittest.TestCase):
     def report(self, action, *lines, status=0):
         pages = self.root / 'raw pages.ndjson'
         pages.write_text('\n'.join(lines) + '\n')
-        result = subprocess.run(
+        result = factory_process.run(
             [FACTORY, '--root', self.root, 'telemetry', action, '--run', 'r-test', '--pages', pages],
             cwd=self.root, capture_output=True, text=True, timeout=10,
         )

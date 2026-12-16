@@ -1,10 +1,10 @@
 import json
 import os
 from pathlib import Path
-import subprocess
 import unittest
 from unittest.mock import patch
 
+import factory_process
 import test_factory_closure
 from test_factory_handoff import digest, metadata
 import test_factory_round
@@ -37,7 +37,7 @@ class ReplacementTest(unittest.TestCase):
         self.addCleanup(env.stop)
 
     def reconcile(self, dispatch, handoff):
-        proc = subprocess.run([test_factory_round.FACTORY, '--root', self.root, 'assignment', 'reconcile-ticket', self.index,
+        proc = factory_process.run([test_factory_round.FACTORY, '--root', self.root, 'assignment', 'reconcile-ticket', self.index,
                                'run-2', 'DEM-T-001', '--attempt', str(handoff['attempt']),
                                '--dispatch-sha256', digest(dispatch), '--outcome-sha256', handoff['outcome_sha256']],
                               capture_output=True, timeout=10)

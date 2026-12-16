@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import factory_process
 from test_factory_cli import FACTORY
 
 
@@ -14,7 +15,7 @@ class FactoryRoundTest(unittest.TestCase):
     def factory(self, *args, status=0, violation=None):
         if args[:2] == ('dispatch', 'prepare') and '--prerequisite' not in args:
             args += ('--prerequisite', 'ac1')
-        result = subprocess.run([FACTORY, '--root', self.root, *args], cwd=self.root,
+        result = factory_process.run([FACTORY, '--root', self.root, *args], cwd=self.root,
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, status, result.stdout + result.stderr)
         report = json.loads(result.stdout)

@@ -40,6 +40,8 @@ bash -n bin/software-factory-omp
 
 `python3 tests/run.py` finds the same tests as `python3 -m unittest discover -s tests -p 'test_*.py'`, which still works for a serial run.
 
+Tests call the CLI through `tests/factory_process.py`: `factory_process.run` behaves like `subprocess.run` but runs `bin/factory` (or an installed copy) inside the test process, which is several times faster. Use it for new CLI calls. Keep real processes where the process is the subject: concurrency races, crash injection and the entry-point tests in `test_factory_cli.py` and the installer tests. Calls from other threads already use real processes. `FACTORY_TESTS_SUBPROCESS=1 python3 tests/run.py` runs every call as a real process to cross-check both modes.
+
 The installer test for native skill discovery uses OMP when available. The extension tests require its Bun dependencies; install them with `bun install --cwd extensions/factory-trace --frozen-lockfile --ignore-scripts` if needed.
 
 ## Operational boundaries

@@ -1,7 +1,7 @@
 import json
-import subprocess
 import unittest
 
+import factory_process
 from test_factory_cli import FACTORY
 import test_factory_vault
 
@@ -13,7 +13,7 @@ class FactoryTransitionTest(unittest.TestCase):
 
     def transition(self, target, reason, *flags, error=None):
         before = self.snapshot()
-        result = subprocess.run(
+        result = factory_process.run(
             [FACTORY, '--root', self.root, 'ticket', 'transition', 'demo', 'DEM-T-001',
              '--to', target, '--reason', reason, *flags],
             cwd=self.base, capture_output=True, text=True, timeout=10,
@@ -90,7 +90,7 @@ class FactoryTransitionTest(unittest.TestCase):
             with self.subTest(value=value):
                 text = original.replace('status: Ready', 'status: ' + value)
                 self.ticket.write_bytes(text.replace('\n', '\r\n').encode())
-                result = subprocess.run([FACTORY, '--root', self.root, 'ticket', 'transition', 'demo',
+                result = factory_process.run([FACTORY, '--root', self.root, 'ticket', 'transition', 'demo',
                                          'DEM-T-001', '--to', 'In Progress', '--preflight', '--authorize',
                                          '--reason', 'Start'], capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stdout)

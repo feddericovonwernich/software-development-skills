@@ -4,12 +4,14 @@ from pathlib import Path
 import tempfile
 import unittest
 
+import factory_process
 from verification import delivery, interruption, legacy, review_fixture, review_recovery
 from verification.exercise import build, git
 
 
 class ReviewFixtureTest(unittest.TestCase):
     def setUp(self):
+        self.enterContext(factory_process.routed(delivery))
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.project = Path(folder) / 'planning checkout'
         self.project.mkdir()
