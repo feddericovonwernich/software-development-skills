@@ -171,6 +171,13 @@ Each entry gives:
 - **Incident:** moving code to `src/`, resources to `resources/` and the maintenance skills to `.agent/skills/` in #79 broke 25 relative links in `AGENTS.md`, `README.md` and the moved skills, where `main` had none. Nothing failed; agents following those links would have found nothing.
 - **Comply:** point the link at the file's current location, relative to the linking file.
 
+### programs-by-current-path
+- **Scope:** code
+- **Added:** #80, 2026-12-16
+- **Prevents:** naming a factory program by its old `bin/<program>` path in documentation read only by people and agents working on this repository (`AGENTS.md`, `README.md`, `.agent/`). The program must be named `src/bin/<program>` (run from this checkout) or `.software-factory/bin/<program>` (an installation). Shipped skills, which describe installations, are not checked.
+- **Incident:** after #79 moved the programs to `src/bin/`, the verification skill still told agents to run `bin/factory-verify controlled`. That path no longer exists, and `relative-links-resolve` cannot see it because it is a command, not a link.
+- **Comply:** write `src/bin/<program>` for commands run from this checkout and `.software-factory/bin/<program>` for installations.
+
 ## Retired
 
 None yet.

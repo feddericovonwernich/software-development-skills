@@ -160,6 +160,18 @@ class RepositoryRulesTest(unittest.TestCase):
                  for path, line, _ in repository.relative_links_resolve(self.context)]
         self.assertEqual(found, [('.agent/skills/a/SKILL.md', 1), ('AGENTS.md', 2)])
 
+    def test_programs_by_current_path(self):
+        shutil.copy2(rules.ROOT / 'src/bin/factory-verify', self.root / 'src/bin/factory-verify')
+        (self.root / 'AGENTS.md').write_text('Run `src/bin/factory-verify`, `./.software-factory/bin/factory`.\n'
+                                             'Then `bin/factory-verify controlled` and ./bin/factory --root x.\n'
+                                             'Keep `bin/factorylib/` and `bin/factory-models.json` history.\n')
+        (self.root / '.agent/skills/a').mkdir()
+        (self.root / '.agent/skills/a/SKILL.md').write_text('v=bin/factory-verify\n')
+        (self.root / 'resources/skills/software-development/b.md').write_text('`bin/factory` in an installation\n')
+        found = [(Path(path).relative_to(self.root).as_posix(), line)
+                 for path, line, _ in repository.programs_by_current_path(self.context)]
+        self.assertEqual(found, [('.agent/skills/a/SKILL.md', 1), ('AGENTS.md', 2), ('AGENTS.md', 2)])
+
     def test_bin_holds_programs(self):
         (self.root / 'src/bin/omp-fresh.yml').write_text('')
         (self.root / 'src/bin/helpers').mkdir()

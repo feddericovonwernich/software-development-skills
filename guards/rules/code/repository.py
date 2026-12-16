@@ -158,6 +158,29 @@ def relative_links_resolve(context):
                                          'at the new location, relative to this file')
 
 
+# Documentation read only by people and agents working on this repository, where a program is run
+# from its source path or named by its installed one.
+REPOSITORY_DOCS = ('AGENTS.md', 'README.md', '.agent/**/*.md')
+PATH_PREFIXES = ('src/', '.software-factory/')
+
+
+def programs_by_current_path(context):
+    """Repository documentation names factory programs as src/bin/<program> or .software-factory/bin/<program>."""
+    programs = {path.name for path in (context.root / 'src/bin').iterdir()
+                if path.is_file() and os.access(path, os.X_OK)} if (context.root / 'src/bin').is_dir() else set()
+    if not programs:
+        return
+    mention = re.compile(r'(?<![\w-])((?:\S*?/)?)bin/(' + '|'.join(sorted(map(re.escape, programs))) + r')(?![\w-])')
+    paths = sorted({path for pattern in REPOSITORY_DOCS for path in context.root.glob(pattern)})
+    for path in paths:
+        for number, line in enumerate(path.read_text(errors='replace').splitlines(), 1):
+            for match in mention.finditer(line):
+                if not match.group(1).endswith(PATH_PREFIXES):
+                    yield path, number, (f'names bin/{match.group(2)}, which moved: write src/bin/{match.group(2)} to '
+                                         f'run it from this checkout, or .software-factory/bin/{match.group(2)} for '
+                                         'an installation')
+
+
 RULES = (
     Rule('source-layout', 'code', 'top-level folders besides src/, resources/, tests/ and guards/; unshipped '
          'files in resources/; repository-only skills among shipped ones', source_layout),
@@ -167,6 +190,8 @@ RULES = (
          'in .omp/skills/', agent_skills_discoverable),
     Rule('relative-links-resolve', 'code', 'relative Markdown links to files or folders that do not exist',
          relative_links_resolve),
+    Rule('programs-by-current-path', 'code', 'factory programs named by their old bin/ path in repository '
+         'documentation', programs_by_current_path),
     Rule('bin-holds-programs', 'code', 'configuration and other non-executable files in src/bin/', bin_holds_programs),
     Rule('docs-are-installed-guides', 'code', 'documents in resources/docs/ that the installer does not ship',
          docs_are_installed_guides),
