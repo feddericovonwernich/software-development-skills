@@ -1,10 +1,10 @@
-"""Rules checked on test sources before any test runs.
+"""Rules on test sources, checked before any test runs.
 
-Each rule takes a parsed source file and yields (line, message) for every
-breach. To add a rule, write a function and list it in RULES.
+Each rule takes one parsed test file and yields (line, message) for every breach.
 """
 import ast
-from pathlib import Path
+
+from .._rule import Rule, per_file
 
 
 def no_sleeping(tree):
@@ -52,15 +52,14 @@ def _injects_mock(decorator):
         keyword.arg == 'new' for keyword in decorator.keywords)
 
 
-RULES = (no_sleeping, installs_use_the_working_tree, helpers_are_not_named_test)
+def _tests(context):
+    return context.test_sources()
 
 
-def check(suites, rules=RULES):
-    """Every breach in the test sources of these directories, as 'file:line: message'."""
-    problems = []
-    for suite in suites:
-        for path in sorted(Path(suite).glob('*.py')):
-            tree = ast.parse(path.read_text(), filename=str(path))
-            for rule in rules:
-                problems += [f'{path}:{line}: {message}' for line, message in rule(tree)]
-    return problems
+RULES = (
+    Rule('no-sleep', 'tests', 'time.sleep in tests', per_file(_tests, no_sleeping)),
+    Rule('install-working-tree', 'tests', "installing candidate='HEAD' instead of worktree.revision()",
+         per_file(_tests, installs_use_the_working_tree)),
+    Rule('no-test-named-helpers', 'tests', 'helper methods named test* that unittest would run as tests',
+         per_file(_tests, helpers_are_not_named_test)),
+)

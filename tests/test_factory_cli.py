@@ -1,5 +1,4 @@
 import argparse
-import ast
 import importlib.machinery
 import importlib.util
 import json
@@ -12,7 +11,7 @@ from unittest.mock import patch
 
 import yaml
 
-from testkit.rules import process_policy
+from guards.rules.tests import process_policy
 
 
 FACTORY = Path(__file__).resolve().parents[1] / 'bin/factory'
@@ -165,29 +164,9 @@ class FactoryRecordsTest(unittest.TestCase):
                 'factoryBuild': 'unknown', 'factorySourceRevision': revision})
 
 
-class FactoryLayoutTest(unittest.TestCase):
-    """Keep factorylib navigable: shared foundations at the top, commands in domain packages."""
-
-    LIB = FACTORY.parent / 'factorylib'
-    FOUNDATIONS = {'__init__', 'commands', 'core', '_layout', '_records'}
-
-    def test_top_level_holds_only_shared_foundations(self):
-        self.assertEqual({path.stem for path in self.LIB.glob('*.py')}, self.FOUNDATIONS)
-
-    def test_every_public_domain_module_is_a_command_named_after_it(self):
-        modules = {f'{path.parent.name}.{path.stem}' for path in self.LIB.glob('*/*.py')
-                   if not path.stem.startswith('_')}
-        with patch.object(sys, 'path', [str(FACTORY.parent), *sys.path]):
-            from factorylib.commands import COMMANDS
-        self.assertEqual(set(COMMANDS.values()), modules)
-        for name, module in COMMANDS.items():
-            self.assertEqual(module.rpartition('.')[2], name)
-
+class FactoryHomeTest(unittest.TestCase):
     def test_factory_files_resolve_from_core_home(self):
-        # Module depth changes when code moves between packages; only core may anchor HOME.
-        anchored = [path.relative_to(self.LIB).as_posix() for path in self.LIB.rglob('*.py')
-                    if '__file__' in path.read_text() and path.name != 'core.py']
-        self.assertEqual(anchored, [])
+        # guards/rules/code/layout.py keeps every other module from anchoring paths on __file__.
         with patch.object(sys, 'path', [str(FACTORY.parent), *sys.path]):
             from factorylib.core import HOME
             from factorylib.recovery.retry import _upgrade_model
@@ -250,25 +229,9 @@ class FactoryStartupTest(unittest.TestCase):
                 else:
                     self.assertEqual(vars(cli.parse(argv)), expected)
 
-    def test_authority_handler_references_resolve(self):
-        source = FACTORY.parent / 'factorylib/delivery/_authority.py'
-        calls = [node for node in ast.walk(ast.parse(source.read_text()))
-                 if isinstance(node, ast.Call) and getattr(node.func, 'id', None) == '_is']
-        self.assertGreater(len(calls), 5)
-        with patch.object(sys, 'path', [str(FACTORY.parent), *sys.path]):
-            for call in calls:
-                module, *names = (arg.value for arg in call.args[1:])
-                loaded = importlib.import_module(f'factorylib.{module}')
-                for name in names:
-                    with self.subTest(handler=f'{module}.{name}'):
-                        self.assertTrue(callable(getattr(loaded, name, None)))
-
 
 class FactoryValidationPassTest(unittest.TestCase):
     """A command shares Git membership observations; every lock holder takes them again."""
-
-    # Locked sections here never resolve a run layout, so they have nothing to re-take.
-    NO_LAYOUT_LOCKS = {'planning/_allocate.py', 'planning/_bootstrap.py'}
 
     def setUp(self):
         self.enterContext(patch.object(sys, 'path', [str(FACTORY.parent), *sys.path]))
@@ -311,22 +274,3 @@ class FactoryValidationPassTest(unittest.TestCase):
                     self.assertIsNotNone(inside)
                     self.assertNotIn(('checkout', 'root'), inside)
                 self.assertIn(('checkout', 'root'), self.checked.get())
-
-    def test_every_lock_that_can_resolve_a_layout_opens_a_pass(self):
-        lib = FACTORY.parent / 'factorylib'
-        missing = []
-        for path in sorted(lib.rglob('*.py')):
-            relative = path.relative_to(lib).as_posix()
-            for function in ast.walk(ast.parse(path.read_text())):
-                if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    continue
-                calls = {ast.unparse(node.func) for node in ast.walk(function) if isinstance(node, ast.Call)}
-                if 'fcntl.flock' in calls and 'validation_pass' not in calls and relative not in self.NO_LAYOUT_LOCKS:
-                    unlocks_only = all('LOCK_UN' in ast.unparse(node) for node in ast.walk(function)
-                                       if isinstance(node, ast.Call) and ast.unparse(node.func) == 'fcntl.flock')
-                    if not unlocks_only:
-                        missing.append(f'{relative}:{function.lineno} {function.name}')
-        self.assertEqual(missing, [], 'Open validation_pass() after acquiring the lock')
-        for relative in self.NO_LAYOUT_LOCKS:
-            source = (lib / relative).read_text()
-            self.assertNotIn('layout', source, f'{relative} now resolves layouts; open a pass after its lock')

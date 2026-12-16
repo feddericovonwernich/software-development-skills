@@ -2,5 +2,5 @@
 /.sdlc/verifications/
 /verification/__pycache__/
 /extensions/factory-trace/node_modules/
-/testkit/.durations.json
+/guards/.durations.json
 __pycache__/

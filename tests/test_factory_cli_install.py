@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import unittest
 
-from testkit.rules import process_policy
+from guards.rules.tests import process_policy
 
 
 REPO = Path(__file__).resolve().parents[1]

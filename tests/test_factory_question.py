@@ -5,7 +5,7 @@ import unittest
 
 import yaml
 
-from testkit.rules import process_policy
+from guards.rules.tests import process_policy
 import test_factory_handoff as handoff
 import test_factory_round
 import test_factory_run_layout as layout

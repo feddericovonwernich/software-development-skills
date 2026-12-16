@@ -8,7 +8,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from testkit.rules import process_policy
+from guards.rules.tests import process_policy
 import test_factory_cli
 import test_factory_journal
 from test_factory_continuity import bind

@@ -7,7 +7,7 @@ import sys
 import yaml
 
 import factory_process
-from testkit.rules import process_policy
+from guards.rules.tests import process_policy
 from test_factory_handoff import HandoffFixture, digest, metadata
 from test_factory_cli import FACTORY
 from test_factory_vault import TICKET, INTAKE, ticket_project

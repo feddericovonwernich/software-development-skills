@@ -21,18 +21,23 @@ Before changing the factory or diagnosing a blocker, read the [Software Factory 
   - The top level holds only shared foundations: `core.py` (results, failures, `HOME`), `_layout.py` and `_records.py`. Resolve factory files from `core.HOME`, not `__file__` depth. Installed updaters require `factorylib/core.py` to stay at this path.
 - [Closure checks](docs/factory-closure.md) and [handoff records](docs/factory-records.md) are installed under `.software-factory/docs/`. Structural success never substitutes for judgment or authorization.
 - `tests/`: Python CLI, workflow, installation and wrapper tests. Extension tests and the review report (`report.ts`) live in `extensions/factory-trace/`.
+- `guards/`: deterministic rules that keep slop out of tests and factory code, the runner that enforces them, and [their history](guards/HISTORY.md).
 
 ## Decision ownership gate
 
 Before designing a workflow transition and independently before approving changes to authority, recovery, eligibility or publication, load [decision-ownership-review](skills/factory-maintenance/decision-ownership-review/SKILL.md). Include its verdict and equivalent-input evidence in the review. Resolve competing policy implementations before approval.
 
+## Deterministic guards
+
+On all work in this repository, keep [deterministic-guards](skills/factory-maintenance/deterministic-guards/SKILL.md) in mind. When you fix slop, an agent-made pattern a machine could have refused, add a guard rule in `guards/rules/` in the same change and record it in [guards/HISTORY.md](guards/HISTORY.md). Never weaken or bypass a guard to make a change pass.
+
 ## Checks
 
-From the source root with Python 3.11+ and PyYAML, run the checks relevant to the changed files. `testkit/run.py` runs the Python tests in parallel, slowest first; pass words to run only tests whose id contains one (a file, class or test name):
+From the source root with Python 3.11+ and PyYAML, run the checks relevant to the changed files. `guards/run.py` checks the guard rules, then runs the Python tests in parallel, slowest first; pass words to run only tests whose id contains one (a file, class or test name):
 
 ```sh
-python3 testkit/run.py
-python3 testkit/run.py test_factory_ticket closure
+python3 guards/run.py
+python3 guards/run.py test_factory_ticket closure
 bash -n bin/start-software-factory
 bash -n bin/software-factory-omp
 (cd extensions/factory-trace && bun test)
@@ -40,19 +45,13 @@ bash -n bin/software-factory-omp
 
 CI (`.github/workflows/tests.yml`) runs the same checks on every pull request and every push to `main`, on Python 3.11 and 3.12.
 
-`tests/` holds the tests of the factory itself; `python3 -m unittest discover -s tests -p 'test_*.py'` still runs them serially, without the rules below. `testkit/` holds the tooling around them: the runner, the rules every test must follow (`testkit/rules/`) and the tests of that tooling (`testkit/tests/`). A new rule about how tests are written goes in `testkit/rules/`, never in `tests/`.
+`tests/` holds the tests of the factory itself; `python3 -m unittest discover -s tests -p 'test_*.py'` still runs them serially, without the guards. `guards/` holds every deterministic rule and its tooling: the runner, the rules (`guards/rules/tests/` for how tests are written, `guards/rules/code/` for factory code), their tests (`guards/tests/`) and [their history](guards/HISTORY.md). A breach fails the run, names the rule and says how to comply. The rules tests most often meet:
 
-### Test-suite rules
+- No real `bin/factory` processes. Call the CLI through `tests/factory_process.py`: `factory_process.run` behaves like `subprocess.run` but runs `bin/factory` (or an installed copy) inside the test process, several times faster, and `factory_process.routed(module)` sends a helper module's calls through it. Calls from other threads already use real processes. Where the process is the subject, declare it with `@process_policy.real_processes(reason)`, for `entry-point`, `concurrency`, `crash-injection` or `equivalence`.
+- No installed `herdr`, `omp`, `docker`, `gh` or `curl`: put a stub first on `PATH` in a temporary directory, or declare `@process_policy.external_tools(name, reason=...)`.
+- At most 200 CLI calls per test, or a declared `@process_policy.cli_budget(calls, reason=...)`.
 
-`testkit/run.py` enforces these deterministically; a breach fails the run with the fix in the message.
-
-- Before any test runs, `testkit/rules/static.py` checks the test sources: no sleeping (wait for the condition), upgrade fixtures install `worktree.revision()`, never `HEAD`, and no helper method that takes arguments has a name starting with `test` (unittest would run it as a test).
-- While each test runs, `testkit/rules/process_policy.py` counts what it starts:
-  - No real `bin/factory` processes. Call the CLI through `tests/factory_process.py`: `factory_process.run` behaves like `subprocess.run` but runs `bin/factory` (or an installed copy) inside the test process, several times faster, and `factory_process.routed(module)` sends a helper module's calls through it. Calls from other threads already use real processes. Where the process is the subject, declare it with `@process_policy.real_processes(reason)`, for `entry-point`, `concurrency`, `crash-injection` or `equivalence`.
-  - No installed `herdr`, `omp`, `docker`, `gh` or `curl`: put a stub first on `PATH` in a temporary directory, or declare `@process_policy.external_tools(name, reason=...)`.
-  - At most 200 CLI calls per test, or a declared `@process_policy.cli_budget(calls, reason=...)`.
-
-Declarations go on the test method or its class (`from testkit.rules import process_policy`). `FACTORY_TESTS_SUBPROCESS=1 python3 testkit/run.py` runs every call as a real process to cross-check both modes.
+Declarations go on the test method or its class (`from guards.rules.tests import process_policy`). `FACTORY_TESTS_SUBPROCESS=1 python3 guards/run.py` runs every call as a real process to cross-check both modes.
 
 The installer test for native skill discovery uses OMP when available. The extension tests require its Bun dependencies; install them with `bun install --cwd extensions/factory-trace --frozen-lockfile --ignore-scripts` if needed.
 
