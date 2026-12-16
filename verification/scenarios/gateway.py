@@ -3,7 +3,8 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
-from verification import delivery, ledger
+from verification import delivery
+from verification.scenarios import ledger
 
 VERSION = 'VF-040:2'
 SCRIPT = 'approvals.py'

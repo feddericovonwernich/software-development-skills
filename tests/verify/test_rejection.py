@@ -7,8 +7,9 @@ import unittest
 
 from support import closure
 from support import factory_process
-from verification import acceptance, delivery, live, rejection
+from verification import acceptance, delivery, live
 from verification.delivery import digest, note
+from verification.scenarios import rejection
 
 
 class RejectionTest(unittest.TestCase):

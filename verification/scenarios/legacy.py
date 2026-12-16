@@ -7,9 +7,10 @@ import sys
 import tarfile
 import tempfile
 
-from verification import (acceptance, delivery, executions, incremental, ledger, legacy_fixture, processes,
-                          qualify)
+from verification import acceptance, delivery, processes, qualify
 from verification.core import event
+from verification.fixtures import legacy_fixture
+from verification.scenarios import executions, incremental, ledger
 
 
 SCRIPT = 'counts.py'

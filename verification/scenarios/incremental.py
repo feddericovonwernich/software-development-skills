@@ -2,8 +2,9 @@
 import json
 from pathlib import Path
 
-from verification import delivery, gateway, ledger, live, qualify
-from verification.gateway import FILES, PROTECTED, SCRIPT, portable, replay
+from verification import delivery, live, qualify
+from verification.scenarios import gateway, ledger
+from verification.scenarios.gateway import FILES, PROTECTED, SCRIPT, portable, replay
 
 VERSION = 'VF-058:1'
 

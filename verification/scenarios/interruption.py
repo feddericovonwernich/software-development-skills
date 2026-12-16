@@ -12,7 +12,7 @@ import subprocess
 
 from verification import delivery, live, processes
 from verification.core import event
-from verification.feature import FILES, SCRIPT
+from verification.scenarios.feature import FILES, SCRIPT
 
 VERSION = 'VF-005:1'
 CASES = (

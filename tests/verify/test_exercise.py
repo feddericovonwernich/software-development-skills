@@ -3,9 +3,10 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import unittest
 from unittest.mock import patch
 
-from support import worktree
+from support import ROOT, worktree
 from support.exercise import ExerciseFixture
 from verification import exercise as ex
 from verification.core import event
@@ -204,3 +205,12 @@ for line in sys.stdin:
         event(self.run, 'started')
         with self.assertRaisesRegex(ValueError, 'non-PASS'):
             self.command('intervene', text='try a repair')
+
+
+class ToolingFingerprintTest(unittest.TestCase):
+    def test_fingerprint_covers_every_verifier_module(self):
+        files = set(ex.tooling_files())
+        modules = {path.resolve() for path in (ROOT / 'verification').rglob('*.py') if '__pycache__' not in path.parts}
+        self.assertGreater(len({p for p in modules if p.parent.name == 'scenarios'}), 10)
+        self.assertEqual(modules - {path.resolve() for path in files}, set())
+        self.assertIn((ROOT / 'bin/factory-verify').resolve(), {path.resolve() for path in files})

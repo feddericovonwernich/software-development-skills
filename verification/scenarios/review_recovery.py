@@ -10,9 +10,10 @@ import tempfile
 from types import SimpleNamespace
 from uuid import uuid4
 
-from verification import (delivery, executions, incremental, interruption, ledger, legacy, legacy_fixture, live,
-                          processes, qualify, rejection, review_fixture)
+from verification import delivery, live, processes, qualify
 from verification.core import event
+from verification.fixtures import legacy_fixture, review_fixture
+from verification.scenarios import executions, incremental, interruption, ledger, legacy, rejection
 
 
 HISTORICAL = ('review-boot', 'review-upgrade')

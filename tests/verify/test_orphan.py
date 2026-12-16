@@ -8,7 +8,8 @@ from unittest.mock import patch
 from support import exercise
 from support import factory_process
 from support import worktree
-from verification import acceptance, delivery, exercise as ex, live, orphan
+from verification import acceptance, delivery, exercise as ex, live
+from verification.scenarios import orphan
 
 
 class OrphanTest(unittest.TestCase):

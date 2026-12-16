@@ -10,9 +10,10 @@ import tempfile
 
 import yaml
 
-from verification import bugfix, delivery, live, processes
-from verification.bugfix import CASES, FILES, SCRIPT, reproduced
+from verification import delivery, live, processes
 from verification.core import event
+from verification.scenarios import bugfix
+from verification.scenarios.bugfix import CASES, FILES, SCRIPT, reproduced
 
 VERSION = 'VF-021:2'
 SLUG = 'csv-reports'

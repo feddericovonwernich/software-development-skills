@@ -8,8 +8,9 @@ import signal
 import subprocess
 from types import SimpleNamespace
 
-from verification import delivery, incremental, interruption, ledger, live, processes, qualify, wordcount
+from verification import delivery, live, processes, qualify
 from verification.core import event
+from verification.scenarios import incremental, interruption, ledger, wordcount
 
 
 def _scope():

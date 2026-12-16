@@ -6,7 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from verification import acceptance, wordcount
+from verification import acceptance
+from verification.scenarios import wordcount
 
 
 class WordcountAcceptanceTest(unittest.TestCase):

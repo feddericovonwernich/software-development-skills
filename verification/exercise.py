@@ -11,9 +11,10 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from verification import (acceptance, ambiguous, bugfix, executions, feature, gateway, incremental, interruption,
-                          ledger, legacy, orphan, rejection, reset, review_recovery, wordcount)
+from verification import acceptance
 from verification.core import event, events, now
+from verification.scenarios import (ambiguous, bugfix, executions, feature, gateway, incremental, interruption, ledger,
+                                    legacy, orphan, rejection, reset, review_recovery, wordcount)
 
 SCENARIOS = {'wordcount': wordcount, 'bugfix': bugfix, 'feature': feature, 'ledger': ledger, 'gateway': gateway,
              'incremental': incremental, 'reset': reset,
@@ -28,9 +29,14 @@ def git(root, *args):
     return subprocess.check_output(['git', '-C', root, *args], text=True).strip()
 
 
+def tooling_files():
+    """Every file that defines the verifier's behavior: its CLI, all its modules and its skill."""
+    return sorted([ROOT / 'bin/factory-verify', *Path(__file__).parent.rglob('*.py'), *SKILL.rglob('*.md')])
+
+
 def fingerprint():
     digest = hashlib.sha256()
-    for path in sorted([ROOT / 'bin/factory-verify', *Path(__file__).parent.glob('*.py'), *SKILL.rglob('*.md')]):
+    for path in tooling_files():
         digest.update(str(path.relative_to(ROOT)).encode() + b'\0')
         digest.update(hashlib.sha256(path.read_bytes()).digest())
     return digest.hexdigest()

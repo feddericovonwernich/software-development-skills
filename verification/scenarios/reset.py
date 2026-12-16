@@ -4,8 +4,9 @@ import json
 from pathlib import Path
 import re
 
-from verification import delivery, gateway, incremental, ledger
-from verification.gateway import SCRIPT, portable
+from verification import delivery
+from verification.scenarios import gateway, incremental, ledger
+from verification.scenarios.gateway import SCRIPT, portable
 
 VERSION = 'VF-059:1'
 PROTECTED = (*gateway.PROTECTED, 'compatibility.py')
