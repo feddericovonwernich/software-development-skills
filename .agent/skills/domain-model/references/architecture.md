@@ -1,0 +1,89 @@
+# Factory domain architecture
+
+The target design for `src/bin/factorylib` and the code that talks to it. [The domain-model skill](../SKILL.md) explains how to work with it. Until the migration below is finished, the code does not match this document. From migration step 3, the guards in `guards/rules/code/boundaries.py` hold the line in the meantime: today's crossings are listed there, and the list can only shrink.
+
+## Why
+
+The factory's rules are workflow decisions: does this submission count as progress, which reviewer may continue, may this ticket be blocked, is this retry budget spent. Today each CLI command opens the raw record files and works these answers out for itself. The same decision is computed at preparation, reservation, publication, validation, objective, continuity and in the native tools, and the copies drift. #71 and #63 are two of the results. #62 unified one decision without giving it a home, and #63 shows it drifting again.
+
+The fix is ownership. Every record type has one owner, every decision is computed by the owner of the facts it rests on, and everything else asks.
+
+## Layers
+
+From the inside out. A layer may import only the layers before it.
+
+1. **Kernel** (`kernel/`): results and failures, the run layout, hashing, one atomic publication primitive and one append-only store. No workflow knowledge.
+2. **Records**, one package per aggregate (`<aggregate>/records.py`): the only code that opens, parses, validates and writes that aggregate's files. It translates historical formats into the current model, so legacy branches stop at this edge. It returns typed records, never a raw frontmatter dict.
+3. **Model** (`<aggregate>/model.py`): the aggregate, its invariants and its **decisions**. Pure: it takes records and observations and returns values. It never touches the file system, Herdr, Git or the clock.
+4. **Application** (`commands/`): one module per CLI command. It loads aggregates through their packages, gathers observations through adapters, asks the model for a decision and carries it out. It holds no policy of its own.
+5. **Adapters** (`runtime/`): Herdr, Git, OMP sessions and telemetry. They report observations, such as whether a host is live, and perform effects. They decide nothing about the workflow.
+
+A decision returns one value with everything its consumers need, for example `Decision(action, reason, can_block, next=…)`. A command that needs a decision calls the owner; it never re-derives part of it, and it does not post-check the answer with a rule of its own.
+
+## Bounded contexts
+
+### Planning
+Projects, intakes, ticket notes, questions and project docs in the vault. Aggregates: **Project**, **Intake**, **Ticket** (readiness, transitions), **Question** (immutable questions and answers). Delivery uses Planning only through its package API, for example `planning.ticket.readiness(...)` or `planning.question.pending(...)`.
+
+### Delivery
+Everything between a ready ticket and its closure. Its aggregates, in dependency order (an aggregate may use the public API of those before it):
+
+1. **Assignment**: one unit of work for one writer. Owns the dispatch, launch claim, execution states, submission, outcome or verdict, receipt and settlement as one lifecycle: prepared → reserved → active → submitted → accepted, or → settled. Decisions: *may it launch*, *is it live*, *does this submission count as progress* (#71), *may it be settled*.
+2. **RetryBudget**: one per prerequisite. Owns the retry ledger and resets. Decisions: *is this attempt halted or exhausted*, *how does this disposition settle*, *what renewals are available*.
+3. **GateRound**: one review round of one gate. Owns the round ledger, binding, staged proof and the seats' verdicts (which are Assignments). Decisions: *which seats are needed*, *is the gate approved* (one definition), *is the staged proof complete* (checked before review is spent), *what is the next legal review route* for a missing, rejected or interrupted seat (#63).
+4. **TicketDelivery**: the aggregate root of one ticket's run. Owns the pin, brief, ownership, journal, holds and closure. Decisions: *what is the next action across its objectives*, *may the ticket be blocked, reset or transferred*, *is it closable*. It composes the decisions of the aggregates above; it does not recompute them.
+5. **Schedule**: the factory-level ownership lock and the eligibility of tickets to run side by side.
+
+### Runtime (adapters)
+Herdr panes and agents, Git, OMP session upgrades and telemetry. Observations go in, effects come out.
+
+### Native tools and scripts
+The OMP extension (`src/extensions/factory-trace/`) and the bash scripts are clients of the CLI. They pass context in and act on what the CLI returns. The CLI returns everything they would otherwise compute: seat and model, lane, record paths, review series and pair ids. Native code keeps only transport, last-moment target checks (the target changed under me) and presentation. One TypeScript client module spawns the CLI.
+
+## Current → target
+
+| Current | Target |
+|---|---|
+| `core.py`, `_layout.py`, `_records.py`, `delivery/_durable.py` | `kernel/` |
+| `planning/*` | `planning/` aggregates and their commands |
+| `delivery/dispatch.py`, `delivery/execution.py`, `handoffs/artifact.py`, `handoffs/_publication.py`, `handoffs/_submission.py`, `handoffs/handoff.py`, `handoffs/evidence.py`, `handoffs/feedback.py`, `recovery/_progress.py`, worker part of `recovery/continuity.py` | `delivery/assignment/` |
+| `recovery/retry.py`, `recovery/_reset.py`, settlement part of `recovery/objective.py` | `delivery/retry/` |
+| `delivery/round.py`, `review/binding.py`, `review/review.py`, `review/gate.py`, `review/_review_recovery.py`, `review/_review_approval.py`, review part of `recovery/objective.py` | `delivery/gate/` |
+| `delivery/run.py`, `delivery/journal.py`, `delivery/assignment.py`, `delivery/_authority.py`, `delivery/_approval.py`, `delivery/archive.py`, `recovery/hold.py`, `recovery/objective.py`, delivery and ticket parts of `recovery/continuity.py`, `recovery/_reconcile.py`, `recovery/recovery.py`, `recovery/_preserve.py`, `recovery/_legacy.py`, `review/closure.py`, `handoffs/_blocked.py` | `delivery/ticket/` |
+| `delivery/schedule.py` | `delivery/schedule/` |
+| `integrations/*` | `runtime/` |
+| command entry points of all of the above | `commands/` |
+
+`recovery/` and `handoffs/` disappear. They are stages of the lifecycle, not domains, and their rules belong to the aggregates whose state they read.
+
+## Rules the guards enforce
+
+Each has a ratchet today (a listed baseline that can only shrink) and becomes strict when its baseline is empty.
+
+- **Layer direction**: kernel ← records ← model ← application; adapters are imported only by the application layer.
+- **Aggregate privacy**: other packages import an aggregate's package (`delivery.gate`), never its modules (`delivery.gate.records`) or private names.
+- **Context direction**: Delivery may use Planning's API; Planning never imports Delivery. Within Delivery, aggregates follow the order above.
+- **Record ownership**: a record file (by name or suffix: `round.md`, `dispatch.md`, `*.launch.json`, `*.receipt.json`, `ticket-run.md` …) is opened only by its owning `records.py`. With every reader going through the owner, no other module has the facts to re-derive the owner's decisions.
+- **One write primitive**: records are written only through the kernel's publication and append-only store.
+- **Thin clients**: the extension and bash scripts contain no seat, lane, model routing, record-suffix or policy constants, and spawn the CLI only through the one client module.
+- **Decision equivalence**: `tests/decisions/` feeds the same records to every surface and requires the same answer. It starts as a characterization of today's answers, including the known disagreements, and each disagreement turns into an equality when its owner is in place.
+
+What stays with review, because no rule can decide it: whether a new rule belongs to the right aggregate, whether two similar-looking rules are really one policy, and which of two disagreeing answers is correct. Use [decision-ownership-review](../../decision-ownership-review/SKILL.md) for those.
+
+## Migration
+
+One step per pull request. Moves never change behaviour; behaviour changes never move code. Each step shrinks a baseline and leaves the suite green; behavioural steps end with a live VF-001.
+
+1. This design, the domain-model skill and an `AGENTS.md` pointer.
+2. Characterization tests in `tests/decisions/`: progress, review route, blockability, retry state. Add a family when a step reaches it, for example staged proof before review (#63) with GateRound.
+3. Ratchet guards in `guards/rules/code/boundaries.py`, with today's crossings as their baselines.
+4. Kernel and record repositories: round, dispatch, outcome and verdict, ticket run, launch and execution claims. Pure moves behind typed records.
+5. Assignment aggregate, with one progress decision (#71, EP-044).
+6. GateRound aggregate: seats, one approval, proof preflight, review route (#63, EP-039, EP-041, EP-042).
+7. RetryBudget, then TicketDelivery and Schedule. `recovery/` and `handoffs/` dissolve.
+8. Planning aggregates and the runtime adapters.
+9. The CLI returns what native code computes today; the extension gets one CLI client and loses its policy; the bash wrapper reads the seat from the CLI.
+10. Skills stop restating CLI algorithms and point at the command that decides.
+11. Every baseline empty; every boundary rule strict.
+
+Each step that unifies two disagreeing answers needs a decision-ownership review naming which answer is right, a regression for the losing input, and its characterization updated in the same change.
