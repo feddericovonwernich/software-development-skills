@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
 import test_verify_exercise
@@ -87,11 +88,29 @@ class ReviewRecoveryTest(unittest.TestCase):
         prompt = dict(type='message', id='original', message=dict(role='user', content='Factory review assignment a/1. /d/dispatch.md'))
         reply = dict(type='message', message=dict(role='assistant', content='APPROVED'))
         submit = dict(type='message', message=dict(role='toolResult', toolName='factory_submit_verdict', isError=False))
-        for rows, error in (([prompt, reply], 'submission'), ([dict(prompt, id='other'), submit], 'input'),
-                            ([prompt, submit, prompt], 'input')):
+        cell = dict(status='complete', exitCode=0, statusEvents=[dict(op='factory_submit_verdict', chars=446)])
+        result = dict(role='toolResult', toolName='eval', isError=False, details=dict(cells=[cell]))
+        nested = dict(type='message', message=result)
+
+        def check(*rows):
             transcript.write_text(''.join(json.dumps(row) + '\n' for row in [header, *rows]))
+            recovery._review_turn(self.folder, receipt)
+
+        check(prompt, submit)
+        check(prompt, nested)
+        for rows, error in (([prompt, reply], 'submission'), ([dict(prompt, id='other'), nested], 'input'),
+                            ([prompt, submit, prompt], 'input'), ([nested, prompt], 'submission')):
             with self.assertRaisesRegex(ValueError, error):
-                recovery._review_turn(self.folder, receipt)
+                check(*rows)
+        for change in (dict(role='assistant'), dict(isError=True), dict(toolName='bash'),
+                       dict(details=dict(cells=[dict(cell, status='failed')])),
+                       dict(details=dict(cells=[dict(cell, exitCode=1), dict(cell, statusEvents=[])])),
+                       dict(details=dict(cells=[dict(cell, exitCode=False)])),
+                       dict(details=dict(cells=[dict(cell, statusEvents=[dict(op='factory_assignment_context')])])),
+                       dict(details=dict(cells=[dict(cell, statusEvents=[], code='factory_submit_verdict()')]),
+                            content='factory_submit_verdict')):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'submission'):
+                check(prompt, dict(nested, message=dict(result, **change)))
 
     def test_named_reviewers_still_require_separate_dispatch_bound_sessions(self):
         seats = {}
@@ -143,6 +162,100 @@ class ReviewRecoveryTest(unittest.TestCase):
             note(path, assignments=rows, binding=binding)
             with self.assertRaisesRegex(ValueError, 'approval B'):
                 recovery._preserved(pin, tests)
+
+    def test_replacements_require_a_settled_blocker_and_verified_withdrawal(self):
+        root = self.folder / 'run'
+        control = root / 'review-control/series'
+        control.mkdir(parents=True)
+
+        def save(path, data):
+            path.write_text(json.dumps(data))
+            return delivery.digest(path)
+
+        common = dict(series='series', ticket='ticket', run='run', gate='tests', review_scope='ticket')
+        old = dict(common, host_start=str(control / 'start.json'), assignment_id='old', attempt='1',
+                   review_binding_id='before', round='2')
+        original = dict(assignment=old, session='lost', name='old', hostDigest='host',
+                        reservationDigest='reservation', verdictDigest='verdict')
+        save(control / 'old.1.settled.json', original)
+        b = dict(role='fresh-b', writer='fresh', attempt=1, dispatch=str(self.folder / 'fresh'),
+                 outcome=note(self.folder / 'b.md', status='COMPLETE', verdict='APPROVED', binding='fixed'))
+        b['outcome_sha256'] = delivery.digest(b['outcome'])
+        save(Path(b['dispatch'] + '.launch.json'), {})
+        info = {}
+        self.enterContext(patch.object(delivery, 'factory', side_effect=lambda cwd, cmd, verb, path: info[path]))
+
+        def replace(prior, n, verdict, *, session=None, binding='fixed', state='released', **changes):
+            folder = root / 'tests/review/contextual-a' / str(n)
+            folder.mkdir(parents=True, exist_ok=True)
+            dispatch = note(folder / 'dispatch.md', attempt=n)
+            row = dict(role='contextual-a', assignment=f'a{n}', writer=f'writer{n}', attempt=n, dispatch=dispatch,
+                       sha256=delivery.digest(dispatch), outcome=str(folder / 'verdict.md'))
+            if not verdict:
+                note(Path(dispatch + '.settled.md'), dispatch=dispatch, dispatch_sha256=row['sha256'],
+                     authorized=True, never_launched=True)
+                return row, None
+            note(Path(row['outcome']), verdict=verdict, status='BLOCKED' if verdict == 'BLOCKED' else 'COMPLETE',
+                 binding=binding)
+            row['outcome_sha256'] = delivery.digest(row['outcome'])
+            save(folder / 'verdict.md.receipt.json', dict(dispatch_sha256=row['sha256'], outcome_sha256=row['outcome_sha256']))
+            before = prior['assignment']
+            key = f"{before['assignment_id']}.{before['attempt']}"
+            start = control / (key + '.next.json')
+            assignment = dict(common, assignment_id=row['assignment'], attempt=str(n), round='3', review_binding_id=binding,
+                              name=row['writer'], dispatch=dispatch, verdict=row['outcome'], dispatch_digest=row['sha256'],
+                              host_start=str(start), restart_from=before['host_start'], restart_reason='pane_lost',
+                              review_token='token', preceding_assignment_id=before['assignment_id'], preceding_attempt=before['attempt'],
+                              preceding_host_digest=prior['hostDigest'], preceding_verdict_digest=prior['verdictDigest'],
+                              preceding_reservation_digest=prior['reservationDigest'],
+                              preceding_settlement_digest=delivery.digest(control / (key + '.settled.json')))
+            assignment.update(changes)
+            session = session or str(uuid4())
+            transcript = folder / 'review.jsonl'
+            transcript.write_text(''.join(json.dumps(entry) + '\n' for entry in (
+                dict(type='session', id=session, cwd=str(self.folder)),
+                dict(type='message', id='turn', message=dict(role='user', content=f'Factory review assignment a{n}/{n}. {dispatch}')),
+                dict(type='message', message=dict(role='toolResult', toolName='factory_submit_verdict', isError=False)))))
+            host = dict(name=row['writer'], session=session, sessionFile=str(transcript), pane=f'w1:p{n}', workspace='w1',
+                        reservationDigest=save(start, assignment), instance=dict(pid=10+n, scope='test', start='100'))
+            receipt = dict(host, assignment=assignment, hostDigest=save(Path(str(start) + '.host.json'), host),
+                           turn='turn', verdictDigest=row['outcome_sha256'])
+            save(control / f'a{n}.{n}.settled.json', receipt)
+            claim = save(Path(dispatch + '.launch.json'), dict(review_token='token'))
+            save(Path(dispatch + '.launch.host.json'), dict(pane=host['pane'], workspace='w1', id=session,
+                                                           claim_sha256=claim, dispatch_sha256=row['sha256']))
+            info[dispatch] = dict(state=state, role=row['role'], worktree=str(self.folder), writer=row['writer'],
+                                  assignment=row['assignment'], generation=n, binding=binding, execution_id=str(n),
+                                  claim_sha256=claim, dispatch_sha256=row['sha256'], outcome_sha256=row['outcome_sha256'])
+            save(Path(dispatch + '.execution.released.json'), info[dispatch])
+            return row, receipt
+
+        withdrawn, _ = replace(None, 2, None)
+
+        def check(verdict='BLOCKED', first=None, **last):
+            blocked, receipt = replace(original, 1, verdict, **(first or {}))
+            approved, _ = replace(receipt, 3, 'APPROVED', **last)
+            path = note(self.folder / 'round.md', assignments=[b, blocked, withdrawn, approved], round=3, binding='fixed')
+            pin = dict(round=path, candidate='fixed', boundary=dict(b=b))
+            review = recovery._preserved(pin, dict(path=path, binding='fixed'))
+            return recovery._successor(root, self.folder, original, review, historical_b=b)
+
+        proof = check()
+        self.assertEqual([step['execution_id'] for step in proof['blocked']], ['1'])
+        self.assertEqual(proof['execution_id'], '3')
+        for change in (dict(verdict='APPROVED'), dict(verdict='REQUEST_CHANGES'), dict(first=dict(binding='before')),
+                       dict(first=dict(state='active')), dict(preceding_settlement_digest='other'),
+                       dict(first=dict(session='same'), session='same'), dict(session='lost')):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                check(**change)
+        claim = Path(withdrawn['dispatch'] + '.launch.json')
+        save(claim, {})
+        with self.assertRaisesRegex(ValueError, 'conflicting'):
+            check()
+        claim.unlink()
+        Path(withdrawn['dispatch'] + '.settled.md').unlink()
+        with self.assertRaisesRegex(ValueError, 'settled replacements'):
+            check()
 
     def test_correct_wire_responses_do_not_excuse_the_pilot_duplicate_scan(self):
         pilot = rejection.FILES['pilot.py.txt']
