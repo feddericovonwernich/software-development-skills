@@ -27,6 +27,17 @@ POLICIES = {
     "obsidian-vault/tickets-system/REQUIREMENTS-CONSTITUTION.md",
     "obsidian-vault/tickets-system/TICKETS-CONSTITUTION.md",
 }
+# Installations keep one flat layout. The repository is moving its code to src/ and its resources to
+# resources/; each runtime folder is read from whichever of its two source locations exists.
+SOURCES = {
+    "bin": "src/bin",
+    "deploy": "resources/deploy",
+    "docs": "resources/docs",
+    "extensions": "src/extensions",
+    "obsidian-vault": "resources/obsidian-vault",
+    "skills": "resources/skills",
+}
+SOURCE_FILES = {"resources/factory-models.json": "bin/factory-models.json"}
 
 
 class InstallError(Exception):
@@ -50,6 +61,33 @@ def selected(name):
             len(parts) == 4 and parts[:3] == ("obsidian-vault", "tickets-system", "templates") and parts[3].endswith(".md"))
 
 
+def runtime_name(name):
+    """The installed-layout name of a source file, whichever layout the source uses."""
+    if name in SOURCE_FILES:
+        return SOURCE_FILES[name]
+    for runtime, source in SOURCES.items():
+        if name.startswith(source + "/"):
+            return runtime + name[len(source):]
+    return name
+
+
+def source_bases(source):
+    """The directories and files of a source checkout that hold runtime assets."""
+    bases = set()
+    for runtime, moved in sorted(SOURCES.items()):
+        found = [base for base in (runtime, moved) if os.path.lexists(source / base)]
+        if len(found) > 1:
+            raise InstallError(f"Source holds both {runtime}/ and {moved}/")
+        bases.add(found[0] if found else runtime)
+    return bases | {name for name in SOURCE_FILES if os.path.lexists(source / name)}
+
+
+def source_root():
+    """The checkout this installer came from: bin/'s parent, or src/'s parent once code lives in src/."""
+    root = Path(__file__).absolute().parent.parent
+    return root.parent if root.name == "src" and not os.path.lexists(root / "skills") else root
+
+
 def destination(name):
     return ".software-factory/" + name if name.split("/", 1)[0] in RUNTIME else name
 
@@ -59,8 +97,15 @@ def raise_os_error(error):
 
 
 def local_files(source, bases):
+    seen = set()
     for base in sorted(bases):
         root = source / base
+        if base in SOURCE_FILES and not root.is_symlink() and root.is_file():
+            if SOURCE_FILES[base] in seen:
+                raise InstallError(f"Duplicate source file: {SOURCE_FILES[base]}")
+            seen.add(SOURCE_FILES[base])
+            yield destination(SOURCE_FILES[base]), (root.read_bytes(), stat.S_IMODE(root.stat().st_mode) & 0o777)
+            continue
         if root.is_symlink() or not root.is_dir():
             raise InstallError(f"Missing or unsafe source directory: {root}")
         for directory, dirs, names in os.walk(root, followlinks=False, onerror=raise_os_error):
@@ -70,16 +115,20 @@ def local_files(source, bases):
                     raise InstallError(f"Source contains a symlink: {Path(directory) / d}")
             for filename in names:
                 path = Path(directory) / filename
-                name = path.relative_to(source).as_posix()
+                name = runtime_name(path.relative_to(source).as_posix())
                 if not selected(name):
                     continue
                 if path.is_symlink() or not path.is_file():
                     raise InstallError(f"Unsafe source file: {path}")
+                if name in seen:
+                    raise InstallError(f"Duplicate source file: {name}")
+                seen.add(name)
                 yield destination(name), (path.read_bytes(), stat.S_IMODE(path.stat().st_mode) & 0o777)
 
 
 def archive_files(archive):
     files = {}
+    bases = set()
     with zipfile.ZipFile(io.BytesIO(archive)) as z:
         for entry in z.infolist():
             parts = PurePosixPath(entry.filename).parts
@@ -87,9 +136,12 @@ def archive_files(archive):
                 continue
             if any(p in (".", "..") for p in parts) or entry.filename.startswith("/") or "\\" in entry.filename:
                 raise InstallError("Unsafe path in source archive")
-            name = "/".join(parts[1:])
+            original = "/".join(parts[1:])
+            name = runtime_name(original)
             if not selected(name):
                 continue
+            if original not in SOURCE_FILES:
+                bases.add(original.split("/", 1)[0] if original == name else "moved:" + name.split("/", 1)[0])
             mode = entry.external_attr >> 16
             if stat.S_ISLNK(mode) or (stat.S_IFMT(mode) and not stat.S_ISREG(mode)):
                 raise InstallError(f"Unsafe archived file: {name}")
@@ -97,6 +149,9 @@ def archive_files(archive):
             if dest in files:
                 raise InstallError(f"Duplicate archived file: {name}")
             files[dest] = (z.read(entry), stat.S_IMODE(mode) or 0o644)
+    for runtime, moved in SOURCES.items():
+        if {runtime, "moved:" + runtime} <= bases:
+            raise InstallError(f"Source archive holds both {runtime}/ and {moved}/")
     return files
 
 
@@ -107,7 +162,7 @@ def runtime_files(files):
 def snapshot(source):
     if source is not None:
         source = Path(source).absolute()
-        files = dict(local_files(source, RUNTIME | {"obsidian-vault"}))
+        files = dict(local_files(source, source_bases(source)))
         revision = None  # Local tracking refs cannot attest to what GitHub served.
     else:
         try:
@@ -341,7 +396,7 @@ def main():
             return 0
         if (root / ".software-factory").exists() or (root / ".software-factory").is_symlink():
             raise InstallError("Factory directory exists without a valid installation manifest")
-        source = args.source or str(Path(__file__).absolute().parent.parent)
+        source = args.source or str(source_root())
         files, revision = snapshot(source)
         preserve_vault(root, files, {})
         apply(root, files, {"files": {}}, revision)

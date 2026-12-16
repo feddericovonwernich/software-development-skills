@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import pty
+import runpy
 import subprocess
 import tempfile
 import unittest
@@ -165,6 +166,58 @@ esac
         variant, revision = self.command(updater, 'build-id', '--with-source').stdout.split()
         self.assertNotEqual(variant, before[0])
         self.assertEqual(revision, 'unknown')
+
+    def relayout(self, source, *, resources=True):
+        """Rearrange a copy of the source into the src/ and resources/ layout, fully or code first."""
+        moves = {'bin': 'src/bin', 'extensions': 'src/extensions', 'verification': 'src/verification'}
+        if resources:
+            moves.update({'bin/factory-models.json': 'resources/factory-models.json',
+                          'deploy': 'resources/deploy', 'docs': 'resources/docs',
+                          'obsidian-vault': 'resources/obsidian-vault', 'skills': 'resources/skills'})
+        moved = self.root / source
+        shutil.copytree(self.source, moved)
+        for old in sorted(moves, key=lambda name: -name.count('/')):
+            (moved / moves[old]).parent.mkdir(parents=True, exist_ok=True)
+            (moved / old).rename(moved / moves[old])
+        return moved
+
+    def installed(self, target):
+        manifest = json.loads((target / '.software-factory/.install-manifest.json').read_text())
+        return manifest['files']
+
+    def test_source_layouts_install_the_same_runtime(self):
+        self.install()
+        expected = self.installed(self.target)
+        self.assertIn('.software-factory/bin/factory-models.json', expected)
+        for name, resources in (('code moved', False), ('all moved', True)):
+            with self.subTest(name):
+                source = self.relayout(name, resources=resources)
+                target = self.root / (name + ' project')
+                target.mkdir()
+                result = self.command(source / 'src/bin/install-software-factory', 'install', target)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.installed(target), expected)
+                result = self.command(self.factory / 'bin/install-software-factory', 'update', '--check', '--source', source)
+                self.assertEqual((result.returncode, result.stdout), (0, 'Software factory is up to date.\n'), result.stderr)
+
+    def test_source_holding_both_layouts_is_refused(self):
+        source = self.relayout('both layouts')
+        (source / 'skills/software-development/stray').mkdir(parents=True)
+        (source / 'skills/software-development/stray/SKILL.md').write_text('Left behind by a move\n')
+        target = self.root / 'both project'
+        target.mkdir()
+        result = self.command(source / 'src/bin/install-software-factory', 'install', target)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Source holds both skills/ and resources/skills/', result.stderr)
+        self.assertFalse((target / '.software-factory').exists())
+        archive = self.root / 'both.zip'
+        with zipfile.ZipFile(archive, 'w') as package:
+            for path in source.rglob('*'):
+                if path.is_file() and 'node_modules' not in path.parts:
+                    package.write(path, Path('fixture') / path.relative_to(source))
+        installer = runpy.run_path(str(source / 'src/bin/install-software-factory'))
+        with self.assertRaisesRegex(installer['InstallError'], 'both skills/ and resources/skills/'):
+            installer['archive_files'](archive.read_bytes())
 
     def test_update_adds_and_removes_skill_links(self):
         self.install()
