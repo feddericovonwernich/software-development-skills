@@ -1,0 +1,8 @@
+# Architecture decision records
+
+Decisions about the factory's domain model ([architecture](../references/architecture.md)), one file each, numbered in order. Write one when you choose between options that a reviewer could reasonably have chosen differently: settling a divergence between two surfaces, placing a rule, or bending the design to a constraint.
+
+Each record gives its status, the date, the context, the options with their tradeoffs, the decision, and its consequences. Records are append-only: to change a decision, write a new record that supersedes the old one and mark the old one `Superseded by ADR-NNN`.
+
+- [ADR-001](ADR-001-incremental-domain-model.md): Move to the domain model incrementally behind ratchets
+- [ADR-002](ADR-002-kernel-stays-at-the-top.md): The kernel stays at the top of factorylib
