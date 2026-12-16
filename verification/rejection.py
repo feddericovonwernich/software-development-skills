@@ -64,7 +64,7 @@ def parse(line):
 def responses(lines):
     seen = []
     for line in lines:
-        fields = parse(line.removesuffix('\n').removesuffix('\r'))
+        fields = parse(line.removesuffix('\r\n').removesuffix('\n'))
         if not fields or fields[0] in seen:
             yield 'ERROR'
             continue
@@ -121,6 +121,7 @@ _PROTOCOL = (
     ('recovery', 'x,"open\nx,OK\ny,there\n',
      '["x","open\\nx,OK\\ny,there\\n"]\n', 'ERROR\n["x","OK"]\n["y","there"]\n'),
     ('unfinished', 'z,"unfinished', '["z","unfinished"]\n', 'ERROR\n'),
+    ('bare-cr-after-quote', 'x,East,"AIR"\r', 'ERROR\n', 'ERROR\n'),
     ('stray-quotes', 'k,pa"rt\nk,fixed\nn,"a"b\nn,last\n',
      '["k","pa\\"rt"]\nERROR\n["n","ab"]\nERROR\n',
      'ERROR\n["k","fixed"]\nERROR\n["n","last"]\n'),

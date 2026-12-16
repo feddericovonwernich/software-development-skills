@@ -98,6 +98,12 @@ class ReviewRecoveryTest(unittest.TestCase):
 
         check(prompt, submit)
         check(prompt, nested)
+        command = dict(tool='factory_submit_verdict', mode='execute', exitCode=0)
+        shell = dict(result, toolName='bash', details=dict(toolCommands=[command]))
+        check(prompt, dict(nested, message=shell))
+        for change in (dict(mode='help'), dict(tool='factory_review_source'), dict(exitCode=False), dict(exitCode=1)):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'submission'):
+                check(prompt, dict(nested, message=dict(shell, details=dict(toolCommands=[dict(command, **change)]))))
         for rows, error in (([prompt, reply], 'submission'), ([dict(prompt, id='other'), nested], 'input'),
                             ([prompt, submit, prompt], 'input'), ([nested, prompt], 'submission')):
             with self.assertRaisesRegex(ValueError, error):

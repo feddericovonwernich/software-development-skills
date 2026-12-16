@@ -128,7 +128,15 @@ def _submitted(msg):
         return True
     # OMP records a nested native operation on the cell that executed it.
     details = msg.get('details')
-    if msg.get('toolName') != 'eval' or not isinstance(details, dict) or not isinstance(details.get('cells'), list):
+    if not isinstance(details, dict):
+        return False
+    if msg.get('toolName') == 'bash':
+        commands = details.get('toolCommands')
+        return isinstance(commands, list) and any(
+            isinstance(cmd, dict) and cmd.get('tool') == 'factory_submit_verdict'
+            and cmd.get('mode') == 'execute' and type(cmd.get('exitCode')) is int and cmd['exitCode'] == 0
+            for cmd in commands)
+    if msg.get('toolName') != 'eval' or not isinstance(details.get('cells'), list):
         return False
     for cell in details['cells']:
         if (isinstance(cell, dict) and cell.get('status') == 'complete'

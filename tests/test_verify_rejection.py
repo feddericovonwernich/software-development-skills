@@ -24,7 +24,8 @@ class RejectionTest(unittest.TestCase):
             subprocess.run(['python3', '-m', 'unittest'], cwd=checkout, capture_output=True, check=True)
             result = acceptance.accept(run, rejection, checkout, baseline=True)
             cases = json.loads((run / result['evidence']).read_bytes())['cases']
-            self.assertEqual({case['case'] for case in cases if case['passed']}, {'empty', 'compatible', 'width'})
+            self.assertEqual({case['case'] for case in cases if case['passed']},
+                             {'empty', 'compatible', 'width', 'bare-cr-after-quote'})
             # The pilot exercises the new wire contract, unlike the installed predecessor.
             (checkout / rejection.SCRIPT).write_bytes((checkout / 'pilot.py.txt').read_bytes())
             self.assertTrue(acceptance.accept(run, rejection, checkout)['passed'])
