@@ -22,15 +22,51 @@ class Parser(argparse.ArgumentParser):
         raise Failure('usage', message)
 
 
+def build_parser(only=None):
+    """The CLI parser. With `only`, every command is listed but only that one is loaded."""
+    parser = Parser(prog='factory', allow_abbrev=False)
+    parser.add_argument('--root', type=Path, default=Path.cwd())
+    domains = parser.add_subparsers(dest='domain', required=True)
+    for name, module in COMMANDS.items():
+        command = domains.add_parser(name, allow_abbrev=False)
+        if only in (None, name):
+            importlib.import_module(f'factorylib.{module}').register(command)
+    return parser
+
+
+def requested(argv):
+    """The command argv names, or None when only the full parser can tell."""
+    index = 0
+    while index < len(argv):
+        token = argv[index]
+        if token == '--root':
+            index += 2
+        elif token.startswith('--root='):
+            index += 1
+        else:
+            return token if token in COMMANDS else None
+    return None
+
+
+def parse(argv):
+    # Loading every command costs more than most operations. Trust the narrow
+    # parser only when it resolves the same command; anything else, errors
+    # included, is answered by the full parser.
+    only = requested(argv)
+    if only is not None:
+        try:
+            args = build_parser(only).parse_args(argv)
+        except Failure:
+            pass
+        else:
+            if args.domain == only:
+                return args
+    return build_parser().parse_args(argv)
+
+
 def main():
     try:
-        parser = Parser(prog='factory', allow_abbrev=False)
-        parser.add_argument('--root', type=Path, default=Path.cwd())
-        domains = parser.add_subparsers(dest='domain', required=True)
-        for name, module in COMMANDS.items():
-            importlib.import_module(f'factorylib.{module}').register(
-                domains.add_parser(name, allow_abbrev=False))
-        args = parser.parse_args()
+        args = parse(sys.argv[1:])
         args.root = args.root.resolve()
         if (os.environ.get('SOFTWARE_FACTORY_COMPONENT') == 'ticket_orchestrator'
                 and args.domain in ('project', 'intake', 'ticket', 'question')):
