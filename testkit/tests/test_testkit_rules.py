@@ -82,6 +82,35 @@ class StaticRulesTest(unittest.TestCase):
             git('rev-parse', 'HEAD')
         '''), [2])
 
+    def test_helpers_are_not_named_test(self):
+        self.assertEqual(self.breaches(static.helpers_are_not_named_test, '''
+            class Cases:
+                def test_plain(self):
+                    pass
+
+                def tested(self, inputs):
+                    pass
+
+                def test_with_star(self, *args):
+                    pass
+
+                def with_inputs(self, inputs):
+                    pass
+
+                @patch.dict(os.environ, A='1')
+                @patch.object(module, 'name')
+                @mock.patch('module.other')
+                def test_patched(self, name, other):
+                    pass
+
+                @patch.object(module, 'name', 'replacement')
+                def test_replaced(self, extra):
+                    pass
+
+            def test_module_function(inputs):
+                pass
+        '''), [6, 9, 22])
+
     def test_check_reports_file_and_line(self):
         suite = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (suite / 'test_waits.py').write_text('import time\n\ntime.sleep(1)\n')

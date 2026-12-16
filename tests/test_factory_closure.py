@@ -39,13 +39,28 @@ class FactoryClosureTest(HandoffFixture):
                   'artifact': [self.artifacts[revision]], 'evidence': [evidence]}
         return inputs, evidence
 
+    def with_test_file(self, bound):
+        """Inputs whose approved tests are test_summary.py, not the product copy the evidence records.
+
+        The factory protects files matching the approved test artifact from the implementation, so a
+        tests round that approves a copy of `summary` would forbid the implementation it precedes.
+        """
+        inputs, evidence = bound
+        return {**inputs, 'artifact': [*inputs['artifact'], self.test_file],
+                'technical_artifact': self.test_file['path']}, evidence
+
     def corrected(self, name, revision=None):
         bound, evidence = self.bind(name, revision or self.head, f'{name}: setup, baseline and verification repeated\n')
         bound['artifact'] = [self.retain(name + '.diff', f'{name}: assert the empty result is zero\n')]
         return bound, evidence
 
+    # The fixture's own inputs, written beside the product: Git ignores them, as a real
+    # checkout ignores orchestration scratch, so they never count as product progress.
+    SCRATCH = ('*.log', '*.json', '*.diff', 'verification*.md')
+
     def setUp(self):
         super().setUp()
+        (self.root / '.git/info/exclude').write_text(''.join(pattern + '\n' for pattern in self.SCRATCH))
         self.artifacts = {}
         self.originals = {}
         self.reports = 0
@@ -681,10 +696,15 @@ class FactoryClosureTest(HandoffFixture):
             binding = self.factory('binding', 'inspect', self.record, manifest)['binding']
             fields = metadata(path)
             item, = fields['assignments']
+            # The former CLI's publication receipt pinned the dispatch and verdict it wrote.
+            receipt = Path(item['outcome'] + '.receipt.json')
+            pinned = receipt.read_text().replace(old['binding'], binding)
             for key, checksum in [('dispatch', 'sha256'), ('outcome', 'outcome_sha256')]:
                 original = Path(item[key])
                 original.write_text(original.read_text().replace(old['binding'], binding))
+                pinned = pinned.replace(item[checksum], digest(original))
                 item[checksum] = digest(original)
+            receipt.write_text(pinned)
             fields['binding'] = old['binding'] = binding
             path.write_text('---\n' + yaml.safe_dump(fields) + '---\n')
             retained = path.read_bytes()
@@ -823,7 +843,7 @@ class FactoryClosureTest(HandoffFixture):
         setup = self.retain('setup.log', 'Predecessor ready')
         before[0]['evidence'].extend([self.retain('copy.log', 'Original fails new assertion'), setup])
         before[0]['proof'] = {**self.baseline_proof(before[1]), 'baseline_setup_evidence': setup['path']}
-        tests = self.review('tests', inputs=before)
+        tests = self.review('tests', inputs=self.with_test_file(before))
         copied = self.retain('current.log', 'Original fails new assertion')
         inputs, log = self.bind('red', self.head, 'Candidate checks passed')
         inputs['proof'] = dict(setup_evidence=log['path'], behavior_evidence=copied['path'],
@@ -873,7 +893,7 @@ class FactoryClosureTest(HandoffFixture):
         ticket, _ = self.tracked('Delivery', 'DEM-T-001')
         self.base = self.head
         before = self.bind('before', self.base, 'Pre-change count missing')
-        rounds = [self.review('architecture', inputs=before), self.review('tests', inputs=before)]
+        rounds = [self.review('architecture', inputs=before), self.review('tests', inputs=self.with_test_file(before))]
         self.head = self.commit_summary('Display zero for empty runs\n')
         inputs, log = self.bind('offline', self.head, 'Setup and count passed')
         replay = self.retain('demo.log', f'{self.head}: displayed zero')
@@ -1061,7 +1081,7 @@ class FactoryClosureTest(HandoffFixture):
     def test_staged_green_requires_current_setup_and_behavior_before_next_slice(self):
         self.review('architecture')
         self.review('tests', 'plan')
-        self.review('tests', 'slice-01', inputs=self.bind('before', self.base, 'Expected RED'))
+        self.review('tests', 'slice-01', inputs=self.with_test_file(self.bind('before', self.base, 'Expected RED')))
         rejected = self.bind('rejected', self.first, 'Setup passed; result incorrect')
         self.review('code', 'slice-01', inputs=rejected, verdict='REQUEST_CHANGES')
         current, log = self.bind('replacement', self.head, 'Setup passed; empty result correct')
@@ -1331,12 +1351,13 @@ class FactoryClosureTest(HandoffFixture):
         self.factory('dispatch', 'reserve', d['dispatch'], '--digest', d['sha256'], status=1)
         self.assertFalse(Path(d['dispatch'] + '.launch.json').exists())
 
-    def code_dispatch(self, number, writer='worker', status=0, prerequisite='compile', role='author'):
+    def code_dispatch(self, number, writer='worker', status=0, prerequisite='compile', role='author', violation=None):
         path = self.factory('round', 'create', self.record, 'code', str(number),
                             '--decision', 'Implement', '--binding', 'a' * 64)['round']
         return self.factory('dispatch', 'prepare', path, role, '--assignment', f'writer-{number}',
                             '--attempt', str(number), '--writer', writer, '--body', self.root / 'body.md',
-                            '--prerequisite', prerequisite, status=status)
+                            '--prerequisite', prerequisite, status=int(bool(status or violation)),
+                            violation=violation)
 
     def test_unchanged_correction_blocks_gate_production_and_staged_switch(self):
         self.review('architecture')
@@ -1710,8 +1731,10 @@ class FactoryClosureTest(HandoffFixture):
         win = next(i for i, report in enumerate(reports) if report['ok'])
         self.assertEqual(reports[1-win]['violations'][0]['code'], 'outcome_missing')
         self.assertEqual(len(list(self.delivery.rglob('*.launch.json'))), 1)
-        self.factory(*reserve(self.code_dispatch(3, role='fixer')), status=1, violation='outcome_missing')
-        self.factory(*reserve(self.code_dispatch(4, prerequisite='unrelated')))
+        # A gate scope has one implementation objective: no further producer, even for another
+        # prerequisite, is prepared while a launched one is pending.
+        self.code_dispatch(3, role='fixer', violation='objective_pending')
+        self.code_dispatch(4, prerequisite='unrelated', violation='objective_pending')
         self.factory('dispatch', 'settle', dispatches[win]['dispatch'], '--authorized', '--reason', 'Confirmed exited')
         self.factory(*reserve(dispatches[1-win]), status=1, violation='dispatch_stale')
         self.factory(*reserve(self.code_dispatch(5)))
@@ -1947,7 +1970,7 @@ class FactoryClosureTest(HandoffFixture):
     def test_only_resolvable_green_or_bound_snapshot_unlocks_next_slice(self):
         self.review('architecture')
         self.review('tests', 'plan')
-        self.review('tests', 'slice-01', inputs=self.bind('red', self.base, 'Expected failure'))
+        self.review('tests', 'slice-01', inputs=self.with_test_file(self.bind('red', self.base, 'Expected failure')))
         candidate, log = self.bind('green', self.first, 'Setup and behavior passed')
         blob = subprocess.check_output(['git', 'rev-parse', 'HEAD:summary'], cwd=self.root, text=True).strip()
         for number, revision in enumerate(('f' * 40, blob), 2):
@@ -1961,7 +1984,9 @@ class FactoryClosureTest(HandoffFixture):
         self.gate(good)
         before, evidence = self.bind('next', self.first, 'Snapshot loaded; expected failure')
         before['revision'] = good['revision']
-        self.gate(self.review('tests', 'slice-02', number=4, inputs=(before, evidence), reserve=True))
+        # The next slice starts from the approved snapshot, which the factory protects.
+        (self.root / 'summary').write_text('Show nonempty run counts\n')
+        self.gate(self.review('tests', 'slice-02', number=4, inputs=self.with_test_file((before, evidence)), reserve=True))
 
     def test_unplanned_slice_cannot_poison_plan_or_prevent_revision(self):
         self.review('architecture')

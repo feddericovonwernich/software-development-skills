@@ -38,13 +38,15 @@ bash -n bin/software-factory-omp
 (cd extensions/factory-trace && bun test)
 ```
 
+CI (`.github/workflows/tests.yml`) runs the same checks on every pull request and every push to `main`, on Python 3.11 and 3.12.
+
 `tests/` holds the tests of the factory itself; `python3 -m unittest discover -s tests -p 'test_*.py'` still runs them serially, without the rules below. `testkit/` holds the tooling around them: the runner, the rules every test must follow (`testkit/rules/`) and the tests of that tooling (`testkit/tests/`). A new rule about how tests are written goes in `testkit/rules/`, never in `tests/`.
 
 ### Test-suite rules
 
 `testkit/run.py` enforces these deterministically; a breach fails the run with the fix in the message.
 
-- Before any test runs, `testkit/rules/static.py` checks the test sources: no sleeping (wait for the condition), and upgrade fixtures install `worktree.revision()`, never `HEAD`.
+- Before any test runs, `testkit/rules/static.py` checks the test sources: no sleeping (wait for the condition), upgrade fixtures install `worktree.revision()`, never `HEAD`, and no helper method that takes arguments has a name starting with `test` (unittest would run it as a test).
 - While each test runs, `testkit/rules/process_policy.py` counts what it starts:
   - No real `bin/factory` processes. Call the CLI through `tests/factory_process.py`: `factory_process.run` behaves like `subprocess.run` but runs `bin/factory` (or an installed copy) inside the test process, several times faster, and `factory_process.routed(module)` sends a helper module's calls through it. Calls from other threads already use real processes. Where the process is the subject, declare it with `@process_policy.real_processes(reason)`, for `entry-point`, `concurrency`, `crash-injection` or `equivalence`.
   - No installed `herdr`, `omp`, `docker`, `gh` or `curl`: put a stub first on `PATH` in a temporary directory, or declare `@process_policy.external_tools(name, reason=...)`.
