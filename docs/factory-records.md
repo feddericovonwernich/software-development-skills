@@ -137,6 +137,22 @@ For example, give `dispatch prepare` this `--steps` file once, then keep the sam
 
 No path grants authority over protected inputs. Each step depends on all earlier steps. Use `continuity delivery RECORD` in the delivery checkout or `continuity factory RUN` in the planning checkout for read-only lifecycle observations. See the [recovery rules](../skills/software-development/sdlc-orchestrator/workflow.md#keep-the-objective-active) for settlement, repair and escalation.
 
+### Recover a contextual review
+
+For an unclaimed structured A assignment, `factory --root WORKTREE review resolve DISPATCH` reports the next action. `objective inspect RECORD` includes outstanding contextual seats under `reviewRecovery`, even when filtering by a different implementation prerequisite. A review hold does not spend implementation retries.
+
+- `start`, `continue`, `replace`: use the native `herdr_review_continue` tool with `dispatch` only. The installed launcher rechecks the decision when reserving. Continuation uses the verified original writer; replacement requires a new writer. If the assigned name conflicts, settle only a verified never-launched dispatch and prepare a higher attempt with the indicated identity. Never modify the original.
+- `wait`, `reconcile`, `hold`: wait for ongoing work or reconcile the indicated publication, identity or evidence. Escalate contradictions to the scheduling owner with the dispatch and reason. Never launch twice, assume that a reboot proves inactivity, or use a blocked handoff to dispose of an active claim.
+- `request_decision`: the scheduling owner runs `factory --root PLANNING_ROOT review inactivity-request RECORD DISPATCH`, checks the named predecessor and presents the exact `data.form` through native `ask`. Only after independent human confirmation use `review inactivity-apply RECORD DISPATCH --request SHA` in the same planning session. Resolve again. If confirmation is unavailable, name the pending decision explicitly when blocking. This attestation neither approves a review nor grants a retry. Historical evidence already covered by an applicable decision needs no duplicate approval.
+
+An unknown external effect still permits a blocked report, never another review launch. Publishing a ticket outcome invalidates pending inactivity requests. After blockage, reconcile the original handoff and [settle](#reconcile-attempts) any verified never-submitted dispatch before transfer; use historical writer reconciliation on the blocked pin, not a new launch under the previous owner.
+
+Keep Reviewer B's accepted original only for its exact candidate. A changed candidate requires a new binding and new independent reviews. A reminder after a missed publication grants no authority. After a repeated stop, reconcile the claim, release or retirement evidence, and any late publication. Only a verified, explicitly retired unpublished assignment can be replaced without a predecessor verdict. Use a fresh writer, never continue the retired host or submit a verdict for a reviewer.
+
+### Resume an unfinished ticket after an upgrade
+
+When a ticket execution has no published outcome, preserve the journal dispatch, worktree, retry ledger and all accepted work. A fresh scheduling owner uses `factory --root PLANNING_ROOT upgrade inspect DISPATCH`. For `stop_required`, have the operator confirm the exact idle original and stop only that session. Never close a workspace or assume a missing pane proves exit. Recheck after the update. On `resume` or `prompt` use `factory_resume_ticket` with just `dispatch`. On `reconcile_prompt` or a native `submitted` result observe the original operation; do not replay it. For `wait` or `hold` follow the reported reason. This is not permission to take over a live writer, alter history or start another implementation round.
+
 ### Reconcile writer authority
 
 For a managed ticket or worker, use the original dispatch and pinned delivery checkout. A reservation identifies one execution and generation for that assignment, attempt and scope. A pane is only an address: follow a move only when exactly one session matches the recorded identity and checkout. Never adopt a reused pane or a matching name.

@@ -80,6 +80,10 @@ On receipt run `factory --root PLANNING_ROOT journal inspect TICKET --attempt N 
 
 Keep the planning checkout on its planning branch after acceptance. Give the user the delivery checkout and commit for local replay. Switching the planning checkout to the product branch can hide the accepted Done ticket and make a finished delivery look Ready again.
 
+## Unfinished delivery after an upgrade
+
+An attempt without an accepted outcome is not a BLOCKED replacement. Use [unfinished ticket recovery](../../../docs/factory-records.md#resume-an-unfinished-ticket-after-an-upgrade) on the current journal dispatch. Never create another attempt just to reload an extension. For a pending reviewer decision use [review recovery](../../../docs/factory-records.md#recover-a-contextual-review); inactivity, retry renewal and a verdict are separate decisions.
+
 ## Feedback and resume
 
 Give each assignment its own absolute ignored feedback path under `<planning-checkout>/.sdlc/orchestrations/<run-id>/feedback/`; create it only for observed friction. Keep feedback and links out of fresh-review inputs. On completion, blockage or resume use `factory --root PLANNING_ROOT feedback validate FEEDBACK_ROOT --assignments AUTHORIZED_JSON`. Its authorized assignment file is JSON with this shape; fill one entry per assigned writer, using exact recorded IDs and roles:

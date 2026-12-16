@@ -44,4 +44,4 @@ For example, keep plan approval in `tests/plan/round-01/`, then the first slice 
 
 ## Herdr transport for either example
 
-After preflight, write the original dispatch and record its attempt before launch. Use `herdr_spawn` for each fresh seat, and `herdr_review_continue` for A's next correction. A settled agent state alone is not approval. Resume by validating the exact expected original and repairing its index if needed; pause if submission is ambiguous.
+After preflight, prepare the original dispatch before launch. Use `herdr_spawn` for each fresh seat and `herdr_review_continue` with only the dispatch for A, including A's first assignment. A settled agent state alone is not approval. Resume by validating the exact expected original and repairing its index if needed; pause if submission is ambiguous.
