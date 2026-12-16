@@ -178,6 +178,34 @@ Each entry gives:
 - **Incident:** after #79 moved the programs to `src/bin/`, the verification skill still told agents to run `bin/factory-verify controlled`. That path no longer exists, and `relative-links-resolve` cannot see it because it is a command, not a link.
 - **Comply:** write `src/bin/<program>` for commands run from this checkout and `.software-factory/bin/<program>` for installations.
 
+### aggregate-privacy
+- **Scope:** code
+- **Added:** #83, 2026-12-16
+- **Prevents:** importing a module or name prefixed with `_` from another factorylib package, which couples a caller to another aggregate's internals so that its rules cannot change in one place.
+- **Incident:** the same workflow decisions were re-derived in every CLI stage, the native tools and the skills, and the copies drifted (#71, #63; #62 unified a decision without giving it an owner, and it drifted again). Every factorylib package imported every other. #82 moves the code to a domain model where each record and decision has one owner; this rule holds each boundary while it does.
+- **Comply:** import what the owning package exposes. If the caller needs a private rule, the decision belongs to the owner: add it to the owner's public API and call that. Until the migration is done the rule is a ratchet: `guards/baselines/aggregate-privacy.json` lists the crossings each file still has, the count must match exactly, and `guards/ratchet.py` (run in CI against the base branch) refuses a change that raises the total. When you remove a crossing, lower its entry (`python3 guards/ratchet.py main --write`).
+
+### layer-direction
+- **Scope:** code
+- **Added:** #83, 2026-12-16
+- **Prevents:** imports against the order kernel, planning, assignment, retry, gate, ticket, schedule, runtime adapters, commands; and runtime adapters that import anything but the kernel. Packages from before the model (`delivery`, `handoffs`, `review`, `recovery`, `integrations` at their top level) rank as application code, so nothing in the model may import them, and imports among them count.
+- **Incident:** the same workflow decisions were re-derived in every CLI stage, the native tools and the skills, and the copies drifted (#71, #63; #62 unified a decision without giving it an owner, and it drifted again). Every factorylib package imported every other. #82 moves the code to a domain model where each record and decision has one owner; this rule holds each boundary while it does.
+- **Comply:** move the rule the caller needs into the lower aggregate that owns its facts, or move the caller up. Adapters report observations and perform effects; the application layer passes them to the domain. Until the migration is done the rule is a ratchet: `guards/baselines/layer-direction.json` lists the crossings each file still has, the count must match exactly, and `guards/ratchet.py` (run in CI against the base branch) refuses a change that raises the total. When you remove a crossing, lower its entry (`python3 guards/ratchet.py main --write`).
+
+### records-through-repositories
+- **Scope:** code
+- **Added:** #83, 2026-12-16
+- **Prevents:** parsing record files (`load_note`, `json.loads`, `yaml` loads) outside a `records.py` repository or the kernel. Each record type gets one parser and validator, so every reader sees the same record.
+- **Incident:** the same workflow decisions were re-derived in every CLI stage, the native tools and the skills, and the copies drifted (#71, #63; #62 unified a decision without giving it an owner, and it drifted again). Every factorylib package imported every other. #82 moves the code to a domain model where each record and decision has one owner; this rule holds each boundary while it does.
+- **Comply:** read the record through its owning aggregate's `records.py`, adding the field or query there if it is missing. Until the migration is done the rule is a ratchet: `guards/baselines/records-through-repositories.json` lists the crossings each file still has, the count must match exactly, and `guards/ratchet.py` (run in CI against the base branch) refuses a change that raises the total. When you remove a crossing, lower its entry (`python3 guards/ratchet.py main --write`).
+
+### thin-native-clients
+- **Scope:** code
+- **Added:** #83, 2026-12-16
+- **Prevents:** the factory-trace extension and the bash scripts spawning the CLI outside `cli.ts`, or hard-coding workflow vocabulary: seats and roles, dispositions and verdicts, record file names and suffixes.
+- **Incident:** the same workflow decisions were re-derived in every CLI stage, the native tools and the skills, and the copies drifted (#71, #63; #62 unified a decision without giving it an owner, and it drifted again). Every factorylib package imported every other. #82 moves the code to a domain model where each record and decision has one owner; this rule holds each boundary while it does.
+- **Comply:** have the CLI return what native code needs (seat, model, lane, record paths, ids) and act on its answer. Spawn the CLI through the client module. Until the migration is done the rule is a ratchet: `guards/baselines/thin-native-clients.json` lists the crossings each file still has, the count must match exactly, and `guards/ratchet.py` (run in CI against the base branch) refuses a change that raises the total. When you remove a crossing, lower its entry (`python3 guards/ratchet.py main --write`).
+
 ## Retired
 
 None yet.
