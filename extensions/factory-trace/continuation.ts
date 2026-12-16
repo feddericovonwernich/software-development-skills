@@ -9,9 +9,11 @@ export type ReviewParams = {
   review_pair_id: string; review_binding_id: string; dispatch: string; verdict: string; audit_manifest?: string;
 };
 type Restart = { restart_reason: 'pane_lost' | 'owner_approved' | 'retired'; restart_approval_digest?: string };
-type Predecessor = { restart_from: string; preceding_reservation_digest: string; host_start: string; host_digest: string; session: string };
-type Reviewed = { preceding_verdict_digest: string; settlement_digest: string; retirement_digest?: never };
-type Retired = { retirement_digest: string; settlement_digest?: string; preceding_verdict_digest?: never };
+type Predecessor = { restart_from: string; preceding_reservation_digest: string; host_start: string };
+type Hosted = { host_digest: string; session: string; settlement_digest?: string };
+type Reviewed = Hosted & { preceding_verdict_digest: string; settlement_digest: string; retirement_digest?: never };
+type Unstarted = { unstarted: true; host_digest?: never; session?: never; settlement_digest?: never };
+type Retired = (Hosted | Unstarted) & { retirement_digest: string; preceding_verdict_digest?: never };
 export type ReviewDecision = { name: string; token: string } & ({ action: 'start' } |
   (Predecessor & (({ action: 'continue'; pane: string; session_file?: string } & Reviewed) |
     ({ action: 'replace' } & Restart & (Reviewed | Retired)))));
@@ -102,7 +104,12 @@ function checkPredecessor(root: string, previous: Reservation, a: Assignment) {
   }
   checkInputs(root, p);
   const receipt = settledPath(dir, p.assignment_id, p.attempt);
-  if (sha(fileIn(dir, hostPath(p.host_start))) !== a.preceding_host_digest ||
+  const hostChanged = a.preceding_host_digest
+    ? sha(fileIn(dir, hostPath(p.host_start))) !== a.preceding_host_digest
+    : !a.preceding_retirement_digest || p.host_start !== previous.path || !absent(hostPath(previous.path)) ||
+      !absent(closedPath(previous.path)) || !absent(`${previous.path}.invalidated`) ||
+      !absent(`${p.dispatch}.launch.host.json`) || !absent(`${p.dispatch}.execution.active.json`);
+  if (hostChanged ||
       (a.preceding_settlement_digest ? sha(fileIn(dir, receipt)) !== a.preceding_settlement_digest : !absent(receipt))) {
     throw new Error('Contextual predecessor host or settlement changed');
   }
@@ -182,8 +189,12 @@ export function reviewDecision(data: Record<string, unknown>, name: string): Rev
   if (data.name !== name || !isDigest(data.token)) incomplete();
   if (data.action !== 'start') {
     if (typeof data.restart_from !== 'string' || typeof data.host_start !== 'string' ||
-        typeof data.session !== 'string' || !id.test(data.session) ||
-        !isDigest(data.preceding_reservation_digest) || !isDigest(data.host_digest)) incomplete();
+        !isDigest(data.preceding_reservation_digest)) incomplete();
+    if (data.unstarted === true) {
+      if (data.restart_from !== data.host_start || data.retirement_digest === undefined ||
+          data.session !== undefined || data.host_digest !== undefined || data.settlement_digest !== undefined) incomplete();
+    } else if (data.unstarted !== undefined || typeof data.session !== 'string' || !id.test(data.session) ||
+        !isDigest(data.host_digest)) incomplete();
     if (data.retirement_digest === undefined) {
       if (!isDigest(data.preceding_verdict_digest) || !isDigest(data.settlement_digest)) incomplete();
     } else if (data.action !== 'replace' || !isDigest(data.retirement_digest) || data.preceding_verdict_digest !== undefined ||
@@ -238,6 +249,9 @@ export async function prepareReview(cwd: string, params: ReviewParams, decision:
     if (decision.action === 'continue' && !absent(`${a.host_start}.invalidated`)) {
       throw new Error('Contextual review session changed after reservation');
     }
+  }
+  if (decision.action !== 'continue' && (!absent(hostPath(path)) || !absent(closedPath(path)) || !absent(`${path}.invalidated`))) {
+    throw new Error('Contextual host slot already exists; reconcile before retrying');
   }
   // One exclusive successor, retained even if pane creation or prompt acceptance is ambiguous.
   return { path, assignment: a, digest: hash(reserve(path, a)) };

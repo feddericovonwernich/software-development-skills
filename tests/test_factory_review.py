@@ -69,7 +69,7 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
         return original
 
     def predecessor(self, *, managed=True, live=False, finish=True, prior_boot=False, journal=False,
-                    other_namespace=False, reused=False, attest_producer=False, offline=False):
+                    other_namespace=False, reused=False, attest_producer=False, offline=False, unstarted=False):
         if journal:
             self._journal()
         else:
@@ -99,7 +99,6 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
             Path(dispatch + '.launch.json').write_bytes(_native(dict(dispatch=dispatch, outcome=launch['outcome'],
                                                                      name=launch['name'], assignment=launch['assignment_id'])))
         self.launch = launch
-        self.claim, self.launch_host = bind(dispatch, self.pane, self.session)
         self.actor = dict(SOFTWARE_FACTORY_COMPONENT='worker', SOFTWARE_FACTORY_WORKER_NAME=launch['name'],
                           SOFTWARE_FACTORY_ASSIGNMENT_ID=launch['assignment_id'], SOFTWARE_FACTORY_DISPATCH=dispatch,
                           SOFTWARE_FACTORY_DELIVERY_RECORD=str(self.record), SOFTWARE_FACTORY_TICKET_ID=launch['ticket'],
@@ -121,6 +120,9 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
         if managed:
             assignment['review_token'] = first['token']
         self.start.write_bytes(_native(assignment))
+        if unstarted:
+            return
+        self.claim, self.launch_host = bind(dispatch, self.pane, self.session)
         boot = '00000000-0000-4000-8000-000000000001' if prior_boot else Path('/proc/sys/kernel/random/boot_id').read_text().strip()
         namespace = 'pid:[1]' if other_namespace else os.readlink('/proc/self/ns/pid')
         pid = os.getpid()
@@ -401,6 +403,62 @@ class ReviewTest(ReviewFixture):
         self.factory('dispatch', 'settle', dispatch, '--authorized', '--writer-inactive', '--reason', 'Never activated')
         self.resolve('start')
         self.assertFalse((self.delivery / 'review-control').exists())
+
+    def _retire_without_host(self, launch, attempt):
+        dispatch = launch['dispatch']
+        self.factory('execution', 'retire', dispatch, '--execution-id', launch['execution_id'],
+                     '--generation', str(launch['generation']), '--authorized', '--writer-inactive', '--reason', 'Stopped')
+        self.factory('dispatch', 'settle', dispatch, '--authorized', '--writer-inactive', '--reason', 'No publication')
+        self.current = self.factory('dispatch', 'prepare', self.review, 'contextual-a', '--assignment', f'retry-{attempt}',
+                                    '--writer', f'other-{attempt}', '--attempt', str(attempt), '--body', self.body)
+
+    def test_retired_hostless_start_and_replacement_keep_the_original_chain(self):
+        self.predecessor(unstarted=True)
+        self._retire_without_host(self.launch, 2)
+        decision = self.resolve('replace')
+        self.assertTrue(decision['unstarted'])
+        self.assertEqual(decision['preceding_reservation_digest'], digest(self.start))
+        self.assertNotIn('host_digest', decision)
+        self.assertNotIn('session', decision)
+        path = self.start.parent / 'review-first.1.next.json'
+        dispatch = self.launch['dispatch']
+        for conflict in (self.host, self.settled, path, Path(dispatch + '.launch.host.json'),
+                         Path(dispatch + '.execution.active.json'), Path(self.launch['verdict'] + '.receipt.json')):
+            with self.subTest(conflict=conflict):
+                conflict.write_bytes(b'{}')
+                self.resolve('hold')
+                self.reserve(decision, status=1)
+                self.assertEqual(conflict.read_bytes(), b'{}')
+                conflict.unlink()
+        with patch.dict(os.environ, SOFTWARE_FACTORY_EXECUTION_PROTOCOL='1'):
+            launch = self.reserve(decision)
+        assignment = json.loads(self.start.read_bytes())
+        assignment.update({key: launch[key] for key in ('name', 'assignment_id', 'attempt', 'dispatch', 'verdict', 'audit_manifest')},
+                          dispatch_digest=launch['sha256'], audit_digest=launch['audit_sha256'], review_token=decision['token'],
+                          preceding_assignment_id='review-first', preceding_attempt='1', host_start=str(path),
+                          preceding_reservation_digest=decision['preceding_reservation_digest'],
+                          preceding_retirement_digest=decision['retirement_digest'], restart_reason=decision['restart_reason'],
+                          restart_from=decision['restart_from'])
+        path.write_bytes(_native(assignment))
+        originals = {p: digest(p) for p in (self.start, path)}
+        self._retire_without_host(launch, 3)
+        workers = self.factory('continuity', 'delivery', self.record)['workers']
+        self.assertEqual([w['publication'] for w in workers if w['writer'] in ('context', launch['name'])],
+                         ['retired', 'retired'])
+        replacement = self.resolve('replace')
+        self.assertEqual(replacement['restart_from'], str(path))
+        self.assertEqual(replacement['preceding_reservation_digest'], originals[path])
+        self.reserve(replacement)
+        self.assertEqual({p: digest(p) for p in originals}, originals)
+        self.assertFalse(self.host.exists())
+
+    def test_retirement_after_activation_cannot_explain_a_missing_host(self):
+        self.predecessor(unstarted=True)
+        with patch.dict(os.environ, self.actor):
+            self.factory('execution', 'activate', self.launch['dispatch'])
+        self._retire_without_host(self.launch, 2)
+        self.resolve('hold')
+        self.factory('dispatch', 'reserve', self.current['dispatch'], '--digest', self.current['sha256'], status=1)
 
     def test_unpublished_retirement_requires_distinct_closed_evidence(self):
         self.predecessor(live=True, finish=False)

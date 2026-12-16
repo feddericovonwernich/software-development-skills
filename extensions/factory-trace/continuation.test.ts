@@ -216,6 +216,43 @@ test.each(['pane_lost', 'owner_approved'])('CLI replacement preserves originals 
   });
 });
 
+test('a retired unstarted reservation consumes its slot and rejects late host evidence', async () => {
+  const root = fixture();
+  const first = await start(assignment(root, 1, 'reviewer_a'));
+  const next = assignment(root, 2, 'replacement');
+  const { dispatch } = first.assignment;
+  writeFileSync(`${dispatch}.settled.md`, 'verified retirement');
+  const resolved = { action: 'replace', name: next.name, token: sha(next.dispatch), unstarted: true,
+    restart_from: first.path, host_start: first.path, preceding_reservation_digest: first.digest,
+    restart_reason: 'retired', retirement_digest: sha('verified retirement') };
+  for (const conflict of [{ unstarted: undefined }, { session }, { settlement_digest: sha('turn') }, { action: 'continue' }]) {
+    expect(() => reviewDecision({ ...resolved, ...conflict }, next.name)).toThrow('Incomplete');
+  }
+  const decision = reviewDecision(resolved, next.name);
+  const path = join(dirname(first.path), 'review-1.1.next.json');
+  for (const conflict of [`${first.path}.host.json`, `${dispatch}.launch.host.json`, `${dispatch}.execution.active.json`,
+                          `${first.path}.not-submitted.json`, `${path}.host.json`]) {
+    await expect(prepareReview(cwd, next, decision, async () => writeFileSync(conflict, '{}'))).rejects.toThrow('host');
+    expect(existsSync(path)).toBe(false);
+    rmSync(conflict);
+  }
+  const replacement = await prepareReview(cwd, next, decision, async () => {});
+  expect(replacement.path).toBe(path);
+  expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({ restart_from: first.path, host_start: path,
+    preceding_reservation_digest: first.digest, preceding_retirement_digest: resolved.retirement_digest });
+  await expect(prepareReview(cwd, next, decision, async () => {})).rejects.toThrow('already exists');
+  expect(sha(readFileSync(first.path, 'utf8'))).toBe(first.digest);
+  Object.assign(process.env, { SOFTWARE_FACTORY_REVIEW_START: path, SOFTWARE_FACTORY_REVIEW_SESSION: session,
+    SOFTWARE_FACTORY_WORKER_NAME: next.name, HERDR_PANE_ID: 'w1:p2' });
+  const { fire } = worker();
+  fire('session_start', {});
+  const input = { source: 'interactive', text: reviewPrompt(replacement.assignment) };
+  writeFileSync(`${first.path}.host.json`, '{}');
+  expect(fire('input', input)).toEqual([{ handled: true }]);
+  rmSync(`${first.path}.host.json`);
+  expect(fire('input', input)).toEqual([undefined]);
+});
+
 test.each([true, false])('unpublished retirement permits only a new host, native settlement present: %s', async settled => {
   const root = fixture();
   const first = await start(assignment(root, 1, 'reviewer_a'));

@@ -57,8 +57,10 @@ def _classifications(opened, workers, writers, current=None):
     return writers
 
 
-def closed(opened, workers):
-    return all(state not in ('held', 'legacy_unknown') for state in _classifications(opened, workers, {}).values())
+def closed(opened, workers, review_approvals):
+    # A review restart can resolve only its predecessor, never ticket transfer.
+    return all(state != 'held' and (state != 'legacy_unknown' or dispatch in review_approvals)
+               for dispatch, state in _classifications(opened, workers, {}).items())
 
 
 def project(opened, entry, view):
@@ -132,6 +134,17 @@ def inspect(args):
     opened = layout('open', str(args.record), '--worktree', args.root)
     try:
         entry = current(opened)
+        if 'handoff' not in entry and not Path(entry['outcome']).exists():
+            from .objective import review_actions
+            brief, _ = load_note(Path(opened['ticket_run']))
+            owner = assignment.ownership(opened, brief)[-1]
+            ticket = assignment.active_ticket(opened, owner)
+            journal._check_pin(ticket, entry)
+            if execution.state(entry['dispatch']) not in ('active', 'legacy'):
+                raise Failure('execution_held', 'Reconcile the assigned ticket execution before continuing')
+            return dict(action='active_delivery', record=opened['record'], reviewRecovery=list(review_actions(opened, brief)),
+                        reason='No ticket transfer is pending. Inspect objective actions on the current attempt. '
+                               'Do not require a BLOCKED handoff to recover a reviewer.')
         validate(opened, entry)
         return project(opened, entry, _runtime.snapshot())
     except (Failure, OSError) as exc:

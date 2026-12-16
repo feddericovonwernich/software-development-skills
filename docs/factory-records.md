@@ -141,6 +141,7 @@ No path grants authority over protected inputs. Each step depends on all earlier
 
 For an unclaimed structured A assignment, `factory --root WORKTREE review resolve DISPATCH` reports the next action. `objective inspect RECORD` includes outstanding contextual seats under `reviewRecovery`, even when filtering by a different implementation prerequisite. A review hold does not spend implementation retries.
 
+- `prepare`: B already approved this round and A has no pending dispatch. Prepare `contextual-a` on that round at the indicated attempt, then resolve its dispatch. Do not request inactivity confirmation or block the ticket merely because A has not been assigned.
 - `start`, `continue`, `replace`: use the native `herdr_review_continue` tool with `dispatch` only. The installed launcher rechecks the decision when reserving. Continuation uses the verified original writer; replacement requires a new writer. If the assigned name conflicts, settle only a verified never-launched dispatch and prepare a higher attempt with the indicated identity. Never modify the original.
 - `wait`, `reconcile`, `hold`: wait for ongoing work or reconcile the indicated publication, identity or evidence. Escalate contradictions to the scheduling owner with the dispatch and reason. Never launch twice, assume that a reboot proves inactivity, or use a blocked handoff to dispose of an active claim.
 - `request_decision`: the scheduling owner runs `factory --root PLANNING_ROOT review inactivity-request RECORD DISPATCH`, checks the named predecessor and presents the exact `data.form` through native `ask`. Only after independent human confirmation use `review inactivity-apply RECORD DISPATCH --request SHA` in the same planning session. Resolve again. If confirmation is unavailable, name the pending decision explicitly when blocking. This attestation neither approves a review nor grants a retry. Historical evidence already covered by an applicable decision needs no duplicate approval.
@@ -164,6 +165,7 @@ For a managed ticket or worker, use the original dispatch and pinned delivery ch
 
 `inspect` shows one writer; `reconcile` reads the delivery inventory without changing it. Check each writer and blocker, then follow `data.action` before replacement or renewal:
 
+- `active_delivery`: there is no blocked ticket to transfer. Follow `reviewRecovery` and `objective inspect RECORD` within the current assignment. This does not grant writer authority.
 - `proceed`: continue the normal handoff, effect and scheduling checks. This is not launch approval.
 - `hold`: wait for active writers. Investigate missing managed hosts without a terminal record, unavailable observations, duplicate sessions, unknown or unclaimed work and conflicting originals. Preserve evidence; never infer inactivity from silence, idle, publication or acceptance.
 - `request_legacy`: only for closed historical work with absent hosts and verified accepted originals or explicit retirements. Follow the owner procedure below. Never use it for a missing current writer.

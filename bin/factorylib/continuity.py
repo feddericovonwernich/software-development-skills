@@ -137,7 +137,7 @@ def _questions(ticket):
     return pending
 
 
-def _delivery(opened, snapshot, coordinator, pending=(), *, ticket_attempt=None):
+def _delivery(opened, snapshot, coordinator, pending=(), *, ticket_attempt=None, review_approvals=None):
     data = dict(record=opened['record'], coordinator=coordinator, workers=[], questions=list(pending),
                 recovery_command=['objective', 'inspect', opened['record']])
     if pending or coordinator == 'blocked':
@@ -164,7 +164,7 @@ def _delivery(opened, snapshot, coordinator, pending=(), *, ticket_attempt=None)
     if contextual:
         from ._review_recovery import observations
         for history in contextual.values():
-            observations(opened, snapshot, history)
+            observations(opened, snapshot, history, approvals=review_approvals)
     violations = {error['code'] for error in checked['violations']}
     data['violations'] = checked['violations']
     data['pending_retries'] = [r['prerequisite'] for r in checked['data']['retries'] if r['pending']]
@@ -200,7 +200,7 @@ def _delivery(opened, snapshot, coordinator, pending=(), *, ticket_attempt=None)
     return dict(data, state=state)
 
 
-def _ticket(snapshot, scope, entry):
+def _ticket(snapshot, scope, entry, *, review_approvals=None):
     ticket = assignment._inspect_ticket(scope)
     journal._check_pin(ticket, entry)
     record, dispatch, outcome = (ticket[key] for key in ('record', 'dispatch', 'outcome'))
@@ -240,7 +240,7 @@ def _ticket(snapshot, scope, entry):
         return dict(data, state='working' if coordinator == 'working' else 'unknown', reason='No verified delivery pin yet')
     assignment._current_scope(opened, {'attempt': scope.attempt})
     pending = _questions(ticket)
-    delivery = _delivery(opened, snapshot, coordinator, pending, ticket_attempt=scope.attempt)
+    delivery = _delivery(opened, snapshot, coordinator, pending, ticket_attempt=scope.attempt, review_approvals=review_approvals)
     data['delivery'] = delivery
     state = delivery['state']
     if state in ('blocked', 'waiting', 'unknown') or coordinator in ('blocked', 'working', 'unknown'):
@@ -314,13 +314,14 @@ def _continuation(args, snapshot):
         raise Failure('continuity_held', 'Only implementation and review assignments can continue')
     with locked(root):
         opened = layout('open', args.record, '--worktree', args.root)
+        review_approvals = set()
         if opened['factory_run']:
             history = journal._open(Path(opened['factory_run']), opened)[2].get(opened['ticket'])
             if not history or 'handoff' in history[-1]:
                 raise Failure('continuity_held', 'Expected a current unaccepted journal pin')
             scope = SimpleNamespace(root=Path(opened['planning_root']), run=opened['run'], ticket=opened['ticket'],
                                     factory_run=opened['factory_run'], attempt=history[-1]['attempt'], worktree=opened['worktree'])
-            ticket = _ticket(snapshot, scope, history[-1])
+            ticket = _ticket(snapshot, scope, history[-1], review_approvals=review_approvals)
             if ticket.get('coordinator') not in (*_SETTLED, 'working') or 'delivery' not in ticket:
                 raise Failure('continuity_held', 'Reconcile the ticket owner first')
             delivery = ticket['delivery']
@@ -338,7 +339,7 @@ def _continuation(args, snapshot):
         peers = {row['dispatch'] for row in ledger['assignments']
                  if review and row['role'] in _REVIEWERS and row['role'] != fields['role']}
         closed = []
-        working_peer = None
+        active_peer = None
         for other in delivery['workers']:
             if other is worker:
                 continue
@@ -348,21 +349,20 @@ def _continuation(args, snapshot):
                       and other['state'] in ('unclaimed', 'working', 'interrupted', 'waiting', 'settled')
                       and other.get('pane') != worker['pane']):
                 raise Failure('continuity_held', 'Reconcile the original assignment and unresolved work')
-            elif fields['role'] == 'fresh-b' and other['runtime'] == 'working':
-                if working_peer or other['execution_state'] != 'active':
-                    raise Failure('continuity_held', 'Reconcile the working contextual review execution')
-                working_peer = other
-        if working_peer:
+            elif fields['role'] == 'fresh-b' and (other['runtime'] == 'working' or
+                    other['state'] == 'interrupted' and other['execution_state'] == 'active'):
+                if active_peer or other['execution_state'] != 'active':
+                    raise Failure('continuity_held', 'Reconcile the active contextual review execution')
+                active_peer = other
+        if active_peer:
             # A retained session reports its current activity for every old launch.
             # Attribute it only to the exact successor verified by the native chain.
-            predecessors = require_active(opened, working_peer['dispatch'])
-            closed = (w for w in closed if not (
-                w['dispatch'] in predecessors and w['publication'] == 'accepted' and w['runtime'] == 'working'
-                and w.get('instance') == 'live' and w['pane'] == working_peer['pane']
-                and w['session']['id'] == working_peer['session'].get('id')))
-        from . import _reconcile
-        if not _reconcile.closed(opened, closed):
-            raise Failure('continuity_held', 'Reconcile other writers before continuing')
+            predecessors = require_active(opened, active_peer['dispatch'], approvals=review_approvals)
+            if active_peer['runtime'] == 'working':
+                closed = (w for w in closed if not (
+                    w['dispatch'] in predecessors and w['publication'] == 'accepted' and w['runtime'] == 'working'
+                    and w.get('instance') == 'live' and w['pane'] == active_peer['pane']
+                    and w['session']['id'] == active_peer['session'].get('id')))
         brief, _, _ = dispatch._active_brief(opened, ledger, paths['round'], fields['role'], fields['writer'], fields['prerequisite'])
         planning = brief.get('planning')
         if (opened['factory_run'] and not planning or planning and load_note(Path(planning['path']))[0].get('status') != 'In Progress'):
@@ -370,12 +370,15 @@ def _continuation(args, snapshot):
         if review:
             dispatch._review_packet(paths, root)
             if fields['role'] == 'contextual-a':
-                require_active(opened, pin)
+                require_active(opened, pin, approvals=review_approvals)
         else:
             if _progress._incomplete(_progress.observe(args.root, fields, [])):
                 raise Failure('continuity_held', 'Reconcile the write scope and protected inputs')
             if fields['gate'] == 'code' and fields.get('approved_tests') != dispatch._implementation_inputs(opened, fields, paths['round'], brief):
                 raise Failure('continuity_held', 'Reconcile original test approvals')
+        from . import _reconcile
+        if not _reconcile.closed(opened, closed, review_approvals):
+            raise Failure('continuity_held', 'Reconcile other writers before continuing')
         with retry.dispatch_slot(root, fields['prerequisite'], fields['assignment'], fields['attempt'], pin, preparing=False) as model:
             if fields.get('model') != model:
                 raise Failure('continuity_held', 'Reconcile the assigned model')

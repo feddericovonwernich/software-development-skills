@@ -525,7 +525,7 @@ def project(opened, brief):
     return objectives
 
 
-def _review_actions(opened, brief):
+def review_actions(opened, brief):
     """An unclaimed contextual seat can depend on an earlier host, even across objectives."""
     from ._review_recovery import resolve
     from .dispatch import launch_status
@@ -538,18 +538,26 @@ def _review_actions(opened, brief):
         if key in seen:
             continue
         seen.add(key)
-        seat = _latest(fields['assignments']).get('contextual-a')
-        if not seat or seat.get('outcome_sha256'):
+        seats = _latest(fields['assignments'])
+        seat = seats.get('contextual-a')
+        if seat and seat.get('outcome_sha256'):
             continue
         try:
-            state = launch_status(seat)
+            state = launch_status(seat) if seat else 'absent'
         except Failure as exc:
             if exc.code != 'outcome_missing':
                 raise
             # A submitted assignment must reconcile its own publication, never its predecessor.
             yield dict(dispatch=seat['dispatch'], action='reconcile', reason=str(exc), canBlock=False)
             continue
-        if state in ('not_started', 'unclaimed'):
+        if state in ('absent', 'settled'):
+            fresh = seats.get('fresh-b')
+            if (fresh and fresh.get('outcome_sha256') and fields['mode'] == 'full'
+                    and _validate(link, fresh['assignment'], fresh['attempt'])[0].get('verdict') == 'APPROVED'):
+                yield dict(round=link, action='prepare', canBlock=False, attempt=seat['attempt'] + 1 if seat else 1,
+                           reason='Prepare contextual-a with dispatch prepare on this round, then review resolve DISPATCH. '
+                                  'Keep the accepted fresh-b verdict. No ticket replacement or inactivity decision is needed to prepare.')
+        elif state in ('not_started', 'unclaimed'):
             decision = resolve(opened, seat['dispatch'])
             yield dict(decision, dispatch=seat['dispatch'], canBlock=decision['action'] == 'request_decision')
 
@@ -558,11 +566,12 @@ def require_blockable(opened, brief, decision=None):
     objectives = project(opened, brief)
     if any(h['state'] == 'unknown' for h in holds_at(Path(opened['delivery_root']))):
         return
-    reviews = list(_review_actions(opened, brief))
+    reviews = list(review_actions(opened, brief))
     if reviews:
         for review in reviews:
             if not review['canBlock']:
-                raise Failure('review_recovery', f"Review {review['dispatch']}: {review['action']}: {review['reason']}")
+                target = review.get('dispatch') or review['round']
+                raise Failure('review_recovery', f"Review {target}: {review['action']}: {review['reason']}")
         if not isinstance(decision, str) or not decision.strip():
             raise Failure('decision_required', 'Name the pending reviewer inactivity decision with --decision')
         return
@@ -582,7 +591,7 @@ def inspect(args):
         objectives = project(opened, brief)
         if args.prerequisite:
             objectives = [o for o in objectives if o['prerequisite'] == component(args.prerequisite)]
-        return result({'objectives': objectives, 'reviewRecovery': list(_review_actions(opened, brief))}, judgment_required=(
+        return result({'objectives': objectives, 'reviewRecovery': list(review_actions(opened, brief))}, judgment_required=(
             'Verify actual progress, diagnose impediments, choose a safe distinct strategy or ask for a decision.',))
 
 

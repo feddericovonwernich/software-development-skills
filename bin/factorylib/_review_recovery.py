@@ -81,12 +81,12 @@ def _settlement(receipt, host, assignment, verdict, reservation, host_digest):
         raise Failure('review_held', 'Contextual settlement conflicts with the reservation, host or verdict')
 
 
-def observations(opened, view, history):
+def observations(opened, view, history, *, approvals=None):
     """Project each retained host's latest verified route onto all of its closed assignments."""
     groups = []
     try:
         entries = ((path, fields, item) for path, fields, item, _ in history)
-        _series(opened, history[-1][1], entries, groups=groups)
+        _series(opened, history[-1][1], entries, groups=groups, approvals=approvals)
         if not groups:
             return
         workers = {worker['dispatch']: worker for _, _, _, worker in history}
@@ -131,6 +131,12 @@ def _assignments(opened, brief, target):
     yield candidate
 
 
+def _unstarted(info):
+    # The verified retirement event retains the activation pin if the writer ever activated.
+    return (info['state'] == 'retired' and 'record_sha256' not in info
+            and not info['outcome_sha256'] and not info['receipt_sha256'])
+
+
 def _without_reservation(item, *, historical=False, offline=False):
     dispatch = item['dispatch']
     claim = Path(dispatch + '.launch.json')
@@ -140,15 +146,13 @@ def _without_reservation(item, *, historical=False, offline=False):
     if not host:
         info = execution.inspect(dispatch)
         # Interrupted before native reservation. Revocation and settlement must both verify.
-        if (info['state'] == 'retired' and 'record_sha256' not in info
-                and not info['outcome_sha256'] and not info['receipt_sha256']
-                and launches.launch_status(item) == 'settled'):
+        if _unstarted(info) and launches.launch_status(item) == 'settled':
             return True
         offline = offline and info['state'] == 'legacy' and launches.launch_status(item) == 'accepted'
     return (historical or offline and not host) and 'review_token' not in _original(claim)[0]
 
 
-def _series(opened, target, entries, *, active=False, groups=None):
+def _series(opened, target, entries, *, active=False, groups=None, approvals=None):
     """Walk the ledger, not paths supplied by a reservation. A missing link cannot start a new series."""
     root = Path(opened['delivery_root'])
     series = _fingerprint(target['run'], target['ticket'], target['gate'], target['scope'])
@@ -195,7 +199,7 @@ def _series(opened, target, entries, *, active=False, groups=None):
             if not re.fullmatch('[a-f0-9]{64}', claim_data['review_token']):
                 raise Failure('review_held', 'Invalid contextual launch token')
             expected['review_token'] = claim_data['review_token']
-            if previous:
+            if previous and 'host_digest' in previous:
                 expected['preceding_host_digest'] = previous['host_digest']
                 if 'settlement_digest' in previous:
                     expected['preceding_settlement_digest'] = previous['settlement_digest']
@@ -228,36 +232,54 @@ def _series(opened, target, entries, *, active=False, groups=None):
                     if not audit.is_relative_to(root) or _sha(_read(audit)) != approval:
                         raise Failure('review_held', 'Historical restart evidence changed')
                     expected['restart_approval'] = str(audit)
+                elif approvals is not None and 'review_token' in claim_data:
+                    from ._review_approval import approved
+                    decision = dict(previous, dispatch_digest=expected['dispatch_digest'], audit_digest=expected['audit_digest'])
+                    if approved(opened, dispatch, decision) == approval:
+                        # The decision binds the host and its chain, not just its last turn.
+                        approvals.update(accepted)
         if not previous or restarting:
             if item['writer'] in names:
                 raise Failure('review_held', 'A contextual replacement must have a fresh writer')
             names.add(item['writer'])
             accepted.clear()
             start = path
-            host, host_digest, refs = _host(path, reservation, item['writer'])
-            if host['session'] in sessions:
-                raise Failure('review_held', 'A contextual replacement must use a fresh session')
-            sessions.add(host['session'])
-            route = host['pane']
-            if groups is not None:
-                groups.append(dict(instance=host['instance'], refs=refs, dispatches=[]))
+            if not current and not os.path.lexists(str(path) + '.host.json'):
+                if (not _unstarted(execution.inspect(dispatch)) or os.path.lexists(dispatch + '.launch.host.json')
+                        or os.path.lexists(str(path) + '.invalidated') or os.path.lexists(str(path) + '.not-submitted.json')
+                        or os.path.lexists(settled)):
+                    raise Failure('review_held', 'Reconcile missing or conflicting contextual startup evidence')
+                # The reservation consumed its slot, but there is no session to project or resume.
+                host = None
+            else:
+                host, host_digest, refs = _host(path, reservation, item['writer'])
+                if host['session'] in sessions:
+                    raise Failure('review_held', 'A contextual replacement must use a fresh session')
+                sessions.add(host['session'])
+                route = host['pane']
+                if groups is not None:
+                    groups.append(dict(instance=host['instance'], refs=refs, dispatches=[]))
         elif item['writer'] != host['name'] or fields['round'] == ordinal[0] or item['assignment'] == prior_key[0]:
             raise Failure('review_held', 'Continuation differs from the original contextual host or round')
         expected['host_start'] = str(start)
         if assignment != expected:
             raise Failure('review_held', 'Contextual reservation differs from the registered assignment or predecessor')
-        route = _route(dispatch, claim, opened['worktree'], host, refs, path == start) or route
-        if groups is not None:
-            groups[-1]['route'] = route
-            groups[-1]['dispatches'].append(dispatch)
+        if host is not None:
+            route = _route(dispatch, claim, opened['worktree'], host, refs, path == start) or route
+            if groups is not None:
+                groups[-1]['route'] = route
+                groups[-1]['dispatches'].append(dispatch)
         if current:
             break
         execution.require_closed(dispatch)
         if not handoff.retained_inputs(fields, root):
             raise Failure('review_held', 'Missing original contextual binding')
         previous = dict(restart_from=str(path), preceding_reservation_digest=reservation,
-                        predecessor_name=item['writer'], previous_dispatch=dispatch,
-                        host_start=str(start), host_digest=host_digest, session=host['session'])
+                        predecessor_name=item['writer'], previous_dispatch=dispatch, host_start=str(start))
+        if host is None:
+            previous['unstarted'] = True
+        else:
+            previous.update(host_digest=host_digest, session=host['session'])
         publication = launches.launch_status(item)
         if publication == 'accepted':
             # The continuity projection has already validated each original.
@@ -283,8 +305,11 @@ def _series(opened, target, entries, *, active=False, groups=None):
         path = following
     if groups is not None:
         return
-    status, pane = _runtime.locate(_runtime.snapshot(), route, refs, opened['worktree'])
-    instance = _runtime.process(host['instance'])
+    if host is None:
+        status, pane, refs, instance = 'unknown', None, None, None
+    else:
+        status, pane = _runtime.locate(_runtime.snapshot(), route, refs, opened['worktree'])
+        instance = _runtime.process(host['instance'])
     invalid = os.path.lexists(str(start) + '.invalidated')
     if active:
         if (invalid or instance != 'live' or status not in (*_runtime.SETTLED, 'working')
@@ -318,12 +343,12 @@ def _series(opened, target, entries, *, active=False, groups=None):
     return dict(previous, action='replace', restart_reason='pane_lost', reason=f'Previous reviewer absent ({authority})')
 
 
-def require_active(opened, dispatch):
+def require_active(opened, dispatch, *, approvals=None):
     """The caller has already fenced the active execution and verified its current packet."""
     try:
         target, _, _ = launches._registered(SimpleNamespace(root=opened['worktree'], dispatch=dispatch))
         brief, _ = load_note(Path(opened['ticket_run']))
-        return _series(opened, target, _assignments(opened, brief, target), active=True)
+        return _series(opened, target, _assignments(opened, brief, target), active=True, approvals=approvals)
     except _INVALID as exc:
         raise Failure('review_held', f'Cannot verify active contextual assignment: {exc}') from exc
 
