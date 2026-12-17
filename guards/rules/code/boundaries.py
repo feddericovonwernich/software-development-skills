@@ -104,7 +104,10 @@ def import_crossings(context):
 def record_reads(context):
     lib = context.factorylib
     for path, tree in context.factory_sources():
-        if path.name == RECORD_MODULE or package(lib, path) == KERNEL or path.name == 'core.py':
+        # Adapters parse what an external system answers (Herdr, Git, OMP sessions), not records. They may
+        # import only the kernel, so a record they parsed could not reach a decision without the application.
+        if (path.name == RECORD_MODULE or package(lib, path) in (KERNEL, *ADAPTERS)
+                or path.name == 'core.py'):
             continue
         for node in ast.walk(tree):
             if isinstance(node, ast.Call):
