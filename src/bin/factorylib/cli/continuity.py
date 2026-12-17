@@ -12,7 +12,7 @@ from ..delivery.assignment import (
     require_reconciled_owner, unattributed, unpublished_worker,
 )
 from . import _runtime
-from . import assignment
+from . import _ticket_dispatches, _ticket_inspection
 from . import execution, journal
 from . import question
 from ..planning import read_note
@@ -197,12 +197,12 @@ def _delivery(opened, snapshot, coordinator, pending=(), *, ticket_attempt=None,
 
 
 def _ticket(snapshot, scope, entry, *, review_approvals=None):
-    ticket = assignment._inspect_ticket(scope)
+    ticket = _ticket_inspection._inspect_ticket(scope)
     journal._check_pin(ticket, entry)
     record, dispatch, outcome = (ticket[key] for key in ('record', 'dispatch', 'outcome'))
     data = {key: ticket[key] for key in ('ticket', 'attempt', 'assignment', 'record', 'dispatch', 'outcome')}
     claim = Path(dispatch + '.launch.json')
-    claimed, uncertain = assignment._launch(dispatch, ticket_claim(ticket, ticket['orchestrator'], ticket['sha256']))
+    claimed, uncertain = _ticket_dispatches._launch(dispatch, ticket_claim(ticket, ticket['orchestrator'], ticket['sha256']))
     if uncertain:
         return dict(data, state='unknown', reason='Ambiguous ticket launch claim')
     if not claimed:
@@ -232,7 +232,7 @@ def _ticket(snapshot, scope, entry, *, review_approvals=None):
         raise Failure('continuity_original', 'Accepted ticket outcome is missing')
     if not opened:
         return dict(data, state='working' if coordinator == 'working' else 'unknown', reason='No verified delivery pin yet')
-    assignment._current_scope(opened, {'attempt': scope.attempt})
+    _ticket_inspection._current_scope(opened, {'attempt': scope.attempt})
     pending = _questions(ticket)
     delivery = _delivery(opened, snapshot, coordinator, pending, ticket_attempt=scope.attempt, review_approvals=review_approvals)
     data['delivery'] = delivery
@@ -353,14 +353,14 @@ def inspect(args):
                 entry = history[-1]
                 attempt = entry['attempt']
             else:
-                attempts = assignment._dispatches(opened['factory_run'], opened['run'], opened['ticket'])
+                attempts = _ticket_dispatches._dispatches(opened['factory_run'], opened['run'], opened['ticket'])
                 attempt = max((row[0] for row in attempts), default=0)
                 if not attempt:
                     raise Failure('continuity_original', 'No ticket dispatch for the pinned delivery')
             scope = SimpleNamespace(root=Path(opened['planning_root']), run=opened['run'], ticket=opened['ticket'],
                                     factory_run=opened['factory_run'], attempt=attempt, worktree=opened['worktree'])
             if original is None:
-                entry = assignment._inspect_ticket(scope)
+                entry = _ticket_inspection._inspect_ticket(scope)
                 entry['dispatch_sha256'] = entry.pop('sha256')
             observation = _ticket(snapshot, scope, entry)
             coordinator = observation.get('coordinator', 'unknown')

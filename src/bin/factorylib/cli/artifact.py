@@ -80,7 +80,7 @@ def current_report(opened, brief, *, publishing=False, observations=None):
     reports = brief.get('reports', [])
     if not report_index_valid(brief, opened):
         raise Failure('invalid_report', 'Invalid ticket report index')
-    from .assignment import ownership
+    from ._ticket_ownership import ownership
     history = ownership(opened, brief)
     current = None
     for number, link in enumerate(reports, 1):

@@ -8,7 +8,7 @@ from . import _approval, _durable
 from . import _runtime
 from .._layout import layout
 from ._reset import _digest, _encode
-from .assignment import ownership
+from ._ticket_ownership import ownership
 from ..core import Failure
 from ..delivery.gate import (
     approval_state, check_decider, check_inactivity_eligible, check_request, check_request_key, parse_review_approval,

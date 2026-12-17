@@ -1,80 +1,24 @@
 """Reconcile pinned worker rounds and factory ticket handoffs."""
 
 import hashlib
-import os
 from pathlib import Path
-import subprocess
 from types import SimpleNamespace
 
 from . import execution
 from .._layout import layout
 from ..core import Failure, component, result
-from ..delivery.assignment import parse_launch_claim, require_accepted_digest
+from ..delivery.assignment import require_accepted_digest
 from ..delivery.gate import read_round
 from ..delivery.ticket import (
-    attempt_number, blocked_reconciliation, check_dispatch_refs, launch_claim, orchestrator, ownership_step,
-    read_brief, read_ticket_dispatch, read_ticket_outcome, recorded_ownership, require_active_ticket,
-    require_assigned_closure, require_blocked_run, require_completed_report, require_current_scope,
-    require_dispatch_identity, require_dispatch_pin, require_distinct_replacement, require_done_ticket, require_markdown,
-    require_matched_blocked, require_no_answer_binding, require_orchestrator_name, require_original_owner,
-    require_owner_dispatch, require_pinned_ticket_dispatch, require_preserved_refs, require_reconciled_ticket,
-    require_report_fields, require_resumable_status, require_ticket_owner, ticket_claim, ticket_dispatch_attempt,
-    ticket_outcome_matches,
+    blocked_reconciliation, require_distinct_replacement, require_orchestrator_name, require_reconciled_ticket,
+    ticket_claim,
 )
-from ..planning import read_note
 from .handoff import validate_one
 from .run import resume_check
-
-
-def _factory_paths(factory_run, run, ticket, attempt=1):
-    factory_run = str(Path(factory_run).absolute())
-    options = ['factory', run, ticket, factory_run]
-    if attempt != 1:
-        options += ['--attempt', str(attempt)]
-    paths = layout(*options)
-    record = Path(paths['record'])
-    if record.is_symlink() or not record.is_file():
-        raise Failure('delivery_missing', 'Pinned ticket delivery locator is missing or unsafe')
-    opened = layout('open', str(record))
-    if opened['run'] != run or opened['ticket'] != ticket or opened.get('factory_run') != factory_run:
-        raise Failure('delivery_mismatch', 'Pinned ticket locator does not match the requested factory run')
-    return paths, opened
-
-
-_orchestrator = orchestrator
-
-
-def _dispatches(factory_run, run, ticket):
-    paths, opened = _factory_paths(factory_run, run, ticket)
-    directory = Path(paths['record']).parent
-    found = []
-    for path in directory.iterdir():
-        attempt = ticket_dispatch_attempt(path.name)
-        if attempt is None:
-            continue
-        expected, _ = _factory_paths(factory_run, run, ticket, attempt)
-        if path != Path(expected['dispatch']) or path.is_symlink() or not path.is_file():
-            raise Failure('dispatch_invalid', 'Ticket dispatch path is unsafe or inconsistent with layout')
-        fields, _ = read_ticket_dispatch(path)
-        require_dispatch_pin(fields, run, ticket, attempt)
-        assignment = component(fields.get('assignment'))
-        owner = orchestrator(fields)
-        found.append((attempt, path, fields, assignment, owner, expected, opened))
-    return found
-
-
-def _launch(path, expected=None):
-    claim = Path(str(path) + '.launch.json')
-    if execution.state(path) == 'uncertain':
-        return True, True
-    if not (claim.is_symlink() or claim.exists()):
-        return False, False
-    if claim.is_symlink() or not claim.is_file():
-        return True, True
-    try:
-        return True, launch_claim(parse_launch_claim(claim.read_text(encoding='utf-8')), expected)
-    except (OSError, UnicodeError, ValueError):
-        return True, True
+from ._ticket_dispatches import _attempt, _dispatches, _factory_paths, _launch
+from ._ticket_reconciliation import reconcile_ticket
+from ._ticket_inspection import _inspect_ticket, inspect_ticket
+from ._ticket_submission import _handoff_body, _submit_ticket
 
 
 def reconcile_round(args):
@@ -127,21 +71,6 @@ def reconcile_round(args):
                   violations=violations)
 
 
-def _repository(path, branch=None):
-    if not isinstance(path, str) or not Path(path).is_absolute() or str(Path(path).resolve()) != path:
-        raise Failure('dispatch_identity', 'A canonical absolute implementation checkout is required')
-    try:
-        def git(*args):
-            return subprocess.check_output(['git', '-C', path, *args], text=True, timeout=10,
-                                           stderr=subprocess.DEVNULL).rstrip('\n')
-        if git('rev-parse', '--show-toplevel') != path or (
-                branch and git('symbolic-ref', 'HEAD') != f'refs/heads/{branch}'):
-            raise Failure('dispatch_identity', 'Implementation checkout or branch differs from dispatch')
-        return git('rev-parse', '--path-format=absolute', '--git-common-dir')
-    except (OSError, subprocess.SubprocessError):
-        raise Failure('dispatch_identity', 'Cannot verify implementation repository') from None
-
-
 def prepare_ticket(args):
     """Publish the first assignment from the selected, validated planning ticket."""
     import os
@@ -182,11 +111,6 @@ def prepare_ticket(args):
         raise Failure('launch_conflict', 'Assignment already launched or settled; reconcile the original')
     inspected['sha256'] = publish_or_recover(Path(paths['dispatch']), render(fields, body))
     return result(inspected, judgment_required=readiness['judgment_required'] + selection['judgment_required'])
-
-
-def _handoff_body(path):
-    from .artifact import _read_body
-    return require_markdown(_read_body(path), 'Supply a nonempty Markdown handoff without frontmatter')
 
 
 def _prepare_replacement(args):
@@ -234,34 +158,6 @@ def _prepare_replacement(args):
             return result(inspected, judgment_required=selection['judgment_required'])
 
 
-def inspect_ticket(args, *, draft_fields=None):
-    ticket = _inspect_ticket(args, draft_fields=draft_fields)
-    if getattr(args, 'launch', False):
-        from .journal import _check_launch
-        _check_launch(ticket)
-    if args.attempt > 1:
-        from .ticket import planning_requirements
-        opened = layout('open', ticket['record'])
-        fields = draft_fields if draft_fields is not None else read_ticket_dispatch(Path(ticket['dispatch']))[0]
-        planning = planning_requirements(opened)
-        brief = Path(opened['ticket_run'])
-        if brief.is_file():
-            state, _ = read_brief(brief)
-            if state.get('planning') != planning:
-                raise Failure('invalid_resume', 'Planning ticket differs from the pinned brief')
-            if state.get('reports') and 'resume_outcome_sha256' not in fields:
-                from .artifact import current_report
-                report = current_report(opened, state)
-                if report and 'preflight_ticket_sha256' in report:
-                    raise Failure('invalid_resume', 'Preflight replacement requires the original blocked outcome digest')
-        if ('resume_outcome_sha256' in fields or
-                planning and read_note(Path(planning['path']))[0].get('status') == 'Blocked'):
-            blocked_resume(opened, fields.get('resume_outcome_sha256'),
-                           replacement=ticket if draft_fields is None else None,
-                           allow_pi=fields.get('pi_authorized') is True)
-    return ticket
-
-
 def reserve_ticket(args):
     """Claim a checked native launch under the same ownership lock as recovery decisions."""
     import os
@@ -289,269 +185,6 @@ def reserve_ticket(args):
         claim = ticket_claim(ticket, ticket['orchestrator'], args.digest)
         ticket.update(execution.reserve(claim, args.digest, worktree))
     return ticket
-
-
-def _inspect_ticket(args, *, draft_fields=None, locked_owner=None):
-    component(args.run)
-    component(args.ticket)
-    factory_run = str(Path(args.factory_run).absolute())
-    planning = Path(factory_run).parent.parent.parent.parent.parent
-    if planning != args.root:
-        if not getattr(args, 'launch', False):
-            raise Failure('invalid_factory_run', 'Factory run must belong to the requested planning checkout')
-        if _repository(str(args.root)) != _repository(str(planning)):
-            raise Failure('dispatch_identity', 'Launch only from the planning checkout or a linked worktree')
-    if getattr(args, 'launch', False):
-        from .schedule import require_owner
-        owned = locked_owner['factory_run'] if locked_owner else str(require_owner(planning))
-        if owned != factory_run:
-            raise Failure('schedule_owner', 'Launch requires ownership of this factory run')
-    options = ['factory', args.run, args.ticket, factory_run, '--attempt', str(args.attempt)]
-    paths = layout(*options)
-    dispatch = Path(paths['dispatch'])
-    if draft_fields is None:
-        if dispatch.resolve() != dispatch or not dispatch.is_file():
-            raise Failure('dispatch_missing', 'Ticket dispatch is missing or unsafe')
-        raw = dispatch.read_bytes()
-        digest = hashlib.sha256(raw).hexdigest()
-        fields, _ = read_ticket_dispatch(dispatch, raw=raw)
-    else:
-        fields, digest = draft_fields, None
-    owner = orchestrator(fields)
-    assignment = component(fields.get('assignment'))
-    check_dispatch_refs(fields)
-    identity = {'run': args.run, 'ticket': args.ticket, 'attempt': args.attempt,
-                'factory_run': factory_run, 'record': paths['record'], 'outcome': paths['outcome']}
-    require_dispatch_identity(fields, identity, paths['dispatch'])
-    repository = fields.get('repository')
-    common = _repository(repository)
-    if args.attempt > 1:
-        original, _ = read_ticket_dispatch(Path(layout('factory', args.run, args.ticket, factory_run)['dispatch']))
-        require_preserved_refs(fields, original)
-        opened = layout('open', paths['record'])
-        worktree = opened['worktree']
-        if 'answer_binding' in fields:
-            from .question import validate_answer_binding
-            validate_answer_binding(fields, opened)
-    else:
-        require_no_answer_binding(fields)
-        worktree = args.worktree
-    from .recovery import check_dispatch
-    check_dispatch(planning, fields, launch=getattr(args, 'launch', False), worktree=worktree)
-    if worktree and _repository(worktree, fields['branch']) != common:
-        raise Failure('dispatch_identity', 'Delivery checkout belongs to another repository')
-    return {**identity, 'dispatch': str(dispatch), 'planning_root': str(planning), 'feedback': paths['feedback'],
-            'assignment': assignment, 'sha256': digest,
-            'writer': fields['writer'], 'orchestrator': owner,
-            'repository': repository, 'branch': fields['branch'], 'base': fields['base']}
-
-
-def owner_record(opened, attempt, after_reports, *, historical=False):
-    """Bind the assignment only after checking the actual delivery checkout."""
-    if not opened['factory_run']:
-        raise Failure('dispatch_identity', 'A factory locator is required for ownership transfer')
-    ticket = inspect_ticket(SimpleNamespace(root=Path(opened['planning_root']), worktree=opened['worktree'],
-                                          attempt=attempt, **{k: opened[k] for k in ('factory_run', 'run', 'ticket')}))
-    if ticket['record'] != opened['record']:
-        raise Failure('dispatch_identity', 'Assignment does not own this delivery locator')
-    if not historical:
-        from .journal import _check_launch
-        _check_launch(ticket)
-    return {'attempt': attempt, 'owner': ticket['orchestrator'], 'after_reports': after_reports,
-            'dispatch': ticket['dispatch'], 'sha256': ticket['sha256']}
-
-
-def ownership(opened, brief):
-    """Validate retained ownership without requiring historical branches to be checked out."""
-    history, standalone = recorded_ownership(brief)
-    if standalone:
-        return history
-    attempt = boundary = 0
-    for entry in history:
-        attempt, boundary = ownership_step(entry, attempt, boundary, brief.get('reports', []), opened['factory_run'])
-        paths = layout('factory', opened['run'], opened['ticket'], opened['factory_run'], '--attempt', attempt)
-        path = Path(paths['dispatch'])
-        if paths['record'] != opened['record'] or entry.get('dispatch') != str(path) or not path.is_file():
-            raise Failure('dispatch_digest', 'Missing ticket ownership dispatch')
-        raw = path.read_bytes()
-        if hashlib.sha256(raw).hexdigest() != entry.get('sha256'):
-            raise Failure('dispatch_digest', 'Changed ticket ownership dispatch')
-        fields, _ = read_ticket_dispatch(path, raw=raw)
-        require_owner_dispatch(entry, fields, attempt, opened, paths['outcome'])
-        if 'answer_binding' in fields:
-            from .question import validate_answer_binding
-            validate_answer_binding(fields, opened)
-    require_original_owner(history, brief)
-    return history
-
-
-def reconcile_ticket(args):
-    component(args.run)
-    component(args.ticket)
-    paths, opened = _factory_paths(args.factory_run, args.run, args.ticket, args.attempt)
-    dispatch = Path(paths['dispatch'])
-    if dispatch.is_symlink() or not dispatch.is_file():
-        raise Failure('dispatch_missing', 'Pinned ticket dispatch is missing or unsafe')
-    if (Path(opened['planning_root']) != args.root or
-            hashlib.sha256(dispatch.read_bytes()).hexdigest() != args.dispatch_sha256):
-        raise Failure('dispatch_digest', 'Planning root or retained dispatch digest differs')
-    dispatch_fields, _ = read_ticket_dispatch(dispatch)
-    assignment = component(dispatch_fields.get('assignment'))
-    writer = orchestrator(dispatch_fields)
-    require_pinned_ticket_dispatch(dispatch_fields, args.run, args.ticket, args.attempt, opened['factory_run'],
-                                   paths['record'], paths['outcome'])
-    expected = None
-    if getattr(args, 'require_claim', False):
-        expected = {'dispatch': str(dispatch), 'record': paths['record'], 'outcome': paths['outcome'],
-                    'name': writer, 'assignment': assignment, 'attempt': args.attempt,
-                    'dispatch_sha256': args.dispatch_sha256, 'feedback': paths['feedback']}
-    claimed, claim_unknown = _launch(dispatch, expected)
-    outcome = Path(paths['outcome'])
-    data = {'run': args.run, 'ticket': args.ticket, 'attempt': args.attempt,
-            'assignment': assignment, 'writer': writer, 'dispatch': str(dispatch),
-            'outcome': str(outcome), 'launch_claim_present': claimed,
-            'delivery_record': str(paths['record']), 'delivery_root': opened['delivery_root']}
-    violations = []
-    if claim_unknown:
-        status = 'unknown'
-        violations.append({'code': 'launch_claim_unknown', 'message': 'Launch claim is malformed or explicitly unknown'})
-    elif outcome.is_symlink():
-        status = 'invalid_outcome'
-        violations.append({'code': 'outcome_unsafe', 'message': 'Ticket outcome is a symlink'})
-    elif not outcome.is_file():
-        status = 'claimed' if claimed else 'missing_outcome'
-        if args.outcome_sha256:
-            violations.append({'code': 'outcome_missing', 'message': 'Expected original ticket outcome is missing'})
-    elif hashlib.sha256(outcome.read_bytes()).hexdigest() != args.outcome_sha256:
-        status = 'invalid_outcome'
-        violations.append({'code': 'outcome_digest', 'message': 'Expected independently retained ticket outcome digest'})
-    else:
-        outcome_fields, _ = read_ticket_outcome(outcome)
-        identity = {'run': args.run, 'ticket': args.ticket, 'assignment': assignment,
-                    'attempt': args.attempt}
-        if not ticket_outcome_matches(outcome_fields, identity, paths['record'], writer):
-            status = 'invalid_outcome'
-            violations.append({'code': 'outcome_identity', 'message': 'Ticket outcome conflicts with its dispatch'})
-        else:
-            status = 'matched_outcome'
-            data['outcome_status'] = outcome_fields['status']
-            data.update(dispatch_sha256=args.dispatch_sha256, outcome_sha256=args.outcome_sha256)
-    data['status'] = status
-    return result(data, judgment_required=('Verify live assignment state, original outcome meaning and delivery evidence; matching records do not establish authority or completion.',), violations=violations)
-
-
-def _current_scope(opened, owner, replacement=None):
-    scope = {k: opened[k] for k in ('factory_run', 'run', 'ticket')}
-    attempts = _dispatches(**scope)
-    directory = Path(opened['record']).parent
-    require_current_scope(attempts, owner, replacement,
-                          [p.name for p in directory.glob('ticket-dispatch*.md.launch.json')],
-                          [p.name for p in directory.glob('outcome-*.md')])
-    return scope
-
-
-def active_ticket(opened, owner):
-    """Check the current, unpublished ticket independently of the caller's role."""
-    if not owner.get('attempt'):
-        raise Failure('dispatch_identity', 'Expected the assigned ticket orchestrator')
-    scope = _current_scope(opened, owner)
-    ticket = _inspect_ticket(SimpleNamespace(**scope, root=Path(opened['planning_root']),
-                                             worktree=opened['worktree'], attempt=owner['attempt']))
-    require_active_ticket(ticket, owner, os.path.lexists(ticket['outcome']))
-    return ticket
-
-
-def blocked_resume(opened, outcome_sha256, *, replacement=None, allow_pi=False, reconciliation=None, expected_status=None):
-    """Check the current owner before scheduling and again before transferring the pin."""
-    from .ticket import validate
-    if not opened['factory_run'] or not outcome_sha256:
-        raise Failure('invalid_resume', 'Expected a factory pin and retained blocked outcome digest')
-    root = Path(opened['planning_root'])
-    checked = resume_check(SimpleNamespace(record=opened['record'], root=Path(opened['worktree'])))
-    data = checked['data']
-    brief, _ = read_brief(Path(opened['ticket_run']))
-    owner, report = require_blocked_run(checked['ok'], data, brief)
-    path = Path(data['planning']['path'])
-    raw = path.read_bytes()
-    meta, _ = read_note(path, raw=raw)
-    require_resumable_status(meta.get('status'), expected_status, report, hashlib.sha256(raw).hexdigest(),
-                             lambda: not any(read_round(Path(p))[0]['gate'] != 'inputs' for p in brief['rounds']))
-    validation = validate(SimpleNamespace(root=root, slug=path.parent.parent.name, id=opened['ticket'],
-                                          resume=True, allow_pi=allow_pi))
-    if not validation['ok'] or validation['data']['path'] != str(path):
-        raise Failure('invalid_resume', 'Pinned planning ticket failed resume validation')
-
-    scope = _current_scope(opened, owner, replacement)
-    args = SimpleNamespace(**scope, root=root, attempt=owner['attempt'], worktree=opened['worktree'],
-                           dispatch_sha256=owner['sha256'], outcome_sha256=outcome_sha256, require_claim=True)
-    prior = _inspect_ticket(args)
-    execution.require_closed(prior['dispatch'])
-    matched = reconcile_ticket(args)
-    require_matched_blocked(matched, reconciliation, report)
-    from ._blocked import validate_blocked_link
-    validate_blocked_link(opened, prior, brief['reports'][-1], report)
-    return prior, checked['judgment_required'] + validation['judgment_required'] + matched['judgment_required']
-
-
-def _completed_report(opened, data, owner):
-    from .closure import inspect_manifest
-
-    brief, _ = read_brief(Path(opened['ticket_run']))
-    report = data['report']
-    links = brief.get('reports', [])
-    require_completed_report(report, owner, links, data['rounds'])
-    ticket = read_note(Path(data['planning']['path']))[0] if data['planning'] else {}
-    require_done_ticket(ticket, links[-1])
-    manifest = Path(opened['delivery_root']) / f"closure-{report['closure_sha256']}.json"
-    verified = inspect_manifest(manifest, Path(opened['worktree']))
-    require_assigned_closure(verified, opened['record'], links[-1])
-    return links[-1]
-
-
-def _submit_ticket(args):
-    import os
-    from ._blocked import _fields
-    from .._records import publish, render
-    from .round import locked
-
-    env = os.environ
-    if env.get('SOFTWARE_FACTORY_COMPONENT') != 'ticket_orchestrator':
-        raise Failure('dispatch_identity', 'Expected the dispatched ticket owner on the assigned delivery pin')
-    opened = layout('open', args.record, '--worktree', args.root)
-    body = _handoff_body(args.body)
-    root = Path(opened['delivery_root'])
-    with locked(Path(opened['record']).parent), locked(root):
-        checked = resume_check(args)
-        if not checked['ok']:
-            return checked
-        data = checked['data']
-        owner = data['ownership'][-1]
-        if 'attempt' not in owner:
-            raise Failure('dispatch_identity', 'Expected a registered factory assignment')
-        scope = _current_scope(opened, owner)
-        ticket = _inspect_ticket(SimpleNamespace(**scope, root=Path(opened['planning_root']),
-                                                worktree=opened['worktree'], attempt=owner['attempt']))
-        require_ticket_owner(ticket, owner, env)
-        if _launch(ticket['dispatch'], ticket_claim(ticket, owner['owner'], owner['sha256'])) != (True, False):
-            raise Failure('launch_claim_invalid', 'Expected the original matching ticket launch claim')
-        execution.guard(ticket['dispatch'])
-        link = _completed_report(opened, data, owner)
-        fields = _fields(ticket, data['report'].get('evidence', []))
-        fields.update(status=data['report']['status'], report=str(root / link['path']), report_sha256=link['sha256'])
-        require_report_fields(data['report'], fields)
-        outcome = Path(ticket['outcome'])
-        text = render(fields, body)
-        try:
-            publish(outcome, text)
-        except FileExistsError:
-            if outcome.is_symlink() or not outcome.is_file() or outcome.read_bytes() != text.encode():
-                raise Failure('original_mismatch', 'Conflicting or unsafe ticket outcome') from None
-    return result({**fields, 'outcome_sha256': hashlib.sha256(text.encode()).hexdigest()},
-                  judgment_required=checked['judgment_required'] + [
-                      'Independently reconcile the original outcome, writer and delivery evidence before acceptance.'])
-
-
-_attempt = attempt_number
 
 
 def register(parser):

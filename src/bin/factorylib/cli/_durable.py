@@ -190,7 +190,7 @@ def capture(args, data):
     """Capture published coordination originals only; never walk scratch or delivery trees."""
     if args.domain not in ('schedule', 'journal', 'assignment', 'question', 'ticket', 'run', 'hold'):
         return
-    from . import assignment
+    from . import assignment, _ticket_dispatches, _ticket_inspection, _ticket_submission
     from . import run, schedule
     from . import hold
     from . import question, ticket
@@ -219,14 +219,14 @@ def capture(args, data):
         index = Path(data['factory_run'])
         files[data['dispatch']] = data['sha256']
         files[args.manifest] = None
-    elif handler in (assignment.inspect_ticket, assignment.reserve_ticket) and args.launch:
+    elif handler in (_ticket_inspection.inspect_ticket, assignment.reserve_ticket) and args.launch:
         index = Path(data['factory_run'])
         claim = data['dispatch'] + '.launch.json'
         if not os.path.lexists(claim):
             return
         expected = {key: data[key] for key in ('dispatch', 'record', 'outcome', 'attempt', 'assignment')}
         expected.update(name=data['orchestrator'], dispatch_sha256=data['sha256'])
-        if assignment._launch(data['dispatch'], expected) != (True, False):
+        if _ticket_dispatches._launch(data['dispatch'], expected) != (True, False):
             raise Failure('launch_claim_invalid', 'Reconcile the original ticket launch claim')
         action = 'launch-claim'
         files[claim] = None
@@ -246,7 +246,7 @@ def capture(args, data):
         files[data['path']] = None
         details['transition'] = dict(data, authorized=args.authorize, preflight=args.preflight)
     elif handler in (run.init, run.handover, run.append_brief, run.set_route, block_ticket,
-                     assignment._submit_ticket, hold.record, hold.resolve):
+                     _ticket_submission._submit_ticket, hold.record, hold.resolve):
         if handler is not run.init and Path(args.record).name == 'layout.json':
             return
         opened = data if handler is run.init else layout('open', Path(args.record).absolute())
@@ -262,7 +262,7 @@ def capture(args, data):
                 if event is None:
                     raise Failure('archive_conflict', 'Effect hold event disappeared')
                 files[directory / f"event-{event['sequence']:06}.md"] = None
-        elif handler in (block_ticket, assignment._submit_ticket):
+        elif handler in (block_ticket, _ticket_submission._submit_ticket):
             files[data['outcome']] = data['outcome_sha256']
             files[data['dispatch'] + '.launch.json'] = data['claim_sha256']
         else:

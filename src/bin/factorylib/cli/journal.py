@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import assignment
+from . import _ticket_dispatches, _ticket_reconciliation, _ticket_inspection, _ticket_ownership, _ticket_submission
 from ._blocked import _fields, validate_blocked_link
 from .._layout import layout
 from .._records import render
@@ -36,10 +36,10 @@ def _open(path, owner, *, allow_legacy=False):
 
 def _pin(scope, saved, history):
     require_next_attempt(scope.attempt, history)
-    ticket = assignment.inspect_ticket(scope)
+    ticket = _ticket_inspection.inspect_ticket(scope)
     if saved != ticket:
         raise Failure('dispatch_digest', 'Dispatch differs from the saved preparation result')
-    if (assignment._launch(ticket['dispatch'])[0] or Path(ticket['outcome']).exists()
+    if (_ticket_dispatches._launch(ticket['dispatch'])[0] or Path(ticket['outcome']).exists()
             or scope.attempt == 1 and Path(ticket['record']).exists()):
         raise Failure('launch_conflict', 'Pin before reservation or launch; reconcile existing work')
     if scope.attempt > 1:
@@ -58,7 +58,7 @@ def _pin(scope, saved, history):
 
 
 def _reconcile(scope, entry, digest):
-    checked = assignment.reconcile_ticket(SimpleNamespace(**vars(scope), require_claim=True,
+    checked = _ticket_reconciliation.reconcile_ticket(SimpleNamespace(**vars(scope), require_claim=True,
                                            dispatch_sha256=entry['dispatch_sha256'], outcome_sha256=digest))
     data = checked['data']
     if not checked['ok']:
@@ -82,7 +82,7 @@ def _check_launch(ticket):
 
 
 def _handoff(scope, entry, opened, digest, *, replacement=None):
-    ticket = assignment._inspect_ticket(scope)
+    ticket = _ticket_inspection._inspect_ticket(scope)
     _check_pin(ticket, entry)
     outcome = Path(ticket['outcome'])
     if not outcome.is_file() or outcome.is_symlink():
@@ -98,9 +98,9 @@ def _handoff(scope, entry, opened, digest, *, replacement=None):
     brief_raw = brief_path.read_bytes()
     brief, _ = read_brief(brief_path, raw=brief_raw)
     report = current_report(opened, brief)
-    owner = assignment.ownership(opened, brief)[-1]
+    owner = _ticket_ownership.ownership(opened, brief)[-1]
     require_owner_report(report, owner, scope.attempt, entry, brief, data['outcome_status'], narrative)
-    assignment._current_scope(opened, owner, replacement)
+    _ticket_inspection._current_scope(opened, owner, replacement)
     link = brief['reports'][-1]
     expected = _fields(ticket, report.get('evidence', []))
     expected.update(status=report['status'], report=str(Path(opened['delivery_root']) / link['path']),
@@ -126,7 +126,7 @@ def _journal(args):
     with _ownership(args.root) as (owner, parent, _):
         path = Path(owner['factory_run'])
         if args.action == 'init':
-            body = assignment._handoff_body(args.body)
+            body = _ticket_submission._handoff_body(args.body)
             if path.exists():
                 if _open(path, owner)[1] != body:
                     raise Failure('journal_conflict', 'Existing scope or authority differs')

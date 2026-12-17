@@ -3,7 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from . import _runtime
-from . import assignment
+from . import _ticket_dispatches, _ticket_inspection, _ticket_ownership
 from . import execution, journal
 from . import continuity
 from .._layout import layout
@@ -51,7 +51,7 @@ def closed(opened, workers, review_approvals):
 def project(opened, entry, view):
     require_blocked_handoff(entry, lambda: continuity._questions(entry))
     dispatch = entry['dispatch']
-    if assignment._launch(dispatch, ticket_claim(entry, entry['orchestrator'], entry['dispatch_sha256'])) != (True, False):
+    if _ticket_dispatches._launch(dispatch, ticket_claim(entry, entry['orchestrator'], entry['dispatch_sha256'])) != (True, False):
         raise Failure('execution_held', 'Expected the original ticket launch')
     _runtime.require_inactive(view, opened['worktree'])
     runtime, _, session = _runtime.host(view, dispatch, entry['handoff']['claim_sha256'], opened['worktree'])
@@ -78,7 +78,7 @@ def transfer(opened, attempt):
 def current(opened):
     history = _history(opened) if opened['factory_run'] else None
     brief, _ = read_brief(Path(opened['ticket_run']))
-    owner = assignment.ownership(opened, brief)[-1]
+    owner = _ticket_ownership.ownership(opened, brief)[-1]
     return owner_entry(history, owner.get('attempt'))
 
 
@@ -91,11 +91,11 @@ def validate(opened, entry):
     following = scope.attempt + 1
     paths = layout('factory', scope.run, scope.ticket, scope.factory_run, '--attempt', str(following))
     if Path(paths['dispatch']).exists():
-        replacement = assignment._inspect_ticket(SimpleNamespace(**{**vars(scope), 'attempt': following}))
+        replacement = _ticket_inspection._inspect_ticket(SimpleNamespace(**{**vars(scope), 'attempt': following}))
         history = _history(opened)
         if len(history) == following:
             journal._check_pin(replacement, history[-1])
-        if assignment._launch(replacement['dispatch'])[0]:
+        if _ticket_dispatches._launch(replacement['dispatch'])[0]:
             raise Failure('execution_held', 'Replacement already claimed; reconcile its original launch')
     journal._handoff(scope, entry, opened, entry['handoff']['outcome_sha256'], replacement=replacement)
 
@@ -107,8 +107,8 @@ def inspect(args):
         if 'handoff' not in entry and not Path(entry['outcome']).exists():
             from .objective import review_actions
             brief, _ = read_brief(Path(opened['ticket_run']))
-            owner = assignment.ownership(opened, brief)[-1]
-            ticket = assignment.active_ticket(opened, owner)
+            owner = _ticket_ownership.ownership(opened, brief)[-1]
+            ticket = _ticket_inspection.active_ticket(opened, owner)
             journal._check_pin(ticket, entry)
             if execution.state(entry['dispatch']) not in ('active', 'legacy'):
                 raise Failure('execution_held', 'Reconcile the assigned ticket execution before continuing')

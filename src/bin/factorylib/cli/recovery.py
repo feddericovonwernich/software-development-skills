@@ -184,7 +184,7 @@ def check_dispatch(root, fields, *, launch=False, worktree=None):
     state = require_access(root, fields['ticket'], fields['run'], worktree)
     require_bound_adoption(fields, state)
     if state:
-        from .assignment import _repository
+        from ._ticket_inspection import _repository
         if _repository(fields['repository']) != state['source']['git_common_dir']:
             raise Failure('invalid_recovery', 'Successor must use the same implementation repository')
     if state and launch and fields['attempt'] == 1:
