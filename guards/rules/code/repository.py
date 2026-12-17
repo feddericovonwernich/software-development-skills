@@ -77,7 +77,8 @@ def resources_through_resolver(context):
     """Code reaches shipped resources through the one resolver of its language, never the runtime root."""
     src = context.root / 'src'
     files = [path for path in sorted((src / 'bin').rglob('*')) if path.is_file() and path.suffix in ('', '.py')]
-    files += [path for path in sorted((src / 'extensions').glob('*/*.ts')) if not path.name.endswith('.test.ts')]
+    files += [path for path in sorted((src / 'extensions').rglob('*.ts'))
+              if not path.name.endswith('.test.ts') and 'node_modules' not in path.parts]
     for path in files:
         if path.name == 'install-software-factory' or '__pycache__' in path.parts:
             continue
