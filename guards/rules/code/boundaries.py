@@ -117,6 +117,8 @@ def record_reads(context):
 # The native tools are CLI clients: one module spawns the CLI, and no workflow vocabulary is hard-coded.
 EXTENSION = 'src/extensions/factory-trace'
 CLIENT = 'cli.ts'
+# The modules that may spawn a process: the factory CLI client, and runtime.ts, the Herdr adapter.
+SPAWNERS = {CLIENT, 'runtime.ts'}
 POLICY_WORDS = re.compile(
     r"""['"`](contextual-a|fresh-b|independent|author|fixer|verifier|architecture|worker|"""
     r"""COMPLETE|BLOCKED|PARTIAL|NO_PROGRESS|IMPEDIMENT|APPROVED|REQUEST_CHANGES)['"`]"""
@@ -132,8 +134,8 @@ def native_policy(context):
         if not path.is_file():
             continue
         for number, line in enumerate(path.read_text().splitlines(), 1):
-            if 'Bun.spawn' in line and path.name != CLIENT:
-                yield 'thin-native-clients', path, number, f'spawns a process outside {CLIENT}'
+            if 'Bun.spawn' in line and path.name not in SPAWNERS:
+                yield 'thin-native-clients', path, number, f'spawns a process outside {CLIENT} (the CLI) and runtime.ts (Herdr)'
             for match in POLICY_WORDS.finditer(line):
                 yield 'thin-native-clients', path, number, f'hard-codes workflow vocabulary {match.group(0)}'
 

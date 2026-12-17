@@ -1,13 +1,13 @@
 import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
+import { runProgram } from './cli';
 import { reservedExecution } from './execution';
 import { promptAgent, reserveWorkerPane, startAgent } from './runtime';
 
 async function upgrade(factory: string, cwd: string, ...args: string[]) {
-  const proc = Bun.spawn(['python3', factory, '--root', cwd, 'upgrade', ...args],
-    { env: { ...process.env }, stdout: 'pipe', stderr: 'pipe', signal: AbortSignal.timeout(60_000) });
-  const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  const { stdout, stderr, code } = await runProgram(factory, ['--root', cwd, 'upgrade', ...args],
+    { env: { ...process.env }, timeout: 60_000 });
   if (code !== 0) throw new Error(`Ticket upgrade: ${stderr.trim() || stdout.trim()}; inspect the original before retrying`);
   const report = JSON.parse(stdout);
   if (!report.ok || !report.data) throw new Error('Unverified ticket upgrade response');

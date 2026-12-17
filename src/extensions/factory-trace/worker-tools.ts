@@ -2,6 +2,7 @@ import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
+import { runProgram } from './cli';
 
 export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unknown, activeDispatch: () => string | undefined,
   submitted?: (path: string, digest: string) => void, readSource?: (path: string) => string) {
@@ -47,10 +48,9 @@ export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unkn
         args.push('--body', path);
       }
       const group = action === 'verdict' ? 'artifact' : 'assignment';
-      const proc = Bun.spawn(['python3', factory, '--root', cwd, group, action, dispatch, ...args],
-        // Bun otherwise inherits the host's startup dispatch even on a resumed review.
-        { cwd, signal, env: { ...process.env }, stdout: 'pipe', stderr: 'pipe' });
-      const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      // Bun otherwise inherits the host's startup dispatch even on a resumed review.
+      const { stdout, stderr, code } = await runProgram(factory, ['--root', cwd, group, action, dispatch, ...args],
+        { cwd, signal, env: { ...process.env } });
       const response = code === 0 && JSON.parse(stdout);
       if (response.ok !== true) throw new Error(stderr.trim() || stdout.trim() || `Factory ${action} failed`);
       if (action === 'context' && readSource && Array.isArray(response.data.review_sources)) {

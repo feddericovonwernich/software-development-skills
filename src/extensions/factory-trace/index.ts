@@ -3,7 +3,7 @@ import type { Span } from '@opentelemetry/api';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { W3CTraceContextPropagator } from '@opentelemetry/core';
 import type { ExtensionAPI, ExtensionContext } from '@oh-my-pi/pi-coding-agent';
-import { fileURLToPath } from 'node:url';
+import { factory as factoryCli, FACTORY, LAYOUT, ROOT, runProgram } from './cli';
 import { digest, emit, emitWorkflowRecord, fingerprint, id, ordinal } from './records';
 import { installAccessAudit } from './access';
 import { installWriteGuard } from './write-guard';
@@ -19,10 +19,9 @@ import { installContinuity, recordLaunchHost } from './continuity';
 import { executionCommand, installExecutionGuard, reservedExecution, type Execution } from './execution';
 import { closeUnsubmitted, createDelivery, idleHost, locate, promptAgent, promptLegacy, reserveWorkerPane, splitDelivery, startAgent } from './runtime';
 
-const root = fileURLToPath(new URL('../../', import.meta.url));
+const root = ROOT;
 const wrapper = `${root}bin/software-factory-omp`;
-const layoutHelper = `${root}bin/factory-run-layout`;
-const factory = `${root}bin/factory`;
+const factory = FACTORY;
 // Shipped resources sit beside the code when installed, and in resources/ beside src/ in a checkout.
 const checkout = basename(root) === 'src' && existsSync(`${root}../resources`);
 const resources = checkout ? `${root}../resources/` : root;
@@ -64,8 +63,7 @@ const propagator = new W3CTraceContextPropagator();
 const getter = { keys: (carrier: Record<string, string>) => Object.keys(carrier), get: (carrier: Record<string, string>, key: string) => carrier[key] };
 
 async function layout<T>(...args: string[]): Promise<T> {
-  const proc = Bun.spawn(['python3', layoutHelper, ...args], { env: process.env, stdout: 'pipe', stderr: 'pipe', signal: AbortSignal.timeout(10_000) });
-  const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  const { stdout, stderr, code } = await runProgram(LAYOUT, args, { env: process.env, timeout: 10_000 });
   if (code !== 0) throw new Error(stderr.trim() || 'Could not verify the run layout');
   return JSON.parse(stdout);
 }
@@ -86,9 +84,8 @@ function launchEnv() {
 
 async function ticketCommand(cwd: string, ...args: string[]): Promise<Record<string, unknown>> {
   const signal = AbortSignal.timeout(60_000);
-  const proc = Bun.spawn(['python3', factory, '--root', cwd, ...args],
-    { env: args[1] === 'reserve-ticket' || args[1] === 'handover' ? launchEnv() : { ...process.env }, stdout: 'pipe', stderr: 'pipe', signal });
-  const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  const { stdout, stderr, code } = await factoryCli(cwd, args,
+    { env: args[1] === 'reserve-ticket' || args[1] === 'handover' ? launchEnv() : { ...process.env }, signal });
   const operation = args.slice(0, 2).join(' ');
   if (signal.aborted) throw new Error(`Ticket ${operation} timed out after 60s. ${
     args[1] === 'reserve-ticket' || args[1] === 'handover'
@@ -104,9 +101,8 @@ async function inspectDispatch(cwd: string, dispatch: string, reserveDigest?: st
   const args = reserveDigest ? ['reserve', dispatch, '--digest', reserveDigest] : ['inspect', dispatch];
   if (reviewToken) args.push('--review-token', reviewToken);
   const signal = AbortSignal.timeout(60_000);
-  const proc = Bun.spawn(['python3', factory, '--root', cwd, 'dispatch', ...args],
-    { env: reserveDigest ? launchEnv() : { ...process.env }, stdout: 'pipe', stderr: 'pipe', signal });
-  const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  const { stdout, stderr, code } = await factoryCli(cwd, ['dispatch', ...args],
+    { env: reserveDigest ? launchEnv() : { ...process.env }, signal });
   if (signal.aborted) throw new Error(`Dispatch ${args[0]} timed out after 60s. ${reserveDigest
     ? 'Reservation uncertain; reconcile the launch claim before retrying.' : 'Inspection did not reserve this attempt.'}`);
   if (code !== 0) throw new Error(`Structured dispatch ${args[0]} failed: ${stderr.trim() || stdout.trim() || `exit ${code}`}`);
