@@ -13,8 +13,10 @@ from pathlib import Path
 
 from verification import acceptance
 from verification.core import event, events, now
+# review_loss and review_history hold the review recovery cases; review_recovery registers them.
 from verification.scenarios import (ambiguous, bugfix, executions, feature, gateway, incremental, interruption, ledger,
-                                    legacy, orphan, rejection, reset, review_recovery, wordcount)
+                                    legacy, orphan, rejection, reset, review_history, review_loss, review_recovery,
+                                    wordcount)
 
 SCENARIOS = {'wordcount': wordcount, 'bugfix': bugfix, 'feature': feature, 'ledger': ledger, 'gateway': gateway,
              'incremental': incremental, 'reset': reset,
