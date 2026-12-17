@@ -3,15 +3,14 @@
 import fcntl
 import os
 from pathlib import Path
-import re
 
 from .._records import publish, render
 from ..core import Failure, parse_input
+from ..planning import (
+    bootstrap_types, default_types, new_project, policies_support_numbering, require_project_identity,
+    require_reuse_root_alone, require_scaffold, require_workspace_slug, strictly_inside, validate_project,
+)
 from ..planning.records import read_note
-
-SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
-KEY = re.compile(r"[A-Z][A-Z0-9]*\Z")
-PI = {"name": "Process Improvement", "level": "ticket"}
 
 
 def _fail(message):
@@ -20,57 +19,28 @@ def _fail(message):
 
 def _types(value):
     if value is None:
-        value = {"E": {"name": "Epic", "level": "epic"}, "T": {"name": "Task", "level": "ticket"}}
+        value = default_types()
     elif isinstance(value, str):
         try:
             value = parse_input(value)
         except ValueError:
             _fail("--types must be a JSON object")
-    if not isinstance(value, dict) or not value:
-        _fail("Ticket types must be a non-empty JSON object")
-    types = dict(value)
-    if "R" in types:
-        _fail("R is reserved for Request Intake and cannot be configured as a ticket type")
-    if "PI" in types and types.pop("PI") != PI:
-        _fail("PI is reserved for Process Improvement tickets")
-    for code, definition in types.items():
-        if not isinstance(code, str) or not KEY.fullmatch(code) or not isinstance(definition, dict):
-            _fail("Ticket type codes and definitions are invalid")
-        if not isinstance(definition.get("name"), str) or not definition["name"].strip() or definition.get("level") not in ("epic", "ticket"):
-            _fail(f"Ticket type definition is invalid: {code}")
-    if {definition["level"] for definition in types.values()} != {"epic", "ticket"}:
-        _fail("At least one ordinary epic and one ordinary ticket type are required")
-    types["PI"] = PI
-    return types
-
-
-def _inside(path, root):
-    try:
-        return path.is_relative_to(root) and path != root
-    except AttributeError:
-        return path != root and root in path.parents
+    return bootstrap_types(value)
 
 
 def _preflight(args):
     slug = args.slug
-    if not isinstance(slug, str) or not SLUG.fullmatch(slug):
-        _fail("Project slug must be lowercase kebab-case")
-    if not isinstance(args.name, str) or not args.name.strip():
-        _fail("Project name must not be empty")
-    if not isinstance(args.key, str) or not KEY.fullmatch(args.key):
-        _fail("Project key must contain uppercase alphanumeric characters only")
+    require_project_identity(slug, args.name, args.key)
     types = _types(args.types)
 
     root = args.root
     if args.reuse_root:
-        if args.workspace_slug is not None or args.reuse is not None:
-            _fail("--reuse-root cannot be combined with --workspace-slug or --reuse")
+        require_reuse_root_alone(args.workspace_slug, args.reuse)
         workspace = root.parent
         workspace_slug = root.name
     else:
         workspace_slug = args.workspace_slug or slug
-        if not SLUG.fullmatch(workspace_slug):
-            _fail("Workspace slug must be lowercase kebab-case")
+        require_workspace_slug(workspace_slug)
         if not args.workspace.is_absolute() or args.workspace.is_symlink():
             _fail("Workspace root must be an absolute path, not a symlink")
         workspace = args.workspace.resolve(strict=True)
@@ -81,13 +51,13 @@ def _preflight(args):
             _fail("Planning and workspace roots must be existing writable directories")
     workspace_dest = workspace / workspace_slug
     project_dest = tickets / slug
-    if not _inside(workspace_dest.resolve(), workspace) or not _inside(project_dest.resolve(), tickets.resolve()):
+    if not strictly_inside(workspace_dest.resolve(), workspace) or not strictly_inside(project_dest.resolve(), tickets.resolve()):
         _fail("Project destinations must be strict descendants of their configured roots")
-    if _inside(workspace_dest.resolve(), vault.resolve()):
+    if strictly_inside(workspace_dest.resolve(), vault.resolve()):
         _fail("Implementation workspace must be outside the Obsidian vault")
     if not args.reuse_root and (workspace_dest.resolve() == project_dest.resolve()
-                                or _inside(workspace_dest.resolve(), project_dest.resolve())
-                                or _inside(project_dest.resolve(), workspace_dest.resolve())):
+                                or strictly_inside(workspace_dest.resolve(), project_dest.resolve())
+                                or strictly_inside(project_dest.resolve(), workspace_dest.resolve())):
         _fail("Workspace and tickets-system destinations must be distinct")
     for destination in (workspace_dest, project_dest):
         if os.path.lexists(destination) and destination.is_symlink():
@@ -124,16 +94,11 @@ def _preflight(args):
         (policy / "OBSIDIAN-USAGE.md").read_text(encoding="utf-8")
     except OSError:
         _fail("Required ticket-system policies are unavailable")
-    if ("Per-type" not in ticket_rules or "nextTicketNumbers" not in ticket_rules
-            or "nextIntakeNumber: 1" not in requirement_rules):
+    if not policies_support_numbering(ticket_rules, requirement_rules):
         _fail("Vault policies do not support per-type tickets and separate intake numbering")
 
-    metadata = {
-        "name": args.name.strip(), "projectKey": args.key, "ticketTypes": types,
-        "nextTicketNumbers": {code: 1 for code in types}, "nextIntakeNumber": 1,
-    }
-    from .project import validate
-    validate(metadata)
+    metadata = new_project(args.name, args.key, types)
+    validate_project(metadata)
     return workspace_dest, project_dest, metadata
 
 
@@ -192,9 +157,7 @@ def init(args):
             note = project / "project.md"
             publish(note, render(metadata, f"# {metadata['name']}\n"))
             parsed, _ = read_note(note)
-            from .project import validate
-            if validate(parsed) != metadata["projectKey"] or any(parsed.get(key) != value for key, value in metadata.items()):
-                raise Failure("bootstrap_verification", "Published project metadata did not match the requested scaffold")
+            require_scaffold(parsed, metadata)
         except Exception as exc:
             remaining = _cleanup(created)
             detail = f"Project initialization failed: {exc}"

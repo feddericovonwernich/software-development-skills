@@ -5,7 +5,6 @@ import fcntl
 import hashlib
 import os
 from pathlib import Path
-import re
 from types import SimpleNamespace
 
 from .._layout import layout, validation_pass
@@ -13,6 +12,11 @@ from .._records import publish, render
 from .assignment import _dispatches, _factory_paths, _orchestrator, inspect_ticket, ownership
 from ..core import Failure, component, result
 from ..delivery.ticket import read_brief, read_ticket_dispatch
+from ..planning import (
+    answer_source_conflicts, binding_sequence, canonical_sequence, check_original, digest, latest_attempt, next_sequence,
+    question_entry, replacement_conflicts, require_active_asker, require_answered_questions, require_body,
+    require_current_owner, require_earlier_attempt, require_plain_draft, sequence_file,
+)
 from ..planning.records import read_note
 from .evidence import _reject_symlinks
 
@@ -22,16 +26,7 @@ def _context(factory_run, run, ticket, assignment, writer, answering=False):
     component(ticket)
     assignment, writer = component(assignment), component(writer)
     paths, _ = _factory_paths(factory_run, run, ticket)
-    matches = [entry for entry in _dispatches(factory_run, run, ticket)
-               if entry[3] == assignment]
-    if not matches:
-        raise Failure('assignment_missing', 'No pinned ticket dispatch matches the assignment')
-    if len(matches) != 1:
-        raise Failure('assignment_ambiguous', 'Assignment appears in multiple ticket attempts')
-    entry = matches[0]
-    expected_writer = entry[2].get('writer') if answering else entry[4]
-    if expected_writer != writer:
-        raise Failure('writer_mismatch', 'Writer does not match this question operation')
+    entry = question_entry(_dispatches(factory_run, run, ticket), assignment, writer, answering)
     return paths, assignment, writer, entry[0], entry[4]
 
 
@@ -61,36 +56,28 @@ def _body(path):
         content = source.read_bytes().decode('utf-8')
     except (OSError, UnicodeError):
         raise Failure('invalid_body', 'Question or answer body must be readable UTF-8') from None
-    if not content.strip():
-        raise Failure('invalid_body', 'Question or answer body must not be empty')
+    require_body(content)
     return content
 
 
 def _sequence_files(directory):
     questions, answers = set(), set()
     for path in directory.iterdir():
-        match = re.fullmatch(r'(question|answer)-([0-9]+)[.]md', path.name)
+        match = sequence_file(path.name)
         if not match:
             continue
         if path.is_symlink() or not path.is_file():
             raise Failure('question_corrupt', 'Question directory contains an unsafe or malformed original')
-        sequence = int(match.group(2))
-        if sequence < 1 or f'{sequence:02d}' != match.group(2):
-            raise Failure('question_corrupt', 'Question sequence filename is not canonical')
-        (questions if match.group(1) == 'question' else answers).add(sequence)
-    if not answers <= questions:
-        raise Failure('question_corrupt', 'Answer original has no matching question')
+        kind, digits = match
+        (questions if kind == 'question' else answers).add(canonical_sequence(digits))
+    require_answered_questions(questions, answers)
     return questions, answers
-
-
-def _digest(text):
-    return hashlib.sha256(text.encode('utf-8')).hexdigest()
 
 
 def _publish(path, fields, body):
     text = render(fields, body)
     publish(path, text)
-    return _digest(text)
+    return digest(text)
 
 
 def _original(path, kind, expected):
@@ -98,34 +85,27 @@ def _original(path, kind, expected):
         raise Failure(f'{kind}_missing', f'{kind.capitalize()} original is missing or unsafe')
     raw = path.read_bytes()
     fields, body = read_note(path, raw=raw)
-    if (type(fields.get('attempt')) is not int or type(fields.get('sequence')) is not int
-            or any(fields.get(key) != value for key, value in expected.items())
-            or not body.strip() or fields.get(f'{kind}_sha256') != _digest(body)):
-        raise Failure(f'{kind}_mismatch', f'{kind.capitalize()} identity or original hash does not match')
+    check_original(kind, fields, body, expected)
     return fields, hashlib.sha256(raw).hexdigest()
 
 
 def create(args):
     paths, assignment, writer, attempt, _ = _context(
         args.factory_run, args.run, args.ticket, args.assignment, args.writer)
-    if os.environ.get('SOFTWARE_FACTORY_COMPONENT') == 'ticket_orchestrator' and (
-            str(attempt) != os.environ.get('SOFTWARE_FACTORY_ATTEMPT', '1')
-            or assignment != os.environ.get('SOFTWARE_FACTORY_ASSIGNMENT_ID')
-            or writer != os.environ.get('SOFTWARE_FACTORY_WORKER_NAME')):
-        raise Failure('dispatch_identity', 'Use the active ticket assignment, attempt and writer')
+    require_active_asker(os.environ, attempt, assignment, writer)
     body = _body(args.body)
-    digest = _digest(body)
+    body_digest = digest(body)
     directory = _questions(paths)
     with _locked(directory):
         questions, _ = _sequence_files(directory)
-        sequence = max(questions, default=0) + 1
+        sequence = next_sequence(questions)
         path = directory / f'question-{sequence:02d}.md'
         fields = {'run': args.run, 'ticket': args.ticket, 'assignment': assignment,
                   'attempt': attempt, 'writer': writer, 'sequence': sequence,
-                  'status': 'QUESTION', 'question_sha256': digest}
+                  'status': 'QUESTION', 'question_sha256': body_digest}
         file_digest = _publish(path, fields, body)
     return result({'question': str(path), 'sequence': sequence,
-                   'body_sha256': digest, 'file_sha256': file_digest},
+                   'body_sha256': body_digest, 'file_sha256': file_digest},
                   judgment_required=('Assess the question scope, held and independent work, and the authority required for any answer.',))
 
 
@@ -134,7 +114,7 @@ def answer(args):
         args.factory_run, args.run, args.ticket, args.assignment, args.writer, answering=True)
     directory = _questions(paths)
     body = _body(args.body)
-    digest = _digest(body)
+    body_digest = digest(body)
     with _locked(directory):
         question_path = directory / f'question-{args.sequence:02d}.md'
         answer_path = directory / f'answer-{args.sequence:02d}.md'
@@ -145,10 +125,10 @@ def answer(args):
         _, question_digest = _original(question_path, 'question', {
             **identity, 'writer': question_writer, 'status': 'QUESTION'})
         fields = {**identity, 'writer': writer, 'question': str(question_path),
-                  'question_sha256': question_digest, 'answer_sha256': digest}
+                  'question_sha256': question_digest, 'answer_sha256': body_digest}
         file_digest = _publish(answer_path, fields, body)
     return result({'answer': str(answer_path), 'sequence': args.sequence,
-                   'question_file_sha256': question_digest, 'body_sha256': digest, 'file_sha256': file_digest},
+                   'question_file_sha256': question_digest, 'body_sha256': body_digest, 'file_sha256': file_digest},
                   judgment_required=('Verify answer source and authority; recording an answer does not authorize implementation or establish user confirmation.',))
 
 
@@ -159,8 +139,7 @@ def _answer_binding(fields, opened, sequence):
     identity = {'run': opened['run'], 'ticket': opened['ticket'], 'sequence': sequence}
     question, question_digest = _original(question_path, 'question', {**identity, 'status': 'QUESTION'})
     attempt = question['attempt']
-    if type(fields.get('attempt')) is not int or not 0 < attempt < fields['attempt']:
-        raise Failure('answer_mismatch', 'Answer must come from an earlier ticket attempt')
+    require_earlier_attempt(fields, attempt)
     # Resolve the selected attempt afresh, including when ownership revalidates history.
     paths = layout('factory', opened['run'], opened['ticket'], opened['factory_run'], '--attempt', attempt)
     source = Path(paths['dispatch'])
@@ -168,11 +147,8 @@ def _answer_binding(fields, opened, sequence):
         raise Failure('dispatch_missing', 'Source dispatch for the selected answer is missing or unsafe')
     prior, _ = read_ticket_dispatch(source)
     assignment = component(prior.get('assignment'))
-    if (type(prior.get('attempt')) is not int or prior['attempt'] != attempt
-            or any(prior.get(key) != opened[key] for key in ('run', 'ticket', 'factory_run', 'record'))
-            or prior.get('outcome') != paths['outcome'] or prior.get('dispatch', str(source)) != str(source)
-            or question.get('assignment') != assignment or question.get('writer') != _orchestrator(prior)
-            or fields.get('assignment') == assignment or fields.get('writer') != prior['writer']):
+    if (answer_source_conflicts(prior, attempt, opened, paths['outcome'], str(source), question, assignment)
+            or question.get('writer') != _orchestrator(prior) or replacement_conflicts(fields, prior, assignment)):
         raise Failure('answer_mismatch', 'Question or replacement identity conflicts with the source dispatch')
     _, answer_digest = _original(answer_path, 'answer', {
         **identity, 'assignment': assignment, 'attempt': attempt, 'writer': prior['writer'],
@@ -184,8 +160,8 @@ def _answer_binding(fields, opened, sequence):
 def validate_answer_binding(fields, opened):
     """Recheck retained originals, including historical dispatches after ownership changes."""
     binding = fields.get('answer_binding')
-    sequence = binding.get('sequence') if isinstance(binding, dict) else None
-    if type(sequence) is not int or sequence < 1 or binding != _answer_binding(fields, opened, sequence):
+    sequence = binding_sequence(binding)
+    if sequence is None or binding != _answer_binding(fields, opened, sequence):
         raise Failure('answer_mismatch', 'Replacement answer binding does not match the pinned originals')
 
 
@@ -198,26 +174,17 @@ def bind_answer(args):
     if not draft.is_file():
         raise Failure('invalid_draft', 'Expected a regular Markdown dispatch draft')
     fields, body = read_ticket_dispatch(draft, raw=draft.read_bytes())
-    if not body.strip() or fields.keys() & {'answer_binding', 'answer_sha256', 'answer_file_sha256',
-                                           'question_sha256', 'question_file_sha256'}:
-        raise Failure('invalid_draft', 'Supply assignment instructions without manual answer bindings or digests')
+    require_plain_draft(fields, body)
     scope = {key: opened[key] for key in ('factory_run', 'run', 'ticket')}
     with _locked(_questions(opened)):
         attempts = _dispatches(**scope)
-        latest = max(attempts, key=lambda row: row[0], default=None)
-        if (not latest or fields.get('attempt') != latest[0] + 1
-                or fields.get('orchestrator') == latest[4]
-                or any(fields.get('assignment') == row[3] for row in attempts)):
-            raise Failure('dispatch_identity', 'Expected a new assignment and orchestrator on the next attempt')
+        latest = latest_attempt(attempts, fields)
         brief_path = Path(opened['ticket_run'])
         if brief_path.is_symlink():
             raise Failure('invalid_brief', 'Unsafe ticket brief')
         if brief_path.exists():
             brief, _ = read_brief(brief_path)
-            owner = ownership(opened, brief)[-1]
-            if (any(brief.get(key) != opened[key] for key in ('record', 'run', 'ticket'))
-                    or owner.get('attempt', latest[0]) != latest[0]):
-                raise Failure('dispatch_identity', 'The latest assignment does not match the pinned brief')
+            require_current_owner(brief, opened, ownership(opened, brief)[-1], latest[0])
         request = SimpleNamespace(**scope, root=args.root, attempt=latest[0] + 1, worktree=opened['worktree'])
         if 'recovery' in latest[2]:
             fields['recovery'] = latest[2]['recovery']
