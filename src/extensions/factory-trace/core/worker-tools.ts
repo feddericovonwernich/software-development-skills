@@ -54,18 +54,23 @@ export function installWorkerTools(host: Host, factory: string, role: unknown, a
         { cwd, signal, env: { ...process.env } });
       const response = code === 0 && JSON.parse(stdout);
       if (response.ok !== true) throw new Error(stderr.trim() || stdout.trim() || `Factory ${action} failed`);
-      if (action === 'context' && readSource && Array.isArray(response.data.review_sources)) {
-        const sources = new Map<string, Source>();
-        // OMP clips wide lines. Put the source handles before long paths and dispatch text.
-        const review_sources = response.data.review_sources;
-        for (const [index, item] of review_sources.entries()) {
-          item.id = `S${index + 1}`;
-          const evidence = item.kind === 'current_evidence' ? relative(response.data.delivery_root, item.path) : undefined;
-          sources.set(item.id, { path: item.path, evidence, purpose: item.purpose });
-          review_sources[index] = { id: item.id, kind: item.kind, purpose: item.purpose, ...item };
+      if (action === 'context' && response.data && typeof response.data === 'object' && !Array.isArray(response.data)) {
+        // OMP clips wide lines, so one compact line hides everything after its first 768 bytes. Print one field
+        // per line, led by what the worker acts on: its review source handles, or the paths it may write and retain.
+        const { scratch_dir, evidence_dir, outcome } = response.data;
+        response.data = { scratch_dir, evidence_dir, outcome, ...response.data };
+        if (readSource && Array.isArray(response.data.review_sources)) {
+          const sources = new Map<string, Source>();
+          const review_sources = response.data.review_sources;
+          for (const [index, item] of review_sources.entries()) {
+            item.id = `S${index + 1}`;
+            const evidence = item.kind === 'current_evidence' ? relative(response.data.delivery_root, item.path) : undefined;
+            sources.set(item.id, { path: item.path, evidence, purpose: item.purpose });
+            review_sources[index] = { id: item.id, kind: item.kind, purpose: item.purpose, ...item };
+          }
+          packet = { dispatch, sources };
+          response.data = { review_sources, ...response.data };
         }
-        packet = { dispatch, sources };
-        response.data = { review_sources, ...response.data };
         return { content: [{ type: 'text' as const, text: JSON.stringify(response, null, 2) }] };
       }
       if (action === 'complete' || action === 'block' || action === 'verdict') {

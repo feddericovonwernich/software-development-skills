@@ -77,13 +77,17 @@ export function installWriteGuard(host: Host, component: string) {
     }
     const paths = destinations(event.toolName, event.input);
     if (!paths) return;
+    let scratch = '';
     try {
       const cwd = realpathSync(ctx.cwd);
       if (paths.length && paths.every(path => path && !denied(path, cwd, component))) return;
+      const { SOFTWARE_FACTORY_RUN_ID: run, SOFTWARE_FACTORY_ASSIGNMENT_ID: assignment } = process.env;
+      // The one scratch this guard admits for the assignment, named so a refused worker can find it.
+      if (run && assignment) scratch = ` Your writable scratch is ${cwd}/.sdlc/orchestrations/${run}/scratch/${assignment}/.`;
     } catch { /* An unresolved target is not permission to mutate it. */ }
     emit('write_denied', { component, tool: event.toolName, reason_code: 'managed_or_unresolved_path' });
     const remedy = component === components.worker
-      ? 'Use factory_assignment_context, factory_capture_evidence and your assigned submission tool (factory_submit_outcome, factory_report_blocker or factory_submit_verdict).'
+      ? `Use factory_assignment_context, factory_capture_evidence and your assigned submission tool (factory_submit_outcome, factory_report_blocker or factory_submit_verdict).${scratch}`
       : 'Use the installed factory CLI for scheduling, runs and reports; use assignment submit-ticket or block-ticket for the ticket handoff.';
     return deny(`Protected factory state or unresolved write target. ${remedy} Keep drafts outside managed paths; do not bypass the guard with a shell.`);
   });

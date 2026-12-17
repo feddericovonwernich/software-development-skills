@@ -83,3 +83,20 @@ test('planning handoffs and scheduling ownership require the CLI even before pub
     expect(ticket({ path })?.block).toBe(true);
   }
 });
+
+test('a refused worker is told its own scratch, and a guessed attempt scratch stays refused', () => {
+  // VF-001 (WC-T-001, slice-fixer-03): the fixer never saw scratch_dir, wrote to an attempt-local "scratch"
+  // beside its dispatch, and was refused with no path to correct to.
+  const guessed = `${state}/tests/slice-01/round-05/fixer/attempt-03/scratch/test_wordcount.py`;
+  const own = `${cwd}/${state}/scratch/author1/`;
+  const worker = policy()({ input: `@@:open ${guessed}\n@@:find\na\n@@:rep\nb\n` }, 'edit');
+  expect(worker?.block).toBe(true);
+  expect(worker?.reason).toContain(`Your writable scratch is ${own}.`);
+  expect(policy()({ path: `${own}test_wordcount.py` })).toBeUndefined();
+  // Another lane, such as the ticket lane probing a worker's scratch, is refused and is not told that scratch.
+  const ticket = policy('ticket_orchestrator')({ path: `${state}/scratch/slice-fixer-03/write-probe.txt` });
+  expect(ticket?.block).toBe(true);
+  expect(ticket?.reason).not.toContain('scratch');
+  delete process.env.SOFTWARE_FACTORY_ASSIGNMENT_ID;
+  expect(policy()({ path: guessed })?.reason).not.toContain('Your writable scratch');
+});
