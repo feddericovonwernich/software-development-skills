@@ -55,9 +55,9 @@ def active_route(brief, latest):
     return active
 
 
-def check_proof(inputs, baseline, staged=False):
+def check_proof(inputs, baseline, staged=False, outputs=None):
     """Refuse a reviewed decision without successful setup and bound observations, or with an invalid baseline."""
-    raise_first(proof_findings(inputs, baseline, staged))
+    raise_first(proof_findings(inputs, baseline, staged, outputs))
 
 
 def renewed(old, replacement, event, checks=()):

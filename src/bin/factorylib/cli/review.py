@@ -130,17 +130,22 @@ def producers(fields, brief, links, opened, inputs, *, derive=False, reports=Non
             when = (position, 0, ordinal)
             observe(report.get('evidence', []), when)
             associate(report, paths, when, first_seen, revisions, baselines)
+    # What the Assignment's execution_output asks of every observed capture, for a stamped proof (ADR-025).
+    from ._publication import evidence_facts
+    origins = {path: evidence_facts(root, path, digest) for path, digest in paths.items()}
     provenance = dict(first_seen=first_seen, baselines=baselines, revisions=revisions)
     correction = current = green = None
     if replaying and fields['gate'] != 'code' and not fields.get('checklist'):
         correction = tests_correction(fields, inputs, reviews, production_evidence, fixer, history,
-                                      brief['renewals'], provenance, check_writer=check_writer,
+                                      brief['renewals'], {**provenance, 'evidence_origins': origins},
+                                      check_writer=check_writer,
                                       approved=lambda link, prior: approval(link, prior['binding'], reports=reports)['approved'])
     if fields['gate'] in ('final', 'code'):
         start = evidence_start(boundary, test_boundary, correction)
         current, green = candidate_evidence(fields, inputs, reviews, production_evidence, boundary=start, **provenance)
     return writers, history, dict(production_evidence=production_evidence, light_correction=correction,
-                                  candidate_evidence=current, green=green, test_boundary=test_boundary, **provenance)
+                                  candidate_evidence=current, green=green, test_boundary=test_boundary,
+                                  evidence_origins=origins, **provenance)
 
 
 def check_round(path: Path, expected_binding=None, *, reports=None):

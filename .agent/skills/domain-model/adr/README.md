@@ -28,3 +28,4 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-017](ADR-017-a-rejecting-verdict-has-one-recorded-disposition.md): A rejecting verdict has one recorded disposition
 - [ADR-022](ADR-022-verifying-a-retained-candidate-is-bound-at-preparation.md): Verifying a retained candidate is bound by the objective at preparation
 - [ADR-024](ADR-024-a-retained-verification-follows-the-retry-budget-routes.md): A retained verification follows the retry budget's existing routes
+- [ADR-025](ADR-025-proof-evidence-is-execution-output-never-authored-text.md): Proof evidence is execution output, never authored text

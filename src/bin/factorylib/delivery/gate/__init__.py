@@ -3,7 +3,7 @@
 Other packages use this API, never the modules behind it.
 """
 from .model import (
-    APPROVAL_FIELDS, BINDING_CATEGORIES, LAUNCH_ACTIONS, MANIFEST_KEYS, REMEDIES, REVIEWERS, ROUTE_FLAGS,
+    APPROVAL_FIELDS, BINDING_CATEGORIES, LAUNCH_ACTIONS, MANIFEST_KEYS, PROOF_RULE, REMEDIES, REVIEWERS, ROUTE_FLAGS,
     UNAPPROVED, VERDICTS, accepted_digests_valid, accepted_inputs, active_route, admit_contextual, admit_round,
     affected_keys, ancestor_name, approval_state, associate, binding_digest, binding_drift, binding_entry,
     binding_impact, binding_reference, bound_categories, candidate_evidence, check_active_path, check_brief_pin,
@@ -18,7 +18,8 @@ from .model import (
     check_successor, check_unregistered, code_boundaries, contextual_route, current_target, evidence_start,
     executable, expected_reservation, fingerprint, first_route, frozen_keys, gate_folder, gate_sequence,
     held_prerequisites, historical_inputs, is_digest, latest_seats, link_producers, manifest_shape_valid,
-    matches_baseline, owner_approved, path_mode, posix_path, proof_findings, proven_evidence, record_decision,
+    matches_baseline, owner_approved, path_mode, posix_path, proof_findings, proof_outputs, proven_evidence,
+    record_decision,
     renewal_boundary, renewal_findings, renewal_start, renewed, require_superseded, review_preflight, review_seats,
     round_approval, round_matches, round_pinned, round_shape_valid, route_change, safe_relative, sequence_prefix,
     series_decision, slice_green_findings, slice_predecessor, snapshot_revision, staged_test_findings,

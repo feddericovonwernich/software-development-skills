@@ -4,7 +4,7 @@ import sys
 from support.cli import FACTORY
 
 sys.path.insert(0, str(FACTORY.parent))
-from factorylib.delivery import gate
+from factorylib.delivery import assignment, gate
 from support.gate import A, B, REV, FailureCase
 
 OTHER = '2' * 40
@@ -54,6 +54,29 @@ class PreflightFindingsTest(FailureCase):
         inputs['evidence'].append({'path': 'baseline.log'})
         self.assertEqual(str(self.refuses('invalid_gate', gate.check_proof, inputs, True)),
                          'Invalid reviewed baseline classification')
+
+    def test_a_stamped_round_cites_execution_output(self):
+        """ADR-025: only a round stamped with the proof rule asks the Assignment's execution_output."""
+        captured = f'tests/slice-01/round-01/evidence/{A}/baseline.log'
+        typed = f'tests/slice-01/round-01/evidence/authored/{B}/evidence.md'
+        inputs = {'evidence': [{'path': captured, 'sha256': A}, {'path': typed, 'sha256': B}],
+                  'proof': {**proof(), 'baseline_setup_evidence': captured, 'baseline_evidence': typed}}
+        facts = {captured: {'authored': False, 'empty': False}, typed: {'authored': False, 'empty': False}}
+        self.assertEqual(gate.proof_findings(inputs, True), [])
+        self.assertEqual(codes(gate.proof_findings(inputs, True, outputs=facts)),
+                         [('evidence_authored', 'proof.baseline_evidence', 'new_proof')])
+        for fact, reason in (({'authored': True, 'empty': False}, 'authored'),
+                             ({'authored': False, 'empty': True}, 'empty')):
+            with self.subTest(reason=reason):
+                found = gate.proof_findings(inputs, True, outputs={**facts, captured: fact})
+                self.assertEqual(found[0]['field'], 'proof.baseline_setup_evidence')
+                self.assertEqual(found[0]['reason'], assignment.NOT_OUTPUT[reason])
+        current = {'evidence_origins': facts}
+        self.assertIsNone(gate.proof_outputs(current))
+        self.assertIsNone(gate.proof_outputs({**current, 'proof_rule': True}))
+        self.assertEqual(gate.proof_outputs({**current, 'proof_rule': gate.PROOF_RULE}), facts)
+        self.assertEqual(str(self.refuses('invalid_gate', gate.check_proof, inputs, True, outputs=facts)),
+                         'Proof must cite execution output, never authored text')
 
     def test_staged_test_findings_require_the_exact_predecessor(self):
         exact = lambda revision: revision

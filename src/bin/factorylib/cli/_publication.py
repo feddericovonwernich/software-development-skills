@@ -6,7 +6,9 @@ from pathlib import Path
 
 from .._records import producer, publish
 from ..core import Failure
-from ..delivery.assignment import proof_exclusions, publication_writes, receipt_operation
+from ..delivery.assignment import (
+    authored_twin, evidence_directory, execution_output, proof_exclusions, publication_writes, receipt_operation,
+)
 from ..delivery.gate import read_round
 
 
@@ -20,6 +22,19 @@ def worktree_input(item, *, authored_only=False):
         path = Path(origin.removeprefix('worktree/'))
         if path.parent.name == item.get('sha256'):
             return (path.parent.parent / path.name).as_posix()
+
+
+def evidence_facts(root, path, digest):
+    """What the Assignment's execution_output asks of a retained file: an authored capture of the same bytes
+    beside it, and blank bytes."""
+    twin = authored_twin(path, digest)
+    empty = True
+    try:
+        with (Path(root) / path).open('rb') as stream:
+            empty = not any(chunk.strip() for chunk in iter(lambda: stream.read(65536), b''))
+    except OSError:
+        pass
+    return {'authored': bool(twin) and (Path(root) / twin).is_dir(), 'empty': empty}
 
 
 def execution_proof(tree, dispatch, evidence, progress, sources, *, fresh):
@@ -36,16 +51,15 @@ def execution_proof(tree, dispatch, evidence, progress, sources, *, fresh):
     for source in sources:
         with Path(source).open('rb') as stream:
             excluded.add(hashlib.file_digest(stream, 'sha256').hexdigest())
+    own = directory.relative_to(root).as_posix() if directory.is_relative_to(root) else None
     proof = set()
     for item in evidence:
         digest = item['sha256']
-        path = root / item['path']
-        # A second capture of authored text as a file is still not execution output.
-        if digest in excluded or path.parent != directory / digest or (directory / 'authored' / digest).is_dir():
+        # Only execution output captured in this round proves this submission ran (ADR-025).
+        if digest in excluded or own is None or evidence_directory(item['path']) != own:
             continue
-        with path.open('rb') as stream:
-            if any(chunk.strip() for chunk in iter(lambda: stream.read(65536), b'')):
-                proof.add(digest)
+        if execution_output(item['path'], digest, **evidence_facts(root, item['path'], digest)) is None:
+            proof.add(digest)
     return sorted(proof)
 
 

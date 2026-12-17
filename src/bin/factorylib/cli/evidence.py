@@ -21,7 +21,7 @@ def _reject_symlinks(path, message, *, code="unsafe_path"):
             raise Failure(code, message)
 
 
-def _round_dir(record, relative, leaf, worktree):
+def _round_dir(record, relative, leaf, worktree, *, directory=False):
     path = PurePosixPath(relative)
     if path.is_absolute() or not relative or any(part in ("", ".", "..") for part in path.parts):
         raise Failure("invalid_path", "Destination must be relative to the pinned delivery root")
@@ -39,7 +39,7 @@ def _round_dir(record, relative, leaf, worktree):
     info = layout(*options, "--worktree", worktree)
     root, expected = Path(opened["delivery_root"]), Path(info[leaf])
     target = root.joinpath(*parts)
-    if target.parent != expected and expected not in target.parents:
+    if target.parent != expected and expected not in target.parents and not (directory and target == expected):
         raise Failure("invalid_path", f"Destination is outside round {leaf}")
     current = root
     for part in target.relative_to(root).parts[:-1]:
@@ -58,8 +58,9 @@ def _round_dir(record, relative, leaf, worktree):
 
 
 def capture(args):
-    root, directory, target, _ = _round_dir(args.record, args.relative_dest, "evidence", args.root)
-    return _capture(root, directory, Path(args.source), target)
+    root, directory, target, _ = _round_dir(args.record, args.relative_dest, "evidence", args.root, directory=True)
+    # Naming the evidence directory itself retains a run's output file under its digest (ADR-025).
+    return _capture(root, directory, Path(args.source), None if target == directory else target)
 
 
 def _capture(root, directory, source, target=None):
@@ -143,5 +144,5 @@ def register(parser):
     action = actions.add_parser("capture", help="retain immutable bytes as round evidence")
     action.add_argument("record", type=Path)
     action.add_argument("source", type=Path)
-    action.add_argument("relative_dest")
+    action.add_argument("relative_dest", help="a round evidence directory, to retain under the digest, or a path in it")
     action.set_defaults(handler=capture)

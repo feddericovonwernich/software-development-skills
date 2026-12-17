@@ -16,9 +16,9 @@ from .._records import publish, render
 from ..core import Failure, parse_frontmatter
 # Other commands ask the round rules they share through this module.
 from ..delivery.gate import (
-    accepted_inputs, admit_round, check_brief_record, check_checklist_round, check_ordinal, check_planned_slice,
-    check_round_request, check_staged_scope, check_unregistered, historical_inputs, record_decision, route_change,
-    validate_history,
+    PROOF_RULE, accepted_inputs, admit_round, check_brief_record, check_checklist_round, check_ordinal,
+    check_planned_slice, check_round_request, check_staged_scope, check_unregistered, historical_inputs, record_decision,
+    route_change, validate_history,
 )
 from ..delivery.ticket import read_brief
 
@@ -152,6 +152,8 @@ def create(args):
                                          derive=bool(args.review_inputs))
             fields['accepted_producers'] = inputs.get('producers', [])
             fields['prerequisites'] = prior
+            # A review round created now holds its proof to execution output (ADR-025).
+            fields['proof_rule'] = PROOF_RULE
             from .gate import verify_predecessors
             verify_predecessors(opened, fields, preflight={**fields, 'inspection': {'inputs': inputs}, **provenance})
         elif args.scope.startswith('slice-'):

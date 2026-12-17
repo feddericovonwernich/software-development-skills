@@ -95,7 +95,7 @@ export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unkn
   });
   if (!fresh) pi.registerTool({
     name: 'factory_capture_evidence', label: 'Capture assignment evidence',
-    description: 'Retain an existing file (evidence) or authored text (content) for this assignment and return its reference.',
+    description: 'Retain an existing file (evidence), such as a check\'s output file, or authored text (content, never execution proof) for this assignment and return its reference.',
     parameters: z.object({ evidence: file.optional(), content: z.string().regex(/\S/).optional() }).strict()
       .refine(p => Boolean(p.evidence) !== Boolean(p.content), 'Supply exactly one file path or text content'),
     execute: (_id, params, signal, _update, ctx) =>
