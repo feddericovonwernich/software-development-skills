@@ -6,7 +6,7 @@ Decisions that shape or bend this design are recorded as ADRs in [adr/](../adr/R
 
 ## Why
 
-The factory's rules are workflow decisions: does this submission count as progress, which reviewer may continue, may this ticket be blocked, is this retry budget spent. Today each CLI command opens the raw record files and works these answers out for itself. The same decision is computed at preparation, reservation, publication, validation, objective, continuity and in the native tools, and the copies drift. #71 and #63 are two of the results. #62 unified one decision without giving it a home, and #63 shows it drifting again.
+The factory's rules are workflow decisions: does this submission count as progress, which reviewer may continue, may this ticket be blocked, is this retry budget spent. Before #82, each CLI command opened the raw record files and worked these answers out for itself. The same decision was computed at preparation, reservation, publication, validation, objective, continuity and in the native tools, and the copies drifted. #71 and #63 are two of the results. #62 unified one decision without giving it a home, and #63 shows it drifting again.
 
 The fix is ownership. Every record type has one owner, every decision is computed by the owner of the facts it rests on, and everything else asks.
 
