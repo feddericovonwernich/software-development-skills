@@ -66,8 +66,10 @@ class FactorySubmissionTest(HandoffFixture):
         (self.root / 'src').mkdir()
         log = self.root / 'src/check.log'
         log.write_text('Checks passed\n')
-        result = self.factory('assignment', 'complete', dispatch, '--body', self.body, '--evidence', log)
-        self.assertEqual((result['disposition'], result['progress']['changed_paths']), ('NO_PROGRESS', {}))
+        refused = self.factory('assignment', 'complete', dispatch, '--body', self.body, '--evidence', log,
+                               status=1, violation='continuation_required')
+        self.assertEqual(refused, {'action': 'continue_current_assignment', 'remaining': []})
+        self.assertFalse(self.outcome.exists())
 
     def test_untrusted_completion_cannot_use_alternate_publication(self):
         dispatch = self.prepare('author', None, '--write-scope', 'src')
@@ -78,12 +80,9 @@ class FactorySubmissionTest(HandoffFixture):
         fields = self.root / 'src/fields.json'
         fields.write_text(json.dumps(dict(writer='inspector', status='COMPLETE', disposition='COMPLETE',
                                           evidence=[proof], progress={'changed_paths': {'invented.py': 'fake'}})))
-        result = self.factory('artifact', 'publish', self.record, self.outcome.relative_to(self.delivery),
-                              '--fields', fields, '--body', self.body)
-        self.assertEqual((result['status'], result['disposition'], result['progress']['changed_paths']),
-                         ('BLOCKED', 'NO_PROGRESS', {}))
-        self.assertEqual(self.factory('handoff', 'validate', self.round, 'inspect', '1')['outcome']['disposition'],
-                         'NO_PROGRESS')
+        self.factory('artifact', 'publish', self.record, self.outcome.relative_to(self.delivery),
+                     '--fields', fields, '--body', self.body, status=1, violation='continuation_required')
+        self.assertFalse(self.outcome.exists())
 
     def test_unbounded_handoff_rejects_new_product_paths(self):
         dispatch = self.prepare()

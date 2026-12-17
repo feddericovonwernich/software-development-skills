@@ -134,8 +134,10 @@ def _submit(args):
         if exc.code != 'continuation_required':
             raise
         from ..core import result
-        step = dispatch.get('milestone') or next(s for s in dispatch['steps'] if s['id'] == dispatch['step'])
-        return result({'action': 'continue_current_assignment', 'remaining': [step['check']]},
+        # A checkpoint names the check that remains; an ordinary dispatch has only the refusal's reason (ADR-003).
+        step = dispatch.get('milestone') or next((s for s in dispatch.get('steps', ()) if s['id'] == dispatch.get('step')),
+                                                 None)
+        return result({'action': 'continue_current_assignment', 'remaining': [step['check']] if step else []},
                       violations=[{'code': exc.code, 'message': str(exc)}])
 
 

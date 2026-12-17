@@ -122,11 +122,18 @@ def progress_decision(dispatch, fields, requested, progress, evidence, refs, pro
     if dispatch.get('persistence'):
         return _checkpoint(dispatch, fields, disposition, impediment, progress, evidence, proof)
     requires_change = needs_change(dispatch, refs)
-    if disposition == 'IMPEDIMENT' and not substantiated(impediment, evidence):
+    if disposition == 'COMPLETE':
+        # ADR-003: a completion that does not qualify is refused, never published as another disposition.
+        reason = ('Restore approved inputs and resolve changes outside the assigned scope.'
+                  if 'progress_baseline' in dispatch and incomplete(progress) else
+                  'Retain fresh execution output from after the repair.' if stale_proof(dispatch, refs) else
+                  'Make the scoped product change. A check of existing behaviour completes only when the dispatch '
+                  'binds a recheck.' if requires_change and not changed else None)
+        if reason:
+            raise Failure('continuation_required', 'Continue the current assignment. ' + reason +
+                          ' If the attempt failed, report NO_PROGRESS with diagnostic evidence.')
+    elif disposition == 'IMPEDIMENT' and not substantiated(impediment, evidence):
         disposition = 'NO_PROGRESS'
-    elif disposition == 'COMPLETE' and (stale_proof(dispatch, refs) or requires_change and not changed or
-                                       'progress_baseline' in dispatch and incomplete(progress)):
-        disposition = 'PARTIAL' if changed else 'NO_PROGRESS'
     elif disposition == 'PARTIAL' and not (changed or evidence and not requires_change):
         disposition = 'NO_PROGRESS'
     return disposition

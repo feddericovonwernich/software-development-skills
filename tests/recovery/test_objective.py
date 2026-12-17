@@ -49,7 +49,8 @@ class ObjectiveTest(ObjectiveFixture):
 
     def test_completion_without_implementation_never_advances(self):
         self.prepare(1, '--write-scope', 'counts.py')
-        self.assertEqual(self.submit('complete', '--evidence', self.log), 'NO_PROGRESS')
+        self.reject_completion()
+        self.assertEqual(self.no_progress(), 'NO_PROGRESS')
         state = self.inspect()
         self.assertFalse(state['canBlock'])
         self.assertNotIn('review', state['actions'])
