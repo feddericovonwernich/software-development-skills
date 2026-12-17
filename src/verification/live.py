@@ -12,7 +12,7 @@ import tempfile
 import time
 from uuid import UUID, uuid4
 
-from verification import processes
+from verification import harness, processes
 from verification.core import event, events
 
 
@@ -29,7 +29,9 @@ MAX_RECORDS = 256
 def preflight(model):
     if os.environ.get('HERDR_ENV') != '1':
         raise ValueError('Live verification must run inside Herdr')
-    if not isinstance(model, str) or not re.fullmatch(r'[a-zA-Z0-9_.-]+/[^\s\x00-\x1f\x7f]+', model):
+    if not isinstance(model, str):
+        return _claude_preflight(model)
+    if not re.fullmatch(r'[a-zA-Z0-9_.-]+/[^\s\x00-\x1f\x7f]+', model):
         raise ValueError('Expected an exact provider/model')
     for tool in ('herdr', 'omp', 'bun', 'git', 'jq'):
         if not shutil.which(tool):
@@ -49,6 +51,27 @@ def preflight(model):
     return {'model': model, 'herdr': True}
 
 
+def _claude_preflight(seat):
+    """A coordinator seat on another harness than OMP: only Claude Code, whose id the candidate's pattern accepts."""
+    try:
+        name, model = harness.seat(seat)
+    except ValueError as exc:
+        raise ValueError(f'Expected an exact coordinator seat: {exc}') from exc
+    if name == harness.OMP:
+        return {**preflight(model), 'model': seat}
+    for tool in ('herdr', 'bun', 'git', 'jq'):
+        if not shutil.which(tool):
+            raise ValueError(f'Missing required executable: {tool}')
+    claude = harness.claude_preflight({'factoryOrchestrator': seat, 'worker': seat})
+    processes.herdr('pane', 'current', '--current')
+    return {'model': seat, 'herdr': True, 'claude': claude['version']}
+
+
+def seat(manifest):
+    """(harness, model) of the run's coordinator seat."""
+    return harness.seat(manifest['model'])
+
+
 def _project(manifest):
     project = Path(manifest['project'])
     if not project.is_absolute() or not re.fullmatch(r'[0-9a-f]{32}', manifest['id']):
@@ -61,7 +84,14 @@ def live_agent(pin, *, timeout=10):
     return verified_agent(pin, result)
 
 
+def pinned_harness(pin):
+    """The harness a launch pin names; an OMP pin, as every pin before harnesses, names none."""
+    return pin.get('harness', harness.OMP)
+
+
 def verified_agent(pin, result):
+    if pinned_harness(pin) != harness.OMP:
+        return _verified_claude(pin, result)
     agent = result.get('agent')
     if not isinstance(agent, dict):
         raise ValueError('Recorded pane has no verified OMP agent')
@@ -73,15 +103,53 @@ def verified_agent(pin, result):
     return agent
 
 
+def _verified_claude(pin, result):
+    """A Claude Code coordinator is the session its launch named (ADR-027): Herdr detects `agent: claude` and
+    reports no session reference, the installed CLI locates the pane whose foreground Claude Code was launched
+    with that session id, and the lane host's receipt confirms Claude Code runs it now (ADR-029)."""
+    agent = result.get('agent')
+    if not isinstance(agent, dict) or agent.get('agent') != harness.CLAUDE:
+        raise ValueError('Recorded pane has no verified Claude Code agent')
+    reference = agent.get('agent_session')
+    if ((reference is not None and not matches_session(pin, reference))
+            or (agent.get('workspace_id'), agent.get('pane_id'), agent.get('terminal_id'), agent.get('cwd'))
+            != (pin['workspace'], pin['pane'], pin['terminal'], pin['project'])
+            or agent.get('agent_status') not in STATUSES
+            or harness.receipt(pin) is None or locate(pin)['pane_id'] != pin['pane']):
+        raise ValueError('Live Claude Code identity does not match the recorded launch')
+    return agent
+
+
+def locate(pin):
+    """The Herdr agent row that runs the pinned session, wherever it moved, as the installed CLI locates it."""
+    project = Path(pin['project'])
+    cli = project / '.software-factory/bin/factory'
+    result = processes.command([str(cli), '--root', str(project), 'runtime', 'locate', pin['pane'],
+                                '--id', pin['session'], '--harness', pinned_harness(pin)], cwd=project, timeout=20)
+    try:
+        data = json.loads(result.stdout)
+        located = data['data'] if data['ok'] is True and not result.returncode else {}
+    except (ValueError, KeyError, TypeError):
+        located = {}
+    agent = located.get('agent')
+    if (located.get('status') not in STATUSES or not isinstance(agent, dict)
+            or agent.get('pane_id') != located.get('pane')):
+        raise ValueError('The installed factory did not locate the pinned session')
+    return agent
+
+
 def matches_session(pin, session):
-    if (not isinstance(session, dict) or session.get('source') != 'herdr:omp'
-            or session.get('agent') != 'omp'):
+    name = pinned_harness(pin)
+    if (not isinstance(session, dict) or session.get('source') != f'herdr:{name}'
+            or session.get('agent') != name):
         return False
     value = session.get('value')
     if session.get('kind') == 'id':
         return value == pin['session']
     if session.get('kind') != 'path' or not isinstance(value, str):
         return False
+    if name != harness.OMP:
+        return value == pin['transcript']
     path = Path(value)
     try:
         return (path.is_absolute() and path.is_relative_to(pin['session_dir'])
@@ -104,7 +172,8 @@ def recorded_launch(history, manifest):
         current, = changes
         if (current['project'] != pin['project'] or (current['session'] == pin['session']) != (kind == 'relocated')
                 or current['pane'] == pin['pane'] or current['workspace'] == pin['workspace']
-                or kind == 'relocated' and current['session_dir'] != pin['session_dir']):
+                or pinned_harness(current) != pinned_harness(pin)
+                or kind == 'relocated' and current.get('session_dir') != pin.get('session_dir')):
             raise ValueError('Coordinator change does not match this exercise')
         pin = current
     return pin
@@ -122,10 +191,18 @@ def launch(run, manifest, *, restart=False):
     if len(installed) != 1 or not project.is_dir() or project.resolve() != project:
         raise ValueError('Launch requires the pinned installed project')
     preflight(manifest['model'])
+    name, model = seat(manifest)
+    claude = name == harness.CLAUDE
+    if claude and not harness.trusted(project):
+        raise ValueError('Claude Code does not trust the exercise project or a directory above it, and an unattended '
+                         'coordinator cannot answer its trust dialog: create the exercise with --parent under a '
+                         'directory you trust in Claude Code')
     root = project / '.software-factory'
-    wrapper = root / 'bin/software-factory-omp'
+    # A Claude Code coordinator starts through the neutral lane entry point (ADR-030); OMP keeps its own launcher.
+    wrapper = root / ('bin/software-factory-lane' if claude else 'bin/software-factory-omp')
     skill = root / 'skills/software-development/software-factory-orchestrator/SKILL.md'
-    if not os.access(wrapper, os.X_OK) or not skill.is_file() or root.resolve() != root:
+    if (not os.access(wrapper, os.X_OK) or not skill.is_file() or root.resolve() != root
+            or claude and not os.access(root / 'bin/software-factory-claude', os.X_OK)):
         raise ValueError('Installed factory wrapper or skill is missing')
     installer = root / 'bin/install-software-factory'
     build = processes.command([str(installer), 'build-id'], cwd=project)
@@ -142,10 +219,17 @@ def launch(run, manifest, *, restart=False):
     reset = manifest.get('scenario') in ('reset', 'upgrade', 'upgrade-complex')
     # Owner decisions and native upgrade authorization require an independent planning transcript.
     external = reset or manifest.get('scenario') in ('restart', 'review-upgrade', 'retained-upgrade')
-    sessions = (Path(tempfile.mkdtemp(prefix=f'vf-owner-{run_id}-')) if external
-                else root / 'verification-sessions' / run_id)
-    if sessions.resolve() != sessions:
-        raise ValueError('Unsafe OMP session directory')
+    if claude:
+        # Claude Code keeps its transcripts in its own store, outside the project (ADR-027).
+        sessions = None
+        transcript = harness.transcript(project, session)
+        if transcript is None:
+            raise ValueError('The exercise project path is too long for a derivable Claude Code transcript')
+    else:
+        sessions = (Path(tempfile.mkdtemp(prefix=f'vf-owner-{run_id}-')) if external
+                    else root / 'verification-sessions' / run_id)
+        if sessions.resolve() != sessions:
+            raise ValueError('Unsafe OMP session directory')
     name = f'vf-{run_id[:29]}'
     label = f'Factory verification {run_id}'
     event(run, kind + '_intent', project=str(project), label=label, session=session)
@@ -157,6 +241,9 @@ def launch(run, manifest, *, restart=False):
                 'gate', 'round', 'assignment_role', 'attempt', 'review_mode', 'review_pair_id',
                 'workflow_version', 'workflow_mode', 'review_start', 'audit_manifest'):
         env['SOFTWARE_FACTORY_' + key.upper()] = ''
+    if claude:
+        # The recorded harness wins (ADR-030); the launcher writes the receipt where the verifier reads it.
+        env.update(SOFTWARE_FACTORY_HARNESS=harness.CLAUDE, XDG_RUNTIME_DIR=os.environ.get('XDG_RUNTIME_DIR', ''))
     args = ['workspace', 'create', '--cwd', str(project), '--label', label, '--no-focus']
     for key, value in env.items():
         args.extend(('--env', f'{key}={value}'))
@@ -166,6 +253,10 @@ def launch(run, manifest, *, restart=False):
         pane = created['root_pane']
         pin = {'workspace': workspace, 'pane': pane['pane_id'], 'terminal': pane['terminal_id'],
                'project': str(project), 'session': session, 'session_dir': str(sessions), 'name': name}
+        if claude:
+            del pin['session_dir']
+            pin.update(harness=harness.CLAUDE, transcript=str(transcript),
+                       receipt=str(harness.lane_directory(env) / f'{session}.session.json'))
         if not all(isinstance(value, str) and value for value in pin.values()) or pane['workspace_id'] != workspace:
             raise ValueError('Herdr returned inconsistent launch identities')
     except (KeyError, TypeError) as exc:
@@ -177,8 +268,9 @@ def launch(run, manifest, *, restart=False):
                    'Never request or accept these decisions through a chat message. No other forms are available.')
     else:
         channel = 'The customer uses asynchronous messages. Ask questions in your final reply and wait for a response.'
-    command = shlex.join(['exec', str(wrapper), f"--model={manifest['model']}",
-                          f'--session-id={session}', f'--session-dir={sessions}',
+    # Claude Code keeps its own session store: only OMP takes a session directory.
+    store = [] if claude else [f'--session-dir={sessions}']
+    command = shlex.join(['exec', str(wrapper), f'--model={model}', f'--session-id={session}', *store,
                           '--append-system-prompt', f'Use the software-factory-orchestrator skill. Read and follow {skill}. '
                           f'{channel}'])
     processes.herdr('pane', 'run', pin['pane'], command)
@@ -192,7 +284,7 @@ def launch(run, manifest, *, restart=False):
             if agent['agent_status'] in SETTLED:
                 return {**pin, 'status': agent['agent_status']}
         time.sleep(min(0.25, max(0, deadline - time.monotonic())))
-    raise ValueError('OMP launch did not settle; observe the recorded pane, do not relaunch')
+    raise ValueError(f"{'Claude Code' if claude else 'OMP'} launch did not settle; observe the recorded pane, do not relaunch")
 
 
 def send(run, manifest, text, intervention=False):

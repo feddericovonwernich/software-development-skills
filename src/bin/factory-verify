@@ -20,7 +20,8 @@ from verification.core import event, observed_delivery
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='action', required=True)
-    commands.add_parser('preflight')
+    preflight = commands.add_parser('preflight')
+    preflight.add_argument('--models', type=Path, help='a model map to check instead of the checkout\'s (ADR-032)')
     faults = commands.add_parser('controlled', help='Exercise isolated installed CLI faults; not live qualification')
     faults.add_argument('--case', action='append', choices=controlled.CASES)
     create = commands.add_parser('create')
@@ -29,6 +30,10 @@ def arguments():
     create.add_argument('--mode', choices=['qualification', 'diagnostic', 'regression'], default='qualification')
     create.add_argument('--regression', type=Path)
     create.add_argument('--limit-seconds', type=int, default=3600)
+    create.add_argument('--models', type=Path,
+                        help="a model map (ADR-030) that replaces the candidate's for this run only (ADR-032)")
+    create.add_argument('--parent', type=Path, help='where to create the disposable project (default: the temporary '
+                        'directory); a Claude Code coordinator needs one Claude Code already trusts')
     interrupt = commands.add_parser('interrupt', help='Stop the settled VF-005 architecture or VF-107 code reviewer')
     interrupt.add_argument('run')
     interrupt.add_argument('--checkout', type=Path, required=True)
@@ -212,7 +217,7 @@ def main(args):
     if args.action == 'create':
         return ex.create(args)
     if args.action == 'preflight':
-        models = json.loads((ex.ROOT / 'resources/factory-models.json').read_text())
+        models = json.loads((getattr(args, 'models', None) or ex.ROOT / 'resources/factory-models.json').read_text())
         return {**live.preflight(models['factoryOrchestrator']), **ex.prerequisites(models)}
     if not re.fullmatch('[0-9a-f]{32}', args.run):
         raise ValueError('expected verification ID')
