@@ -14,7 +14,7 @@ from ..delivery.ticket import (
 from . import _progress, retry
 from .._layout import layout
 from ..core import Failure, component, parse_input, result
-from .git import in_scope
+from ..delivery.assignment import in_scope
 from .handoff import _validate, retained_inputs, writer_ledger
 from .hold import holds_at
 from .round import locked, validate_history

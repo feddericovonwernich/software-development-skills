@@ -278,3 +278,10 @@ def selection_violations(selected, available, eligible, held, conflicts):
         if set(pair['tickets']) <= chosen:
             violations.append({'code': 'ticket_conflict', 'message': f"{', '.join(pair['tickets'])}: {'; '.join(pair['reasons'])}"})
     return violations
+
+
+def require_owner_shape(owner, run, factory_run):
+    """Whether a pinned scheduling owner belongs to this run and carries only owner fields."""
+    if (not isinstance(owner, dict) or owner.get('run') != run or owner.get('factory_run') != factory_run
+            or set(owner) - {'pane', 'run', 'factory_run', 'session', 'session_id'}):
+        raise Failure('continuity_owner', 'Invalid factory scheduling owner')

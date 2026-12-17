@@ -216,3 +216,12 @@ class EligibilityTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class OwnerShapeTest(unittest.TestCase):
+    def test_owner_must_belong_to_the_run_and_carry_only_owner_fields(self):
+        owner = {'run': 'r', 'factory_run': '/f', 'pane': 'p', 'session_id': 's'}
+        schedule.require_owner_shape(owner, 'r', '/f')
+        for bad in (None, dict(owner, run='x'), dict(owner, factory_run='/g'), dict(owner, extra=1)):
+            with self.assertRaises(Failure):
+                schedule.require_owner_shape(bad, 'r', '/f')
