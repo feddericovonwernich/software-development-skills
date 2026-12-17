@@ -149,12 +149,16 @@ def check_renewal_flags(data, renewals):
             raise closure_failure('Drift and correction must match the recorded renewal history')
 
 
-def closure_manifest(record, ticket, route, renewals, current, passed, baseline):
-    """The closure manifest that binds the current decisions, revision, route and passed checks."""
+def closure_manifest(record, ticket, route, renewals, current, passed, baseline, head=None):
+    """The closure manifest that binds the current decisions, revision, route and passed checks.
+
+    A reviewed commit is bound as the checkout `head`, which closure accepts only when it is that commit
+    or a test checkpoint over it (ADR-026); a snapshot keeps its reviewed identity.
+    """
     mode = closure_route_mode(route)
     final, _ = final_decisions(mode, route['staged'], route['docs_required'])
     inputs = {key: entry['inspection']['inputs'] for key, entry in current.items()}
-    revision = inputs[final]['revision']
+    revision = inputs[final]['revision'] if head is None or 'snapshot' in inputs[final] else head
     rounds = []
     for key, entry in current.items():
         item = {name: entry[name] for name in ('path', 'manifest', 'binding')}

@@ -4,9 +4,9 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import subprocess
 
 from .._layout import layout
+from ._final_commit import committed, git, require_final_commit
 from .artifact import check_report_fields, current_report
 from .binding import checkout_entry
 from ..core import component, result
@@ -29,11 +29,7 @@ def fail(message):
 
 
 def _git(root, *args):
-    try:
-        return subprocess.check_output(['git', '--no-optional-locks', '--literal-pathspecs', *args], cwd=root,
-                                       stderr=subprocess.DEVNULL, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        fail('Cannot verify delivery checkout revision or scoped content')
+    return git(root, *args)
 
 
 def _commit(root, revision):
@@ -42,13 +38,25 @@ def _commit(root, revision):
     _git(root, 'cat-file', '-e', revision + '^{commit}')
 
 
-def _delivery(root, inputs, revision):
+def _head(root):
+    return _git(root, 'rev-parse', '--verify', 'HEAD^{commit}').decode().strip()
+
+
+def _delivery(root, inputs, revision, final=None):
+    """Refuse a checkout that does not hold the reviewed content at `revision`.
+
+    `final` is (delivery root, current decisions) for the final implementation decision, whose commit
+    may be a test checkpoint over the reviewed revision (ADR-026); other commits must be the reviewed one.
+    """
     reviewed = inputs['revision']
-    head = _git(root, 'rev-parse', '--verify', 'HEAD^{commit}').decode().strip()
+    head = _head(root)
     if 'snapshot' not in inputs:
-        if revision != reviewed or revision != head:
-            fail('Final commit does not match review and checkout HEAD')
-        _git(root, 'diff', '--quiet', 'HEAD', '--')
+        if final is None:
+            if revision != reviewed or revision != head:
+                fail('Final commit does not match review and checkout HEAD')
+            _git(root, 'diff', '--quiet', 'HEAD', '--')
+            return
+        require_final_commit(root, *final, reviewed, revision, head)
         return
     if revision not in (reviewed, head):
         fail('Expected the approved snapshot or its content-preserving checkpoint')
@@ -57,16 +65,8 @@ def _delivery(root, inputs, revision):
         expected = None if entry is None else (entry['mode'], artifacts[entry['artifact']])
         if checkout_entry(root, name) != expected:
             fail(f'Checkout differs from approved snapshot: {name}')
-        if revision == head:
-            tree = _git(root, 'ls-tree', '-z', head, '--', name)
-            committed = None
-            if tree:
-                mode, kind, oid = tree.split(b'\t', 1)[0].split()
-                if kind != b'blob':
-                    fail('Checkpoint path is not a blob')
-                committed = mode.decode(), hashlib.sha256(_git(root, 'cat-file', 'blob', oid.decode())).hexdigest()
-            if committed != expected:
-                fail(f'Checkpoint differs from approved snapshot: {name}')
+        if revision == head and committed(root, head, name) != expected:
+            fail(f'Checkpoint differs from approved snapshot: {name}')
 
 
 def inspect_manifest(path, root, ticket=None, ticket_path=None):
@@ -142,7 +142,7 @@ def _validate(data, opened, brief, current=None, reports=None):
     verified = verified_rounds(selected, current, final)
     inputs = current[final]['inspection']['inputs']
     matrix = approved_matrix(data, current, final, baseline)
-    _delivery(root, inputs, revision)
+    _delivery(root, inputs, revision, (delivery, current))
     if docs:
         documentation = current[last]['inspection']['inputs']
         _delivery(root, documentation, documentation['revision'])
@@ -218,7 +218,7 @@ def _prepare(args, opened, brief, reports):
         fail('Missing final decision')
 
     data = closure_manifest(opened['record'], opened['ticket'], route, brief['renewals'], current, args.passed,
-                            args.baseline)
+                            args.baseline, _head(Path(opened['worktree'])))
     _validate(data, opened, brief, current, reports)
     return data
 
