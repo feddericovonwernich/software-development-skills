@@ -26,3 +26,4 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-023](ADR-023-a-check-counts-only-when-the-factory-observed-it-run.md): A check counts only when the factory observed it run
 - [ADR-016](ADR-016-a-gate-decision-has-one-review-status.md): A gate decision has one review status
 - [ADR-017](ADR-017-a-rejecting-verdict-has-one-recorded-disposition.md): A rejecting verdict has one recorded disposition
+- [ADR-022](ADR-022-verifying-a-retained-candidate-is-bound-at-preparation.md): Verifying a retained candidate is bound by the objective at preparation

@@ -206,3 +206,28 @@ def check_receipt_proof(dispatch, receipt, observed):
     return {'fresh': True, 'cause': None, 'action': 'complete', 'reason': 'The factory observed the bound check pass.',
             'receipt': ref, 'summary': summary, 'proof': sorted({item['sha256'] for item in evidence}),
             'evidence': evidence}
+
+
+# The actions of a decided failure: the check ran, and its retained run shows why it did not pass.
+FAILED_RUN_ACTIONS = ('implement', 'repair_setup', 'restore')
+
+
+def failed_run(dispatch, receipt, observed):
+    """Whether the latest receipt is an observed run of the bound check that failed, with its retained output.
+
+    A verification that did not pass reports NO_PROGRESS citing this run (ADR-022). Returns the
+    check_receipt_proof decision with `failed` (the check ran and failed) and `evidence`, the run's
+    unchanged retained output and receipt copy. A fresh pass, a missing or unreadable receipt, or a run
+    of another dispatch is not a failed run.
+    """
+    decision = check_receipt_proof(dispatch, receipt, observed)
+    if decision['fresh'] or decision['action'] not in FAILED_RUN_ACTIONS:
+        return {**decision, 'failed': False}
+    fields = receipt['fields']
+    retained = [phase.get('output') for phase in fields.get('phases') or ()]
+    retained.append((fields.get('report') or {}).get('retained'))
+    evidence = [item for item in retained if item and observed['outputs'].get(item['path']) == item['sha256']]
+    copy = observed.get('copy')
+    if copy and copy['sha256'] == receipt['sha256']:
+        evidence.insert(0, copy)
+    return {**decision, 'failed': True, 'evidence': evidence}

@@ -13,6 +13,13 @@ COMPLETION = ('Submit COMPLETE with fresh execution evidence when this unit pass
               'result and a specific reason this unit cannot finish. NO_PROGRESS requires diagnostic evidence.')
 RECHECK = 'Reverify this unit with fresh evidence; unchanged working code need not be edited.'
 MILESTONE = 'Complete only this milestone. The parent checkpoint requires separate verification.'
+# A verification of a retained candidate (ADR-022) never carries the implementation duty.
+VERIFY_DUTY = ('Verify the retained candidate without changing it. Do not edit product or the approved tests: any '
+               'change, cosmetic or reverted, refuses completion. Run the bound check with factory_run_check; only '
+               'a run the factory observed proves it.')
+VERIFY_COMPLETION = ('Submit COMPLETE once the observed check passes on the unchanged candidate. If it fails, '
+                     'report NO_PROGRESS: the failed run is attached, and the objective returns to implementation. '
+                     'PARTIAL does not apply.')
 
 
 def _kind(metadata, step):
@@ -24,12 +31,14 @@ def _kind(metadata, step):
 
 
 def assignment_brief(metadata):
-    """The unit a checkpoint dispatch assigns, or None for a dispatch without a checkpoint.
+    """The unit a checkpoint dispatch or a retained verification assigns, or None for any other dispatch.
 
     Only an `integrate` checkpoint itself carries integration. A milestone, a storage or other component
     checkpoint and a recheck do not, and the later units it lists still have to pass, in order, each in
     its own assignment.
     """
+    if completion_requirement(metadata)['kind'] == 'verify':
+        return _verification(metadata)
     if 'step' not in metadata:
         return None
     steps = metadata['steps']
@@ -56,11 +65,29 @@ def assignment_brief(metadata):
                 downstream=downstream, context=context)
 
 
+def _verification(metadata):
+    """The unit of a retained verification: the bound check on the unchanged candidate, writing nothing."""
+    retained = metadata['verify_retained']
+    source = retained.get('source') or {}
+    context = {'retained': {'revision': retained.get('revision'), 'source': source.get('scope')}}
+    if metadata.get('decision'):
+        context['decision'] = metadata['decision']
+    return dict(unit='verify-retained', kind='verify', checkpoint=None, writes=[],
+                verify=f"The bound check passes on the retained candidate {retained.get('revision')}, unchanged",
+                recheck=False, integration=False, downstream=[], context=context)
+
+
 def _code(values):
     return ', '.join(f'`{value}`' for value in values)
 
 
 def _header(assignment):
+    if assignment['kind'] == 'verify':
+        retained = assignment['context']['retained']
+        lines = ['## Assigned unit', '', f"- Unit: `{assignment['unit']}` (verify)",
+                 f"- Retained candidate: `{retained['revision']}` (approved code/{retained['source']})",
+                 '- Write only: nothing', f"- Verify: {assignment['verify']}", '- Integration: false']
+        return '\n'.join(lines) + '\n\n' + '\n\n'.join([VERIFY_DUTY, VERIFY_COMPLETION]) + '\n'
     lines = ['## Assigned unit', '',
              f"- Unit: `{assignment['unit']}` ({assignment['kind']})",
              f"- Checkpoint: `{assignment['checkpoint']}`",
@@ -84,6 +111,9 @@ def _context(context):
     lines = ['## Context only (not this assignment)', '']
     if 'decision' in context:
         lines.append(f"- Gate decision: {context['decision']}")
+    if 'retained' in context:
+        lines.append(f"- Retained from approved code/{context['retained']['source']}; its writers do not review "
+                     'this verification')
     if 'parent' in context:
         lines.append(f"- Parent checkpoint `{context['parent']['id']}` acceptance: {context['parent']['check']}")
     if 'integrate' in context:
@@ -96,8 +126,9 @@ def _context(context):
 def dispatch_body(metadata, notes):
     """The assigned unit (None without a checkpoint) and the dispatch body that leads with it.
 
-    A checkpoint dispatch reads: the assigned unit, then the parent context, then the coordinator's notes
-    unchanged. Other dispatches keep the notes first, followed by the implementation duty when it applies.
+    A checkpoint dispatch or a retained verification reads: the assigned unit, then its context, then the
+    coordinator's notes unchanged. A verification carries the verify duty, never the implementation duty.
+    Other dispatches keep the notes first, followed by the implementation duty when it applies.
     """
     assignment = assignment_brief(metadata)
     if assignment is None:

@@ -8,7 +8,8 @@ from ..delivery.gate import (
     associate, candidate_evidence, check_current_binding, check_expected_binding, check_independence,
     check_latest_handoff, check_ledger, check_linked, check_producer_order, check_producing_roles, check_production,
     check_review_evidence, check_review_inputs, check_review_round, code_boundaries, evidence_start, executable,
-    latest_seats, link_producers, posix_path, proven_evidence, require_superseded, review_seats, round_approval,
+    latest_seats, link_producers, posix_path, proven_evidence, require_superseded, retained_writers, review_seats,
+    round_approval,
     technical_digest, tests_correction,
 )
 from ..core import result
@@ -96,6 +97,8 @@ def producers(fields, brief, links, opened, inputs, *, derive=False, reports=Non
                 dispatch, _ = read_dispatch(Path(item['dispatch']))
                 implementations.append({**dispatch, 'disposition': outcome.get('disposition', outcome['status']),
                                         'progress': outcome.get('progress', {}), 'evidence': outcome.get('evidence', [])})
+                # A verification's retained candidate keeps its original writers: they review it no more than the verifier.
+                writers.update(retained_writers([dispatch]))
             associate(outcome, paths, (index, 1), first_seen, revisions, baselines)
             if outcome['status'] == 'COMPLETE':
                 check_production_history(outcome, ledgers, root)
