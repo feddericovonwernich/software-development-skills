@@ -19,6 +19,15 @@ New machine-readable handoffs are Markdown with YAML mapping frontmatter between
 
 From the project root, invoke `.software-factory/bin/factory`; from a source checkout, use `<factory-source>/bin/factory`. Always put `--root ROOT` before the domain. Commands return JSON `{ok, violations, judgment_required, data}` with exit 0 (no violations), 1 (validation/runtime failure), or 2 (usage error). A clean result does not establish approval or authorization.
 
+### Owner decisions through the native ask
+
+Some recoveries need the human owner's decision on a form the CLI returns as `data.form` (`execution legacy-request`, `review inactivity-request`, `retry reset-request`). The scheduling owner presents it through its harness's native ask, in the same session that will apply it, and the apply command reads the answer from that session's transcript:
+
+- **OMP:** the `ask` tool, with `data.form` unchanged.
+- **Claude Code:** `AskUserQuestion` with exactly one question: `data.form` verbatim, never shortened or reformatted. Its options are the form's choices, each labelled exactly as the form labels it (for example `Keep blocked` and the approving label). Ask nothing else in that call.
+
+Only the approving label, chosen in that answer, counts. A chat reply, an edited or split form, denial or cancellation is not approval. Never answer for the owner.
+
 ### Durable coordination history
 
 `factory --root PLAN archive inspect RUN` verifies a private history of coordinator checkpoints under the planning repository's Git common directory (`software-factory/v1/archive`). This survives loss of a linked planning checkout, not deletion of the whole repository. The result lists original paths, hashes and saved objects, not transferable authority. Back up the common directory privately. Do not commit it. Managed runs retain scheduling ownership, journals, dispatches, launch claims, locators, ticket checkpoints, questions, answers, external holds and handoffs; this is not a backup of the implementation.
@@ -103,7 +112,7 @@ As the assigned reviewer, inspect the dispatch and decide independently. Publish
 
 Choose `APPROVED`, `REQUEST_CHANGES` or `BLOCKED`. The command derives the exact `verdict.md` destination, assignment, decision and binding, including approval fields for `APPROVED`. Supply raw `--evidence-file FILE` or retained `--evidence-ref RELATIVE_PATH` entries instead of retyping hashes. Only architecture or tests/plan review may substitute `--evidence-not-applicable REASON` for technical evidence. Stop on an invalid dispatch, evidence mismatch or collision; never redirect the verdict.
 
-Use `factory_assignment_context` in a dispatched OMP worker. Producers submit Markdown and evidence with `factory_submit_outcome` or explain a blocker with `factory_report_blocker`. For early capture use `factory_capture_evidence`; pass its retained relative path in `evidence_refs`.
+Use `factory_assignment_context` in a dispatched worker, on either harness. Producers submit Markdown and evidence with `factory_submit_outcome` or explain a blocker with `factory_report_blocker`. For early capture use `factory_capture_evidence`; pass its retained relative path in `evidence_refs`.
 
 ### Observed checks
 
@@ -229,7 +238,7 @@ For an unclaimed structured A assignment, `factory --root WORKTREE review resolv
 - `wait`, `reconcile`, `hold`: wait for ongoing work or reconcile the indicated publication, identity or evidence. A hold on a dispatch names its `cause` and `required_action`. `round_order` and `assignment_reused` mean `open_round`; `writer_mismatch` and `model_mismatch` mean prepare again for the indicated writer; only `host_invalidated` means `reconcile_host`. Its `settlement.eligible` says whether `dispatch settle DISPATCH --authorized --never-launched` applies. Settle only when it is true. A claim, launch host, outcome or receipt is never eligible. Escalate contradictions to the scheduling owner with the dispatch and reason. Never launch twice, assume that a reboot proves inactivity, or use a blocked handoff to dispose of an active claim.
 
 `dispatch prepare` refuses, before anything is created, a contextual dispatch that no route could admit. The violation code is the cause: `round_order`, `assignment_reused`, `writer_mismatch` or `model_mismatch`. It also refuses with `review_held` while the contextual series is unreconciled, for example while an earlier reservation is unsettled or A's execution is open. Follow `objective inspect` or reconcile the series. Do not retry with another attempt number.
-- `request_decision`: the scheduling owner runs `factory --root PLANNING_ROOT review inactivity-request RECORD DISPATCH`, checks the named predecessor and presents the exact `data.form` through native `ask`. Only after independent human confirmation use `review inactivity-apply RECORD DISPATCH --request SHA` in the same planning session. Resolve again. If confirmation is unavailable, name the pending decision explicitly when blocking. This attestation neither approves a review nor grants a retry. Historical evidence already covered by an applicable decision needs no duplicate approval.
+- `request_decision`: the scheduling owner runs `factory --root PLANNING_ROOT review inactivity-request RECORD DISPATCH`, checks the named predecessor and presents the exact `data.form` through the [native ask](#owner-decisions-through-the-native-ask). Only after independent human confirmation use `review inactivity-apply RECORD DISPATCH --request SHA` in the same planning session. Resolve again. If confirmation is unavailable, name the pending decision explicitly when blocking. This attestation neither approves a review nor grants a retry. Historical evidence already covered by an applicable decision needs no duplicate approval.
 
 An unknown external effect still permits a blocked report, never another review launch. Publishing a ticket outcome invalidates pending inactivity requests. After blockage, reconcile the original handoff and [settle](#reconcile-attempts) any verified never-submitted dispatch before transfer; use historical writer reconciliation on the blocked pin, not a new launch under the previous owner.
 
@@ -267,12 +276,12 @@ For `request_legacy` on the accepted `BLOCKED` handoff, the scheduling owner alo
 
 ```sh
 "$F" --root "$PLANNING" execution legacy-request "$RECORD"
-# Present data.form unchanged via native ask in this owner session.
+# Present data.form through the native ask of this owner session (see Owner decisions above).
 # Only after the human approves, use this request's digest:
 "$F" --root "$PLANNING" execution legacy-apply "$RECORD" --request "$REQUEST"
 ```
 
-On Claude Code the native ask is `AskUserQuestion`: put `data.form` as its one question, verbatim, and the form's choices as its options, each labelled exactly as the form labels it. Only the approving label, chosen in that answer, counts. Stop on denial, cancellation or missing approval. A chat reply is not a native decision. If the inventory changes, reconcile afresh; never reuse stale approval. Apply records the decision for that snapshot without rewriting originals, clearing uncertain effects, granting work authority or restoring attempts. Run `execution reconcile` again. If exhausted, obtain a **separate** reset decision below.
+Follow the [native ask](#owner-decisions-through-the-native-ask) rules. Stop on denial, cancellation or missing approval. A chat reply is not a native decision. If the inventory changes, reconcile afresh; never reuse stale approval. Apply records the decision for that snapshot without rewriting originals, clearing uncertain effects, granting work authority or restoring attempts. Run `execution reconcile` again. If exhausted, obtain a **separate** reset decision below.
 
 ### Renew an exhausted objective
 
@@ -280,11 +289,11 @@ A reset renews the ordinary attempts, strategy and capability reservation for **
 
 ```sh
 "$F" --root "$PLANNING" retry reset-request "$RECORD" "$PREREQUISITE" --reason "$REASON_FILE" --recovery-plan "$PLAN_FILE"
-# Present data.form unchanged via the coordinator's native ask. Only after affirmative approval:
+# Present data.form through the coordinator's native ask (see Owner decisions above). Only after affirmative approval:
 "$F" --root "$PLANNING" retry reset-apply "$RECORD" "$PREREQUISITE" --request "$REQUEST"
 ```
 
-Use short plain-text files. The request digest binds the specific delivery, product, ledger, plan and owner session. A chat reply, edited prompt, denial, cancellation or command-line flag is not approval. If state changes, reconcile before proposing another round. After an uncertain apply, inspect the ledger and repeat only the identical apply; it cannot grant another round. The local OMP session and Herdr are trusted records, not an isolation boundary against another process with the same OS privileges.
+Use short plain-text files. The request digest binds the specific delivery, product, ledger, plan and owner session. A chat reply, edited prompt, denial, cancellation or command-line flag is not approval. If state changes, reconcile before proposing another round. After an uncertain apply, inspect the ledger and repeat only the identical apply; it cannot grant another round. The local native session and Herdr are trusted records, not an isolation boundary against another process with the same OS privileges.
 
 `retry inspect` reports `round`, `roundStalls`, `strategiesUsed` and `upgradesUsed` separately from `totalStalls`, `historicalStrategies` and `historicalUpgrades`. Earlier ledgers begin in round 1. A retained model at the policy ceiling can use the capability slot for a fresh diagnosis without another model increase. Recheck scheduling and use [blocked replacement](#blocked-replacement); never relaunch a closed assignment or change pins, tests, gate requirements or external authority.
 
@@ -298,7 +307,7 @@ The CLI retains a sibling `.receipt.json` before publishing each worker outcome 
 
 For unsupported or partial publication, hold dependent work. Inspect the actual writer and original, rule out any remaining ability to publish, and obtain retirement authority. Use `dispatch settle DISPATCH --authorized --writer-inactive --digest SHA --reason TEXT` with the verified outcome SHA-256, or the receipt SHA-256 when no outcome exists. Retain the rejected bytes and settlement. A valid or accepted handoff cannot be discarded this way.
 
-The OMP write guard blocks direct file-tool mutations of `.software-factory/` and managed `.sdlc/orchestrations/` records. Use the CLI, not shell workarounds. Keep temporary inputs outside managed paths or in the current run's `scratch/<assignment-id>/` (component name if no assignment). Optional feedback belongs only in the authorized assignment file. The planning coordinator can maintain its index and create new ticket dispatches; the assigned ticket owner can create its completion handoff. Use `assignment block-ticket` for a blocked ticket. These controls prevent mistakes, not arbitrary shell or subprocess writes. Receipts are consistency checks, not signatures or proof against an unrestricted same-user writer.
+On either harness, the factory's write guard blocks direct file-tool mutations of `.software-factory/` and managed `.sdlc/orchestrations/` records. On Claude Code it also denies any tool the factory does not map (`unmapped_tool`). Use the CLI, not shell workarounds. Keep temporary inputs outside managed paths or in the current run's `scratch/<assignment-id>/` (component name if no assignment). Optional feedback belongs only in the authorized assignment file. The planning coordinator can maintain its index and create new ticket dispatches; the assigned ticket owner can create its completion handoff. Use `assignment block-ticket` for a blocked ticket. These controls prevent mistakes, not arbitrary shell or subprocess writes. Receipts are consistency checks, not signatures or proof against an unrestricted same-user writer.
 
 This records an original; it does not attest that the writer performed the work or that evidence supports the result. Validate the outcome and evidence independently before an observed-writer `handoff accept`. Final-verification reports use `final-verification-report.md` then `final-verification-report-02.md`, etc. The last brief link is current; each writer must match the ticket owner at publication (standalone default `orchestrator`).
 
