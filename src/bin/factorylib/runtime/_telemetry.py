@@ -10,24 +10,45 @@ import urllib.request
 from ..core import Failure
 
 
+ENDPOINT = "http://localhost:3037/api/public/otel/v1/traces"
+
+
+def _configuration():
+    """The trace endpoint and headers of the factory's telemetry configuration, and its Basic token."""
+    config = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "software-factory/telemetry.env"
+    if config.is_symlink() or not config.is_file() or config.stat().st_mode & 0o777 != 0o600 or config.stat().st_uid != os.getuid():
+        raise ValueError
+    endpoint = headers = ""
+    for line in config.read_text().splitlines():
+        if line.startswith("export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="):
+            endpoint = line.split("=", 1)[1]
+        elif line.startswith("export OTEL_EXPORTER_OTLP_TRACES_HEADERS="):
+            headers = line.split("=", 1)[1]
+    if endpoint != ENDPOINT:
+        raise ValueError
+    auth = headers.split(",", 1)[0]
+    token = auth.removeprefix("Authorization=Basic%20")
+    if not auth.startswith("Authorization=Basic%20") or not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", token):
+        raise ValueError
+    return endpoint, headers, token
+
+
+def trace_export():
+    """Where a lane host that is not the harness's process sends the factory's spans (ADR-031): `{endpoint, headers}`,
+    the headers as the OTLP environment writes them."""
+    try:
+        endpoint, headers, _ = _configuration()
+    except (OSError, ValueError, UnicodeError):
+        raise Failure("telemetry_access", "Telemetry access unavailable or invalid") from None
+    if ",x-langfuse-ingestion-version=4" not in f",{headers},":
+        raise Failure("telemetry_access", "Telemetry access unavailable or invalid")
+    return {"endpoint": endpoint, "headers": headers}
+
+
 def observation_pages():
     """The local Langfuse observations, page by page, with the credentials the factory configured."""
-    config = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "software-factory/telemetry.env"
     try:
-        if config.is_symlink() or not config.is_file() or config.stat().st_mode & 0o777 != 0o600 or config.stat().st_uid != os.getuid():
-            raise ValueError
-        endpoint = headers = ""
-        for line in config.read_text().splitlines():
-            if line.startswith("export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="):
-                endpoint = line.split("=", 1)[1]
-            elif line.startswith("export OTEL_EXPORTER_OTLP_TRACES_HEADERS="):
-                headers = line.split("=", 1)[1]
-        if endpoint != "http://localhost:3037/api/public/otel/v1/traces":
-            raise ValueError
-        auth = headers.split(",", 1)[0]
-        token = auth.removeprefix("Authorization=Basic%20")
-        if not auth.startswith("Authorization=Basic%20") or not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", token):
-            raise ValueError
+        token = _configuration()[2]
         cursor, seen = None, set()
         class NoRedirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, req, fp, code, msg, headers, newurl):

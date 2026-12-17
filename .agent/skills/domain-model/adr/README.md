@@ -34,3 +34,4 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-028](ADR-028-native-tools-and-hooks-are-a-harness-neutral-core.md): Native tools and hooks are a harness-neutral core with one registration per harness
 - [ADR-029](ADR-029-claude-code-lanes-run-the-core-in-their-mcp-server.md): A Claude Code lane runs the native core in its MCP server, and its hooks are clients of it
 - [ADR-030](ADR-030-each-seat-names-its-harness-and-every-lane-starts-through-one-entry-point.md): Each seat names its harness, and every lane starts through one entry point
+- [ADR-031](ADR-031-claude-code-lanes-trace-through-claude-code-s-spans-and-their-lane-host.md): Claude Code lanes trace through Claude Code's own spans and their lane host

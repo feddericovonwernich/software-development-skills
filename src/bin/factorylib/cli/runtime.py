@@ -66,8 +66,9 @@ def claude_lane(args):
     bun = args.bun or shutil.which('bun')
     if not bun or not Path(bun).is_absolute():
         raise Failure('runtime_identity', 'Bun is required to run a Claude Code lane')
+    trace = {**runtime.trace_export(), 'resource': args.trace_resource} if args.trace_resource else None
     paths, documents = runtime.claude_lane(directory, args.session_id, HOME / 'extensions/factory-trace', bun,
-                                           fresh_review=args.fresh_review)
+                                           fresh_review=args.fresh_review, trace=trace)
     if len(os.fsencode(paths['socket'])) > runtime.CLAUDE_SOCKET_LIMIT:
         raise Failure('runtime_identity', 'The lane directory is too long for its socket path')
     _private(directory)
@@ -102,4 +103,6 @@ def register(parser):
     action.add_argument('--bun', help='the Bun executable (default: bun on PATH)')
     action.add_argument('--fresh-review', action='store_true',
                         help='a fresh reviewer: only its read, todo and factory review tools are exposed')
+    action.add_argument('--trace-resource', help="the lane's OpenTelemetry resource attributes: its host exports the "
+                        "factory's spans with them, to the factory's configured telemetry endpoint")
     action.set_defaults(handler=claude_lane)

@@ -157,3 +157,18 @@ test('MCP tool calls of the lane arrive at the core under their own names', asyn
   await handle('PreToolUse', mcpCall('factory_submit_verdict', { verdict: 'x' }));
   expect(calls).toEqual([{ toolName: 'factory_submit_verdict', input: { verdict: 'x' } }]);
 });
+
+test('a host that goes away ends the session it holds open, once, before its SessionEnd hook could', async () => {
+  const { host, handle, close } = lane();
+  const ended: string[] = [];
+  host.on('sessionShutdown', ((_payload: unknown, ctx: any) => { ended.push(ctx.session.id()); }) as never);
+  await close();
+  expect(ended).toEqual([]);
+  await handle('SessionStart', sample('SessionStart'));
+  await handle('UserPromptSubmit', sample('UserPromptSubmit'));
+  await close();
+  await close();
+  // Claude Code's own SessionEnd, if it still arrives, finds the session ended.
+  expect(await handle('SessionEnd', sample('SessionEnd'))).toEqual({});
+  expect(ended).toEqual([SESSION]);
+});

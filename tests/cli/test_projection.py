@@ -3,11 +3,14 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from support import factory_process
+from support import ROOT, factory_process
 from support.cli import FACTORY, project
 
 
 RUN_KEY = 'resourceAttributes.langfuse.trace.metadata.factory_run_id'
+# A Claude Code worker lane as Langfuse stored it, recorded for ADR-031 (identities and account fields replaced).
+CLAUDE_LANE = ROOT / 'src/extensions/factory-trace/claude/observations.json'
+CLAUDE_RUN = 'c1a0de5a0000400080000000000c1a0d'
 
 
 def page(request, cursor, *rows):
@@ -80,6 +83,48 @@ class FactoryProjectionTest(unittest.TestCase):
         summary = self.report("summary", page(None, None, known, missing))
         self.assertEqual(summary["cost"], None)
         self.assertEqual(summary["usage"], {"total": 34, "unknown": 0})
+
+    def claude_lane(self, **assignment):
+        """The recorded Claude Code lane in this run, its factory.assignment carrying the given attributes."""
+        rows = json.loads(CLAUDE_LANE.read_text().replace(CLAUDE_RUN, 'r-test'))
+        for row in rows:
+            if row['name'] == 'factory.assignment':
+                row['metadata'].update({f'attributes.software_factory.{key}': value for key, value in assignment.items()})
+        return rows
+
+    def test_a_run_with_an_omp_lane_and_a_claude_code_lane_sums_each_model_call_once(self):
+        omp = {'id': 'omp-call', 'traceId': 'omp-trace', 'type': 'GENERATION', 'name': 'chat gpt-6.2-sol',
+               'metadata': {RUN_KEY: 'r-test', 'scope.name': 'oh-my-pi', 'attributes.omp.gen_ai.cost.estimated_usd': 0.0117917},
+               'usageDetails': {'input': 141, 'output': 131, 'input_cached_tokens': 101997, 'input_cache_creation': 0,
+                                'total': 102269}, 'costDetails': {}, 'totalCost': 0}
+        other_run = {**omp, 'id': 'other', 'metadata': {RUN_KEY: 'r-other'}}
+        claude = self.claude_lane()
+        summary = self.report('summary', page(None, 'a', omp, other_run), page('a', None, *claude))
+        # Langfuse's Claude Code total (34727) counts its 11257 cache-write tokens twice: the call used 23470.
+        self.assertEqual(summary['usage'], {'total': 102269 + 23470, 'unknown': 0})
+        # Neither harness's model has a Langfuse price: the priced cost is unknown, as on OMP alone.
+        self.assertIsNone(summary['cost'])
+        self.assertEqual(summary['retries'], {'EXP-1:exp-claude-1': ['1']})
+        self.assertEqual([row['id'] for row in summary['timeline']].count('omp-call'), 1)
+        self.assertEqual(len(summary['timeline']), 1 + len(claude))
+        self.assertNotIn('<redacted>', json.dumps(summary))
+
+    def test_a_claude_code_review_seat_reports_its_tokens_and_estimated_cost(self):
+        pair = {'review_pair_id': 'pair', 'review_binding_id': 'binding'}
+        def factory(span_id, name, **fields):
+            return {'id': span_id, 'traceId': 'trace', 'type': 'SPAN', 'name': name, 'startTime': '2026-12-17T18:40:00Z',
+                    'endTime': '2026-12-17T18:41:00Z', 'metadata': {
+                        RUN_KEY: 'r-test', 'resourceAttributes.langfuse.trace.metadata.ticket_id': 'EXP-1',
+                        **{f'attributes.software_factory.{key}': value for key, value in {**pair, **fields}.items()}}}
+        expected = factory('pair', 'factory.review_pair', record_id='pair', expected_modes='contextual,fresh')
+        handoff = factory('fresh-handoff', 'factory.handoff', record_id='fresh-handoff', assignment_id='exp-claude-1',
+                          attempt=1, review_mode='fresh', outcome_status='complete')
+        lane = self.claude_lane(**pair, review_mode='fresh', assignment_settled=True)
+        report = self.report('reviews', page(None, None, expected, handoff, *lane))
+        seat = report['pairs'][0]['seats'][1]
+        self.assertEqual({key: seat[key] for key in ('mode', 'assignment', 'status', 'tokens', 'estimated_cost_usd', 'cost_usd')},
+                         {'mode': 'fresh', 'assignment': 'exp-claude-1', 'status': 'complete', 'tokens': 23470,
+                          'estimated_cost_usd': 0.00245064, 'cost_usd': None})
 
     def test_rejects_invalid_exports_without_disclosing_raw_content(self):
         first = page(None, 'a')

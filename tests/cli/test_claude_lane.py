@@ -18,8 +18,8 @@ SESSION = '11111111-2222-4333-8444-555555555555'
 EVENTS = ['PostToolUse', 'PreToolUse', 'SessionEnd', 'SessionStart', 'Stop', 'UserPromptSubmit']
 
 
-def factory(*args):
-    done = factory_process.run([str(FACTORY), *map(str, args)], capture_output=True, text=True)
+def factory(*args, env=None):
+    done = factory_process.run([str(FACTORY), *map(str, args)], capture_output=True, text=True, env=env)
     return json.loads(done.stdout)
 
 
@@ -100,3 +100,26 @@ class ClaudeLaneTest(unittest.TestCase):
         self.assertEqual(refused('relative/lane', '--session-id', SESSION), 'runtime_identity')
         self.assertEqual(refused(self.root / ('x' * 80), '--session-id', SESSION), 'runtime_identity')
         self.assertFalse((self.root / ('x' * 80)).exists())
+
+    def test_a_traced_lane_host_gets_the_configured_endpoint_and_its_resource_in_its_own_environment(self):
+        state = self.root / 'state'
+        config = state / 'software-factory/telemetry.env'
+        config.parent.mkdir(parents=True)
+        env = {**os.environ, 'XDG_STATE_HOME': str(state)}
+        traced = lambda: factory('runtime', 'claude-lane', self.lane, '--session-id', SESSION, '--bun', '/opt/bun',
+                                 '--trace-resource', 'software_factory.component=worker', env=env)
+        # Without a valid telemetry configuration the lane is not written.
+        self.assertEqual(traced()['violations'][0]['code'], 'telemetry_access')
+        config.write_text('export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:3037/api/public/otel/v1/traces\n'
+                          'export OTEL_EXPORTER_OTLP_TRACES_HEADERS=Authorization=Basic%20c2VjcmV0,x-langfuse-ingestion-version=4\n')
+        config.chmod(0o600)
+        data = traced()['data']
+        server = json.loads(Path(data['mcp_config']).read_text())['mcpServers']['factory']
+        # Claude Code gives its MCP servers no OTEL_* variable: the export reaches the lane host under the factory's names.
+        self.assertEqual(server['env'], {
+            'SOFTWARE_FACTORY_TRACE_ENDPOINT': 'http://localhost:3037/api/public/otel/v1/traces',
+            'SOFTWARE_FACTORY_TRACE_HEADERS': 'Authorization=Basic%20c2VjcmV0,x-langfuse-ingestion-version=4',
+            'SOFTWARE_FACTORY_TRACE_RESOURCE': 'software_factory.component=worker'})
+        self.assertEqual(Path(data['mcp_config']).stat().st_mode & 0o777, 0o600)
+        config.write_text(config.read_text().replace(',x-langfuse-ingestion-version=4', ''))
+        self.assertEqual(traced()['violations'][0]['code'], 'telemetry_access')

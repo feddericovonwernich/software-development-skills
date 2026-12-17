@@ -1,6 +1,7 @@
 // The core's native tools as MCP tools (ADR-029): JSON-RPC 2.0 over stdio, one message per line. Only what
 // Claude Code asks of a tool server is answered: initialize, ping, tools/list, tools/call and cancellation.
 import { z } from 'zod';
+import { inToolSpan } from '../core';
 import type { ToolContext, ToolDefinition } from '../core';
 
 type Message = { jsonrpc?: string; id?: string | number; method?: string; params?: any };
@@ -22,7 +23,8 @@ export function mcpServer(tools: Map<string, ToolDefinition>, context: (signal: 
     const controller = new AbortController();
     running.set(id, controller);
     try {
-      const result = await tool.execute(parsed.data, context(controller.signal));
+      // Each call runs in its own tool span: the active span a spawn hands to the lane it launches (ADR-031).
+      const result = await inToolSpan(tool.name, () => tool.execute(parsed.data, context(controller.signal)));
       reply(id, { content: result.content });
     } catch (error) {
       reply(id, failed(error instanceof Error ? error.message : String(error)));

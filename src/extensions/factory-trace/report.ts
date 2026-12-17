@@ -2,6 +2,8 @@ type Value = string | number | boolean;
 type Observation = {
   id: string; traceId?: string; parentObservationId?: string; sessionId?: string; name?: string; type?: string; startTime?: string | null; endTime?: string | null;
   metadata?: Record<string, Value>; usageDetails?: Record<string, number>; costDetails?: Record<string, number>; totalCost?: number;
+  // Set by the projection on Claude Code's own spans (ADR-031).
+  harness?: string; estimatedCostUsd?: number | null;
 };
 
 function attr(row: Observation, key: string) { return row.metadata?.[`attributes.software_factory.${key}`]; }
@@ -20,6 +22,10 @@ function assignmentMilliseconds(row: Observation | undefined) {
   const value = Date.parse(row.endTime) - Date.parse(row.startTime);
   return Number.isFinite(value) && value >= 0 ? value : null;
 }
+function overlaps(row: Observation, span: Observation) {
+  const [start, end, from, to] = [row.startTime, row.endTime, span.startTime, span.endTime].map(time => Date.parse(time ?? ''));
+  return [start, end, from, to].every(Number.isFinite) && start! <= to! && end! >= from!;
+}
 function measuredTotal(values: (number | undefined)[]) {
   return values.length && values.every(value => typeof value === 'number' && Number.isFinite(value))
     ? values.reduce<number>((sum, value) => sum + value!, 0) : null;
@@ -30,10 +36,16 @@ export function compareReviews(observations: Observation[]) {
   const assignments = new Map<string, Observation[]>();
   const workers: Observation[] = [];
   const children = new Map<string, Observation[]>();
+  // Claude Code's interactions by session: its own traces, which no factory span parents (ADR-031).
+  const claudeAgents = new Map<string, Observation[]>();
   const seen = new Set<string>();
   for (const row of observations) {
     if (seen.has(row.id)) continue;
     seen.add(row.id);
+    if (row.harness === 'claude' && row.type === 'AGENT' && row.sessionId) {
+      const group = claudeAgents.get(row.sessionId);
+      if (group) group.push(row); else claudeAgents.set(row.sessionId, [row]);
+    }
     if (row.name === 'factory.assignment') workers.push(row);
     if (row.traceId && row.parentObservationId) {
       const parent = `${row.traceId}:${row.parentObservationId}`;
@@ -95,6 +107,19 @@ export function compareReviews(observations: Observation[]) {
           for (const child of children.get(`${assignmentSpan.traceId}:${row.id}`) ?? []) queue.push({ row: child, linked: linked || row.type === 'AGENT' });
         }
       }
+      // A Claude Code lane's model calls are its own trace. A launch serves one attempt, and its resource attributes
+      // name it; a managed continuation serves several, so its call is the session's interaction during the assignment.
+      if (assignmentSpan) {
+        const descendants = (row: Observation): Observation[] => (children.get(`${row.traceId}:${row.id}`) ?? [])
+          .flatMap(child => [child, ...descendants(child)]);
+        if (!managed) linkedGenerations.push(...current.filter(row => row.harness === 'claude' && row.type === 'GENERATION'));
+        else if (typeof session === 'string' && session) {
+          for (const agent of (claudeAgents.get(session) ?? []).filter(row => overlaps(row, assignmentSpan))) {
+            nativeAgents.push(agent);
+            linkedGenerations.push(...descendants(agent).filter(row => row.type === 'GENERATION'));
+          }
+        }
+      }
       const generations = !managed || nativeAgents.length === 1 ? linkedGenerations : [];
       const delivered = current.filter(row => row.name === 'factory.context_access' && attr(row, 'policy_decision') === 'deny' && attr(row, 'result') === 'delivered').length;
       const denied = current.filter(row => row.name === 'factory.context_access' && attr(row, 'result') === 'denied').length;
@@ -103,7 +128,7 @@ export function compareReviews(observations: Observation[]) {
         elapsed_ms: assignmentMilliseconds(assignmentSpan), tokens: measuredTotal(generations.map(row => row.usageDetails?.total)),
         cost_usd: measuredTotal(generations.map(row => row.costDetails && Object.keys(row.costDetails).length ? row.totalCost : undefined)),
         estimated_cost_usd: measuredTotal(generations.map(row => {
-          const value = row.metadata?.['attributes.omp.gen_ai.cost.estimated_usd'];
+          const value = row.metadata?.['attributes.omp.gen_ai.cost.estimated_usd'] ?? row.estimatedCostUsd;
           return typeof value === 'number' ? value : undefined;
         })),
         prohibited_deliveries: delivered, observed_denied_attempts: denied,

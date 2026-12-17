@@ -55,14 +55,16 @@ PERMISSION_MODE = 'dontAsk'
 DISABLED_PLUGINS = ('cc-plugin-easel@builtin',)
 
 
-def lane(directory, session, extension, bun, *, fresh_review=False):
+def lane(directory, session, extension, bun, *, fresh_review=False, trace=None):
     """The paths, launch options and file contents of a Claude Code lane, for the session the launcher names.
 
     `directory` is the lane's private directory, `extension` the factory-trace package and `bun` the runtime.
     Returns `{socket, receipt, settings, mcp_config, tools, allowed_tools, permission_mode}` and the
     `{settings, mcp_config}` JSON documents: the settings hold only the factory's hooks, turn auto-memory
     off and turn off the built-in plugin that brings tools, and the MCP configuration holds only its lane host. A fresh reviewer's host registers only its
-    three factory tools, so the startup check sees exactly what the lane can call.
+    three factory tools, so the startup check sees exactly what the lane can call. With `trace`
+    (`{endpoint, headers, resource}`), the lane host exports the factory's spans there (ADR-031): Claude Code gives
+    its MCP servers no OTEL_* variable, so they reach it in the server's own environment.
     """
     base = Path(directory) / session
     builtins = FRESH_TOOLS if fresh_review else LANE_TOOLS
@@ -76,7 +78,8 @@ def lane(directory, session, extension, bun, *, fresh_review=False):
     exposed = ['--tools', ','.join(FRESH_FACTORY_TOOLS)] if fresh_review else []
     server = {'type': 'stdio', 'command': bun, 'args': [
         str(Path(extension) / 'claude/mcp.ts'), '--socket', paths['socket'], '--receipt', paths['receipt'],
-        '--server', LANE_SERVER, '--stop-blocks', str(_STOP_BLOCKS), '--wake', 'pane', *exposed], 'env': {}}
+        '--server', LANE_SERVER, '--stop-blocks', str(_STOP_BLOCKS), '--wake', 'pane', *exposed],
+        'env': {f'SOFTWARE_FACTORY_TRACE_{key.upper()}': value for key, value in (trace or {}).items()}}
     plugins = {name: False for name in DISABLED_PLUGINS}
     documents = dict(settings={'hooks': hooks, 'autoMemoryEnabled': False, 'enabledPlugins': plugins},
                      mcp_config={'mcpServers': {LANE_SERVER: server}})

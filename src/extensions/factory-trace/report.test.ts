@@ -89,3 +89,71 @@ test('projected native usage excludes conflicting sessions without leaking raw v
   ]));
   expect(compareReviews(observations).pairs[0]?.seats[0]).toMatchObject({ tokens: 15, cost_usd: 1.5 });
 });
+
+// A Claude Code worker lane as Langfuse stored it (claude/observations.json, recorded with Claude Code 2.1.352 and
+// the lane host, ADR-031; identities and account fields replaced): two interactions (a prompt, then /exit), one
+// model call, the lane host's factory.assignment, and tool spans from a second recording.
+const claudeRows = (await Bun.file(new URL('./claude/observations.json', import.meta.url)).json()) as Record<string, any>[];
+const claudeRun = 'c1a0de5a0000400080000000000c1a0d';
+function project(data: unknown[]) {
+  const projection = fileURLToPath(new URL('./project-observations.jq', import.meta.url));
+  const result = Bun.spawnSync(['jq', '-ce', '--argjson', 'cursor', 'null', '-f', projection],
+    { stdin: Buffer.from(JSON.stringify({ data, meta: { cursor: null } })) });
+  expect(result.exitCode).toBe(0);
+  return JSON.parse(result.stdout.toString()).data;
+}
+// The recorded lane as one review seat of a pair: its factory.assignment gains the seat's attributes.
+function claudeSeat(mode: string, fields: Record<string, string | number | boolean>, end?: string) {
+  return claudeRows.map(row => row.name !== 'factory.assignment' ? row : { ...row, ...(end ? { endTime: end } : {}),
+    metadata: { ...row.metadata, ...Object.fromEntries(Object.entries({ ...pair, review_mode: mode, ...fields })
+      .map(([key, value]) => [`attributes.software_factory.${key}`, value])) } });
+}
+// The run and ticket of the recording, which every factory span of its lanes names.
+const runRow = <T extends { metadata?: Record<string, unknown> }>(row: T) => ({ ...row, metadata: { ...row.metadata,
+  'resourceAttributes.langfuse.trace.metadata.factory_run_id': claudeRun, 'resourceAttributes.langfuse.trace.metadata.ticket_id': 'EXP-1' } });
+
+test('the projection counts a Claude Code call once, with its estimated cost, and leaves OMP rows as they were', () => {
+  const rows = project(claudeRows);
+  const generation = rows.find((row: any) => row.type === 'GENERATION');
+  // Langfuse's total, 34727, counts the 11257 cache-write tokens twice; input 23313 plus output 157 is 23470.
+  expect(generation).toMatchObject({ harness: 'claude', usageDetails: { total: 23470 }, estimatedCostUsd: 0.00245064, costDetails: {} });
+  expect(rows.find((row: any) => row.name === 'factory.assignment')).not.toHaveProperty('harness');
+  const omp = { id: 'omp', type: 'GENERATION', usageDetails: { input: 141, output: 131, input_cached_tokens: 101997,
+    input_cache_creation: 0, total: 102269 }, costDetails: {}, totalCost: 0,
+    metadata: { 'scope.name': 'oh-my-pi', 'attributes.omp.gen_ai.cost.estimated_usd': 0.0117917 } };
+  expect(project([omp])[0]).toEqual({ id: 'omp', traceId: null, parentObservationId: null, type: 'GENERATION',
+    startTime: null, endTime: null, sessionId: null, name: null, usageDetails: { total: 102269 }, costDetails: {},
+    totalCost: 0, metadata: { 'attributes.omp.gen_ai.cost.estimated_usd': 0.0117917 } });
+  const text = JSON.stringify(rows);
+  for (const secret of ['<redacted>', 'user.email', 'organization', 'cost_usd']) expect(text).not.toContain(secret);
+});
+
+test('a Claude Code seat and an OMP seat of one run each count their own model calls', () => {
+  const omp = { ...runRow(row('contextual-assignment', 'factory.assignment', { ...seat('contextual'), assignment_settled: true }, 20, 50)), traceId: 'omp-trace' };
+  const agent = { id: 'omp-agent', type: 'AGENT', traceId: 'omp-trace', parentObservationId: omp.id };
+  const call = { id: 'omp-call', type: 'GENERATION', traceId: 'omp-trace', parentObservationId: agent.id, usageDetails: { total: 5 },
+    costDetails: {}, totalCost: 0, metadata: { 'attributes.omp.gen_ai.cost.estimated_usd': 0.5 } };
+  const fresh = claudeSeat('fresh', { assignment_settled: true });
+  const reviewPair = runRow(expected);
+  const handoffs = [runRow(handoff('contextual', 80)), runRow({ ...handoff('fresh', 90), metadata: {
+    ...handoff('fresh', 90).metadata, 'attributes.software_factory.assignment_id': 'exp-claude-1' } })];
+  const result = compareReviews(project([reviewPair, ...handoffs, omp, agent, call, ...fresh]));
+  expect(result.pairs[0]?.seats).toMatchObject([
+    { mode: 'contextual', status: 'complete', tokens: 5, estimated_cost_usd: 0.5 },
+    { mode: 'fresh', assignment: 'exp-claude-1', status: 'complete', tokens: 23470, estimated_cost_usd: 0.00245064, cost_usd: null },
+  ]);
+});
+
+test('a managed Claude Code seat counts the one interaction of its session during the assignment', () => {
+  const session = claudeRows.find(row => row.sessionId)!.sessionId as string;
+  const handoffs = [runRow({ ...handoff('contextual', 90), metadata: {
+    ...handoff('contextual', 90).metadata, 'attributes.software_factory.assignment_id': 'exp-claude-1' } })];
+  const managed = (end: string, host = session) => compareReviews(project([runRow(expected), ...handoffs,
+    ...claudeSeat('contextual', { review_series_id: 'series', host_session_id: host, dispatch_turn_id: 'turn' }, end)])).pairs[0]?.seats[0];
+  // Settled before /exit: the prompt's interaction alone overlaps the assignment.
+  expect(managed('2026-12-17T18:40:20.000Z')).toMatchObject({ tokens: 23470, estimated_cost_usd: 0.00245064,
+    native_agent_observation_id: '5fb58a6fbaf8e118' });
+  // Open until /exit, it overlaps two interactions: which call served it is unknown.
+  expect(managed('2026-12-17T18:40:29.230Z')).toMatchObject({ tokens: null, native_agent_observation_id: null });
+  expect(managed('2026-12-17T18:40:20.000Z', 'another-session')).toMatchObject({ tokens: null });
+});

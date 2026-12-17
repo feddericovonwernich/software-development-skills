@@ -8,13 +8,37 @@ fail() {
     exit 1
 }
 
-# Telemetry: the resource attributes are built as on OMP; trace export stays off until Claude Code's own spans
-# are mapped (EP-054), so no inherited exporter or Claude Code telemetry setting leaks into the lane.
+# Telemetry (ADR-031): the validated configuration OMP lanes use, read the same way. Claude Code exports its own
+# GenAI spans (its enhanced telemetry, a beta), the lane host exports the factory's; metrics and logs stay off.
+config=${XDG_STATE_HOME:-"$HOME/.local/state"}/software-factory/telemetry.env
+telemetry_fail() { fail 'telemetry configuration unavailable or invalid'; }
+[ -f "$config" ] && [ ! -L "$config" ] && [ -r "$config" ] || telemetry_fail
+[ "$(stat -c '%u %a' -- "$config" 2>/dev/null)" = "$(id -u) 600" ] || telemetry_fail
 unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_EXPORTER_OTLP_HEADERS OTEL_EXPORTER_OTLP_PROTOCOL \
     OTEL_EXPORTER_OTLP_TRACES_ENDPOINT OTEL_EXPORTER_OTLP_TRACES_HEADERS OTEL_EXPORTER_OTLP_TRACES_PROTOCOL \
-    OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT CLAUDE_CODE_ENHANCED_TELEMETRY_BETA
-export OTEL_SDK_DISABLED=true OTEL_TRACES_EXPORTER=none OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none \
-    CLAUDE_CODE_ENABLE_TELEMETRY=0
+    OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT OTEL_LOGS_EXPORTER OTEL_METRICS_EXPORTER \
+    OTEL_LOG_USER_PROMPTS OTEL_LOG_TOOL_DETAILS TRACEPARENT TRACESTATE
+set -a
+. "$config" >/dev/null 2>&1 || telemetry_fail
+set +a
+[ "${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}" = http://localhost:3037/api/public/otel/v1/traces ] &&
+[ -n "${OTEL_EXPORTER_OTLP_TRACES_HEADERS:-}" ] &&
+[ "${OTEL_EXPORTER_OTLP_TRACES_PROTOCOL:-}" = http/protobuf ] &&
+[ "${OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT:-}" = full ] &&
+[ "${OTEL_LOGS_EXPORTER:-}" = none ] &&
+[ "${OTEL_METRICS_EXPORTER:-}" = none ] || telemetry_fail
+case ",$OTEL_EXPORTER_OTLP_TRACES_HEADERS," in
+    *,Authorization=Basic%20[![:space:],]*,*) ;;
+    *) telemetry_fail ;;
+esac
+case ",$OTEL_EXPORTER_OTLP_TRACES_HEADERS," in
+    *,x-langfuse-ingestion-version=4,*) ;;
+    *) telemetry_fail ;;
+esac
+export OTEL_SDK_DISABLED=false OTEL_TRACES_EXPORTER=otlp OTEL_TRACES_SAMPLER=always_on \
+    CLAUDE_CODE_ENABLE_TELEMETRY=1 CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1
+# Full content, as the configuration asks of OMP lanes: Claude Code redacts prompts and tool details otherwise.
+export OTEL_LOG_USER_PROMPTS=1 OTEL_LOG_TOOL_DETAILS=1
 [[ ${SOFTWARE_FACTORY_RUN_ID:-} =~ ^[0-9a-f]{32}$ ]] || fail
 export OTEL_RESOURCE_ATTRIBUTES="${OTEL_RESOURCE_ATTRIBUTES:+$OTEL_RESOURCE_ATTRIBUTES,}langfuse.trace.metadata.factory_run_id=$SOFTWARE_FACTORY_RUN_ID"
 component=${SOFTWARE_FACTORY_COMPONENT:-factory_orchestrator}
@@ -127,7 +151,9 @@ fresh=()
 if [[ $component == worker && ${SOFTWARE_FACTORY_REVIEW_MODE:-} == fresh && -n ${SOFTWARE_FACTORY_DISPATCH:-} ]]; then
     fresh=(--fresh-review)
 fi
-files=$("$root/bin/factory" runtime claude-lane "$lanes" --session-id "$session" "${fresh[@]}") ||
+# The lane host exports the factory's spans with the lane's resource attributes (ADR-031).
+files=$("$root/bin/factory" runtime claude-lane "$lanes" --session-id "$session" "${fresh[@]}" \
+    --trace-resource "$OTEL_RESOURCE_ATTRIBUTES") ||
     fail "$(jq -r '.violations[0].message // empty' <<< "$files" 2>/dev/null) (cannot write the lane's files)"
 option() { jq -er --arg key "$1" '.data[$key] | strings' <<< "$files" || fail "Missing lane $1"; }
 settings=$(option settings) && mcp=$(option mcp_config) && tools=$(option tools) &&
