@@ -289,12 +289,7 @@ class BrokenControlTest(RetainedVerifierTest):
         super().history()
         self.edit(self.dispatch, verify_retained=None)
         self.republish(dict(changed_paths={'counts.py': 'modified'}))
-        self.route = dict(eligible=False, cause='no_retained_candidate')
-
-    def verify(self):
-        objectives = dict(objectives=[dict(gate='code', scope='slice-02', verifyRetained=self.route)])
-        with patch.object(delivery, 'factory', return_value=objectives):
-            return super().verify()
+        self.boundary = dict(baseline='red')
 
     def test_a_verified_retained_candidate_passes(self):
         proof = self.verify()
@@ -302,7 +297,7 @@ class BrokenControlTest(RetainedVerifierTest):
         self.assertEqual(proof['revision'], self.head)
 
     def test_the_control_needs_refusal_and_implementation(self):
-        self.route = dict(eligible=True, cause=None)
+        self.boundary = dict(baseline='existing')
         self.violates('was not refused')
         self.history()
         self.republish(dict(changed_paths={}))
@@ -334,7 +329,7 @@ class UpgradeRecoveryTest(RetainedVerifierTest):
         save(Path(self.pin['dispatch'] + '.upgrade.prompt.json'), {})
         self.edit(self.journal, attempts=[delivery.note(self.journal)['attempts'][0],
                                           dict(record='record', dispatch=self.pin['dispatch'])])
-        self.boundary = dict(stalls=5, route=None, eligible=True)
+        self.boundary = dict(stalls=5, route=None, eligible=True, baseline='existing')
 
     @property
     def messages(self):
