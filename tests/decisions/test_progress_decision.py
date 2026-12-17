@@ -3,7 +3,7 @@
 Three surfaces answer it for an implementation assignment: publication of an
 ordinary dispatch, publication of a persistent checkpoint, and validation of
 the retained original. All of them ask the Assignment aggregate
-(delivery/assignment/model.py). ADR-003 settled how they answer an
+(delivery/assignment/model/progress.py). ADR-003 settled how they answer an
 unqualified completion: refuse it before anything is published.
 """
 import sys
