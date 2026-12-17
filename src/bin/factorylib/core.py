@@ -24,9 +24,12 @@ def resource(name):
 
 
 class Failure(Exception):
-    def __init__(self, code, message):
+    """A refusal. details, when given, are merged into the reported violation beside its code and message."""
+
+    def __init__(self, code, message, details=None):
         super().__init__(message)
         self.code = code
+        self.details = details or {}
 
 
 class UniqueSafeLoader(getattr(yaml, 'CSafeLoader', yaml.SafeLoader)):

@@ -37,8 +37,11 @@ from .sequence import (
     active_route, affected_keys, check_active_path, check_brief_pin, check_correctable,
     check_correction_complete, check_history_settled, check_lane_may_proceed, check_predecessor_approvals,
     check_proof, check_renewable, check_round_record, current_target, frozen_keys, gate_sequence,
-    held_prerequisites, matches_baseline, path_mode, renewal_start, renewed, sequence_prefix,
+    held_prerequisites, path_mode, renewal_start, renewed, sequence_prefix,
     superseded_decisions, verify_sequence,
+)
+from .preflight import (
+    REMEDIES, matches_baseline, proof_findings, renewal_findings, staged_test_findings,
 )
 from .series import (
     CAUSES, LAUNCH_ACTIONS, admit_contextual, check_contextual_dispatch, check_continuation, check_fresh_session,
