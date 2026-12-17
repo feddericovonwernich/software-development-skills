@@ -10,7 +10,9 @@ from types import SimpleNamespace
 from . import execution
 from .._layout import layout
 from .._records import publish, render
-from ..core import Failure, component, load_note, resource, result
+from ..core import Failure, component, resource, result
+from .assignment import read_dispatch
+from .ticket import read_brief, read_ticket_dispatch
 from ..handoffs.handoff import _round, check_production_history, retained_inputs, validate_one
 from .dispatch import launch_status, never_launched
 from ..integrations.git import git
@@ -41,7 +43,7 @@ def _access(data, planning, attempt=None):
         writes.update(outcome=paths['outcome'], question='question create', feedback=None)
         dispatch = Path(paths['dispatch'])
         if dispatch.is_file() and (raw := dispatch.read_bytes()).startswith(b'---'):
-            fields, _ = load_note(dispatch, raw=raw)
+            fields, _ = read_ticket_dispatch(dispatch, raw=raw)
             assignment = component(fields.get('assignment'))
             writes['feedback'] = str(Path(paths['feedback']) / f'{assignment}.md')
     return {**data, 'access': access}
@@ -66,7 +68,7 @@ def _brief_body(data, planning, history):
         revision = git(root, 'log', '-1', '--format=%H', '--', planning['source'],
                        check=False).stdout.strip() or 'unavailable'
     if history:
-        dispatch, _ = load_note(Path(history[-1]['dispatch']))
+        dispatch, _ = read_ticket_dispatch(Path(history[-1]['dispatch']))
         assignment = f"`{dispatch['repository']}` at `{dispatch['base']}`"
     return template.read_text(encoding='utf-8').format(
         **data, factory_index=data['factory_run'] or 'standalone', delivery_git=delivery,
@@ -148,7 +150,7 @@ def handover(args):
     if not opened['factory_run'] or path.resolve() != path or args.attempt <= 1:
         raise Failure('dispatch_identity', 'Expected a pinned factory replacement')
     with locked(path.parent):
-        brief, body = load_note(path)
+        brief, body = read_brief(path)
         validate_history(brief)
         current_report(opened, brief)
         attempts = _dispatches(opened['factory_run'], opened['run'], opened['ticket'])
@@ -219,7 +221,7 @@ def append_brief(args):
     with assignment_lock, locked(path.parent):
         if path.resolve() != path or not path.is_file():
             raise Failure('brief_missing', 'Pinned ticket brief is missing or unsafe')
-        brief, body = load_note(path)
+        brief, body = read_brief(path)
         validate_history(brief)
         if not body.strip() or any(brief.get(k) != opened[k] for k in ('record', 'run', 'ticket')):
             raise Failure('invalid_brief', 'Brief does not match the delivery pin')
@@ -241,7 +243,7 @@ def set_route(args):
     if path.resolve() != path or not args.reason.strip():
         raise Failure('invalid_route', 'Expected a safe brief and routing rationale')
     with locked(path.parent):
-        brief, body = load_note(path)
+        brief, body = read_brief(path)
         validate_history(brief)
         if any(brief.get(k) != opened[k] for k in ('record', 'run', 'ticket')):
             raise Failure('invalid_brief', 'Brief does not match the delivery pin')
@@ -304,7 +306,7 @@ def resume_check(args):
     brief = Path(opened['ticket_run'])
     if brief.is_symlink() or not brief.is_file():
         raise Failure('brief_missing', 'Pinned ticket brief is missing or unsafe')
-    fields, _ = load_note(brief)
+    fields, _ = read_brief(brief)
     frozen = validate_history(fields)
     check_planning(opened, fields)
     from ..cli.assignment import ownership
@@ -365,7 +367,7 @@ def resume_check(args):
             if dispatch.is_symlink() or not dispatch.is_file() or hashlib.sha256(dispatch.read_bytes()).hexdigest() != digest:
                 violations.append({'code': 'dispatch_digest', 'message': 'Original dispatch is missing or its digest conflicts'})
                 continue
-            dispatch_fields, _ = load_note(dispatch)
+            dispatch_fields, _ = read_dispatch(dispatch)
             identity = {'record': record, 'run': opened['run'], 'ticket': opened['ticket'],
                         'gate': round_fields['gate'], 'scope': round_fields['scope'],
                         'round': round_fields['round'], 'role': role, 'writer': writer,

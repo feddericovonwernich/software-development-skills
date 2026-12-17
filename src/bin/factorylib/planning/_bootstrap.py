@@ -7,7 +7,8 @@ from pathlib import Path
 import re
 
 from .._records import publish, render
-from ..core import Failure, load_note
+from ..core import Failure
+from .records import read_note
 
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 KEY = re.compile(r"[A-Z][A-Z0-9]*\Z")
@@ -111,7 +112,7 @@ def _preflight(args):
         if note.is_symlink():
             _fail("Cannot verify project-key uniqueness through a symlink")
         try:
-            metadata, _ = load_note(note)
+            metadata, _ = read_note(note)
         except Failure:
             _fail("Cannot verify project-key uniqueness because existing project metadata is invalid")
         if metadata.get("projectKey") == args.key:
@@ -191,7 +192,7 @@ def init(args):
                 created.append((directory, _identity(directory)))
             note = project / "project.md"
             publish(note, render(metadata, f"# {metadata['name']}\n"))
-            parsed, _ = load_note(note)
+            parsed, _ = read_note(note)
             from .project import validate
             if validate(parsed) != metadata["projectKey"] or any(parsed.get(key) != value for key, value in metadata.items()):
                 raise Failure("bootstrap_verification", "Published project metadata did not match the requested scaffold")

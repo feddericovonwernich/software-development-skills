@@ -5,7 +5,8 @@ import re
 
 from .._layout import layout
 from .._records import publish, render
-from ..core import Failure, component, load_note
+from ..core import Failure, component
+from ..delivery.ticket import read_hold_event
 from .retry import _lock, _root
 from ..delivery.round import locked
 
@@ -21,7 +22,7 @@ def _events(directory):
     for sequence, path in enumerate(sorted(directory.iterdir()), 1):
         if path.name != f"event-{sequence:06}.md" or path.is_symlink() or not path.is_file():
             raise Failure("hold_invalid", "Hold ledger has an invalid path or sequence")
-        fields, _ = load_note(path)
+        fields, _ = read_hold_event(path)
         events.append(fields)
     _validate(events)
     return events

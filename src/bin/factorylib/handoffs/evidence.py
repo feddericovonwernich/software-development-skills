@@ -10,7 +10,8 @@ import tempfile
 
 from .._layout import layout
 from .._records import producer
-from ..core import HOME, Failure, load_note
+from ..core import HOME, Failure
+from ..delivery.gate import read_round
 
 
 def _digest(value):
@@ -53,7 +54,7 @@ def _round_dir(record, relative, leaf, worktree):
     round_path = Path(info["round"])
     if round_path.is_symlink() or not round_path.is_file():
         raise Failure("invalid_round", "Pinned round record is unavailable")
-    fields, _ = load_note(round_path)
+    fields, _ = read_round(round_path)
     actual_scope = fields.get("scope")
     expected_scope = scope if scope is not None else actual_scope
     if (fields.get("record") != str(Path(record).resolve()) or fields.get("run") != info["run"] or

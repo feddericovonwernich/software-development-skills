@@ -10,7 +10,10 @@ from .._layout import layout
 from ._publication import verify_receipt
 from .artifact import _assignment
 from ..review.binding import inspect_binding
-from ..core import Failure, component, json_safe, load_note, result
+from ..core import Failure, component, json_safe, result
+from ..delivery.assignment import read_dispatch, read_outcome, read_validation
+from ..delivery.gate import read_round
+from ..delivery.ticket import read_brief
 from .evidence import _reject_symlinks
 from ..delivery.round import accepted_inputs, historical_inputs, locked, replace, validate_history
 
@@ -25,7 +28,7 @@ def _round(path, worktree=None):
     _reject_symlinks(path, 'Round path contains a symlink')
     if not path.is_file():
         raise Failure('invalid_round', 'Round record is unavailable')
-    fields, body = load_note(path)
+    fields, body = read_round(path)
     try:
         if (not isinstance(fields.get('gate'), str) or not isinstance(fields.get('scope'), str)
                 or type(fields.get('round')) is not int or fields['round'] < 1):
@@ -91,7 +94,7 @@ def retained_inputs(fields, root):
 
 
 def review_inputs(paths, root):
-    fields, _ = load_note(Path(paths['round']))
+    fields, _ = read_round(Path(paths['round']))
     inspection = retained_inputs(fields, root)
     if inspection is None:
         raise Failure('invalid_round', 'Approval requires a retained review binding')
@@ -180,7 +183,7 @@ def _validate(path, assignment, attempt, worktree=None):
             raise Failure('missing_outcome', 'Assigned outcome is unavailable')
         raw = outcome.read_bytes()
         digest = hashlib.sha256(raw).hexdigest()
-        metadata, body = load_note(outcome, raw=raw)
+        metadata, body = read_outcome(outcome, raw=raw)
         if any(metadata.get(key) != value for key, value in identity.items()):
             raise Failure('outcome_identity', 'Outcome identity conflicts with its dispatch')
         entry = next(item for item in fields['assignments'] if item.get('assignment') == assignment and item.get('attempt') == attempt)
@@ -189,7 +192,7 @@ def _validate(path, assignment, attempt, worktree=None):
         status = metadata.get('status')
         if status not in ('COMPLETE', 'BLOCKED'):
             raise Failure('invalid_outcome', 'Outcome status must be COMPLETE or BLOCKED')
-        brief, _ = load_note(Path(opened['ticket_run']))
+        brief, _ = read_brief(Path(opened['ticket_run']))
         _independent(opened, brief, identity['writer'])
         root = Path(opened['delivery_root'])
         if identity['role'] in _REVIEWERS:
@@ -201,7 +204,7 @@ def _validate(path, assignment, attempt, worktree=None):
                 raise Failure('invalid_evidence', 'Complete work requires retained evidence')
         verify_receipt(entry, metadata, digest)
         if identity['role'] not in _REVIEWERS:
-            dispatch, _ = load_note(Path(paths['dispatch']))
+            dispatch, _ = read_dispatch(Path(paths['dispatch']))
             _progress.validate(tree, dispatch, metadata, 'outcome_sha256' in entry)
         return metadata, digest
     except (OSError, UnicodeError, KeyError, StopIteration, TypeError) as exc:
@@ -232,7 +235,7 @@ def _check_validation(file, scratch, current):
     if not path.is_file():
         raise Failure('invalid_validation', 'Saved handoff validation is unavailable')
     try:
-        saved = json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=_unique_object)
+        saved = read_validation(path, object_pairs_hook=_unique_object)
         # Compare JSON types too: Python considers true, 1 and 1.0 equal.
         if json.dumps(saved, sort_keys=True) != json.dumps(json_safe(current), sort_keys=True):
             raise Failure('attestation_mismatch', 'Saved validation differs from the current handoff')
@@ -249,7 +252,7 @@ def writer_ledger(link, root, record):
     path = Path(link)
     if path.resolve() != path or not path.is_relative_to(root):
         raise Failure('invalid_brief', 'Unsafe writer history')
-    ledger, _ = load_note(path)
+    ledger, _ = read_round(path)
     if (ledger.get('record') != record or type(ledger.get('round')) is not int or not isinstance(ledger.get('assignments'), list)
             or not isinstance(ledger.get('gate'), str) or not isinstance(ledger.get('scope'), str)
             or any(not isinstance(item, dict) for item in ledger['assignments'])):
@@ -413,7 +416,7 @@ def accept(args):
         if old is None:
             from ..delivery.execution import require_closed
             require_closed(item['dispatch'])
-            brief, _ = load_note(Path(opened['ticket_run']))
+            brief, _ = read_brief(Path(opened['ticket_run']))
             require_mutable(brief, path, fields, item['role'], item['writer'], opened)
             item['outcome_sha256'] = digest
             replace(path, fields, body)

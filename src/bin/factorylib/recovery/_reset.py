@@ -14,7 +14,10 @@ from ..integrations import _runtime
 from .._layout import layout
 from .._records import render
 from ..handoffs.artifact import _read_body
-from ..core import Failure, component, load_note
+from ..core import Failure, component
+from ..delivery.assignment import read_dispatch
+from ..delivery.retry import parse_retry_request
+from ..delivery.ticket import read_brief
 from ..delivery.round import locked
 from ..delivery.schedule import _ownership
 
@@ -47,7 +50,7 @@ def _request(directory, key):
     raw = _durable._read(directory / 'retry-requests' / f'{key}.json', private=True)
     if _digest(raw) != key:
         raise Failure('reset_invalid', 'Retry request changed')
-    return json.loads(raw)
+    return parse_retry_request(raw)
 
 
 def _binding(data):
@@ -76,14 +79,14 @@ def _state(opened, owner, entry, key, snapshot):
         _reconcile.require(opened, entry, snapshot)
     except (Failure, OSError) as exc:
         raise Failure('reset_held', str(exc)) from exc
-    brief, _ = load_note(Path(opened['ticket_run']))
+    brief, _ = read_brief(Path(opened['ticket_run']))
     matches = [o for o in objective.project(opened, brief) if o['prerequisite'] == key]
     if len(matches) != 1 or not matches[0].get('resetAvailable'):
         raise Failure('reset_held', 'Only a single demonstrated exhausted implementation objective may be renewed')
     target = matches[0]
     state = target['retry']
     last = target['attempts'][-1]
-    dispatch, _ = load_note(Path(last['dispatch']))
+    dispatch, _ = read_dispatch(Path(last['dispatch']))
     _progress.baseline(Path(opened['worktree']), dispatch, dispatch.get('progress_baseline', {}).get('writes', []))
     holds = Path(opened['delivery_root']) / 'holds'
     events = [_digest(_durable._read(path)) for path in sorted(holds.glob('event-*.md'))]

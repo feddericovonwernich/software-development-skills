@@ -3,12 +3,12 @@
 import json
 from pathlib import Path
 
-from ..delivery.assignment import SAFE_STOPS, incomplete
+from ..delivery.assignment import SAFE_STOPS, incomplete, read_dispatch
 from ..delivery.gate import latest_seats
-from ..delivery.ticket import effects_unknown
+from ..delivery.ticket import effects_unknown, read_brief
 from . import _progress, retry
 from .._layout import layout
-from ..core import Failure, component, load_note, result
+from ..core import Failure, component, result
 from ..integrations.git import in_scope
 from ..handoffs.handoff import _validate, retained_inputs, writer_ledger
 from .hold import holds_at
@@ -41,7 +41,7 @@ def _history(opened, brief, *, target=None, include_plans=False):
             if state in ('settled', 'accepted') or include_plans:
                 if state in ('unclaimed', 'not_started', 'claimed'):
                     layout('verify', root, item['dispatch'], item['sha256'])
-                dispatch, _ = load_note(Path(item['dispatch']))
+                dispatch, _ = read_dispatch(Path(item['dispatch']))
                 for name in ('step', 'steps', 'milestone', 'milestones', 'restart_step', 'model',
                              'approved_tests', 'progress_from', 'rejected_by'):
                     if name in dispatch:
@@ -141,7 +141,7 @@ def check_settlement(opened, fields, records):
     """Reject an irreversible ledger entry that would strand an accepted attempt."""
     if fields['disposition'] not in ('resolved', 'stalled'):
         return
-    brief, _ = load_note(Path(opened['ticket_run']))
+    brief, _ = read_brief(Path(opened['ticket_run']))
     attempts = []
     for item in _history(opened, brief):
         if item['prerequisite'] != fields['prerequisite']:
@@ -368,7 +368,7 @@ def _evidenced(item):
 def _current_partial(item, tree):
     if not item.get('step') or not _evidenced(item):
         return False
-    dispatch, _ = load_note(Path(item['dispatch']))
+    dispatch, _ = read_dispatch(Path(item['dispatch']))
     progress = item['progress']
     current = _progress.observe(tree, dispatch, item['evidence'], progress['publication_inputs'])
     return not incomplete(current) and current['changed_paths'] == progress['changed_paths']
@@ -607,7 +607,7 @@ def require_blockable(opened, brief, decision=None):
 def inspect(args):
     opened = layout('open', args.record, '--worktree', args.root)
     with locked(Path(opened['delivery_root'])):
-        brief, _ = load_note(Path(opened['ticket_run']))
+        brief, _ = read_brief(Path(opened['ticket_run']))
         validate_history(brief)
         objectives = project(opened, brief)
         if args.prerequisite:

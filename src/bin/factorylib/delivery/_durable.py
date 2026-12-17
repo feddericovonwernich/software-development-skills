@@ -8,6 +8,7 @@ import re
 import stat
 
 from ..core import Failure, component
+from .ticket import parse_coordination_event
 from ..integrations.git import git
 from .round import locked
 
@@ -101,7 +102,7 @@ def _event(directory, name):
     if hashlib.sha256(raw).hexdigest() != name[9:-5]:
         raise Failure('invalid_archive', 'Coordination event digest mismatch')
     try:
-        event = json.loads(raw)
+        event = parse_coordination_event(raw)
     except (ValueError, RecursionError):
         raise Failure('invalid_archive', 'Invalid coordination history') from None
     if (not isinstance(event, dict) or event.get('schema') != _SCHEMA or event.get('run') != directory.name

@@ -10,7 +10,8 @@ from . import _preserve
 from ..delivery import schedule
 from ..delivery._durable import _publish, history, store
 from .._records import producer
-from ..core import Failure, component, load_note, result
+from ..core import Failure, component, result
+from ..delivery.ticket import parse_archive_manifest, parse_pin, parse_recovery_event, read_ticket_dispatch, read_ticket_outcome
 from ..delivery.round import locked
 
 
@@ -33,7 +34,7 @@ def _read(directory, sources=None):
         raw = path.read_bytes()
         digest = hashlib.sha256(raw).hexdigest()
         try:
-            event = json.loads(raw)
+            event = parse_recovery_event(raw)
             stage = event['state']
             refresh = event.get('refresh_of')
             renewed = event.get('reauthorizes')
@@ -130,7 +131,7 @@ def check_start(root, ticket, run, worktree, index):
     if state:
         from .._layout import layout
         path = Path(layout('factory', run, ticket, index)['dispatch'])
-        fields, _ = load_note(path)
+        fields, _ = read_ticket_dispatch(path)
         if (fields.get('run'), fields.get('ticket'), fields.get('attempt')) != (run, ticket, 1):
             raise Failure('invalid_recovery', 'Missing initial successor assignment')
         check_dispatch(root, fields, launch=True, worktree=worktree)
@@ -149,7 +150,7 @@ def _extends_holds(state, live, hashes):
         raw = path.read_bytes()
         if hashlib.sha256(raw).hexdigest() != state['snapshot']:
             return False
-        files = json.loads(raw)['files']
+        files = parse_archive_manifest(raw)['files']
         prior = [files[name]['sha256'] for name in sorted(files) if name.startswith('evidence/holds/event-')]
         if not prior:
             return False
@@ -194,7 +195,7 @@ def _verify_orphan(root, state):
         for item in event['files']:
             path = Path(item['path'])
             if path == record:
-                pin = json.loads(Path(item['saved']).read_bytes())
+                pin = parse_pin(Path(item['saved']).read_bytes())
                 if (pin.get('delivery_root') != str(delivery) or pin.get('run') != source['run']
                         or pin.get('ticket') != source['ticket']):
                     raise Failure('invalid_recovery', 'Archived delivery locator conflicts with this worktree')
@@ -203,7 +204,7 @@ def _verify_orphan(root, state):
                 if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != item['sha256']:
                     raise Failure('recovery_hold', 'A recorded effect hold disappeared or changed')
             elif path.parent == record.parent and path.match('outcome-*.md'):
-                if load_note(Path(item['saved']))[0].get('status') != 'BLOCKED':
+                if read_ticket_outcome(Path(item['saved']))[0].get('status') != 'BLOCKED':
                     raise Failure('recovery_hold', 'Reconcile the archived outcome before any new delivery')
     if not pin_seen:
         raise Failure('invalid_recovery', 'Existing history lacks the original delivery locator')

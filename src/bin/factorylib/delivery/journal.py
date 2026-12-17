@@ -10,7 +10,8 @@ from ..handoffs._blocked import _fields, validate_blocked_link
 from .._layout import layout
 from .._records import render
 from ..handoffs.artifact import _read_json, current_report
-from ..core import Failure, component, load_note, result
+from ..core import Failure, component, result
+from .ticket import read_brief, read_journal, read_ticket_dispatch, read_ticket_outcome
 from .round import locked, replace
 from .schedule import _ownership
 
@@ -29,7 +30,7 @@ def _open(path, owner, *, allow_legacy=False):
     raw = path.read_bytes()
     if allow_legacy and raw.partition(b'\n')[0].strip() in (b'# Factory run', b'round-first-v1', b'Layout: round-first-v1'):
         return None
-    fields, body = load_note(path, raw=raw)
+    fields, body = read_journal(path, raw=raw)
     if (fields.get('journal') != 'factory-v1' or fields.get('run') != owner['run']
             or fields.get('factory_run') != str(path) or not body.strip() or not isinstance(fields.get('attempts'), list)):
         raise Failure('invalid_journal', 'Not this run’s managed journal; preserve prior indexes unchanged')
@@ -61,7 +62,7 @@ def _pin(scope, saved, history):
         previous = history[scope.attempt - 2]
         prior = previous.get('handoff', {})
         if (prior.get('outcome_status') != 'BLOCKED' or previous.get('orchestrator') == ticket['orchestrator']
-                or load_note(Path(ticket['dispatch']))[0].get('resume_outcome_sha256') != prior['outcome_sha256']):
+                or read_ticket_dispatch(Path(ticket['dispatch']))[0].get('resume_outcome_sha256') != prior['outcome_sha256']):
             raise Failure('invalid_resume', 'Replacement requires the next attempt on the accepted BLOCKED original')
         prior_scope = SimpleNamespace(**vars(scope))
         prior_scope.attempt = previous['attempt']
@@ -116,12 +117,12 @@ def _handoff(scope, entry, opened, digest, *, replacement=None):
     # Only the first inspection may observe a new digest. Acceptance and replay use prior evidence.
     checked = _reconcile(scope, entry, digest if digest is not None else hashlib.sha256(raw).hexdigest())
     data = checked['data']
-    fields, narrative = load_note(outcome, raw=raw)
+    fields, narrative = read_ticket_outcome(outcome, raw=raw)
     brief_path = Path(opened['ticket_run'])
     if brief_path.is_symlink() or not brief_path.is_file():
         raise Failure('brief_missing', 'Expected the original delivery brief')
     brief_raw = brief_path.read_bytes()
-    brief, _ = load_note(brief_path, raw=brief_raw)
+    brief, _ = read_brief(brief_path, raw=brief_raw)
     report = current_report(opened, brief)
     owner = assignment.ownership(opened, brief)[-1]
     if (not report or owner.get('attempt') != scope.attempt or owner.get('sha256') != entry['dispatch_sha256']

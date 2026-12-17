@@ -9,7 +9,8 @@ import stat
 import subprocess
 import tempfile
 
-from ..core import Failure, component, load_note
+from ..core import Failure, component
+from ..delivery.ticket import read_brief
 from ..integrations.git import git, paths
 from . import hold
 
@@ -46,7 +47,7 @@ def _identity(delivery, run, ticket):
     raw = brief.read_bytes()
     modern = raw.startswith(b'---')
     if modern:
-        fields, body = load_note(brief, raw=raw)
+        fields, body = read_brief(brief, raw=raw)
         locator = fields.get('record')
         if fields.get('run') != run or fields.get('ticket') != ticket or not isinstance(locator, str):
             raise Failure('recovery_identity', 'Brief does not identify this ticket and run')

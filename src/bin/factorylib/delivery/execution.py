@@ -11,7 +11,10 @@ from uuid import UUID, uuid4
 from .._layout import layout, validation_pass
 from ..handoffs._publication import receipt_bytes, verify_receipt
 from .._records import publish
-from ..core import Failure, load_note
+from ..core import Failure
+from .assignment import parse_execution_event, parse_launch_claim, read_dispatch, read_outcome
+from .gate import read_round
+from .ticket import parse_pin, read_brief, read_ticket_dispatch, read_ticket_outcome
 
 
 _ENV = 'SOFTWARE_FACTORY_EXECUTION_'
@@ -87,7 +90,7 @@ def reserve(claim, digest, worktree):
         raw = _read(dispatch)
         if _digest(raw) != digest:
             raise Failure('dispatch_digest', 'Dispatch changed before execution reservation')
-        fields, _ = load_note(Path(dispatch), raw=raw)
+        fields, _ = read_dispatch(Path(dispatch), raw=raw)
         identity = dict(execution_id=str(uuid4()), generation=fields['attempt'])
         claim = {**claim, **identity}
         text = _encode(claim)
@@ -111,7 +114,7 @@ def _check_publication(info):
     if not os.path.lexists(path):
         raise Failure('execution_held', 'Release requires publication or independently verified shutdown')
     raw = _read(path)
-    fields, _ = load_note(path, raw=raw)
+    fields, _ = (read_ticket_outcome if info['role'] == 'ticket_orchestrator' else read_outcome)(path, raw=raw)
     if info['role'] != 'ticket_orchestrator':
         verify_receipt(dict(outcome=str(path), sha256=info['dispatch_sha256']), fields, _digest(raw))
     elif (fields.get('status') not in ('COMPLETE', 'BLOCKED') or
@@ -126,7 +129,7 @@ def _commitment(name, raw):
 def _load(dispatch):
     path = Path(dispatch + '.launch.json')
     raw = _read(path) if os.path.lexists(path) else None
-    claim = json.loads(raw) if raw is not None else {}
+    claim = parse_launch_claim(raw) if raw is not None else {}
     if not isinstance(claim, dict) or claim.get('state') == 'unknown' or claim.get('status') == 'unknown':
         raise Failure('launch_claim_invalid', 'Malformed or unknown launch claim')
     events = {s: path for s in _EVENTS if os.path.lexists(path := _event(dispatch, s))}
@@ -136,8 +139,8 @@ def _load(dispatch):
         raise Failure('execution_invalid', 'Incomplete launch: reconcile the original reservation and claim')
     saved = _read(events['reserved'])
     original = _read(dispatch)
-    fields, _ = load_note(Path(dispatch), raw=original)
-    info = _binding(dispatch, fields, _digest(original), claim, _digest(raw), json.loads(saved)['worktree'])
+    fields, _ = read_dispatch(Path(dispatch), raw=original)
+    info = _binding(dispatch, fields, _digest(original), claim, _digest(raw), parse_execution_event(saved)['worktree'])
     if _encode(info).encode() != saved:
         raise Failure('execution_invalid', 'Reservation no longer matches original claim and dispatch')
     closed = _read(events['closed']) if 'closed' in events else None
@@ -147,12 +150,12 @@ def _load(dispatch):
         raw = _read(events[name])
         if name in _TERMINAL and closed != _commitment(name, raw).encode():
             raise Failure('execution_invalid', 'Missing or conflicting terminal commitment')
-        event = json.loads(raw)
+        event = parse_execution_event(raw)
         if not isinstance(event, dict):
             raise Failure('execution_invalid', 'Malformed execution event')
         if name == 'active':
             pin = _read(info['record'])
-            worktree = str(Path(json.loads(pin)['delivery_root']).parents[2])
+            worktree = str(Path(parse_pin(pin)['delivery_root']).parents[2])
             if info['worktree'] not in (None, worktree):
                 raise Failure('execution_invalid', 'Activation differs from the reserved worktree')
             info.update(worktree=worktree, record_sha256=_digest(pin))
@@ -217,13 +220,13 @@ def _current(info):
         brief = Path(opened['ticket_run'])
         if not os.path.lexists(brief):
             return  # First run init happens after activation.
-        owner = load_note(brief, raw=_read(brief))[0].get('ownership')
+        owner = read_brief(brief, raw=_read(brief))[0].get('ownership')
         entries = owner[-1:] if isinstance(owner, list) else []
         expected = dict(owner=info['writer'])
     else:
         options = layout_args(info['record'], info['gate'], info['round'], info['scope'])
         paths = layout(*options, '--role', info['role'], '--attempt', info['attempt'], '--worktree', info['worktree'])
-        ledger, _ = load_note(Path(paths['round']), raw=_read(paths['round']))
+        ledger, _ = read_round(Path(paths['round']), raw=_read(paths['round']))
         assignments = ledger.get('assignments')
         if paths['dispatch'] != info['dispatch'] or not isinstance(assignments, list):
             raise Failure('execution_stale', 'Invalid worker ledger')
@@ -286,7 +289,7 @@ def _change(args):
                 raise Failure('execution_stale', 'Launch does not match the pinned delivery')
             if info['role'] == 'ticket_orchestrator':
                 from ..cli.assignment import _repository
-                fields, _ = load_note(Path(dispatch))
+                fields, _ = read_ticket_dispatch(Path(dispatch))
                 if (fields['factory_run'] != opened['factory_run'] or
                         _repository(opened['worktree'], fields['branch']) != _repository(fields['repository'])):
                     raise Failure('execution_stale', 'Delivery checkout differs from the ticket dispatch')

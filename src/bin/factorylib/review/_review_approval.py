@@ -1,6 +1,5 @@
 """Owner evidence for a specific settled reviewer whose prior host cannot be observed."""
 from html import escape
-import json
 import os
 from pathlib import Path
 import re
@@ -11,7 +10,9 @@ from ..integrations import _runtime
 from .._layout import layout
 from ..recovery._reset import _digest, _encode
 from ..cli.assignment import ownership
-from ..core import Failure, load_note
+from ..core import Failure
+from ..delivery.gate import parse_review_approval, parse_review_request
+from ..delivery.ticket import read_brief
 from ..delivery.round import locked
 from ..delivery.schedule import _ownership
 
@@ -31,7 +32,7 @@ def _form(state, key):
 def _binding(opened, dispatch, decision):
     state = {k: decision[k] for k in ('restart_from', 'preceding_verdict_digest', 'preceding_reservation_digest',
                                      'host_digest', 'settlement_digest', 'previous_dispatch', 'session', 'audit_digest')}
-    brief, _ = load_note(Path(opened['ticket_run']))
+    brief, _ = read_brief(Path(opened['ticket_run']))
     state.update(run=opened['run'], ticket=opened['ticket'], record=opened['record'], dispatch=dispatch,
                  dispatch_digest=decision['dispatch_digest'], owner=ownership(opened, brief)[-1])
     return state
@@ -43,7 +44,7 @@ def _receipt(folder, key, binding, session=None):
     raw = _durable._read(folder / f'{key}.json', private=True)
     if _digest(raw) != key:
         raise Failure('review_invalid', 'Reviewer request changed')
-    request = json.loads(raw)
+    request = parse_review_request(raw)
     if request['binding'] != binding or session and request['session'] != str(session):
         raise Failure('review_stale', 'Reviewer evidence or owner changed; reconcile before requesting again')
     decision = _approval.verify(Path(request['session']), _form(binding, key), request['offset'],
@@ -61,7 +62,7 @@ def approved(opened, dispatch, decision):
         return None
     raw = _durable._read(path, private=True)
     try:
-        if raw == _encode(_receipt(folder, json.loads(raw)['request'], binding)):
+        if raw == _encode(_receipt(folder, parse_review_approval(raw)['request'], binding)):
             return _digest(raw)
     except (KeyError, ValueError, TypeError, OSError) as exc:
         raise Failure('review_invalid', 'Unverifiable reviewer approval') from exc

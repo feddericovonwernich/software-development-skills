@@ -11,7 +11,10 @@ from ..handoffs._publication import receipt_bytes, receipt_path, verify_receipt
 from .._records import publish, render
 from ..recovery.retry import dispatch_slot
 from ..planning.ticket import check_planning
-from ..core import Failure, component, load_note, resource
+from ..core import Failure, component, resource
+from .assignment import parse_launch_claim, read_dispatch, read_outcome, read_settlement
+from .gate import read_round
+from .ticket import read_brief
 from ..handoffs.handoff import _REVIEWERS, _round, _validate, production_inputs, require_mutable, writer_ledger
 from .round import accepted_inputs, layout_args, locked, publish_or_recover, replace
 
@@ -20,7 +23,7 @@ LANES = ('author', 'fixer', 'verifier', 'contextual-a', 'fresh-b', 'independent'
 
 
 def _active_brief(opened, fields, path, role, writer, prerequisite):
-    brief, _ = load_note(Path(opened['ticket_run']))
+    brief, _ = read_brief(Path(opened['ticket_run']))
     observations = require_mutable(brief, path, fields, role, writer, opened, launching=True)
     if (any(brief.get(k) != opened[k] for k in ('record', 'run', 'ticket'))
             or str(path) not in brief['rounds'] or not brief['routes']):
@@ -268,7 +271,7 @@ def _claim(item):
         return None
     raw = path.read_bytes()
     try:
-        claim = json.loads(raw)
+        claim = parse_launch_claim(raw)
     except (UnicodeError, ValueError):
         raise Failure('launch_claim_invalid', 'Malformed launch claim') from None
     expected = {key: item[key] for key in ('dispatch', 'outcome', 'assignment')}
@@ -299,7 +302,7 @@ def launch_status(item, *, validating_handoff=False):
         if (dispatch.resolve() != dispatch or not dispatch.is_file() or
                 hashlib.sha256(dispatch.read_bytes()).hexdigest() != item['sha256']):
             raise Failure('dispatch_digest', 'Settled dispatch no longer matches its ledger')
-        fields, _ = load_note(settlement)
+        fields, _ = read_settlement(settlement)
         receipt = receipt_bytes(outcome)
         receipt_digest = hashlib.sha256(receipt).hexdigest() if receipt is not None else None
         never_launched = claim is None and rejected is None and receipt is None
@@ -329,12 +332,12 @@ def launch_status(item, *, validating_handoff=False):
                 hashlib.sha256(dispatch.read_bytes()).hexdigest() != item['sha256']):
             raise Failure('dispatch_digest', 'Original dispatch changed after acceptance')
         if not validating_handoff:
-            verify_receipt(item, load_note(outcome, raw=raw)[0], item['outcome_sha256'])
+            verify_receipt(item, read_outcome(outcome, raw=raw)[0], item['outcome_sha256'])
         return 'accepted'
     if outcome.is_file() and outcome.resolve() == outcome:
         if not validating_handoff:
             raw = outcome.read_bytes()
-            verify_receipt(item, load_note(outcome, raw=raw)[0], hashlib.sha256(raw).hexdigest())
+            verify_receipt(item, read_outcome(outcome, raw=raw)[0], hashlib.sha256(raw).hexdigest())
     elif receipt_bytes(outcome) is not None:
         raise Failure('incomplete_publication', 'Retry the original publication before advancement')
     return state or 'unclaimed'
@@ -343,7 +346,7 @@ def launch_status(item, *, validating_handoff=False):
 def never_launched(item):
     if launch_status(item) != 'settled':
         return False
-    fields, _ = load_note(Path(item['dispatch'] + '.settled.md'))
+    fields, _ = read_settlement(Path(item['dispatch'] + '.settled.md'))
     return fields.get('never_launched') is True
 
 
@@ -352,7 +355,7 @@ def _registered(args):
     path = Path(args.dispatch).absolute()
     if path.resolve() != path or not path.is_file():
         raise Failure('unsafe_path', 'Dispatch must be a canonical original')
-    fields, _ = load_note(path)
+    fields, _ = read_dispatch(path)
     try:
         record, gate, scope = fields['record'], fields['gate'], fields['scope']
         number, role, attempt = fields['round'], fields['role'], fields['attempt']
@@ -382,7 +385,7 @@ def settle(args):
         execution.require_closed(paths['dispatch'])
         claim = _claim(fields)
         outcome = Path(paths['outcome'])
-        ledger, _ = load_note(Path(paths['round']))
+        ledger, _ = read_round(Path(paths['round']))
         item = next(row for row in ledger['assignments'] if row['dispatch'] == paths['dispatch'])
         if (not args.reason.strip() or outcome.is_symlink() or outcome.resolve() != outcome
                 or 'outcome_sha256' in item or not args.authorized):
@@ -420,7 +423,7 @@ def settle(args):
                 rejection.update(rejected_sha256=digest, violation=exc.code)
                 unsupported = exc.code == 'progress_mismatch'
                 try:
-                    verify_receipt(item, load_note(outcome, raw=raw)[0], digest)
+                    verify_receipt(item, read_outcome(outcome, raw=raw)[0], digest)
                 except Failure:
                     unsupported = True
             else:
@@ -447,7 +450,7 @@ def _exclusive_writer(opened, fields, brief):
         path = Path(link)
         if path.resolve() != path or not path.is_relative_to(opened['delivery_root']):
             raise Failure('invalid_brief', 'Unsafe writer ledger')
-        ledger, _ = load_note(path)
+        ledger, _ = read_round(path)
         if ledger.get('record') != fields['record'] or not isinstance(ledger.get('assignments'), list):
             raise Failure('invalid_round', 'Invalid writer ledger')
         for item in ledger['assignments']:

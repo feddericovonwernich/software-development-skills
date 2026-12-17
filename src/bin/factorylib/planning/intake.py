@@ -3,7 +3,8 @@
 import re
 from pathlib import Path
 
-from ..core import Failure, component, load_note, result
+from ..core import Failure, component, result
+from .records import read_note
 from .project import project_dir
 
 
@@ -41,7 +42,7 @@ def resolve(folder, identifier, label):
                 raise Failure('unsafe_path', f'Unsafe note path: {path}')
             continue
         try:
-            metadata, body = load_note(path)
+            metadata, body = read_note(path)
         except (Failure, OSError):
             if file_id == identifier:
                 raise
@@ -73,7 +74,7 @@ def linked(folder, body, name, directory):
 
 def validate_source(folder, body, require_demo):
     source = linked(folder, body, 'Source intake', '')
-    _, source_body = load_note(source)
+    _, source_body = read_note(source)
     identifier = field(source_body, 'Request Intake ID')
     if not identifier:
         match = re.match(r'^([A-Z][A-Z0-9]*-R-\d{3,})(?:-|$)', source.stem)
@@ -92,7 +93,7 @@ def validate_note(folder, identifier, require_demo=True):
             violations.append({'code': 'invalid_intake', 'message': message})
     if (folder / 'project.md').is_symlink():
         raise Failure('unsafe_path', 'Project metadata must not be a symlink')
-    project_meta, _ = load_note(folder / 'project.md')
+    project_meta, _ = read_note(folder / 'project.md')
     key = project_meta.get('projectKey')
     require(isinstance(key, str) and bool(re.fullmatch(re.escape(key) + r'-R-0*[1-9]\d*', identifier)), 'Intake ID must belong to this project')
     require(meta.get('projectKey') == key, 'Intake projectKey must match project')

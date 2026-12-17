@@ -12,6 +12,7 @@ from .._layout import layout, validation_pass
 from .._records import publish, render
 from ..cli.assignment import _dispatches, _factory_paths, _orchestrator, inspect_ticket, ownership
 from ..core import Failure, component, load_note, result
+from .records import read_note
 from ..handoffs.evidence import _reject_symlinks
 
 
@@ -95,7 +96,7 @@ def _original(path, kind, expected):
     if path.is_symlink() or not path.is_file():
         raise Failure(f'{kind}_missing', f'{kind.capitalize()} original is missing or unsafe')
     raw = path.read_bytes()
-    fields, body = load_note(path, raw=raw)
+    fields, body = read_note(path, raw=raw)
     if (type(fields.get('attempt')) is not int or type(fields.get('sequence')) is not int
             or any(fields.get(key) != value for key, value in expected.items())
             or not body.strip() or fields.get(f'{kind}_sha256') != _digest(body)):

@@ -9,7 +9,9 @@ import subprocess
 from .._layout import layout
 from ..handoffs.artifact import check_report_fields, current_report
 from .binding import checkout_entry
-from ..core import Failure, component, load_note, result
+from ..core import Failure, component, result
+from ..delivery.gate import read_round
+from ..delivery.ticket import parse_closure_manifest, read_brief
 from .gate import matches_baseline, renewed, verify
 from ..recovery.hold import holds_at
 from .review import check_round
@@ -68,7 +70,7 @@ def inspect_manifest(path, root, ticket=None, ticket_path=None):
         fail('Closure manifest must not contain symlink aliases')
     try:
         raw = path.read_bytes()
-        data = json.loads(raw)
+        data = parse_closure_manifest(raw)
     except (OSError, UnicodeError, ValueError):
         fail('Cannot read closure manifest JSON')
     if not isinstance(data, dict):
@@ -86,7 +88,7 @@ def inspect_manifest(path, root, ticket=None, ticket_path=None):
     delivery = Path(opened['delivery_root'])
     if any(item['state'] == 'unknown' for item in holds_at(delivery)):
         fail('Unresolved external effect hold')
-    brief, _ = load_note(Path(opened['ticket_run']))
+    brief, _ = read_brief(Path(opened['ticket_run']))
     validate_history(brief)
     check_planning(opened, brief, ticket_path)
     report = current_report(opened, brief)
@@ -141,7 +143,7 @@ def _validate(data, opened, brief, current=None, reports=None):
         link = Path(entry['path'])
         if not link.is_relative_to(delivery) or link.resolve() != link:
             fail('Expected canonical in-run round path')
-        fields, _ = load_note(link)
+        fields, _ = read_round(link)
         key = fields.get('gate'), fields.get('scope')
         if not all(isinstance(k, str) for k in key) or key in selected:
             fail('Invalid or duplicate selected decision')
@@ -271,7 +273,7 @@ def _prepare(args, opened, brief, reports):
     final = ('code', 'cumulative' if route['staged'] else 'ticket') if mode == 'full' else ('final', 'ticket')
     last = ('documentation', 'ticket') if route['docs_required'] else final
     for link in reversed(brief['rounds']):
-        fields, _ = load_note(Path(link))
+        fields, _ = read_round(Path(link))
         if (fields.get('gate'), fields.get('scope')) == last:
             current = verify(opened, mode, route['mode'], last, link, fields.get('binding'), reports=reports)
             break
@@ -332,7 +334,7 @@ def prepare(args):
         fail('Supply a verification narrative without frontmatter')
     assignment_lock = locked(Path(opened['record']).parent) if opened['factory_run'] else nullcontext()
     with assignment_lock, locked(root):
-        brief, _ = load_note(Path(opened['ticket_run']))
+        brief, _ = read_brief(Path(opened['ticket_run']))
         validate_history(brief)
         owner = _brief_owner(opened, brief)
         if any(item['state'] == 'unknown' for item in holds_at(root)):

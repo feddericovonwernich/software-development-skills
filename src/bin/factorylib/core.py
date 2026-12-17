@@ -50,6 +50,11 @@ def component(value):
     return value
 
 
+def parse_frontmatter(text):
+    """The YAML frontmatter of any record, refusing duplicate keys. Record publication compares it."""
+    return yaml.load(text, Loader=UniqueSafeLoader)
+
+
 def load_note(path, *, raw=None):
     try:
         text = path.read_text(encoding='utf-8') if raw is None else raw.decode('utf-8')
@@ -59,7 +64,7 @@ def load_note(path, *, raw=None):
         end = next((i for i in range(1, len(parts)) if parts[i].strip() == '---'), None)
         if end is None:
             raise Failure('invalid_frontmatter', f'Unterminated frontmatter in {path}')
-        metadata = yaml.load(''.join(parts[1:end]), Loader=UniqueSafeLoader)
+        metadata = parse_frontmatter(''.join(parts[1:end]))
         if not isinstance(metadata, dict):
             raise Failure('invalid_frontmatter', f'Frontmatter must be a mapping in {path}')
         return metadata, ''.join(parts[end + 1:])

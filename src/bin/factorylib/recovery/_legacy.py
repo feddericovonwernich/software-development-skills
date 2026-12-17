@@ -1,5 +1,4 @@
 """One owner attestation for a verified inventory of closed historical publications."""
-import json
 import os
 from pathlib import Path
 import re
@@ -10,7 +9,10 @@ from . import _progress, _reconcile
 from ..integrations import _runtime
 from .._layout import layout, validation_pass
 from ._reset import _digest, _encode
-from ..core import Failure, component, load_note
+from ..core import Failure, component
+from ..delivery.assignment import read_dispatch
+from ..delivery.retry import read_retry_record
+from ..delivery.ticket import parse_legacy_receipt, parse_legacy_request, read_brief
 from ..delivery.round import locked
 from ..delivery.schedule import _ownership
 
@@ -34,13 +36,13 @@ def _request(root, key):
     raw = _durable._read(root / 'execution-requests' / f'{key}.json', private=True)
     if _digest(raw) != key:
         raise Failure('legacy_invalid', 'Historical inventory changed')
-    return json.loads(raw)
+    return parse_legacy_request(raw)
 
 
 def _original(dispatch):
     path = Path(dispatch)
     raw = _durable._read(path)
-    fields, _ = load_note(path, raw=raw)
+    fields, _ = read_dispatch(path, raw=raw)
     outcome = fields['outcome']
     result = {'dispatch': _digest(raw), 'claim': _digest(_durable._read(Path(dispatch + '.launch.json')))}
     for key, name in [('host', dispatch + '.launch.host.json'), ('settlement', dispatch + '.settled.md'),
@@ -70,7 +72,7 @@ def approved(opened, entry, writers=None):
     accepted = {}
     for path in directory.iterdir():
         try:
-            receipt = json.loads(_durable._read(path, private=True))
+            receipt = parse_legacy_receipt(_durable._read(path, private=True))
             key = receipt['request']
             request = _request(root, key)
             if (path.name != f'{key}.json' or request['pin'] != _digest(_encode(entry))
@@ -94,7 +96,7 @@ def _same_history(request, history):
     # A subsequent, separately validated reset on this handoff is the only
     # allowable append before transfer. Never forgive a changed hold or ledger.
     for path in history.keys() - prior.keys():
-        fields, _ = load_note(Path(path))
+        fields, _ = read_retry_record(Path(path))
         if (Path(path).parent.parent != Path(request['root']) / 'retries' or fields.get('disposition') != 'reset'
                 or fields.get('blocked_outcome_sha256') != request['blocked']):
             return False
@@ -110,7 +112,7 @@ def _evidence(opened):
     root = Path(opened['delivery_root'])
     product = dict(role='author')
     _progress.baseline(Path(opened['worktree']), product, [])
-    brief, _ = load_note(Path(opened['ticket_run']))
+    brief, _ = read_brief(Path(opened['ticket_run']))
     files = [Path(brief['planning']['path']), *map(Path, brief['rounds']),
              *sorted((root / 'holds').glob('event-*.md')), *sorted((root / 'retries').glob('*/record-*.md'))]
     return dict(product=_digest(_encode(product)), history={str(p): _digest(_durable._read(p)) for p in files})
@@ -147,7 +149,7 @@ def decide(args):
                 path = directory / f'{args.request}.json'
                 if args.operation == 'legacy-apply' and os.path.lexists(path):
                     approved(opened, entry)
-                    return json.loads(_durable._read(path, private=True))
+                    return parse_legacy_receipt(_durable._read(path, private=True))
             state = _snapshot(opened, entry, owner)
             if args.operation == 'legacy-request':
                 folder = _durable._private(root / 'execution-requests', True)

@@ -4,7 +4,9 @@ from pathlib import Path
 import re
 
 from .._layout import validation_pass
-from ..core import Failure, load_note, result
+from ..core import Failure, result
+from ..delivery.gate import read_round
+from ..delivery.ticket import read_brief
 from ..integrations.git import revision as commit_revision
 from ..handoffs.handoff import _round, contributes, retained_inputs, validate_one, writer_ledger
 from ..delivery.dispatch import launch_status
@@ -22,7 +24,7 @@ def current_rounds(opened, *, producing=False):
     brief_path = Path(opened['ticket_run'])
     if brief_path.resolve() != brief_path:
         fail('Unsafe ticket brief')
-    brief, _ = load_note(brief_path)
+    brief, _ = read_brief(brief_path)
     frozen = validate_history(brief)
     check_planning(opened, brief)
     ordinals, prior = {}, {}
@@ -169,12 +171,12 @@ def sequence(latest, mode, target, verified, staged=False, docs=False):
 
 def _test_approval(opened, key, renewals):
     """Find the approval protecting these bytes, not an approval for the latest implementation."""
-    brief, _ = load_note(Path(opened['ticket_run']))
+    brief, _ = read_brief(Path(opened['ticket_run']))
     start = max((event['after_rounds'] for _, event in renewals.get(key, ())), default=0)
     digest = None
     for index in reversed(range(start, len(brief['rounds']))):
         link = brief['rounds'][index]
-        fields, _ = load_note(Path(link))
+        fields, _ = read_round(Path(link))
         if (fields['gate'], fields['scope']) != key or not fields.get('manifest'):
             continue
         current = technical_digest(retained_inputs(fields, Path(opened['delivery_root']))['inputs'])
@@ -205,7 +207,7 @@ def affected_decisions(opened, active, drift, scope, correction):
         if key not in latest:
             continue
         _, link, _, binding = latest[key]
-        fields, _ = load_note(Path(link))
+        fields, _ = read_round(Path(link))
         if not fields.get('manifest'):
             continue
         try:
@@ -234,7 +236,7 @@ def completed_renewals(brief, active):
     replacements = {}
     for event in brief['renewals']:
         for old in event['decisions']:
-            fields, _ = load_note(Path(old['path']))
+            fields, _ = read_round(Path(old['path']))
             key = fields['gate'], fields['scope']
             if key not in ({('final', 'ticket')} if active['mode'] == 'light' else
                            {('tests', 'ticket'), ('code', 'ticket')}):
@@ -258,7 +260,7 @@ def _check_dependencies(opened, keys, review=None, slot=None):
     held = {s['prerequisite'] for s in states if s['held'] and (s['unknown'] or s['prerequisite'] != slot)}
     if not held:
         return
-    brief, _ = load_note(Path(opened['ticket_run']))
+    brief, _ = read_brief(Path(opened['ticket_run']))
     decisions = [{'gate': gate, 'scope': scope} for gate, scope in keys]
     if review:
         decisions.append(review)

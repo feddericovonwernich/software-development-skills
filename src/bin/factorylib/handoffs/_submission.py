@@ -7,7 +7,8 @@ import os
 import re
 from pathlib import Path
 
-from ..core import Failure, load_note
+from ..core import Failure
+from ..delivery.assignment import read_dispatch
 from .evidence import _capture, _reject_symlinks, _round_dir
 
 
@@ -90,7 +91,7 @@ def _submit(args):
     from .handoff import _REVIEWERS
     dispatch, paths, root = registered(args)
     if args.operation == 'context':
-        _, body = load_note(Path(paths['dispatch']))
+        _, body = read_dispatch(Path(paths['dispatch']))
         if dispatch['role'] in _REVIEWERS:
             from ..delivery.dispatch import review_sources
             from .handoff import review_inputs

@@ -5,7 +5,9 @@ import re
 
 from ..delivery.dispatch import LANES, launch_status, never_launched
 from ..delivery.gate import latest_seats
-from ..core import Failure, load_note, result
+from ..core import Failure, result
+from ..delivery.assignment import read_dispatch
+from ..delivery.ticket import read_brief
 from ..handoffs.handoff import REVIEW_SEATS, _REVIEWERS, _round, _validate, check_production_history, check_writer, contributes, check_approval_evidence, plan_review, production_inputs, retained_inputs, writer_ledger
 from ..delivery.round import accepted_inputs, renewal_boundary, validate_history
 
@@ -229,7 +231,7 @@ def producers(fields, brief, links, opened, inputs, *, derive=False, reports=Non
             outcome, digest = _validate(link, item['assignment'], item['attempt'], tree)
             observe(outcome.get('evidence', []), (index, 1))
             if same and fields['gate'] in ('code', 'final') and item['role'] in ('author', 'fixer'):
-                dispatch, _ = load_note(Path(item['dispatch']))
+                dispatch, _ = read_dispatch(Path(item['dispatch']))
                 implementations.append({**dispatch, 'disposition': outcome.get('disposition', outcome['status']),
                                         'progress': outcome.get('progress', {}), 'evidence': outcome.get('evidence', [])})
             _associations(outcome, paths, (index, 1), first_seen, revisions, baselines)
@@ -328,7 +330,7 @@ def check_round(path: Path, expected_binding=None, *, reports=None):
     inputs = inspection['inputs']
     if not inputs['requirements'] or not inputs['artifact'] or (not inputs['evidence'] and not plan_review(fields)):
         raise Failure('invalid_evidence', 'Review requires retained requirements, artifact and applicable evidence')
-    brief, _ = load_note(Path(opened['ticket_run']))
+    brief, _ = read_brief(Path(opened['ticket_run']))
     validate_history(brief)
     links = brief['rounds']
     if str(path) not in links:

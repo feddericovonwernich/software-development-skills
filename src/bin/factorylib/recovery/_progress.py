@@ -7,7 +7,8 @@ from pathlib import Path, PurePosixPath
 import re
 import stat
 
-from ..core import Failure, load_note
+from ..core import Failure
+from ..delivery.gate import read_round
 from ..delivery.assignment import disposition_of, implementation, incomplete, progress_decision, validate_progress
 from ..integrations.git import git, in_scope, paths
 
@@ -130,7 +131,7 @@ def _approved(root, fields, *, capture=True):
         path = Path(link)
         if not path.is_relative_to(delivery) or path.resolve() != path:
             raise Failure('invalid_progress', 'Unsafe approved input link')
-        decision, _ = load_note(path)
+        decision, _ = read_round(path)
         if ref['binding'] != decision.get('binding'):
             raise Failure('invalid_progress', 'Approved input binding changed')
         verdicts = {item.get('outcome_sha256'): item['outcome'] for item in decision['assignments']}
