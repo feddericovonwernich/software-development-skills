@@ -9,13 +9,13 @@ import subprocess
 from .._layout import layout
 from .artifact import check_report_fields, current_report
 from .binding import checkout_entry
-from ..core import Failure, component, result
+from ..core import component, result
 from ..delivery.gate import read_round
 from ..delivery.ticket import (
-    approved_matrix, check_closure_checks, check_renewal_flags, check_slice_proofs, closure_manifest,
-    closure_requirements, closure_route_mode, effects_unknown, final_decisions, parse_closure_manifest, read_brief,
-    require_baseline_classification, require_closure_report, require_narrative, required_checks, reuses_report,
-    verified_rounds,
+    approved_matrix, check_closure_checks, check_renewal_flags, check_slice_proofs, closure_failure,
+    closure_manifest, closure_requirements, closure_route_mode, effects_unknown, final_decisions,
+    parse_closure_manifest, read_brief, require_baseline_classification, require_closure_report, require_narrative,
+    required_checks, reuses_report, verified_rounds,
 )
 from .gate import matches_baseline, renewed, verify
 from .hold import holds_at
@@ -25,7 +25,7 @@ from .ticket import check_planning
 
 
 def fail(message):
-    raise Failure('invalid_closure', message)
+    raise closure_failure(message)
 
 
 def _git(root, *args):
