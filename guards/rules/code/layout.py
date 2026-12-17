@@ -2,6 +2,7 @@
 import ast
 
 from .._rule import Rule
+from .boundaries import RECORD_MODULE
 
 # Shared foundations live at the top of factorylib; commands live in domain packages.
 FOUNDATIONS = {'__init__', 'commands', 'core', '_layout', '_records'}
@@ -28,8 +29,9 @@ def public_modules_are_commands(context):
     if commands is None:
         yield path, line, 'COMMANDS must be a literal dict of command name to package.module'
         return
+    # A package's record repository is not a command: records-through-repositories requires the name records.py.
     modules = {f'{module.parent.name}.{module.stem}' for module in context.factorylib.glob('*/*.py')
-               if not module.stem.startswith('_')}
+               if not module.stem.startswith('_') and module.name != RECORD_MODULE}
     for module in sorted(modules - set(commands.values())):
         yield context.factorylib / (module.replace('.', '/') + '.py'), 1, (
             'a public domain module is a command: register it in COMMANDS, or prefix it with _ if it is a helper')
