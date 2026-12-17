@@ -6,7 +6,7 @@ Decisions that shape or bend this design are recorded as ADRs in [adr/](../adr/R
 
 ## Why
 
-The factory's rules are workflow decisions: does this submission count as progress, which reviewer may continue, may this ticket be blocked, is this retry budget spent. Today each CLI command opens the raw record files and works these answers out for itself. The same decision is computed at preparation, reservation, publication, validation, objective, continuity and in the native tools, and the copies drift. #71 and #63 are two of the results. #62 unified one decision without giving it a home, and #63 shows it drifting again.
+The factory's rules are workflow decisions: does this submission count as progress, which reviewer may continue, may this ticket be blocked, is this retry budget spent. Before #82, each CLI command opened the raw record files and worked these answers out for itself. The same decision was computed at preparation, reservation, publication, validation, objective, continuity and in the native tools, and the copies drifted. #71 and #63 are two of the results. #62 unified one decision without giving it a home, and #63 shows it drifting again.
 
 The fix is ownership. Every record type has one owner, every decision is computed by the owner of the facts it rests on, and everything else asks.
 
@@ -42,21 +42,26 @@ Herdr panes and agents, Git, OMP session upgrades and telemetry. Observations go
 ### Native tools and scripts
 The OMP extension (`src/extensions/factory-trace/`) and the bash scripts are clients of the CLI. They pass context in and act on what the CLI returns. The CLI returns everything they would otherwise compute: seat and model, lane, record paths, review series and pair ids. Hot paths that do not call the CLI (the write guard, the continuity watcher, retirement) take workflow names, such as lanes, roles, components, dispositions, verdicts and record names, from `vocabulary.ts`, which reads `vocabulary.json` as `factory vocabulary` generates it from the owners ([ADR-007](../adr/ADR-007-native-vocabulary-is-generated.md)). Native code keeps only transport, last-moment target checks (the target changed under me) and presentation. One TypeScript client module spawns the CLI.
 
-## Current → target
+## Where the code lives
 
-| Current | Target |
+| Package | Holds |
 |---|---|
-| `core.py`, `_layout.py`, `_records.py` | stay at the top as the kernel ([ADR-002](../adr/ADR-002-kernel-stays-at-the-top.md)) |
-| the planning rules of `cli/project.py`, `cli/intake.py`, `cli/ticket.py`, `cli/question.py`, `cli/docs.py`, `cli/_allocate.py`, `cli/_bootstrap.py` (records done: `planning/records.py`) | `planning/` aggregates |
-| the decision rules of `cli/_progress.py` (done: `delivery/assignment/model.py`), `cli/dispatch.py`, `cli/execution.py`, `cli/artifact.py`, `cli/_publication.py`, `cli/_submission.py`, `cli/handoff.py`, `cli/evidence.py`, `cli/feedback.py`, `cli/_progress.py`, worker part of `cli/continuity.py` | `delivery/assignment/` |
-| the budget decision of `cli/retry.py` (done: `delivery/retry/model.py`), `cli/retry.py`, `cli/_reset.py`, settlement part of `cli/objective.py` | `delivery/retry/` |
-| the contextual route rules of `cli/_review_recovery.py` (done: `delivery/gate/model.py`), `cli/round.py`, `cli/binding.py`, `cli/review.py`, `cli/gate.py`, `cli/_review_recovery.py`, `cli/_review_approval.py`, review part of `cli/objective.py` | `delivery/gate/` |
-| `cli/run.py`, `cli/journal.py`, `cli/_durable.py`, the ticket rules in `cli/assignment.py` (the `assignment` command, moved from `delivery/assignment.py`), `cli/_authority.py`, `cli/_approval.py`, `cli/archive.py`, `cli/hold.py`, `cli/objective.py`, delivery and ticket parts of `cli/continuity.py`, `cli/_reconcile.py`, `cli/recovery.py`, `cli/_preserve.py`, `cli/_legacy.py`, `cli/closure.py`, `cli/_blocked.py` | `delivery/ticket/` |
-| the scheduling rules of `cli/schedule.py` (records done: `delivery/schedule/records.py`) | `delivery/schedule/` |
-| the Herdr, Git, OMP and telemetry calls of `cli/_runtime.py`, `cli/git.py`, `cli/telemetry.py`, `cli/_approval.py` (done: `runtime/`), and of `cli/upgrade.py` | `runtime/` |
-| command entry points of all of the above (done) | `cli/` |
+| `core.py`, `_layout.py`, `_records.py` | the kernel, at the top ([ADR-002](../adr/ADR-002-kernel-stays-at-the-top.md)) |
+| `planning/` | vault records (`records.py`) and the planning decisions (`model.py`): project and lifecycle, intake, ticket readiness and transitions, questions, docs, id allocation, bootstrap and process improvement |
+| `delivery/assignment/` | dispatches, seats, writer executions and claims, outcome submission and validation, handoffs, evidence, feedback, publication, progress, worker continuity |
+| `delivery/retry/` | the retry ledger, its budget, settlement, upgrades and resets |
+| `delivery/gate/` | rounds, bindings, reviewer seats and independence, verdicts, approval, staged proof, review routes and recovery, route history |
+| `delivery/ticket/` | the run, pin and brief, ownership, journal, holds, the objective decision, blockability, closure, archive, recovery, continuity and upgrade |
+| `delivery/schedule/` | the factory schedule: ownership, eligibility, write scopes and conflicts |
+| `runtime/` | the Herdr, Git, OMP-session and telemetry adapters |
+| `cli/` | one module per command and the `_` modules they share |
 
-`recovery/`, `handoffs/`, `review/` and `integrations/` are gone: their modules moved to `cli/` unchanged, and their rules move from there into the aggregates whose state they read. Lifecycle stages are not domains.
+A command in `cli/` reads records through repositories and observations through `runtime/`, asks the model, and writes what it decided. Observations a rule needs only on some branches are passed to the model as callables, so it asks for them exactly where the rule did (`retry.budget(configured_model)` is the first example). Three kinds of code stay in `cli/` on purpose, and the extraction PRs (#107–#112) list each case:
+- **Filesystem and Git identity checks**: symlinks, resolution, existence, byte comparison of an original against what is about to be written. They are observations, not decisions.
+- **Presentation**: prompts, approval forms and judgment texts.
+- **Walks that read as they decide**: for example the review producer walk and the backward search for a test approval. They read the next record only when the previous one did not settle the answer, and their steps ask the model.
+
+`recovery/`, `handoffs/`, `review/` and `integrations/` are gone. Lifecycle stages are not domains.
 
 ## Rules the guards enforce
 
@@ -76,7 +81,7 @@ What stays with review, because no rule can decide it: whether a new rule belong
 
 One step per pull request. Moves never change behaviour; behaviour changes never move code. Each step shrinks a baseline and leaves the suite green; behavioural steps end with a live VF-001.
 
-Complete (#82, #81–#103): every step below landed, the boundary rules are strict, and VF-001 passed live on the result. Decisions that still sit inline in `cli/` move into their aggregates' models when that code is next changed, with a characterization in `tests/decisions/` when two surfaces could disagree.
+Complete (#82, #81–#103): every step below landed, the boundary rules are strict, and VF-001 passed live on the result. The decisions then left inline in `cli/` moved into the models (#107–#112). The extraction found surfaces that answered one question differently, and ADR-009 to ADR-014 settle them.
 
 1. This design, the domain-model skill and an `AGENTS.md` pointer.
 2. Characterization tests in `tests/decisions/`: progress, review route, blockability, retry state. Add a family when a step reaches it, for example staged proof before review (#63) with GateRound.
