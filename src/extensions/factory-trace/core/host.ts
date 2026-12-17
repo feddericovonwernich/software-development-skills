@@ -122,6 +122,9 @@ export interface Host {
   appendEntry(type: string, data: unknown): void;
   // Show a message of the given type and start a turn on it; absent when the harness cannot.
   readonly wake?: (type: string, content: string) => void;
+  // The harness cannot start a turn once its agent stopped, so the factory wakes the lane by prompting its idle
+  // Herdr pane instead (ADR-030). The decision to wake stays the core's; only the delivery differs.
+  readonly paneWake?: boolean;
   // A slash command for the human; absent when the harness has none.
   readonly registerCommand?: (name: string, command: Command) => void;
 }

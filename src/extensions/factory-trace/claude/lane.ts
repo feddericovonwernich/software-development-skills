@@ -16,6 +16,10 @@ export type LaneOptions = {
   receipt: string;
   // Consecutive Stop blocks Claude Code honours before it lets the agent stop.
   stopBlocks: number;
+  // The only core tools this lane exposes, when it is restricted (a fresh reviewer); otherwise every tool.
+  tools?: string[];
+  // How a wake reaches the lane after its Stop hook has answered: through its idle Herdr pane (ADR-030).
+  wake?: 'pane';
 };
 
 type Handler = (event: unknown, ctx: HookContext) => unknown;
@@ -168,10 +172,12 @@ export function claudeLane(options: LaneOptions) {
 
   const host: Host = {
     zod: z,
-    registerTool: tool => { tools.set(tool.name, tool as ToolDefinition); },
+    // A restricted lane registers only its exposed tools, so activeTools() and tools/list show exactly those.
+    registerTool: tool => { if (!options.tools || options.tools.includes(tool.name)) tools.set(tool.name, tool as ToolDefinition); },
     on: (event, handler) => { handlers.push([event, handler as Handler]); },
     activeTools: () => [...tools.keys()],
     appendEntry: () => { throw new Error('A Claude Code transcript takes no custom entries'); },
+    paneWake: options.wake === 'pane',
     // A wake continues the turn a Stop hook is answering; there is none to continue at any other time.
     get wake() {
       const open = stop;

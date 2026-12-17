@@ -31,6 +31,22 @@ def launched(environ):
     return None if name == DEFAULT else name
 
 
+def seat_lane(seat):
+    """A model map seat as (harness, model). A string is an OMP provider/model, as every map before harnesses;
+    an object `{"harness", "model"}` names its harness. Raises ValueError for any other value."""
+    if isinstance(seat, str):
+        name, model = DEFAULT, seat
+    elif isinstance(seat, dict) and set(seat) == {'harness', 'model'}:
+        name, model = seat['harness'], seat['model']
+    else:
+        raise ValueError('A seat is an OMP provider/model or {"harness": ..., "model": ...}')
+    if not isinstance(name, str) or name not in ADAPTERS:
+        raise ValueError(f'Unknown agent harness: {name!r}')
+    if not isinstance(model, str) or not adapter(name).MODEL.fullmatch(model):
+        raise ValueError(f'Invalid {name} model: {model!r}')
+    return name, model
+
+
 def harness(refs):
     """The harness of a session's references, or None for one the factory does not know."""
     name = (refs or {}).get('harness', DEFAULT)

@@ -1,0 +1,185 @@
+"""The lane launchers (ADR-030): software-factory-lane execs the launcher of the harness the CLI resolves, and
+software-factory-claude starts Claude Code with the lane's pins, files, tools and isolation, on fresh launch and
+on resume. Each test runs a copy of the checkout whose model map it chooses, with `claude` stubbed on PATH."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from support import ROOT
+
+SESSION = '11111111-2222-4333-8444-555555555555'
+CLAUDE_MAP = {'factoryOrchestrator': {'harness': 'claude', 'model': 'claude-opus-5-5'},
+              'ticketOrchestrator': {'harness': 'claude', 'model': 'claude-sonnet-5-5'},
+              'architecture': 'openai-codex/gpt-6.1-terra',
+              'worker': {'harness': 'claude', 'model': 'claude-haiku-5-5'},
+              'retryUpgradeModel': 'openai-codex/gpt-6.2-sol'}
+# What the stubs print: their arguments and the lane environment they were given.
+ECHO = ('#!/usr/bin/env python3\nimport json, os, sys\n'
+        'print(json.dumps([{name!r}, sys.argv[1:], {{k: v for k, v in os.environ.items() '
+        "if k.startswith(('SOFTWARE_FACTORY_', 'OTEL_', 'ENABLE_TOOL_SEARCH', 'CLAUDE_CODE_'))}}]))\n")
+
+
+class LauncherTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        # A checkout of the programs and the extension, without dependencies, beside its own resources.
+        self.src = self.tmp / 'checkout/src'
+        shutil.copytree(ROOT / 'src/bin', self.src / 'bin', ignore=shutil.ignore_patterns('__pycache__'))
+        shutil.copytree(ROOT / 'src/extensions/factory-trace', self.src / 'extensions/factory-trace',
+                        ignore=shutil.ignore_patterns('node_modules', '*.test.ts'))
+        (self.src / 'extensions/factory-trace/node_modules/@opentelemetry/api').mkdir(parents=True)
+        (self.tmp / 'checkout/resources').mkdir()
+        self.models(CLAUDE_MAP)
+        stubs = self.tmp / 'stubs'
+        stubs.mkdir()
+        self.stub(stubs / 'claude', 'claude')
+        # The lane's socket lives here; a Unix socket path is short.
+        self.runtime = Path(self.enterContext(tempfile.TemporaryDirectory(dir='/tmp', prefix='sfl-')))
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(('SOFTWARE_FACTORY_', 'OTEL_', 'CLAUDE_CODE_'))}
+        self.env.update(HOME=str(self.tmp), XDG_STATE_HOME=str(self.tmp / 'state'), XDG_RUNTIME_DIR=str(self.runtime),
+                        PATH=f"{stubs}:{os.environ['PATH']}", SOFTWARE_FACTORY_RUN_ID='a' * 32,
+                        OTEL_EXPORTER_OTLP_TRACES_ENDPOINT='inherited-must-not-leak')
+
+    def models(self, models):
+        (self.tmp / 'checkout/resources/factory-models.json').write_text(json.dumps(models))
+
+    def stub(self, path, name):
+        path.write_text(ECHO.format(name=name))
+        path.chmod(0o755)
+
+    def launch(self, program, *args, **env):
+        done = subprocess.run([str(self.src / 'bin' / program), *args], env={**self.env, **env},
+                              capture_output=True, text=True)
+        return done
+
+    def claude(self, *args, **env):
+        done = self.launch('software-factory-claude', *args, **env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        name, argv, environment = json.loads(done.stdout)
+        self.assertEqual(name, 'claude')
+        return argv, environment
+
+    def files(self, argv):
+        settings = argv[argv.index('--settings') + 1]
+        mcp = next(arg for arg in argv if arg.startswith('--mcp-config='))[len('--mcp-config='):]
+        return json.loads(Path(settings).read_text()), json.loads(Path(mcp).read_text())['mcpServers']['factory']
+
+    def test_the_lane_execs_the_launcher_of_the_seat_s_harness_with_the_same_arguments(self):
+        for harness in ('omp', 'claude'):
+            self.stub(self.src / f'bin/software-factory-{harness}', harness)
+        self.models({**CLAUDE_MAP, 'worker': 'openai-codex/gpt-6-luna'})
+        for component, gate, harness in (('factory_orchestrator', '', 'claude'), ('ticket_orchestrator', '', 'claude'),
+                                         ('worker', 'code', 'omp'), ('worker', 'architecture', 'omp')):
+            with self.subTest(component=component, gate=gate):
+                done = self.launch('software-factory-lane', '--session-id=x', '--', 'message',
+                                   SOFTWARE_FACTORY_COMPONENT=component, SOFTWARE_FACTORY_GATE=gate)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                name, argv, environment = json.loads(done.stdout)
+                self.assertEqual((name, argv), (harness, ['--session-id=x', '--', 'message']))
+                self.assertEqual(environment['SOFTWARE_FACTORY_HARNESS'], harness)
+        # A launcher's pin wins: a resumed session stays on its harness, or the lane refuses.
+        done = self.launch('software-factory-lane', SOFTWARE_FACTORY_COMPONENT='worker', SOFTWARE_FACTORY_HARNESS='claude')
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('worker runs on omp in bin/factory-models.json, not on claude', done.stderr)
+        # An explicit model must run on the lane's harness.
+        done = self.launch('software-factory-lane', '--model=openai-codex/gpt-6.2-sol')
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('cannot run on claude', done.stderr)
+        self.assertEqual(done.stdout, '')
+
+    def test_the_factory_orchestrator_starts_isolated_with_its_hooks_lane_host_and_owner_session(self):
+        argv, env = self.claude('--append-system-prompt', 'Use the skill.')
+        session = argv[argv.index('--session-id') + 1]
+        lanes = self.runtime / 'software-factory-lanes'
+        self.assertEqual(argv, [
+            '--model', 'claude-opus-5-5', '--settings', f'{lanes}/{session}.settings.json',
+            f'--mcp-config={lanes}/{session}.mcp.json', '--strict-mcp-config', '--setting-sources', 'project', '--no-chrome',
+            '--tools=Read,Write,Edit,MultiEdit,NotebookEdit,Bash,Glob,Grep,AskUserQuestion,TodoWrite,Agent,Task,WebSearch,WebFetch,Skill',
+            '--allowedTools=Read,Write,Edit,MultiEdit,NotebookEdit,Bash,Glob,Grep,AskUserQuestion,TodoWrite,Agent,Task,WebSearch,WebFetch,Skill,mcp__factory',
+            '--permission-mode', 'dontAsk', '--session-id', session, '--append-system-prompt=Use the skill.'])
+        self.assertEqual(env['SOFTWARE_FACTORY_HARNESS'], 'claude')
+        self.assertEqual(env['SOFTWARE_FACTORY_STARTUP_MODEL'], 'anthropic/claude-opus-5-5')
+        self.assertEqual(env['SOFTWARE_FACTORY_OWNER_SESSION_ID'], session)
+        self.assertEqual(env['ENABLE_TOOL_SEARCH'], 'false')
+        self.assertEqual(env['SOFTWARE_FACTORY_EXECUTION_PROTOCOL'], '1')
+        # Trace export stays off (EP-054 maps Claude Code's spans); the resource attributes are OMP's.
+        self.assertNotIn('OTEL_EXPORTER_OTLP_TRACES_ENDPOINT', env)
+        self.assertEqual((env['OTEL_SDK_DISABLED'], env['OTEL_TRACES_EXPORTER'], env['CLAUDE_CODE_ENABLE_TELEMETRY']),
+                         ('true', 'none', '0'))
+        self.assertEqual(env['OTEL_RESOURCE_ATTRIBUTES'], 'langfuse.trace.metadata.factory_run_id=' + 'a' * 32 +
+                         ',software_factory.schema_version=1,software_factory.component=factory_orchestrator'
+                         ',software_factory.factory_build=unknown,software_factory.source_revision=unknown')
+        settings, server = self.files(argv)
+        self.assertEqual(sorted(settings['hooks']), ['PostToolUse', 'PreToolUse', 'SessionEnd', 'SessionStart', 'Stop',
+                                                     'UserPromptSubmit'])
+        self.assertEqual(server['args'][-2:], ['--wake', 'pane'])
+        self.assertEqual(oct(lanes.stat().st_mode & 0o777), '0o700')
+
+    def test_a_ticket_orchestrator_and_a_writer_keep_the_session_the_spawn_tool_named(self):
+        for component, gate, model in (('ticket_orchestrator', '', 'claude-sonnet-5-5'), ('worker', 'code', 'claude-haiku-5-5')):
+            with self.subTest(component=component):
+                argv, env = self.claude(f'--session-id={SESSION}', SOFTWARE_FACTORY_COMPONENT=component,
+                                        SOFTWARE_FACTORY_GATE=gate, SOFTWARE_FACTORY_DISPATCH='/run/dispatch.md')
+                self.assertEqual(argv[:2], ['--model', model])
+                self.assertEqual(argv[argv.index('--session-id') + 1], SESSION)
+                self.assertNotIn('SOFTWARE_FACTORY_OWNER_SESSION_ID', env)
+                self.assertIn('--tools=Read,Write,Edit,MultiEdit,NotebookEdit,Bash,Glob,Grep,AskUserQuestion,TodoWrite,Agent,'
+                              'Task,WebSearch,WebFetch,Skill', argv)
+                self.assertEqual(self.files(argv)[1]['args'][-2:], ['--wake', 'pane'])
+
+    def test_a_fresh_reviewer_gets_read_todo_and_only_its_three_factory_tools(self):
+        argv, _ = self.claude(f'--session-id={SESSION}', SOFTWARE_FACTORY_COMPONENT='worker', SOFTWARE_FACTORY_GATE='code',
+                              SOFTWARE_FACTORY_REVIEW_MODE='fresh', SOFTWARE_FACTORY_DISPATCH='/run/dispatch.md')
+        self.assertIn('--tools=Read,TodoWrite', argv)
+        self.assertIn('--allowedTools=Read,TodoWrite,mcp__factory', argv)
+        self.assertFalse([arg for arg in argv if 'disallowed' in arg.lower()])
+        self.assertEqual(self.files(argv)[1]['args'][-4:], [
+            '--wake', 'pane', '--tools', 'factory_assignment_context,factory_review_source,factory_submit_verdict'])
+        # A contextual reviewer is not restricted.
+        argv, _ = self.claude(f'--session-id={SESSION}', SOFTWARE_FACTORY_COMPONENT='worker', SOFTWARE_FACTORY_GATE='code',
+                              SOFTWARE_FACTORY_REVIEW_MODE='contextual', SOFTWARE_FACTORY_DISPATCH='/run/dispatch.md')
+        self.assertNotIn('--tools=Read,TodoWrite', argv)
+
+    def test_resume_names_the_recorded_session_and_passes_every_option_again(self):
+        fresh, _ = self.claude(f'--session-id={SESSION}', SOFTWARE_FACTORY_COMPONENT='ticket_orchestrator')
+        transcript = f'/home/user/.claude/projects/-work/{SESSION}.jsonl'
+        for resume in ((f'--resume={transcript}',), ('--resume', SESSION)):
+            with self.subTest(resume=resume):
+                argv, _ = self.claude(*resume, '--append-system-prompt=Resume it.', SOFTWARE_FACTORY_COMPONENT='ticket_orchestrator',
+                                      SOFTWARE_FACTORY_HARNESS='claude')
+                # Claude Code restores none of --settings, --mcp-config, --tools or the permission options on resume.
+                self.assertEqual(argv, [*fresh[:fresh.index('--session-id')], '--resume', SESSION,
+                                        '--append-system-prompt=Resume it.'])
+        done = self.launch('software-factory-claude', '--resume', SESSION, f'--session-id={SESSION}')
+        self.assertIn('Expected either --session-id or --resume', done.stderr)
+
+    def test_the_launcher_refuses_a_changed_build_a_bad_identity_or_another_harness_s_model(self):
+        for env, message in (({'SOFTWARE_FACTORY_PARENT_BUILD': 'sha256:' + 'b' * 64}, 'factory build or source revision changed'),
+                             ({'SOFTWARE_FACTORY_RUN_ID': 'bad'}, 'lane environment unavailable or invalid'),
+                             ({'SOFTWARE_FACTORY_TRACEPARENT': 'invalid'}, 'lane environment unavailable or invalid'),
+                             ({'SOFTWARE_FACTORY_COMPONENT': 'architect'}, 'lane environment unavailable or invalid')):
+            with self.subTest(env=env):
+                done = self.launch('software-factory-claude', **env)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn(f'software-factory-claude: {message}', done.stderr)
+                self.assertEqual(done.stdout, '')
+        for args in (('--model', 'openai-codex/gpt-6.2-sol'), ('--model=sonnet',), ('--session-id', 'not-a-session')):
+            with self.subTest(args=args):
+                done = self.launch('software-factory-claude', *args)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertEqual(done.stdout, '')
+        self.models({**CLAUDE_MAP, 'factoryOrchestrator': 'openai-codex/gpt-6.2-sol'})
+        self.assertIn('runs on omp', self.launch('software-factory-claude').stderr)
+
+    def test_an_installation_adds_the_project_so_ticket_worktrees_find_its_skills(self):
+        (self.src / '.install-manifest.json').write_text('{}')
+        argv, _ = self.claude()
+        self.assertIn(f'--add-dir={self.tmp / "checkout"}', argv)
+
+
+if __name__ == '__main__':
+    unittest.main()

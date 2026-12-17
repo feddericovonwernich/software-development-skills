@@ -129,7 +129,8 @@ POLICY_WORDS = re.compile(
     r"""['"`](contextual-a|fresh-b|independent|author|fixer|verifier|architecture|worker|"""
     r"""COMPLETE|BLOCKED|PARTIAL|NO_PROGRESS|IMPEDIMENT|APPROVED|REQUEST_CHANGES)['"`]"""
     r"""|\.(launch|receipt|settled|host|execution)\.(json|md)|(verdict|outcome|round|dispatch)\.md""")
-SCRIPTS = ('src/bin/software-factory-omp', 'src/bin/start-software-factory')
+SCRIPTS = ('src/bin/software-factory-omp', 'src/bin/software-factory-claude', 'src/bin/software-factory-lane',
+           'src/bin/start-software-factory')
 
 
 def native_sources(root):

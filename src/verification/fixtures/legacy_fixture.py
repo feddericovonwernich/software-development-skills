@@ -259,7 +259,7 @@ def create(project: Path, run_id: str, complex_case: bool):
                SOFTWARE_FACTORY_BUILD=original_build, SOFTWARE_FACTORY_SOURCE_REVISION=revision,
                HERDR_ENV='1', HERDR_PANE_ID='wLegacy:pOwner', HERDR_WORKSPACE_ID='wLegacy')
     cli = partial(delivery.factory, project, env=env)
-    (project / '.gitignore').write_text('/.sdlc/\n/.software-factory/\n/.omp/\n__pycache__/\n')
+    (project / '.gitignore').write_text('/.sdlc/\n/.software-factory/\n/.omp/\n/.claude/\n__pycache__/\n')
     (project / 'counts.py').write_text('def count(records):\n    return 0\n')
     git(project, 'add', '.gitignore', 'counts.py', 'obsidian-vault')
     git(project, 'commit', '-qm', 'Install planning policies and original record counter')

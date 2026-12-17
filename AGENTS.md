@@ -17,7 +17,7 @@ The repository has four homes: `src/` for code, `resources/` for what installati
 - `resources/obsidian-vault/tickets-system/`: requirements and ticket constitutions and templates. `resources/obsidian-vault/docs/` contains the project documentation guide.
 - `resources/deploy/`: configuration the installer ships: `langfuse/compose.yml` defines local Langfuse, and `omp/` holds the OMP wrapper's telemetry and fresh-reviewer overlays. `resources/factory-models.json` holds the startup and retry models, installed at `.software-factory/bin/factory-models.json`.
 - `.agent/skills/`: skills for agents working on this repository, never installed: [software-factory-verification](.agent/skills/software-factory-verification/SKILL.md), [decision-ownership-review](.agent/skills/decision-ownership-review/SKILL.md), [deterministic-guards](.agent/skills/deterministic-guards/SKILL.md) and [domain-model](.agent/skills/domain-model/SKILL.md). Each is linked from `.omp/skills/` so OMP sessions here discover it.
-- `src/bin/install-software-factory`, `src/bin/start-software-factory`, and `src/bin/software-factory-omp`: installation and updates, factory startup, and the OMP telemetry wrapper. `src/bin/` holds only programs and `factorylib/`.
+- `src/bin/install-software-factory`, `src/bin/start-software-factory`, `src/bin/software-factory-lane`, `src/bin/software-factory-omp`, and `src/bin/software-factory-claude`: installation and updates, factory startup, the neutral lane entry point, and the OMP and Claude Code launchers. `src/bin/` holds only programs and `factorylib/`.
 - `src/extensions/factory-trace/`: the native tools and session hooks (Herdr spawns, guards, OpenTelemetry context propagation). `core/` holds them harness-neutral; `omp/` registers them on OMP, and `index.ts` is the entry OMP loads ([ADR-028](.agent/skills/domain-model/adr/ADR-028-native-tools-and-hooks-are-a-harness-neutral-core.md)). `claude/` registers them on Claude Code: `mcp.ts` is the lane host, the MCP server that holds the core for the session, and `hook.ts` the hook client that forwards each hook event to it. `factory runtime claude-lane` writes a lane's settings and MCP configuration, and the host writes the lane's session receipt ([ADR-029](.agent/skills/domain-model/adr/ADR-029-claude-code-lanes-run-the-core-in-their-mcp-server.md)).
 - `src/bin/factory` and `src/bin/factorylib/`: JSON CLI and command modules. Use `./src/bin/factory --root CHECKOUT …` in source or `./.software-factory/bin/factory --root CHECKOUT …` after installation. Keep `src/bin/factory-run-layout` authoritative for pinned run paths.
   - `factorylib/commands.py` maps each `factory` command to its module. A public module in a domain package is a command named after it; `_`-prefixed modules are shared internals.
@@ -49,6 +49,8 @@ python3 guards/run.py
 python3 guards/run.py delivery.test_closure planning
 bash -n src/bin/start-software-factory
 bash -n src/bin/software-factory-omp
+bash -n src/bin/software-factory-claude
+bash -n src/bin/software-factory-lane
 (cd src/extensions/factory-trace && bun test)
 ```
 

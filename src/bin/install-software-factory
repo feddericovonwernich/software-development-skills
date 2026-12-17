@@ -20,6 +20,9 @@ UPSTREAM = "repos/feddericovonwernich/software-development-skills"
 COMMIT = re.compile(r"[0-9a-f]{40}")
 MANIFEST = ".software-factory/.install-manifest.json"
 RUNTIME = {"bin", "deploy", "docs", "extensions", "skills"}
+# Each harness discovers the project's skills in its own directory: OMP lanes in .omp/skills, Claude Code lanes
+# in .claude/skills (ADR-030). The installer links every factory skill into both.
+SKILL_LINKS = (".omp", ".claude")
 GUIDES = {"docs/factory-closure.md", "docs/factory-records.md"}
 POLICIES = {
     "obsidian-vault/docs/PROJECT-DOCS-GUIDE.md",
@@ -186,7 +189,8 @@ def snapshot(source):
     for name in list(files):
         parts = name.split("/")
         if len(parts) == 5 and parts[:3] == [".software-factory", "skills", "software-development"] and parts[4] == "SKILL.md":
-            files[".omp/skills/" + parts[3]] = ("../../.software-factory/skills/software-development/" + parts[3], None)
+            for harness in SKILL_LINKS:
+                files[harness + "/skills/" + parts[3]] = ("../../.software-factory/skills/software-development/" + parts[3], None)
     return files, revision
 
 
@@ -223,7 +227,7 @@ def safe_path(root, name):
     path = PurePosixPath(name)
     if not name or path.is_absolute() or "\\" in name or any(p in ("", ".", "..") for p in name.split("/")):
         raise InstallError(f"Unsafe managed path: {name}")
-    link = len(path.parts) == 3 and path.parts[:2] == (".omp", "skills") and selected("skills/software-development/" + path.parts[2] + "/SKILL.md")
+    link = len(path.parts) == 3 and path.parts[0] in SKILL_LINKS and path.parts[1] == "skills" and selected("skills/software-development/" + path.parts[2] + "/SKILL.md")
     if name != MANIFEST and not (link or name.startswith(".software-factory/") and selected(name[len(".software-factory/"):]) or selected(name) and name.startswith("obsidian-vault/")):
         raise InstallError(f"Unexpected managed path: {name}")
     current = root
@@ -247,7 +251,7 @@ def load_manifest(root):
             raise InstallError("Invalid factory installation manifest entry")
         safe_path(root, name)
         parts = name.split("/")
-        if len(parts) == 3 and parts[:2] == [".omp", "skills"]:
+        if len(parts) == 3 and parts[0] in SKILL_LINKS and parts[1] == "skills":
             if value != {"target": "../../.software-factory/skills/software-development/" + parts[2]}:
                 raise InstallError("Invalid factory installation manifest entry")
         elif set(value) != {"sha256", "mode"} or not isinstance(value["sha256"], str) or len(value["sha256"]) != 64 or not isinstance(value["mode"], int) or not 0 <= value["mode"] <= 0o777:

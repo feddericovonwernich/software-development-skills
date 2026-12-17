@@ -1,7 +1,7 @@
 // The Claude Code registration's lane host (ADR-029): the stdio MCP server Claude Code starts once per session.
 // It installs the core, serves its tools over MCP and its hooks on the lane's socket, for the whole session.
-// Run as `bun mcp.ts --socket <path> --receipt <path> --server <name> --stop-blocks <n>`; the CLI writes this
-// command into the lane's MCP configuration (`factory runtime claude-lane`).
+// Run as `bun mcp.ts --socket <path> --receipt <path> --server <name> --stop-blocks <n> [--wake pane] [--tools a,b]`;
+// the CLI writes this command into the lane's MCP configuration (`factory runtime claude-lane`).
 import { unlinkSync } from 'node:fs';
 import { installFactory } from '../core';
 import { claudeLane } from './lane';
@@ -13,11 +13,12 @@ const argv = process.argv.slice(2);
 for (let index = 0; index + 1 < argv.length; index += 2) options.set(argv[index]!, argv[index + 1]!);
 const socket = options.get('--socket'), receipt = options.get('--receipt'), server = options.get('--server');
 const stopBlocks = Number(options.get('--stop-blocks'));
-if (!socket || !receipt || !server || !Number.isSafeInteger(stopBlocks)) {
-  throw new Error('Usage: mcp.ts --socket <path> --receipt <path> --server <name> --stop-blocks <n>');
+const wake = options.get('--wake'), exposed = options.get('--tools');
+if (!socket || !receipt || !server || !Number.isSafeInteger(stopBlocks) || (wake !== undefined && wake !== 'pane')) {
+  throw new Error('Usage: mcp.ts --socket <path> --receipt <path> --server <name> --stop-blocks <n> [--wake pane] [--tools a,b]');
 }
 
-const lane = claudeLane({ server, receipt, stopBlocks });
+const lane = claudeLane({ server, receipt, stopBlocks, ...(wake ? { wake } : {}), ...(exposed ? { tools: exposed.split(',') } : {}) });
 installFactory(lane.host);
 const send = (message: Record<string, unknown>) => { process.stdout.write(`${JSON.stringify(message)}\n`); };
 const receive = mcpServer(lane.tools, lane.toolContext, send, { name: server, version: '1' });

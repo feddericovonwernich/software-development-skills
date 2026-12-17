@@ -3,6 +3,7 @@ import { lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, writeFi
 import { dirname, isAbsolute, join } from 'node:path';
 import { handled, type Host as NativeHost } from './host';
 import { digest, fingerprint, id, ordinal } from './records';
+import { harnessLabel, ownHarness } from './runtime';
 import { executionEvent, launchHost, receiptPath, reviewHostPath, reviewSettlementPath, settlementPath } from './vocabulary';
 
 export type ReviewParams = {
@@ -16,7 +17,7 @@ type Reviewed = Hosted & { preceding_verdict_digest: string; settlement_digest: 
 type Unstarted = { unstarted: true; host_digest?: never; session?: never; settlement_digest?: never };
 type Retired = (Hosted | Unstarted) & { retirement_digest: string; preceding_verdict_digest?: never };
 export type ReviewDecision = { name: string; token: string } & ({ action: 'start' } |
-  (Predecessor & (({ action: 'continue'; pane: string; session_file?: string } & Reviewed) |
+  (Predecessor & (({ action: 'continue'; pane: string; session_file?: string; harness?: string } & Reviewed) |
     ({ action: 'replace' } & Restart & (Reviewed | Retired)))));
 type Assignment = ReviewParams & Partial<Restart> & { run: string; ticket: string; series: string; dispatch_digest: string;
   host_start: string; audit_digest?: string; restart_from?: string; preceding_assignment_id?: string; preceding_attempt?: string;
@@ -25,7 +26,7 @@ type Assignment = ReviewParams & Partial<Restart> & { run: string; ticket: strin
 export type Reservation = { path: string; assignment: Assignment; digest: string };
 type HostTarget = { pane: string; name: string; session: string; workspace: string };
 type ProcessInstance = { pid: number; start: string; scope: string };
-type Host = HostTarget & { sessionFile?: string; instance: ProcessInstance; reservationDigest: string };
+type Host = HostTarget & { sessionFile?: string; harness?: string; instance: ProcessInstance; reservationDigest: string };
 type Receipt = Host & { assignment: Assignment; hostDigest: string; turn: string; verdictDigest?: string };
 type Attributes = Record<string, string | number>;
 type Finish = (attributes?: Attributes) => void;
@@ -202,7 +203,8 @@ export function reviewDecision(data: Record<string, unknown>, name: string): Rev
         (data.settlement_digest !== undefined && !isDigest(data.settlement_digest))) incomplete();
     if (data.action === 'continue') {
       if (typeof data.pane !== 'string' || !data.pane || (data.session_file !== undefined &&
-          (typeof data.session_file !== 'string' || !isAbsolute(data.session_file)))) incomplete();
+          (typeof data.session_file !== 'string' || !isAbsolute(data.session_file))) ||
+          (data.harness !== undefined && typeof data.harness !== 'string')) incomplete();
     } else if (data.retirement_digest !== undefined) {
       if (data.restart_reason !== 'retired' || data.restart_approval_digest !== undefined) incomplete();
     } else if (data.restart_reason !== 'pane_lost' &&
@@ -294,11 +296,13 @@ export function installReviewWorker(native: NativeHost, startPath: string,
   native.on('sessionStart', (_event, ctx) => {
     const manager = ctx.session;
     if (invalidated || manager.id() !== session || manager.branch().some(entry => entry.type === 'message')) {
-      throw new Error('Contextual guard requires the exact new, empty OMP session');
+      throw new Error(`Contextual guard requires the exact new, empty ${harnessLabel(ownHarness())} session`);
     }
     root = runRoot(ctx.cwd, a.run);
     if (join(root, 'review-control', a.series, startPath.split('/').at(-1)!) !== startPath) throw new Error('Invalid contextual review start path');
-    const ready: Host = { pane, name, workspace, session, sessionFile: manager.file(),
+    // A host on another harness than OMP names it, as launch records do (ADR-027).
+    const harness = ownHarness();
+    const ready: Host = { pane, name, workspace, session, sessionFile: manager.file(), ...(harness ? { harness } : {}),
       instance: processInstance(), reservationDigest: initial.digest };
     reserve(hostPath(startPath), ready);
     host = ready;

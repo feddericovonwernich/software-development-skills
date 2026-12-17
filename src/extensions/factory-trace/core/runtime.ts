@@ -3,9 +3,26 @@ import { agentName } from './records';
 
 
 type Agent = {
-  pane_id: string; workspace_id: string; cwd: string; agent_status: string; focused?: boolean;
+  pane_id: string; workspace_id: string; cwd: string; agent_status: string; focused?: boolean; agent?: string;
   agent_session?: { source: string; agent: string; kind: string; value: string };
 };
+
+// A harness as records and the CLI name it: undefined for OMP, the default (ADR-027).
+export const nonDefault = (harness?: string) => harness && harness !== 'omp' ? harness : undefined;
+// The harness this lane runs on, as its launcher names it.
+export const ownHarness = () => nonDefault(process.env.SOFTWARE_FACTORY_HARNESS);
+// How messages name a harness.
+export const harnessLabel = (harness?: string) => nonDefault(harness) === 'claude' ? 'Claude Code' : nonDefault(harness) ?? 'OMP';
+
+// Whether Herdr's row shows the session: its reference, from Herdr's integration for the harness, names it.
+// Herdr reports no reference for a harness whose integration is not installed (Claude Code); the CLI then
+// identified the session by its process, and the row must at least show that harness's agent.
+function shows(agent: Agent, id: string, path: string | undefined, harness = 'omp') {
+  const ref = agent.agent_session;
+  if (!ref) return harness !== 'omp' && agent.agent === harness;
+  return ref.source === `herdr:${harness}` && ref.agent === harness && !!ref.value &&
+    (ref.kind === 'id' ? ref.value === id : ref.kind === 'path' && (!path || ref.value === path));
+}
 
 async function herdr(args: string[]): Promise<string> {
   const proc = Bun.spawn(['herdr', ...args], { stdout: 'pipe', stderr: 'pipe', signal: AbortSignal.timeout(30_000) });
@@ -15,35 +32,36 @@ async function herdr(args: string[]): Promise<string> {
 }
 
 // The CLI resolves mixed ID/path references, duplicates, and checkout identity from one inventory.
-export async function locate(cwd: string, pane: string, id: string, path?: string, signal?: AbortSignal) {
+export async function locate(cwd: string, pane: string, id: string, path?: string, signal?: AbortSignal, harness?: string) {
   const args = ['--root', cwd, 'runtime', 'locate', pane, '--id', id];
   if (path) args.push('--path', path);
+  if (harness) args.push('--harness', harness);
   const { stdout, stderr, code } = await runProgram(FACTORY, args, { env: { ...process.env }, signal, timeout: 10_000 });
   if (code !== 0 || signal?.aborted) throw new Error(stderr.trim() || 'Could not resolve the assigned runtime');
   const { ok, data } = JSON.parse(stdout);
   const agent: Agent | null = data?.agent;
-  const ref = agent?.agent_session;
   if (!ok || !data || (agent && (agent.cwd !== cwd || agent.pane_id !== data.pane || agent.agent_status !== data.status ||
-      ref?.source !== 'herdr:omp' || ref.agent !== 'omp' || !ref.value ||
-      (ref.kind === 'id' ? ref.value !== id : ref.kind !== 'path' || (path && ref.value !== path))))) {
+      !shows(agent, id, path, harness)))) {
     throw new Error('Conflicting runtime observation');
   }
   return { status: data.status as string, agent };
 }
 
-export async function idleHost(cwd: string, pane: string, id: string, path?: string, signal?: AbortSignal) {
-  const { status, agent } = await locate(cwd, pane, id, path, signal);
-  if (!agent || !['idle', 'done'].includes(status)) throw new Error('No unique idle OMP session in the assigned checkout');
+export async function idleHost(cwd: string, pane: string, id: string, path?: string, signal?: AbortSignal, harness?: string) {
+  const { status, agent } = await locate(cwd, pane, id, path, signal, harness);
+  if (!agent || !['idle', 'done'].includes(status)) {
+    throw new Error(`No unique idle ${harnessLabel(harness)} session in the assigned checkout`);
+  }
   return agent;
 }
 
-export async function startAgent(cwd: string, pane: string, name: string, command: string, session?: string) {
+export async function startAgent(cwd: string, pane: string, name: string, command: string, session?: string, harness?: string) {
   await herdr(['pane', 'run', pane, command]);
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     let agent: Agent | null = null;
     if (session) {
-      agent = (await locate(cwd, pane, session)).agent;
+      agent = (await locate(cwd, pane, session, undefined, undefined, harness)).agent;
     } else {
       try { agent = JSON.parse(await herdr(['agent', 'get', pane])).result.agent; }
       catch (error) {
@@ -62,9 +80,11 @@ export async function startAgent(cwd: string, pane: string, name: string, comman
 }
 
 export async function promptAgent(cwd: string, pane: string, session: string, message: string,
-  expected?: { path?: string; pane: string }) {
-  const agent = await idleHost(cwd, pane, session, expected?.path);
-  if (expected && agent.pane_id !== expected.pane) throw new Error('Selected OMP target changed before submission');
+  expected?: { path?: string; pane: string }, harness?: string) {
+  const agent = await idleHost(cwd, pane, session, expected?.path, undefined, harness);
+  if (expected && agent.pane_id !== expected.pane) {
+    throw new Error(`Selected ${harnessLabel(harness)} target changed before submission`);
+  }
   await herdr(['agent', 'prompt', agent.pane_id, message]);
   return agent;
 }
@@ -73,8 +93,8 @@ export function promptLegacy(name: string, pane: string, message: string) {
   return herdr(['agent', 'prompt', agentName(name, pane), message]);
 }
 
-export async function closeUnsubmitted(cwd: string, pane: string, session?: string) {
-  const route = session ? (await idleHost(cwd, pane, session)).pane_id : pane;
+export async function closeUnsubmitted(cwd: string, pane: string, session?: string, harness?: string) {
+  const route = session ? (await idleHost(cwd, pane, session, undefined, undefined, harness)).pane_id : pane;
   await herdr(['pane', 'close', route]);
 }
 

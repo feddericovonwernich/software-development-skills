@@ -7,9 +7,9 @@ import { lstatSync } from 'node:fs';
 import { recordLaunchHost } from './continuity';
 import { executionCommand, reservedExecution } from './execution';
 import type { Host } from './host';
-import { createDelivery, promptAgent, splitDelivery, startAgent } from './runtime';
+import { createDelivery, nonDefault, promptAgent, splitDelivery, startAgent } from './runtime';
 import { components, launchClaim } from './vocabulary';
-import { assignmentEnv, checkModel, detail, layout, modelArg, modelId, observeLaunch, prompt, quote, reviewPath, skill,
+import { assignmentEnv, checkModel, detail, harnessEnv, layout, modelArg, modelId, observeLaunch, prompt, quote, reviewPath, skill,
   ticketCommand, wrapper, type LayoutNavigation } from './launch';
 import { parentTrace } from './tracing';
 
@@ -135,13 +135,17 @@ export function installTicketSpawn(host: Host) {
             `After Done use assignment submit-ticket RECORD --body FILE; for blockers use assignment block-ticket. Never write the outcome directly. ` +
             `Other planning writes only: authorized assigned ticket updates, question create and own assignment feedback file. ` +
             `Do not edit factory records or other tickets. Checkout access: ${JSON.stringify(delivery.access)}`;
+          // The ticket orchestrator's harness, as the CLI resolves it for its seat, pinned for its launcher (ADR-030).
+          const { harness } = await ticketCommand(worktree, 'runtime', 'lane', components.ticket_orchestrator);
+          env.push(harnessEnv(harness));
+          const lane = nonDefault(harness as string | undefined);
           const session = randomUUID();
-          const agent = await startAgent(worktree, pane, params.name, `exec env ${env.map(quote).join(' ')} ${quote(wrapper)}${model} ${quote(`--session-id=${session}`)} --append-system-prompt ${quote(instructions)}`, session);
-          recordLaunchHost(planned.dispatch, agent.pane_id, agent.workspace_id, agent, session);
+          const agent = await startAgent(worktree, pane, params.name, `exec env ${env.map(quote).join(' ')} ${quote(wrapper)}${model} ${quote(`--session-id=${session}`)} --append-system-prompt ${quote(instructions)}`, session, lane);
+          recordLaunchHost(planned.dispatch, agent.pane_id, agent.workspace_id, agent, session, lane);
           await executionCommand(factory, worktree, 'activate', execution);
           promptAttempted = true;
           prompting();
-          const routed = await promptAgent(worktree, pane, session, prompt(params.dispatch));
+          const routed = await promptAgent(worktree, pane, session, prompt(params.dispatch), undefined, lane);
           return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, ticket: params.ticket,
             workspace: routed.workspace_id, pane: routed.pane_id, worktree, delivery }) }] };
         } catch (error) {

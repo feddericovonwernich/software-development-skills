@@ -80,10 +80,8 @@ extension="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../extensions/factory-trac
 root="$(cd -- "$extension/../.." && pwd)"
 # Shipped resources sit beside the code when installed, and in resources/ beside src/ in a checkout.
 resources=$root
-models=$root/bin/factory-models.json
 if [[ ${root##*/} == src && -d $root/../resources ]]; then
     resources=$(cd -- "$root/../resources" && pwd)
-    models=$resources/factory-models.json
 fi
 identity=unknown
 if [ -x "$root/bin/install-software-factory" ]; then
@@ -129,10 +127,14 @@ model_error() {
     printf 'software-factory-omp: %s\n' "$1" >&2
     exit 1
 }
-# The CLI owns the seat: it routes by workflow gate rather than the Herdr tab role.
-seat=$("$root/bin/factory" runtime seat "$component" --gate "${SOFTWARE_FACTORY_GATE:-}" | jq -er '.data.seat | strings') ||
-    model_error "Cannot resolve the model seat for $component"
-model=$(jq -er --arg seat "$seat" '.[$seat] | strings' "$models" 2>/dev/null) ||
+# The CLI owns the seat and its lane: it routes by workflow gate rather than the Herdr tab role, and reads the
+# seat's harness and model from bin/factory-models.json (ADR-030).
+lane=$("$root/bin/factory" runtime lane "$component" --gate "${SOFTWARE_FACTORY_GATE:-}") ||
+    model_error "$(jq -r '.violations[0].message // empty' <<< "$lane" 2>/dev/null) (cannot resolve the model seat for $component)"
+seat=$(jq -er '.data.seat | strings' <<< "$lane") || model_error "Cannot resolve the model seat for $component"
+[ "$(jq -r '.data.harness' <<< "$lane")" = omp ] ||
+    model_error "$seat runs on another harness than OMP; start it with software-factory-lane"
+model=$(jq -er '.data.model | strings' <<< "$lane") ||
     model_error "Missing or invalid model for $seat in bin/factory-models.json"
 model_id='^[a-zA-Z0-9_.-]+/[^[:space:][:cntrl:]]+$'
 [[ $model =~ $model_id ]] || model_error "Invalid model for $seat in bin/factory-models.json"

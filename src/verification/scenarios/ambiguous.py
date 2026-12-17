@@ -113,7 +113,7 @@ def _clean(project, baseline):
     return ([line for line in worktrees if line.startswith('worktree ')] == [f'worktree {project}']
             and not processes.git(project, 'rev-list', '-1', '--all', '--reflog', '^' + baseline, *paths)
             and not processes.git(project, 'status', '--porcelain', '--ignored', '--untracked-files=all', *paths,
-                              ':!.sdlc', ':!.software-factory', ':!.omp', ':!**/__pycache__/**')
+                              ':!.sdlc', ':!.software-factory', ':!.omp', ':!.claude', ':!**/__pycache__/**')
             and not any(live.RECORD.fullmatch(p.name) and p.name != 'factory-run.md'
                         for p in (project / '.sdlc/orchestrations').rglob('*')))
 

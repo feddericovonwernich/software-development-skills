@@ -2,15 +2,19 @@
 // binding, and the message-only customer channel.
 import { deny, type Host, type HookContext } from './host';
 import { ticketCommand } from './launch';
+import { harnessLabel, ownHarness } from './runtime';
 import { components, roles } from './vocabulary';
 
-// Exit when OMP started this seat on another model or without the native tools it needs.
+// Exit when the harness started this seat on another model or without the native tools it needs. Messages
+// name the lane's harness and its launcher; OMP's are unchanged.
 export function installStartupCheck(host: Host, startupModel: string, component: string, dispatch: string | undefined,
   assignment: Record<string, string | number>) {
+  const harness = ownHarness();
+  const launcher = `software-factory-${harness ?? 'omp'}`;
   host.on('sessionStart', (_event, ctx) => {
     const actual = ctx.model && `${ctx.model.provider}/${ctx.model.id}`;
     if (actual !== startupModel) {
-      process.stderr.write(`software-factory-omp: required model ${startupModel}, OMP selected ${actual ?? 'none'}\n`);
+      process.stderr.write(`${launcher}: required model ${startupModel}, ${harnessLabel(harness)} selected ${actual ?? 'none'}\n`);
       process.exit(1);
     }
     if (ctx.agentKind !== 'main') return;
@@ -23,7 +27,7 @@ export function installStartupCheck(host: Host, startupModel: string, component:
     const active = host.activeTools();
     const missing = required.filter(name => !active.includes(name));
     if (missing.length) {
-      process.stderr.write(`software-factory-omp: missing native tools for ${component}: ${missing.join(', ')}\n`);
+      process.stderr.write(`${launcher}: missing native tools for ${component}: ${missing.join(', ')}\n`);
       process.exit(1);
     }
   });

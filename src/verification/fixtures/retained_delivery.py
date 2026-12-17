@@ -122,7 +122,7 @@ def project(project_dir: Path, run_id: str, revision: str):
     git(project_dir, 'config', 'user.email', 'demo@example.invalid')
     install_bundle(project_dir, revision)
     build = legacy_fixture.verified_build(project_dir, revision)
-    (project_dir / '.gitignore').write_text('/.sdlc/\n/.software-factory/\n/.omp/\n__pycache__/\nreport.xml\n')
+    (project_dir / '.gitignore').write_text('/.sdlc/\n/.software-factory/\n/.omp/\n/.claude/\n__pycache__/\nreport.xml\n')
     for name, text in {'counts.py': BASE, 'junit.py': JUNIT}.items():
         (project_dir / name).write_text(text)
     git(project_dir, 'add', '.gitignore', 'counts.py', 'junit.py', 'obsidian-vault')

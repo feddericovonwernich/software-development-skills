@@ -3,11 +3,11 @@
 Native sessions run on a harness, OMP or Claude Code, each behind its own adapter (ADR-027).
 Adapters use only the kernel. Other packages use this API, never the modules behind it.
 """
-from ._claude import SOCKET_LIMIT as CLAUDE_SOCKET_LIMIT, lane as claude_lane
+from ._claude import LANE_TOOLS as CLAUDE_LANE_TOOLS, SOCKET_LIMIT as CLAUDE_SOCKET_LIMIT, lane as claude_lane
 from ._git import command, git, paths, pull_request, revision
 from ._harness import (
-    HARNESSES, Reference, approval_entries, harness, launched, qualified, reference, session_header, session_matches, transcript,
-    transcript_harness,
+    HARNESSES, Reference, approval_entries, harness, launched, qualified, reference, seat_lane, session_header, session_matches,
+    transcript, transcript_harness,
 )
 from ._herdr import PANE, SETTLED, caller, locate, process, shell_only, snapshot
 from ._process import run_bound

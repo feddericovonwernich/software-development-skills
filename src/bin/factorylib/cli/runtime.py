@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 import shutil
 
-from . import _runtime
+from . import _lanes, _runtime
 from .. import runtime
 from ..core import HOME, Failure
 from ..delivery.assignment import COMPONENTS, process_seat
@@ -27,6 +27,18 @@ def seat(args):
     if args.component not in COMPONENTS:
         raise Failure('runtime_identity', 'Expected a factory process component')
     return dict(seat=process_seat(args.component, args.gate))
+
+
+def lane(args):
+    """The lane a factory process starts: its seat, the harness it runs on and its exact model (ADR-030)."""
+    if args.component not in COMPONENTS:
+        raise Failure('runtime_identity', 'Expected a factory process component')
+    return _lanes.lane(process_seat(args.component, args.gate), harness=args.harness, model=args.model)
+
+
+def harnesses(args):
+    """The harnesses the model map uses, so that startup requires only their programs."""
+    return dict(harnesses=_lanes.harnesses())
 
 
 def _private(directory):
@@ -54,7 +66,8 @@ def claude_lane(args):
     bun = args.bun or shutil.which('bun')
     if not bun or not Path(bun).is_absolute():
         raise Failure('runtime_identity', 'Bun is required to run a Claude Code lane')
-    paths, documents = runtime.claude_lane(directory, args.session_id, HOME / 'extensions/factory-trace', bun)
+    paths, documents = runtime.claude_lane(directory, args.session_id, HOME / 'extensions/factory-trace', bun,
+                                           fresh_review=args.fresh_review)
     if len(os.fsencode(paths['socket'])) > runtime.CLAUDE_SOCKET_LIMIT:
         raise Failure('runtime_identity', 'The lane directory is too long for its socket path')
     _private(directory)
@@ -69,6 +82,14 @@ def register(parser):
     action.add_argument('component')
     action.add_argument('--gate', default='')
     action.set_defaults(handler=seat)
+    action = actions.add_parser('lane')
+    action.add_argument('component')
+    action.add_argument('--gate', default='')
+    action.add_argument('--harness', help='the harness a launch recorded, which a resumed session keeps')
+    action.add_argument('--model', help='an explicit model for the lane, such as a reserved upgrade')
+    action.set_defaults(handler=lane)
+    action = actions.add_parser('harnesses')
+    action.set_defaults(handler=harnesses)
     action = actions.add_parser('locate')
     action.add_argument('pane')
     action.add_argument('--id')
@@ -79,4 +100,6 @@ def register(parser):
     action.add_argument('directory', help="the lane's private directory")
     action.add_argument('--session-id', required=True, help='the session the launcher starts with --session-id')
     action.add_argument('--bun', help='the Bun executable (default: bun on PATH)')
+    action.add_argument('--fresh-review', action='store_true',
+                        help='a fresh reviewer: only its read, todo and factory review tools are exposed')
     action.set_defaults(handler=claude_lane)
