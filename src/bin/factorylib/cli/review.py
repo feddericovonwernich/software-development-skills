@@ -193,9 +193,10 @@ def check(args):
 
 
 def register(parser):
-    from . import _review_approval, _review_recovery
+    from . import _review_approval, _review_disposition, _review_recovery
     actions = parser.add_subparsers(required=True)
     _review_approval.register(actions)
+    _review_disposition.register(actions)
     action = actions.add_parser('resolve')
     action.add_argument('dispatch')
     action.set_defaults(handler=_review_recovery.inspect)

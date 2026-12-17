@@ -15,7 +15,7 @@ from .progress import (
     snapshot_protection, stale_proof, status_of, substantiated, tracks_progress, validate_progress,
 )
 from .dispatch import (
-    PRODUCER_LANES, SHA256, check_ledger_entry, evidence_roles, needs_approved_inputs, needs_approved_tests,
+    PRODUCER_LANES, SHA256, artifact_roles, check_ledger_entry, evidence_roles, needs_approved_inputs, needs_approved_tests,
     require_after_prerequisites, require_after_tests, require_assignable, require_attempt, require_new_assignment,
     require_on_route, require_registered_round, require_review_input,
 )

@@ -1,0 +1,179 @@
+"""A rejected review has one disposition and its own budget (ADR-016, ADR-017).
+
+VF-110: a review is governed by its reviewers' prerequisite, never a producer's, and a rejected review is not a
+stall. VF-111: a disputed rejection is reviewed again once; a defect is corrected; an untriaged rejection asks for
+triage, and a repeated dispute on the same artifact and binding goes to the owner.
+"""
+import json
+from pathlib import Path
+
+from support.handoff import HandoffFixture, metadata
+from support.retry import STRATEGY, UPGRADE, UPGRADE_REASON
+
+FIX, REVIEW = 'ac1-fix', 'ac1-review'
+
+
+class _Reviews(HandoffFixture):
+    initial_gate = 'architecture'
+
+    def setUp(self):
+        super().setUp()
+        self.body = self.root / 'body.md'
+        self.body.write_text('Review AC1.\n')
+        self.producer = Path(self.factory('round', 'create', self.record, 'architecture', '2', '--mode', 'full',
+                                          '--decision', 'Produce AC1', '--binding', 'a' * 64)['round'])
+        self.evidence = self.capture_evidence(self.producer)
+        self.author = self.publish(self.producer, 'author', self.evidence)
+
+    def open_review(self, *, exhausted_fixer=False):
+        if exhausted_fixer:
+            # The fixer's budget is spent before the review exists, as in the incident.
+            self.exhaust(self.producer, 'fixer', FIX, 'fix')
+        self.review = self.bound_review('architecture', 'ticket', 3, 'full',
+                                        self.design_inputs(self.producer, self.evidence), [self.author])
+
+    def status(self):
+        status, = self.factory('objective', 'inspect', self.record)['reviews']
+        return status
+
+    def ledger(self):
+        return {path: path.read_bytes() for path in sorted((self.delivery / 'retries').rglob('*')) if path.is_file()}
+
+    def retry(self, prerequisite, assignment, attempt, disposition, *options, **expected):
+        return self.factory('retry', 'record', self.record, prerequisite, '--assignment', assignment,
+                            '--attempt', str(attempt), '--disposition', disposition, *options, **expected)
+
+    def spend(self, round_file, role, prerequisite, prefix, number):
+        """A dispatch that launched and stopped without publishing."""
+        prepared = self.factory('dispatch', 'prepare', round_file, role, '--assignment', f'{prefix}-{number}',
+                                '--attempt', str(number), '--writer', f'{prefix}-writer', '--body', self.body,
+                                '--prerequisite', prerequisite)
+        self.factory('dispatch', 'reserve', prepared['dispatch'], '--digest', prepared['sha256'])
+        self.factory('dispatch', 'settle', prepared['dispatch'], '--authorized', '--writer-inactive',
+                     '--reason', 'Exited without publishing')
+
+    def exhaust(self, round_file, role, prerequisite, prefix, start=1):
+        """Two stalls, the upgrade and the strategy, each spent: the budget is exhausted."""
+        for number in range(start, 5):
+            model = ('--actual-model', UPGRADE) if number >= 3 else ()
+            if number == 3:
+                self.retry(prerequisite, f'{prefix}-3', 3, 'upgraded', '--model', UPGRADE, *UPGRADE_REASON)
+            if number == 4:
+                self.retry(prerequisite, f'{prefix}-4', 4, 'strategy', *STRATEGY)
+            self.spend(round_file, role, prerequisite, prefix, number)
+            self.retry(prerequisite, f'{prefix}-{number}', number, 'stalled', *model)
+
+
+class ReviewBudgetTest(_Reviews):
+    """VF-110: an exhausted fixer and an available review, the inverse, an unknown attempt and both exhausted."""
+
+    def test_an_exhausted_fixer_does_not_hold_an_available_review(self):
+        self.open_review(exhausted_fixer=True)
+        self.publish(self.review, 'fresh-b', self.evidence, prerequisite=REVIEW)
+        fixer = self.factory('retry', 'inspect', self.record, FIX)
+        self.assertEqual((fixer['exhausted'], fixer['lanes'], fixer['governs']),
+                         (True, ['fixer'], [dict(gate='architecture', scope='ticket')]))
+        self.assertEqual(self.factory('retry', 'inspect', self.record, REVIEW)['lanes'], ['fresh-b'])
+        before = self.ledger()
+        status = self.status()
+        self.assertEqual((status['prerequisite'], status['retry']['exhausted']), (REVIEW, False))
+        self.assertEqual((status['next']['action'], status['next']['canBlock']), ('prepare', False))
+        # A rejected review is not a producer stall, and a review attempt is not the fixer's.
+        rejected = self.publish(self.review, 'fresh-b', self.evidence, attempt=2, verdict='REQUEST_CHANGES',
+                                writer='reader-two', prerequisite=REVIEW)
+        self.retry(REVIEW, 'fresh-b-2', 2, 'stalled', status=1, violation='review_not_stall')
+        self.retry(FIX, 'fresh-b-2', 2, 'resolved', status=1, violation='retry_unregistered')
+        self.retry(REVIEW, 'elsewhere-1', 1, 'resolved', status=1, violation='retry_unregistered')
+        self.assertEqual(self.ledger(), before)
+        self.assertTrue(rejected.exists())
+
+    def test_both_exhausted_and_an_unknown_review_attempt(self):
+        self.open_review(exhausted_fixer=True)
+        self.spend(self.review, 'fresh-b', REVIEW, 'reader', 1)
+        self.retry(REVIEW, 'reader-1', 1, 'unknown')
+        self.assertEqual(self.status()['next']['action'], 'reconcile')
+        self.retry(REVIEW, 'reader-1', 1, 'stalled')
+        self.exhaust(self.review, 'fresh-b', REVIEW, 'reader', start=2)
+        status = self.status()
+        self.assertEqual((status['prerequisite'], status['retry']['exhausted']), (REVIEW, True))
+        self.assertEqual((status['next']['action'], status['next']['actor'], status['next']['canBlock']),
+                         ('exhausted', 'owner', True))
+        # Both exhausted: the owner decides, and the fixer's ledger is the one it already was.
+        fixer = self.factory('retry', 'inspect', self.record, FIX)
+        self.assertEqual((fixer['exhausted'], fixer['lanes']), (True, ['fixer']))
+
+    def test_an_exhausted_review_does_not_touch_the_fixer(self):
+        self.open_review()
+        self.exhaust(self.review, 'fresh-b', REVIEW, 'reader')
+        self.assertEqual(self.status()['next']['action'], 'exhausted')
+        self.assertEqual(self.factory('retry', 'inspect', self.record, FIX)['records'], [])
+
+
+class FindingDispositionTest(_Reviews):
+    """VF-111."""
+
+    def setUp(self):
+        super().setUp()
+        self.open_review()
+
+    def dispose(self, round_file, assignment, attempt, disposition, *options, **expected):
+        return self.factory('review', 'dispose', round_file, '--assignment', assignment, '--attempt', str(attempt),
+                            '--disposition', disposition, '--reason', 'Candidate results belong to the code gate',
+                            *options, **expected)
+
+    def test_vf111(self):
+        self.publish(self.review, 'contextual-a', self.evidence, prerequisite=REVIEW)
+        self.publish(self.review, 'fresh-b', self.evidence, verdict='REQUEST_CHANGES', prerequisite=REVIEW)
+        untriaged = self.status()
+        self.assertEqual((untriaged['disposition'], untriaged['next']['action'], untriaged['next']['canBlock']),
+                         (None, 'triage', False))
+        record = self.dispose(self.review, 'fresh-b-1', 1, 'disputed_timing', '--finding', 'B1')
+        self.assertEqual((record['disposition'], record['finding_refs'], record['round']), ('disputed_timing', ['B1'], 3))
+        self.assertEqual(self.dispose(self.review, 'fresh-b-1', 1, 'disputed_timing', '--finding', 'B1'), record)
+        self.dispose(self.review, 'fresh-b-1', 1, 'artifact_defect', status=1, violation='original_mismatch')
+        self.dispose(self.review, 'contextual-a-1', 1, 'artifact_defect', status=1, violation='disposition_not_rejection')
+        disputed = self.status()
+        self.assertEqual((disputed['next']['action'], disputed['next']['disputed']), ('rereview', True))
+        self.assertEqual(disputed['next']['command'][:5], ['dispatch', 'prepare', str(self.review), 'fresh-b', '--attempt'])
+
+        # The same artifact, identified by its digest, rejected again after the dispute: the owner adjudicates.
+        again = self.publish(self.review, 'fresh-b', self.evidence, attempt=2, verdict='REQUEST_CHANGES',
+                             prerequisite=REVIEW)
+        labels = [metadata(Path(item['dispatch']))['artifact_roles'] for item in metadata(self.review)['assignments']
+                  if item['role'] == 'fresh-b']
+        self.assertEqual(len(labels), 2)
+        self.assertEqual(labels[0], labels[1])
+        self.assertTrue(again.exists())
+        bound = self.status()
+        self.assertEqual((bound['next']['action'], bound['next']['actor'], bound['next']['canBlock']),
+                         ('adjudicate', 'owner', True))
+        self.factory('dispatch', 'prepare', self.review, 'fresh-b', '--assignment', 'fresh-b-3', '--attempt', '3',
+                     '--writer', 'reader-three', '--body', self.body, '--prerequisite', REVIEW,
+                     status=1, violation='dispute_bound')
+        same = json.loads(Path(metadata(self.review)['manifest']).read_bytes())
+        originals = [self.delivery / item['path'] for item in same.pop('producers')]
+        following = self.bound_review('architecture', 'ticket', 4, 'full', same, originals)
+        self.factory('dispatch', 'prepare', following, 'fresh-b', '--assignment', 'fresh-b-4', '--attempt', '1',
+                     '--writer', 'reader-four', '--body', self.body, '--prerequisite', REVIEW,
+                     status=1, violation='dispute_bound')
+
+        # The corrected artifact is a new decision, with its own disputes.
+        corrected = self.root / 'corrected.md'
+        corrected.write_text('AC1: return a zero count when the input has no records.\n')
+        captured = self.factory('evidence', 'capture', self.record, corrected,
+                                (self.review.parent / 'evidence/corrected.md').relative_to(self.delivery))
+        changed = dict(same, technical_artifact=captured['path'], artifact=[{k: captured[k] for k in ('path', 'sha256')}])
+        fixed = self.bound_review('architecture', 'ticket', 5, 'full', changed, originals)
+        self.factory('dispatch', 'prepare', fixed, 'fresh-b', '--assignment', 'fresh-b-5', '--attempt', '1',
+                     '--writer', 'reader-five', '--body', self.body, '--prerequisite', REVIEW)
+
+    def test_a_defect_is_corrected_and_a_hold_asks_the_owner(self):
+        self.publish(self.review, 'fresh-b', self.evidence, verdict='REQUEST_CHANGES', prerequisite=REVIEW)
+        self.dispose(self.review, 'fresh-b-1', 1, 'artifact_defect', '--finding', 'B1')
+        status = self.status()
+        self.assertEqual((status['disposition'], status['next']['action'], status['next']['disputed'],
+                          status['next']['canBlock']), ('artifact_defect', 'correct', False, False))
+        self.publish(self.review, 'fresh-b', self.evidence, attempt=2, verdict='BLOCKED', prerequisite=REVIEW)
+        self.dispose(self.review, 'fresh-b-2', 2, 'external_hold')
+        held = self.status()['next']
+        self.assertEqual((held['action'], held['actor'], held['canBlock']), ('ask', 'owner', True))

@@ -1,0 +1,183 @@
+"""Gather the facts of each pending gate decision's review and ask GateRound for its status (ADR-016)."""
+import os
+from pathlib import Path
+
+from ..core import Failure
+from ..delivery.gate import (
+    DISPUTED, REJECTING, REVIEWERS, check_dispute_bound, current_disposition, dispute_count, equivalence_key,
+    latest_seats, read_disposition, rejection_route, review_status, technical_digest,
+)
+from ..delivery.ticket import effects_unknown
+from .handoff import _validate, retained_inputs, writer_ledger
+from .hold import holds_at
+
+_INVALID = (OSError, ValueError, TypeError, KeyError, IndexError)
+_RETRY = ('round', 'roundStalls', 'haltEquivalent', 'exhausted', 'held', 'unknown', 'actions')
+
+
+def _error(exc):
+    return dict(code=getattr(exc, 'code', type(exc).__name__), message=str(exc))
+
+
+def seat(link, item):
+    """One reviewer assignment's state, from its ledger entry and originals, and its accepted verdict."""
+    from .dispatch import launch_status
+    seat = {key: item[key] for key in ('assignment', 'attempt', 'writer', 'dispatch', 'prerequisite') if key in item}
+    try:
+        state = launch_status(item)
+    except Failure as exc:
+        state = 'claimed'
+        if exc.code != 'outcome_missing':
+            seat['error'] = _error(exc)
+    if state == 'accepted':
+        verdict, _ = _validate(link, item['assignment'], item['attempt'])
+        seat.update(state='accepted', verdict=verdict.get('verdict'), outcome=item['outcome'],
+                    outcome_sha256=item['outcome_sha256'])
+    elif state == 'settled':
+        seat['state'] = 'settled'
+    elif os.path.lexists(item['outcome']):
+        seat['state'] = 'submitted'
+    elif state == 'claimed' or os.path.lexists(item['dispatch'] + '.launch.json'):
+        seat['state'] = 'active'
+    else:
+        seat['state'] = 'prepared'
+    return seat
+
+
+def _prerequisite(ledgers):
+    """The prerequisite the decision's latest reviewer was dispatched under: its authoritative review budget."""
+    for _, fields in reversed(ledgers):
+        reviewers = [item for item in fields['assignments'] if item['role'] in REVIEWERS]
+        if reviewers:
+            return reviewers[-1].get('prerequisite')
+    return None
+
+
+def _retry(root, prerequisite):
+    from . import retry
+    if not prerequisite:
+        return None
+    state = retry.project(root, prerequisite)
+    return {key: state[key] for key in _RETRY}
+
+
+def _preflight(opened, link):
+    from .gate import review_readiness
+    try:
+        return review_readiness(opened, link)
+    except (Failure, *_INVALID) as exc:
+        return dict(ready=None, findings=[], error=_error(exc))
+
+
+def _key(fields, root):
+    inputs = retained_inputs(fields, root)
+    return equivalence_key(fields['gate'], fields['scope'], technical_digest(inputs['inputs']), fields['binding'])
+
+
+def rejections(opened, rounds):
+    """Every accepted rejecting verdict of one decision, in order, with its equivalence key and disposition."""
+    root = Path(opened['delivery_root'])
+    for link, fields in rounds:
+        if 'manifest' not in fields:
+            continue
+        key = _key(fields, root)
+        for item in fields['assignments']:
+            if item['role'] not in REVIEWERS or not item.get('outcome_sha256'):
+                continue
+            verdict, _ = _validate(link, item['assignment'], item['attempt'])
+            if verdict.get('verdict') in REJECTING:
+                record = read_disposition(item['outcome'])
+                yield dict(round=link, role=item['role'], assignment=item['assignment'], attempt=item['attempt'],
+                           key=key, disposition=record and record['disposition'], record=record)
+
+
+def _rejection(opened, brief, link, fields, rounds, seats, prerequisite):
+    """The route of the round's current rejection, from its disposition and the decision's history (ADR-017)."""
+    current = {(seat['assignment'], seat['attempt']) for seat in seats.values()
+               if seat.get('verdict') in REJECTING and seat.get('state') == 'accepted'}
+    if not current:
+        return None, None
+    history = list(rejections(opened, rounds))
+    first = next(i for i, item in enumerate(history) if (item['assignment'], item['attempt']) in current
+                 and item['round'] == link)
+    mine = [item for item in history[first:] if item['round'] == link and (item['assignment'], item['attempt']) in current]
+    disposition = current_disposition([item['record'] for item in mine])
+    live = None
+    if disposition in DISPUTED and fields['mode'] == 'full' and seats.get('contextual-a'):
+        from ._review_recovery import next_route
+        following = next_route(opened, brief, fields)
+        if following.get('action') == 'continue':
+            live = following
+    question = next((item['record'].get('question') for item in mine if item['record']), None)
+    route = rejection_route(disposition, dict(
+        record=opened['record'], round=link, number=fields['round'], binding=fields['binding'],
+        roles=sorted(item['role'] for item in mine), disputes=dispute_count(history[:first], mine[0]['key']),
+        attempts={role: seat['attempt'] + 1 for role, seat in seats.items()}, live=live, question=question,
+        prerequisite=prerequisite))
+    return disposition, route
+
+
+def admit_review(opened, brief, fields):
+    """Refuse another reviewer for a decision whose repeated disputes need adjudication (ADR-017)."""
+    if 'manifest' not in fields:
+        return
+    root = Path(opened['delivery_root'])
+    rounds = [(link, ledger) for link in brief['rounds'] for ledger in [writer_ledger(link, root, opened['record'])]
+              if (ledger['gate'], ledger['scope']) == (fields['gate'], fields['scope'])]
+    check_dispute_bound(list(rejections(opened, rounds)), _key(fields, root))
+
+
+def facts(opened, brief, link, fields, ledgers, route, unknown):
+    """The facts GateRound decides one pending review from (ADR-016). ledgers: the decision's rounds, in order."""
+    from .review import approval
+    root = Path(opened['delivery_root'])
+    seats = {role: seat(link, item) for role, item in latest_seats(fields['assignments']).items() if role in REVIEWERS}
+    prerequisite = _prerequisite(ledgers)
+    disposition, rejection = _rejection(opened, brief, link, fields, ledgers, seats, prerequisite)
+    decision = approval(link, fields['binding'])
+    return dict(record=opened['record'], round=link, number=fields['round'], gate=fields['gate'], scope=fields['scope'],
+                mode=fields['mode'], binding=fields['binding'], seats=seats,
+                approval=dict(approved=decision['approved'],
+                              failure=decision['failure'] and _error(decision['failure'])),
+                approved=decision['approved'], preflight=_preflight(opened, link), prerequisite=prerequisite,
+                retry=_retry(root, prerequisite), route=route, disposition=disposition, rejection=rejection,
+                effects_unknown=unknown)
+
+
+def reviews(opened, brief):
+    """One review status per (gate, scope) whose latest round is a review round that is not approved.
+
+    In the order objective inspect lists reviewRecovery: latest rounds first. A decision whose facts cannot
+    be gathered reports reconcile with the error, instead of hiding the others.
+    """
+    from .objective import review_routes
+    root = Path(opened['delivery_root'])
+    routes = dict(review_routes(opened, brief))
+    unknown = effects_unknown(holds_at(root))
+    history = {}
+    for link in brief['rounds']:
+        fields = writer_ledger(link, root, opened['record'])
+        history.setdefault((fields['gate'], fields['scope']), []).append((link, fields))
+    statuses = []
+    for link in reversed(brief['rounds']):
+        fields = writer_ledger(link, root, opened['record'])
+        rounds = history[fields['gate'], fields['scope']]
+        if rounds[-1][0] != link or 'manifest' not in fields:
+            continue
+        ledgers = rounds
+        try:
+            current = facts(opened, brief, link, fields, ledgers, routes.get(link), unknown)
+        except (Failure, *_INVALID) as exc:
+            statuses.append(dict(round=link, gate=fields['gate'], scope=fields['scope'], route=routes.get(link),
+                                 next=dict(action='reconcile', actor='coordinator', canBlock=False,
+                                           reason=f'Cannot inspect this review: {exc}', command=None)))
+            continue
+        if current.pop('approved'):
+            continue
+        statuses.append(review_status(current))
+    return statuses
+
+
+def recovery(statuses):
+    """reviewRecovery: the contextual routes of the pending reviews, a derived subset of their statuses."""
+    return [status['route'] for status in statuses if status.get('route')]

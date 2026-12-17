@@ -56,6 +56,9 @@ CASES = {
     'VF-113': 'delivery.test_review_route.SettlementTest',
     'VF-114': 'delivery.test_review_preflight.StagedFieldPreflightTest',
     'VF-115': 'delivery.test_review_preflight.MetadataRebindTest.test_vf115',
+    'VF-110': 'delivery.test_review_disposition.ReviewBudgetTest',
+    'VF-111': 'delivery.test_review_disposition.FindingDispositionTest',
+    'VF-116': 'decisions.test_finding_disposition_decision.FindingDispositionDecisionTest.test_vf116',
     **{f'VF-{n:03d}': f'{suite}.test_vf{n:03d}' for suite, cases in (
         ('delivery.test_execution.ExecutionTest', (60, 67, 68, 70, 71, 72, 73)),
         ('cli.test_runtime.RuntimeTest', (61, 62, 63, 64, 65, 66, 69, 80)),

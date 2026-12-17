@@ -92,13 +92,14 @@ def _submit(args):
             inputs = review_inputs(paths, root)
             dispatch['bound_evidence'] = inputs['evidence']
             roles = dispatch.pop('evidence_roles', {})
+            artifacts = dispatch.pop('artifact_roles', None)
             snapshot = {root / entry['artifact'] for entry in inputs.get('snapshot', {}).values() if entry}
             sources = dispatch['review_sources'] = []
             for kind, path, _ in review_sources(paths, root, inputs):
                 source = {'kind': kind, 'path': str(path)}
                 # Review inputs sit under the root; the dispatch and lifecycle policy need no relative path.
                 relative = str(path.relative_to(root)) if path.is_relative_to(root) else None
-                purpose = source_purpose(kind, relative, roles, path in snapshot, dispatch['gate'], inputs)
+                purpose = source_purpose(kind, relative, roles, path in snapshot, dispatch['gate'], inputs, artifacts)
                 if purpose is not None:
                     source['purpose'] = purpose
                 sources.append(source)

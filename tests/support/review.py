@@ -199,6 +199,13 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
 
     def _blocked(self):
         f = self.journal
+        # ADR-017: an untriaged rejection is not a blocker; the owner question it waits on is.
+        for status in self.factory('objective', 'inspect', self.record)['reviews']:
+            for role in status.get('rejected', []) if status.get('disposition') is None else ():
+                seat = status['seats'][role]
+                self.factory('review', 'dispose', status['round'], '--assignment', seat['assignment'],
+                             '--attempt', str(seat['attempt']), '--disposition', 'external_hold',
+                             '--reason', 'Clarify the required empty-run behavior')
         self.factory('assignment', 'block-ticket', self.record, '--attempt', '1', '--body', self.body,
                      '--decision', 'Clarify the required empty-run behavior')
         self._transition('Blocked')

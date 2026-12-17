@@ -24,3 +24,5 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-018](ADR-018-staged-proof-is-checked-once.md): Staged proof is checked once, before and after verdicts
 - [ADR-021](ADR-021-a-dispatch-has-one-completion-requirement.md): A dispatch has one completion requirement
 - [ADR-023](ADR-023-a-check-counts-only-when-the-factory-observed-it-run.md): A check counts only when the factory observed it run
+- [ADR-016](ADR-016-a-gate-decision-has-one-review-status.md): A gate decision has one review status
+- [ADR-017](ADR-017-a-rejecting-verdict-has-one-recorded-disposition.md): A rejecting verdict has one recorded disposition

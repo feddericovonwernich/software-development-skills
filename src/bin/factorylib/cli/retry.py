@@ -10,7 +10,7 @@ from .._records import publish, render
 from ..core import Failure, component, configured_models
 from ..delivery.retry import (
     DISPOSITIONS as _DISPOSITIONS, admit_dispatch, budget, check_ledger_path, check_ledger_record,
-    check_record_request, next_record, read_retry_record,
+    check_record_request, check_registered, governed, next_record, read_retry_record,
 )
 from .round import locked
 
@@ -90,8 +90,32 @@ def project(root, prerequisite):
     return {"prerequisite": prerequisite, "records": records, **_state(records)}
 
 
+def registrations(opened, *, prerequisite=None, assignment=None):
+    """The round ledger entries of the pinned delivery, with their gate and scope, optionally filtered."""
+    from .handoff import writer_ledger
+    from ..delivery.ticket import read_brief
+    brief_path = Path(opened["ticket_run"])
+    if not brief_path.is_file():
+        return []
+    brief, _ = read_brief(brief_path)
+    root = Path(opened["delivery_root"])
+    rows = []
+    for link in brief["rounds"]:
+        fields = writer_ledger(link, root, opened["record"])
+        for item in fields["assignments"]:
+            if prerequisite is not None and item.get("prerequisite") != prerequisite:
+                continue
+            if assignment is not None and (item["assignment"], item["attempt"]) != assignment:
+                continue
+            rows.append(dict(gate=fields["gate"], scope=fields["scope"], round=fields["round"], role=item["role"],
+                             prerequisite=item.get("prerequisite"), accepted=bool(item.get("outcome_sha256"))))
+    return rows
+
+
 def inspect(args):
-    return project(_root(args.record, args.root), args.prerequisite)
+    state = project(_root(args.record, args.root), args.prerequisite)
+    opened = layout("open", str(Path(args.record).resolve()), "--worktree", str(args.root))
+    return {**state, **governed(registrations(opened, prerequisite=state["prerequisite"]))}
 
 
 def _upgrade_model():
@@ -116,10 +140,13 @@ def record(args):
                              expected=expected, authorizer=args.authorizer, model=args.model,
                              prior_model=args.prior_model, policy=args.policy, actual_model=args.actual_model,
                              configured_model=_upgrade_model)
+        opened = layout('open', args.record, '--worktree', args.root)
         from .objective import check_settlement
-        check_settlement(layout('open', args.record, '--worktree', args.root), fields, records)
+        check_settlement(opened, fields, records)
         records.append(fields)
         state = _state(records)
+        check_registered(fields, registrations(opened, assignment=(assignment, args.attempt)),
+                         registrations(opened, prerequisite=prerequisite))
         destination = directory / f"record-{len(records):06}.md"
         publish(destination, render(fields, "# Retry record\n"))
     return {"path": str(destination), "prerequisite": prerequisite, **state}

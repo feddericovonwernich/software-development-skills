@@ -220,6 +220,11 @@ def project(opened, brief):
 
 def review_actions(opened, brief):
     """An unclaimed contextual seat can depend on an earlier host, even across objectives."""
+    return [row for _, row in review_routes(opened, brief)]
+
+
+def review_routes(opened, brief):
+    """Each latest round's contextual route, as (round, route)."""
     from ._review_recovery import next_route, resolve
     from .dispatch import launch_status
     seen = set()
@@ -240,21 +245,23 @@ def review_actions(opened, brief):
             if exc.code != 'outcome_missing':
                 raise
             # A submitted assignment must reconcile its own publication, never its predecessor.
-            yield dict(dispatch=seat['dispatch'], action='reconcile', reason=str(exc), canBlock=False)
+            yield link, dict(dispatch=seat['dispatch'], action='reconcile', reason=str(exc), canBlock=False)
             continue
         if state in ('absent', 'settled'):
             fresh = seats.get('fresh-b')
             if (fresh and fresh.get('outcome_sha256') and fields['mode'] == 'full'
                     and _validate(link, fresh['assignment'], fresh['attempt'])[0].get('verdict') == 'APPROVED'):
-                yield contextual_recommendation(link, fields, seat, next_route(opened, brief, fields))
+                yield link, contextual_recommendation(link, fields, seat, next_route(opened, brief, fields))
         elif state in ('not_started', 'unclaimed'):
             decision = resolve(opened, seat['dispatch'])
-            yield dict(decision, dispatch=seat['dispatch'], canBlock=decision['action'] == 'request_decision')
+            yield link, dict(decision, dispatch=seat['dispatch'], canBlock=decision['action'] == 'request_decision')
 
 
-def require_blockable(opened, brief, decision=None):
+def require_blockable(opened, brief, decision=None, *, closure=False):
+    """May the ticket be blocked? A closure report never requires a rejection's disposition (ADR-017)."""
+    from ._review_status import reviews
     check_blockable(project(opened, brief), holds_at(Path(opened['delivery_root'])),
-                    lambda: list(review_actions(opened, brief)), decision)
+                    lambda: reviews(opened, brief), decision, closure=closure)
 
 
 def inspect(args):
@@ -270,7 +277,10 @@ def inspect(args):
             # ADR-008: the coordinator has nothing left to do here until a new round reopens the ticket.
             # A later BLOCKED report still supersedes the closure; require_blockable is unchanged.
             objectives = close_objectives(objectives)
-        return result({'closed': done, 'objectives': objectives, 'reviewRecovery': list(review_actions(opened, brief))}, judgment_required=(
+        from ._review_status import recovery, reviews
+        statuses = reviews(opened, brief)
+        return result({'closed': done, 'objectives': objectives, 'reviews': statuses,
+                       'reviewRecovery': recovery(statuses)}, judgment_required=(
             'Verify actual progress, diagnose impediments, choose a safe distinct strategy or ask for a decision.',))
 
 

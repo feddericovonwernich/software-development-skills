@@ -366,6 +366,8 @@ def _resolve(opened, dispatch, check_approval):
         raise Failure('review_held', 'Reconcile unresolved external effects before review')
     ledger, _, _, _ = handoff._round(paths['round'], opened['worktree'])
     brief, _, _ = launches._active_brief(opened, ledger, paths['round'], target['role'], target['writer'], target['prerequisite'])
+    from ._review_status import admit_review
+    admit_review(opened, brief, ledger)
     if opened['factory_run']:
         from ._ticket_inspection import active_ticket
         from ._ticket_ownership import ownership
@@ -412,7 +414,13 @@ def _settlement(opened, dispatch):
 def resolve(opened, dispatch, *, check_approval=True):
     try:
         decision = _resolve(opened, dispatch, check_approval)
-    except (Failure, *_INVALID) as exc:
+    except Failure as exc:
+        if exc.code != 'dispute_bound':
+            decision = dict(action='hold', reason=f'Reconcile the original contextual assignment before retrying: {exc}')
+        else:
+            # ADR-017: the owner adjudicates a repeated dispute; no reviewer may start on it.
+            decision = dict(action='hold', cause='dispute_bound', required_action='adjudicate', reason=str(exc))
+    except _INVALID as exc:
         decision = dict(action='hold', reason=f'Reconcile the original contextual assignment before retrying: {exc}')
     if decision['action'] == 'hold':
         # Outside the token: settlement explains the dispatch, it does not change the route.

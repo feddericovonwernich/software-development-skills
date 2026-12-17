@@ -199,15 +199,40 @@ def _renewing(opened):
     return bool(brief['renewals'])
 
 
-def require_review_ready(opened, current, renewals, keys, verified):
-    """Refuse to spend a review on a binding GateRound's review_preflight finds incomplete."""
+def _readiness(opened, current, renewals, keys, verified):
     def commit(revision):
         # A revision Git cannot resolve is not an exact commit: a finding, not a Git failure.
         try:
             return commit_revision(opened['worktree'], revision)
         except Failure:
             return None
-    check_review_ready(review_preflight(current, renewals, slice_predecessor(keys, verified), commit))
+    return review_preflight(current, renewals, slice_predecessor(keys, verified), commit)
+
+
+def require_review_ready(opened, current, renewals, keys, verified):
+    """Refuse to spend a review on a binding GateRound's review_preflight finds incomplete."""
+    check_review_ready(_readiness(opened, current, renewals, keys, verified))
+
+
+def review_readiness(opened, link):
+    """GateRound's review_preflight answer for a linked review round, as the surfaces before its verdicts ask it.
+
+    The same predecessors and renewals as verify_predecessors; it returns {ready, findings} instead of refusing.
+    """
+    current = review_candidate(link)
+    target = current['gate'], current['scope']
+    if current['gate'] in ('architecture', 'final'):
+        renewals = current_rounds(opened, producing=True)[2] if _renewing(opened) else {}
+        return _readiness(opened, current, renewals.get(target, ()), (), {})
+    latest, active, renewals = current_rounds(opened, producing=True)
+    check_active_path(active, 'full', 'full')
+    verified = {}
+    if target == ('tests', 'plan'):
+        keys = [('architecture', 'ticket')]
+    else:
+        keys = sequence_prefix(sequence(latest, 'full', target, verified, active['staged'], active['docs_required']), target)
+    _verify_sequence(opened, latest, renewals, keys, verified, 'full', 'full')
+    return _readiness(opened, current, renewals.get(target, ()), keys, verified)
 
 
 @validation_pass()
