@@ -39,6 +39,15 @@ def model_seat(gate):
     return 'architecture' if gate == 'architecture' else 'worker'
 
 
+# The factory-models.json seats of the orchestrators; a worker's seat follows its gate.
+ORCHESTRATOR_SEATS = {'factory_orchestrator': 'factoryOrchestrator', 'ticket_orchestrator': 'ticketOrchestrator'}
+
+
+def process_seat(component, gate):
+    """The factory-models.json seat a factory process starts with."""
+    return ORCHESTRATOR_SEATS.get(component) or model_seat(gate)
+
+
 def implementation(fields):
     """Whether the assignment is implementation work, which must change product to complete."""
     return fields['role'] in ('author', 'fixer') and fields['gate'] in ('code', 'final')

@@ -3,6 +3,7 @@ from pathlib import Path
 
 from . import _runtime
 from ..core import Failure
+from ..delivery.assignment import COMPONENTS, process_seat
 
 
 def locate(args):
@@ -15,8 +16,20 @@ def locate(args):
     return dict(status=status, pane=pane, agent=view[1][pane] if status not in ('unknown', 'missing') else None)
 
 
+def seat(args):
+    """The model seat a factory process starts with (the launcher reads its model from factory-models.json)."""
+    if args.component not in COMPONENTS:
+        raise Failure('runtime_identity', 'Expected a factory process component')
+    return dict(seat=process_seat(args.component, args.gate))
+
+
 def register(parser):
-    action = parser.add_subparsers(required=True).add_parser('locate')
+    actions = parser.add_subparsers(required=True)
+    action = actions.add_parser('seat')
+    action.add_argument('component')
+    action.add_argument('--gate', default='')
+    action.set_defaults(handler=seat)
+    action = actions.add_parser('locate')
     action.add_argument('pane')
     action.add_argument('--id')
     action.add_argument('--path')

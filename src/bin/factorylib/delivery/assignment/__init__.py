@@ -5,7 +5,7 @@ Other packages use this API, never the modules behind it.
 from .model import (
     BLOCK_DISPOSITIONS, COMPLETE_DISPOSITION, COMPONENTS, DISPOSITIONS, FACTORY_ORCHESTRATOR, HANDOFF_DISPOSITION, HANDOFFS,
     IMPEDIMENT_CATEGORIES, IMPEDIMENT_FIELDS, LANES, OUTCOME_DISPOSITIONS, PLANNER, PLANNER_LANE, REVIEW_LANES,
-    REVIEW_MODES, REVIEW_SEATS, REVIEWER, SAFE_STOPS, TICKET_ORCHESTRATOR, WORKER, WRITER_LANES, model_seat,
+    REVIEW_MODES, REVIEW_SEATS, REVIEWER, SAFE_STOPS, TICKET_ORCHESTRATOR, WORKER, WRITER_LANES, model_seat, process_seat,
     disposition_of, implementation, incomplete, needs_change, progress_decision, stale_proof, substantiated,
     validate_progress,
 )
