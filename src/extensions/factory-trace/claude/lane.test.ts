@@ -172,3 +172,14 @@ test('a host that goes away ends the session it holds open, once, before its Ses
   expect(await handle('SessionEnd', sample('SessionEnd'))).toEqual({});
   expect(ended).toEqual([SESSION]);
 });
+
+test("a shell's cd never moves the lane's working directory, so the factory root stays the launch checkout", async () => {
+  const { host, handle } = lane();
+  const cwds: string[] = [];
+  host.on('beforeToolCall', ((_payload: unknown, ctx: any) => { cwds.push(ctx.cwd); }) as never);
+  await handle('SessionStart', sample('SessionStart'));
+  await handle('PreToolUse', sample('PreToolUse'));
+  // Claude Code reports the shell's current directory with every hook; after `cd /elsewhere` it is that directory.
+  await handle('PreToolUse', { ...sample('PreToolUse'), cwd: '/work/lane/.software-factory/skills/sdlc-orchestrator' });
+  expect(cwds).toEqual(['/work/lane', '/work/lane']);
+});

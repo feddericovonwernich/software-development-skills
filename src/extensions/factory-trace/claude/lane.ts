@@ -29,7 +29,11 @@ const endings: Record<string, HookEvent> = { clear: 'sessionClear', resume: 'ses
 export function claudeLane(options: LaneOptions) {
   const tools = new Map<string, ToolDefinition>();
   const handlers: [HookEvent, Handler][] = [];
-  let current: { id: string; file?: string; cwd: string } | undefined;
+  let current: { id: string; file?: string } | undefined;
+  // The lane's working directory is where its first session started, for the life of the lane, as OMP's session
+  // cwd is. A hook's cwd follows the shell's `cd`, so it never moves the factory root (ADR-029).
+  let home: string | undefined;
+  const cwd = () => home ?? process.cwd();
   let model: string | undefined;
   let started = false, ended = false, idle = true, blocks = 0;
   let stop: string[] | undefined;
@@ -42,8 +46,8 @@ export function claudeLane(options: LaneOptions) {
 
   function observe(input: HookInput) {
     if (typeof input.session_id === 'string' && input.session_id) {
-      current = { id: input.session_id, file: typeof input.transcript_path === 'string' ? input.transcript_path : undefined,
-        cwd: typeof input.cwd === 'string' ? input.cwd : current?.cwd ?? process.cwd() };
+      current = { id: input.session_id, file: typeof input.transcript_path === 'string' ? input.transcript_path : undefined };
+      if (home === undefined && typeof input.cwd === 'string' && input.cwd) home = input.cwd;
     }
     if (typeof input.model === 'string' && input.model) model = input.model;
   }
@@ -51,7 +55,7 @@ export function claudeLane(options: LaneOptions) {
   // The context of one hook: what it notifies is shown with that hook's output.
   function hookContext(input: HookInput, notes: string[]): HookContext {
     return {
-      get cwd() { return typeof input.cwd === 'string' ? input.cwd : current?.cwd ?? process.cwd(); },
+      get cwd() { return cwd(); },
       get model() { return model ? { provider: 'anthropic', id: model } : undefined; },
       get agentKind() { return typeof input.agent_id === 'string' ? String(input.agent_type ?? 'subagent') : 'main'; },
       interactive: false,
@@ -167,7 +171,7 @@ export function claudeLane(options: LaneOptions) {
 
   // What a tool call through the MCP server observes: the lane's session as its hooks last named it.
   const toolContext = (signal?: AbortSignal): ToolContext => ({
-    get cwd() { return current?.cwd ?? process.cwd(); },
+    get cwd() { return cwd(); },
     signal,
     get session() { return session(); },
   });
@@ -192,7 +196,7 @@ export function claudeLane(options: LaneOptions) {
   // core closes what it holds open, its spans among them, while the host still runs.
   async function close() {
     if (started && !ended && current) {
-      await handle('SessionEnd', { session_id: current.id, transcript_path: current.file, cwd: current.cwd, reason: 'other' });
+      await handle('SessionEnd', { session_id: current.id, transcript_path: current.file, cwd: cwd(), reason: 'other' });
     }
   }
 
