@@ -7,14 +7,20 @@ a reason and a remedy:
 - fix: the artifact itself needs a correction by its producer;
 - order: the decision is out of dependency order.
 
+A round stamped with PROOF_RULE also requires each proof field to cite execution output, as the
+Assignment's execution_output decides it (ADR-025). An unstamped round keeps its earlier answer.
+
 `verify_sequence` and `renewed` ask the same findings and refuse with the first one's message, so
 `gate check` and the surfaces before the verdicts give one answer.
 """
 from ....core import Failure
+from ...assignment import NOT_OUTPUT, execution_output
 from .bindings import technical_digest
 from .rounds import renewal_boundary
 
 REMEDIES = ('rebind', 'new_proof', 'fix', 'order')
+# The proof rule round create stamps on a review round: its proof must cite execution output (ADR-025).
+PROOF_RULE = 2
 
 _PROOF = 'Require successful setup and bound observations for the reviewed decision'
 # The message each finding raises where a surface refuses on the first one.
@@ -23,13 +29,15 @@ _MESSAGES = {
     'proof_unexpected': _PROOF,
     'proof_status': _PROOF,
     'proof_evidence': _PROOF,
+    'evidence_authored': 'Proof must cite execution output, never authored text',
     'baseline_classification': 'Invalid reviewed baseline classification',
     'baseline_evidence_revision': 'Baseline evidence belongs to a different revision',
     'predecessor_revision': 'Slice test baseline must follow the previous approved GREEN candidate',
     'baseline_commit': 'Expected the exact pre-change commit',
     'green_stale': 'Slice GREEN must cite the current implementation observations',
 }
-_PROOF_CODES = {'proof_missing', 'proof_unexpected', 'proof_status', 'proof_evidence', 'baseline_classification'}
+_PROOF_CODES = {'proof_missing', 'proof_unexpected', 'proof_status', 'proof_evidence', 'evidence_authored',
+                'baseline_classification'}
 
 
 def _finding(code, field, reason, remedy, candidates=None):
@@ -58,11 +66,23 @@ def _attributed(fields, digest, revision):
     return bool(revisions) and all(value == revision for value in revisions)
 
 
-def proof_findings(inputs, baseline, staged=False):
+def proof_outputs(current):
+    """The observed facts of a round's retained evidence when its proof must be execution output, else None.
+
+    Only a round stamped with PROOF_RULE is held to it; earlier rounds replay unchanged (ADR-006, ADR-025).
+    """
+    rule = current.get('proof_rule')
+    if not isinstance(rule, int) or isinstance(rule, bool) or rule < PROOF_RULE:
+        return None
+    return current.get('evidence_origins') or {}
+
+
+def proof_findings(inputs, baseline, staged=False, outputs=None):
     """Is the bound proof complete: successful setup and bound observations, and a valid baseline?
 
     baseline selects the test proof (baseline setup and baseline, classified) over the GREEN proof
-    (setup and behavior). A staged slice may also classify its baseline not_applicable.
+    (setup and behavior). A staged slice may also classify its baseline not_applicable. With outputs,
+    proof_outputs' facts by path, each cited observation must also be execution output (ADR-025).
     """
     names = ('baseline_setup', 'baseline') if baseline else ('setup', 'behavior')
     expected = {name + suffix for name in names for suffix in ('_status', '_evidence')}
@@ -75,7 +95,7 @@ def proof_findings(inputs, baseline, staged=False):
                 for key in sorted(expected - proof.keys())]
     findings += [_finding('proof_unexpected', f'proof.{key}', 'Not part of this proof', 'rebind')
                  for key in sorted(proof.keys() - expected, key=str)]
-    evidence = {item['path'] for item in inputs['evidence']}
+    evidence = {item['path']: item.get('sha256') for item in inputs['evidence']}
     for name in names:
         if name + '_status' in proof and proof[name + '_status'] != 'passed':
             findings.append(_finding('proof_status', f'proof.{name}_status',
@@ -84,6 +104,13 @@ def proof_findings(inputs, baseline, staged=False):
         if name + '_evidence' in proof and (not isinstance(cited, str) or cited not in evidence):
             findings.append(_finding('proof_evidence', f'proof.{name}_evidence',
                                      'Cite evidence bound in this round', 'rebind'))
+        elif name + '_evidence' in proof and outputs is not None:
+            # A file never observed is no output: blank, not authored.
+            facts = outputs.get(cited, {'authored': False, 'empty': True})
+            reason = execution_output(cited, evidence[cited], **facts)
+            if reason:
+                findings.append(_finding('evidence_authored', f'proof.{name}_evidence', NOT_OUTPUT[reason],
+                                         'new_proof'))
     allowed = ('red', 'existing', 'not_applicable') if staged else ('red', 'existing')
     if baseline and 'baseline' in proof and proof['baseline'] not in allowed:
         findings.append(_finding('baseline_classification', 'proof.baseline',
@@ -100,7 +127,7 @@ def staged_test_findings(current, scope, predecessor, commit):
     """
     inputs = current['inspection']['inputs']
     staged = scope.startswith('slice-')
-    findings = proof_findings(inputs, True, staged)
+    findings = proof_findings(inputs, True, staged, proof_outputs(current))
     field = 'revision' if staged else 'baseline_revision'
     baseline = inputs.get(field)
     proof = inputs.get('proof') if isinstance(inputs.get('proof'), dict) else {}
@@ -128,7 +155,7 @@ def staged_test_findings(current, scope, predecessor, commit):
 def slice_green_findings(current):
     """Does a slice candidate's GREEN proof cite the current implementation's observations?"""
     inputs = current['inspection']['inputs']
-    findings = proof_findings(inputs, False)
+    findings = proof_findings(inputs, False, outputs=proof_outputs(current))
     proof = inputs.get('proof') if isinstance(inputs.get('proof'), dict) else {}
     for name in ('setup_evidence', 'behavior_evidence'):
         if name in proof and isinstance(proof[name], str) and proof[name] not in current['green']:
@@ -197,7 +224,7 @@ def renewal_findings(old, replacement, event, checks=()):
         fresh = {path: digest for path, digest in fresh.items() if path in set(replacement['green'])}
     if gate in ('tests', 'final') or scope.startswith('slice-'):
         baseline = gate != 'code'
-        findings = proof_findings(current, baseline, scope.startswith('slice-'))
+        findings = proof_findings(current, baseline, scope.startswith('slice-'), proof_outputs(replacement))
         if findings:
             return findings
         names = ('baseline_setup', 'baseline') if baseline else ('setup', 'behavior')

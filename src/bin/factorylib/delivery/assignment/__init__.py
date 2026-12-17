@@ -44,6 +44,8 @@ from .model import (
     require_reconciled_owner, unattributed, unpublished_worker,
     # Observed checks (ADR-023)
     CHECK_FORMATS, RUN_CHECK, bound_tests, check_binding, check_receipt_proof, digest_of, junit_summary, named_tests,
+    # Execution output (ADR-025)
+    NOT_OUTPUT, authored_twin, evidence_directory, execution_output,
     # Feedback
     authorized_assignments, entry_ids, feedback_entries, sanitized,
 )

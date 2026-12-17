@@ -6,7 +6,8 @@ integrated behavior are context: they explain why the unit exists and never wide
 from ...assignment import completion_requirement, implementation
 
 IMPLEMENTATION_DUTY = ('Implement the assigned behavior. Its absence is not a missing prerequisite. '
-                       'Retain actual check results. Report partial work or a specific impediment if unsafe '
+                       "Retain actual check results by capturing the run's output file, never by typing them. "
+                       'Report partial work or a specific impediment if unsafe '
                        'to continue; never claim completion for inspection alone.')
 COMPLETION = ('Submit COMPLETE with fresh execution evidence when this unit passes, even if later '
               'checkpoints remain. Continue while actionable. PARTIAL requires a verified intermediate '

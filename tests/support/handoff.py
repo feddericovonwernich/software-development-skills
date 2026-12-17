@@ -45,7 +45,8 @@ class HandoffFixture(unittest.TestCase):
         reviewer = role in ('independent', 'contextual-a', 'fresh-b')
         product = None
         if not reviewer:
-            fields = {'writer': writer, 'status': 'COMPLETE', 'evidence': [evidence] if evidence else []}
+            refs = evidence if isinstance(evidence, list) else [evidence] if evidence else []
+            fields = {'writer': writer, 'status': 'COMPLETE', 'evidence': refs}
             if reason:
                 fields['evidence_not_applicable'] = reason
             source.write_text(json.dumps(fields))

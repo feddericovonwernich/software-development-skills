@@ -41,7 +41,7 @@ from .sequence import (
     superseded_decisions, verify_sequence,
 )
 from .preflight import (
-    REMEDIES, check_review_ready, matches_baseline, proof_findings, renewal_findings,
+    PROOF_RULE, REMEDIES, check_review_ready, matches_baseline, proof_findings, proof_outputs, renewal_findings,
     review_preflight, slice_green_findings, slice_predecessor, staged_test_findings,
 )
 from .series import (

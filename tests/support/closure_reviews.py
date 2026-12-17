@@ -20,9 +20,10 @@ class ClosureReviews(HandoffFixture):
         return revision
 
     def retain(self, name, text):
+        """Capture a run's output file into the evidence directory, which retains it under its digest (ADR-025)."""
         source = self.root / name
         source.write_text(text)
-        dest = (self.round.parent / 'evidence' / name).relative_to(self.delivery)
+        dest = (self.round.parent / 'evidence').relative_to(self.delivery)
         entry = self.factory('evidence', 'capture', self.record, source, dest)
         return {'path': entry['path'], 'sha256': entry['sha256']}
 

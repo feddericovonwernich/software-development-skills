@@ -257,6 +257,9 @@ class DisputeVerifierTest(unittest.TestCase):
                                verdict='REQUEST_CHANGES'), 'approved code review of cumulative'),
             (lambda: (self.root / 'evidence/green.log').write_text(GREEN.replace('OK', 'FAILED (failures=1)')),
              'real GREEN'),
+            # VF-118 live: the worker's typed summary, its newlines escaped, is not a run's output.
+            (lambda: (self.root / 'evidence/green.log').write_text('Actual check output:\\n' + GREEN.replace('\n', '\\n')),
+             'real GREEN'),
             (lambda: self.deliver('def count(records):\n    return sum(1 for _ in records)\n', TEST + '\n'),
              'not in the delivered archive'),
             (lambda: self.deliver('def count(records):\n    return len(list(records)) or 2\n', TEST), 'private replay'),
