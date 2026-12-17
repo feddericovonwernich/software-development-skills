@@ -4,3 +4,4 @@
 /src/extensions/factory-trace/node_modules/
 /guards/.durations.json
 __pycache__/
+.claude/worktrees/

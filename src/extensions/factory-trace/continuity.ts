@@ -4,6 +4,7 @@ import { existsSync, lstatSync, readFileSync, watch, writeFileSync } from 'node:
 import { dirname, isAbsolute, join } from 'node:path';
 import { reviewPrompt } from './continuation';
 import { workerPrompt } from './retirement';
+import { runProgram } from './cli';
 import { idleHost, waitForAgent } from './runtime';
 
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
@@ -106,9 +107,8 @@ async function inspect(factory: string, cwd: string, args: string[], pane: strin
   await waitForAgent(pane, 3000, signal);
   if (signal.aborted) return;
   const read = async (): Promise<Inspection | undefined> => {
-    const proc = Bun.spawn(['python3', factory, '--root', cwd, 'continuity', ...args],
-      { env: { ...process.env }, stdout: 'pipe', stderr: 'ignore', signal });
-    const [code, text] = await Promise.all([proc.exited, new Response(proc.stdout).text()]);
+    const { code, stdout: text } = await runProgram(factory, ['--root', cwd, 'continuity', ...args],
+      { env: { ...process.env }, stderr: 'ignore', signal });
     if (code !== 0 || signal.aborted) return;
     const report = JSON.parse(text);
     return report.ok === true ? report.data : undefined;

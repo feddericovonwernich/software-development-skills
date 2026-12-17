@@ -1,7 +1,6 @@
-import { fileURLToPath } from 'node:url';
+import { FACTORY, runProgram } from './cli';
 import { agentName } from './records';
 
-const factory = fileURLToPath(new URL('../../bin/factory', import.meta.url));
 
 type Agent = {
   pane_id: string; workspace_id: string; cwd: string; agent_status: string; focused?: boolean;
@@ -17,10 +16,9 @@ async function herdr(args: string[]): Promise<string> {
 
 // The CLI resolves mixed ID/path references, duplicates, and checkout identity from one inventory.
 export async function locate(cwd: string, pane: string, id: string, path?: string, signal?: AbortSignal) {
-  const args = ['python3', factory, '--root', cwd, 'runtime', 'locate', pane, '--id', id];
+  const args = ['--root', cwd, 'runtime', 'locate', pane, '--id', id];
   if (path) args.push('--path', path);
-  const proc = Bun.spawn(args, { env: { ...process.env }, stdout: 'pipe', stderr: 'pipe', signal: signal ?? AbortSignal.timeout(10_000) });
-  const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  const { stdout, stderr, code } = await runProgram(FACTORY, args, { env: { ...process.env }, signal, timeout: 10_000 });
   if (code !== 0 || signal?.aborted) throw new Error(stderr.trim() || 'Could not resolve the assigned runtime');
   const { ok, data } = JSON.parse(stdout);
   const agent: Agent | null = data?.agent;

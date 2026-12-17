@@ -202,7 +202,7 @@ Each entry gives:
 ### thin-native-clients
 - **Scope:** code
 - **Added:** #83, 2026-12-16
-- **Prevents:** the factory-trace extension and the bash scripts spawning the CLI outside `cli.ts`, or hard-coding workflow vocabulary: seats and roles, dispositions and verdicts, record file names and suffixes.
+- **Prevents:** the factory-trace extension and the bash scripts spawning processes outside `cli.ts` (the factory CLI client) and `runtime.ts` (the Herdr adapter), or hard-coding workflow vocabulary: seats and roles, dispositions and verdicts, record file names and suffixes.
 - **Incident:** the same workflow decisions were re-derived in every CLI stage, the native tools and the skills, and the copies drifted (#71, #63; #62 unified a decision without giving it an owner, and it drifted again). Every factorylib package imported every other. #82 moves the code to a domain model where each record and decision has one owner; this rule holds each boundary while it does.
 - **Comply:** have the CLI return what native code needs (seat, model, lane, record paths, ids) and act on its answer. Spawn the CLI through the client module. Until the migration is done the rule is a ratchet: `guards/baselines/thin-native-clients.json` lists the crossings each file still has, the count must match exactly, and `guards/ratchet.py` (run in CI against the base branch) refuses a change that raises the total. When you remove a crossing, lower its entry (`python3 guards/ratchet.py main --write`).
 

@@ -1,6 +1,7 @@
 import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
+import { runProgram } from './cli';
 
 function record(path: string) {
   if (!lstatSync(path).isFile()) throw new Error('Unsafe execution record');
@@ -27,9 +28,8 @@ export async function executionCommand(factory: string, cwd: string, action: 'ac
   const env = { ...process.env };
   if (action === 'activate') Object.assign(env, execution.env);
   else if (Object.entries(execution.env).some(([key, value]) => env[key] !== value)) throw new Error('Execution identity changed');
-  const proc = Bun.spawn(['python3', factory, '--root', cwd, 'execution', action, execution.env.SOFTWARE_FACTORY_EXECUTION_DISPATCH],
-    { env, stdout: 'pipe', stderr: 'pipe', signal: AbortSignal.timeout(60_000) });
-  const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  const { stdout, stderr, code } = await runProgram(factory, ['--root', cwd, 'execution', action,
+    execution.env.SOFTWARE_FACTORY_EXECUTION_DISPATCH], { env, timeout: 60_000 });
   if (code !== 0 || JSON.parse(stdout).ok !== true) throw new Error(`Execution ${action} failed: ${stderr.trim() || stdout.trim()}`);
 }
 
