@@ -119,10 +119,12 @@ def record_reads(context):
 
 
 # The native tools are CLI clients: one module spawns the CLI, and no workflow vocabulary is hard-coded.
+# The extension is one package: the harness-neutral core and one registration per harness beside it (ADR-028).
 EXTENSION = 'src/extensions/factory-trace'
-CLIENT = 'cli.ts'
-# The modules that may spawn a process: the factory CLI client, and runtime.ts, the Herdr adapter.
-SPAWNERS = {CLIENT, 'runtime.ts'}
+CORE = 'core'
+CLIENT = f'{CORE}/cli.ts'
+# The modules that may spawn a process: the factory CLI client, and the core's Herdr adapter.
+SPAWNERS = {CLIENT, f'{CORE}/runtime.ts'}
 POLICY_WORDS = re.compile(
     r"""['"`](contextual-a|fresh-b|independent|author|fixer|verifier|architecture|worker|"""
     r"""COMPLETE|BLOCKED|PARTIAL|NO_PROGRESS|IMPEDIMENT|APPROVED|REQUEST_CHANGES)['"`]"""
@@ -130,16 +132,22 @@ POLICY_WORDS = re.compile(
 SCRIPTS = ('src/bin/software-factory-omp', 'src/bin/start-software-factory')
 
 
+def native_sources(root):
+    """Every native source of the extension: the core, each registration and the report, never tests."""
+    return sorted(p for p in (root / EXTENSION).rglob('*.ts')
+                  if 'node_modules' not in p.parts and not p.name.endswith('.test.ts'))
+
+
 def native_policy(context):
     root = context.root
-    sources = sorted(p for p in (root / EXTENSION).rglob('*.ts')
-                     if 'node_modules' not in p.parts and not p.name.endswith('.test.ts'))
-    for path in [*sources, *(root / name for name in SCRIPTS)]:
+    for path in [*native_sources(root), *(root / name for name in SCRIPTS)]:
         if not path.is_file():
             continue
+        local = path.relative_to(root / EXTENSION).as_posix() if path.is_relative_to(root / EXTENSION) else None
         for number, line in enumerate(path.read_text().splitlines(), 1):
-            if 'Bun.spawn' in line and path.name not in SPAWNERS:
-                yield 'thin-native-clients', path, number, f'spawns a process outside {CLIENT} (the CLI) and runtime.ts (Herdr)'
+            if 'Bun.spawn' in line and local not in SPAWNERS:
+                yield 'thin-native-clients', path, number, (f'spawns a process outside {CLIENT} (the CLI) and '
+                                                            f'{CORE}/runtime.ts (Herdr)')
             for match in POLICY_WORDS.finditer(line):
                 yield 'thin-native-clients', path, number, f'hard-codes workflow vocabulary {match.group(0)}'
 

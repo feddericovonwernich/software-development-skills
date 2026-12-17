@@ -1,0 +1,85 @@
+import { lstatSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { deny, type Host } from './host';
+import { emit } from './records';
+import { components } from './vocabulary';
+
+// Only structured file tools expose destinations. Shell commands and arbitrary code are not a sandbox.
+function destinations(tool: string, input: Record<string, unknown>): string[] | undefined {
+  if (!['write', 'edit', 'apply_patch', 'ast_edit'].includes(tool)) return;
+  const paths: string[] = [];
+  if (typeof input.path === 'string') paths.push(input.path);
+  if (Array.isArray(input.files)) {
+    for (const file of input.files) {
+      const path = typeof file === 'string' ? file : file?.path;
+      if (typeof path !== 'string') return [];
+      paths.push(path);
+    }
+  }
+  const patch = input.input ?? input.patch;
+  if (typeof patch === 'string') {
+    for (const match of patch.matchAll(/^(?:@@:open\s+|\*\*\* (?:Add File|Delete File|Update File|Move to):\s*)(.+)$/gm)) {
+      paths.push(match[1]!.trim());
+    }
+  }
+  return paths;
+}
+
+function canonical(path: string): string {
+  // Resolve existing ancestors before considering a new file, including symlinks followed by '..'.
+  let current = '/';
+  for (const part of path.split('/')) {
+    if (!part || part === '.') continue;
+    current = join(current, part);
+    const entry = lstatSync(current, { throwIfNoEntry: false });
+    if (entry?.isSymbolicLink()) current = realpathSync(current);
+  }
+  return current;
+}
+
+function protectedPath(path: string, cwd: string, component: string): boolean {
+  if (/(?:^|\/)(?:\.software-factory|\.git\/software-factory)(?:\/|$)/.test(path)) return true;
+  const marker = '/.sdlc/orchestrations';
+  const position = path.indexOf(marker);
+  if (position < 0 || (path.length > position + marker.length && path[position + marker.length] !== '/')) return false;
+  const [run, ...parts] = path.slice(position + marker.length + 1).split('/');
+  if (!run || run !== process.env.SOFTWARE_FACTORY_RUN_ID) return true;
+  const local = path.slice(0, position) === cwd;
+  const [area, owner] = parts;
+  const assignment = process.env.SOFTWARE_FACTORY_ASSIGNMENT_ID;
+  if (local && area === 'scratch' && parts.length >= 3 && owner === (assignment || component)) return false;
+  if (area === 'feedback' && parts.length === 2 && assignment && owner === `${assignment}.md`) {
+    const pinned = process.env.SOFTWARE_FACTORY_FEEDBACK_ROOT;
+    return pinned ? dirname(path) !== pinned : !local || component === components.ticket_orchestrator;
+  }
+  if (area !== 'factory') return true;
+  return !(component === components.factory_orchestrator && local && parts.length === 2 && owner === 'factory-run.md');
+}
+
+function denied(raw: string, cwd: string, component: string): boolean {
+  if (raw.startsWith('file://')) raw = fileURLToPath(raw);
+  if (raw.startsWith('~/')) raw = `${homedir()}/${raw.slice(2)}`;
+  const absolute = raw.startsWith('/') ? raw : `${cwd}/${raw}`;
+  const lexical = resolve(absolute);
+  if (protectedPath(lexical, cwd, component)) return true;
+  const actual = canonical(absolute);
+  return actual !== lexical && protectedPath(actual, cwd, component);
+}
+
+export function installWriteGuard(host: Host, component: string) {
+  host.on('beforeToolCall', (event, ctx) => {
+    const paths = destinations(event.toolName, event.input);
+    if (!paths) return;
+    try {
+      const cwd = realpathSync(ctx.cwd);
+      if (paths.length && paths.every(path => path && !denied(path, cwd, component))) return;
+    } catch { /* An unresolved target is not permission to mutate it. */ }
+    emit('write_denied', { component, tool: event.toolName, reason_code: 'managed_or_unresolved_path' });
+    const remedy = component === components.worker
+      ? 'Use factory_assignment_context, factory_capture_evidence and your assigned submission tool (factory_submit_outcome, factory_report_blocker or factory_submit_verdict).'
+      : 'Use the installed factory CLI for scheduling, runs and reports; use assignment submit-ticket or block-ticket for the ticket handoff.';
+    return deny(`Protected factory state or unresolved write target. ${remedy} Keep drafts outside managed paths; do not bypass the guard with a shell.`);
+  });
+}

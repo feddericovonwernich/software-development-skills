@@ -1,0 +1,97 @@
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
+import { runProgram } from './cli';
+import { deny, type Host } from './host';
+import { components, launchClaim, launchHost } from './vocabulary';
+
+function record(path: string) {
+  if (!lstatSync(path).isFile()) throw new Error('Unsafe execution record');
+  return JSON.parse(readFileSync(path, 'utf8'));
+}
+
+export type Execution = {
+  outcome: string;
+  env: { SOFTWARE_FACTORY_EXECUTION_ID: string; SOFTWARE_FACTORY_EXECUTION_GENERATION: string; SOFTWARE_FACTORY_EXECUTION_DISPATCH: string };
+};
+
+export function reservedExecution(dispatch: string): Execution {
+  const claim = record(launchClaim(dispatch));
+  const { execution_id, generation, outcome } = claim;
+  if (claim.dispatch !== dispatch || typeof execution_id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(execution_id) ||
+      !Number.isSafeInteger(generation) || generation < 1 || typeof outcome !== 'string' || !isAbsolute(outcome)) {
+    throw new Error('Missing or invalid execution reservation; reconcile before retrying');
+  }
+  return { outcome, env: { SOFTWARE_FACTORY_EXECUTION_ID: execution_id, SOFTWARE_FACTORY_EXECUTION_GENERATION: String(generation),
+    SOFTWARE_FACTORY_EXECUTION_DISPATCH: dispatch } };
+}
+
+export async function executionCommand(factory: string, cwd: string, action: 'activate' | 'guard' | 'release', execution: Execution) {
+  const env = { ...process.env };
+  if (action === 'activate') Object.assign(env, execution.env);
+  else if (Object.entries(execution.env).some(([key, value]) => env[key] !== value)) throw new Error('Execution identity changed');
+  const { stdout, stderr, code } = await runProgram(factory, ['--root', cwd, 'execution', action,
+    execution.env.SOFTWARE_FACTORY_EXECUTION_DISPATCH], { env, timeout: 60_000 });
+  if (code !== 0 || JSON.parse(stdout).ok !== true) throw new Error(`Execution ${action} failed: ${stderr.trim() || stdout.trim()}`);
+}
+
+// Guard every tool, including shells. A published result does not end an agent's turn.
+export function installExecutionGuard(host: Host, factory: string, component: string, activeDispatch: () => string | undefined) {
+  const worker = component === components.worker;
+  if (!worker && component !== components.ticket_orchestrator) return;
+  const initial = process.env.SOFTWARE_FACTORY_EXECUTION_DISPATCH;
+  if (!initial && !process.env.SOFTWARE_FACTORY_EXECUTION_ID && !process.env.SOFTWARE_FACTORY_EXECUTION_GENERATION &&
+      (process.env.SOFTWARE_FACTORY_EXECUTION_PROTOCOL !== '1' || (worker && !process.env.SOFTWARE_FACTORY_DISPATCH))) return;
+  const contextual = worker && !!process.env.SOFTWARE_FACTORY_REVIEW_START;
+  const dispatch = worker ? activeDispatch : () => initial;
+  let current: Execution | undefined;
+  let state: 'running' | 'held' | 'released' = 'running';
+  const hold = () => { state = 'held'; };
+  host.on('sessionSwitch', hold);
+  host.on('sessionBranch', hold);
+  host.on('sessionTree', hold);
+  host.on('sessionClear', hold);
+  host.on('sessionShutdown', hold);
+  host.on('beforeAgentStart', (_event, ctx) => {
+    if (ctx.agentKind !== 'main' || state === 'held') return;
+    const path = dispatch();
+    if (!path || current?.env.SOFTWARE_FACTORY_EXECUTION_DISPATCH === path) return;
+    const next = current && contextual && state === 'released';
+    hold();
+    if (!next && (current || path !== initial)) return;
+    const binding = reservedExecution(path);
+    const launched = record(launchHost(path));
+    if ((!launched.id && !launched.path) || (launched.id && launched.id !== ctx.session.id()) ||
+        (launched.path && launched.path !== ctx.session.file())) return;
+    // Only the verified review continuation can advance an existing native session.
+    if (next) Object.assign(process.env, binding.env);
+    current = binding;
+    state = 'running';
+  });
+  host.on('beforeToolCall', async (_event, ctx) => {
+    const binding = current;
+    if (state === 'running' && binding && binding.env.SOFTWARE_FACTORY_EXECUTION_DISPATCH === dispatch()) {
+      try {
+        await executionCommand(factory, ctx.cwd, 'guard', binding);
+        if (state === 'running' && current === binding) return;
+      } catch {
+        // A transient runtime conflict denies this call. Only a fresh successful
+        // guard may admit another; session changes and release remain fenced.
+      }
+    }
+    return deny('Execution is not active for this assignment. Stop and reconcile the original launch.');
+  });
+  host.on('agentEnd', async (event, ctx) => {
+    if (state !== 'running' || !current || ctx.agentKind !== 'main' || event.willContinue || event.awaitingAsyncWork ||
+        ctx.pendingMessages() !== false || !existsSync(current.outcome)) return;
+    const last = event.messages.at(-1);
+    if (last?.role !== 'assistant' || last.stopReason !== 'stop' || last.content.some(part => part.type === 'toolCall')) return;
+    // Fence locally before awaiting the CLI, even if its release response is lost.
+    hold();
+    try {
+      await executionCommand(factory, ctx.cwd, 'release', current);
+      state = 'released';
+    } catch {
+      ctx.ui.notify('Execution release uncertain. Reconcile the original assignment before continuing.', 'warning');
+    }
+  });
+}

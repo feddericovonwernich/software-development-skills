@@ -8,7 +8,7 @@ import unittest
 import unittest.mock
 
 from guards import rules
-from guards.rules.code import boundaries, layout, locks, repository, size, verifier, vocabulary
+from guards.rules.code import boundaries, layout, locks, registrations, repository, size, verifier, vocabulary
 
 SOURCE = rules.ROOT / 'src/bin/factorylib'
 
@@ -328,10 +328,36 @@ class BoundaryRulesTest(unittest.TestCase):
 
     def test_thin_native_clients(self):
         extension = self.context.root / boundaries.EXTENSION
-        (extension / 'cli.ts').write_text('export const run = () => Bun.spawn(["factory"]);\n')
+        (extension / 'core/cli.ts').write_text('export const run = () => Bun.spawn(["factory"]);\n')
         self.assertEqual(self.crossings('thin-native-clients'), [])
-        (extension / 'tool.ts').write_text('Bun.spawn(["factory"]);\nconst seat = "fresh-b";\n')
+        (extension / 'core/tool.ts').write_text('Bun.spawn(["factory"]);\nconst seat = "fresh-b";\n')
         self.assertEqual(len(self.crossings('thin-native-clients')), 2)
+        # A registration directory is native code too, even with the client's file name.
+        (extension / 'mcp').mkdir()
+        (extension / 'mcp/cli.ts').write_text('Bun.spawn(["factory"]);\nconst verdict = "APPROVED";\n')
+        self.assertEqual(len(self.crossings('thin-native-clients')), 4)
+
+    def test_thin_registrations(self):
+        extension = self.context.root / boundaries.EXTENSION
+        check = lambda: [(Path(path).relative_to(extension).as_posix(), line)
+                         for path, line, _ in registrations.registration_policy(self.context)]
+        self.assertEqual(check(), [])
+        (extension / 'mcp').mkdir()
+        # Near miss: mapping onto the core's entry, a sibling module of the registration, and stdin.
+        (extension / 'mcp/server.ts').write_text(
+            "import { installFactory } from '../core';\nimport { tools } from './tools';\n"
+            "const input = await Bun.stdin.text();\n")
+        (extension / 'mcp/tools.ts').write_text("import type { Host } from '../core/index';\nexport const tools = [];\n")
+        self.assertEqual(check(), [])
+        (extension / 'mcp/server.ts').write_text(
+            "import { factory } from '../core/cli';\nimport { mapped } from '../omp/host';\n"
+            "if (process.env.SOFTWARE_FACTORY_RUN_ID) process.exit(1);\nimport { spawn } from 'node:child_process';\n")
+        self.assertEqual(check(), [('mcp/server.ts', 1), ('mcp/server.ts', 2), ('mcp/server.ts', 3),
+                                   ('mcp/server.ts', 3), ('mcp/server.ts', 4)])
+        (extension / 'mcp/server.ts').unlink()
+        (extension / 'core/leak.ts').write_text(
+            "import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';\nimport { ompHost } from '../omp/host';\n")
+        self.assertEqual(check(), [('core/leak.ts', 1), ('core/leak.ts', 2)])
 
     def test_native_vocabulary_is_generated(self):
         committed = self.context.root / vocabulary.VOCABULARY
@@ -345,6 +371,16 @@ class BoundaryRulesTest(unittest.TestCase):
         self.assertEqual(list(vocabulary.vocabulary_generated(self.context)), [])
         committed.write_text(committed.read_text().rstrip('\n'))
         self.assertEqual(len(list(vocabulary.vocabulary_generated(self.context))), 1)
+
+    def test_native_vocabulary_has_one_copy_and_one_reader(self):
+        extension = self.context.root / boundaries.EXTENSION
+        self.assertEqual(list(vocabulary.vocabulary_generated(self.context)), [])
+        (extension / 'mcp').mkdir()
+        (extension / 'mcp/vocabulary.json').write_text((extension / 'vocabulary.json').read_text())
+        (extension / 'mcp/names.ts').write_text("import vocabulary from '../vocabulary.json' with { type: 'json' };\n")
+        self.assertEqual(sorted(Path(path).relative_to(extension).as_posix()
+                                for path, _, _ in vocabulary.vocabulary_generated(self.context)),
+                         ['mcp/names.ts', 'mcp/vocabulary.json'])
 
     def test_pure_models(self):
         self.assertEqual(self.crossings('pure-models'), [])

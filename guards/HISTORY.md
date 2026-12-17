@@ -205,6 +205,7 @@ Each entry gives:
 - **Prevents:** the factory-trace extension and the bash scripts spawning processes outside `cli.ts` (the factory CLI client) and `runtime.ts` (the Herdr adapter), or hard-coding workflow vocabulary: seats and roles, dispositions and verdicts, record file names and suffixes.
 - **Incident:** the same workflow decisions were re-derived in every CLI stage, the native tools and the skills, and the copies drifted (#71, #63; #62 unified a decision without giving it an owner, and it drifted again). Every factorylib package imported every other. #82 moves the code to a domain model where each record and decision has one owner; this rule holds each boundary while it does.
 - **Comply:** have the CLI return what native code needs (seat, model, lane, record paths, ids) and act on its answer. Spawn the CLI through the client module. Vocabulary that a hot path needs without asking the CLI comes from `vocabulary.ts`, the one module that reads the generated `vocabulary.json` ([ADR-007](../.agent/skills/domain-model/adr/ADR-007-native-vocabulary-is-generated.md)); the rule counts its literals too. The rule is strict: every crossing fails.
+- **Extended:** #148, 2026-12-17. The extension is a harness-neutral core and one registration per harness ([ADR-028](../.agent/skills/domain-model/adr/ADR-028-native-tools-and-hooks-are-a-harness-neutral-core.md)). The rule covers every directory of the package, and the spawners are named by path: only `core/cli.ts` and `core/runtime.ts`, so a registration's file named `cli.ts` may not spawn.
 
 ### native-vocabulary-generated
 - **Scope:** code
@@ -212,6 +213,14 @@ Each entry gives:
 - **Prevents:** a `src/extensions/factory-trace/vocabulary.json` that differs, byte for byte, from what `factory vocabulary` prints as data: lanes, roles, components, dispositions and record names from `delivery.assignment`, verdicts from `delivery.gate`.
 - **Incident:** preventive, with [ADR-007](../.agent/skills/domain-model/adr/ADR-007-native-vocabulary-is-generated.md). The extension hard-coded 64 workflow names that Python also listed, in several places of its own; a rename in one place left the others on the old name, the drift behind #71 and #63. The extension now reads them from a generated file, and only this rule keeps that file equal to its owners.
 - **Comply:** change the name in its Python owner, then regenerate the file with `src/bin/factory vocabulary | jq .data > src/extensions/factory-trace/vocabulary.json` and commit both. Never edit the file by hand. Native code reads it only through `vocabulary.ts`.
+- **Extended:** #148, 2026-12-17, with [ADR-028](../.agent/skills/domain-model/adr/ADR-028-native-tools-and-hooks-are-a-harness-neutral-core.md). A second registration beside the OMP one could ship or read a copy of its own, which nothing would keep equal. The rule also refuses any other `vocabulary.json` in the package, and any native module other than `core/vocabulary.ts` that imports or reads it; a registration takes names from the core.
+
+### thin-registrations
+- **Scope:** code
+- **Added:** #148, 2026-12-17
+- **Prevents:** a native registration (`src/extensions/factory-trace/index.ts` and every directory of the package other than `core/`) that reads the environment, exits, spawns a process or the CLI, imports a core module other than `core/index.ts`, or imports another registration; and a core module that names a harness API (`@oh-my-pi/`, `ExtensionAPI`, `ExtensionContext`, Claude Code's or MCP's SDK) or imports a registration.
+- **Incident:** preventive, with [ADR-028](../.agent/skills/domain-model/adr/ADR-028-native-tools-and-hooks-are-a-harness-neutral-core.md) (#130, EP-051). A lane may run on OMP or Claude Code. If a registration took a decision of its own, or the core relied on one harness's API, the two harnesses would give different refusals for the same call, the drift behind #71 and #63, now between harnesses.
+- **Comply:** put the decision, the environment read or the CLI call in the core, installed on the `Host` of `core/host.ts`, and map only names and shapes in the registration. When the core needs something new from a harness, declare it on `Host` or `HookContext` and map it in every registration. A registration imports `../core` and its own modules.
 
 ### domain-packages
 - **Scope:** code
