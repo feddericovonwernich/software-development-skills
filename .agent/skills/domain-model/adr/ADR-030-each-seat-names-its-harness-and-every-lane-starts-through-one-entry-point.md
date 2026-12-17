@@ -35,7 +35,7 @@ What Claude Code 2.1.352 does, observed on this machine with `claude -p --model 
 
 Chosen: **C**. Existing maps stay valid and mean OMP; the defaults stay OMP. Each seat is validated for its harness:
 - OMP: `provider/model`.
-- Claude Code: an exact model id `claude-…`. Aliases (`haiku`, `opus`) are **refused**: Claude Code reports the resolved id to its hooks, so the startup pin needs the id, and an alias would move with Claude Code's releases.
+- Claude Code: an exact model id `claude-…`. Aliases (`haiku`, `opus`) are **refused**: Claude Code reports the resolved id to its hooks, so the startup pin needs the id, and an alias would move with Claude Code's releases. The launcher's pattern (`claude-` plus segments) refuses aliases but not every non-id such as `claude-opus`; such a value fails the startup pin, because Claude Code reports a different id, and the lane refuses from then on.
 
 Every launcher asks the CLI: `factory runtime lane COMPONENT [--gate G] [--harness H] [--model M]` returns `{seat, harness, model}` (`cli/_lanes.py`). `factory runtime harnesses` returns the harnesses some seat uses; an invalid seat anywhere fails it. Nothing reads the map itself.
 
@@ -104,7 +104,7 @@ ADR-029 left continuity's wake disarmed on Claude Code: a hook cannot watch term
 - **A: Block the `Stop`** until the observation completes. It holds the session for the whole observation, and the block budget is shared with retirement.
 - **B: Wake from outside.** When the observation finds the orchestrator idle with a ready handoff, prompt its Herdr pane with the factory's fixed continuation message, as a human would type it.
 
-Chosen: **B**, for orchestrators. The decision stays in the core and CLI: the same observation, the same claim of the wake before it is sent, the same "only when idle" check of the located pane, which must show this session and `agent: claude`. Only the delivery differs: OMP keeps `host.wake`; a Claude Code host whose launch asked for pane wakes (`--wake pane`, `host.paneWake`) is prompted with `herdr agent prompt`. Workers stay disarmed: their retirement still needs the OMP host.
+Chosen: **B**, for orchestrators. The decision stays in the core and CLI: the same observation, the same claim of the wake before it is sent, the same "only when idle" check of the located pane, which must show this session and `agent: claude`. Only the delivery differs: OMP keeps `host.wake`; a Claude Code host is prompted with `herdr agent prompt`. Every Claude lane is launched with `--wake pane` (`host.paneWake`); the core arms it only for orchestrators (`paneWake = host.paneWake && !initial` in `core/continuity.ts`), so workers stay disarmed: their retirement still needs the OMP host.
 
 ## Consequences
 
