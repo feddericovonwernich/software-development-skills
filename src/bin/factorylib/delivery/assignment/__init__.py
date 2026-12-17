@@ -32,7 +32,7 @@ from .model import (
     # Handoffs and evidence
     check_approval_evidence, check_evidence_list, check_evidence_reference, check_verdict, check_verdict_evidence,
     contributes, plan_review, require_accepted_digest, require_attestation,
-    require_independent, require_latest_round, require_mutable_round, require_outcome_identity,
+    orchestrated, require_independent, require_latest_round, require_mutable_round, require_outcome_identity,
     require_outcome_status, require_production_history, require_producer_snapshot, require_seat, require_sha256,
     require_unfrozen_producer, requires_production_history, slice_predecessor, test_correction,
     writer_conflict,

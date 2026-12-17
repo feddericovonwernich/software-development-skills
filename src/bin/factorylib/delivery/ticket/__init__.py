@@ -27,7 +27,7 @@ from .model import (
     require_initial_successor, require_integration, require_latest_assignment, require_markdown,
     require_matched_blocked, require_narrative, require_new_hold, require_new_run, require_next_attempt,
     require_no_answer_binding, require_orchestrator_name, require_original_owner, require_orphan_pin,
-    require_owner_attempt, require_owner_dispatch, require_owner_report, require_owner_ticket, require_pinned_brief,
+    require_owner_attempt, require_owner_dispatch, require_owner_process, require_owner_report, require_owner_ticket, require_pinned_brief,
     require_pinned_run, require_pinned_ticket_dispatch, require_preserved_refs, require_ready_successor,
     require_reconciled_ticket, require_replacement_owner, require_replacement_resume, require_report_fields,
     require_resolved_holds, require_resumable_brief, require_resumable_status, require_same_handoff,

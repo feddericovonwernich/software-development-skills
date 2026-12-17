@@ -13,7 +13,7 @@ from ..core import Failure, result
 from ..delivery.gate import read_round
 from ..delivery.ticket import (
     blocked_fields, check_blocked_link, read_brief, read_report, read_ticket_outcome, require_current_blocked,
-    require_owner_attempt, require_owner_ticket, ticket_claim,
+    require_markdown, require_owner_attempt, require_owner_ticket, ticket_claim,
 )
 from ..planning import read_note
 from .evidence import _reject_symlinks
@@ -60,8 +60,7 @@ def block_ticket(args):
     brief_path = Path(opened['ticket_run'])
     _reject_symlinks(brief_path, 'Unsafe ticket brief')
     body = _read_body(args.body)
-    if not body.strip():
-        raise Failure('invalid_report', 'Describe why the ticket is blocked')
+    require_markdown(body, 'Describe why the ticket is blocked, without frontmatter', 'invalid_report')
     evidence = _read_evidence(args.evidence)
     # Serialize with replacement dispatch publication, ownership transfer and report revisions.
     with locked(Path(opened['record']).parent), locked(root):

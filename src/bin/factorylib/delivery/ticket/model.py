@@ -8,7 +8,7 @@ import hashlib
 import re
 
 from ...core import Failure, component
-from ..assignment import SAFE_STOPS, implementation, incomplete
+from ..assignment import SAFE_STOPS, implementation, incomplete, orchestrated
 from ..retry import attempt_settlement, partial_consumed
 
 
@@ -816,11 +816,15 @@ def require_orchestrator_name(name):
         raise Failure('dispatch_identity', 'Expected a valid Herdr orchestrator name')
 
 
-def require_markdown(body, message):
-    """The body of a brief or handoff: nonempty Markdown without frontmatter or control characters."""
+def require_markdown(body, message, code='invalid_body'):
+    """A note body: nonempty Markdown without frontmatter or control characters (ADR-014).
+
+    The one rule for every note a ticket owner writes: the brief, the handoff, the verification
+    narrative and the blocked report. Each surface keeps its own failure code and message.
+    """
     content = body.lstrip('\ufeff \t\n')
     if not content.strip() or content.splitlines()[0].strip() == '---' or re.search(r'[\x00-\x08\x0b-\x1f\x7f]', body):
-        raise Failure('invalid_body', message)
+        raise Failure(code, message)
     return body
 
 
@@ -1019,14 +1023,26 @@ def require_assigned_closure(verified, record, link):
         raise Failure('invalid_report', 'Closure does not match the assigned report')
 
 
-def require_ticket_owner(ticket, owner, env):
-    """Refuse a submission unless the caller is the active ticket owner, assignment and attempt."""
-    if (ticket['sha256'] != owner['sha256'] or ticket['orchestrator'] != owner['owner']
+def require_owner_process(env, owner, ticket):
+    """Refuse a process that is not the active ticket owner (ADR-014).
+
+    The owner is the ticket orchestrator launched under the owner's name for the ticket's
+    assignment, the owner's attempt and the ticket's dispatch. A process launched for another
+    dispatch is not the owner; one whose environment names no dispatch is judged by the rest.
+    """
+    if (env.get('SOFTWARE_FACTORY_COMPONENT') != 'ticket_orchestrator'
             or env.get('SOFTWARE_FACTORY_WORKER_NAME') != owner['owner']
             or env.get('SOFTWARE_FACTORY_ASSIGNMENT_ID') != ticket['assignment']
             or env.get('SOFTWARE_FACTORY_ATTEMPT', '1') != str(owner['attempt'])
             or env.get('SOFTWARE_FACTORY_DISPATCH', ticket['dispatch']) != ticket['dispatch']):
         raise Failure('dispatch_identity', 'Expected the active ticket owner, assignment and attempt')
+
+
+def require_ticket_owner(ticket, owner, env):
+    """Refuse a submission unless the ticket is the owner's and the caller is its owner process."""
+    if ticket['sha256'] != owner['sha256'] or ticket['orchestrator'] != owner['owner']:
+        raise Failure('dispatch_identity', 'Expected the active ticket owner, assignment and attempt')
+    require_owner_process(env, owner, ticket)
 
 
 def require_report_fields(report, fields):
@@ -1170,17 +1186,14 @@ def require_independent(writer, owner, never_launched):
         raise Failure('review_independence', 'Replacement conflicts with an existing assignment')
 
 
-def require_brief_writer(opened, name, owner, env, assignment=None):
+def require_brief_writer(opened, name, owner, env, ticket=None):
     """Refuse a brief writer other than the run's owner: the active ticket owner, or the standalone owner.
 
-    assignment is the active ticket's assignment on a factory run.
+    ticket is the active ticket on a factory run, whose owner process `require_owner_process` decides.
     """
     role = env.get('SOFTWARE_FACTORY_COMPONENT')
     if opened['factory_run']:
-        if (role != 'ticket_orchestrator' or env.get('SOFTWARE_FACTORY_WORKER_NAME') != name
-                or env.get('SOFTWARE_FACTORY_ASSIGNMENT_ID') != assignment
-                or env.get('SOFTWARE_FACTORY_ATTEMPT', '1') != str(owner['attempt'])):
-            raise Failure('dispatch_identity', 'Expected the active ticket owner, assignment and attempt')
+        require_owner_process(env, dict(owner, owner=name), ticket)
     elif (role not in (None, 'factory_orchestrator')
           or env.get('SOFTWARE_FACTORY_WORKER_NAME') not in (None, '', name)
           or any(env.get('SOFTWARE_FACTORY_' + key) not in (None, '', opened[field])
@@ -1220,7 +1233,7 @@ def assignment_identity(item, dispatch, outcome):
 
 def owner_assigned(writer, history, never_launched):
     """Refuse a launched handoff assigned to one of the ticket's orchestrators."""
-    if any(writer == entry['owner'] for entry in history) and not never_launched():
+    if orchestrated(history, writer) and not never_launched():
         raise Failure('review_independence', 'Ticket orchestrator assigned to a handoff')
 
 
@@ -1803,9 +1816,8 @@ def require_closure_report(report, revision, checks, digest):
 
 
 def require_narrative(body):
-    """Refuse an empty verification narrative or one with frontmatter."""
-    if not body.strip() or body.lstrip('\ufeff \t\n').splitlines()[:1] == ['---']:
-        raise closure_failure('Supply a verification narrative without frontmatter')
+    """Refuse a verification narrative that is not a valid note body (`require_markdown`, ADR-014)."""
+    require_markdown(body, 'Supply a verification narrative without frontmatter', 'invalid_closure')
 
 
 def reuses_report(previous, digest, owner, links, rounds):

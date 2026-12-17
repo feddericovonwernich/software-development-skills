@@ -421,6 +421,7 @@ class OwnershipTest(unittest.TestCase):
         for body in ('', '---\nx', 'a\x01'):
             with self.subTest(body=body):
                 self.assertEqual(str(refuses(self, 'invalid_body', model.require_markdown, body, 'm')), 'm')
+        refuses(self, 'invalid_report', model.require_markdown, ' ', 'm', 'invalid_report')
 
     def test_replacements(self):
         prior = dict(status='matched_outcome', outcome_status='BLOCKED', launch_claim_present=True, attempt=1,
@@ -500,7 +501,8 @@ class OwnershipTest(unittest.TestCase):
         refuses(self, 'invalid_report', model.require_done_ticket, dict(status='Done'), dict(sha256='s'))
         refuses(self, 'invalid_report', model.require_assigned_closure, dict(record='/x', report_sha256='s'), '/rec',
                 dict(sha256='s'))
-        env = dict(SOFTWARE_FACTORY_WORKER_NAME='o', SOFTWARE_FACTORY_ASSIGNMENT_ID='o-01')
+        env = dict(SOFTWARE_FACTORY_COMPONENT='ticket_orchestrator', SOFTWARE_FACTORY_WORKER_NAME='o',
+                   SOFTWARE_FACTORY_ASSIGNMENT_ID='o-01')
         model.require_ticket_owner(TICKET, owner, env)
         refuses(self, 'dispatch_identity', model.require_ticket_owner, TICKET, owner,
                 dict(env, SOFTWARE_FACTORY_DISPATCH='/other'))
@@ -558,8 +560,14 @@ class RunTest(unittest.TestCase):
         factory = dict(factory_run='/j')
         env = dict(SOFTWARE_FACTORY_COMPONENT='ticket_orchestrator', SOFTWARE_FACTORY_WORKER_NAME='o',
                    SOFTWARE_FACTORY_ASSIGNMENT_ID='o-01')
-        model.require_brief_writer(factory, 'o', dict(attempt=1), env, 'o-01')
-        refuses(self, 'dispatch_identity', model.require_brief_writer, factory, 'o', dict(attempt=2), env, 'o-01')
+        model.require_brief_writer(factory, 'o', dict(attempt=1), env, TICKET)
+        model.require_brief_writer(factory, 'o', dict(attempt=1), dict(env, SOFTWARE_FACTORY_DISPATCH='/d'), TICKET)
+        refuses(self, 'dispatch_identity', model.require_brief_writer, factory, 'o', dict(attempt=2), env, TICKET)
+        # ADR-014: a process launched for another dispatch is not the owner, for the brief as for submission.
+        other = dict(env, SOFTWARE_FACTORY_DISPATCH='/other')
+        refuses(self, 'dispatch_identity', model.require_brief_writer, factory, 'o', dict(attempt=1), other, TICKET)
+        refuses(self, 'dispatch_identity', model.require_ticket_owner, TICKET, dict(owner='o', attempt=1, sha256=DIGEST),
+                other)
         standalone = dict(factory_run=None, record='/rec', run='r', ticket='T')
         model.require_brief_writer(standalone, 'o', {}, {})
         refuses(self, 'dispatch_identity', model.require_brief_writer, standalone, 'o', {},
@@ -827,6 +835,9 @@ class ClosureTest(unittest.TestCase):
         refuses(self, 'invalid_closure', model.require_closure_report, report, 'r2', [], DIGEST)
         model.require_narrative('Verified.')
         refuses(self, 'invalid_closure', model.require_narrative, '---\nx')
+        # ADR-014: the narrative follows the one note body rule, control characters included.
+        model.require_narrative('Verified.')
+        refuses(self, 'invalid_closure', model.require_narrative, 'Verified \x1b[31mred\x1b[0m')
         owner = dict(owner='o', after_reports=0)
         previous = dict(closure_sha256=DIGEST, writer='o', status='COMPLETE')
         self.assertTrue(model.reuses_report(previous, DIGEST, owner, [dict(after_rounds=2)], 2))

@@ -980,9 +980,14 @@ def check_verdict_evidence(metadata, evidence):
         raise Failure('invalid_evidence', 'Complete work requires retained evidence or an explained plan-review exception')
 
 
+def orchestrated(history, writer):
+    """Whether a writer is one of the delivery's ticket orchestrators, by its ownership history."""
+    return any(writer == entry['owner'] for entry in history)
+
+
 def require_independent(history, writer):
     """Refuse a handoff written by any ticket orchestrator of the delivery."""
-    if any(writer == entry['owner'] for entry in history):
+    if orchestrated(history, writer):
         raise Failure('review_independence', 'A ticket orchestrator cannot write an assigned handoff')
 
 

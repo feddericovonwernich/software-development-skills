@@ -615,6 +615,8 @@ class HandoffTest(ModelTest):
             model.check_verdict_evidence({**plan, 'scope': 'ticket'}, [])
 
     def test_outcome_checks(self):
+        self.assertTrue(model.orchestrated([{'owner': 'w0'}, {'owner': 'lead'}], 'lead'))
+        self.assertFalse(model.orchestrated([{'owner': 'lead'}], 'w1'))
         model.require_independent([{'owner': 'lead'}], 'w1')
         with self.refused('review_independence'):
             model.require_independent([{'owner': 'lead'}], 'lead')
