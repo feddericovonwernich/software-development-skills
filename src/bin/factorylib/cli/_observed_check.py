@@ -5,12 +5,16 @@ retains its output and writes a receipt beside the dispatch; publication asks th
 the latest receipt is fresh proof (`check_receipt_proof`). This module observes and acts only.
 """
 
+from contextlib import contextmanager
+import errno
+import fcntl
 import hashlib
+import os
 from pathlib import Path
 import secrets
 import tempfile
 
-from .._layout import layout
+from .._layout import layout, validation_pass
 from .._records import publish
 from ..core import Failure, parse_input
 from ..delivery.assignment import (
@@ -162,6 +166,26 @@ def _collect(tree, root, paths, target, scratch):
     return {'retained': _retain(tree, root, paths, copy), 'summary': junit_summary(raw)}
 
 
+@contextmanager
+def _serialized(dispatch):
+    """Hold this dispatch's run lock: one observed run of a dispatch at a time.
+
+    The runs share the bound report path, so one run's cleanup would remove another's report. The lock is its
+    own file beside the dispatch, not the execution fence, and is always taken before the fence.
+    """
+    flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
+    try:
+        descriptor = os.open(f'{dispatch}.check.lock', flags, 0o644)
+    except OSError as exc:
+        if exc.errno != errno.ELOOP:
+            raise
+        raise Failure('unsafe_path', 'The check run lock must not be a symlink') from exc
+    with os.fdopen(descriptor, 'rb') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # Released when the descriptor closes.
+        with validation_pass():
+            yield
+
+
 def run_check(args):
     """Run the bound check once, retain its output, and record the receipt."""
     from . import execution
@@ -173,39 +197,41 @@ def run_check(args):
     tree = Path(args.root)
     path = paths['dispatch']
     digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
-    target = _report(tree, check)
-    tests = _tests(tree, dispatch)
-    before = candidate(tree, dispatch)
-    with tempfile.TemporaryDirectory(prefix='factory-check-') as scratch:
-        scratch = Path(scratch)
-        phases = _phases(tree, root, paths, check, scratch)
-        report = {'format': check['report']['format'], 'path': check['report']['path'],
-                  **_collect(tree, root, paths, target, scratch)}
-        after = candidate(tree, dispatch)
-        with execution.fenced(path):
-            info = execution.inspect(path)
-            while True:
-                sequence = max(check_receipt_sequences(path), default=0) + 1
-                receipt = check_receipt_path(path, sequence)
-                text = check_receipt_text({
-                    'dispatch_sha256': digest, 'execution_id': info.get('execution_id'),
-                    'generation': info.get('generation'), 'sequence': sequence, 'nonce': secrets.token_hex(16),
-                    'check': check, 'candidate_before': before, 'candidate_after': after, 'tests_sha256': tests,
-                    'phases': phases, 'report': report})
-                try:
-                    publish(receipt, text)
-                    break
-                except FileExistsError:
-                    continue  # Another run took this number.
-            copy = scratch / receipt.name
-            copy.write_text(text, encoding='utf-8')
-            _retain(tree, root, paths, copy)
-    decision = check_receipt_proof(dispatch, *observation(tree, dispatch))
-    return {'receipt': str(receipt), 'sequence': sequence, 'sha256': hashlib.sha256(text.encode()).hexdigest(),
-            'passed': decision['fresh'], 'cause': decision['cause'], 'action': decision['action'],
-            'reason': decision['reason'], 'summary': report['summary'],
-            'phases': [{key: phase[key] for key in ('name', 'exit_code', 'timed_out', 'output')} for phase in phases],
-            'evidence': decision['evidence']}
+    with _serialized(path):  # Through execution, retention, report removal and publication.
+        target = _report(tree, check)
+        tests = _tests(tree, dispatch)
+        before = candidate(tree, dispatch)
+        with tempfile.TemporaryDirectory(prefix='factory-check-') as scratch:
+            scratch = Path(scratch)
+            phases = _phases(tree, root, paths, check, scratch)
+            report = {'format': check['report']['format'], 'path': check['report']['path'],
+                      **_collect(tree, root, paths, target, scratch)}
+            after = candidate(tree, dispatch)
+            with execution.fenced(path):
+                info = execution.inspect(path)
+                while True:
+                    sequence = max(check_receipt_sequences(path), default=0) + 1
+                    receipt = check_receipt_path(path, sequence)
+                    text = check_receipt_text({
+                        'dispatch_sha256': digest, 'execution_id': info.get('execution_id'),
+                        'generation': info.get('generation'), 'sequence': sequence, 'nonce': secrets.token_hex(16),
+                        'check': check, 'candidate_before': before, 'candidate_after': after, 'tests_sha256': tests,
+                        'phases': phases, 'report': report})
+                    try:
+                        publish(receipt, text)
+                        break
+                    except FileExistsError:
+                        continue  # Another run took this number.
+                copy = scratch / receipt.name
+                copy.write_text(text, encoding='utf-8')
+                _retain(tree, root, paths, copy)
+        decision = check_receipt_proof(dispatch, *observation(tree, dispatch))
+        return {'receipt': str(receipt), 'sequence': sequence, 'sha256': hashlib.sha256(text.encode()).hexdigest(),
+                'passed': decision['fresh'], 'cause': decision['cause'], 'action': decision['action'],
+                'reason': decision['reason'], 'summary': report['summary'],
+                'phases': [{key: phase[key] for key in ('name', 'exit_code', 'timed_out', 'output')}
+                           for phase in phases],
+                'evidence': decision['evidence']}
 
 
 def register(actions):
