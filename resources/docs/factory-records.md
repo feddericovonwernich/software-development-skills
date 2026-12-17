@@ -150,9 +150,17 @@ For example, give `dispatch prepare` this `--steps` file once, then keep the sam
 
 No path grants authority over protected inputs. Each step depends on all earlier steps. Use `continuity delivery RECORD` in the delivery checkout or `continuity factory RUN` in the planning checkout for read-only lifecycle observations. See the [recovery rules](../skills/software-development/sdlc-orchestrator/workflow.md#keep-the-objective-active) for settlement, repair and escalation.
 
+### Pending reviews
+
+`objective inspect RECORD` lists under `reviews` one entry for each gate decision whose latest review round is not approved. Each entry carries the seats and their verdicts, the approval, the staged proof `preflight`, the review `prerequisite` with its `retry` state, the contextual `route` and `next = {action, actor, canBlock, reason, command}`. Act on `next`; its `command` is the CLI call, with placeholders for what you decide, such as the writer.
+
+The review prerequisite is the one the reviewers are dispatched under. A producer's exhausted or halted budget does not hold the review, and the review's budget does not hold the producer. Use `retry inspect RECORD PREREQUISITE` to see what a budget governs.
+
+A reviewer's packet ends with the obligations of its gate: what the decision weighs now and what belongs to a later gate. The designated technical artifact is labelled by its role and digest. The same bytes retained by an earlier round are the same artifact.
+
 ### Recover a contextual review
 
-For an unclaimed structured A assignment, `factory --root WORKTREE review resolve DISPATCH` reports the next action. `objective inspect RECORD` includes outstanding contextual seats under `reviewRecovery`, even when filtering by a different implementation prerequisite. A review hold does not spend implementation retries.
+For an unclaimed structured A assignment, `factory --root WORKTREE review resolve DISPATCH` reports the next action. `objective inspect RECORD` includes outstanding contextual seats under `reviewRecovery`, even when filtering by a different implementation prerequisite. They are the contextual `route` of the [pending reviews](#pending-reviews). A review hold does not spend implementation retries.
 
 - `prepare`: B already approved this round and A has no pending dispatch. Prepare `contextual-a` on that round at the indicated attempt, then resolve its dispatch. Do not request inactivity confirmation or block the ticket merely because A has not been assigned.
 - `open_round`: the original A is live and settled, and it must reassess a round it already reviewed. Create round `nextRound` on the same `binding`. Prepare `contextual-a` there with the original `writer` and an assignment that is not in `excludeAssignments`. Prepare a fresh `fresh-b` too: both `seats` are required. Never retire a healthy A for this, and never request a higher attempt on its own round.

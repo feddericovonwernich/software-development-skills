@@ -15,14 +15,14 @@ from ..delivery.assignment import (
     LANES, RETIRABLE_VIOLATIONS, binds_review_token, check_dispatch_binding, check_dispatch_identity, check_launch_claim,
     completion_requirement,
     check_launch_identity, check_launch_state, check_ledger_entry, check_settlement, check_writer_entry,
-    check_writer_ledger, claimed, competing_writer, evidence_roles, lane_attempt, launch_identity,
+    artifact_roles, check_writer_ledger, claimed, competing_writer, evidence_roles, lane_attempt, launch_identity,
     launch_view, model_seat, needs_approved_inputs, needs_approved_tests, needs_inactive_writer, parse_launch_claim, read_dispatch,
     read_outcome, read_settlement, require_after_prerequisites, require_after_tests, require_assignable,
     require_attempt, require_claimed_producer, require_complete_original, require_inactive_writer,
     require_never_launched, require_new_assignment, require_on_route, require_registered_round, require_retirable,
     require_review_input, require_review_token,
 )
-from ..delivery.gate import read_round
+from ..delivery.gate import obligations_footer, read_round, review_obligations
 from ..delivery.ticket import dispatch_body, read_brief
 from .handoff import _REVIEWERS, _round, _validate, production_inputs, require_mutable, writer_ledger
 from .round import accepted_inputs, layout_args, locked, publish_or_recover, replace
@@ -158,10 +158,13 @@ def prepare(args):
             from .handoff import review_inputs
             inputs = review_inputs(target, Path(opened['delivery_root']))
             metadata['evidence_roles'] = _evidence_roles(fields, inputs, verified, observations)
+            metadata['artifact_roles'] = artifact_roles(inputs)
+            staged = fields['scope'] == 'plan' or fields['scope'].startswith('slice-')
+            body += '\n\n' + obligations_footer(review_obligations(fields['gate'], fields['scope'], staged,
+                                                                    bool(fields.get('checklist'))))
             body += ('\n\n## Publish your verdict\n\n'
                      'Predecessor RED means the original behavior should fail the new assertion, not that '
-                     'the candidate failed. Check the actual failure and candidate results separately. '
-                     'Evidence labels describe the bound purpose, not a verdict. '
+                     'the candidate failed. Evidence and artifact labels describe the bound purpose, not a verdict. '
                      'Read review_sources in the JSON text from factory_assignment_context. For each ID call '
                      'factory_review_source with {"source":"S1"} (replace S1 with that ID). Read the returned '
                      'text directly, not .data. For omitted content use the exact packet path with :N-M:raw. '

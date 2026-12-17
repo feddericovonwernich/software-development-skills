@@ -110,6 +110,19 @@ def evidence_roles(fields, inputs, verified, observations, matches_baseline):
     return {path: '; '.join(parts) for path, parts in labels.items()}
 
 
+def artifact_roles(inputs):
+    """The role label of the designated technical artifact, by role and digest (ADR-016).
+
+    Never by the path or round that captured it: the same bytes retained by an earlier round are the same artifact.
+    """
+    path = inputs.get('technical_artifact')
+    digest = next((item['sha256'] for item in inputs['artifact'] if item['path'] == path), None)
+    if not digest:
+        return {}
+    return {path: f'Designated technical artifact, sha256 {digest}: the artifact this decision reviews, '
+                  'whichever round retained it'}
+
+
 def require_attempt(attempt):
     """Refuse an attempt ordinal that is not a positive integer."""
     if type(attempt) is not int or attempt < 1:

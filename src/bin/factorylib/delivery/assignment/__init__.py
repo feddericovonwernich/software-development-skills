@@ -16,7 +16,7 @@ from .model import (
     # Dispatch preparation, launch claims and settlement
     binds_review_token, check_dispatch_binding, check_dispatch_identity, check_launch_claim, check_launch_identity,
     check_launch_state, check_ledger_entry, check_settlement, check_writer_entry, check_writer_ledger, claimed,
-    competing_writer, evidence_roles, lane_attempt, launch_identity, launch_view, needs_approved_inputs, needs_approved_tests,
+    artifact_roles, competing_writer, evidence_roles, lane_attempt, launch_identity, launch_view, needs_approved_inputs, needs_approved_tests,
     needs_inactive_writer, require_after_prerequisites, require_after_tests, require_assignable, require_attempt,
     never_launched_settlement, proves_never_launched, require_claimed_producer, require_complete_original,
     require_inactive_writer, require_never_launched,

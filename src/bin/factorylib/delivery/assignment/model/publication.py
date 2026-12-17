@@ -157,10 +157,14 @@ def remaining_checks(dispatch):
     return [step['check']] if step else []
 
 
-def source_purpose(kind, relative, roles, snapshotted, gate, inputs):
-    """The purpose a review source shows the reviewer, or None: an evidence label, or a candidate snapshot file."""
+def source_purpose(kind, relative, roles, snapshotted, gate, inputs, artifacts=None):
+    """The purpose a review source shows the reviewer, or None: an evidence label, the designated technical
+    artifact's role and digest (artifacts, absent from historical dispatches), or a candidate snapshot file."""
     if kind == 'current_evidence':
         return roles.get(relative, 'Supporting evidence (no designated proof role)')
-    if kind == 'current_artifact' and snapshotted and gate in ('code', 'final', 'documentation'):
-        return f"Candidate {inputs['revision']}: snapshot file"
-    return None
+    if kind != 'current_artifact':
+        return None
+    parts = [(artifacts or {}).get(relative)]
+    if snapshotted and gate in ('code', 'final', 'documentation'):
+        parts.append(f"Candidate {inputs['revision']}: snapshot file")
+    return '; '.join(part for part in parts if part) or None

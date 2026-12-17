@@ -82,7 +82,7 @@ Keep the planning checkout on its planning branch after acceptance. Give the use
 
 ## Unfinished delivery after an upgrade
 
-An attempt without an accepted outcome is not a BLOCKED replacement. Use [unfinished ticket recovery](../../../docs/factory-records.md#resume-an-unfinished-ticket-after-an-upgrade) on the current journal dispatch. Never create another attempt just to reload an extension. For a pending reviewer decision use [review recovery](../../../docs/factory-records.md#recover-a-contextual-review); inactivity, retry renewal and a verdict are separate decisions.
+An attempt without an accepted outcome is not a BLOCKED replacement. Use [unfinished ticket recovery](../../../docs/factory-records.md#resume-an-unfinished-ticket-after-an-upgrade) on the current journal dispatch. Never create another attempt just to reload an extension. For a pending reviewer decision follow the `next` action of its entry in `objective inspect` `reviews` ([pending reviews](../../../docs/factory-records.md#pending-reviews)) and [review recovery](../../../docs/factory-records.md#recover-a-contextual-review); inactivity, retry renewal and a verdict are separate decisions.
 
 ## Feedback and resume
 
