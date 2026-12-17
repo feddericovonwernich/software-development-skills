@@ -2,7 +2,6 @@
 from html import escape
 import os
 from pathlib import Path
-import re
 import secrets
 
 from . import _approval, _durable
@@ -11,7 +10,10 @@ from .._layout import layout
 from ._reset import _digest, _encode
 from .assignment import ownership
 from ..core import Failure
-from ..delivery.gate import parse_review_approval, parse_review_request
+from ..delivery.gate import (
+    approval_state, check_decider, check_inactivity_eligible, check_request, check_request_key, parse_review_approval,
+    parse_review_request,
+)
 from ..delivery.ticket import read_brief
 from .round import locked
 from .schedule import _ownership
@@ -30,8 +32,7 @@ def _form(state, key):
 
 
 def _binding(opened, dispatch, decision):
-    state = {k: decision[k] for k in ('restart_from', 'preceding_verdict_digest', 'preceding_reservation_digest',
-                                     'host_digest', 'settlement_digest', 'previous_dispatch', 'session', 'audit_digest')}
+    state = approval_state(decision)
     brief, _ = read_brief(Path(opened['ticket_run']))
     state.update(run=opened['run'], ticket=opened['ticket'], record=opened['record'], dispatch=dispatch,
                  dispatch_digest=decision['dispatch_digest'], owner=ownership(opened, brief)[-1])
@@ -39,14 +40,12 @@ def _binding(opened, dispatch, decision):
 
 
 def _receipt(folder, key, binding, session=None):
-    if not isinstance(key, str) or not re.fullmatch('[a-f0-9]{64}', key):
-        raise Failure('review_invalid', 'Expected the original reviewer request digest')
+    check_request_key(key)
     raw = _durable._read(folder / f'{key}.json', private=True)
     if _digest(raw) != key:
         raise Failure('review_invalid', 'Reviewer request changed')
     request = parse_review_request(raw)
-    if request['binding'] != binding or session and request['session'] != str(session):
-        raise Failure('review_stale', 'Reviewer evidence or owner changed; reconcile before requesting again')
+    check_request(request, binding, None if session is None else str(session))
     decision = _approval.verify(Path(request['session']), _form(binding, key), request['offset'],
                                 field='review_inactive', label=_LABEL)
     return dict(request=key, approval=decision)
@@ -73,13 +72,11 @@ def decide(args):
     from ._review_recovery import resolve
     with _ownership(args.root) as (owner, _, _):
         opened = layout('open', str(args.record))
-        if opened['factory_run'] != owner['factory_run'] or opened['planning_root'] != str(args.root):
-            raise Failure('review_invalid', 'Use the current planning owner and delivery')
+        check_decider(opened, owner, str(args.root))
         root = Path(opened['delivery_root'])
         with locked(Path(opened['record']).parent), locked(root):
             decision = resolve(opened, args.dispatch, check_approval=False)
-            if decision['action'] != 'request_decision':
-                raise Failure('review_held', 'Only a settled historical reviewer awaiting confirmation is eligible')
+            check_inactivity_eligible(decision)
             binding = _binding(opened, args.dispatch, decision)
             session = _approval.session(_runtime.snapshot(), owner, args.root)
             folder = _durable._private(root / 'review-decisions', True)
