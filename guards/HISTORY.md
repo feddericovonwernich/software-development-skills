@@ -223,9 +223,16 @@ Each entry gives:
 ### pure-models
 - **Scope:** code
 - **Added:** #106, 2026-12-17
-- **Prevents:** an aggregate's `model.py` that reads or writes files, runs processes, asks the clock, or imports records, `runtime/` or `cli/`.
+- **Prevents:** an aggregate's model (`model.py`, or every module of a `model/` package, #120) that reads or writes files, runs processes, asks the clock, or imports records, `runtime/` or `cli/`.
 - **Incident:** before #82 the factory's decisions were interleaved with the reads and writes around them in each command, so two commands answering the same question each re-derived it from their own reads and drifted (#71, #63). A model that only takes values in and returns decisions can be called by every command and characterized in `tests/decisions/` without fixtures.
 - **Comply:** read records through the aggregate's repository (`records.py`) and observations through `runtime/` in the command, then pass the values to the model. Return the decision; let the command write it.
+
+### file-size
+- **Scope:** code
+- **Added:** #120, 2026-12-17
+- **Prevents:** a Python, TypeScript or `src/bin` script file in `src/`, `tests/` or `guards/` over 500 lines, unless it is in the rule's shrinking baseline.
+- **Incident:** #119. The migration (#82) put each aggregate's decisions in one `model.py`, up to 1,991 lines and 179 functions, and some test files reached 1,871 lines with 85 tests in one class. Agents read files whole and search instead of reading; in a file that size they missed an owner and wrote a second copy, and parallel branches all conflicted on the same files. The median file is about 130 lines ([ADR-015](../.agent/skills/domain-model/adr/ADR-015-files-own-one-concept.md)).
+- **Comply:** split the file by the concepts it holds, into modules named for them; an aggregate's model becomes a `model/` package. Never split by line count (`part1.py`) or into `utils`. A baseline entry only shrinks: lower it when you split its file, and delete it when the file is under the limit; the rule says which.
 
 ## Retired
 
