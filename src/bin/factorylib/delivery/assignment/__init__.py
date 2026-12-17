@@ -42,10 +42,14 @@ from .model import (
     WAKE_STATUSES, continuation_peers, continuation_stop, published_worker, require_assigned_model,
     require_continuable, require_delivery_authority, require_interrupted, require_original_approvals,
     require_reconciled_owner, unattributed, unpublished_worker,
+    # Observed checks (ADR-023)
+    CHECK_FORMATS, RUN_CHECK, bound_tests, check_binding, check_receipt_proof, digest_of, junit_summary, named_tests,
     # Feedback
     authorized_assignments, entry_ids, feedback_entries, sanitized,
 )
 from .records import (
+    CHECK_RECEIPT, CHECK_RECEIPT_FIELDS, check_receipt_path, check_receipt_sequences, check_receipt_text,
+    read_check_receipt,
     CONTINUITY_MARKER, EXECUTION_EVENT, LAUNCH_CLAIM, LAUNCH_HOST, OUTCOME, RECEIPT, RECORD_NAMES, REVIEW_HOST,
     REVIEW_SETTLEMENT, SETTLEMENT, VERDICT,
     parse_continuation, parse_execution_event, parse_launch_claim, parse_launch_host, parse_upgrade_record,

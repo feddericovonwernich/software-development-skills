@@ -151,6 +151,9 @@ def prepare(args):
         if args.role not in _REVIEWERS:
             baseline(args.root, metadata, writes)
             assignment, body = dispatch_body(metadata, body)
+        if args.check:
+            from ._observed_check import bind
+            body += bind(metadata, args.check)  # ADR-023: only an observed run of this check proves it.
         if args.role in _REVIEWERS:
             from .handoff import review_inputs
             inputs = review_inputs(target, Path(opened['delivery_root']))
@@ -179,7 +182,7 @@ def prepare(args):
             replace(path, fields, round_body)
     return {'dispatch': target['dispatch'], 'outcome': target['outcome'], 'sha256': assignments[-1]['sha256'],
             'scratch_dir': str(Path(opened['delivery_root']) / 'scratch' / args.assignment), 'assignment': assignment,
-            'completion': completion_requirement(metadata)}
+            'completion': completion_requirement(metadata), 'check': metadata.get('check')}
 
 
 def _claim(item):
@@ -428,6 +431,8 @@ def register(parser):
     action.add_argument('--milestones', type=Path, help='Split the current checkpoint once into 2–6 ordered JSON obligations')
     action.add_argument('--restart-step', help='Reopen an earlier checkpoint and its dependents for correction')
     action.add_argument('--write-scope', action='append', default=[], help='Allowed product path, repeatable')
+    action.add_argument('--check', type=Path, help='JSON check an implementation dispatch binds: setup, test, '
+                        'report (JUnit) and timeout_seconds; only a run the factory observes proves it')
     action.set_defaults(handler=prepare)
     action = actions.add_parser('inspect')
     action.add_argument('dispatch')

@@ -59,6 +59,7 @@
     "settlement": "{dispatch}.settled.md",
     "continuity_marker": "{dispatch}.continuity.{marker}.json",
     "receipt": "{outcome}.receipt.json",
+    "check_receipt": "{dispatch}.check.{sequence}.json",
     "review_host": "{reservation}.host.json",
     "review_settlement": "{assignment}.{attempt}.settled.json"
   }

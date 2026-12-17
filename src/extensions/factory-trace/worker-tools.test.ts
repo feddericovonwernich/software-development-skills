@@ -94,7 +94,8 @@ test('ticket startup checks its own active tools, not worker publication tools',
 
 test.each(['author', 'fixer', 'planner', 'verifier'])('%s only gets assignment operations on its own dispatch', async role => {
   const { names, call, cleaned } = worker(role);
-  expect(names).toEqual(['factory_assignment_context', 'factory_capture_evidence', 'factory_report_blocker', 'factory_submit_outcome']);
+  expect(names).toEqual(['factory_assignment_context', 'factory_capture_evidence', 'factory_report_blocker', 'factory_run_check',
+    'factory_submit_outcome']);
   await expect(call('assignment_context', { dispatch: '/other' })).rejects.toThrow();
   expect(await call('assignment_context')).toEqual(['assignment', 'context', pin]);
   expect(await call('capture_evidence', { evidence: 'test log' })).toEqual(['assignment', 'capture', pin, '--evidence', 'test log']);
@@ -109,6 +110,22 @@ test.each(['author', 'fixer', 'planner', 'verifier'])('%s only gets assignment o
   expect(cleaned()).toBe(true);
   process.env.SOFTWARE_FACTORY_DISPATCH = '/other';
   await expect(call('assignment_context')).rejects.toThrow('No active');
+});
+
+test('the bound check runs through the CLI with no input and no default call timeout', async () => {
+  const timeout = spyOn(AbortSignal, 'timeout');
+  const { call } = worker('author');
+  expect(await call('run_check')).toEqual(['assignment', 'run-check', pin]);
+  expect(timeout).not.toHaveBeenCalled();
+  const signal = (Bun.spawn as unknown as { mock: { calls: [string[], Bun.SpawnOptions][] } }).mock.calls.at(-1)![1].signal;
+  expect(signal?.aborted).toBe(false);
+  await expect(call('run_check', { command: 'pytest' })).rejects.toThrow();
+  process.env.SOFTWARE_FACTORY_DISPATCH = '/other';
+  await expect(call('run_check')).rejects.toThrow('No active');
+});
+
+test('reviewers cannot run a check', () => {
+  expect(worker('reviewer').names).not.toContain('factory_run_check');
 });
 
 test('authored text is not passed as an execution file on capture or submission', async () => {

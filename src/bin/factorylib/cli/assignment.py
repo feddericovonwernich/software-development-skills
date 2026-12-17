@@ -188,9 +188,10 @@ def reserve_ticket(args):
 
 
 def register(parser):
-    from . import _submission
+    from . import _observed_check, _submission
     actions = parser.add_subparsers(required=True)
     _submission.register(actions)
+    _observed_check.register(actions)
     action = actions.add_parser('reconcile')
     action.add_argument('round_file')
     action.set_defaults(handler=reconcile_round)

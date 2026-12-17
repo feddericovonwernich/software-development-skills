@@ -252,8 +252,17 @@ def publish_fields(tree, dispatch, fields, sources=()):
         from ._publication import execution_proof
         return execution_proof(tree, dispatch, evidence, progress, sources, fresh=fresh)
 
-    disposition = progress_decision(dispatch, fields, requested, progress, evidence, refs, proof)
+    def receipt():
+        from ._observed_check import observation
+        return observation(tree, dispatch)
+
+    disposition = progress_decision(dispatch, fields, requested, progress, evidence, refs, proof, receipt)
     impediment = requested[1]
+    # The observed check the decision credited travels with the outcome as retained evidence (ADR-023).
+    cited = {item.get('path') for item in refs}
+    attached = [ref for ref in progress.get('check_receipt', {}).get('evidence', ()) if ref['path'] not in cited]
+    if attached:
+        fields['evidence'] = evidence + attached
     fields.update(disposition=disposition, status=status_of(disposition), progress=progress)
     if impediment:
         fields['impediment'] = impediment

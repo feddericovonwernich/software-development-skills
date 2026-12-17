@@ -23,3 +23,4 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-019](ADR-019-an-impossible-contextual-dispatch-is-refused-at-preparation.md): An impossible contextual dispatch is refused at preparation
 - [ADR-018](ADR-018-staged-proof-is-checked-once.md): Staged proof is checked once, before and after verdicts
 - [ADR-021](ADR-021-a-dispatch-has-one-completion-requirement.md): A dispatch has one completion requirement
+- [ADR-023](ADR-023-a-check-counts-only-when-the-factory-observed-it-run.md): A check counts only when the factory observed it run

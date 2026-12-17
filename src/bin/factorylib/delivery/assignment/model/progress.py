@@ -4,6 +4,7 @@ The worktree observation (`progress`) and the execution proof are gathered by th
 in, so every surface that publishes or validates an outcome asks the same rules.
 """
 from ....core import Failure
+from .checks import check_receipt_proof
 from .vocabulary import DISPOSITIONS, HANDOFFS, IMPEDIMENT_CATEGORIES, IMPEDIMENT_FIELDS, REVIEW_LANES, SAFE_STOPS
 
 
@@ -113,7 +114,7 @@ def disposition_of(fields):
     return disposition, impediment
 
 
-def _checkpoint(dispatch, requirement, fields, disposition, impediment, progress, evidence, proof):
+def _checkpoint(dispatch, requirement, fields, disposition, impediment, progress, evidence, proof, receipt):
     def reject(reason):
         raise Failure('continuation_required', 'Continue the current assignment. ' + reason)
 
@@ -139,7 +140,15 @@ def _checkpoint(dispatch, requirement, fields, disposition, impediment, progress
             if not any(pair['before'] != pair['after'] and pair['after'] not in excluded.get(name, ())
                        for name, pair in progress['fingerprints'].items()):
                 reject('Make a substantive scoped product change, not a cosmetic edit or reversion.')
-    executed = proof(advance)
+    if advance and dispatch.get('check'):
+        # ADR-023: a bound check counts only when the factory observed it run.
+        observed = check_receipt_proof(dispatch, *receipt())
+        if not observed['fresh']:
+            reject(observed['reason'])
+        progress['check_receipt'] = {**observed['receipt'], 'evidence': observed['evidence']}
+        executed = observed['proof']
+    else:
+        executed = proof(advance)
     if not executed:
         reject('Retain fresh execution output in scratch_dir, separate from source and outcome text.' if advance
                else 'Retain diagnostic evidence in scratch_dir, separate from source and outcome text.')
@@ -147,11 +156,13 @@ def _checkpoint(dispatch, requirement, fields, disposition, impediment, progress
     return disposition
 
 
-def progress_decision(dispatch, fields, requested, progress, evidence, refs, proof):
+def progress_decision(dispatch, fields, requested, progress, evidence, refs, proof, receipt=None):
     """The disposition this submission publishes, or Failure('continuation_required') with what to do next.
 
     `requested` is disposition_of(fields); `progress` is the worktree observation, `evidence` the submitted
     references and `refs` the well-formed ones; `proof(fresh)` returns the execution output retained for it.
+    For a checkpoint that binds a check, `receipt()` returns (latest check receipt, observation) for
+    check_receipt_proof, and only that receipt proves execution.
     """
     disposition, impediment = requested
     requirement = completion_requirement(dispatch)
@@ -163,7 +174,7 @@ def progress_decision(dispatch, fields, requested, progress, evidence, refs, pro
         raise Failure('continuation_required', 'Continue the current assignment. ' + requirement['reason'] +
                       ' If the attempt failed, report NO_PROGRESS with diagnostic evidence.')
     if dispatch.get('persistence'):
-        return _checkpoint(dispatch, requirement, fields, disposition, impediment, progress, evidence, proof)
+        return _checkpoint(dispatch, requirement, fields, disposition, impediment, progress, evidence, proof, receipt)
 
     def requires_change():
         if requirement['change'] != 'none_required':

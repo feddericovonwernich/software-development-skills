@@ -138,7 +138,7 @@ export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unkn
     const text = z.string().regex(/\S/);
     pi.registerTool({
       name: 'factory_submit_outcome', label: 'Submit assignment outcome',
-      description: 'For checkpoints retain fresh execution output from scratch_dir, separate from supporting source. Keep working on continuation_required. PARTIAL needs verified changes and a specific handoff; NO_PROGRESS needs diagnostic evidence. Use factory_report_blocker for safety stops.',
+      description: 'For checkpoints retain fresh execution output from scratch_dir, separate from supporting source. When the assignment binds a check, only a run through factory_run_check proves it; the factory attaches that run. Keep working on continuation_required. PARTIAL needs verified changes and a specific handoff; NO_PROGRESS needs diagnostic evidence. Use factory_report_blocker for safety stops.',
       parameters: z.object({ ...submission, disposition: z.enum(dispositions.outcome).optional(),
         handoff: z.object({ category: z.enum(['dependency_repair', 'resource_limit', 'authorized_pause']),
           reason: text }).strict().optional(),
@@ -152,6 +152,13 @@ export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unkn
         }
         return run(ctx.cwd, signal, 'block', ['--disposition', params.disposition, ...args], params.body, params.evidence_content);
       },
+    });
+    pi.registerTool({
+      name: 'factory_run_check', label: 'Run the bound check',
+      description: 'Run the check this assignment binds, as the factory observes it, and get its result and retained output. Takes no input. It may run as long as the check allows.',
+      parameters: z.object({}).strict(),
+      // The check's own timeout bounds the run, so no default call timeout applies.
+      execute: (_id, _params, signal, _update, ctx) => run(ctx.cwd, signal ?? new AbortController().signal, 'run-check', []),
     });
     pi.registerTool({
       name: 'factory_report_blocker', label: 'Report assignment impediment',
