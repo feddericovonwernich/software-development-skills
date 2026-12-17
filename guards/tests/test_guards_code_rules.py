@@ -8,7 +8,7 @@ import json
 import unittest
 
 from guards import rules
-from guards.rules.code import boundaries, layout, locks, repository, verifier
+from guards.rules.code import boundaries, layout, locks, repository, verifier, vocabulary
 
 SOURCE = rules.ROOT / 'src/bin/factorylib'
 
@@ -332,6 +332,19 @@ class BoundaryRulesTest(unittest.TestCase):
         self.assertEqual(self.ratchet('thin-native-clients'), [])
         (extension / 'tool.ts').write_text('Bun.spawn(["factory"]);\nconst seat = "fresh-b";\n')
         self.assertEqual(len(self.ratchet('thin-native-clients')), 2)
+
+    def test_native_vocabulary_is_generated(self):
+        committed = self.context.root / vocabulary.VOCABULARY
+        model = self.lib / 'delivery/assignment/model.py'
+        model.write_text(model.read_text().replace("'fresh-b'", "'fresh-c'"))
+        found = list(vocabulary.vocabulary_generated(self.context))
+        self.assertEqual([Path(path) for path, _, _ in found], [committed])
+        self.assertIn(vocabulary.REGENERATE, found[0][2])
+        # Near miss: the owner changed and the file was regenerated from it.
+        committed.write_text(committed.read_text().replace('"fresh-b"', '"fresh-c"'))
+        self.assertEqual(list(vocabulary.vocabulary_generated(self.context)), [])
+        committed.write_text(committed.read_text().rstrip('\n'))
+        self.assertEqual(len(list(vocabulary.vocabulary_generated(self.context))), 1)
 
     def test_a_fixed_crossing_lowers_its_baseline(self):
         # The baseline still lists a crossing the file no longer has.

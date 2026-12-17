@@ -204,7 +204,14 @@ Each entry gives:
 - **Added:** #83, 2026-12-16
 - **Prevents:** the factory-trace extension and the bash scripts spawning processes outside `cli.ts` (the factory CLI client) and `runtime.ts` (the Herdr adapter), or hard-coding workflow vocabulary: seats and roles, dispositions and verdicts, record file names and suffixes.
 - **Incident:** the same workflow decisions were re-derived in every CLI stage, the native tools and the skills, and the copies drifted (#71, #63; #62 unified a decision without giving it an owner, and it drifted again). Every factorylib package imported every other. #82 moves the code to a domain model where each record and decision has one owner; this rule holds each boundary while it does.
-- **Comply:** have the CLI return what native code needs (seat, model, lane, record paths, ids) and act on its answer. Spawn the CLI through the client module. Until the migration is done the rule is a ratchet: `guards/baselines/thin-native-clients.json` lists the crossings each file still has, the count must match exactly, and `guards/ratchet.py` (run in CI against the base branch) refuses a change that raises the total. When you remove a crossing, lower its entry (`python3 guards/ratchet.py main --write`).
+- **Comply:** have the CLI return what native code needs (seat, model, lane, record paths, ids) and act on its answer. Spawn the CLI through the client module. Vocabulary that a hot path needs without asking the CLI comes from `vocabulary.ts`, the one module that reads the generated `vocabulary.json` ([ADR-007](../.agent/skills/domain-model/adr/ADR-007-native-vocabulary-is-generated.md)); the rule counts its literals too. Until the migration is done the rule is a ratchet: `guards/baselines/thin-native-clients.json` lists the crossings each file still has, the count must match exactly, and `guards/ratchet.py` (run in CI against the base branch) refuses a change that raises the total. When you remove a crossing, lower its entry (`python3 guards/ratchet.py main --write`).
+
+### native-vocabulary-generated
+- **Scope:** code
+- **Added:** #100, 2026-12-16
+- **Prevents:** a `src/extensions/factory-trace/vocabulary.json` that differs, byte for byte, from what `factory vocabulary` prints as data: lanes, roles, components, dispositions and record names from `delivery.assignment`, verdicts from `delivery.gate`.
+- **Incident:** preventive, with [ADR-007](../.agent/skills/domain-model/adr/ADR-007-native-vocabulary-is-generated.md). The extension hard-coded 64 workflow names that Python also listed, in several places of its own; a rename in one place left the others on the old name, the drift behind #71 and #63. The extension now reads them from a generated file, and only this rule keeps that file equal to its owners.
+- **Comply:** change the name in its Python owner, then regenerate the file with `src/bin/factory vocabulary | jq .data > src/extensions/factory-trace/vocabulary.json` and commit both. Never edit the file by hand. Native code reads it only through `vocabulary.ts`.
 
 ## Retired
 

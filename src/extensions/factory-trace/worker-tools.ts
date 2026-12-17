@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { runProgram } from './cli';
+import { dispositions, roles, verdicts, writerLanes } from './vocabulary';
 
 export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unknown, activeDispatch: () => string | undefined,
   submitted?: (path: string, digest: string) => void, readSource?: (path: string) => string) {
@@ -18,9 +19,9 @@ export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unkn
     if (!source) throw new Error('Unknown source ID for this review');
     return source;
   }
-  const reviewer = role === 'reviewer';
+  const reviewer = role === roles.reviewer;
   const fresh = reviewer && process.env.SOFTWARE_FACTORY_REVIEW_MODE === 'fresh';
-  if (!reviewer && !['author', 'planner', 'fixer', 'verifier'].includes(String(role))) throw new Error('Invalid worker role');
+  if (!reviewer && ![...writerLanes, roles.planner].includes(String(role))) throw new Error('Invalid worker role');
   const z = pi.zod;
   const file = z.string().min(1).regex(/^[^-]/);
   const refs = z.array(file.refine(path => !path.startsWith('/') && !path.split('/').includes('..'),
@@ -113,7 +114,7 @@ export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unkn
       return [flag, evidence];
     });
   }
-  const verdict = z.enum(['APPROVED', 'REQUEST_CHANGES', 'BLOCKED']);
+  const verdict = z.enum(verdicts);
   if (fresh) {
     pi.registerTool({
       name: 'factory_submit_verdict', label: 'Submit review verdict',
@@ -138,14 +139,14 @@ export function installWorkerTools(pi: ExtensionAPI, factory: string, role: unkn
     pi.registerTool({
       name: 'factory_submit_outcome', label: 'Submit assignment outcome',
       description: 'For checkpoints retain fresh execution output from scratch_dir, separate from supporting source. Keep working on continuation_required. PARTIAL needs verified changes and a specific handoff; NO_PROGRESS needs diagnostic evidence. Use factory_report_blocker for safety stops.',
-      parameters: z.object({ ...submission, disposition: z.enum(['COMPLETE', 'PARTIAL', 'NO_PROGRESS']).optional(),
+      parameters: z.object({ ...submission, disposition: z.enum(dispositions.outcome).optional(),
         handoff: z.object({ category: z.enum(['dependency_repair', 'resource_limit', 'authorized_pause']),
           reason: text }).strict().optional(),
-      }).strict().refine(p => !p.handoff || p.disposition === 'PARTIAL', 'Handoff requires PARTIAL'),
+      }).strict().refine(p => !p.handoff || p.disposition === dispositions.handoff, `Handoff requires ${dispositions.handoff}`),
       execute(_id, params, signal, _update, ctx) {
         const args = evidence(params);
         if (params.handoff) args.unshift('--handoff', JSON.stringify(params.handoff));
-        if (!params.disposition || params.disposition === 'COMPLETE') {
+        if (!params.disposition || params.disposition === dispositions.complete) {
           if (!args.length && !params.evidence_content) throw new Error('Completion requires evidence');
           return run(ctx.cwd, signal, 'complete', args, params.body, params.evidence_content);
         }

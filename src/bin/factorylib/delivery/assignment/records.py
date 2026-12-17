@@ -7,6 +7,26 @@ import json
 
 from ...core import load_note
 
+# The names of an assignment's records, as templates. `{dispatch}` is the dispatch path and
+# `{outcome}` the outcome path; an outcome or verdict sits beside its round's dispatch.
+OUTCOME = 'outcome.md'
+VERDICT = 'verdict.md'
+LAUNCH_CLAIM = '{dispatch}.launch.json'
+LAUNCH_HOST = '{dispatch}.launch.host.json'
+EXECUTION_EVENT = '{dispatch}.execution.{state}.json'
+SETTLEMENT = '{dispatch}.settled.md'
+CONTINUITY_MARKER = '{dispatch}.continuity.{marker}.json'
+RECEIPT = '{outcome}.receipt.json'
+# A contextual review series: the host observation of a reservation, and the settlement of one of
+# its assignment attempts, which the native review continuation writes and _review_recovery reads.
+REVIEW_HOST = '{reservation}.host.json'
+REVIEW_SETTLEMENT = '{assignment}.{attempt}.settled.json'
+RECORD_NAMES = {
+    'outcome': OUTCOME, 'verdict': VERDICT, 'launch_claim': LAUNCH_CLAIM, 'launch_host': LAUNCH_HOST,
+    'execution_event': EXECUTION_EVENT, 'settlement': SETTLEMENT, 'continuity_marker': CONTINUITY_MARKER,
+    'receipt': RECEIPT, 'review_host': REVIEW_HOST, 'review_settlement': REVIEW_SETTLEMENT,
+}
+
 
 def read_dispatch(path, *, raw=None):
     """A dispatch (`dispatch.md` of a round, or any execution's dispatch): (frontmatter, body)."""

@@ -3,6 +3,7 @@ import { lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, writeFi
 import { dirname, isAbsolute, join } from 'node:path';
 import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import { digest, fingerprint, id, ordinal } from './records';
+import { executionEvent, launchHost, receiptPath, reviewHostPath, reviewSettlementPath, settlementPath } from './vocabulary';
 
 export type ReviewParams = {
   name: string; assignment_id: string; attempt: string; gate: string; round: string; review_scope: string;
@@ -37,7 +38,7 @@ function reserve(path: string, data: unknown) {
   writeFileSync(path, text, { flag: 'wx', mode: 0o600, flush: true });
   return text;
 }
-const settledPath = (dir: string, id: string, attempt: string) => join(dir, `${id}.${attempt}.settled.json`);
+const settledPath = reviewSettlementPath;
 const nextPath = (dir: string, id: string, attempt: string) => join(dir, `${id}.${attempt}.next.json`);
 
 function absent(path: string): boolean {
@@ -108,15 +109,15 @@ function checkPredecessor(root: string, previous: Reservation, a: Assignment) {
     ? sha(fileIn(dir, hostPath(p.host_start))) !== a.preceding_host_digest
     : !a.preceding_retirement_digest || p.host_start !== previous.path || !absent(hostPath(previous.path)) ||
       !absent(closedPath(previous.path)) || !absent(`${previous.path}.invalidated`) ||
-      !absent(`${p.dispatch}.launch.host.json`) || !absent(`${p.dispatch}.execution.active.json`);
+      !absent(launchHost(p.dispatch)) || !absent(executionEvent(p.dispatch, 'active'));
   if (hostChanged ||
       (a.preceding_settlement_digest ? sha(fileIn(dir, receipt)) !== a.preceding_settlement_digest : !absent(receipt))) {
     throw new Error('Contextual predecessor host or settlement changed');
   }
   if (a.preceding_retirement_digest) {
     if (a.restart_from !== previous.path || a.host_start === p.host_start || a.preceding_verdict_digest ||
-        sha(fileIn(root, `${p.dispatch}.settled.md`)) !== a.preceding_retirement_digest ||
-        !absent(p.verdict) || !absent(`${p.verdict}.receipt.json`)) {
+        sha(fileIn(root, settlementPath(p.dispatch))) !== a.preceding_retirement_digest ||
+        !absent(p.verdict) || !absent(receiptPath(p.verdict))) {
       throw new Error('Contextual predecessor retirement or publication changed');
     }
   } else if (!a.preceding_settlement_digest || sha(fileIn(root, p.verdict)) !== a.preceding_verdict_digest) {
@@ -139,7 +140,7 @@ function processInstance(): ProcessInstance {
   return { pid: process.pid, start, scope };
 }
 
-const hostPath = (path: string) => `${path}.host.json`;
+const hostPath = reviewHostPath;
 const closedPath = (path: string) => `${path}.not-submitted.json`;
 
 function reviewHost(start: Reservation) {

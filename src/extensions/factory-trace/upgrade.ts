@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { runProgram } from './cli';
 import { reservedExecution } from './execution';
 import { promptAgent, reserveWorkerPane, startAgent } from './runtime';
+import { components } from './vocabulary';
 
 async function upgrade(factory: string, cwd: string, ...args: string[]) {
   const { stdout, stderr, code } = await runProgram(factory, ['--root', cwd, 'upgrade', ...args],
@@ -51,7 +52,7 @@ export function installUpgrade(pi: ExtensionAPI, factory: string, parentTrace: (
         if (launch.worktree !== plan.worktree || launch.pane !== pane) throw new Error('Ticket startup target changed');
         const environment = {
           XDG_STATE_HOME: process.env.XDG_STATE_HOME || `${process.env.HOME}/.local/state`,
-          SOFTWARE_FACTORY_COMPONENT: 'ticket_orchestrator', SOFTWARE_FACTORY_TRACEPARENT: trace,
+          SOFTWARE_FACTORY_COMPONENT: components.ticket_orchestrator, SOFTWARE_FACTORY_TRACEPARENT: trace,
           SOFTWARE_FACTORY_PARENT_BUILD: process.env.SOFTWARE_FACTORY_BUILD,
           SOFTWARE_FACTORY_PARENT_SOURCE_REVISION: process.env.SOFTWARE_FACTORY_SOURCE_REVISION,
           SOFTWARE_FACTORY_RUN_ID: launch.run, SOFTWARE_FACTORY_TICKET_ID: launch.ticket,

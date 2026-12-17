@@ -2,6 +2,7 @@ import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { runProgram } from './cli';
+import { components, launchClaim, launchHost } from './vocabulary';
 
 function record(path: string) {
   if (!lstatSync(path).isFile()) throw new Error('Unsafe execution record');
@@ -14,7 +15,7 @@ export type Execution = {
 };
 
 export function reservedExecution(dispatch: string): Execution {
-  const claim = record(`${dispatch}.launch.json`);
+  const claim = record(launchClaim(dispatch));
   const { execution_id, generation, outcome } = claim;
   if (claim.dispatch !== dispatch || typeof execution_id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(execution_id) ||
       !Number.isSafeInteger(generation) || generation < 1 || typeof outcome !== 'string' || !isAbsolute(outcome)) {
@@ -35,8 +36,8 @@ export async function executionCommand(factory: string, cwd: string, action: 'ac
 
 // Guard every tool, including shells. A published result does not end an agent's turn.
 export function installExecutionGuard(pi: ExtensionAPI, factory: string, component: string, activeDispatch: () => string | undefined) {
-  const worker = component === 'worker';
-  if (!worker && component !== 'ticket_orchestrator') return;
+  const worker = component === components.worker;
+  if (!worker && component !== components.ticket_orchestrator) return;
   const initial = process.env.SOFTWARE_FACTORY_EXECUTION_DISPATCH;
   if (!initial && !process.env.SOFTWARE_FACTORY_EXECUTION_ID && !process.env.SOFTWARE_FACTORY_EXECUTION_GENERATION &&
       (process.env.SOFTWARE_FACTORY_EXECUTION_PROTOCOL !== '1' || (worker && !process.env.SOFTWARE_FACTORY_DISPATCH))) return;
@@ -58,7 +59,7 @@ export function installExecutionGuard(pi: ExtensionAPI, factory: string, compone
     hold();
     if (!next && (current || path !== initial)) return;
     const binding = reservedExecution(path);
-    const host = record(`${path}.launch.host.json`);
+    const host = record(launchHost(path));
     if ((!host.id && !host.path) || (host.id && host.id !== ctx.sessionManager.getSessionId()) ||
         (host.path && host.path !== ctx.sessionManager.getSessionFile())) return;
     // Only the verified review continuation can advance an existing OMP session.

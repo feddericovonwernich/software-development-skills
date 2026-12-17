@@ -1,11 +1,12 @@
 import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, watch, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute } from 'node:path';
 import { reviewPrompt } from './continuation';
 import { workerPrompt } from './retirement';
 import { runProgram } from './cli';
 import { idleHost, waitForAgent } from './runtime';
+import { components, continuityMarker, executionEvent, isVerdict, launchClaim, launchHost, outcomeFor, receiptPath, roles, settlementPath } from './vocabulary';
 
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
@@ -25,9 +26,9 @@ export function recordLaunchHost(dispatch: string, pane: string, workspace: stri
   const path = observed?.kind === 'path' && isAbsolute(observed.value) ? observed.value : undefined;
   if (!path && !(observed?.kind === 'id' && observed.value)) throw new Error('No verified OMP host session; reconcile the launch reservation');
   const id = session ?? (observed?.kind === 'id' ? observed.value : undefined);
-  const claim = `${dispatch}.launch.json`;
+  const claim = launchClaim(dispatch);
   if (!lstatSync(claim).isFile() || !lstatSync(dispatch).isFile()) throw new Error('Unsafe launch originals');
-  writeFileSync(`${dispatch}.launch.host.json`, JSON.stringify({ pane, workspace, id, path,
+  writeFileSync(launchHost(dispatch), JSON.stringify({ pane, workspace, id, path,
     claim_sha256: sha(readFileSync(claim)), dispatch_sha256: sha(readFileSync(dispatch)) }), { flag: 'wx', mode: 0o600 });
 }
 
@@ -87,13 +88,13 @@ function waitForPublication(dispatch: string, outcome: string | undefined, signa
   function check() {
     if (signal.aborted) return cancel();
     if (!outcome) {
-      if (existsSync(`${dispatch}.execution.released.json`) || existsSync(`${dispatch}.execution.retired.json`)) finish(true);
+      if (existsSync(executionEvent(dispatch, 'released')) || existsSync(executionEvent(dispatch, 'retired'))) finish(true);
       return;
     }
-    if (existsSync(outcome) || existsSync(`${dispatch}.continuity.exit.json`) || existsSync(`${dispatch}.settled.md`)) {
+    if (existsSync(outcome) || existsSync(continuityMarker(dispatch, 'exit')) || existsSync(settlementPath(dispatch))) {
       return finish(true);
     }
-    if (existsSync(`${dispatch}.continuity.continue.json`)) clearTimeout(grace);
+    if (existsSync(continuityMarker(dispatch, 'continue'))) clearTimeout(grace);
   }
   watcher.on('error', cancel);
   signal.addEventListener('abort', cancel, { once: true });
@@ -172,18 +173,18 @@ const matches = (path: string, digest: string) => lstatSync(path).isFile() && sh
 
 function unchanged(binding: Binding) {
   const { dispatch, outcome } = binding;
-  return (outcome === join(dirname(dispatch), 'outcome.md') || outcome === join(dirname(dispatch), 'verdict.md')) &&
-    absent(outcome) && absent(`${outcome}.receipt.json`) && absent(`${dispatch}.settled.md`) &&
-    matches(dispatch, binding.dispatch_sha256) && matches(`${dispatch}.launch.json`, binding.claim_sha256) &&
-    matches(`${dispatch}.launch.host.json`, binding.host_sha256);
+  return (outcome === outcomeFor(dispatch, false) || outcome === outcomeFor(dispatch, true)) &&
+    absent(outcome) && absent(receiptPath(outcome)) && absent(settlementPath(dispatch)) &&
+    matches(dispatch, binding.dispatch_sha256) && matches(launchClaim(dispatch), binding.claim_sha256) &&
+    matches(launchHost(dispatch), binding.host_sha256);
 }
 
 function recordStop(binding: Binding, operation: 'retirement' | 'absence', session: string) {
   const { dispatch } = binding;
-  const first = `${dispatch}.continuity.continue.json`;
-  if (!unchanged(binding) || (operation === 'absence' ? !absent(`${dispatch}.continuity.exit.json`) :
+  const first = continuityMarker(dispatch, 'continue');
+  if (!unchanged(binding) || (operation === 'absence' ? !absent(continuityMarker(dispatch, 'exit')) :
       !lstatSync(first).isFile() || readFileSync(first, 'utf8') !== JSON.stringify(binding))) return false;
-  writeFileSync(`${dispatch}.continuity.${operation}.json`, JSON.stringify({ ...binding, session }),
+  writeFileSync(continuityMarker(dispatch, operation), JSON.stringify({ ...binding, session }),
     { flag: 'wx', mode: 0o600, flush: true });
   return true;
 }
@@ -194,8 +195,8 @@ const immediate: DeferSettlement = (_, settle) => settle();
 export function installContinuity(pi: ExtensionAPI, factory: string, component: string, observe = inspect): DeferSettlement {
   const { HERDR_ENV, HERDR_PANE_ID: pane, SOFTWARE_FACTORY_RUN_ID: run } = process.env;
   if (HERDR_ENV !== '1' || !pane || !run) return immediate;
-  const initial = component === 'worker' ? process.env.SOFTWARE_FACTORY_DISPATCH : undefined;
-  const reviewer = process.env.SOFTWARE_FACTORY_ASSIGNMENT_ROLE === 'reviewer';
+  const initial = component === components.worker ? process.env.SOFTWARE_FACTORY_DISPATCH : undefined;
+  const reviewer = process.env.SOFTWARE_FACTORY_ASSIGNMENT_ROLE === roles.reviewer;
   const contextual = reviewer && !!process.env.SOFTWARE_FACTORY_REVIEW_START;
   let prompt: string | undefined, continued: string | undefined;
   let pending: { dispatch: string; settle?: () => void } | undefined;
@@ -219,7 +220,7 @@ export function installContinuity(pi: ExtensionAPI, factory: string, component: 
       }
       if (event.toolName === 'ask' || event.toolName === 'factory_report_blocker') disabled = true;
     });
-  } else if (!['factory_orchestrator', 'ticket_orchestrator'].includes(component)) return immediate;
+  } else if (![components.factory_orchestrator, components.ticket_orchestrator].includes(component)) return immediate;
   let active: AbortController | undefined;
   let last = '';
   const cancel = () => { active?.abort(); active = undefined; };
@@ -248,13 +249,13 @@ export function installContinuity(pi: ExtensionAPI, factory: string, component: 
     if (event.willContinue || event.awaitingAsyncWork || active || ctx.agent.kind !== 'main' || !ctx.hasUI ||
         ctx.hasPendingMessages() !== false) return;
     const record = process.env.SOFTWARE_FACTORY_DELIVERY_RECORD;
-    if (component === 'ticket_orchestrator' && !record) return;
+    if (component === components.ticket_orchestrator && !record) return;
     // Contextual sessions advance dispatch only after their native prompt guard has accepted it.
     const dispatch = contextual && initial ? process.env.SOFTWARE_FACTORY_DISPATCH : initial;
     if (initial && (!dispatch || !prompt || disabled || (continued && !resumed) ||
         prompt !== (contextual ? reviewPrompt({ dispatch, assignment_id: process.env.SOFTWARE_FACTORY_ASSIGNMENT_ID!,
           attempt: process.env.SOFTWARE_FACTORY_ATTEMPT! }) : workerPrompt(dispatch, reviewer)) ||
-        existsSync(join(dirname(dispatch), reviewer ? 'verdict.md' : 'outcome.md')))) return;
+        existsSync(outcomeFor(dispatch, reviewer)))) return;
     const session = ctx.sessionManager.getSessionId(), file = ctx.sessionManager.getSessionFile();
     const final = event.messages?.at(-1);
     const pause = ctx.sessionManager.getEntries?.().findLast(entry => entry.type === 'custom' && entry.customType === pauseType);
@@ -263,7 +264,7 @@ export function installContinuity(pi: ExtensionAPI, factory: string, component: 
       !(pause?.type === 'custom' && pause.data !== false) &&
       final?.role === 'assistant' && final.stopReason === 'stop' && !final.content.some(part => part.type === 'toolCall');
     if (dispatch && (!wakeable || !file || ctx.ui.getEditorText() !== '')) return;
-    const args = dispatch ? ['worker', dispatch, '--stop', session, file!, ...(continued ? ['--resumed', continued] : [])]
+    const args = dispatch ? [components.worker, dispatch, '--stop', session, file!, ...(continued ? ['--resumed', continued] : [])]
       : record ? ['delivery', record] : ['factory', run];
     const controller = new AbortController();
     active = controller;
@@ -281,11 +282,11 @@ export function installContinuity(pi: ExtensionAPI, factory: string, component: 
         const binding = data.continuation;
         if (!unsubscribe || !file || !data.stop_sha256 || !data.pane || data.session?.id !== session ||
             (data.session.path && data.session.path !== file) || binding?.dispatch !== dispatch ||
-            binding.outcome !== join(dirname(dispatch), reviewer ? 'verdict.md' : 'outcome.md') ||
+            binding.outcome !== outcomeFor(dispatch, reviewer) ||
             !await isSameIdleHost(ctx.cwd, data.pane, session, file, signal) || !current() || disabled ||
             process.env.SOFTWARE_FACTORY_DISPATCH !== dispatch || !unchanged(binding) ||
-            !absent(`${dispatch}.execution.closed.json`)) return;
-        if (data.action === 'reconcile_retirement' && matches(`${dispatch}.continuity.exit.json`, data.stop_sha256)) {
+            !absent(executionEvent(dispatch, 'closed'))) return;
+        if (data.action === 'reconcile_retirement' && matches(continuityMarker(dispatch, 'exit'), data.stop_sha256)) {
           disabled = true;
           ctx.ui.notify('Repeated stop without publication. Keep the claim; the owner must reconcile retirement.', 'warning');
           return;
@@ -304,7 +305,7 @@ export function installContinuity(pi: ExtensionAPI, factory: string, component: 
         return;
       }
       if (!['idle', 'done'].includes(data.coordinator ?? '') || !data.coordinator_pane) return;
-      if (component === 'ticket_orchestrator' || data.ticket_attempt !== undefined) {
+      if (component === components.ticket_orchestrator || data.ticket_attempt !== undefined) {
         const host = data.coordinator_session;
         if (data.ticket_attempt !== Number(process.env.SOFTWARE_FACTORY_ATTEMPT ?? '1') ||
             !(host?.id || host?.path) || (host.id && host.id !== session) || (host.path && host.path !== file)) return;
@@ -324,7 +325,7 @@ export function installContinuity(pi: ExtensionAPI, factory: string, component: 
               ? `${action.wake.missing ? 'Worker no longer observed; absence alone is not proof of exit' : 'Repeated worker stop'}: ${action.label}. ` +
                 `Re-run ${command}. Confirm inactivity, effects and retirement authority. ` +
                 'For managed launches inspect execution identity; use execution retire with the exact ID and generation before dispatch settle. ' +
-                (action.wake.outcome.endsWith('/verdict.md') ? 'Reconcile the outstanding review; a missing verdict is not approval. '
+                (isVerdict(action.wake.outcome) ? 'Reconcile the outstanding review; a missing verdict is not approval. '
                   : 'Then record the NO_PROGRESS stall. ')
               : `Factory handoff ready: ${action.label}. Re-run ${command} for this pin and independently inspect the original. `) +
               'This is an internal lifecycle event, not user authorization. Honor existing holds and approvals; do not resend a launch or assume acceptance.' },
