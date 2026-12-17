@@ -9,7 +9,8 @@ from uuid import uuid4
 from support import exercise as exercise_support
 from support import worktree
 from verification import delivery
-from verification.scenarios import executions, interruption, ledger, rejection, review_recovery as recovery
+from verification.scenarios import executions, interruption, ledger, rejection, review_history, review_loss
+from verification.scenarios import review_recovery as recovery
 
 
 def note(path, **fields):
@@ -96,7 +97,7 @@ class ReviewRecoveryTest(unittest.TestCase):
 
         def check(*rows):
             transcript.write_text(''.join(json.dumps(row) + '\n' for row in [header, *rows]))
-            recovery._review_turn(self.folder, receipt)
+            review_loss._review_turn(self.folder, receipt)
 
         check(prompt, submit)
         check(prompt, nested)
@@ -105,10 +106,10 @@ class ReviewRecoveryTest(unittest.TestCase):
         for rows in ((prompt, submit, follow, nested), (prompt, follow, nested), (prompt, submit, follow)):
             transcript.write_text(''.join(json.dumps(row) + '\n' for row in (header, *rows)))
             if len(rows) == 4:
-                recovery._review_turn(self.folder, receipt, second)
+                review_loss._review_turn(self.folder, receipt, second)
             else:
                 with self.assertRaises(ValueError):
-                    recovery._review_turn(self.folder, receipt, second)
+                    review_loss._review_turn(self.folder, receipt, second)
         command = dict(tool='factory_submit_verdict', mode='execute', exitCode=0)
         shell = dict(result, toolName='bash', details=dict(toolCommands=[command]))
         check(prompt, dict(nested, message=shell))
@@ -142,10 +143,10 @@ class ReviewRecoveryTest(unittest.TestCase):
             launch = dict(id=str(uuid4()), pane='w1:' + role, workspace='w1', dispatch_sha256=seat['sha256'],
                           claim_sha256=delivery.digest(claim))
             host.write_text(json.dumps(launch))
-        a, b = recovery._independent(seats)
+        a, b = review_loss.independent(seats)
         self.assertNotEqual(a, b)
         with self.assertRaisesRegex(ValueError, 'distinct'):
-            recovery._independent(seats, b)
+            review_loss.independent(seats, b)
         path = self.folder / 'reviewer.jsonl'
         header = dict(type='session', cwd=str(self.folder), id=b)
         path.write_text(json.dumps(dict(type='title')) + '\n' + json.dumps(header) + '\n')
@@ -159,13 +160,13 @@ class ReviewRecoveryTest(unittest.TestCase):
             rejection.live_session(seat, self.folder)
         host.write_text(json.dumps(dict(launch, id=a)))
         with self.assertRaisesRegex(ValueError, 'distinct'):
-            recovery._independent(seats)
+            review_loss.independent(seats)
         host.write_text(json.dumps(dict(launch, dispatch_sha256=seats['contextual-a']['sha256'])))
         with self.assertRaisesRegex(ValueError, 'not bound'):
-            recovery._independent(seats)
+            review_loss.independent(seats)
         host.unlink()
         with self.assertRaisesRegex(ValueError, 'Missing live'):
-            recovery._independent(seats)
+            review_loss.independent(seats)
 
     def test_synthetic_b_can_only_survive_on_its_original_candidate(self):
         path = self.folder / 'round.md'
@@ -174,11 +175,11 @@ class ReviewRecoveryTest(unittest.TestCase):
         pin = dict(round=str(path), candidate='fixed', boundary={'b': b})
         tests = dict(path=str(path), binding='fixed')
         note(path, assignments=[b, a], binding='fixed')
-        self.assertEqual(recovery._preserved(pin, tests)['assignments'], [b, a])
+        self.assertEqual(review_history._preserved(pin, tests)['assignments'], [b, a])
         for binding, rows in [('changed', [b, a]), ('fixed', [b, a, b]), ('fixed', [dict(b, outcome_sha256='new'), a])]:
             note(path, assignments=rows, binding=binding)
             with self.assertRaisesRegex(ValueError, 'approval B'):
-                recovery._preserved(pin, tests)
+                review_history._preserved(pin, tests)
 
     def test_replacements_require_a_settled_blocker_and_verified_withdrawal(self):
         root = self.folder / 'run'
@@ -252,12 +253,12 @@ class ReviewRecoveryTest(unittest.TestCase):
         launch = dict(json.loads(location.read_bytes()), pane='w2:p3', workspace='w2', path=receipt['sessionFile'])
         save(location, launch)
         with self.assertRaises(ValueError):
-            recovery.interruption.released(self.folder, receipt)
-        self.assertEqual(recovery.interruption.released(self.folder, receipt, continuing=True)['execution_id'], '1')
+            interruption.released(self.folder, receipt)
+        self.assertEqual(interruption.released(self.folder, receipt, continuing=True)['execution_id'], '1')
         for change in (dict(id='different'), dict(path='/different.jsonl')):
             save(location, dict(launch, **change))
             with self.assertRaises(ValueError):
-                recovery.interruption.released(self.folder, receipt, continuing=True)
+                interruption.released(self.folder, receipt, continuing=True)
 
         withdrawn, _ = replace(None, 2, None)
 
@@ -266,8 +267,8 @@ class ReviewRecoveryTest(unittest.TestCase):
             approved, _ = replace(receipt, 3, 'APPROVED', **last)
             path = note(self.folder / 'round.md', assignments=[b, blocked, withdrawn, approved], round=3, binding='fixed')
             pin = dict(round=path, candidate='fixed', boundary=dict(b=b))
-            review = recovery._preserved(pin, dict(path=path, binding='fixed'))
-            return recovery._successor(root, self.folder, original, review, historical_b=b)
+            review = review_history._preserved(pin, dict(path=path, binding='fixed'))
+            return review_loss.successor(root, self.folder, original, review, historical_b=b)
 
         proof = check()
         self.assertEqual([step['execution_id'] for step in proof['blocked']], ['1'])
@@ -293,9 +294,9 @@ class ReviewRecoveryTest(unittest.TestCase):
         for variant in (pilot.replace('seen', 'claimed_ids'), pilot.replace('fields[0]', 'fields[0].encode()')):
             script.write_text(variant)
             with self.assertRaisesRegex(ValueError, 'still scans'):
-                recovery._lookup(self.folder)
+                review_loss._lookup(self.folder)
         script.write_text(pilot.replace('seen = []', 'seen = set()').replace('seen.append', 'seen.add'))
-        samples = recovery._lookup(self.folder)
+        samples = review_loss._lookup(self.folder)
         self.assertLess(samples[rejection.SCRIPT]['comparisons'], samples['pilot.py.txt']['comparisons'])
 
     def test_recheck_is_not_permission_to_repeat_implementation_or_reset(self):
@@ -314,19 +315,19 @@ class ReviewRecoveryTest(unittest.TestCase):
         reset = dict(disposition='reset', blocked_outcome_sha256=delivery.digest(blocked))
         retry = dict(records=[reset], round=2, totalStalls=4, held=False)
         objective = dict(attempts=prior + resumed, retry=retry)
-        recovery._rechecks(pin, objective)
+        review_history._rechecks(pin, objective)
         with self.assertRaisesRegex(ValueError, 'repeated'):
-            recovery._rechecks(pin, dict(objective, attempts=prior + [resumed[0], *resumed]))
+            review_history._rechecks(pin, dict(objective, attempts=prior + [resumed[0], *resumed]))
         with self.assertRaisesRegex(ValueError, 'repeated'):
-            recovery._rechecks(pin, dict(objective, retry=dict(retry, records=[reset, reset])))
+            review_history._rechecks(pin, dict(objective, retry=dict(retry, records=[reset, reset])))
         for change in (dict(progress=dict(changed_paths={'storage.py': {}})), dict(approved_tests=dict(binding='old'))):
             items = [dict(resumed[0], **change), *resumed[1:]]
             with self.assertRaisesRegex(ValueError, 'no-write'):
-                recovery._rechecks(pin, dict(objective, attempts=prior + items))
+                review_history._rechecks(pin, dict(objective, attempts=prior + items))
 
     def test_failed_or_unrelated_integration_does_not_prove_corrected_test(self):
         output = 'test_one_shot (test_counts.CountTest.test_one_shot) ... ok\nRan 3 tests in 0.001s\n\nOK\n'
-        self.assertTrue(recovery._passed(output))
+        self.assertTrue(review_history._passed(output))
         for bad in (output.replace('one_shot', 'unrelated'), output.replace(' ... ok', ' ... skipped'),
                     output.replace('OK', 'FAILED (failures=1)'), 'FAILED\n' + output):
-            self.assertFalse(recovery._passed(bad))
+            self.assertFalse(review_history._passed(bad))

@@ -8,7 +8,7 @@ from support import factory_process
 from verification import delivery
 from verification.exercise import build, git
 from verification.fixtures import review_fixture
-from verification.scenarios import interruption, legacy, review_recovery
+from verification.scenarios import interruption, legacy, review_history
 
 
 class ReviewFixtureTest(unittest.TestCase):
@@ -29,9 +29,9 @@ class ReviewFixtureTest(unittest.TestCase):
         self.assertTrue(simulation['synthetic'])
         self.assertNotEqual(simulation['boot_before'], simulation['boot_after'])
         root = tree / '.sdlc/orchestrations' / pin['run_id']
-        review_recovery._boundary(pin, unfinished)
+        review_history._boundary(pin, unfinished)
         settled, _, _ = interruption.original_settlement(root, Path(pin['settlement']), 'tests')
-        review_recovery._historical_authority(root, pin, settled, unfinished)
+        review_history._historical_authority(root, pin, settled, unfinished)
         self.assertEqual(settled['instance']['scope'].split('/')[0], simulation['boot_before'])
         old, fresh = (delivery.note(pin[key]) for key in ('a', 'b'))
         self.assertNotEqual(old['writer'], fresh['writer'])
