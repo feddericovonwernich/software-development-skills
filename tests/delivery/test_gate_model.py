@@ -380,8 +380,8 @@ class GateTest(FailureCase):
         self.refuses('invalid_gate', gate.check_round_record, {'record': 'other'}, 'r')
         ref = {'path': 'p'}
         self.assertEqual(gate.superseded_decisions({'renewals': [{'decisions': [ref]}]}), {'p': {'decisions': [ref]}})
-        self.refuses('invalid_gate', gate.check_retries_settled, [{'held': True}], [])
-        self.refuses('invalid_gate', gate.check_retries_settled, [], [{'code': 'x'}])
+        self.refuses('invalid_gate', gate.check_history_settled, [{'held': True}], [])
+        self.refuses('invalid_gate', gate.check_history_settled, [], [{'code': 'x'}])
         self.refuses('invalid_gate', gate.active_route, {'routes': []}, {})
         light = route_event(mode='light')
         self.refuses('invalid_gate', gate.active_route, {'routes': [light]}, {('code', 'ticket'): 1})
@@ -451,9 +451,28 @@ class GateTest(FailureCase):
         self.assertEqual(gate.held_prerequisites(states, [], slot='p1'), {'p2'})
         self.refuses('invalid_gate', gate.held_prerequisites, states, [{'code': 'retry_invalid'}])
 
+    def test_lane_may_proceed_asks_its_dependencies_only_while_held(self):
+        held = [{'prerequisite': 'p1', 'held': True, 'unknown': False}]
+        asked = []
+
+        def dependencies():
+            asked.append(True)
+            yield 'p2'
+            yield 'p1'
+            raise AssertionError('Read past the held dependency')
+
+        gate.check_lane_may_proceed([], [], dependencies)
+        self.assertEqual(asked, [])
+        self.refuses('invalid_gate', gate.check_lane_may_proceed, held, [], dependencies)
+        gate.check_lane_may_proceed(held, [], lambda: iter(['p2']))
+        gate.check_lane_may_proceed(held, [], dependencies, slot='p1')
+
     def test_paths_and_targets(self):
         gate.check_active_path(route_event(), 'full', 'full')
         self.refuses('invalid_gate', gate.check_active_path, route_event(checklist=True), 'full', 'full')
+        # Compared as a boolean, without relying on validate_history to have forced one.
+        gate.check_active_path(route_event(checklist=None), 'full', 'full')
+        gate.check_active_path(route_event(mode='light', checklist=1), 'checklist', 'light')
         keys = [('architecture', 'ticket'), ('tests', 'ticket'), ('code', 'ticket')]
         self.assertEqual(gate.sequence_prefix(keys, ('code', 'ticket')), keys[:2])
         self.refuses('invalid_gate', gate.sequence_prefix, keys, ('final', 'ticket'))
@@ -537,8 +556,8 @@ class ContextualSeriesTest(FailureCase):
         self.refuses('review_held', gate.check_continuation, item, host(), fields, (2, 1), ('a', 1))
 
     def test_series_decisions(self):
-        self.assertEqual(gate.first_route()['used_writers'], [])
-        self.assertNotIn('writer', gate.first_route(registered=True))
+        self.assertEqual(gate.first_route(), dict(action='start', writer='fresh', used_writers=[],
+                                                  reason='First contextual review in the series'))
         previous = {'predecessor_name': 'w1'}
         route = dict(action='replace', writer='fresh', reason='gone')
         nxt = gate.series_decision(route, dict(previous), None, {'dispatch': None}, names={'w1'}, round_number=1,

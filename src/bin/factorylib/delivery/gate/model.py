@@ -889,8 +889,13 @@ def superseded_decisions(brief):
     return {ref['path']: event for event in brief['renewals'] for ref in event['decisions']}
 
 
-def check_retries_settled(states, violations):
-    """Refuse gate checks while a retry is held or the retry ledger is invalid."""
+def check_history_settled(states, violations):
+    """Verifying a gate sequence: is this history settled? (ADR-012)
+
+    Any held retry, including one whose outcome is unknown, and any retry ledger violation, including
+    retry_unknown, leaves it unsettled: refused. Producing asks a different question,
+    check_lane_may_proceed.
+    """
     if any(state['held'] for state in states) or violations:
         _fail('Unresolved or invalid retry ledger')
 
@@ -1061,17 +1066,34 @@ def check_correction_complete(index, event):
 def held_prerequisites(states, violations, slot=None):
     """The prerequisites whose pending retry holds dependent work, refused if the retry ledger is invalid.
 
-    The retry of slot itself holds only while its outcome is unknown; dispatch_slot separately requires
-    the exact non-ambiguous upgrade for this slot.
+    retry_unknown is tolerated: its prerequisite is held instead. The retry of slot itself holds only
+    while its outcome is unknown; dispatch_slot separately requires the exact non-ambiguous upgrade for
+    this slot.
     """
     if any(v['code'] != 'retry_unknown' for v in violations):
         _fail('Invalid retry ledger')
     return {s['prerequisite'] for s in states if s['held'] and (s['unknown'] or s['prerequisite'] != slot)}
 
 
+def check_lane_may_proceed(states, violations, dependencies, slot=None):
+    """Producing in a gate sequence: may this lane proceed? (ADR-012)
+
+    Only its own dependencies matter. A held retry blocks the lane only if a round it depends on has
+    an assignment for that held prerequisite; an unknown retry outcome holds its prerequisite rather
+    than the whole sequence. A ledger violation other than retry_unknown is refused. Verifying asks a
+    different question, check_history_settled.
+
+    dependencies() yields the prerequisites of the assignments in the rounds the lane depends on; it is
+    asked only when some prerequisite is held, and only until one of them is.
+    """
+    held = held_prerequisites(states, violations, slot)
+    if held and any(prerequisite in held for prerequisite in dependencies()):
+        _fail('Resolve the upstream retry before dependent work')
+
+
 def check_active_path(active, mode, review_mode):
     """Refuse a review whose mode or checklist ownership is not the active route's."""
-    if active['mode'] != review_mode or active['checklist'] != (mode == 'checklist'):
+    if active['mode'] != review_mode or bool(active['checklist']) != (mode == 'checklist'):
         _fail('Not the active delivery path')
 
 
@@ -1256,10 +1278,11 @@ def check_continuation(item, host, fields, ordinal, prior_key):
         raise Failure('review_held', 'Continuation differs from the original contextual host or round')
 
 
-def first_route(*, registered=False):
-    """The route of the first contextual review in a series: for a registered dispatch, or for the next one."""
-    if registered:
-        return dict(action='start', reason='First contextual review in the series')
+def first_route():
+    """The route of the first contextual review in a series, for a registered dispatch or for the next one.
+
+    One shape for both (ADR-012): a fresh writer, with no writers used yet.
+    """
     return dict(action='start', writer='fresh', reason='First contextual review in the series', used_writers=[])
 
 
