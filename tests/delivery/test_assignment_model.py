@@ -203,10 +203,27 @@ class LaunchTest(ModelTest):
         with self.refused('invalid_assignment'):
             model.check_launch_identity({**ITEM, 'writer': None})
         claim = {'dispatch': '/d.md', 'outcome': '/o.md', 'assignment': 'a1', 'name': 'w1'}
-        model.check_launch_claim(claim, ITEM)
+        identity = model.launch_identity('/d.md', ITEM)
+        self.assertEqual(identity, claim)
+        self.assertEqual(model.launch_identity('/t.md', {'outcome': '/o.md', 'assignment': 'a1', 'orchestrator': 'o'})['name'], 'o')
+        model.check_launch_claim(claim, identity)
+        with self.refused('launch_claim_invalid', 'Malformed'):
+            model.check_launch_claim([], identity)
         for changed in ({'name': 'w2'}, {'state': 'unknown'}, {'status': 'unknown'}):
             with self.subTest(changed=changed), self.refused('launch_claim_invalid'):
-                model.check_launch_claim({**claim, **changed}, ITEM)
+                model.check_launch_claim({**claim, **changed}, identity)
+
+    def test_every_launch_claim_proves_its_identity(self):
+        # ADR-013: a legacy claim (no execution id) is checked as far as it carries identity. Only a legacy
+        # ticket claim may lack its assignment, which ticket claims never recorded before the protocol.
+        legacy = {'dispatch': '/d.md', 'outcome': '/o.md', 'name': 'w1'}
+        identity = model.launch_identity('/d.md', ITEM)
+        model.check_launch_claim(legacy, identity, ticket=True)
+        for claim, ticket in (({**legacy, 'name': 'other'}, True), ({**legacy, 'outcome': '/x.md'}, True),
+                              ({**legacy, 'assignment': 'a2'}, True), (legacy, False),
+                              ({**legacy, 'generation': 1}, True)):
+            with self.subTest(claim=claim, ticket=ticket), self.refused('launch_claim_invalid', 'differs'):
+                model.check_launch_claim(claim, identity, ticket=ticket)
 
     def test_a_settlement_matches_the_attempt_it_retires(self):
         never = {'never_launched': True, 'claim_sha256': None, 'dispatch_sha256': SHA, 'dispatch': '/d.md',
@@ -275,9 +292,10 @@ class LaunchTest(ModelTest):
             model.require_inactive_writer({'rejected_sha256': SHA}, True, 'b' * 64)
 
     def test_exclusive_writers(self):
-        model.check_writer_ledger({'record': 'r', 'assignments': []}, 'r')
-        with self.refused('invalid_round'):
-            model.check_writer_ledger({'record': 'other', 'assignments': []}, 'r')
+        ledger = {'record': 'r', 'round': 1, 'assignments': [], 'gate': 'code', 'scope': 'ticket'}
+        model.check_writer_ledger(ledger, 'r')
+        with self.refused('invalid_round', 'Malformed writer history'):
+            model.check_writer_ledger({**ledger, 'record': 'other'}, 'r')
         model.check_writer_entry({'role': 'author', 'prerequisite': 'p'})
         with self.refused('invalid_assignment'):
             model.check_writer_entry({'role': 'author'})
@@ -346,11 +364,6 @@ class ExecutionTest(ModelTest):
                 model.execution_binding('/d.md', DISPATCH_FIELDS, SHA, {**CLAIM, **changed}, 'b' * 64, '/w')
 
     def test_launch_protocol(self):
-        model.check_execution_claim({})
-        with self.refused('launch_claim_invalid'):
-            model.check_execution_claim([])
-        with self.refused('launch_claim_invalid'):
-            model.check_execution_claim({'status': 'unknown'})
         self.assertTrue(model.legacy_launch({}, {'dispatch': '/d.md'}))
         self.assertFalse(model.legacy_launch({'reserved': '/r'}, CLAIM))
         with self.refused('execution_invalid'):
@@ -608,10 +621,10 @@ class HandoffTest(ModelTest):
         model.require_outcome_identity({'run': 'u', 'x': 1}, {'run': 'u'})
         with self.refused('outcome_identity'):
             model.require_outcome_identity({'run': 'v'}, {'run': 'u'})
-        model.require_accepted_digest({}, SHA)
-        model.require_accepted_digest({'outcome_sha256': SHA}, SHA)
-        with self.refused('outcome_digest', 'digest changed'):
-            model.require_accepted_digest({'outcome_sha256': 'b' * 64}, SHA)
+        model.require_accepted_digest(None, SHA)
+        model.require_accepted_digest(SHA, SHA)
+        with self.refused('outcome_digest', 'Accepted outcome digest changed'):
+            model.require_accepted_digest('b' * 64, SHA)
         model.require_outcome_status('BLOCKED')
         with self.refused('invalid_outcome'):
             model.require_outcome_status('PARTIAL')
@@ -621,9 +634,13 @@ class HandoffTest(ModelTest):
         self.assertTrue(model.contributes({'gate': 'final', 'scope': 'ticket'}, {'gate': 'code', 'scope': 'cumulative'}))
         self.assertFalse(model.contributes({'gate': 'tests', 'scope': 'ticket'}, {'gate': 'code', 'scope': 'ticket'}))
         ledger = {'record': 'r', 'round': 1, 'assignments': [{}], 'gate': 'code', 'scope': 'ticket'}
-        self.assertTrue(model.writer_ledger_valid(ledger, 'r'))
-        self.assertFalse(model.writer_ledger_valid(ledger, 's'))
-        self.assertFalse(model.writer_ledger_valid({**ledger, 'assignments': ['x']}, 'r'))
+        model.check_writer_ledger(ledger, 'r')
+        # ADR-013: the dispatch surface once accepted a ledger with only its record and list.
+        for changed in ({'record': 's'}, {'assignments': ['x']}, {'round': '1'}, {'gate': None}, {'scope': None}):
+            with self.subTest(changed=changed), self.refused('invalid_round', 'Malformed writer history'):
+                model.check_writer_ledger({**ledger, **changed}, 'r')
+        with self.refused('invalid_round'):
+            model.check_writer_ledger({'record': 'r', 'assignments': []}, 'r')
 
     def test_slice_predecessors(self):
         self.assertIsNone(model.slice_predecessor(['slice-01', 'slice-02'], 'slice-01'))
@@ -700,17 +717,14 @@ class HandoffTest(ModelTest):
             model.require_attestation('w2', None, 'w1', SHA)
         with self.refused('attestation_mismatch'):
             model.require_attestation('w1', 'b' * 64, 'w1', SHA)
-        model.require_unreplaced(None, SHA)
-        model.require_unreplaced(SHA, SHA)
-        with self.refused('outcome_digest', 'cannot be replaced'):
-            model.require_unreplaced('b' * 64, SHA)
 
 
 class EvidenceAndFeedbackTest(ModelTest):
     def test_evidence_digests(self):
-        model.require_evidence_digest(SHA)
-        with self.refused('invalid_digest', '64 lowercase'):
-            model.require_evidence_digest('a' * 63)
+        # ADR-013: evidence and attested digests share one check and one message.
+        model.require_sha256(SHA)
+        with self.refused('invalid_digest', 'Digest must be a lowercase SHA-256'):
+            model.require_sha256('a' * 63)
 
     def test_sanitized_text(self):
         self.assertTrue(model.sanitized('Gate output was truncated'))

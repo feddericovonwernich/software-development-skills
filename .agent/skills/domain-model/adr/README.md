@@ -16,3 +16,4 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-010](ADR-010-planning-identifiers-are-canonical.md): Planning identifiers are canonical
 - [ADR-011](ADR-011-a-gate-round-has-one-approval.md): A gate round has one approval
 - [ADR-012](ADR-012-verifying-and-producing-ask-different-questions.md): Verifying a gate sequence and producing in it ask different questions
+- [ADR-013](ADR-013-a-record-is-valid-by-one-check.md): A record is valid by one check

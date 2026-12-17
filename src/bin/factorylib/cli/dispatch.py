@@ -14,8 +14,8 @@ from ..core import Failure, component, resource
 from ..delivery.assignment import (
     LANES, RETIRABLE_VIOLATIONS, binds_review_token, check_dispatch_binding, check_dispatch_identity, check_launch_claim,
     check_launch_identity, check_launch_state, check_ledger_entry, check_settlement, check_writer_entry,
-    check_writer_ledger, claimed, competing_writer, evidence_roles, implementation, lane_attempt, launch_view,
-    model_seat, needs_approved_inputs, needs_approved_tests, needs_inactive_writer, parse_launch_claim, read_dispatch,
+    check_writer_ledger, claimed, competing_writer, evidence_roles, implementation, lane_attempt, launch_identity,
+    launch_view, model_seat, needs_approved_inputs, needs_approved_tests, needs_inactive_writer, parse_launch_claim, read_dispatch,
     read_outcome, read_settlement, require_after_prerequisites, require_after_tests, require_assignable,
     require_attempt, require_claimed_producer, require_complete_original, require_inactive_writer,
     require_never_launched, require_new_assignment, require_on_route, require_registered_round, require_retirable,
@@ -202,7 +202,7 @@ def _claim(item):
         claim = parse_launch_claim(raw)
     except (UnicodeError, ValueError):
         raise Failure('launch_claim_invalid', 'Malformed launch claim') from None
-    check_launch_claim(claim, item)
+    check_launch_claim(claim, launch_identity(item['dispatch'], item))
     return hashlib.sha256(raw).hexdigest()
 
 

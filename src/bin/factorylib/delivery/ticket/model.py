@@ -585,7 +585,7 @@ def validate_hold_events(events):
 def hold_evidence_path(relative, digest):
     """The run-relative evidence a resolution may cite: independent retained evidence, never the hold ledger."""
     if not isinstance(relative, str) or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
-        raise Failure("invalid_digest", "Evidence SHA-256 must be lowercase hexadecimal")
+        raise Failure("invalid_digest", "Digest must be a lowercase SHA-256")
     parts = relative.split("/")
     if (relative.startswith("/") or not relative or any(part in ("", ".", "..") for part in parts)
             or "evidence" not in parts[:-1] or parts[0] == "holds"):
@@ -787,6 +787,16 @@ def require_dispatch_pin(fields, run, ticket, attempt):
     """Refuse a ticket dispatch whose identity differs from its pinned path."""
     if fields.get('run') != run or fields.get('ticket') != ticket or fields.get('attempt') != attempt:
         raise Failure('dispatch_identity', 'Ticket dispatch identity does not match its pinned path')
+
+
+def ticket_claim(ticket, name, digest):
+    """The launch claim of a ticket attempt: its dispatch identity, attempt and feedback, its owner and digest (ADR-013).
+
+    The first reservation writes it; submission, blocking, continuity and reconciliation expect exactly it.
+    """
+    claim = {key: ticket[key] for key in ('dispatch', 'record', 'outcome', 'assignment', 'attempt', 'feedback')}
+    claim.update(name=name, dispatch_sha256=digest)
+    return claim
 
 
 def launch_claim(data, expected=None):

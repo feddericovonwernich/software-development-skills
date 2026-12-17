@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from . import execution
 from .._layout import layout
 from ..core import Failure, component, result
-from ..delivery.assignment import parse_launch_claim
+from ..delivery.assignment import parse_launch_claim, require_accepted_digest
 from ..delivery.gate import read_round
 from ..delivery.ticket import (
     attempt_number, blocked_reconciliation, check_dispatch_refs, launch_claim, orchestrator, ownership_step,
@@ -18,7 +18,7 @@ from ..delivery.ticket import (
     require_dispatch_identity, require_dispatch_pin, require_distinct_replacement, require_done_ticket, require_markdown,
     require_matched_blocked, require_no_answer_binding, require_orchestrator_name, require_original_owner,
     require_owner_dispatch, require_pinned_ticket_dispatch, require_preserved_refs, require_reconciled_ticket,
-    require_report_fields, require_resumable_status, require_ticket_owner, ticket_dispatch_attempt,
+    require_report_fields, require_resumable_status, require_ticket_owner, ticket_claim, ticket_dispatch_attempt,
     ticket_outcome_matches,
 )
 from ..planning import read_note
@@ -116,8 +116,7 @@ def reconcile_round(args):
             try:
                 metadata = validate_one(path, assignment, attempt)
                 digest = hashlib.sha256(outcome.read_bytes()).hexdigest()
-                if expected is not None and expected != digest:
-                    raise Failure('outcome_digest', 'Accepted outcome digest changed')
+                require_accepted_digest(expected, digest)
                 record_item.update(status='validated_outcome', held=False,
                                    accepted=expected is not None, outcome_status=metadata.get('status', metadata.get('Status')))
             except (Failure, OSError) as exc:
@@ -287,8 +286,7 @@ def reserve_ticket(args):
                 if attempt < args.attempt:
                     execution.require_closed(path)
             worktree = opened['worktree']
-        claim = {key: ticket[key] for key in ('dispatch', 'record', 'outcome', 'assignment', 'attempt', 'feedback')}
-        claim.update(name=ticket['orchestrator'], dispatch_sha256=args.digest)
+        claim = ticket_claim(ticket, ticket['orchestrator'], args.digest)
         ticket.update(execution.reserve(claim, args.digest, worktree))
     return ticket
 
@@ -534,9 +532,7 @@ def _submit_ticket(args):
         ticket = _inspect_ticket(SimpleNamespace(**scope, root=Path(opened['planning_root']),
                                                 worktree=opened['worktree'], attempt=owner['attempt']))
         require_ticket_owner(ticket, owner, env)
-        expected = {key: ticket[key] for key in ('dispatch', 'record', 'outcome', 'attempt', 'assignment')}
-        expected.update(name=owner['owner'], dispatch_sha256=owner['sha256'], feedback=ticket['feedback'])
-        if _launch(ticket['dispatch'], expected) != (True, False):
+        if _launch(ticket['dispatch'], ticket_claim(ticket, owner['owner'], owner['sha256'])) != (True, False):
             raise Failure('launch_claim_invalid', 'Expected the original matching ticket launch claim')
         execution.guard(ticket['dispatch'])
         link = _completed_report(opened, data, owner)

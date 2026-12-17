@@ -18,7 +18,9 @@ from ._publication import receipt_bytes
 from .._records import publish
 from ..core import Failure, component
 from ..delivery.schedule import parse_owner
-from ..delivery.ticket import delivery_state, effects_unknown, offers_wakes, ticket_handoff_state, ticket_state
+from ..delivery.ticket import (
+    delivery_state, effects_unknown, offers_wakes, ticket_claim, ticket_handoff_state, ticket_state,
+)
 from ..delivery.gate import read_round
 from .dispatch import _claim
 from .handoff import _REVIEWERS, _validate
@@ -202,9 +204,7 @@ def _ticket(snapshot, scope, entry, *, review_approvals=None):
     record, dispatch, outcome = (ticket[key] for key in ('record', 'dispatch', 'outcome'))
     data = {key: ticket[key] for key in ('ticket', 'attempt', 'assignment', 'record', 'dispatch', 'outcome')}
     claim = Path(dispatch + '.launch.json')
-    expected = {key: ticket[key] for key in ('dispatch', 'record', 'outcome', 'assignment', 'attempt', 'feedback')}
-    expected.update(name=ticket['orchestrator'], dispatch_sha256=ticket['sha256'])
-    claimed, uncertain = assignment._launch(dispatch, expected)
+    claimed, uncertain = assignment._launch(dispatch, ticket_claim(ticket, ticket['orchestrator'], ticket['sha256']))
     if uncertain:
         return dict(data, state='unknown', reason='Ambiguous ticket launch claim')
     if not claimed:

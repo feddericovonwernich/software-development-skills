@@ -440,12 +440,28 @@ def check_launch_identity(item):
         raise Failure('invalid_assignment', 'Malformed launch identity')
 
 
-def check_launch_claim(claim, item):
-    """Refuse a launch claim whose identity differs from its ledger entry, or whose state is unknown."""
-    expected = {key: item[key] for key in ('dispatch', 'outcome', 'assignment')}
-    expected['name'] = item['writer']
-    if (not isinstance(claim, dict) or any(claim.get(k) != v for k, v in expected.items())
-            or claim.get('state') == 'unknown' or claim.get('status') == 'unknown'):
+def launch_identity(dispatch, fields):
+    """The identity a launch claim of a dispatch carries: dispatch, outcome, assignment and writer name.
+
+    `fields` is a ledger entry or worker dispatch, whose writer is `writer`, or a ticket dispatch, whose
+    writer is its `orchestrator`.
+    """
+    name = fields['orchestrator'] if 'orchestrator' in fields else fields['writer']
+    return dict(dispatch=dispatch, outcome=fields['outcome'], assignment=fields['assignment'], name=name)
+
+
+def check_launch_claim(claim, identity, *, ticket=False):
+    """Refuse a launch claim that is no mapping, whose state is unknown, or whose identity differs (ADR-013).
+
+    `identity` is the dispatch's `launch_identity`. Every reader asks this check, for every claim,
+    legacy included. A ticket claim from before the execution protocol (no execution id or
+    generation) never recorded its assignment, so only there may the assignment be absent.
+    """
+    if not isinstance(claim, dict) or claim.get('state') == 'unknown' or claim.get('status') == 'unknown':
+        raise Failure('launch_claim_invalid', 'Malformed or unknown launch claim')
+    optional = ticket and not {'execution_id', 'generation'}.intersection(claim)
+    if any(claim.get(key) != value for key, value in identity.items()
+           if not (optional and key == 'assignment' and key not in claim)):
         raise Failure('launch_claim_invalid', 'Launch identity differs from the dispatch')
 
 
@@ -540,9 +556,16 @@ def require_inactive_writer(rejection, writer_inactive, digest):
 
 
 def check_writer_ledger(ledger, record):
-    """Refuse a round ledger of another record, or one without an assignment list."""
-    if ledger.get('record') != record or not isinstance(ledger.get('assignments'), list):
-        raise Failure('invalid_round', 'Invalid writer ledger')
+    """Refuse a round ledger of the writer history that belongs to another record or is malformed (ADR-013).
+
+    Every reader asks this one check: the ledger needs its record, an integer round, a gate and scope,
+    and a list of mapping entries.
+    """
+    if (ledger.get('record') != record or type(ledger.get('round')) is not int
+            or not isinstance(ledger.get('assignments'), list)
+            or not isinstance(ledger.get('gate'), str) or not isinstance(ledger.get('scope'), str)
+            or any(not isinstance(item, dict) for item in ledger['assignments'])):
+        raise Failure('invalid_round', 'Malformed writer history')
 
 
 def check_writer_entry(item):
@@ -623,16 +646,11 @@ def execution_binding(dispatch, fields, digest, claim, claim_sha, worktree):
                 execution_id=claim['execution_id'], generation=claim['generation'], worktree=worktree, state='reserved')
 
 
-def check_execution_claim(claim):
-    """Refuse a launch claim that is no mapping, or whose state is unknown."""
-    if not isinstance(claim, dict) or claim.get('state') == 'unknown' or claim.get('status') == 'unknown':
-        raise Failure('launch_claim_invalid', 'Malformed or unknown launch claim')
-
-
 def legacy_launch(events, claim):
     """Whether a launch predates the execution protocol, refusing a managed one missing its reservation or identity.
 
-    `events` are the execution events present, by state.
+    `events` are the execution events present, by state; `claim` has passed `check_launch_claim`, or is
+    empty when no claim exists.
     """
     if not events and not {'execution_id', 'generation'}.intersection(claim):
         return True
@@ -974,9 +992,9 @@ def require_outcome_identity(metadata, identity):
         raise Failure('outcome_identity', 'Outcome identity conflicts with its dispatch')
 
 
-def require_accepted_digest(entry, digest):
-    """Refuse an outcome whose bytes differ from the digest its ledger entry accepted."""
-    if entry.get('outcome_sha256') is not None and entry['outcome_sha256'] != digest:
+def require_accepted_digest(accepted, digest):
+    """Refuse outcome bytes other than the digest already accepted, None when none was (ADR-013)."""
+    if accepted is not None and accepted != digest:
         raise Failure('outcome_digest', 'Accepted outcome digest changed')
 
 
@@ -990,14 +1008,6 @@ def contributes(producer, review):
     """Whether a producer round feeds a review round: same gate and scope, or ticket code and final work feeding code."""
     return ((producer.get('gate'), producer.get('scope')) == (review['gate'], review['scope']) or
             review['gate'] == 'code' and producer.get('scope') == 'ticket' and producer.get('gate') in ('final', 'code'))
-
-
-def writer_ledger_valid(ledger, record):
-    """Whether a round ledger of the writer history belongs to the record and is well formed."""
-    return not (ledger.get('record') != record or type(ledger.get('round')) is not int
-                or not isinstance(ledger.get('assignments'), list)
-                or not isinstance(ledger.get('gate'), str) or not isinstance(ledger.get('scope'), str)
-                or any(not isinstance(item, dict) for item in ledger['assignments']))
 
 
 def slice_predecessor(slices, scope):
@@ -1089,7 +1099,7 @@ def require_latest_round(ledger, fields):
 
 
 def require_sha256(value):
-    """Refuse an attested digest that is not a lowercase SHA-256."""
+    """Refuse a digest that is not a lowercase SHA-256: attested outcomes and retained evidence alike (ADR-013)."""
     if not SHA256.fullmatch(value):
         raise Failure('invalid_digest', 'Digest must be a lowercase SHA-256')
 
@@ -1098,20 +1108,6 @@ def require_attestation(writer, digest, outcome_writer, actual):
     """Refuse an acceptance whose attested writer or digest differs from the outcome."""
     if writer != outcome_writer or (digest is not None and digest != actual):
         raise Failure('attestation_mismatch', 'Attested writer or digest does not match the outcome')
-
-
-def require_unreplaced(old, digest):
-    """Refuse accepting other bytes than an already accepted outcome."""
-    if old is not None and old != digest:
-        raise Failure('outcome_digest', 'Accepted outcome cannot be replaced')
-
-
-# Evidence (cli/evidence.py).
-
-def require_evidence_digest(value):
-    """Refuse an evidence digest that is not 64 lowercase hexadecimal characters."""
-    if not SHA256.fullmatch(value):
-        raise Failure('invalid_digest', 'SHA-256 must be 64 lowercase hexadecimal characters')
 
 
 # Feedback (cli/feedback.py).

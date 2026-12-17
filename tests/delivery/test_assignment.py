@@ -110,9 +110,11 @@ class TicketSubmissionTest(unittest.TestCase):
         fields = json.loads(claim.read_bytes())
         claim.unlink()
         self.submit('launch_claim_invalid')
-        claim.write_text(json.dumps({**fields, 'status': 'unknown'}))
-        self.submit('execution_stale')
-        for extra in ({'state': 'HOLD'}, {'attempt': True}, {'name': 'other'}):
+        # The execution check refuses an unknown or foreign legacy claim before submission reads it (ADR-013).
+        for extra in ({'status': 'unknown'}, {'name': 'other'}):
+            claim.write_text(json.dumps({**fields, **extra}))
+            self.submit('execution_stale')
+        for extra in ({'state': 'HOLD'}, {'attempt': True}):
             claim.write_text(json.dumps({**fields, **extra}))
             self.submit('launch_claim_invalid')
         claim.write_text(json.dumps(fields))

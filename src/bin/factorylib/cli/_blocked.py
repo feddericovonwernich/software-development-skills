@@ -13,7 +13,7 @@ from ..core import Failure, result
 from ..delivery.gate import read_round
 from ..delivery.ticket import (
     blocked_fields, check_blocked_link, read_brief, read_report, read_ticket_outcome, require_current_blocked,
-    require_owner_attempt, require_owner_ticket,
+    require_owner_attempt, require_owner_ticket, ticket_claim,
 )
 from ..planning import read_note
 from .evidence import _reject_symlinks
@@ -73,9 +73,7 @@ def block_ticket(args):
         ticket = _inspect_ticket(SimpleNamespace(**scope, root=Path(opened['planning_root']),
                                                 attempt=args.attempt, worktree=opened['worktree']))
         require_owner_ticket(ticket, owner)
-        expected = {key: ticket[key] for key in ('dispatch', 'record', 'outcome', 'attempt', 'assignment')}
-        expected.update(name=owner['owner'], dispatch_sha256=owner['sha256'])
-        if _launch(ticket['dispatch'], expected) != (True, False):
+        if _launch(ticket['dispatch'], ticket_claim(ticket, owner['owner'], owner['sha256'])) != (True, False):
             raise Failure('launch_claim_invalid', 'Expected the original matching ticket launch claim')
         execution.guard(ticket['dispatch'])
         fields = _fields(ticket, evidence)

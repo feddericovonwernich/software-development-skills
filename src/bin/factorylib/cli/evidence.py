@@ -10,7 +10,7 @@ import tempfile
 from .._layout import layout, verify_retained
 from .._records import producer
 from ..core import Failure
-from ..delivery.assignment import require_evidence_digest
+from ..delivery.assignment import require_sha256
 from ..delivery.gate import read_round, round_matches
 
 
@@ -104,7 +104,7 @@ def _capture(root, directory, source, target=None):
 
 
 def verify(args):
-    require_evidence_digest(args.sha256)
+    require_sha256(args.sha256)
     if args.kind == "verify":
         try:
             return {"kind": "retained-file", **verify_retained(args.root, args.path, args.sha256)}
