@@ -9,9 +9,14 @@ import subprocess
 from .._layout import layout
 from .artifact import check_report_fields, current_report
 from .binding import checkout_entry
-from ..core import Failure, component, result
+from ..core import component, result
 from ..delivery.gate import read_round
-from ..delivery.ticket import parse_closure_manifest, read_brief
+from ..delivery.ticket import (
+    approved_matrix, check_closure_checks, check_renewal_flags, check_slice_proofs, closure_failure,
+    closure_manifest, closure_requirements, closure_route_mode, effects_unknown, final_decisions,
+    parse_closure_manifest, read_brief, require_baseline_classification, require_closure_report, require_narrative,
+    required_checks, reuses_report, verified_rounds,
+)
 from .gate import matches_baseline, renewed, verify
 from .hold import holds_at
 from .review import check_round
@@ -20,7 +25,7 @@ from .ticket import check_planning
 
 
 def fail(message):
-    raise Failure('invalid_closure', message)
+    raise closure_failure(message)
 
 
 def _git(root, *args):
@@ -86,16 +91,14 @@ def inspect_manifest(path, root, ticket=None, ticket_path=None):
         fail('Checkout is not associated with this delivery')
     root = Path(opened['worktree'])
     delivery = Path(opened['delivery_root'])
-    if any(item['state'] == 'unknown' for item in holds_at(delivery)):
+    if effects_unknown(holds_at(delivery)):
         fail('Unresolved external effect hold')
     brief, _ = read_brief(Path(opened['ticket_run']))
     validate_history(brief)
     check_planning(opened, brief, ticket_path)
     report = current_report(opened, brief)
     revision, checks = data.get('revision'), data.get('checks')
-    if (not report or report['status'] != 'COMPLETE' or report.get('revision') != revision or
-            report.get('checks') != checks or report.get('closure_sha256') != hashlib.sha256(raw).hexdigest()):
-        fail('Current completed verification report must bind this closure, revision and checks')
+    require_closure_report(report, revision, checks, hashlib.sha256(raw).hexdigest())
     check_report_fields(report, brief)
     verified = _validate(data, opened, brief)
     if ticket_path and opened['factory_run']:
@@ -109,33 +112,17 @@ def _validate(data, opened, brief, current=None, reports=None):
     root, delivery = Path(opened['worktree']), Path(opened['delivery_root'])
     revision, checks = data.get('revision'), data.get('checks')
     mode = data.get('mode')
-    review_mode = data.get('review_mode') if mode == 'checklist' else mode
-    if review_mode not in ('light', 'full'):
-        fail('Expected light, full or checklist with review_mode')
-    for flag in ('replay_required', 'staged', 'architecture_drift', 'test_correction'):
-        if type(data.get(flag)) is not bool:
-            fail(f'{flag} must be explicitly true or false')
+    review_mode = closure_requirements(data, brief.get('routes'))
     docs = data.get('docs_required', False)
-    if type(docs) is not bool or (mode != 'full' and (docs or data['staged'] or data['architecture_drift'])):
-        fail('Staging, architecture drift and separate documentation require full delivery')
-    active = brief['routes'][-1] if brief.get('routes') else {}
-    if (active.get('docs_required') is not docs or active.get('staged') is not data['staged'] or
-            active.get('replay_required') is not data['replay_required']):
-        fail('Closure requirements differ from the active route')
     baseline = data.get('baseline_revision')
-    required = {'setup', 'behavior'}
-    if data['replay_required']:
-        required.add('replay')
+    required = required_checks(data)
     if mode != 'checklist':
         _commit(root, baseline)
-        required.add('baseline')
-        if data.get('baseline') not in ('red', 'existing') and not (data['staged'] and data.get('baseline') == 'not_applicable'):
-            fail('Invalid implementation baseline classification')
+        require_baseline_classification(data)
     rounds = data.get('rounds')
     if not isinstance(rounds, list) or not rounds:
         fail('Current bound rounds are required')
-    final = ('code', 'cumulative' if data['staged'] else 'ticket') if mode == 'full' else ('final', 'ticket')
-    last = ('documentation', 'ticket') if docs else final
+    final, last = final_decisions(mode, data['staged'], docs)
     selected = {}
     for entry in rounds:
         if not isinstance(entry, dict) or not isinstance(entry.get('path'), str):
@@ -152,75 +139,26 @@ def _validate(data, opened, brief, current=None, reports=None):
         fail('Missing final decision')
     if current is None:
         current = verify(opened, mode, review_mode, last, selected[last]['path'], selected[last].get('binding'))
-    if selected.keys() != current.keys() or final not in current:
-        fail('Expected exactly the current required decisions')
-    verified = []
-    for key, fields in current.items():
-        entry = selected[key]
-        inspection = fields['inspection']
-        inputs = inspection['inputs']
-        if (entry['path'] != fields['path'] or entry.get('manifest') != fields['manifest'] or
-                entry.get('binding') != fields['binding']):
-            fail('Selected round is not the current reviewed original')
-        if key[0] in ('code', 'final') and entry.get('revision') != inputs['revision']:
-            fail('Round revision differs from the reviewed content')
-        verified.append({**entry, 'gate': key[0], 'scope': key[1], 'inspection': inspection})
+    verified = verified_rounds(selected, current, final)
     inputs = current[final]['inspection']['inputs']
-    if mode != 'checklist' and inputs.get('baseline_revision') != baseline:
-        fail('Final review must bind the implementation baseline')
-    if mode == 'full' and not data['staged']:
-        matrix = current['tests', 'ticket']['inspection']['inputs']
-        if matrix['baseline_revision'] != baseline or matrix['proof']['baseline'] != data['baseline']:
-            fail('Approved test baseline differs from final verification')
+    matrix = approved_matrix(data, current, final, baseline)
     _delivery(root, inputs, revision)
     if docs:
         documentation = current[last]['inspection']['inputs']
         _delivery(root, documentation, documentation['revision'])
     evidence = {item['path']: item['sha256'] for item in inputs['evidence']}
-    names = set()
-    if not isinstance(checks, list):
-        fail('Expected final verification checks')
-    for check in checks:
-        if (not isinstance(check, dict) or not isinstance(check.get('name'), str) or not check['name'].strip() or
-                check.get('status') != 'passed' or check.get('revision') != (baseline if check['name'] == 'baseline' else revision)
-                or not isinstance(check.get('evidence'), str) or check['evidence'] not in evidence):
-            fail('Each check must pass on the specified revision with reviewed evidence')
-        if check['name'] == 'baseline':
-            if not matches_baseline(current[final], evidence[check['evidence']], baseline):
-                fail('Baseline evidence belongs to a different revision')
-        else:
-            eligible = 'green' if check['name'] in ('setup', 'behavior') else 'candidate_evidence'
-            if check['evidence'] not in current[final][eligible]:
-                fail(f"{check['name']} must cite the current candidate’s verification evidence")
-        if (check['name'] == 'baseline' and final == ('code', 'ticket') and current[final]['test_boundary']
-                and check['evidence'] != matrix['proof']['baseline_evidence']
-                and check['evidence'] not in current[final]['green']):
-            fail('Use the corrected matrix baseline or a current combined verification observation')
-        names.add(check['name'])
-    if not required <= names:
-        fail('Missing required verification checks')
+    check_closure_checks(checks, baseline=baseline, revision=revision, evidence=evidence, final=final, current=current,
+                         matrix=matrix, required=required,
+                         matches_baseline=lambda digest: matches_baseline(current[final], digest, baseline))
     if data['staged']:
-        slices = current[('tests', 'plan')]['inspection']['inputs']['slices']
-        proofs = data.get('slice_proofs')
-        if data.get('slices') != slices or not isinstance(proofs, dict) or set(proofs) != set(slices):
-            fail('Closure must cover the approved slice plan')
-        previous = baseline
-        for scope in slices:
-            tests = current[('tests', scope)]['inspection']['inputs']
-            code = current[('code', scope)]['inspection']['inputs']
-            if tests['revision'] != previous or proofs[scope] != {**tests['proof'], **code['proof'],
-                                                                'baseline_revision': previous, 'revision': code['revision']}:
-                fail('Slice proof differs from the reviewed baseline and GREEN observations')
-            previous = code['revision']
+        check_slice_proofs(data, current, baseline)
     correction = current[final]['light_correction']
     if correction and 'decisions' not in correction['event']:
         if (not renewed(correction['original'], current[final], correction['event'], checks)
                 or inputs['proof']['baseline'] != data['baseline']):
             fail('Corrected light tests require matching fresh baseline and verification checks')
     renewals = brief['renewals']
-    for flag in ('architecture_drift', 'test_correction'):
-        if data[flag] != any(event[flag] for event in renewals):
-            fail('Drift and correction must match the recorded renewal history')
+    check_renewal_flags(data, renewals)
     expected = []
     for event in renewals:
         for original in event['decisions']:
@@ -269,9 +207,8 @@ def _prepare(args, opened, brief, reports):
     if not brief.get('routes'):
         fail('Record the delivery route before closure')
     route = brief['routes'][-1]
-    mode = 'checklist' if route['checklist'] else route['mode']
-    final = ('code', 'cumulative' if route['staged'] else 'ticket') if mode == 'full' else ('final', 'ticket')
-    last = ('documentation', 'ticket') if route['docs_required'] else final
+    mode = closure_route_mode(route)
+    final, last = final_decisions(mode, route['staged'], route['docs_required'])
     for link in reversed(brief['rounds']):
         fields, _ = read_round(Path(link))
         if (fields.get('gate'), fields.get('scope')) == last:
@@ -280,42 +217,8 @@ def _prepare(args, opened, brief, reports):
     else:
         fail('Missing final decision')
 
-    inputs = {key: entry['inspection']['inputs'] for key, entry in current.items()}
-    revision = inputs[final]['revision']
-    rounds = []
-    for key, entry in current.items():
-        item = {name: entry[name] for name in ('path', 'manifest', 'binding')}
-        if key[0] in ('code', 'final'):
-            item['revision'] = inputs[key]['revision']
-        rounds.append(item)
-    data = dict(record=opened['record'], ticket=opened['ticket'], revision=revision, mode=mode, rounds=rounds)
-    for key in ('staged', 'replay_required', 'docs_required'):
-        data[key] = route[key]
-    for key in ('architecture_drift', 'test_correction'):
-        data[key] = any(event[key] for event in brief['renewals'])
-    data['superseded_rounds'] = [{'path': ref['path'], 'binding': ref['binding']}
-                                 for event in brief['renewals'] for ref in event['decisions']]
-    if mode == 'checklist':
-        data['review_mode'] = route['mode']
-    else:
-        data['baseline_revision'] = inputs[final].get('baseline_revision')
-        if route['staged']:
-            slices = data['slices'] = inputs['tests', 'plan']['slices']
-            data['slice_proofs'] = {}
-            for scope in slices:
-                tests, code = inputs['tests', scope], inputs['code', scope]
-                data['slice_proofs'][scope] = {**tests['proof'], **code['proof'],
-                                               'baseline_revision': tests['revision'], 'revision': code['revision']}
-            data['baseline'] = inputs['tests', slices[0]]['proof']['baseline']
-        elif mode == 'full':
-            data['baseline'] = inputs['tests', 'ticket']['proof']['baseline']
-        else:
-            data['baseline'] = inputs[final].get('proof', {}).get('baseline') or args.baseline
-    if args.baseline and data.get('baseline') != args.baseline:
-        fail('Baseline differs from the approved decision')
-    data['checks'] = [dict(name=name, evidence=path, status='passed',
-                           revision=data.get('baseline_revision') if name == 'baseline' else revision)
-                      for name, path in args.passed]
+    data = closure_manifest(opened['record'], opened['ticket'], route, brief['renewals'], current, args.passed,
+                            args.baseline)
     _validate(data, opened, brief, current, reports)
     return data
 
@@ -330,14 +233,13 @@ def prepare(args):
     opened = layout('open', args.record, '--worktree', args.root)
     root = Path(opened['delivery_root'])
     body = _read_body(args.body)
-    if not body.strip() or body.lstrip('\ufeff \t\n').splitlines()[:1] == ['---']:
-        fail('Supply a verification narrative without frontmatter')
+    require_narrative(body)
     assignment_lock = locked(Path(opened['record']).parent) if opened['factory_run'] else nullcontext()
     with assignment_lock, locked(root):
         brief, _ = read_brief(Path(opened['ticket_run']))
         validate_history(brief)
         owner = _brief_owner(opened, brief)
-        if any(item['state'] == 'unknown' for item in holds_at(root)):
+        if effects_unknown(holds_at(root)):
             fail('Unresolved external effect hold')
         # Replay only linked observations. Publication below requires an exact match
         # for an original left between report creation and the brief update.
@@ -350,9 +252,7 @@ def prepare(args):
         fields = {key: data[key] for key in ('record', 'ticket', 'revision', 'checks')}
         fields.update(run=opened['run'], writer=owner['owner'], status='COMPLETE', closure_sha256=digest)
         links = brief['reports']
-        if (previous and previous.get('closure_sha256') == digest and previous['writer'] == owner['owner']
-                and previous['status'] == 'COMPLETE' and len(links) > owner['after_reports']
-                and links[-1]['after_rounds'] == len(brief['rounds'])):
+        if reuses_report(previous, digest, owner, links, len(brief['rounds'])):
             link = links[-1]
             publish_or_recover(root / link['path'], render(fields, body))
         else:

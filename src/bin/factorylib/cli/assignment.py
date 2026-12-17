@@ -3,7 +3,6 @@
 import hashlib
 import os
 from pathlib import Path
-import re
 import subprocess
 from types import SimpleNamespace
 
@@ -12,7 +11,16 @@ from .._layout import layout
 from ..core import Failure, component, result
 from ..delivery.assignment import parse_launch_claim
 from ..delivery.gate import read_round
-from ..delivery.ticket import read_brief, read_ticket_dispatch, read_ticket_outcome
+from ..delivery.ticket import (
+    attempt_number, blocked_reconciliation, check_dispatch_refs, launch_claim, orchestrator, ownership_step,
+    read_brief, read_ticket_dispatch, read_ticket_outcome, recorded_ownership, require_active_ticket,
+    require_assigned_closure, require_blocked_run, require_completed_report, require_current_scope,
+    require_dispatch_identity, require_dispatch_pin, require_distinct_replacement, require_done_ticket, require_markdown,
+    require_matched_blocked, require_no_answer_binding, require_orchestrator_name, require_original_owner,
+    require_owner_dispatch, require_pinned_ticket_dispatch, require_preserved_refs, require_reconciled_ticket,
+    require_report_fields, require_resumable_status, require_ticket_owner, ticket_dispatch_attempt,
+    ticket_outcome_matches,
+)
 from ..planning import read_note
 from .handoff import validate_one
 from .run import resume_check
@@ -33,12 +41,7 @@ def _factory_paths(factory_run, run, ticket, attempt=1):
     return paths, opened
 
 
-def _orchestrator(fields):
-    writer = component(fields.get('writer'))
-    orchestrator = component(fields.get('orchestrator'))
-    if writer == orchestrator:
-        raise Failure('dispatch_identity', 'Dispatch author and ticket orchestrator must be distinct')
-    return orchestrator
+_orchestrator = orchestrator
 
 
 def _dispatches(factory_run, run, ticket):
@@ -46,19 +49,17 @@ def _dispatches(factory_run, run, ticket):
     directory = Path(paths['record']).parent
     found = []
     for path in directory.iterdir():
-        match = re.fullmatch(r'ticket-dispatch(?:-([0-9]{2,}))?\.md', path.name)
-        if not match:
+        attempt = ticket_dispatch_attempt(path.name)
+        if attempt is None:
             continue
-        attempt = int(match.group(1) or 1)
         expected, _ = _factory_paths(factory_run, run, ticket, attempt)
         if path != Path(expected['dispatch']) or path.is_symlink() or not path.is_file():
             raise Failure('dispatch_invalid', 'Ticket dispatch path is unsafe or inconsistent with layout')
         fields, _ = read_ticket_dispatch(path)
-        if (fields.get('run') != run or fields.get('ticket') != ticket or fields.get('attempt') != attempt):
-            raise Failure('dispatch_identity', 'Ticket dispatch identity does not match its pinned path')
+        require_dispatch_pin(fields, run, ticket, attempt)
         assignment = component(fields.get('assignment'))
-        orchestrator = _orchestrator(fields)
-        found.append((attempt, path, fields, assignment, orchestrator, expected, opened))
+        owner = orchestrator(fields)
+        found.append((attempt, path, fields, assignment, owner, expected, opened))
     return found
 
 
@@ -71,14 +72,7 @@ def _launch(path, expected=None):
     if claim.is_symlink() or not claim.is_file():
         return True, True
     try:
-        data = parse_launch_claim(claim.read_text(encoding='utf-8'))
-        if not isinstance(data, dict) or data.get('state') == 'unknown' or data.get('status') == 'unknown':
-            return True, True
-        if expected is None:
-            return True, False
-        return True, bool(data.keys() - expected.keys() - {'feedback', 'execution_id', 'generation'}) or any(
-            data.get(k) != v or type(data[k]) is not type(v) for k, v in expected.items()
-            if k not in ('assignment', 'attempt', 'dispatch_sha256', 'feedback') or k in data)
+        return True, launch_claim(parse_launch_claim(claim.read_text(encoding='utf-8')), expected)
     except (OSError, UnicodeError, ValueError):
         return True, True
 
@@ -161,8 +155,7 @@ def prepare_ticket(args):
     factory_run = str(schedule.require_owner(args.root))
     run = component(os.environ.get('SOFTWARE_FACTORY_RUN_ID'))
     paths = layout('factory', run, args.ticket, factory_run)
-    if not re.fullmatch(r'[a-z][a-z0-9_-]{0,31}', args.orchestrator):
-        raise Failure('dispatch_identity', 'Expected a valid Herdr orchestrator name')
+    require_orchestrator_name(args.orchestrator)
     readiness = ticket.validate(SimpleNamespace(root=args.root, slug=args.slug, id=args.ticket, allow_pi=args.allow_pi))
     if readiness['violations']:
         return readiness
@@ -194,11 +187,7 @@ def prepare_ticket(args):
 
 def _handoff_body(path):
     from .artifact import _read_body
-    body = _read_body(path)
-    content = body.lstrip('\ufeff \t\n')
-    if not content.strip() or content.splitlines()[0].strip() == '---' or re.search(r'[\x00-\x08\x0b-\x1f\x7f]', body):
-        raise Failure('invalid_body', 'Supply a nonempty Markdown handoff without frontmatter')
-    return body
+    return require_markdown(_read_body(path), 'Supply a nonempty Markdown handoff without frontmatter')
 
 
 def _prepare_replacement(args):
@@ -207,23 +196,15 @@ def _prepare_replacement(args):
     from .artifact import _read_json
     from .round import locked, publish_or_recover
 
-    saved = _read_json(args.reconciliation)
-    prior = saved.get('data') if isinstance(saved, dict) else None
-    if (not isinstance(prior, dict) or saved.get('ok') is not True or saved.get('violations') != []
-            or prior.get('status') != 'matched_outcome' or prior.get('outcome_status') != 'BLOCKED'
-            or prior.get('launch_claim_present') is not True or type(prior.get('attempt')) is not int
-            or not prior.get('dispatch_sha256') or not prior.get('outcome_sha256')):
-        raise Failure('invalid_resume', 'Expected saved reconciliation of a claimed BLOCKED handoff')
+    prior = blocked_reconciliation(_read_json(args.reconciliation))
     body = _handoff_body(args.body)
-    if not re.fullmatch(r'[a-z][a-z0-9_-]{0,31}', args.orchestrator):
-        raise Failure('dispatch_identity', 'Expected a valid Herdr orchestrator name')
+    require_orchestrator_name(args.orchestrator)
 
     with schedule._ownership(args.root) as (owner, _, _):
         run, factory_run = owner['run'], owner['factory_run']
         attempt = _attempt(prior['attempt'] + 1)
         paths, opened = _factory_paths(factory_run, run, args.ticket, attempt)
-        if (prior.get('run'), prior.get('ticket'), prior.get('delivery_record')) != (run, args.ticket, paths['record']):
-            raise Failure('invalid_resume', 'Reconciliation differs from this factory ticket')
+        require_reconciled_ticket(prior, run, args.ticket, paths['record'])
         dispatch = Path(paths['dispatch'])
         with locked(dispatch.parent), locked(Path(opened['delivery_root'])):
             for path in (Path(str(dispatch) + '.launch.json'), Path(paths['outcome'])):
@@ -237,10 +218,8 @@ def _prepare_replacement(args):
                 return selection
             previous = selection['data']['resumed'][args.ticket]
             assignment = f'{args.orchestrator}-{attempt:02}'
-            if (args.orchestrator == previous['orchestrator'] or
-                    any(row[3] == assignment and row[0] != attempt
-                        for row in _dispatches(factory_run, run, args.ticket))):
-                raise Failure('dispatch_identity', 'Expected a distinct replacement assignment and orchestrator')
+            require_distinct_replacement(args.orchestrator, previous, assignment, attempt,
+                                         lambda: _dispatches(factory_run, run, args.ticket))
             fields = {key: previous[key] for key in ('run', 'ticket', 'factory_run', 'record', 'writer',
                                                      'repository', 'branch', 'base')}
             fields.update(attempt=attempt, assignment=assignment, orchestrator=args.orchestrator,
@@ -340,33 +319,24 @@ def _inspect_ticket(args, *, draft_fields=None, locked_owner=None):
         fields, _ = read_ticket_dispatch(dispatch, raw=raw)
     else:
         fields, digest = draft_fields, None
-    orchestrator = _orchestrator(fields)
+    owner = orchestrator(fields)
     assignment = component(fields.get('assignment'))
-    for key in ('branch', 'base'):
-        value = fields.get(key)
-        if (not isinstance(value, str) or not value.strip() or value != value.strip() or
-                any(ord(char) < 32 or ord(char) == 127 for char in value)):
-            raise Failure('dispatch_identity', f'Ticket dispatch requires a valid {key}')
+    check_dispatch_refs(fields)
     identity = {'run': args.run, 'ticket': args.ticket, 'attempt': args.attempt,
                 'factory_run': factory_run, 'record': paths['record'], 'outcome': paths['outcome']}
-    if (type(fields.get('attempt')) is not int or
-            any(fields.get(key) != value for key, value in identity.items()) or
-            ('dispatch' in fields and fields['dispatch'] != paths['dispatch'])):
-        raise Failure('dispatch_identity', 'Ticket dispatch identity does not match its factory paths')
+    require_dispatch_identity(fields, identity, paths['dispatch'])
     repository = fields.get('repository')
     common = _repository(repository)
     if args.attempt > 1:
         original, _ = read_ticket_dispatch(Path(layout('factory', args.run, args.ticket, factory_run)['dispatch']))
-        if any(fields[key] != original.get(key) for key in ('repository', 'branch', 'base')):
-            raise Failure('dispatch_identity', 'Replacement must preserve the original repository, branch and base')
+        require_preserved_refs(fields, original)
         opened = layout('open', paths['record'])
         worktree = opened['worktree']
         if 'answer_binding' in fields:
             from .question import validate_answer_binding
             validate_answer_binding(fields, opened)
     else:
-        if 'answer_binding' in fields:
-            raise Failure('dispatch_identity', 'Only a replacement dispatch can bind an answer')
+        require_no_answer_binding(fields)
         worktree = args.worktree
     from .recovery import check_dispatch
     check_dispatch(planning, fields, launch=getattr(args, 'launch', False), worktree=worktree)
@@ -374,7 +344,7 @@ def _inspect_ticket(args, *, draft_fields=None, locked_owner=None):
         raise Failure('dispatch_identity', 'Delivery checkout belongs to another repository')
     return {**identity, 'dispatch': str(dispatch), 'planning_root': str(planning), 'feedback': paths['feedback'],
             'assignment': assignment, 'sha256': digest,
-            'writer': fields['writer'], 'orchestrator': orchestrator,
+            'writer': fields['writer'], 'orchestrator': owner,
             'repository': repository, 'branch': fields['branch'], 'base': fields['base']}
 
 
@@ -395,19 +365,12 @@ def owner_record(opened, attempt, after_reports, *, historical=False):
 
 def ownership(opened, brief):
     """Validate retained ownership without requiring historical branches to be checked out."""
-    history = brief.get('ownership', [])
-    reports = brief.get('reports', [])
-    if not isinstance(history, list) or not isinstance(reports, list) or not brief.get('owner'):
-        raise Failure('invalid_brief', 'Invalid ownership or report history')
-    if not history:
-        return [{'owner': brief['owner'], 'after_reports': 0}]
+    history, standalone = recorded_ownership(brief)
+    if standalone:
+        return history
     attempt = boundary = 0
     for entry in history:
-        if (not opened['factory_run'] or not isinstance(entry, dict) or type(entry.get('attempt')) is not int
-                or entry['attempt'] <= attempt or type(entry.get('after_reports')) is not int
-                or not boundary <= entry['after_reports'] <= len(reports)):
-            raise Failure('invalid_brief', 'Invalid ownership sequence')
-        attempt, boundary = entry['attempt'], entry['after_reports']
+        attempt, boundary = ownership_step(entry, attempt, boundary, brief.get('reports', []), opened['factory_run'])
         paths = layout('factory', opened['run'], opened['ticket'], opened['factory_run'], '--attempt', attempt)
         path = Path(paths['dispatch'])
         if paths['record'] != opened['record'] or entry.get('dispatch') != str(path) or not path.is_file():
@@ -416,17 +379,11 @@ def ownership(opened, brief):
         if hashlib.sha256(raw).hexdigest() != entry.get('sha256'):
             raise Failure('dispatch_digest', 'Changed ticket ownership dispatch')
         fields, _ = read_ticket_dispatch(path, raw=raw)
-        if (entry.get('owner') != _orchestrator(fields) or fields.get('attempt') != attempt
-                or any(fields.get(k) != opened[k] for k in ('run', 'ticket', 'factory_run', 'record'))
-                or fields.get('outcome') != paths['outcome']):
-            raise Failure('dispatch_identity', 'Ticket ownership conflicts with its assignment')
+        require_owner_dispatch(entry, fields, attempt, opened, paths['outcome'])
         if 'answer_binding' in fields:
-            if attempt == 1:
-                raise Failure('dispatch_identity', 'Only a replacement dispatch can bind an answer')
             from .question import validate_answer_binding
             validate_answer_binding(fields, opened)
-    if history[0]['owner'] != brief['owner'] or history[0]['after_reports'] != 0:
-        raise Failure('invalid_brief', 'Original ticket owner changed')
+    require_original_owner(history, brief)
     return history
 
 
@@ -442,12 +399,9 @@ def reconcile_ticket(args):
         raise Failure('dispatch_digest', 'Planning root or retained dispatch digest differs')
     dispatch_fields, _ = read_ticket_dispatch(dispatch)
     assignment = component(dispatch_fields.get('assignment'))
-    writer = _orchestrator(dispatch_fields)
-    if (dispatch_fields.get('run') != args.run or dispatch_fields.get('ticket') != args.ticket or
-            type(dispatch_fields.get('attempt')) is not int or dispatch_fields['attempt'] != args.attempt or
-            dispatch_fields.get('factory_run') != opened['factory_run'] or
-            dispatch_fields.get('record') != paths['record'] or dispatch_fields.get('outcome') != paths['outcome']):
-        raise Failure('dispatch_identity', 'Ticket dispatch identity does not match its pinned path')
+    writer = orchestrator(dispatch_fields)
+    require_pinned_ticket_dispatch(dispatch_fields, args.run, args.ticket, args.attempt, opened['factory_run'],
+                                   paths['record'], paths['outcome'])
     expected = None
     if getattr(args, 'require_claim', False):
         expected = {'dispatch': str(dispatch), 'record': paths['record'], 'outcome': paths['outcome'],
@@ -475,12 +429,9 @@ def reconcile_ticket(args):
         violations.append({'code': 'outcome_digest', 'message': 'Expected independently retained ticket outcome digest'})
     else:
         outcome_fields, _ = read_ticket_outcome(outcome)
-        outcome_writer = component(outcome_fields.get('writer'))
         identity = {'run': args.run, 'ticket': args.ticket, 'assignment': assignment,
                     'attempt': args.attempt}
-        if (type(outcome_fields.get('attempt')) is not int or outcome_fields.get('status') not in ('COMPLETE', 'BLOCKED')
-                or outcome_fields.get('record', paths['record']) != paths['record']
-                or any(outcome_fields.get(key) != value for key, value in identity.items()) or outcome_writer != writer):
+        if not ticket_outcome_matches(outcome_fields, identity, paths['record'], writer):
             status = 'invalid_outcome'
             violations.append({'code': 'outcome_identity', 'message': 'Ticket outcome conflicts with its dispatch'})
         else:
@@ -494,18 +445,10 @@ def reconcile_ticket(args):
 def _current_scope(opened, owner, replacement=None):
     scope = {k: opened[k] for k in ('factory_run', 'run', 'ticket')}
     attempts = _dispatches(**scope)
-    latest = owner['attempt']
-    if replacement:
-        latest += 1
-        if replacement['attempt'] != latest or replacement['orchestrator'] == owner['owner']:
-            raise Failure('invalid_resume', 'Expected a distinct replacement on the next attempt')
     directory = Path(opened['record']).parent
-    claims = {row[1].name + '.launch.json' for row in attempts}
-    outcomes = {Path(row[5]['outcome']).name for row in attempts if row[0] <= owner['attempt']}
-    if (max((row[0] for row in attempts), default=0) != latest or len({row[3] for row in attempts}) != len(attempts)
-            or any(p.name not in claims for p in directory.glob('ticket-dispatch*.md.launch.json'))
-            or any(p.name not in outcomes for p in directory.glob('outcome-*.md'))):
-        raise Failure('invalid_resume', 'Stale or ambiguous ticket assignment')
+    require_current_scope(attempts, owner, replacement,
+                          [p.name for p in directory.glob('ticket-dispatch*.md.launch.json')],
+                          [p.name for p in directory.glob('outcome-*.md')])
     return scope
 
 
@@ -516,9 +459,7 @@ def active_ticket(opened, owner):
     scope = _current_scope(opened, owner)
     ticket = _inspect_ticket(SimpleNamespace(**scope, root=Path(opened['planning_root']),
                                              worktree=opened['worktree'], attempt=owner['attempt']))
-    if (ticket['sha256'] != owner['sha256'] or ticket['orchestrator'] != owner['owner']
-            or os.path.lexists(ticket['outcome'])):
-        raise Failure('dispatch_identity', 'Reconcile the original ticket outcome and settle outstanding dispatches')
+    require_active_ticket(ticket, owner, os.path.lexists(ticket['outcome']))
     return ticket
 
 
@@ -530,28 +471,13 @@ def blocked_resume(opened, outcome_sha256, *, replacement=None, allow_pi=False, 
     root = Path(opened['planning_root'])
     checked = resume_check(SimpleNamespace(record=opened['record'], root=Path(opened['worktree'])))
     data = checked['data']
-    owner = data['ownership'][-1]
-    report = data['report']
     brief, _ = read_brief(Path(opened['ticket_run']))
-    if (not checked['ok'] or not data['planning'] or not report or report['status'] != 'BLOCKED'
-            or report['writer'] != owner['owner'] or 'attempt' not in owner
-            or len(brief['reports']) <= owner['after_reports']
-            or brief['reports'][-1].get('after_rounds') != len(data['rounds'])
-            or any(a['launchState'] not in ('accepted', 'settled')
-                   for r in data['rounds'] for a in r['assignments'])):
-        raise Failure('invalid_resume', 'Expected a reconciled run with a current owner and BLOCKED report')
+    owner, report = require_blocked_run(checked['ok'], data, brief)
     path = Path(data['planning']['path'])
     raw = path.read_bytes()
     meta, _ = read_note(path, raw=raw)
-    status = meta.get('status')
-    if expected_status is not None and status != expected_status:
-        raise Failure('invalid_resume', 'Scheduling status differs from the pinned planning ticket')
-    if status == 'Ready':
-        if (report.get('preflight_ticket_sha256') != hashlib.sha256(raw).hexdigest()
-                or not report.get('outcome') or any(read_round(Path(p))[0]['gate'] != 'inputs' for p in brief['rounds'])):
-            raise Failure('invalid_resume', 'Expected an unchanged Ready ticket blocked before production')
-    elif status != 'Blocked' or 'preflight_ticket_sha256' in report:
-        raise Failure('invalid_resume', 'Planning status differs from the blocked handoff')
+    require_resumable_status(meta.get('status'), expected_status, report, hashlib.sha256(raw).hexdigest(),
+                             lambda: not any(read_round(Path(p))[0]['gate'] != 'inputs' for p in brief['rounds']))
     validation = validate(SimpleNamespace(root=root, slug=path.parent.parent.name, id=opened['ticket'],
                                           resume=True, allow_pi=allow_pi))
     if not validation['ok'] or validation['data']['path'] != str(path):
@@ -563,11 +489,7 @@ def blocked_resume(opened, outcome_sha256, *, replacement=None, allow_pi=False, 
     prior = _inspect_ticket(args)
     execution.require_closed(prior['dispatch'])
     matched = reconcile_ticket(args)
-    if (not matched['ok'] or not matched['data']['launch_claim_present']
-            or matched['data'].get('outcome_status') != 'BLOCKED'):
-        raise Failure('invalid_resume', 'Expected the original launch claim and matched BLOCKED outcome')
-    if reconciliation is not None and (matched['data'] != reconciliation or 'outcome' not in report):
-        raise Failure('invalid_resume', 'Expected the same reconciled handoff and linked blocked report')
+    require_matched_blocked(matched, reconciliation, report)
     from ._blocked import validate_blocked_link
     validate_blocked_link(opened, prior, brief['reports'][-1], report)
     return prior, checked['judgment_required'] + validation['judgment_required'] + matched['judgment_required']
@@ -579,21 +501,12 @@ def _completed_report(opened, data, owner):
     brief, _ = read_brief(Path(opened['ticket_run']))
     report = data['report']
     links = brief.get('reports', [])
-    if (not report or report['status'] != 'COMPLETE' or report['writer'] != owner['owner']
-            or len(links) <= owner['after_reports'] or links[-1].get('after_rounds') != len(data['rounds'])
-            or not re.fullmatch(r'[0-9a-f]{64}', str(report.get('closure_sha256', '')))
-            or any(a['launchState'] not in ('accepted', 'settled')
-                   for r in data['rounds'] for a in r['assignments'])):
-        raise Failure('invalid_report', 'Expected settled work and a current COMPLETE report; use block-ticket for blockers')
+    require_completed_report(report, owner, links, data['rounds'])
     ticket = read_note(Path(data['planning']['path']))[0] if data['planning'] else {}
-    if ticket.get('status') != 'Done':
-        raise Failure('invalid_ticket', 'Complete the authorized planning ticket transition before submitting')
-    if ticket.get('verificationReportSha256') != links[-1]['sha256']:
-        raise Failure('invalid_report', 'The current report differs from the report that authorized Done')
+    require_done_ticket(ticket, links[-1])
     manifest = Path(opened['delivery_root']) / f"closure-{report['closure_sha256']}.json"
     verified = inspect_manifest(manifest, Path(opened['worktree']))
-    if verified['record'] != opened['record'] or verified['report_sha256'] != links[-1]['sha256']:
-        raise Failure('invalid_report', 'Closure does not match the assigned report')
+    require_assigned_closure(verified, opened['record'], links[-1])
     return links[-1]
 
 
@@ -620,12 +533,7 @@ def _submit_ticket(args):
         scope = _current_scope(opened, owner)
         ticket = _inspect_ticket(SimpleNamespace(**scope, root=Path(opened['planning_root']),
                                                 worktree=opened['worktree'], attempt=owner['attempt']))
-        if (ticket['sha256'] != owner['sha256'] or ticket['orchestrator'] != owner['owner']
-                or env.get('SOFTWARE_FACTORY_WORKER_NAME') != owner['owner']
-                or env.get('SOFTWARE_FACTORY_ASSIGNMENT_ID') != ticket['assignment']
-                or env.get('SOFTWARE_FACTORY_ATTEMPT', '1') != str(owner['attempt'])
-                or env.get('SOFTWARE_FACTORY_DISPATCH', ticket['dispatch']) != ticket['dispatch']):
-            raise Failure('dispatch_identity', 'Expected the active ticket owner, assignment and attempt')
+        require_ticket_owner(ticket, owner, env)
         expected = {key: ticket[key] for key in ('dispatch', 'record', 'outcome', 'attempt', 'assignment')}
         expected.update(name=owner['owner'], dispatch_sha256=owner['sha256'], feedback=ticket['feedback'])
         if _launch(ticket['dispatch'], expected) != (True, False):
@@ -634,9 +542,7 @@ def _submit_ticket(args):
         link = _completed_report(opened, data, owner)
         fields = _fields(ticket, data['report'].get('evidence', []))
         fields.update(status=data['report']['status'], report=str(root / link['path']), report_sha256=link['sha256'])
-        if any(key in data['report'] and (type(data['report'][key]) is not type(value) or data['report'][key] != value)
-               for key, value in fields.items()):
-            raise Failure('invalid_report', 'Report conflicts with the assigned ticket outcome')
+        require_report_fields(data['report'], fields)
         outcome = Path(ticket['outcome'])
         text = render(fields, body)
         try:
@@ -649,14 +555,7 @@ def _submit_ticket(args):
                       'Independently reconcile the original outcome, writer and delivery evidence before acceptance.'])
 
 
-def _attempt(value):
-    try:
-        number = int(value)
-    except (TypeError, ValueError):
-        raise Failure('invalid_attempt', 'Attempt must be a positive integer') from None
-    if number < 1 or number > 999999:
-        raise Failure('invalid_attempt', 'Attempt must be between 1 and 999999')
-    return number
+_attempt = attempt_number
 
 
 def register(parser):

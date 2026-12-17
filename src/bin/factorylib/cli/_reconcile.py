@@ -8,7 +8,10 @@ from . import execution, journal
 from . import continuity
 from .._layout import layout
 from ..core import Failure
-from ..delivery.ticket import read_brief
+from ..delivery.ticket import (
+    classify_writer, handoff_entry, obstructed, owner_entry, read_brief, require_blocked_handoff,
+    require_transferable_delivery, transfer_action, writers_closed,
+)
 
 
 def _history(opened):
@@ -21,28 +24,8 @@ def _history(opened):
     return entries
 
 
-def obstructed(runtime, session):
-    return runtime in ('working', 'blocked') or (runtime == 'unknown' and bool(session))
-
-
 def classify(state, runtime, session, *, never_launched=False, instance=None):
-    if never_launched and state == 'legacy':
-        return 'not_launched'
-    if obstructed(runtime, session):
-        return 'held'
-    if instance is not None:
-        if not (instance == 'live' and runtime in _runtime.SETTLED
-                or instance in ('gone', 'different_boot') and runtime == 'missing'):
-            return 'held'
-    if state in ('released', 'retired'):
-        return state
-    if state != 'legacy':
-        return 'held'
-    if runtime in _runtime.SETTLED or instance == 'gone':
-        return 'observed_inactive'
-    if runtime == 'missing' or runtime == 'unknown' and not session:
-        return 'legacy_unknown'
-    return 'held'
+    return classify_writer(state, runtime, session, _runtime.SETTLED, never_launched=never_launched, instance=instance)
 
 
 def _classifications(opened, workers, writers, current=None):
@@ -62,14 +45,11 @@ def _classifications(opened, workers, writers, current=None):
 
 
 def closed(opened, workers, review_approvals):
-    # A review restart can resolve only its predecessor, never ticket transfer.
-    return all(state != 'held' and (state != 'legacy_unknown' or dispatch in review_approvals)
-               for dispatch, state in _classifications(opened, workers, {}).items())
+    return writers_closed(_classifications(opened, workers, {}), review_approvals)
 
 
 def project(opened, entry, view):
-    if entry.get('handoff', {}).get('outcome_status') != 'BLOCKED' or continuity._questions(entry):
-        raise Failure('execution_held', 'Expected accepted BLOCKED handoff and no unresolved questions')
+    require_blocked_handoff(entry, lambda: continuity._questions(entry))
     dispatch = entry['dispatch']
     expected = {key: entry[key] for key in ('dispatch', 'record', 'outcome', 'assignment', 'attempt', 'feedback', 'dispatch_sha256')}
     expected['name'] = entry['orchestrator']
@@ -79,16 +59,9 @@ def project(opened, entry, view):
     runtime, _, session = _runtime.host(view, dispatch, entry['handoff']['claim_sha256'], opened['worktree'])
     writers = {dispatch: classify(execution.state(dispatch), runtime, session)}
     delivery = continuity._delivery(opened, view, runtime, ticket_attempt=entry['attempt'])
-    if (delivery.get('report_status') != 'BLOCKED' or delivery['violations'] or delivery['pending_retries']):
-        raise Failure('execution_held', 'Reconcile all originals, pending retries and external effects')
-    for row in delivery['workers']:
-        if row['publication'] not in ('accepted', 'retired'):
-            raise Failure('execution_held', 'Unresolved worker publication')
+    require_transferable_delivery(delivery)
     _classifications(opened, delivery['workers'], writers, entry)
-    action = 'hold' if 'held' in writers.values() else 'proceed'
-    if action == 'proceed' and 'legacy_unknown' in writers.values():
-        action = 'request_legacy'
-    return dict(action=action, writers=writers, record=opened['record'])
+    return dict(action=transfer_action(writers), writers=writers, record=opened['record'])
 
 
 def require(opened, entry, view):
@@ -101,19 +74,14 @@ def transfer(opened, attempt):
     history = _history(opened)
     if history is None:  # Original standalone layout, without a managed factory journal.
         return
-    if not 1 <= attempt <= len(history):
-        raise Failure('execution_held', 'No current handoff for this attempt')
-    require(opened, history[attempt - 1], _runtime.snapshot())
+    require(opened, handoff_entry(history, attempt), _runtime.snapshot())
 
 
 def current(opened):
     history = _history(opened) if opened['factory_run'] else None
     brief, _ = read_brief(Path(opened['ticket_run']))
     owner = assignment.ownership(opened, brief)[-1]
-    attempt = owner.get('attempt')
-    if not history or not attempt or len(history) not in (attempt, attempt + 1):
-        raise Failure('execution_held', 'No matching managed delivery owner')
-    return history[attempt - 1]
+    return owner_entry(history, owner.get('attempt'))
 
 
 def validate(opened, entry):

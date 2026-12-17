@@ -592,7 +592,7 @@ class ObjectiveTest(ObjectiveFixture):
     def test_later_stall_after_success_exhausts(self):
         self.strategy('--steps', self.plan())
         self.storage()
-        from factorylib.cli.objective import _demonstrated
+        from factorylib.delivery.ticket import exhaustion_demonstrated as _demonstrated
         state = self.inspect()
         unbound = [r for r in state['retry']['records']
                    if not (r['assignment'] == 'counts-4' and r['disposition'] == 'prepared')]

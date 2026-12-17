@@ -1330,3 +1330,21 @@ def check_inactivity_eligible(decision):
     """Refuse an inactivity decision unless the route awaits confirmation of a settled historical reviewer."""
     if decision['action'] != 'request_decision':
         raise Failure('review_held', 'Only a settled historical reviewer awaiting confirmation is eligible')
+# Moved from cli/objective.py
+def contextual_recommendation(link, fields, seat, route):
+    """The route review resolve will admit for a missing contextual verdict, as a recommendation (ADR-004)."""
+    attempt = seat['attempt'] + 1 if seat else 1
+    action = route['action']
+    if action == 'continue' and fields['round'] <= route['previous_round']:
+        return dict(round=link, action='hold', canBlock=False, reason=(
+            'The original contextual reviewer is settled and live, and a continuation needs a later round. '
+            'Retire its execution to replace it on this round, or continue it in a later round.'))
+    if action in ('start', 'replace', 'continue'):
+        writer = route['predecessor'] if action == 'continue' else None
+        who = (f'with the original contextual writer {writer}' if writer else
+               'with a fresh contextual writer' + (f" (not {', '.join(route['used_writers'])})" if route['used_writers'] else ''))
+        return dict(round=link, action='prepare', canBlock=False, attempt=attempt, writer=writer,
+                    excludeWriters=route['used_writers'] if not writer else [], reason=(
+                        f"{route['reason']}. Prepare contextual-a on this round {who}, then review resolve DISPATCH. "
+                        'Keep the accepted fresh-b verdict.'))
+    return dict(round=link, action=action, canBlock=action == 'request_decision', reason=route['reason'])

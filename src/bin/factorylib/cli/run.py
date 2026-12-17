@@ -4,7 +4,6 @@ from contextlib import nullcontext
 import hashlib
 import os
 from pathlib import Path
-import re
 from types import SimpleNamespace
 
 from . import execution
@@ -12,7 +11,13 @@ from .._layout import layout
 from .._records import publish, render
 from ..core import Failure, component, resource, result
 from ..delivery.assignment import read_dispatch
-from ..delivery.ticket import read_brief, read_ticket_dispatch
+from ..delivery.ticket import (
+    RECOGNIZED_OUTCOMES, accepts_outcome, assigned_attempt, assignment_identity, correction_scope, delivery_access,
+    effects_unknown, initial_ownership, owner_assigned, read_brief, read_ticket_dispatch, require_advancing,
+    require_assigned_owner, require_assigned_record, require_brief_writer, require_independent,
+    require_latest_assignment, require_markdown, require_pinned_brief, require_pinned_run,
+    require_replacement_owner, require_resumable_brief, require_successor_pin, retry_findings,
+)
 from .handoff import _round, check_production_history, retained_inputs, validate_one
 from .dispatch import launch_status, never_launched
 from ..runtime import git
@@ -22,30 +27,18 @@ from .round import check_ordinal, locked, record_decision, replace, route, valid
 
 
 def _access(data, planning, attempt=None):
-    writes = {'ticket': planning['path'] if planning else None}
-    access = {
-        'planning': {'root': data['planning_root'], 'operations': ['project inspect', 'intake validate',
-                     'ticket validate', 'ticket transition'], 'writes': writes},
-        'delivery': {'root': data['worktree'], 'operations': ['run', 'round', 'dispatch', 'artifact', 'binding',
-                     'evidence', 'handoff', 'review', 'gate', 'retry', 'objective', 'continuity', 'hold', 'closure', 'assignment reconcile']},
-    }
+    paths = None
     if data['factory_run']:
-        if os.environ.get('SOFTWARE_FACTORY_COMPONENT') == 'ticket_orchestrator':
-            assigned = os.environ.get('SOFTWARE_FACTORY_ATTEMPT', '1')
-            if attempt and attempt != assigned:
-                raise Failure('dispatch_identity', 'Attempt differs from the ticket dispatch')
-            attempt = assigned
+        attempt = assigned_attempt(os.environ.get('SOFTWARE_FACTORY_COMPONENT'),
+                                   os.environ.get('SOFTWARE_FACTORY_ATTEMPT', '1'), attempt)
         paths = layout('factory', data['run'], data['ticket'], data['factory_run'], '--attempt', attempt or '1')
-        access['planning']['operations'] += ['assignment inspect-ticket', 'question create']
-        access['delivery']['operations'].append('assignment block-ticket')
-        access['dispatch'] = paths['dispatch']
-        access['feedback_root'] = paths['feedback']
-        writes.update(outcome=paths['outcome'], question='question create', feedback=None)
+    access = delivery_access(data, planning, paths)
+    if paths is not None:
         dispatch = Path(paths['dispatch'])
         if dispatch.is_file() and (raw := dispatch.read_bytes()).startswith(b'---'):
             fields, _ = read_ticket_dispatch(dispatch, raw=raw)
             assignment = component(fields.get('assignment'))
-            writes['feedback'] = str(Path(paths['feedback']) / f'{assignment}.md')
+            access['planning']['writes']['feedback'] = str(Path(paths['feedback']) / f'{assignment}.md')
     return {**data, 'access': access}
 
 
@@ -81,16 +74,11 @@ def _brief_body(data, planning, history):
 def init(args):
     from .recovery import check_start
     component(args.owner)
-    assigned = os.environ.get('SOFTWARE_FACTORY_DELIVERY_RECORD')
-    if (os.environ.get('SOFTWARE_FACTORY_COMPONENT') == 'ticket_orchestrator' or assigned) and (
-            not args.record or str(Path(args.record).absolute()) != assigned):
-        raise Failure('dispatch_identity', 'Use run init --record with the assigned delivery record')
+    require_assigned_record(os.environ.get('SOFTWARE_FACTORY_COMPONENT'), os.environ.get('SOFTWARE_FACTORY_DELIVERY_RECORD'),
+                            args.record and str(Path(args.record).absolute()))
     if args.record:
         data = layout('open', str(Path(args.record).absolute()), '--worktree', str(args.root))
-        if data['run'] != args.run or data['ticket'] != args.ticket:
-            raise Failure('invalid_layout', 'Pinned run and ticket must match')
-        if args.factory_run and data['factory_run'] != str(Path(args.factory_run).absolute()):
-            raise Failure('invalid_layout', 'Pinned factory run must match')
+        require_pinned_run(data, args.run, args.ticket, args.factory_run and str(Path(args.factory_run).absolute()))
         adoption = check_start(Path(data['planning_root']), args.ticket, args.run, args.root, data['factory_run'])
     else:
         options = []
@@ -106,8 +94,7 @@ def init(args):
                 ticket = inspect_ticket(SimpleNamespace(root=index.parents[4], worktree=str(args.root),
                                         factory_run=str(index), run=args.run, ticket=args.ticket, attempt=1))
                 _check_launch(ticket)
-                if ticket['orchestrator'] != args.owner:
-                    raise Failure('dispatch_identity', 'Use the assigned ticket orchestrator as owner')
+                require_assigned_owner(ticket['orchestrator'], args.owner)
         if args.planning_root:
             options.extend(['--planning-root', args.planning_root])
         adoption = check_start(index.parents[4] if args.factory_run else Path(args.planning_root or args.root),
@@ -122,14 +109,11 @@ def init(args):
         if first.is_file() and first.read_bytes().startswith(b'---'):
             attempts = _dispatches(data['factory_run'], args.run, args.ticket)
             latest = max(row[0] for row in attempts)
-            history.append(owner_record(data, 1, 0, historical=latest > 1))
-            if latest > 1:
-                history.append(owner_record(data, latest, 0))
-            if history[-1]['owner'] != args.owner:
-                raise Failure('dispatch_identity', 'Use the assigned ticket orchestrator as owner')
+            for attempt, historical in initial_ownership(latest):
+                history.append(owner_record(data, attempt, 0, historical=historical))
+            require_assigned_owner(history[-1]['owner'], args.owner)
             execution.guard(history[-1]['dispatch'])
-    if adoption and not history:
-        raise Failure('invalid_recovery', 'Successor requires a pinned factory assignment')
+    require_successor_pin(adoption, history)
     planning = planning_requirements(data)
     opened = _access(data, planning, str(latest) if history else None)
     body = _brief_body(data, planning, history)
@@ -154,21 +138,17 @@ def handover(args):
         validate_history(brief)
         current_report(opened, brief)
         attempts = _dispatches(opened['factory_run'], opened['run'], opened['ticket'])
-        if args.attempt != max((row[0] for row in attempts), default=0):
-            raise Failure('dispatch_identity', 'Use the latest ticket assignment')
+        require_latest_assignment(args.attempt, max((row[0] for row in attempts), default=0))
         history = brief.get('ownership') or [owner_record(opened, 1, 0, historical=True)]
-        if args.attempt <= history[-1]['attempt']:
-            raise Failure('dispatch_identity', 'Replacement attempt must advance current ownership')
+        require_advancing(args.attempt, history)
         execution.require_closed(history[-1]['dispatch'])
         entry = owner_record(opened, args.attempt, len(brief['reports']))
-        if entry['owner'] != args.owner or entry['sha256'] != args.dispatch_sha256:
-            raise Failure('dispatch_identity', 'Replacement identity, digest or attempt mismatch')
+        require_replacement_owner(entry, args.owner, args.dispatch_sha256)
         for link in brief['rounds']:
             ledger = writer_ledger(link, path.parent, opened['record'])
             for item in ledger['assignments']:
                 execution.require_closed(item['dispatch'])
-                if item.get('writer') == args.owner and not never_launched(item):
-                    raise Failure('review_independence', 'Replacement conflicts with an existing assignment')
+                require_independent(item.get('writer'), args.owner, lambda: never_launched(item))
         from . import _reconcile
         _reconcile.transfer(opened, history[-1]['attempt'])
         brief['ownership'] = [*history, entry]
@@ -191,20 +171,12 @@ def _brief_owner(opened, brief):
     from .assignment import active_ticket, ownership
     owner = ownership(opened, brief)[-1]
     name = component(owner['owner'])
-    env = os.environ
-    role = env.get('SOFTWARE_FACTORY_COMPONENT')
     if opened['factory_run']:
         ticket = active_ticket(opened, owner)
-        if (role != 'ticket_orchestrator' or env.get('SOFTWARE_FACTORY_WORKER_NAME') != name
-                or env.get('SOFTWARE_FACTORY_ASSIGNMENT_ID') != ticket['assignment']
-                or env.get('SOFTWARE_FACTORY_ATTEMPT', '1') != str(owner['attempt'])):
-            raise Failure('dispatch_identity', 'Expected the active ticket owner, assignment and attempt')
+        require_brief_writer(opened, name, owner, os.environ, ticket['assignment'])
         execution.guard(owner['dispatch'])
-    elif (role not in (None, 'factory_orchestrator')
-          or env.get('SOFTWARE_FACTORY_WORKER_NAME') not in (None, '', name)
-          or any(env.get('SOFTWARE_FACTORY_' + key) not in (None, '', opened[field])
-                 for key, field in (('DELIVERY_RECORD', 'record'), ('RUN_ID', 'run'), ('TICKET_ID', 'ticket')))):
-        raise Failure('dispatch_identity', 'Expected the standalone run owner')
+    else:
+        require_brief_writer(opened, name, owner, os.environ)
     return owner
 
 
@@ -212,10 +184,7 @@ def append_brief(args):
     from .artifact import _read_body
     opened = layout('open', args.record, '--worktree', args.root)
     path = Path(opened['ticket_run'])
-    text = _read_body(args.body)
-    content = text.lstrip('\ufeff \t\n')
-    if not content.strip() or re.search(r'[\x00-\x08\x0b-\x1f\x7f]', text) or content.splitlines()[0].strip() == '---':
-        raise Failure('invalid_body', 'Supply nonempty Markdown judgments without frontmatter')
+    text = require_markdown(_read_body(args.body), 'Supply nonempty Markdown judgments without frontmatter')
     # Match replacement publication and handover lock order. Standalone pins live in the delivery root.
     assignment_lock = locked(Path(opened['record']).parent) if opened['factory_run'] else nullcontext()
     with assignment_lock, locked(path.parent):
@@ -223,8 +192,7 @@ def append_brief(args):
             raise Failure('brief_missing', 'Pinned ticket brief is missing or unsafe')
         brief, body = read_brief(path)
         validate_history(brief)
-        if not body.strip() or any(brief.get(k) != opened[k] for k in ('record', 'run', 'ticket')):
-            raise Failure('invalid_brief', 'Brief does not match the delivery pin')
+        require_pinned_brief(brief, opened, body)
         check_planning(opened, brief)
         owner = _brief_owner(opened, brief)
         attempt = owner.get('attempt')
@@ -245,21 +213,16 @@ def set_route(args):
     with locked(path.parent):
         brief, body = read_brief(path)
         validate_history(brief)
-        if any(brief.get(k) != opened[k] for k in ('record', 'run', 'ticket')):
-            raise Failure('invalid_brief', 'Brief does not match the delivery pin')
+        require_pinned_brief(brief, opened)
         check_planning(opened, brief)
         active = route(brief, args.mode, args.checklist, args.reason, staged=args.staged,
                        factory_run=opened['factory_run'], predecessor=args.predecessor,
                        docs_required=args.docs_required, replay_required=args.replay_required)
-        if args.correction_scope is not None and not args.test_correction:
-            raise Failure('invalid_route', 'Use --correction-scope only with --test-correction')
+        scope = correction_scope(args.test_correction, args.correction_scope, active['staged'])
         if args.architecture_drift or args.test_correction:
             from .gate import affected_decisions
             from .artifact import current_report
             current_report(opened, brief)
-            scope = args.correction_scope
-            if args.test_correction and scope is None and not active['staged']:
-                scope = 'ticket'
             affected = affected_decisions(opened, active, args.architecture_drift, scope, args.test_correction)
             brief['renewals'].append({'reason': args.reason, 'architecture_drift': args.architecture_drift,
                                       'test_correction': args.test_correction, 'correction_scope': scope, 'decisions': affected,
@@ -289,10 +252,11 @@ def _retry_status(root, judgments, violations):
                 with _lock(path):
                     records = _records(path, path.name)
                 state = _state(records)
-                if state['unknown']:
-                    violations.append({'code': 'retry_unknown', 'message': f'Unresolved unknown retry state: {path.name}'})
-                if state['haltEquivalent']:
-                    judgments.append(f'Confirm a materially different action or resolution for {path.name}')
+                violation, judgment = retry_findings(path.name, state)
+                if violation:
+                    violations.append(violation)
+                if judgment:
+                    judgments.append(judgment)
                 states.append({'prerequisite': path.name, **state})
             except Failure as exc:
                 violations.append({'code': 'retry_invalid', 'message': str(exc)})
@@ -313,9 +277,7 @@ def resume_check(args):
     history = ownership(opened, fields)
     latest, prior, ledgers = {}, {}, {}
     accepted = {}
-    if (fields.get('record') != record or fields.get('run') != opened['run'] or
-            fields.get('ticket') != opened['ticket'] or not isinstance(fields.get('rounds'), list)):
-        raise Failure('brief_invalid', 'Ticket brief does not match the pinned run')
+    require_resumable_brief(fields, record, opened)
 
     violations, judgments, checked_rounds = [], [], []
     rounds_seen = set()
@@ -359,9 +321,7 @@ def resume_check(args):
             dispatch = Path(role_paths['dispatch'])
             outcome = Path(role_paths['outcome'])
             digest = item.get('sha256')
-            if (not isinstance(assignment, str) or not isinstance(writer, str) or type(attempt) is not int or
-                    item.get('dispatch') != str(dispatch) or item.get('outcome') != str(outcome) or
-                    not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest)):
+            if not assignment_identity(item, str(dispatch), str(outcome)):
                 violations.append({'code': 'assignment_identity', 'message': 'Assignment paths or identity are invalid'})
                 continue
             if dispatch.is_symlink() or not dispatch.is_file() or hashlib.sha256(dispatch.read_bytes()).hexdigest() != digest:
@@ -382,8 +342,7 @@ def resume_check(args):
                 check_production_history(dispatch_fields, ledgers, root)
                 # validate_one checks the receipt after the original outcome violations.
                 launch_state = launch_status(item, validating_handoff=True)
-                if any(writer == entry['owner'] for entry in history) and not never_launched(item):
-                    raise Failure('review_independence', 'Ticket orchestrator assigned to a handoff')
+                owner_assigned(writer, history, lambda: never_launched(item))
             except Failure as exc:
                 launch_state = 'unknown'
                 violations.append({'code': exc.code, 'message': str(exc)})
@@ -409,9 +368,9 @@ def resume_check(args):
                     if expected is None and reference not in frozen:
                         judgments.append(f"Bind the original outcome digest for {assignment}")
                     status = outcome_fields.get('status', outcome_fields.get('Status'))
-                    if expected == actual and status == 'COMPLETE' and role in ('author', 'fixer', 'verifier'):
+                    if accepts_outcome(expected, actual, status, role):
                         accepted[str(outcome)] = actual
-                    if status not in ('COMPLETE', 'BLOCKED', 'APPROVED', 'REQUEST_CHANGES'):
+                    if status not in RECOGNIZED_OUTCOMES:
                         judgments.append(f"Assess unrecognized or missing outcome status for {assignment}")
             checked_assignments.append({'assignment': assignment, 'attempt': attempt,
                                         'dispatch': str(dispatch), 'outcome': str(outcome),
@@ -422,7 +381,7 @@ def resume_check(args):
     from .hold import holds_at
     report = current_report(opened, fields)
     holds = holds_at(root)
-    if any(item['state'] == 'unknown' for item in holds):
+    if effects_unknown(holds):
         violations.append({'code': 'effect_unknown', 'message': 'Reconcile unresolved external effects'})
     retries = _retry_status(root, judgments, violations)
     return result({'record': record, 'rounds': checked_rounds, 'retries': retries, 'holds': holds, 'report': report,

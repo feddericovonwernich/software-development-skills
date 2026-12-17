@@ -11,47 +11,31 @@ from .._layout import layout
 from .._records import render
 from .artifact import _read_json, current_report
 from ..core import Failure, component, result
-from ..delivery.ticket import read_brief, read_journal, read_ticket_dispatch, read_ticket_outcome
+from ..delivery.ticket import (
+    check_pin, handoff_digest, journal_attempt, journal_histories, legacy_journal, pin_appends, read_brief, read_journal,
+    read_ticket_dispatch, read_ticket_outcome, require_claimed_handoff, require_current_pin, require_next_attempt,
+    require_owner_report, require_replacement_resume, require_same_handoff, saved_attempt,
+)
 from .round import locked, replace
 from .schedule import _ownership
 
 
 def _saved(path):
-    saved = _read_json(path)
-    if (not isinstance(saved, dict) or saved.get('ok') is not True or saved.get('violations') != []
-            or not isinstance(saved.get('data'), dict) or type(saved['data'].get('attempt')) is not int):
-        raise Failure('invalid_journal_input', 'Expected a saved successful factory result for one attempt')
-    return saved['data']
+    return saved_attempt(_read_json(path))
 
 
 def _open(path, owner, *, allow_legacy=False):
     if not path.is_file() or path.stat().st_nlink != 1:
         raise Failure('invalid_journal', 'Expected a single coordinator journal; never recreate a missing index')
     raw = path.read_bytes()
-    if allow_legacy and raw.partition(b'\n')[0].strip() in (b'# Factory run', b'round-first-v1', b'Layout: round-first-v1'):
+    if allow_legacy and legacy_journal(raw):
         return None
     fields, body = read_journal(path, raw=raw)
-    if (fields.get('journal') != 'factory-v1' or fields.get('run') != owner['run']
-            or fields.get('factory_run') != str(path) or not body.strip() or not isinstance(fields.get('attempts'), list)):
-        raise Failure('invalid_journal', 'Not this run’s managed journal; preserve prior indexes unchanged')
-    histories = {}
-    for entry in fields['attempts']:
-        if not isinstance(entry, dict):
-            raise Failure('invalid_journal', 'Expected a dispatch pin')
-        ticket = component(entry.get('ticket'))
-        history = histories.setdefault(ticket, [])
-        if (type(entry.get('attempt')) is not int or entry['attempt'] != len(history) + 1
-                or not entry.get('dispatch_sha256') or not isinstance(entry.get('handoff', {}), dict)
-                or 'handoff' in entry and not entry['handoff'].get('outcome_sha256')
-                or history and history[-1].get('handoff', {}).get('outcome_status') != 'BLOCKED'):
-            raise Failure('invalid_journal', 'Conflicting or incomplete attempt history')
-        history.append(entry)
-    return fields, body, histories
+    return fields, body, journal_histories(fields, body, owner['run'], str(path))
 
 
 def _pin(scope, saved, history):
-    if scope.attempt not in (len(history), len(history) + 1):
-        raise Failure('journal_conflict', 'Expected the next attempt or an exact retry')
+    require_next_attempt(scope.attempt, history)
     ticket = assignment.inspect_ticket(scope)
     if saved != ticket:
         raise Failure('dispatch_digest', 'Dispatch differs from the saved preparation result')
@@ -60,10 +44,8 @@ def _pin(scope, saved, history):
         raise Failure('launch_conflict', 'Pin before reservation or launch; reconcile existing work')
     if scope.attempt > 1:
         previous = history[scope.attempt - 2]
-        prior = previous.get('handoff', {})
-        if (prior.get('outcome_status') != 'BLOCKED' or previous.get('orchestrator') == ticket['orchestrator']
-                or read_ticket_dispatch(Path(ticket['dispatch']))[0].get('resume_outcome_sha256') != prior['outcome_sha256']):
-            raise Failure('invalid_resume', 'Replacement requires the next attempt on the accepted BLOCKED original')
+        prior = require_replacement_resume(
+            previous, ticket, lambda: read_ticket_dispatch(Path(ticket['dispatch']))[0].get('resume_outcome_sha256'))
         prior_scope = SimpleNamespace(**vars(scope))
         prior_scope.attempt = previous['attempt']
         opened = layout('open', ticket['record'])
@@ -82,18 +64,11 @@ def _reconcile(scope, entry, digest):
     if not checked['ok']:
         error = checked['violations'][0]
         raise Failure(error['code'], error['message'])
-    if (not digest or data['status'] != 'matched_outcome' or not data['launch_claim_present']
-            or data['writer'] != entry.get('orchestrator') or data['delivery_record'] != entry.get('record')
-            or any(data[key] != entry.get(key) for key in ('assignment', 'dispatch', 'outcome'))):
-        raise Failure('journal_conflict', 'Expected the claimed handoff for the pinned assignment')
+    require_claimed_handoff(data, entry, digest)
     return checked
 
 
-def _check_pin(ticket, entry):
-    pin = dict(ticket)
-    pin['dispatch_sha256'] = pin.pop('sha256')
-    if pin != {key: value for key, value in entry.items() if key != 'handoff'}:
-        raise Failure('dispatch_digest', 'Dispatch differs from the journal pin')
+_check_pin = check_pin
 
 
 def _check_launch(ticket):
@@ -102,8 +77,7 @@ def _check_launch(ticket):
     if journal is None:
         return
     history = journal[2].get(ticket['ticket'], [])
-    if len(history) != ticket['attempt'] or 'handoff' in history[-1]:
-        raise Failure('journal_conflict', 'Launch requires the current unsettled dispatch pin')
+    require_current_pin(history, ticket['attempt'])
     _check_pin(ticket, history[-1])
 
 
@@ -125,10 +99,7 @@ def _handoff(scope, entry, opened, digest, *, replacement=None):
     brief, _ = read_brief(brief_path, raw=brief_raw)
     report = current_report(opened, brief)
     owner = assignment.ownership(opened, brief)[-1]
-    if (not report or owner.get('attempt') != scope.attempt or owner.get('sha256') != entry['dispatch_sha256']
-            or len(brief['reports']) <= owner['after_reports'] or report['status'] != data['outcome_status']
-            or brief['reports'][-1].get('after_rounds') != len(brief['rounds']) or not narrative.strip()):
-        raise Failure('invalid_report', 'Expected the active owner’s current linked verification report')
+    require_owner_report(report, owner, scope.attempt, entry, brief, data['outcome_status'], narrative)
     assignment._current_scope(opened, owner, replacement)
     link = brief['reports'][-1]
     expected = _fields(ticket, report.get('evidence', []))
@@ -143,8 +114,7 @@ def _handoff(scope, entry, opened, digest, *, replacement=None):
                  delivery_root=opened['delivery_root'], ticket_run=opened['ticket_run'], worktree=opened['worktree'],
                  record_sha256=hashlib.sha256(Path(opened['record']).read_bytes()).hexdigest(),
                  ticket_run_sha256=hashlib.sha256(brief_raw).hexdigest())
-    if 'handoff' in entry and entry['handoff'] != links:
-        raise Failure('journal_conflict', 'Accepted handoff changed')
+    require_same_handoff(entry, links)
     return checked, links, narrative
 
 
@@ -176,33 +146,19 @@ def _journal(args):
         saved = _saved(args.source) if args.action in ('pin', 'accept') else vars(args)
         ticket = component(saved.get('ticket'))
         history = histories.get(ticket, [])
-        attempt = len(history) if saved['attempt'] is None else assignment._attempt(saved['attempt'])
-        if not attempt:
-            raise Failure('journal_conflict', 'No retained dispatch for this ticket')
+        attempt = journal_attempt(history, saved['attempt'])
         scope = SimpleNamespace(root=args.root, factory_run=str(path), run=owner['run'], ticket=ticket,
                                 attempt=attempt, worktree=None)
         paths = layout('factory', scope.run, ticket, path, '--attempt', attempt)
         with locked(Path(paths['record']).parent):
             if args.action == 'pin':
                 pin = _pin(scope, saved, history)
-                if len(history) == attempt:
-                    if history[-1] != pin:
-                        raise Failure('journal_conflict', 'Cannot replace a dispatch pin')
-                else:
+                if pin_appends(history, attempt, pin):
                     fields['attempts'].append(pin)
                     replace(path, fields, body)
                 return pin
 
-            if len(history) != attempt:
-                raise Failure('journal_conflict', 'Expected the current pinned attempt')
-            entry = history[-1]
-            digest = entry.get('handoff', {}).get('outcome_sha256')
-            if args.action == 'accept':
-                if not saved.get('outcome_sha256'):
-                    raise Failure('invalid_journal_input', 'Supply the saved independent inspection')
-                digest = saved['outcome_sha256']
-            elif args.action == 'reconcile' and not digest:
-                raise Failure('journal_conflict', 'No accepted outcome to reconcile')
+            entry, digest = handoff_digest(args.action, history, attempt, saved)
             opened = layout('open', paths['record'])
             with locked(Path(opened['delivery_root'])):
                 checked, links, narrative = _handoff(scope, entry, opened, digest)

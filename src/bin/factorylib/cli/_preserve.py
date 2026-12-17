@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 
 from ..core import Failure, component
-from ..delivery.ticket import read_brief
+from ..delivery.ticket import excluded, read_brief
 from ..runtime import git, paths
 from . import hold
 
@@ -129,14 +129,7 @@ def _inspect(common, worktree, run, ticket):
 
 
 def _excluded(path):
-    for part in path.parts:
-        name = part.lower()
-        if (name in {'.git', '.sdlc', '.software-factory', '.omp', '.agents', '.aws', '.ssh', '.npmrc', '.netrc', '.pypirc',
-                     '.git-credentials', 'id_rsa', 'id_ed25519'} or
-                name.startswith(('.env', 'secret', 'credential')) or
-                name.endswith(('.env', '.pem', '.key', '.p12', '.pfx'))):
-            return True
-    return False
+    return excluded(path.parts)
 
 
 def _tree(root):

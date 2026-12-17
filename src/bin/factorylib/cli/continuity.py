@@ -18,6 +18,7 @@ from ._publication import receipt_bytes
 from .._records import publish
 from ..core import Failure, component
 from ..delivery.schedule import parse_owner
+from ..delivery.ticket import delivery_state, effects_unknown, offers_wakes, ticket_handoff_state, ticket_state
 from ..delivery.gate import read_round
 from .dispatch import _claim
 from .handoff import _REVIEWERS, _validate
@@ -178,20 +179,8 @@ def _delivery(opened, snapshot, coordinator, pending=(), *, ticket_attempt=None,
     workers = data['workers']
     report = checked['data']['report']
     data['report_status'] = report['status'] if report else None
-    if pending or 'effect_unknown' in violations or coordinator == 'blocked' or any(w['state'] == 'blocked' for w in workers):
-        state = 'blocked'
-    elif violations - {'outcome_missing', 'incomplete_publication'} or any(w['state'] == 'unknown' for w in workers):
-        state = 'unknown'
-    elif any(w.get('action') for w in workers):
-        state = 'attention'
-    elif any(w['state'] == 'working' for w in workers):
-        state = 'waiting'
-    elif coordinator == 'working':
-        state = 'working'
-    else:
-        state = 'idle' if coordinator in _SETTLED else coordinator
-    if (state != 'attention' or coordinator not in _SETTLED
-            or any(w['state'] in ('interrupted', 'missing') for w in workers)):
+    state = delivery_state(pending, violations, coordinator, workers, _SETTLED)
+    if not offers_wakes(state, coordinator, workers, _SETTLED):
         for worker in workers:
             worker.pop('wake', None)
     if state == 'attention' and coordinator in _SETTLED and ticket_attempt is not None:
@@ -232,13 +221,13 @@ def _ticket(snapshot, scope, entry, *, review_approvals=None):
         accepted = entry.get('handoff')
         _, links, _ = journal._handoff(scope, entry, opened, accepted['outcome_sha256'] if accepted else None)
         status = links['outcome_status']
-        data.update(state=('done' if status == 'COMPLETE' else 'blocked') if accepted else 'handoff_ready',
-                    outcome_status=status, action=None if accepted else 'inspect_ticket_handoff')
+        state, action = ticket_handoff_state(accepted, status)
+        data.update(state=state, outcome_status=status, action=action)
         if not accepted and data['execution_state'] not in ('legacy', 'released', 'retired'):
             return dict(data, state='waiting', action='await_release')
         if not accepted and status == 'COMPLETE' and coordinator in _SETTLED and not _questions(ticket):
             from .hold import holds_at
-            if not any(hold['state'] == 'unknown' for hold in holds_at(Path(opened['delivery_root']))):
+            if not effects_unknown(holds_at(Path(opened['delivery_root']))):
                 _wake(data, links['report'], links['outcome_sha256'], links['report_sha256'])
         return data
     if 'handoff' in entry:
@@ -249,12 +238,8 @@ def _ticket(snapshot, scope, entry, *, review_approvals=None):
     pending = _questions(ticket)
     delivery = _delivery(opened, snapshot, coordinator, pending, ticket_attempt=scope.attempt, review_approvals=review_approvals)
     data['delivery'] = delivery
-    state = delivery['state']
-    if state in ('blocked', 'waiting', 'unknown') or coordinator in ('blocked', 'working', 'unknown'):
-        return dict(data, state=state if state in ('blocked', 'waiting', 'unknown') else coordinator)
-    if coordinator in (*_SETTLED, 'missing'):
-        return dict(data, state='interrupted' if coordinator == 'missing' else 'idle', action='reconcile_same_pin')
-    return dict(data, state='unknown')
+    state, action = ticket_state(delivery['state'], coordinator, _SETTLED)
+    return dict(data, state=state) if action is None else dict(data, state=state, action=action)
 
 
 def _factory(args, snapshot):

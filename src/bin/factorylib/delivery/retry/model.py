@@ -291,3 +291,56 @@ def reset_event(state, sequence, request, approval):
     """The reset record that applies an approved request at this ledger sequence."""
     return dict(reset_binding(state), disposition='reset', sequence=sequence,
                 objective_history=True, request=request, approval=approval)
+# Moved from cli/objective.py
+def attempt_settlement(records, latest):
+    """The ledger record that settles an objective's latest attempt, as its disposition requires, or None."""
+    for r in reversed(records):
+        if r['disposition'] == 'reset' or (r['assignment'], r['attempt']) != (latest['assignment'], latest['attempt']):
+            continue
+        if latest['disposition'] == 'IMPEDIMENT':
+            return r if r['disposition'] == 'resolved' and r.get('reason') and r.get('expected') else None
+        if latest['disposition'] == 'NO_PROGRESS':
+            return r if r['disposition'] == 'stalled' else None
+        return r if r['disposition'] in ('resolved', 'stalled') else None
+
+
+def partial_consumed(attempts):
+    """Whether partial work on the latest checkpoint already funded a continuation.
+
+    Changing roles or reopening a dependency cannot mint another allowance.
+    """
+    latest = attempts[-1]
+    consumed = {a.get('progress_from') for a in attempts}
+    return any(a.get('step') == latest.get('step') and a['disposition'] == 'PARTIAL'
+               and a['outcome_sha256'] in consumed for a in attempts[:-1])
+
+
+def check_objective_settlement(fields, history, halted, effects_unknown):
+    """Refuse a terminal ledger entry that would strand or miscount an accepted attempt of its objective.
+
+    history() yields the objective attempts of the ticket; halted() says whether the ledger is
+    already halt-equivalent, effects_unknown() whether an external effect is unreconciled.
+    """
+    if fields['disposition'] not in ('resolved', 'stalled'):
+        return
+    attempts = []
+    for item in history():
+        if item['prerequisite'] != fields['prerequisite']:
+            continue
+        attempts.append(item)
+        if any(item[name] != fields[name] for name in ('assignment', 'attempt')):
+            continue
+        if item['disposition'] == 'PENDING' and item['gate'] in ('code', 'final'):
+            raise Failure('objective_pending', 'Reconcile the original before recording its terminal disposition')
+        if item['disposition'] == 'NO_PROGRESS' and fields['disposition'] != 'stalled':
+            raise Failure('recovery_required', 'NO_PROGRESS must count against the objective stall budget')
+        if item['disposition'] == 'COMPLETE' and fields['disposition'] == 'stalled':
+            raise Failure('recovery_required', 'A completed checkpoint is not a stall')
+        if (item['disposition'] == 'PARTIAL' and fields['disposition'] == 'resolved'
+                and partial_consumed(attempts) and not halted()):
+            raise Failure('recovery_required', 'Record repeated partial work on the same checkpoint as stalled')
+        if item['disposition'] == 'IMPEDIMENT':
+            if fields['disposition'] != 'resolved' or not fields.get('reason') or not fields.get('expected'):
+                raise Failure('recovery_required', 'Record verified repair or authority with --reason and --expected')
+            if effects_unknown():
+                raise Failure('objective_held', 'Reconcile unknown effects before recording recovery')
