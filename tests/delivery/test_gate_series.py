@@ -75,6 +75,49 @@ class ContextualSeriesTest(FailureCase):
         self.assertEqual((go['action'], go['session_file']), ('continue', '/session'))
         self.assertNotIn('writer', go)
 
+    def test_admission_causes(self):
+        previous = {'predecessor_name': 'w1'}
+        go = dict(action='continue', writer='original', round='later', reason='ok')
+        target = {'dispatch': '/d', 'writer': 'w1', 'round': 2, 'assignment': 'b'}
+
+        def held(route, invalid=False, **changes):
+            decision = gate.admit_contextual(route, dict(target, **changes), previous, names={'w1'}, round_number=1,
+                                             assignment='a', invalid=invalid)
+            return decision and (decision['cause'], decision['required_action'])
+        self.assertIsNone(held(go))
+        self.assertEqual(held(go, invalid=True), ('host_invalidated', 'reconcile_host'))
+        self.assertEqual(held(go, round=1), ('round_order', 'open_round'))
+        self.assertEqual(held(go, round=1, writer='w2'), ('round_order', 'open_round'))
+        self.assertEqual(held(go, assignment='a'), ('assignment_reused', 'open_round'))
+        self.assertEqual(held(go, writer='w2'), ('writer_mismatch', 'continue'))
+        self.assertEqual(held(go, model='m'), ('model_mismatch', 'continue'))
+        fresh = dict(action='replace', writer='fresh', reason='gone')
+        self.assertEqual(held(fresh), ('writer_mismatch', 'replace'))
+        self.assertIsNone(held(fresh, writer='w2'))
+
+    def test_impossible_under_every_route(self):
+        self.assertIsNone(gate.ledger_facts(None, names=set(), round_number=None, assignment=None))
+        live = gate.ledger_facts({'predecessor_name': 'w1'}, names={'w0', 'w1'}, round_number=3, assignment='a')
+        retired = gate.ledger_facts({'predecessor_name': 'w1', 'retirement_digest': A}, names={'w0', 'w1'},
+                                    round_number=3, assignment='a')
+        unstarted = gate.ledger_facts({'predecessor_name': 'w1', 'unstarted': True}, names={'w1'}, round_number=3,
+                                      assignment='a')
+        target = {'writer': 'w1', 'round': 4, 'assignment': 'b', 'model': None}
+
+        def cause(facts, **changes):
+            decision = gate.impossible_contextual(facts, dict(target, **changes))
+            return decision and decision['cause']
+        self.assertIsNone(cause(None))
+        self.assertIsNone(cause(live))
+        self.assertIsNone(cause(live, writer='fresh', round=3))  # A replacement may admit a fresh writer.
+        self.assertEqual(cause(live, round=3), 'round_order')
+        self.assertEqual(cause(live, assignment='a'), 'assignment_reused')
+        self.assertEqual(cause(live, model='m'), 'model_mismatch')
+        self.assertEqual(cause(live, writer='w0'), 'writer_mismatch')
+        self.assertEqual(cause(retired), 'writer_mismatch')
+        self.assertEqual(cause(unstarted), 'writer_mismatch')
+        self.assertTrue(set(gate.CAUSES) >= {'round_order', 'assignment_reused', 'writer_mismatch', 'model_mismatch'})
+
     def test_dispatch_and_launch(self):
         target = {'role': 'contextual-a', 'mode': 'full', 'writer': 'reviewer', 'model': None}
         gate.check_contextual_dispatch(target, True)

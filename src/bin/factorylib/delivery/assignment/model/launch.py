@@ -2,6 +2,7 @@
 from ....core import Failure, component
 from .vocabulary import LANES, PLANNER, PLANNER_LANE, REVIEWER, REVIEW_MODES
 from .dispatch import PRODUCER_LANES, SHA256
+from .executions import execution_closed
 
 # The validation failures that let an authorized settlement retire a published but unsupported original.
 RETIRABLE_VIOLATIONS = ('invalid_frontmatter', 'outcome_identity', 'invalid_outcome', 'invalid_verdict',
@@ -112,10 +113,31 @@ def require_complete_original(metadata):
         raise Failure('launch_conflict', 'Reconcile the blocked original')
 
 
+def proves_never_launched(claim, state, outcome_exists, receipt_exists):
+    """Whether a dispatch's originals prove it was never submitted: no claim, launch state, outcome or receipt.
+
+    A claim proves nothing either way: the writer may have received the dispatch, so it is never eligible.
+    """
+    return not (claim or state not in (None, 'not_started') or outcome_exists or receipt_exists)
+
+
+def never_launched_settlement(observed):
+    """Whether `dispatch settle --never-launched` would accept a dispatch: dict(eligible, observed) (ADR-019).
+
+    observed holds the presence of the dispatch's claim, launch host, outcome, receipt and settlement, its
+    launch_state and its execution state. Settlement also needs a closed execution, as `dispatch settle`
+    requires one. A claim or a launch host is ambiguous: the writer may have received the dispatch.
+    """
+    eligible = (not observed['host'] and not observed['settled'] and execution_closed(observed['execution'])
+                and proves_never_launched(observed['claim'], observed['launch_state'], observed['outcome'],
+                                          observed['receipt']))
+    return dict(eligible=eligible, observed=observed)
+
+
 def require_never_launched(claim, state, outcome_exists, receipt, writer_inactive, digest):
     """Refuse a never-launched attestation the claim, launch state, outcome, receipt or arguments contradict."""
-    if (claim or state not in (None, 'not_started') or outcome_exists
-            or receipt is not None or writer_inactive or digest is not None):
+    if (not proves_never_launched(claim, state, outcome_exists, receipt is not None)
+            or writer_inactive or digest is not None):
         raise Failure('launch_conflict', 'Cannot rule out a prior launch')
 
 

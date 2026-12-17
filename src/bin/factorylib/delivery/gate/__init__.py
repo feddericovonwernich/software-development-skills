@@ -27,4 +27,4 @@ from .model import (
 from .records import (
     parse_binding_manifest, parse_contextual_record, parse_review_approval, parse_review_request, read_round,
 )
-from .model import contextual_recommendation
+from .model import CAUSES, contextual_recommendation, impossible_contextual, ledger_facts

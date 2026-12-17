@@ -130,6 +130,8 @@ def prepare(args):
         except (KeyError, TypeError) as exc:
             raise Failure('invalid_round', 'Round is missing required fields') from exc
         require_new_assignment(assignments, args.assignment, args.role, args.attempt)
+        from ._review_recovery import admit_preparation
+        admit_preparation(opened, brief, fields, args)  # ADR-019: refuse a contextual dispatch no route admits.
         metadata = {key: fields[key] for key in ('record', 'run', 'ticket', 'gate', 'scope', 'round',
                                                   'decision', 'binding', 'mode')}
         metadata.update(role=args.role, writer=args.writer, assignment=args.assignment,

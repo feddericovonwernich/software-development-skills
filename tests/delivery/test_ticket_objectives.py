@@ -266,9 +266,11 @@ class ReviewRecommendationTest(unittest.TestCase):
         route = dict(action='start', reason='Missing', used_writers=['a'], predecessor=None, previous_round=0)
         prepared = contextual_recommendation('round', dict(round=1), None, route)
         self.assertEqual((prepared['action'], prepared['attempt'], prepared['excludeWriters']), ('prepare', 1, ['a']))
-        held = contextual_recommendation('round', dict(round=1), dict(attempt=1),
-                                         dict(route, action='continue', previous_round=1, predecessor='b'))
-        self.assertEqual(held['action'], 'hold')
+        reopened = contextual_recommendation('round', dict(round=1, binding='x'), dict(attempt=1),
+                                             dict(route, action='continue', previous_round=1, predecessor='b',
+                                                  previous_assignment='first'))
+        self.assertEqual((reopened['action'], reopened['nextRound'], reopened['writer'], reopened['excludeAssignments']),
+                         ('open_round', 2, 'b', ['first']))
         asked = contextual_recommendation('round', dict(round=1), None, dict(route, action='request_decision'))
         self.assertTrue(asked['canBlock'])
 
