@@ -102,7 +102,7 @@ def _authorize(args):
 
 
 def planning_branch(root):
-    from .git import git
+    from ..runtime import git
     head = git(root, 'symbolic-ref', '--quiet', 'HEAD', check=False).stdout.strip()
     ref = head.removeprefix('refs/heads/') if head.startswith('refs/heads/') else ''
     defaults = git(root, 'for-each-ref', '--format=%(symref)', 'refs/remotes/*/HEAD').stdout.splitlines()

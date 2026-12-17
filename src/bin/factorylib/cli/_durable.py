@@ -9,7 +9,7 @@ import stat
 
 from ..core import Failure, component
 from ..delivery.ticket import parse_coordination_event
-from .git import git
+from ..runtime import git
 from .round import locked
 
 

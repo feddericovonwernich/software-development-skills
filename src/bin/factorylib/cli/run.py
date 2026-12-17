@@ -15,7 +15,7 @@ from ..delivery.assignment import read_dispatch
 from ..delivery.ticket import read_brief, read_ticket_dispatch
 from .handoff import _round, check_production_history, retained_inputs, validate_one
 from .dispatch import launch_status, never_launched
-from .git import git
+from ..runtime import git
 from .ticket import check_planning, planning_requirements
 from .retry import _lock, _records, _state
 from .round import check_ordinal, locked, record_decision, replace, route, validate_history

@@ -11,7 +11,7 @@ import tempfile
 
 from ..core import Failure, component
 from ..delivery.ticket import read_brief
-from .git import git, paths
+from ..runtime import git, paths
 from . import hold
 
 
