@@ -20,7 +20,7 @@ class ClosureSliceTest(ClosureFixture):
                      setup_evidence=log['path'], behavior_evidence=log['path'])
         for number, name in enumerate(('setup_evidence', 'behavior_evidence'), 3):
             bad = {**current, 'proof': {**proof, name: rejected[1]['path']}}
-            self.gate(self.review('code', 'slice-01', number=number, inputs=(bad, log)), 1)
+            self.review('code', 'slice-01', number=number, inputs=(bad, log), violation='review_preflight')
             self.matrix_dispatch(number, scope='slice-02', status=1)
         self.gate(self.review('code', 'slice-01', number=5, inputs=(current, log)))
         self.matrix_dispatch(5, scope='slice-02')
@@ -65,10 +65,13 @@ class ClosureSliceTest(ClosureFixture):
         self.review('tests', 'slice-01', inputs=self.with_test_file(self.bind('red', self.base, 'Expected failure')))
         candidate, log = self.bind('green', self.first, 'Setup and behavior passed')
         blob = subprocess.check_output(['git', 'rev-parse', 'HEAD:summary'], cwd=self.root, text=True).strip()
-        for number, revision in enumerate(('f' * 40, blob), 2):
-            bad = self.review('code', 'slice-01', number=number, inputs=({**candidate, 'revision': revision}, log))
-            self.gate(bad, 1)
-            self.matrix_dispatch(number, scope='slice-02', status=1)
+        # An unknown commit is refused by gate check.
+        self.gate(self.review('code', 'slice-01', number=2, inputs=({**candidate, 'revision': 'f' * 40}, log)), 1)
+        self.matrix_dispatch(2, scope='slice-02', status=1)
+        # The same log, already bound to another candidate, is not GREEN of this one: refused before review.
+        self.review('code', 'slice-01', number=3, inputs=({**candidate, 'revision': blob}, log),
+                    violation='review_preflight')
+        self.matrix_dispatch(3, scope='slice-02', status=1)
         candidate, log = self.bind('snapshot-green', self.first, 'Snapshot setup and behavior passed')
         del candidate['revision']
         candidate['snapshot'] = {'summary': {'mode': '100644', 'artifact': self.artifacts[self.first]['path']}}
@@ -151,8 +154,8 @@ class ClosureSliceTest(ClosureFixture):
         before = self.corrected('second-red', self.first)
         after = self.bind('second-green', self.head, 'Reran setup and GREEN on the second slice')
         after[0]['baseline_revision'] = self.first
-        self.gate(self.review('tests', 'slice-02', number=3, role='fixer',
-                              inputs=({**before[0], 'evidence': [obsolete]}, obsolete)), 1)
+        self.review('tests', 'slice-02', number=3, role='fixer', inputs=({**before[0], 'evidence': [obsolete]}, obsolete),
+                    violation='review_preflight')
         rounds[4] = self.review('tests', 'slice-02', number=4, role='fixer', inputs=before)
         rounds[5] = self.review('code', 'slice-02', number=3, inputs=after)
         cumulative = self.bind('repeat', self.head, 'Cumulative rerun passed')

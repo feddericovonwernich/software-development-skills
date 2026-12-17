@@ -112,7 +112,7 @@ def main():
             status, report = operate(args)
     except Failure as exc:
         status = 2 if exc.code == 'usage' else 1
-        report = result({}, violations=[{'code': exc.code, 'message': str(exc)}])
+        report = result({}, violations=[{**exc.details, 'code': exc.code, 'message': str(exc)}])
     except OSError as exc:
         status = 1
         report = result({}, violations=[{'code': 'filesystem_error', 'message': str(exc)}])

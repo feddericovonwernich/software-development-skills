@@ -263,3 +263,26 @@ class FactoryValidationPassTest(unittest.TestCase):
                     self.assertIsNotNone(inside)
                     self.assertNotIn(('checkout', 'root'), inside)
                 self.assertIn(('checkout', 'root'), self.checked.get())
+
+
+class FactoryFailureTest(unittest.TestCase):
+    """A refusal reports its code and message, and any details beside them."""
+
+    def report(self, failure):
+        cli = load_cli()
+
+        def operate(args):
+            raise failure
+
+        printed = []
+        with patch.object(cli, 'operate', operate), patch.object(sys, 'argv', ['factory', 'git', 'inspect']), \
+                patch('builtins.print', printed.append):
+            self.assertEqual(cli.main(), 1)
+        return json.loads(printed[0])['violations']
+
+    def test_details_are_merged_into_the_violation(self):
+        cli = load_cli()
+        self.assertEqual(self.report(cli.Failure('refused', 'No')), [{'code': 'refused', 'message': 'No'}])
+        findings = [{'code': 'proof_missing', 'field': 'proof', 'reason': 'Bind proof', 'remedy': 'rebind'}]
+        detailed = cli.Failure('refused', 'No', {'findings': findings, 'code': 'ignored'})
+        self.assertEqual(self.report(detailed), [{'findings': findings, 'code': 'refused', 'message': 'No'}])

@@ -148,11 +148,12 @@ def create(args):
             from .review import producers
             if args.manifest:
                 inputs = inspect_binding(record, manifest, args.binding)['inputs']
-            producers(fields, brief_fields, brief_fields['rounds'], opened, inputs, derive=bool(args.review_inputs))
+            _, _, provenance = producers(fields, brief_fields, brief_fields['rounds'], opened, inputs,
+                                         derive=bool(args.review_inputs))
             fields['accepted_producers'] = inputs.get('producers', [])
             fields['prerequisites'] = prior
             from .gate import verify_predecessors
-            verify_predecessors(opened, fields)
+            verify_predecessors(opened, fields, preflight={**fields, 'inspection': {'inputs': inputs}, **provenance})
         elif args.scope.startswith('slice-'):
             from .gate import verify
             key = ('tests', 'plan')

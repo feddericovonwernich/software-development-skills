@@ -115,25 +115,16 @@ class ClosureCorrections(ClosureReviews):
             copied = self.retain('renamed.log', (self.delivery / extra['path']).read_text())
             pre_fix = self.retain('old-assertion.log', 'Old assertion setup passed')
             for number, stale in enumerate((off, pre_fix, copied), 5):
-                bad = self.review('final', mode='light', writer=f'fixer-{number}', role='fixer', number=number,
-                                  inputs=self.snapshot(fixed, stale, implementation),
-                                  verdict='REQUEST_CHANGES' if stale == copied else 'APPROVED')
-                self.gate(bad, 1)
-                self.check('light', [bad], revision=bad['revision'], checks=[
-                    {**c, 'revision': self.base if c['name'] == 'baseline' else bad['revision'],
-                     'evidence': stale['path']} for c in self.checks], status=1, **flags)
+                # Stale evidence is refused before a review is spent on it.
+                self.review('final', mode='light', writer=f'fixer-{number}', role='fixer', number=number,
+                            inputs=self.snapshot(fixed, stale, implementation), violation='review_preflight')
                 self.done(ticket, 1)
             # A later, genuine GREEN cannot make the rejected fixer's old baseline fresh.
             rerun = self.retain('new-green.log', 'Current implementation passed setup and behavior')
             candidate, _ = self.snapshot(fixed, rerun)
             candidate.update(proof=self.baseline_proof(copied), evidence=[copied, rerun])
-            bad = self.review('final', mode='light', writer='impl', role='fixer', number=8,
-                              inputs=(candidate, rerun))
-            self.gate(bad, 1)
-            self.check('light', [bad], revision=bad['revision'], checks=[
-                {**c, 'revision': self.base if c['name'] == 'baseline' else bad['revision'],
-                 'evidence': (copied if c['name'] == 'baseline' else rerun)['path']} for c in self.checks],
-                status=1, **flags)
+            self.review('final', mode='light', writer='fixer-8', role='fixer', number=8,
+                        inputs=(candidate, rerun), violation='review_preflight')
             self.done(ticket, 1)
         corrected = self.review('final', mode='light', writer='test-fixer', role='fixer', number=9, reserve=True,
                                 inputs=self.snapshot(fixed, baseline, implementation), verdict='REQUEST_CHANGES')

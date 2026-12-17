@@ -2,8 +2,11 @@
 import re
 
 from ....core import Failure
-from .bindings import technical_digest
-from .rounds import accepted_inputs, renewal_boundary
+from .preflight import (
+    proof_findings, raise_first, renewal_findings, renewal_raises, slice_green_findings,
+    staged_test_findings,
+)
+from .rounds import accepted_inputs
 
 
 def _fail(message):
@@ -54,80 +57,15 @@ def active_route(brief, latest):
 
 def check_proof(inputs, baseline, staged=False):
     """Refuse a reviewed decision without successful setup and bound observations, or with an invalid baseline."""
-    proof = inputs.get('proof')
-    names = ('baseline_setup', 'baseline') if baseline else ('setup', 'behavior')
-    expected = {name + suffix for name in names for suffix in ('_status', '_evidence')}
-    if baseline:
-        expected.add('baseline')
-    evidence = {item['path'] for item in inputs['evidence']}
-    if (not isinstance(proof, dict) or set(proof) != expected or any(
-            proof[name + '_status'] != 'passed' or not isinstance(proof[name + '_evidence'], str)
-            or proof[name + '_evidence'] not in evidence for name in names)):
-        _fail('Require successful setup and bound observations for the reviewed decision')
-    if baseline and proof['baseline'] not in (('red', 'existing', 'not_applicable') if staged else ('red', 'existing')):
-        _fail('Invalid reviewed baseline classification')
-
-
-def matches_baseline(fields, digest, revision):
-    """Whether every revision associated with an evidence digest is the given baseline revision."""
-    # An explicit baseline check can share a log with candidate checks.
-    revisions = fields['baselines'].get(digest, fields['revisions'].get(digest, ()))
-    return all(value == revision for value in revisions)
+    raise_first(proof_findings(inputs, baseline, staged))
 
 
 def renewed(old, replacement, event, checks=()):
-    """Whether a replacement decision renews a superseded approval: corrected inputs, new production and new evidence."""
-    gate, scope = old['gate'], old['scope']
-    if replacement['round'] <= old['round']:
-        return False
-    if gate == 'documentation' or scope == 'plan' and old['binding'] == replacement['binding']:
-        return True
-    prior = old['inspection']['inputs']
-    current = replacement['inspection']['inputs']
-    direct = gate in ('architecture', 'final') or (gate == 'tests' and scope == event['correction_scope'])
-    if direct:
-        original = technical_digest(prior)
-        changed = technical_digest(current)
-        if not changed or (not original and 'decisions' in event) or any(a['sha256'] == original for a in current['artifact']):
-            return False
-        if any(changed == a['sha256'] for group in ('artifact', 'requirements', 'evidence', 'producers')
-               for a in prior.get(group, [])):
-            return False
-        if gate in ('tests', 'final') and scope != 'plan':
-            baseline = 'revision' if scope.startswith('slice-') else 'baseline_revision'
-            if not current.get(baseline) or baseline in prior and current[baseline] != prior[baseline]:
-                return False
-    # A new producer record or a renamed log is not a new observation.
-    start = renewal_boundary(event)
-    predecessor = current.get('revision' if scope.startswith('slice-') else 'baseline_revision')
-    fresh = {e['path']: e['sha256'] for e in current['evidence']
-             if replacement['first_seen'][e['sha256']] >= start and
-             (gate not in ('tests', 'final') or matches_baseline(replacement, e['sha256'], predecessor))}
-    if scope != 'cumulative':
-        production = replacement['production_evidence']
-        if gate == 'final' and replacement.get('light_correction'):
-            production = production[:replacement['light_correction']['baseline_count']]
-        producers = [evidence for index, role, evidence in production
-                     if index >= event['after_rounds'] and (not direct or role == 'fixer')]
-        if not producers:
-            return False
-        if gate == 'architecture' or scope == 'plan':
-            return True
-        if gate != 'code':
-            fresh = {e['path'] for e in producers[-1] if fresh.get(e['path']) == e['sha256']}
-    if gate == 'code':
-        fresh = fresh.keys() & set(replacement['green'])
-    if gate in ('tests', 'final') or scope.startswith('slice-'):
-        baseline = gate != 'code'
-        check_proof(current, baseline, scope.startswith('slice-'))
-        names = ('baseline_setup', 'baseline') if baseline else ('setup', 'behavior')
-        if any(current['proof'][name + '_evidence'] not in fresh for name in names):
-            return False
-    if gate == 'final' and checks:
-        correction = replacement.get('light_correction')
-        return (correction is not None and
-                all(c['evidence'] == current['proof']['baseline_evidence'] for c in checks if c['name'] == 'baseline'))
-    return bool(fresh) and all(c['evidence'] in fresh for c in checks if c['name'] in ('setup', 'behavior'))
+    """Whether a replacement decision renews a superseded approval: corrected inputs, new production and new evidence.
+
+    An incomplete bound proof on the replacement is refused; renewal_findings says why it is not a renewal.
+    """
+    return renewal_raises(renewal_findings(old, replacement, event, checks))
 
 
 def gate_sequence(latest, mode, target, staged=False, docs=False, plan=None):
@@ -291,28 +229,14 @@ def verify_sequence(latest, renewals, keys, verified, mode, review_mode, *, revi
         if gate in ('final', 'code') and not current['green']:
             _fail('Require setup and behavior evidence from the current candidate')
         if gate == 'tests' and scope != 'plan':
-            staged = scope.startswith('slice-')
-            check_proof(inputs, True, staged)
-            baseline = revision if staged else inputs.get('baseline_revision')
-            proof = inputs['proof']
-            for entry in inputs['evidence']:
-                if (entry['path'] in (proof['baseline_setup_evidence'], proof['baseline_evidence'])
-                        and not matches_baseline(current, entry['sha256'], baseline)):
-                    _fail('Baseline evidence belongs to a different revision')
-            if predecessor:
-                if baseline != predecessor:
-                    _fail('Slice test baseline must follow the previous approved GREEN candidate')
-            elif not baseline or len(baseline) != 40 or commit(baseline) != baseline:
-                _fail('Expected the exact pre-change commit')
+            raise_first(staged_test_findings(current, scope, predecessor, commit))
         if gate == 'code':
             scope_key = verified[('tests', 'plan')]['inspection']['inputs']['slices'][0] if scope == 'cumulative' else scope
             tests = verified[('tests', scope_key)]['inspection']['inputs']
             if inputs.get('baseline_revision') != tests['baseline_revision' if scope == 'ticket' else 'revision']:
                 _fail('Implementation must bind its approved test baseline')
             if scope.startswith('slice-'):
-                check_proof(inputs, False)
-                if any(inputs['proof'][name] not in current['green'] for name in ('setup_evidence', 'behavior_evidence')):
-                    _fail('Slice GREEN must cite the current implementation observations')
+                raise_first(slice_green_findings(current))
                 predecessor = revision
                 slice_writers.update(current['producer_writers'])
         if scope == 'cumulative':

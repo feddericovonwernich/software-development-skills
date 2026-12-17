@@ -35,7 +35,10 @@ def _active_brief(opened, fields, path, role, writer, prerequisite):
     require_on_route(fields, brief['routes'][-1])
     if 'manifest' in fields:
         from .gate import verify_predecessors
-        return brief, verify_predecessors(opened, fields, prerequisite), observations
+        from .review import review_candidate
+        # A reviewer is not dispatched, nor reserved, on a binding the review preflight refuses (ADR-018).
+        preflight = review_candidate(path) if role in _REVIEWERS else None
+        return brief, verify_predecessors(opened, fields, prerequisite, preflight=preflight), observations
     return brief, {}, None
 
 

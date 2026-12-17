@@ -31,7 +31,7 @@ class ClosureCorrectionTest(ClosureFixture):
         self.factory('run', 'route', self.record, '--mode', 'full', '--reason', 'Bad test', '--test-correction')
         rerun = self.retain('again.log', 'Re-executed baseline; expected failure')
         inputs = {**self.final[0], 'artifact': [*self.final[0]['artifact'], rerun], 'evidence': [rerun]}
-        self.gate(self.review('tests', number=3, role='fixer', inputs=(inputs, rerun)), 1)
+        self.review('tests', number=3, role='fixer', inputs=(inputs, rerun), violation='review_preflight')
         self.code_dispatch(1, status=1)
         for item in (rerun, self.requirements):
             manifest = self.delivery / 'invalid.json'
@@ -89,8 +89,8 @@ class ClosureCorrectionTest(ClosureFixture):
         self.assertEqual([r['after_rounds'] for r in metadata(brief)['reports']], [event['after_rounds']] * 2)
         self.assertEqual(event['after_reports'], 1)
         self.factory('run', 'resume-check', self.record)
-        stale = self.review('tests', number=3, role='fixer', inputs=({**fixed, 'evidence': [old]}, old))
-        self.gate(stale, 1)
+        self.review('tests', number=3, role='fixer', inputs=({**fixed, 'evidence': [old]}, old),
+                    violation='review_preflight')
         self.code_dispatch(1, status=1)
         repaired = self.review('tests', number=4, role='fixer', inputs=(fixed, fresh))
         self.gate(repaired)
@@ -130,8 +130,8 @@ class ClosureCorrectionTest(ClosureFixture):
         self.factory('run', 'route', self.record, '--mode', 'full', '--reason', 'Bad assertion', '--test-correction')
         fixed, log = self.corrected('after-rejection')
         stale = self.retain('reused.log', (self.delivery / orphan['path']).read_text())
-        bad = self.review('tests', number=4, role='fixer', inputs=({**fixed, 'evidence': [stale]}, stale))
-        self.gate(bad, 1)
+        self.review('tests', number=4, role='fixer', inputs=({**fixed, 'evidence': [stale]}, stale),
+                    violation='review_preflight')
         self.code_dispatch(1, status=1)
         self.gate(self.review('tests', number=5, role='fixer', inputs=(fixed, log)))
 
@@ -140,23 +140,15 @@ class ClosureCorrectionTest(ClosureFixture):
         self.factory('run', 'route', self.record, '--mode', 'light', '--reason', 'Bad test', '--test-correction')
         rerun = self.retain('again.log', 'Baseline and GREEN repeated')
         inputs = {**self.final[0], 'artifact': [*self.final[0]['artifact'], self.requirements], 'evidence': [rerun]}
-        final = self.review('final', mode='light', number=3, role='fixer', inputs=(inputs, rerun))
-        self.gate(final, 1)
-        self.check('light', [final], status=1, test_correction=True,
-                   checks=[{**c, 'evidence': rerun['path']} for c in self.checks],
-                   superseded_rounds=[{'path': old['path'], 'binding': old['binding']}])
+        self.review('final', mode='light', number=3, role='fixer', inputs=(inputs, rerun), violation='review_preflight')
 
     def test_unchanged_correction_blocks_gate_production_and_staged_switch(self):
         self.review('architecture')
         old = self.review('tests')
         route = ('run', 'route', self.record, '--mode', 'full', '--reason', 'Bad assertion')
         self.factory(*route, '--test-correction')
-        path = self.bound_review('tests', 'ticket', 5, 'full', json.loads(Path(old['manifest']).read_text()),
-                                 self.originals['tests', 'ticket'])
-        self.approve_round(path, self.final[1])
-        self.assertEqual(metadata(path)['binding'], old['binding'])
-        self.factory('review', 'check', path, '--binding', old['binding'])
-        self.factory('gate', 'check', path, '--binding', old['binding'], status=1, violation='invalid_gate')
+        self.bound_review('tests', 'ticket', 5, 'full', json.loads(Path(old['manifest']).read_text()),
+                          self.originals['tests', 'ticket'], violation='review_preflight')
         self.code_dispatch(1, status=1)
 
         # Reconstruct a dispatch prepared by the previous CLI on the identical replacement.
@@ -183,19 +175,17 @@ class ClosureCorrectionTest(ClosureFixture):
         copy = self.retain('copy.txt', (self.delivery / self.requirements['path']).read_text())
         inputs = json.loads(Path(old['manifest']).read_text())
         inputs['requirements'] = [copy]
-        path = self.bound_review('tests', 'ticket', 5, 'full', inputs, self.originals['tests', 'ticket'])
-        self.approve_round(path, self.final[1])
-        self.assertNotEqual(metadata(path)['binding'], old['binding'])
-        self.factory('gate', 'check', path, '--binding', metadata(path)['binding'], status=1, violation='invalid_gate')
+        self.bound_review('tests', 'ticket', 5, 'full', inputs, self.originals['tests', 'ticket'],
+                          violation='review_preflight')
         self.code_dispatch(1, status=1)
         stale = self.bind('renamed', self.head, (self.delivery / self.final[1]['path']).read_text())
         stale[0]['artifact'] = [self.artifacts[self.first]]
-        self.gate(self.review('tests', number=4, role='fixer', inputs=stale), 1)
+        self.review('tests', number=4, role='fixer', inputs=stale, violation='review_preflight')
         unchanged = self.bind('rerun', self.head, 'Fresh log but no changed test')
-        self.gate(self.review('tests', number=5, role='fixer', inputs=unchanged), 1)
+        self.review('tests', number=5, role='fixer', inputs=unchanged, violation='review_preflight')
         wrong_base = self.corrected('wrong-base')
         wrong_base[0]['baseline_revision'] = self.first
-        self.gate(self.review('tests', number=6, role='fixer', inputs=wrong_base), 1)
+        self.review('tests', number=6, role='fixer', inputs=wrong_base, violation='review_preflight')
         tests = self.review('tests', number=7, role='fixer', inputs=self.corrected('corrected'))
         self.rerun('after-matrix')
         code = self.review('code', reserve=True)
@@ -267,20 +257,16 @@ class ClosureCorrectionTest(ClosureFixture):
     def test_unchanged_architecture_drift_cannot_advance(self):
         old = self.review('architecture')
         self.factory('run', 'route', self.record, '--mode', 'full', '--reason', 'Drift', '--architecture-drift')
-        path = self.bound_review('architecture', 'ticket', 5, 'full', json.loads(Path(old['manifest']).read_text()),
-                                 self.originals['architecture', 'ticket'])
-        self.approve_round(path, self.final[1])
-        self.factory('gate', 'check', path, '--binding', old['binding'], status=1, violation='invalid_gate')
+        self.bound_review('architecture', 'ticket', 5, 'full', json.loads(Path(old['manifest']).read_text()),
+                          self.originals['architecture', 'ticket'], violation='review_preflight')
 
     def test_corrected_light_escalation_and_malformed_history(self):
         light = self.review('final', mode='light')
         self.factory('run', 'route', self.record, '--mode', 'light', '--reason', 'Bad assertion', '--test-correction')
         self.factory('run', 'route', self.record, '--mode', 'full', '--reason', 'More risk', status=1)
         flags = dict(test_correction=True, superseded_rounds=[{'path': light['path'], 'binding': light['binding']}])
-        same = self.bound_review('final', 'ticket', 5, 'light', self.final[0], self.originals['final', 'ticket'])
-        self.approve_round(same, self.final[1])
-        self.assertEqual(metadata(same)['binding'], light['binding'])
-        self.check('light', [{**light, 'path': str(same), 'manifest': metadata(same)['manifest']}], status=1, **flags)
+        self.bound_review('final', 'ticket', 5, 'light', self.final[0], self.originals['final', 'ticket'],
+                          violation='review_preflight')
         fresh = self.corrected('light')
         fresh[0]['evidence'].append(self.final[1])
         fixed = self.review('final', mode='light', number=4, role='fixer', inputs=fresh)

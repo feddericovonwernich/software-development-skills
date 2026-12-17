@@ -21,3 +21,4 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-015](ADR-015-files-own-one-concept.md): Files own one concept, under 500 lines
 - [ADR-020](ADR-020-the-cli-leads-every-dispatch-with-its-assigned-unit.md): The CLI leads every dispatch with its assigned unit
 - [ADR-019](ADR-019-an-impossible-contextual-dispatch-is-refused-at-preparation.md): An impossible contextual dispatch is refused at preparation
+- [ADR-018](ADR-018-staged-proof-is-checked-once.md): Staged proof is checked once, before and after verdicts
