@@ -14,6 +14,12 @@ import yaml
 from .._layout import layout, validation_pass
 from .._records import publish, render
 from ..core import Failure, parse_frontmatter
+# Other commands ask the round rules they share through this module.
+from ..delivery.gate import (
+    accepted_inputs, admit_round, check_brief_record, check_checklist_round, check_ordinal, check_planned_slice,
+    check_round_request, check_staged_scope, check_unregistered, historical_inputs, record_decision, renewal_boundary,
+    route_change, validate_history,
+)
 from ..delivery.ticket import read_brief
 
 
@@ -76,197 +82,22 @@ def layout_args(record, gate, number, scope):
     return args
 
 
-def renewal_boundary(event):
-    # Reports at a round boundary precede the next round. Legacy renewals
-    # cannot establish that a tied report came later.
-    if 'after_reports' in event:
-        return event['after_rounds'], 0, event['after_reports']
-    return event['after_rounds'], 1
-
-
-def validate_history(brief):
-    rounds = brief.get('rounds')
-    routes, renewals = brief.get('routes'), brief.get('renewals')
-    if (not isinstance(rounds, list) or not isinstance(routes, list) or not isinstance(renewals, list)
-            or not isinstance(brief.get('owner'), str) or not brief['owner'].strip()):
-        raise Failure('invalid_route', 'Missing delivery owner or routing history')
-    if any(not isinstance(link, str) for link in rounds) or (not routes and any(
-            Path(link).parent.parent.name != 'inputs' for link in rounds)):
-        raise Failure('invalid_route', 'Missing route for registered rounds')
-    flags = ('checklist', 'staged', 'docs_required', 'replay_required')
-    for events, keys in ((routes, flags), (renewals, ('architecture_drift', 'test_correction'))):
-        boundary = 0
-        for event in events:
-            if (not isinstance(event, dict) or type(event.get('after_rounds')) is not int
-                    or not boundary <= event['after_rounds'] <= len(rounds)
-                    or not isinstance(event.get('reason'), str) or not event['reason'].strip()
-                    or any(type(event.get(k)) is not bool for k in keys)):
-                raise Failure('invalid_route', 'Invalid route or renewal event')
-            boundary = event['after_rounds']
-
-    reports = brief.get('reports', [])
-    if not isinstance(reports, list):
-        raise Failure('invalid_report', 'Invalid report history')
-    positions = []
-    for report in reports:
-        position = report.get('after_rounds', 0) if isinstance(report, dict) else None
-        if type(position) is not int or not (positions[-1] if positions else 0) <= position <= len(rounds):
-            raise Failure('invalid_report', 'Invalid report round history')
-        positions.append(position)
-    count = 0
-    for event in renewals:
-        if 'after_reports' not in event:
-            continue
-        n = event['after_reports']
-        if (type(n) is not int or not count <= n <= len(reports)
-                or n and positions[n - 1] > event['after_rounds']
-                or n < len(reports) and positions[n] < event['after_rounds']):
-            raise Failure('invalid_route', 'Invalid renewal report boundary')
-        count = n
-
-    frozen = {}
-
-    def check_reference(ref, boundary):
-        if (not isinstance(ref, dict) or not isinstance(ref.get('path'), str)
-                or ref['path'] not in rounds[:boundary]
-                or not isinstance(ref.get('verdicts'), list) or not ref['verdicts']
-                or any(not isinstance(v, str) or not re.fullmatch('[0-9a-f]{64}', v)
-                       for v in [ref.get('binding'), *ref['verdicts']])):
-            raise Failure('invalid_route', 'Invalid renewal approval reference')
-        if frozen.setdefault(ref['path'], ref) != ref:
-            raise Failure('invalid_route', 'Conflicting frozen approvals')
-
-    previous = {}
-    for event in routes:
-        predecessor = event.get('predecessor')
-        if ('predecessor' in event and (predecessor not in ('present', 'absent') or event['checklist'])
-                or predecessor == 'absent' and not event['staged']
-                or 'predecessor' in previous and 'predecessor' not in event
-                or previous.get('predecessor') == 'absent' and predecessor != 'absent'):
-            raise Failure('invalid_route', 'Invalid or lost predecessor assessment')
-        if (event.get('mode') not in ('light', 'full')
-                or (event['staged'] or event['docs_required']) and (event['mode'] != 'full' or event['checklist'])
-                or previous and (previous['checklist'] != event['checklist']
-                                 or previous['mode'] == 'full' and event['mode'] != 'full'
-                                 or any(previous[k] and not event[k] for k in flags[1:]))):
-            raise Failure('invalid_route', 'Invalid delivery route or downgrade')
-        replacements = event.get('replacements', {})
-        if not isinstance(replacements, dict):
-            raise Failure('invalid_route', 'Invalid route replacements')
-        for link, ref in replacements.items():
-            if not isinstance(link, str) or link not in rounds[:event['after_rounds']]:
-                raise Failure('invalid_route', 'Invalid superseded decision')
-            check_reference(ref, event['after_rounds'])
-        previous = event
-    for event in renewals:
-        if (not routes or not (event['architecture_drift'] or event['test_correction'])
-                or not isinstance(event.get('decisions'), list) or not event['decisions']):
-            raise Failure('invalid_route', 'Missing renewal decisions')
-        scope = event.get('correction_scope')
-        if event['test_correction']:
-            if not isinstance(scope, str) or not re.fullmatch(r'ticket|plan|slice-[0-9]{2,6}', scope):
-                raise Failure('invalid_route', 'Missing or invalid correction scope')
-        elif scope is not None:
-            raise Failure('invalid_route', 'Unexpected correction scope')
-        for ref in event['decisions']:
-            check_reference(ref, event['after_rounds'])
-        if event['test_correction']:
-            index = int(event['architecture_drift'])
-            if len(event['decisions']) <= index:
-                raise Failure('invalid_route', 'Missing affected approval')
-            link = Path(event['decisions'][index]['path'])
-            parent = link.parent.parent
-            if not (parent.name in ('tests', 'final') if scope == 'ticket' else
-                    parent.name == scope and parent.parent.name == 'tests'):
-                raise Failure('invalid_route', 'Correction scope differs from frozen decision')
-    return frozen
-
-
 def route(brief, mode, checklist, reason, *, factory_run, predecessor=None,
           staged=False, docs_required=False, replay_required=False):
-    """Routing can escalate, never silently drop a decision or change ticket kind."""
-    planning = brief.get('planning')
-    if planning:
-        if checklist != (planning['role'] == 'Integration checklist'):
-            raise Failure('invalid_route', 'Checklist routing must match the planning ticket role')
-        replay_required |= planning['replay_required']
-    history = brief['routes']
-    previous = history[-1] if history else {}
-    if predecessor == 'absent':
-        mode, staged = 'full', True
-    predecessor = predecessor or previous.get('predecessor')
-    if checklist and predecessor:
-        raise Failure('invalid_route', 'Checklist verification has no implementation predecessor')
-    if previous.get('predecessor') == 'absent' and predecessor != 'absent':
-        raise Failure('invalid_route', 'Cannot reverse an absent predecessor assessment')
-    # Legacy runs with production rounds keep their history; inputs alone are preflight.
-    if not checklist and (planning or factory_run) and not predecessor and all(
-            Path(link).parent.parent.name == 'inputs' for link in brief['rounds']):
-        raise Failure('invalid_route', 'Before production use run route with --predecessor present or absent')
-    if (previous and (previous['checklist'] != checklist or
-                      (previous['mode'] == 'full' and mode != 'full'))):
-        raise Failure('invalid_route', 'Cannot downgrade delivery or switch checklist ownership')
-    current = {'mode': mode, 'checklist': checklist,
-               'staged': staged or previous.get('staged', False),
-               'docs_required': docs_required or previous.get('docs_required', False),
-               'replay_required': replay_required or previous.get('replay_required', False)}
-    if predecessor:
-        current['predecessor'] = predecessor
-    if (current['staged'] or current['docs_required']) and (mode != 'full' or checklist):
-        raise Failure('invalid_route', 'Staging and documentation require full implementation')
-    if any(previous.get(k) != v for k, v in current.items()):
-        change = {**current, 'reason': reason, 'after_rounds': len(brief['rounds'])}
-        if previous and brief['renewals'] and (previous['mode'], previous['staged']) != (mode, current['staged']):
-            from .gate import completed_renewals
-            change['replacements'] = completed_renewals(brief, previous)
-        history.append(change)
-    return history[-1]
-
-
-def accepted_inputs(fields):
-    return {'binding': fields['binding'],
-            'verdicts': [item['outcome_sha256'] for item in fields['assignments'] if item.get('outcome_sha256')]}
-
-
-def check_ordinal(latest, fields):
-    key = fields['gate'], fields['scope']
-    if fields['round'] <= latest.get(key, 0):
-        raise Failure('invalid_round', 'Round numbers must increase within each gate and scope')
-    latest[key] = fields['round']
-
-
-def historical_inputs(ref, current):
-    """Late acceptances can insert digests anywhere in assignment order."""
-    accepted = iter(current['verdicts'])
-    return (ref.keys() == current.keys() and ref['binding'] == current['binding']
-            and all(v in accepted for v in ref['verdicts']))
-
-
-def record_decision(prior, frozen, link, fields):
-    """A snapshot can predate later acceptances, but cannot invent or reorder verdicts."""
-    if 'manifest' not in fields:
-        if link in frozen:
-            raise Failure('invalid_round', 'Frozen decision lacks a manifest')
-        return
-    refs = fields['prerequisites']
-    if refs.keys() != prior.keys():
-        raise Failure('invalid_round', 'Prerequisites must reference the preceding review rounds')
-    for path, ref in refs.items():
-        if not historical_inputs(ref, prior[path]):
-            raise Failure('invalid_round', 'Prerequisite differs from retained review inputs')
-    inputs = accepted_inputs(fields)
-    if link in frozen and frozen[link] != {'path': link, **inputs}:
-        raise Failure('invalid_round', 'Frozen approval changed')
-    prior[link] = inputs
+    """Record the route the GateRound model decides in the brief; return the active route."""
+    def replacements(previous):
+        from .gate import completed_renewals
+        return completed_renewals(brief, previous)
+    change = route_change(brief, mode, checklist, reason, factory_run=factory_run, predecessor=predecessor,
+                          staged=staged, docs_required=docs_required, replay_required=replay_required,
+                          replacements=replacements)
+    if change is not None:
+        brief['routes'].append(change)
+    return brief['routes'][-1]
 
 
 def create(args):
-    if args.manifest and (args.inputs or args.review_inputs):
-        raise Failure('invalid_manifest', 'Use either a draft or a retained manifest, not both')
-    if args.binding is not None and not re.fullmatch(r'[0-9a-f]{64}', args.binding):
-        raise Failure('invalid_binding', 'Binding must be a lowercase SHA-256 digest')
-    if not args.decision.strip():
-        raise Failure('invalid_decision', 'A decision is required')
+    check_round_request(args.binding, args.decision, manifest=args.manifest, draft=args.inputs or args.review_inputs)
     record = Path(args.record).resolve()
     opened = layout('open', str(record), '--worktree', str(args.root))
     options = layout_args(record, args.gate, args.number, args.scope)
@@ -280,40 +111,25 @@ def create(args):
             raise Failure('invalid_manifest', 'Retain the review manifest under the pinned delivery root')
         fields['manifest'] = str(manifest)
     if args.checklist:
-        if args.gate != 'final':
-            raise Failure('invalid_round', 'Checklist work requires the final gate')
+        check_checklist_round(args.gate)
         fields['checklist'] = True
     brief = Path(opened['ticket_run'])
     with locked(brief.parent):
         brief_fields, body = read_brief(brief)
         frozen = validate_history(brief_fields)
-        if brief_fields.get('record') != str(record) or not isinstance(brief_fields.get('rounds'), list):
-            raise Failure('invalid_brief', 'Brief does not match the delivery record')
+        check_brief_record(brief_fields, str(record))
         from .artifact import require_linked_report
         require_linked_report(brief.parent, brief_fields)
-        if paths['round'] in brief_fields['rounds']:
-            raise Failure('round_exists', 'Round is already registered')
-        if args.gate == 'inputs':
-            if args.manifest or args.review_inputs or args.scope != 'ticket':
-                raise Failure('invalid_route', 'Inputs are for preflight evidence capture only')
-        else:
-            if (args.gate not in ('architecture', 'tests', 'code', 'documentation', 'final') or
-                    (args.gate == 'final') != (args.mode == 'light' or args.checklist) or
-                    (args.scope != 'ticket' and not (
-                        (args.gate == 'tests' and args.scope == 'plan') or
-                        (args.gate == 'code' and args.scope == 'cumulative') or
-                        (args.gate in ('tests', 'code') and args.scope.startswith('slice-'))))):
-                raise Failure('invalid_route', 'Gate or scope does not match delivery mode')
-            if (args.scope != 'ticket' and brief_fields.get('routes') and not brief_fields['routes'][-1]['staged']
-                    and any(Path(link).parent.parent.name in ('tests', 'code') for link in brief_fields['rounds'])):
-                raise Failure('invalid_route', 'Record the switch from whole-ticket work with run route --staged')
+        check_unregistered(brief_fields['rounds'], paths['round'])
+        admit_round(args.gate, args.scope, args.mode, args.checklist,
+                    retained=bool(args.manifest or args.review_inputs), brief=brief_fields)
+        if args.gate != 'inputs':
             from .ticket import check_planning
             check_planning(opened, brief_fields)
             active = route(brief_fields, args.mode, args.checklist, args.decision,
                            factory_run=opened['factory_run'],
                            staged=args.scope != 'ticket', docs_required=args.gate == 'documentation')
-            if active['staged'] and args.scope == 'ticket' and args.gate in ('tests', 'code'):
-                raise Failure('invalid_route', 'Use the staged plan, slice and cumulative decisions')
+            check_staged_scope(active, args.gate, args.scope)
         from .handoff import _round
         latest, prior = {}, {}
         for link in brief_fields['rounds']:
@@ -341,8 +157,7 @@ def create(args):
             from .gate import verify
             key = ('tests', 'plan')
             plan = verify(opened, 'full', 'full', key, None, None, producing=True)[key]
-            if args.scope not in plan['inspection']['inputs']['slices']:
-                raise Failure('invalid_gate', 'Slice not in approved plan')
+            check_planned_slice(args.scope, plan)
         if draft:
             fields['binding'] = binding_digest(inputs)
             retained = Path(paths['round']).with_name('binding.json')
