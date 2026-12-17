@@ -6,7 +6,8 @@ from pathlib import Path, PurePosixPath
 import re
 
 from .._layout import layout
-from ..core import Failure, load_note, result
+from ..core import Failure, result
+from ..delivery.gate import parse_binding_manifest, read_round
 
 _CATEGORIES = ("requirements", "artifact", "evidence")
 _REVIEW_ROLES = {"contextual-a", "fresh-b", "independent"}
@@ -65,7 +66,7 @@ def _analyze(record, manifest_path, expected=None, *, draft=False):
         manifest = None
     else:
         try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest = parse_binding_manifest(manifest_path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, ValueError):
             manifest = None
             errors.append({"code": "invalid_manifest", "message": "Cannot read binding manifest"})
@@ -219,7 +220,7 @@ def _round_impact(round_file, record, opened, binding, drift):
         relative = path.relative_to(root)
         if relative.name != "round.md":
             raise ValueError
-        fields, _ = load_note(path)
+        fields, _ = read_round(path)
         if (fields.get("record") != str(record) or fields.get("run") != opened["run"] or
                 fields.get("ticket") != opened["ticket"]):
             raise ValueError

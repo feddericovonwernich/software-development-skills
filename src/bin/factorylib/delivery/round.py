@@ -13,7 +13,8 @@ import yaml
 
 from .._layout import layout, validation_pass
 from .._records import publish, render
-from ..core import Failure, UniqueSafeLoader, load_note
+from ..core import Failure, parse_frontmatter
+from .ticket import read_brief
 
 
 @contextmanager
@@ -52,8 +53,8 @@ def publish_or_recover(path, text):
                 content = original.read()
             old_start, old_yaml, old_body = content.decode('utf-8').split('---\n', 2)
             new_start, new_yaml, new_body = text.split('---\n', 2)
-            old = yaml.load(old_yaml, Loader=UniqueSafeLoader)
-            new = yaml.load(new_yaml, Loader=UniqueSafeLoader)
+            old = parse_frontmatter(old_yaml)
+            new = parse_frontmatter(new_yaml)
             if old_start or new_start or not isinstance(old, dict) or not isinstance(new, dict):
                 raise ValueError('Invalid metadata')
             for field, pattern in (('factoryBuild', r'sha256:[0-9a-f]{64}|unknown'),
@@ -284,7 +285,7 @@ def create(args):
         fields['checklist'] = True
     brief = Path(opened['ticket_run'])
     with locked(brief.parent):
-        brief_fields, body = load_note(brief)
+        brief_fields, body = read_brief(brief)
         frozen = validate_history(brief_fields)
         if brief_fields.get('record') != str(record) or not isinstance(brief_fields.get('rounds'), list):
             raise Failure('invalid_brief', 'Brief does not match the delivery record')

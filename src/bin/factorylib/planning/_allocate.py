@@ -11,7 +11,8 @@ import tempfile
 
 import yaml
 
-from ..core import Failure, component, load_note
+from ..core import Failure, component
+from .records import parse_metadata, read_note
 from .project import project_dir, validate
 from ..handoffs.feedback import entry_ids
 from .._records import publish, render
@@ -96,13 +97,13 @@ def save_project(path, metadata, expected):
             suffix = ', ' if node.flow_style else newline + ' ' * first.column
             edits.append((first.index, first.index, f'{key}: {value}{suffix}'))
 
-    update(yaml.compose(source, Loader=yaml.SafeLoader), yaml.safe_load(source), metadata)
+    update(yaml.compose(source, Loader=yaml.SafeLoader), parse_metadata(source), metadata)
     for start, stop, value in sorted(edits, reverse=True):
         source = source[:start] + value + source[stop:]
-    if yaml.safe_load(source) != metadata:
+    if parse_metadata(source) != metadata:
         fail('Cannot safely patch project metadata')
     replace(path, lines[0] + source + ''.join(lines[end:]), expected)
-    actual, _ = load_note(path)
+    actual, _ = read_note(path)
     validate(actual)
     if actual != metadata:
         fail('Project metadata changed unexpectedly after update')
@@ -194,7 +195,7 @@ def allocate(args, kind):
     project = safe_path(folder, folder / 'project.md')
     with locked(folder):
         before = project.read_bytes()
-        metadata, body = load_note(project)
+        metadata, body = read_note(project)
         key = validate(metadata)
         policy = folder.parent
         try:
@@ -219,7 +220,7 @@ def allocate(args, kind):
         if kind == 'intake' and args.existing:
             existing = safe_path(folder, Path(args.existing) if Path(args.existing).is_absolute() else root / args.existing)
             original = existing.read_bytes()
-            old_meta, old_body = load_note(existing)
+            old_meta, old_body = read_note(existing)
             if old_meta.get('entity') != 'request-intake' or old_meta.get('projectKey') != key:
                 fail('Existing note must be a project request intake')
             values = re.findall(r'(?im)^Request Intake ID:[ \t]*([^\n]*)', old_body)
@@ -233,7 +234,7 @@ def allocate(args, kind):
         destination = safe_path(folder, folder / location)
         template_name = 'request-intake-template.md' if kind == 'intake' else ('process-improvement-template.md' if code == 'PI' else ('epic-template.md' if epic else 'ticket-template.md'))
         template = root / 'obsidian-vault' / 'tickets-system' / 'templates' / template_name
-        template_meta, template_body = load_note(template)
+        template_meta, template_body = read_note(template)
         id_label = 'Request Intake ID' if kind == 'intake' else ('Epic ID' if epic else 'Ticket ID')
         if len(re.findall(r'(?m)^' + re.escape(id_label) + r':', template_body)) != 1:
             fail(f'Template must contain exactly one {id_label} field')
@@ -280,7 +281,7 @@ def allocate(args, kind):
             fail(f'Note already exists: {path}')
         if project.read_bytes() != before:
             fail('Project counters changed during allocation; retry with a fresh inventory')
-        if metadata != load_note(project)[0]:
+        if metadata != read_note(project)[0]:
             before = save_project(project, metadata, before)
         if project.read_bytes() != before:
             fail('Project counters changed during allocation; retry with a fresh inventory')

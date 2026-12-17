@@ -1,7 +1,6 @@
 """Restart the original OMP ticket session without transferring its execution."""
 
 import hashlib
-import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +11,7 @@ from . import _runtime
 from ..recovery import continuity
 from .._records import producer
 from ..core import Failure
+from ..delivery.assignment import parse_upgrade_record
 
 
 def _require(condition, reason):
@@ -32,7 +32,7 @@ def _save(path, data):
 def _load(path):
     raw = _durable._read(path, private=True)
     try:
-        data = json.loads(raw)
+        data = parse_upgrade_record(raw)
         if isinstance(data, dict):
             return data, _digest(raw)
     except ValueError:

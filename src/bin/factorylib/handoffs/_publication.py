@@ -5,7 +5,8 @@ import json
 from pathlib import Path
 
 from .._records import producer, publish
-from ..core import Failure, load_note
+from ..core import Failure
+from ..delivery.gate import read_round
 
 
 def worktree_input(item, *, authored_only=False):
@@ -90,7 +91,7 @@ def publish_outcome(root, paths, fields, text):
     # Under the round lock, write the commitment first. Never mint one for an
     # existing outcome, even when an unsupported original has identical bytes.
     target = Path(paths['outcome'])
-    ledger, _ = load_note(Path(paths['round']))
+    ledger, _ = read_round(Path(paths['round']))
     item = next(row for row in ledger['assignments'] if row['dispatch'] == paths['dispatch'])
     dispatch = Path(paths['dispatch'])
     if (dispatch.resolve() != dispatch or not dispatch.is_relative_to(root) or

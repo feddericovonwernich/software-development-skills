@@ -7,7 +7,8 @@ from ..cli import assignment
 from ..delivery import execution, journal
 from . import continuity
 from .._layout import layout
-from ..core import Failure, load_note
+from ..core import Failure
+from ..delivery.ticket import read_brief
 
 
 def _history(opened):
@@ -107,7 +108,7 @@ def transfer(opened, attempt):
 
 def current(opened):
     history = _history(opened) if opened['factory_run'] else None
-    brief, _ = load_note(Path(opened['ticket_run']))
+    brief, _ = read_brief(Path(opened['ticket_run']))
     owner = assignment.ownership(opened, brief)[-1]
     attempt = owner.get('attempt')
     if not history or not attempt or len(history) not in (attempt, attempt + 1):
@@ -139,7 +140,7 @@ def inspect(args):
         entry = current(opened)
         if 'handoff' not in entry and not Path(entry['outcome']).exists():
             from .objective import review_actions
-            brief, _ = load_note(Path(opened['ticket_run']))
+            brief, _ = read_brief(Path(opened['ticket_run']))
             owner = assignment.ownership(opened, brief)[-1]
             ticket = assignment.active_ticket(opened, owner)
             journal._check_pin(ticket, entry)

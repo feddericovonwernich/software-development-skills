@@ -6,16 +6,17 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
-from ..delivery.assignment import implementation, incomplete
+from ..delivery.assignment import implementation, incomplete, parse_continuation
 from ..integrations import _runtime
 from ..cli import assignment
 from ..delivery import execution, journal
-from ..planning import question
+from ..planning import question, read_note
 from ..integrations._runtime import SETTLED as _SETTLED
 from .._layout import _helper, layout, validation_pass
 from ..handoffs._publication import receipt_bytes
 from .._records import publish
-from ..core import Failure, component, load_note
+from ..core import Failure, component
+from ..delivery.gate import read_round
 from ..delivery.dispatch import _claim
 from ..handoffs.handoff import _REVIEWERS, _validate
 from ..delivery.run import resume_check
@@ -40,7 +41,7 @@ def _exit_binding(dispatch, outcome):
 def _stop_marker(path, binding):
     raw = _file(path)
     try:
-        if json.loads(raw.decode()) == binding:
+        if parse_continuation(raw.decode()) == binding:
             return raw
     except ValueError:
         pass
@@ -127,7 +128,7 @@ def _questions(ticket):
     for sequence in sorted(questions):
         path = directory / f'question-{sequence:02d}.md'
         identity = {key: ticket[key] for key in ('run', 'ticket', 'assignment', 'attempt')}
-        fields, _ = load_note(path)
+        fields, _ = read_note(path)
         if fields.get('attempt') != ticket['attempt']:
             continue
         _, digest = question._original(path, 'question', {
@@ -154,7 +155,7 @@ def _delivery(opened, snapshot, coordinator, pending=(), *, ticket_attempt=None,
     contextual = {}
     for row in checked['data']['rounds']:
         path = Path(row['path'])
-        fields, _ = load_note(path)
+        fields, _ = read_round(path)
         entries = {entry['dispatch']: entry for entry in fields['assignments'] if isinstance(entry, dict) and 'dispatch' in entry}
         for item in row['assignments']:
             if item['dispatch'] not in entries:
@@ -332,7 +333,7 @@ def _continuation(args, snapshot):
             delivery = ticket['delivery']
         else:
             delivery = _delivery(opened, snapshot, 'unknown')
-        ledger, _ = load_note(Path(paths['round']))
+        ledger, _ = read_round(Path(paths['round']))
         worker = next((w for w in delivery['workers'] if w['dispatch'] == pin), None)
         if (delivery['state'] != 'attention' or not worker or worker['state'] != 'interrupted'
                 or worker['publication'] != 'missing'
@@ -370,7 +371,7 @@ def _continuation(args, snapshot):
                     and w['session']['id'] == active_peer['session'].get('id')))
         brief, _, _ = dispatch._active_brief(opened, ledger, paths['round'], fields['role'], fields['writer'], fields['prerequisite'])
         planning = brief.get('planning')
-        if (opened['factory_run'] and not planning or planning and load_note(Path(planning['path']))[0].get('status') != 'In Progress'):
+        if (opened['factory_run'] and not planning or planning and read_note(Path(planning['path']))[0].get('status') != 'In Progress'):
             raise Failure('continuity_held', 'Expected active delivery authority')
         if review:
             dispatch._review_packet(paths, root)

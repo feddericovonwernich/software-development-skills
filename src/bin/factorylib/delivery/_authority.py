@@ -4,7 +4,9 @@ from pathlib import Path
 import sys
 
 from .._layout import layout
-from ..core import load_note
+from .assignment import read_dispatch
+from .gate import read_round
+from .ticket import read_brief
 
 
 def _is(handler, module, *names):
@@ -41,7 +43,7 @@ def writer(args):
             path = Path(args.round_file if reads_round else args.dispatch)
             if not path.is_file() or path.is_symlink():
                 return actor  # The domain validator reports the invalid input.
-            record = load_note(path)[0].get('record')
+            record = (read_round if reads_round else read_dispatch)(path)[0].get('record')
         else:
             return actor
         if not record:
@@ -53,7 +55,7 @@ def writer(args):
     if not brief.is_file():
         return actor
     from ..cli import assignment
-    owners = assignment.ownership(opened, load_note(brief)[0])
+    owners = assignment.ownership(opened, read_brief(brief)[0])
     target = owners[-1].get('dispatch', actor)
     if target and not actor and (_is(handler, 'handoffs.handoff', 'accept')
                                  or _is(handler, 'delivery.dispatch', 'settle')):

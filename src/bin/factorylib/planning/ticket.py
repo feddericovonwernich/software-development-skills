@@ -9,6 +9,7 @@ import tempfile
 import yaml
 
 from ..core import Failure, UniqueSafeLoader, component, load_note, result
+from .records import parse_unique_metadata, read_note
 from .project import project_dir
 from ..handoffs.feedback import entry_ids
 from .intake import REPLAY_OWNER, field, linked, meaningful, resolve, section, validate_source
@@ -21,7 +22,7 @@ _ID = re.compile(r'([A-Z][A-Z0-9]*)-([A-Z][A-Z0-9]*)-(\d{3,})')
 def _project(folder):
     if (folder / 'project.md').is_symlink():
         raise Failure('unsafe_path', 'Project metadata must not be a symlink')
-    return load_note(folder / 'project.md')[0]
+    return read_note(folder / 'project.md')[0]
 
 
 def _registered_type(project, code, level):
@@ -56,7 +57,7 @@ def planning_requirements(opened):
     if path != matches[0] or path.resolve() != path or role not in ROLES:
         raise Failure('invalid_ticket', 'Expected a canonical ticket and ownership role')
     source = linked(folder, body, 'Source intake', '')
-    _, intake = load_note(source)
+    _, intake = read_note(source)
     owner = field(section(intake, 'Demo contract (for delivery intake)'), REPLAY_OWNER)
     owners = _replay_tickets(owner, _project(folder))
     return {'path': str(path), 'role': role, 'source': str(source), 'replay_owner': owner,
@@ -153,7 +154,7 @@ def validate(args, identity_only=False):
     template_path = folder.parent / 'templates' / f'{name}-template.md'
     if template_path.resolve() != template_path:
         raise Failure('unsafe_path', 'Readiness template must not contain symlinks')
-    _, template = load_note(template_path)
+    _, template = read_note(template_path)
     required = re.findall(r'(?m)^- \[ \] (.+)$', section(template, 'Definition of Ready Checklist'))
     require(bool(required) and {s.strip() for s in required} <= {text.strip() for _, text in checks},
             'Missing required readiness items')
@@ -228,7 +229,7 @@ def transition(args):
     delivery = locked(Path(opened['delivery_root'])) if opened else nullcontext()
     with delivery, locked(folder):
         original = path.read_bytes()
-        metadata, body = load_note(path)
+        metadata, body = read_note(path)
         old = metadata.get('status')
         if not isinstance(old, str) or old not in ('Draft', 'Ready', 'In Progress', 'Blocked', 'Done', 'Cancelled'):
             raise Failure('invalid_ticket', 'Expected a canonical ticket status')
@@ -279,7 +280,7 @@ def transition(args):
             newline = '\r\n' if header.endswith('\r\n') else '\n'
             proposed += f"verificationReportSha256: '{closure['report_sha256']}'{newline}"
         try:
-            updated = yaml.load(proposed, Loader=UniqueSafeLoader)
+            updated = parse_unique_metadata(proposed)
         except yaml.YAMLError:
             raise Failure('invalid_ticket', 'Cannot safely replace the status scalar') from None
         if updated != {**metadata, 'status': args.to}:

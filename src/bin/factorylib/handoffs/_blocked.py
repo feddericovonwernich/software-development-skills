@@ -9,7 +9,10 @@ from .._layout import layout
 from .._records import render
 from .artifact import _publish_report, _read_body, _read_evidence, _report_name, current_report, require_linked_report
 from ..cli.assignment import _current_scope, _inspect_ticket, _launch, ownership
-from ..core import Failure, load_note, result
+from ..core import Failure, result
+from ..delivery.gate import read_round
+from ..delivery.ticket import read_brief, read_report, read_ticket_outcome
+from ..planning import read_note
 from .evidence import _reject_symlinks
 from ..delivery.round import locked, publish_or_recover, validate_history
 
@@ -41,11 +44,11 @@ def _report(opened, brief, fields, body):
             return links[-1]
     if Path(fields['outcome']).exists():
         raise Failure('original_mismatch', 'Ticket outcome already exists without a linked blocked report')
-    if brief.get('planning') and all(load_note(Path(p))[0]['gate'] == 'inputs' for p in brief['rounds']):
+    if brief.get('planning') and all(read_round(Path(p))[0]['gate'] == 'inputs' for p in brief['rounds']):
         path = Path(brief['planning']['path'])
         if path.is_file() and not path.is_symlink():
             raw = path.read_bytes()
-            if load_note(path, raw=raw)[0].get('status') == 'Ready':
+            if read_note(path, raw=raw)[0].get('status') == 'Ready':
                 fields['preflight_ticket_sha256'] = hashlib.sha256(raw).hexdigest()
     return _publish_report(opened, _report_name(len(links) + 1), fields, body)
 
@@ -63,7 +66,7 @@ def block_ticket(args):
     evidence = _read_evidence(args.evidence)
     # Serialize with replacement dispatch publication, ownership transfer and report revisions.
     with locked(Path(opened['record']).parent), locked(root):
-        brief, _ = load_note(brief_path)
+        brief, _ = read_brief(brief_path)
         validate_history(brief)
         owner = ownership(opened, brief)[-1]
         if owner.get('attempt') != args.attempt:
@@ -91,7 +94,7 @@ def block_ticket(args):
 
 
 def validate_blocked_link(opened, ticket, link, report):
-    outcome, body = load_note(Path(ticket['outcome']))
+    outcome, body = read_ticket_outcome(Path(ticket['outcome']))
     if 'outcome' not in report and 'report_sha256' not in outcome:
         return
     path = Path(opened['delivery_root']) / link['path']
@@ -100,5 +103,5 @@ def validate_blocked_link(opened, ticket, link, report):
             or report.get('preflight_ticket_sha256') != outcome.get('preflight_ticket_sha256')
             or report.get('decision') != outcome.get('decision')
             or outcome.get('report') != str(path) or outcome.get('report_sha256') != link['sha256']
-            or body != load_note(path)[1]):
+            or body != read_report(path)[1]):
         raise Failure('invalid_resume', 'Ticket outcome does not match the current blocked report and launch')

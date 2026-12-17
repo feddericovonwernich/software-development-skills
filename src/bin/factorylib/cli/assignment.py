@@ -1,7 +1,6 @@
 """Reconcile pinned worker rounds and factory ticket handoffs."""
 
 import hashlib
-import json
 import os
 from pathlib import Path
 import re
@@ -10,7 +9,11 @@ from types import SimpleNamespace
 
 from ..delivery import execution
 from .._layout import layout
-from ..core import Failure, component, load_note, result
+from ..core import Failure, component, result
+from ..delivery.assignment import parse_launch_claim
+from ..delivery.gate import read_round
+from ..delivery.ticket import read_brief, read_ticket_dispatch, read_ticket_outcome
+from ..planning import read_note
 from ..handoffs.handoff import validate_one
 from ..delivery.run import resume_check
 
@@ -50,7 +53,7 @@ def _dispatches(factory_run, run, ticket):
         expected, _ = _factory_paths(factory_run, run, ticket, attempt)
         if path != Path(expected['dispatch']) or path.is_symlink() or not path.is_file():
             raise Failure('dispatch_invalid', 'Ticket dispatch path is unsafe or inconsistent with layout')
-        fields, _ = load_note(path)
+        fields, _ = read_ticket_dispatch(path)
         if (fields.get('run') != run or fields.get('ticket') != ticket or fields.get('attempt') != attempt):
             raise Failure('dispatch_identity', 'Ticket dispatch identity does not match its pinned path')
         assignment = component(fields.get('assignment'))
@@ -68,7 +71,7 @@ def _launch(path, expected=None):
     if claim.is_symlink() or not claim.is_file():
         return True, True
     try:
-        data = json.loads(claim.read_text(encoding='utf-8'))
+        data = parse_launch_claim(claim.read_text(encoding='utf-8'))
         if not isinstance(data, dict) or data.get('state') == 'unknown' or data.get('status') == 'unknown':
             return True, True
         if expected is None:
@@ -84,7 +87,7 @@ def reconcile_round(args):
     path = Path(args.round_file).absolute()
     if path.is_symlink() or not path.is_file() or path.resolve() != path:
         raise Failure('invalid_round', 'Round file is missing, unsafe or noncanonical')
-    fields, _ = load_note(path)
+    fields, _ = read_round(path)
     record = fields.get('record')
     if not isinstance(record, str) or not Path(record).is_absolute():
         raise Failure('invalid_round', 'Round has no absolute delivery record')
@@ -261,11 +264,11 @@ def inspect_ticket(args, *, draft_fields=None):
     if args.attempt > 1:
         from ..planning.ticket import planning_requirements
         opened = layout('open', ticket['record'])
-        fields = draft_fields if draft_fields is not None else load_note(Path(ticket['dispatch']))[0]
+        fields = draft_fields if draft_fields is not None else read_ticket_dispatch(Path(ticket['dispatch']))[0]
         planning = planning_requirements(opened)
         brief = Path(opened['ticket_run'])
         if brief.is_file():
-            state, _ = load_note(brief)
+            state, _ = read_brief(brief)
             if state.get('planning') != planning:
                 raise Failure('invalid_resume', 'Planning ticket differs from the pinned brief')
             if state.get('reports') and 'resume_outcome_sha256' not in fields:
@@ -274,7 +277,7 @@ def inspect_ticket(args, *, draft_fields=None):
                 if report and 'preflight_ticket_sha256' in report:
                     raise Failure('invalid_resume', 'Preflight replacement requires the original blocked outcome digest')
         if ('resume_outcome_sha256' in fields or
-                planning and load_note(Path(planning['path']))[0].get('status') == 'Blocked'):
+                planning and read_note(Path(planning['path']))[0].get('status') == 'Blocked'):
             blocked_resume(opened, fields.get('resume_outcome_sha256'),
                            replacement=ticket if draft_fields is None else None,
                            allow_pi=fields.get('pi_authorized') is True)
@@ -334,7 +337,7 @@ def _inspect_ticket(args, *, draft_fields=None, locked_owner=None):
             raise Failure('dispatch_missing', 'Ticket dispatch is missing or unsafe')
         raw = dispatch.read_bytes()
         digest = hashlib.sha256(raw).hexdigest()
-        fields, _ = load_note(dispatch, raw=raw)
+        fields, _ = read_ticket_dispatch(dispatch, raw=raw)
     else:
         fields, digest = draft_fields, None
     orchestrator = _orchestrator(fields)
@@ -353,7 +356,7 @@ def _inspect_ticket(args, *, draft_fields=None, locked_owner=None):
     repository = fields.get('repository')
     common = _repository(repository)
     if args.attempt > 1:
-        original, _ = load_note(Path(layout('factory', args.run, args.ticket, factory_run)['dispatch']))
+        original, _ = read_ticket_dispatch(Path(layout('factory', args.run, args.ticket, factory_run)['dispatch']))
         if any(fields[key] != original.get(key) for key in ('repository', 'branch', 'base')):
             raise Failure('dispatch_identity', 'Replacement must preserve the original repository, branch and base')
         opened = layout('open', paths['record'])
@@ -412,7 +415,7 @@ def ownership(opened, brief):
         raw = path.read_bytes()
         if hashlib.sha256(raw).hexdigest() != entry.get('sha256'):
             raise Failure('dispatch_digest', 'Changed ticket ownership dispatch')
-        fields, _ = load_note(path, raw=raw)
+        fields, _ = read_ticket_dispatch(path, raw=raw)
         if (entry.get('owner') != _orchestrator(fields) or fields.get('attempt') != attempt
                 or any(fields.get(k) != opened[k] for k in ('run', 'ticket', 'factory_run', 'record'))
                 or fields.get('outcome') != paths['outcome']):
@@ -437,7 +440,7 @@ def reconcile_ticket(args):
     if (Path(opened['planning_root']) != args.root or
             hashlib.sha256(dispatch.read_bytes()).hexdigest() != args.dispatch_sha256):
         raise Failure('dispatch_digest', 'Planning root or retained dispatch digest differs')
-    dispatch_fields, _ = load_note(dispatch)
+    dispatch_fields, _ = read_ticket_dispatch(dispatch)
     assignment = component(dispatch_fields.get('assignment'))
     writer = _orchestrator(dispatch_fields)
     if (dispatch_fields.get('run') != args.run or dispatch_fields.get('ticket') != args.ticket or
@@ -471,7 +474,7 @@ def reconcile_ticket(args):
         status = 'invalid_outcome'
         violations.append({'code': 'outcome_digest', 'message': 'Expected independently retained ticket outcome digest'})
     else:
-        outcome_fields, _ = load_note(outcome)
+        outcome_fields, _ = read_ticket_outcome(outcome)
         outcome_writer = component(outcome_fields.get('writer'))
         identity = {'run': args.run, 'ticket': args.ticket, 'assignment': assignment,
                     'attempt': args.attempt}
@@ -529,7 +532,7 @@ def blocked_resume(opened, outcome_sha256, *, replacement=None, allow_pi=False, 
     data = checked['data']
     owner = data['ownership'][-1]
     report = data['report']
-    brief, _ = load_note(Path(opened['ticket_run']))
+    brief, _ = read_brief(Path(opened['ticket_run']))
     if (not checked['ok'] or not data['planning'] or not report or report['status'] != 'BLOCKED'
             or report['writer'] != owner['owner'] or 'attempt' not in owner
             or len(brief['reports']) <= owner['after_reports']
@@ -539,13 +542,13 @@ def blocked_resume(opened, outcome_sha256, *, replacement=None, allow_pi=False, 
         raise Failure('invalid_resume', 'Expected a reconciled run with a current owner and BLOCKED report')
     path = Path(data['planning']['path'])
     raw = path.read_bytes()
-    meta, _ = load_note(path, raw=raw)
+    meta, _ = read_note(path, raw=raw)
     status = meta.get('status')
     if expected_status is not None and status != expected_status:
         raise Failure('invalid_resume', 'Scheduling status differs from the pinned planning ticket')
     if status == 'Ready':
         if (report.get('preflight_ticket_sha256') != hashlib.sha256(raw).hexdigest()
-                or not report.get('outcome') or any(load_note(Path(p))[0]['gate'] != 'inputs' for p in brief['rounds'])):
+                or not report.get('outcome') or any(read_round(Path(p))[0]['gate'] != 'inputs' for p in brief['rounds'])):
             raise Failure('invalid_resume', 'Expected an unchanged Ready ticket blocked before production')
     elif status != 'Blocked' or 'preflight_ticket_sha256' in report:
         raise Failure('invalid_resume', 'Planning status differs from the blocked handoff')
@@ -573,7 +576,7 @@ def blocked_resume(opened, outcome_sha256, *, replacement=None, allow_pi=False, 
 def _completed_report(opened, data, owner):
     from ..review.closure import inspect_manifest
 
-    brief, _ = load_note(Path(opened['ticket_run']))
+    brief, _ = read_brief(Path(opened['ticket_run']))
     report = data['report']
     links = brief.get('reports', [])
     if (not report or report['status'] != 'COMPLETE' or report['writer'] != owner['owner']
@@ -582,7 +585,7 @@ def _completed_report(opened, data, owner):
             or any(a['launchState'] not in ('accepted', 'settled')
                    for r in data['rounds'] for a in r['assignments'])):
         raise Failure('invalid_report', 'Expected settled work and a current COMPLETE report; use block-ticket for blockers')
-    ticket = load_note(Path(data['planning']['path']))[0] if data['planning'] else {}
+    ticket = read_note(Path(data['planning']['path']))[0] if data['planning'] else {}
     if ticket.get('status') != 'Done':
         raise Failure('invalid_ticket', 'Complete the authorized planning ticket transition before submitting')
     if ticket.get('verificationReportSha256') != links[-1]['sha256']:

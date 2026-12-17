@@ -9,7 +9,8 @@ import re
 
 from .._layout import layout, validation_pass
 from .._records import publish, render
-from ..core import Failure, component, load_note, resource
+from ..core import Failure, component, resource
+from ..delivery.retry import read_retry_record
 from ..delivery.round import locked
 
 
@@ -50,7 +51,7 @@ def _records(directory, prerequisite):
     for sequence, path in enumerate(sorted(directory.iterdir()), 1):
         if path.name != f"record-{sequence:06}.md" or path.is_symlink() or not path.is_file():
             raise Failure("retry_invalid", "Retry ledger has an invalid path or sequence")
-        fields, _ = load_note(path)
+        fields, _ = read_retry_record(path)
         if (fields.get("prerequisite") != prerequisite or fields.get("sequence") != sequence):
             raise Failure("retry_invalid", "Retry ledger sequence or prerequisite is inconsistent")
         if (fields.get("disposition") not in (*_DISPOSITIONS, "prepared", "reset") or

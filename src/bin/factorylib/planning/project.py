@@ -3,7 +3,8 @@
 from pathlib import Path
 import re
 
-from ..core import Failure, component, load_note, result
+from ..core import Failure, component, result
+from .records import read_note
 
 
 def project_dir(root, slug):
@@ -78,7 +79,7 @@ def inspect(args):
     note = folder / "project.md"
     if note.is_symlink() or not note.is_file():
         raise Failure("project_not_found", f"Project metadata does not exist: {args.slug}/project.md")
-    metadata, body = load_note(note)
+    metadata, body = read_note(note)
     key = validate(metadata)
     lifecycle = _lifecycle(body)
     data = {"projectKey": key, "lifecycle": lifecycle, "metadata": metadata}

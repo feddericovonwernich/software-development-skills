@@ -3,7 +3,8 @@
 from pathlib import Path
 import re
 
-from ..core import Failure, component, load_note, result
+from ..core import Failure, component, result
+from .records import read_note
 
 HEADERS = {
     "architecture-overview": ("Purpose", "Source Requirements", "Architecture Drivers", "System Context", "Implementation References"),
@@ -40,7 +41,7 @@ def inspect(args):
             issues.append(f"Symlinked document: {path.relative_to(vault)}")
             continue
         text = path.read_text(encoding="utf-8")
-        metadata, body = load_note(path) if text.startswith("---\n") else ({}, text)
+        metadata, body = read_note(path) if text.startswith("---\n") else ({}, text)
         kind = metadata.get("kind")
         inspected.append(path.relative_to(vault).as_posix())
         if not isinstance(kind, str) or kind not in HEADERS:

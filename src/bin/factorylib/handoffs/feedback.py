@@ -4,7 +4,8 @@ import json
 from pathlib import Path
 import re
 
-from ..core import Failure, component, load_note, result
+from ..core import Failure, component, result
+from ..delivery.assignment import read_feedback
 
 _FIELDS = {"id", "actor_role", "run", "ticket", "observation", "impact", "affected_tool"}
 _SECRET = re.compile(r"(?i)(?:\b(?:password|secret|api[_ -]?key|token|authorization)\s*[:=]\s*\S+|\bBearer\s+\S+)")
@@ -61,7 +62,7 @@ def _collect(root, assignments=None):
             violations.append({"code": "unsafe_feedback", "message": "Feedback original is not a regular file"})
             continue
         try:
-            fields, _ = load_note(path)
+            fields, _ = read_feedback(path)
         except Failure:
             violations.append({"code": "invalid_feedback", "message": "Invalid feedback original"})
             continue

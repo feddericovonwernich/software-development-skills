@@ -9,7 +9,11 @@ from ..recovery import _progress
 from . import _submission
 from .._layout import layout
 from .._records import publish, render
-from ..core import Failure, load_note
+from ..core import Failure
+from ..delivery.assignment import read_dispatch
+from ..delivery.gate import read_round
+from ..delivery.ticket import read_brief, read_report
+from ..planning import read_note
 from .evidence import _reject_symlinks
 from ..delivery.round import locked, publish_or_recover, replace
 
@@ -27,7 +31,7 @@ def _assignment(record, worktree, gate, scope, round_number, assignment_id=None,
     round_path = Path(info["round"])
     if round_path.is_symlink() or not round_path.is_file():
         raise Failure("invalid_round", "Pinned round record is unavailable")
-    fields, _ = load_note(round_path)
+    fields, _ = read_round(round_path)
     opened = layout("open", record, "--worktree", worktree)
     actual_scope = fields.get("scope")
     if (fields.get("record") != str(Path(record).resolve()) or fields.get("run") != opened["run"] or
@@ -59,7 +63,7 @@ def _assignment(record, worktree, gate, scope, round_number, assignment_id=None,
     content = dispatch_path.read_bytes()
     if hashlib.sha256(content).hexdigest() != item["sha256"]:
         raise Failure("dispatch_digest", "Dispatch no longer matches its recorded digest")
-    dispatch, _ = load_note(dispatch_path)
+    dispatch, _ = read_dispatch(dispatch_path)
     identity = {key: dispatch.get(key) for key in _IDENTITY}
     expected = {"record": str(Path(record).resolve()), "run": opened["run"], "ticket": opened["ticket"],
                 "gate": gate, "scope": actual_scope, "round": round_number, "role": item["role"],
@@ -104,7 +108,7 @@ def current_report(opened, brief, *, publishing=False, observations=None):
         if not isinstance(link, dict) or link.get('path') != path.name or not isinstance(link.get('sha256'), str):
             raise Failure('invalid_report', 'Invalid report revision link')
         layout('verify', root, path, link['sha256'])
-        current, body = load_note(path)
+        current, body = read_report(path)
         if (any(current.get(k) != opened[k] for k in ('record', 'run', 'ticket')) or not body.strip()
                 or current.get('writer') != owner or current.get('status') not in ('COMPLETE', 'BLOCKED')):
             raise Failure('invalid_report', 'Invalid verification report identity or disposition')
@@ -162,7 +166,7 @@ def _publish_report(opened, relative, fields, body):
     if fields['status'] == 'COMPLETE' and (not re.fullmatch(r'[0-9a-f]{64}', str(fields.get('closure_sha256', '')))
                                             or not fields.get('checks') or not fields.get('revision')):
         raise Failure('invalid_report', 'Completed report requires revision, checks and closure manifest SHA-256')
-    index, brief_body = load_note(brief)
+    index, brief_body = read_brief(brief)
     validate_history(index)
     check_report_fields(fields, index)
     if fields['status'] == 'BLOCKED':
@@ -184,7 +188,7 @@ def _publish_report(opened, relative, fields, body):
     ticket = Path(planning['path']) if planning else None
     # Serialize the final status check and report revision with ticket transition.
     with locked(ticket.parent.parent) if ticket else nullcontext():
-        if ticket and load_note(ticket)[0].get('status') == 'Done':
+        if ticket and read_note(ticket)[0].get('status') == 'Done':
             raise Failure('invalid_report', 'Done freezes the authorized verification report')
         digest = publish_or_recover(target, render(fields, body))
         links.append({'path': relative, 'sha256': digest, 'after_rounds': len(index['rounds'])})
@@ -286,7 +290,7 @@ def _publish_outcome(root, paths, fields, body, *, tree=None, sources=(), retry=
         with locked(Path(paths['round']).parent):
             _submission.active(paths)
             if fields['role'] not in _REVIEWERS:
-                dispatch, _ = load_note(Path(paths['dispatch']))
+                dispatch, _ = read_dispatch(Path(paths['dispatch']))
                 if 'impediment' in fields:
                     _evidence(fields.get('evidence', []), root)
                 _progress.publish_fields(tree, dispatch, fields, sources)

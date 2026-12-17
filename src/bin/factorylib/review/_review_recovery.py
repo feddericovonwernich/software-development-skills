@@ -12,8 +12,10 @@ from ..delivery import dispatch as launches, execution
 from ..handoffs import handoff
 from ..delivery._durable import _read
 from .._layout import layout
-from ..delivery.gate import admit_contextual, contextual_route
-from ..core import Failure, load_note
+from ..delivery.gate import admit_contextual, contextual_route, parse_contextual_record
+from ..core import Failure
+from ..delivery.assignment import read_dispatch
+from ..delivery.ticket import read_brief
 from ..recovery.hold import holds_at
 from ..recovery.retry import dispatch_slot
 from ..delivery.round import locked
@@ -33,7 +35,7 @@ def _fingerprint(*values):
 
 def _original(path):
     raw = _read(path)
-    data = json.loads(raw, object_pairs_hook=handoff._unique_object)
+    data = parse_contextual_record(raw, object_pairs_hook=handoff._unique_object)
     if not isinstance(data, dict):
         raise Failure('review_held', f'Invalid contextual review record: {path}')
     return data, _sha(raw)
@@ -357,7 +359,7 @@ def require_active(opened, dispatch, *, approvals=None):
     """The caller has already fenced the active execution and verified its current packet."""
     try:
         target, _, _ = launches._registered(SimpleNamespace(root=opened['worktree'], dispatch=dispatch))
-        brief, _ = load_note(Path(opened['ticket_run']))
+        brief, _ = read_brief(Path(opened['ticket_run']))
         return _series(opened, target, _assignments(opened, brief, target), active=True, approvals=approvals)
     except _INVALID as exc:
         raise Failure('review_held', f'Cannot verify active contextual assignment: {exc}') from exc
@@ -414,7 +416,7 @@ def require_launch(opened, dispatch):
 
 def inspect(args):
     path = Path(args.dispatch).absolute()
-    fields, _ = load_note(path, raw=_read(path))
+    fields, _ = read_dispatch(path, raw=_read(path))
     opened = layout('open', fields.get('record'), '--worktree', args.root)
     with locked(Path(opened['delivery_root'])):
         return resolve(opened, str(path))

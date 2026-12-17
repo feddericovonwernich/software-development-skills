@@ -8,6 +8,7 @@ import re
 import subprocess
 
 from ..core import Failure
+from ..delivery.assignment import parse_launch_host
 
 
 _PANE = re.compile(r'(w[0-9A-Za-z]+):p[0-9A-Za-z]+')
@@ -196,7 +197,7 @@ def host(view, dispatch, claim_sha, cwd):
     try:
         if path.resolve() != path or not path.is_file() or path.stat().st_nlink != 1:
             raise ValueError('Noncanonical launch observation')
-        binding = json.loads(path.read_bytes())
+        binding = parse_launch_host(path.read_bytes())
         pane = binding['pane']
         match = _PANE.fullmatch(pane)
         if (not match or binding['workspace'] != match[1] or binding['claim_sha256'] != claim_sha
