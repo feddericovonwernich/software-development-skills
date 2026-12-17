@@ -37,7 +37,7 @@ Each entry gives:
 ### authority-handlers-resolve
 - **Scope:** code
 - **Added:** #65, 2026-12-16
-- **Prevents:** authority checks in `delivery/_authority.py` that name a handler which does not exist.
+- **Prevents:** authority checks in `cli/_authority.py` that name a handler which does not exist.
 - **Incident:** #65 loads only the requested command, so `_authority` identifies handlers by module and function name instead of importing them. A misspelt or renamed handler would silently stop matching, and its authority check would no longer apply.
 - **Comply:** keep every `_is(handler, module, *names)` pointing at functions the module defines; rename both together.
 

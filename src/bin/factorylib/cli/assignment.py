@@ -7,15 +7,15 @@ import re
 import subprocess
 from types import SimpleNamespace
 
-from ..delivery import execution
+from . import execution
 from .._layout import layout
 from ..core import Failure, component, result
 from ..delivery.assignment import parse_launch_claim
 from ..delivery.gate import read_round
 from ..delivery.ticket import read_brief, read_ticket_dispatch, read_ticket_outcome
 from ..planning import read_note
-from ..handoffs.handoff import validate_one
-from ..delivery.run import resume_check
+from .handoff import validate_one
+from .run import resume_check
 
 
 def _factory_paths(factory_run, run, ticket, attempt=1):
@@ -152,11 +152,11 @@ def _repository(path, branch=None):
 def prepare_ticket(args):
     """Publish the first assignment from the selected, validated planning ticket."""
     import os
-    from ..delivery import schedule
-    from ..planning import ticket
-    from ..handoffs.artifact import _read_body
+    from . import schedule
+    from . import ticket
+    from .artifact import _read_body
     from .._records import render
-    from ..delivery.round import publish_or_recover
+    from .round import publish_or_recover
 
     factory_run = str(schedule.require_owner(args.root))
     run = component(os.environ.get('SOFTWARE_FACTORY_RUN_ID'))
@@ -177,7 +177,7 @@ def prepare_ticket(args):
                   writer=args.writer, orchestrator=args.orchestrator, factory_run=factory_run,
                   record=paths['record'], outcome=paths['outcome'], repository=args.repository or str(args.root),
                   branch=args.branch, base=args.base)
-    from ..recovery.recovery import require_access
+    from .recovery import require_access
     recovery = require_access(args.root, args.ticket, run)
     if recovery:
         fields['recovery'] = recovery.get('adoption', recovery['digest'])
@@ -193,7 +193,7 @@ def prepare_ticket(args):
 
 
 def _handoff_body(path):
-    from ..handoffs.artifact import _read_body
+    from .artifact import _read_body
     body = _read_body(path)
     content = body.lstrip('\ufeff \t\n')
     if not content.strip() or content.splitlines()[0].strip() == '---' or re.search(r'[\x00-\x08\x0b-\x1f\x7f]', body):
@@ -202,10 +202,10 @@ def _handoff_body(path):
 
 
 def _prepare_replacement(args):
-    from ..delivery import schedule
+    from . import schedule
     from .._records import render
-    from ..handoffs.artifact import _read_json
-    from ..delivery.round import locked, publish_or_recover
+    from .artifact import _read_json
+    from .round import locked, publish_or_recover
 
     saved = _read_json(args.reconciliation)
     prior = saved.get('data') if isinstance(saved, dict) else None
@@ -245,7 +245,7 @@ def _prepare_replacement(args):
                                                      'repository', 'branch', 'base')}
             fields.update(attempt=attempt, assignment=assignment, orchestrator=args.orchestrator,
                           outcome=paths['outcome'], resume_outcome_sha256=prior['outcome_sha256'])
-            from ..recovery.recovery import require_access
+            from .recovery import require_access
             recovery = require_access(args.root, args.ticket, run)
             if recovery:
                 fields['recovery'] = recovery.get('adoption', recovery['digest'])
@@ -259,10 +259,10 @@ def _prepare_replacement(args):
 def inspect_ticket(args, *, draft_fields=None):
     ticket = _inspect_ticket(args, draft_fields=draft_fields)
     if getattr(args, 'launch', False):
-        from ..delivery.journal import _check_launch
+        from .journal import _check_launch
         _check_launch(ticket)
     if args.attempt > 1:
-        from ..planning.ticket import planning_requirements
+        from .ticket import planning_requirements
         opened = layout('open', ticket['record'])
         fields = draft_fields if draft_fields is not None else read_ticket_dispatch(Path(ticket['dispatch']))[0]
         planning = planning_requirements(opened)
@@ -272,7 +272,7 @@ def inspect_ticket(args, *, draft_fields=None):
             if state.get('planning') != planning:
                 raise Failure('invalid_resume', 'Planning ticket differs from the pinned brief')
             if state.get('reports') and 'resume_outcome_sha256' not in fields:
-                from ..handoffs.artifact import current_report
+                from .artifact import current_report
                 report = current_report(opened, state)
                 if report and 'preflight_ticket_sha256' in report:
                     raise Failure('invalid_resume', 'Preflight replacement requires the original blocked outcome digest')
@@ -287,8 +287,8 @@ def inspect_ticket(args, *, draft_fields=None):
 def reserve_ticket(args):
     """Claim a checked native launch under the same ownership lock as recovery decisions."""
     import os
-    from ..delivery import schedule
-    from ..delivery.journal import _check_launch
+    from . import schedule
+    from .journal import _check_launch
 
     ticket = inspect_ticket(args)
     planning = Path(ticket['planning_root'])
@@ -325,7 +325,7 @@ def _inspect_ticket(args, *, draft_fields=None, locked_owner=None):
         if _repository(str(args.root)) != _repository(str(planning)):
             raise Failure('dispatch_identity', 'Launch only from the planning checkout or a linked worktree')
     if getattr(args, 'launch', False):
-        from ..delivery.schedule import require_owner
+        from .schedule import require_owner
         owned = locked_owner['factory_run'] if locked_owner else str(require_owner(planning))
         if owned != factory_run:
             raise Failure('schedule_owner', 'Launch requires ownership of this factory run')
@@ -362,13 +362,13 @@ def _inspect_ticket(args, *, draft_fields=None, locked_owner=None):
         opened = layout('open', paths['record'])
         worktree = opened['worktree']
         if 'answer_binding' in fields:
-            from ..planning.question import validate_answer_binding
+            from .question import validate_answer_binding
             validate_answer_binding(fields, opened)
     else:
         if 'answer_binding' in fields:
             raise Failure('dispatch_identity', 'Only a replacement dispatch can bind an answer')
         worktree = args.worktree
-    from ..recovery.recovery import check_dispatch
+    from .recovery import check_dispatch
     check_dispatch(planning, fields, launch=getattr(args, 'launch', False), worktree=worktree)
     if worktree and _repository(worktree, fields['branch']) != common:
         raise Failure('dispatch_identity', 'Delivery checkout belongs to another repository')
@@ -387,7 +387,7 @@ def owner_record(opened, attempt, after_reports, *, historical=False):
     if ticket['record'] != opened['record']:
         raise Failure('dispatch_identity', 'Assignment does not own this delivery locator')
     if not historical:
-        from ..delivery.journal import _check_launch
+        from .journal import _check_launch
         _check_launch(ticket)
     return {'attempt': attempt, 'owner': ticket['orchestrator'], 'after_reports': after_reports,
             'dispatch': ticket['dispatch'], 'sha256': ticket['sha256']}
@@ -423,7 +423,7 @@ def ownership(opened, brief):
         if 'answer_binding' in fields:
             if attempt == 1:
                 raise Failure('dispatch_identity', 'Only a replacement dispatch can bind an answer')
-            from ..planning.question import validate_answer_binding
+            from .question import validate_answer_binding
             validate_answer_binding(fields, opened)
     if history[0]['owner'] != brief['owner'] or history[0]['after_reports'] != 0:
         raise Failure('invalid_brief', 'Original ticket owner changed')
@@ -524,7 +524,7 @@ def active_ticket(opened, owner):
 
 def blocked_resume(opened, outcome_sha256, *, replacement=None, allow_pi=False, reconciliation=None, expected_status=None):
     """Check the current owner before scheduling and again before transferring the pin."""
-    from ..planning.ticket import validate
+    from .ticket import validate
     if not opened['factory_run'] or not outcome_sha256:
         raise Failure('invalid_resume', 'Expected a factory pin and retained blocked outcome digest')
     root = Path(opened['planning_root'])
@@ -568,13 +568,13 @@ def blocked_resume(opened, outcome_sha256, *, replacement=None, allow_pi=False, 
         raise Failure('invalid_resume', 'Expected the original launch claim and matched BLOCKED outcome')
     if reconciliation is not None and (matched['data'] != reconciliation or 'outcome' not in report):
         raise Failure('invalid_resume', 'Expected the same reconciled handoff and linked blocked report')
-    from ..handoffs._blocked import validate_blocked_link
+    from ._blocked import validate_blocked_link
     validate_blocked_link(opened, prior, brief['reports'][-1], report)
     return prior, checked['judgment_required'] + validation['judgment_required'] + matched['judgment_required']
 
 
 def _completed_report(opened, data, owner):
-    from ..review.closure import inspect_manifest
+    from .closure import inspect_manifest
 
     brief, _ = read_brief(Path(opened['ticket_run']))
     report = data['report']
@@ -599,9 +599,9 @@ def _completed_report(opened, data, owner):
 
 def _submit_ticket(args):
     import os
-    from ..handoffs._blocked import _fields
+    from ._blocked import _fields
     from .._records import publish, render
-    from ..delivery.round import locked
+    from .round import locked
 
     env = os.environ
     if env.get('SOFTWARE_FACTORY_COMPONENT') != 'ticket_orchestrator':
@@ -660,13 +660,13 @@ def _attempt(value):
 
 
 def register(parser):
-    from ..handoffs import _submission
+    from . import _submission
     actions = parser.add_subparsers(required=True)
     _submission.register(actions)
     action = actions.add_parser('reconcile')
     action.add_argument('round_file')
     action.set_defaults(handler=reconcile_round)
-    from ..handoffs._blocked import block_ticket
+    from ._blocked import block_ticket
     action = actions.add_parser('block-ticket')
     action.add_argument('record', type=Path)
     action.add_argument('--attempt', type=_attempt, required=True)

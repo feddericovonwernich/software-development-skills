@@ -12,7 +12,7 @@ from support.cli import FACTORY
 from support.review import ReviewFixture
 
 sys.path.insert(0, str(FACTORY.parent))
-from factorylib.recovery.objective import _contextual_recommendation
+from factorylib.cli.objective import _contextual_recommendation
 
 
 class ReviewRouteDecisionTest(ReviewFixture):

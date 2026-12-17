@@ -4,7 +4,7 @@ import ast
 from .._rule import Rule
 
 # Locked sections here never resolve a run layout, so they have nothing to re-take.
-NO_LAYOUT_LOCKS = {'planning/_allocate.py', 'planning/_bootstrap.py'}
+NO_LAYOUT_LOCKS = {'cli/_allocate.py', 'cli/_bootstrap.py'}
 
 
 def locks_open_validation_pass(context):

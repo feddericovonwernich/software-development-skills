@@ -47,16 +47,16 @@ The OMP extension (`src/extensions/factory-trace/`) and the bash scripts are cli
 | Current | Target |
 |---|---|
 | `core.py`, `_layout.py`, `_records.py` | stay at the top as the kernel ([ADR-002](../adr/ADR-002-kernel-stays-at-the-top.md)) |
-| `planning/*` | `planning/` aggregates and their commands |
-| the decision rules of `recovery/_progress.py` (done: `delivery/assignment/model.py`), `delivery/dispatch.py`, `delivery/execution.py`, `handoffs/artifact.py`, `handoffs/_publication.py`, `handoffs/_submission.py`, `handoffs/handoff.py`, `handoffs/evidence.py`, `handoffs/feedback.py`, `recovery/_progress.py`, worker part of `recovery/continuity.py` | `delivery/assignment/` |
-| the budget decision of `recovery/retry.py` (done: `delivery/retry/model.py`), `recovery/retry.py`, `recovery/_reset.py`, settlement part of `recovery/objective.py` | `delivery/retry/` |
-| the contextual route rules of `review/_review_recovery.py` (done: `delivery/gate/model.py`), `delivery/round.py`, `review/binding.py`, `review/review.py`, `review/gate.py`, `review/_review_recovery.py`, `review/_review_approval.py`, review part of `recovery/objective.py` | `delivery/gate/` |
-| `delivery/run.py`, `delivery/journal.py`, `delivery/_durable.py`, the ticket rules in `cli/assignment.py` (the `assignment` command, moved from `delivery/assignment.py`), `delivery/_authority.py`, `delivery/_approval.py`, `delivery/archive.py`, `recovery/hold.py`, `recovery/objective.py`, delivery and ticket parts of `recovery/continuity.py`, `recovery/_reconcile.py`, `recovery/recovery.py`, `recovery/_preserve.py`, `recovery/_legacy.py`, `review/closure.py`, `handoffs/_blocked.py` | `delivery/ticket/` |
-| `delivery/schedule.py` | `delivery/schedule/` |
-| `integrations/*` | `runtime/` |
-| command entry points of all of the above | `cli/` |
+| the planning rules of `cli/project.py`, `cli/intake.py`, `cli/ticket.py`, `cli/question.py`, `cli/docs.py`, `cli/_allocate.py`, `cli/_bootstrap.py` (records done: `planning/records.py`) | `planning/` aggregates |
+| the decision rules of `cli/_progress.py` (done: `delivery/assignment/model.py`), `cli/dispatch.py`, `cli/execution.py`, `cli/artifact.py`, `cli/_publication.py`, `cli/_submission.py`, `cli/handoff.py`, `cli/evidence.py`, `cli/feedback.py`, `cli/_progress.py`, worker part of `cli/continuity.py` | `delivery/assignment/` |
+| the budget decision of `cli/retry.py` (done: `delivery/retry/model.py`), `cli/retry.py`, `cli/_reset.py`, settlement part of `cli/objective.py` | `delivery/retry/` |
+| the contextual route rules of `cli/_review_recovery.py` (done: `delivery/gate/model.py`), `cli/round.py`, `cli/binding.py`, `cli/review.py`, `cli/gate.py`, `cli/_review_recovery.py`, `cli/_review_approval.py`, review part of `cli/objective.py` | `delivery/gate/` |
+| `cli/run.py`, `cli/journal.py`, `cli/_durable.py`, the ticket rules in `cli/assignment.py` (the `assignment` command, moved from `delivery/assignment.py`), `cli/_authority.py`, `cli/_approval.py`, `cli/archive.py`, `cli/hold.py`, `cli/objective.py`, delivery and ticket parts of `cli/continuity.py`, `cli/_reconcile.py`, `cli/recovery.py`, `cli/_preserve.py`, `cli/_legacy.py`, `cli/closure.py`, `cli/_blocked.py` | `delivery/ticket/` |
+| `cli/schedule.py` | `delivery/schedule/` |
+| the Herdr, Git, OMP and telemetry calls of `cli/_runtime.py`, `cli/git.py`, `cli/upgrade.py`, `cli/telemetry.py`, `cli/_approval.py` | `runtime/` |
+| command entry points of all of the above (done) | `cli/` |
 
-`recovery/` and `handoffs/` disappear. They are stages of the lifecycle, not domains, and their rules belong to the aggregates whose state they read.
+`recovery/`, `handoffs/`, `review/` and `integrations/` are gone: their modules moved to `cli/` unchanged, and their rules move from there into the aggregates whose state they read. Lifecycle stages are not domains.
 
 ## Rules the guards enforce
 

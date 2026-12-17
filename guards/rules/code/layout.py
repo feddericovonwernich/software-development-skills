@@ -54,8 +54,8 @@ def home_from_core(context):
 
 
 def authority_handlers_resolve(context):
-    """delivery/_authority.py names handlers as strings; each must exist in the module it names."""
-    path = context.factorylib / 'delivery/_authority.py'
+    """cli/_authority.py names handlers as strings; each must exist in the module it names."""
+    path = context.factorylib / 'cli/_authority.py'
     calls = [node for node in ast.walk(ast.parse(path.read_text()))
              if isinstance(node, ast.Call) and getattr(node.func, 'id', None) == '_is']
     if not calls:

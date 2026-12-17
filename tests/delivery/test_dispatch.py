@@ -124,7 +124,7 @@ class FactoryDispatchTest(HandoffFixture):
 
     def test_producer_outcome_cannot_double_as_fresh_evidence(self):
         with patch.object(sys, 'path', [str(FACTORY.parent), *sys.path]):
-            from factorylib.delivery.dispatch import review_sources
+            from factorylib.cli.dispatch import review_sources
             from factorylib.core import Failure
         original = {'path': 'fixer/attempt-01/outcome.md', 'sha256': 'a' * 64}
         inputs = dict(requirements=[], artifact=[], producers=[original], evidence=[original])

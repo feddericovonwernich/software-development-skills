@@ -14,7 +14,7 @@ from support.cli import FACTORY
 
 sys.path.insert(0, str(FACTORY.parent))
 from factorylib.core import Failure
-from factorylib.recovery import retry
+from factorylib.cli import retry
 
 MODEL = 'anthropic/claude-opus-5-5'
 
