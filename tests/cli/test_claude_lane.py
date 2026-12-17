@@ -4,11 +4,11 @@ import json
 import os
 from pathlib import Path
 import shlex
-import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
 
+from support import factory_process
 from support.cli import FACTORY
 
 sys.path.insert(0, str(FACTORY.parent))
@@ -19,7 +19,7 @@ EVENTS = ['PostToolUse', 'PreToolUse', 'SessionEnd', 'SessionStart', 'Stop', 'Us
 
 
 def factory(*args):
-    done = subprocess.run([sys.executable, str(FACTORY), *map(str, args)], capture_output=True, text=True)
+    done = factory_process.run([str(FACTORY), *map(str, args)], capture_output=True, text=True)
     return json.loads(done.stdout)
 
 
