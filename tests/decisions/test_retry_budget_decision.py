@@ -2,8 +2,10 @@
 
 `retry._state` answers twice over the same ledger: while replaying records, to
 decide whether the next record is allowed, and in the projection that tells
-the coordinator what to do. Under current rules the two agree. On a legacy
-ledger they do not.
+the coordinator what to do. Records an earlier release wrote replay under the
+rules they were written with; every record the current CLI writes carries
+objective_history and is judged on the whole history, like the projection
+(ADR-006).
 """
 import sys
 import unittest
@@ -29,11 +31,14 @@ def ledger(current):
     return history, record
 
 
-def answers(current):
+def answers(current, *, next_record_current=True):
     history, record = ledger(current)
     projected = retry._state(history)
+    stall = record('stalled', 4)
+    if next_record_current:
+        stall['objective_history'] = True  # every record `retry record` writes today
     try:
-        retry._state([*history, record('stalled', 4)])
+        retry._state([*history, stall])
         replay = 'another stall accepted'
     except Failure as exc:
         replay = f'refused: {exc.code}'
@@ -46,8 +51,10 @@ class RetryBudgetDecisionTest(unittest.TestCase):
         self.assertEqual(answers(current=True), dict(
             projection='halted', actions=['repair', 'ask', 'narrow', 'replace'], replay='refused: retry_halted'))
 
-    def test_legacy_ledgers_project_halted_but_replay_counts_consecutive_stalls(self):
-        # A resolved attempt resets the consecutive count the replay uses, not the round count
-        # the projection uses. Deciding which is right for old ledgers is part of the RetryBudget step.
+    def test_a_new_stall_on_a_legacy_ledger_is_judged_on_the_whole_history(self):
         self.assertEqual(answers(current=False), dict(
-            projection='halted', actions=['repair', 'ask', 'narrow', 'replace'], replay='another stall accepted'))
+            projection='halted', actions=['repair', 'ask', 'narrow', 'replace'], replay='refused: retry_halted'))
+
+    def test_records_an_earlier_release_wrote_replay_under_their_rules(self):
+        # Old releases reset the stall count after each repair. Their records stay valid (ADR-006).
+        self.assertEqual(answers(current=False, next_record_current=False)['replay'], 'another stall accepted')

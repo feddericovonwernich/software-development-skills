@@ -9,3 +9,4 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-003](ADR-003-unqualified-completion-is-refused.md): An unqualified completion is refused before publication
 - [ADR-004](ADR-004-one-contextual-review-route.md): The contextual review route is decided once
 - [ADR-005](ADR-005-unknown-effects-are-a-safe-stop.md): An unknown-effect hold is a safe stop
+- [ADR-006](ADR-006-legacy-retry-records-replay-under-their-rules.md): Legacy retry records replay under their own rules
