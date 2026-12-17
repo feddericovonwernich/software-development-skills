@@ -1,7 +1,7 @@
 // Workflow vocabulary, generated from its Python owners (ADR-007). The only module that reads vocabulary.json.
 // Regenerate: src/bin/factory vocabulary | jq .data > src/extensions/factory-trace/vocabulary.json
 import { dirname, join } from 'node:path';
-import vocabulary from './vocabulary.json' with { type: 'json' };
+import vocabulary from '../vocabulary.json' with { type: 'json' };
 
 type Enum = [string, ...string[]];
 

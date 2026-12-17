@@ -2,7 +2,7 @@
 // the CLI owns workflow rules (.agent/skills/domain-model). Herdr is spawned only by runtime.ts.
 import { fileURLToPath } from 'node:url';
 
-export const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+export const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 export const FACTORY = `${ROOT}bin/factory`;
 export const LAYOUT = `${ROOT}bin/factory-run-layout`;
 

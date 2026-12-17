@@ -2,9 +2,9 @@ import { expect, test } from 'bun:test';
 import { z } from 'zod';
 import { trace } from '@opentelemetry/api';
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
-import factory from './index';
+import factory from '../index';
 
-import { compareReviews } from './report';
+import { compareReviews } from '../report';
 
 test('expected review pairs export before verdicts; stale, malformed and duplicate records stay distinguishable', async () => {
   const sink = new InMemorySpanExporter();

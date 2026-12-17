@@ -1,7 +1,7 @@
 import { afterEach, expect, mock, test } from 'bun:test';
 import { z } from 'zod';
 import { context, trace } from '@opentelemetry/api';
-import factory from './index';
+import factory from '../index';
 
 const saved = { ...process.env };
 afterEach(() => {

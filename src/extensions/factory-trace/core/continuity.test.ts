@@ -9,7 +9,7 @@ import { setImmediate } from 'node:timers/promises';
 import { installContinuity, recordLaunchHost } from './continuity';
 import { reviewPrompt } from './continuation';
 import { workerPrompt } from './retirement';
-import extension from './index';
+import extension from '../index';
 
 const env = { ...process.env };
 afterEach(() => {

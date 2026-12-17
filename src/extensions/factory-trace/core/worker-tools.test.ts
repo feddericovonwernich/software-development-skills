@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
-import factory from './index';
+import factory from '../index';
 import { FACTORY } from './cli';
 import { installWorkerTools } from './worker-tools';
 import { prepareReview, reviewPrompt, type Reservation } from './continuation';
@@ -49,7 +49,7 @@ if '--body' in sys.argv:
         sys.argv[-1] = f.read()
 print(json.dumps(dict(ok=True, data=sys.argv[1:], assignment=os.environ['SOFTWARE_FACTORY_ASSIGNMENT_ID'])))`, ...argv.slice(4)], options);
     }
-    expect(argv.slice(0, 4)).toEqual(['python3', join(import.meta.dir, '../../bin/factory'), '--root', worktree]);
+    expect(argv.slice(0, 4)).toEqual(['python3', join(import.meta.dir, '../../../bin/factory'), '--root', worktree]);
     expect(argv[6]).toBe(process.env.SOFTWARE_FACTORY_DISPATCH);
     if (argv.includes('--body')) {
       temporary = argv[argv.indexOf('--body') + 1];

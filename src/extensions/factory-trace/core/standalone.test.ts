@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { context, trace } from '@opentelemetry/api';
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
-import factory from './index';
+import factory from '../index';
 import { agentName } from './records';
 import { layoutProcess, removeScratch, setupLayout } from './launch-fixture.test';
 
@@ -33,7 +33,7 @@ test.each(['missing', 'mismatched', 'matched', 'ambiguous-create'])('standalone 
   Object.assign(process.env, { HERDR_ENV: '1', HERDR_WORKSPACE_ID: 'w7', SOFTWARE_FACTORY_RUN_ID: run });
   for (const key of ['TRACEPARENT', 'WORKER_NAME', 'TICKET_ID', 'DELIVERY_RECORD']) delete process.env[`SOFTWARE_FACTORY_${key}`];
   const fixture = setupLayout();
-  const standalone = Bun.spawnSync(['python3', fileURLToPath(new URL('../../bin/factory-run-layout', import.meta.url)),
+  const standalone = Bun.spawnSync(['python3', fileURLToPath(new URL('../../../bin/factory-run-layout', import.meta.url)),
     'pin', run, fixture.ticket, fixture.worktree]);
   if (!standalone.success) throw new Error(standalone.stderr.toString());
   const { record } = JSON.parse(standalone.stdout.toString());

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { context, trace } from '@opentelemetry/api';
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
-import factory from './index';
+import factory from '../index';
 
 const fixture = mkdtempSync(join(tmpdir(), 'factory-telemetry-read-'));
 

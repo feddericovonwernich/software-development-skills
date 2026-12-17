@@ -1,20 +1,20 @@
 // The extension OMP loads: installs the guards, hooks and tools of this session's factory component, in order.
 import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
-import { FACTORY } from './cli';
-import { installAccessAudit } from './access';
-import { installWriteGuard } from './write-guard';
-import { installUpgrade, installUpgradeHost } from './upgrade';
-import { installWorkerTools } from './worker-tools';
-import { installRetirement } from './retirement';
-import { installContinuity } from './continuity';
-import { installExecutionGuard } from './execution';
-import { components } from './vocabulary';
-import { assignmentFields } from './launch';
-import { installCustomerChannel, installOwnerBinding, installStartupCheck } from './session';
-import { installLaunchedTrace, parentTrace } from './tracing';
-import { installBindDelivery, installTelemetry } from './orchestrator-tools';
-import { installWorkerSpawn } from './worker-spawn';
-import { installTicketSpawn } from './ticket-spawn';
+import { FACTORY } from './core/cli';
+import { installAccessAudit } from './core/access';
+import { installWriteGuard } from './core/write-guard';
+import { installUpgrade, installUpgradeHost } from './core/upgrade';
+import { installWorkerTools } from './core/worker-tools';
+import { installRetirement } from './core/retirement';
+import { installContinuity } from './core/continuity';
+import { installExecutionGuard } from './core/execution';
+import { components } from './core/vocabulary';
+import { assignmentFields } from './core/launch';
+import { installCustomerChannel, installOwnerBinding, installStartupCheck } from './core/session';
+import { installLaunchedTrace, parentTrace } from './core/tracing';
+import { installBindDelivery, installTelemetry } from './core/orchestrator-tools';
+import { installWorkerSpawn } from './core/worker-spawn';
+import { installTicketSpawn } from './core/ticket-spawn';
 
 const factory = FACTORY;
 

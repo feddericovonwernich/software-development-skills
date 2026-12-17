@@ -8,7 +8,7 @@ import { context, trace } from '@opentelemetry/api';
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 import { installReviewWorker, prepareReview, reviewDecision, reviewPrompt } from './continuation';
 import type { Reservation, ReviewDecision, ReviewParams } from './continuation';
-import factory from './index';
+import factory from '../index';
 
 const saved = { ...process.env };
 let cwd: string;

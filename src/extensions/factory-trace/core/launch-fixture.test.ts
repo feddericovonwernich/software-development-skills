@@ -15,7 +15,7 @@ export function removeScratch() {
 export function acquireSchedule(planning: string) {
   Object.assign(process.env, { HERDR_WORKSPACE_ID: 'w7', HERDR_PANE_ID: 'w7:p1',
     SOFTWARE_FACTORY_COMPONENT: 'factory_orchestrator', SOFTWARE_FACTORY_TICKET_ID: '', SOFTWARE_FACTORY_WORKER_NAME: '' });
-  const result = Bun.spawnSync(['python3', fileURLToPath(new URL('../../bin/factory', import.meta.url)),
+  const result = Bun.spawnSync(['python3', fileURLToPath(new URL('../../../bin/factory', import.meta.url)),
     '--root', planning, 'schedule', 'acquire'], { env: process.env });
   if (!result.success) throw new Error(result.stdout.toString() + result.stderr.toString());
 }
@@ -48,7 +48,7 @@ export function setupLayout(attempt = 1) {
   if (attempt === 1) writeFileSync(dispatch, 'ticket instructions');
   const record = join(ticketDir, 'delivery.json');
   if (attempt > 1) {
-    const pin = Bun.spawnSync(['python3', fileURLToPath(new URL('../../bin/factory-run-layout', import.meta.url)),
+    const pin = Bun.spawnSync(['python3', fileURLToPath(new URL('../../../bin/factory-run-layout', import.meta.url)),
       'pin', run, ticket, worktree, '--factory-run', factory_run]);
     if (!pin.success) throw new Error(pin.stderr.toString());
   }

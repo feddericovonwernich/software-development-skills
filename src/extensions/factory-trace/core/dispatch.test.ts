@@ -6,13 +6,13 @@ import { fileURLToPath } from 'node:url';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { context, trace } from '@opentelemetry/api';
 import { TracerProvider } from '@opentelemetry/sdk-trace';
-import factory from './index';
+import factory from '../index';
 import { installExecutionGuard } from './execution';
-import { retryUpgradeModel } from '../../../resources/factory-models.json';
+import { retryUpgradeModel } from '../../../../resources/factory-models.json';
 import { z } from 'zod';
 
 const saved = { ...process.env };
-const bin = fileURLToPath(new URL('../../bin/', import.meta.url));
+const bin = fileURLToPath(new URL('../../../bin/', import.meta.url));
 const cli = join(bin, 'factory');
 const layout = join(bin, 'factory-run-layout');
 const cwd = mkdtempSync(join(tmpdir(), 'factory dispatch '));

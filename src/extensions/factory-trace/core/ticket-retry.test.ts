@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { context, trace } from '@opentelemetry/api';
 import { TracerProvider } from '@opentelemetry/sdk-trace';
-import factory from './index';
+import factory from '../index';
 import { acquireSchedule, idleAgent, layoutProcess, removeScratch, setupLayout, writeTicketDispatch } from './launch-fixture.test';
 
 const saved = { ...process.env };
@@ -55,7 +55,7 @@ test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'wrong-repository', '
   if (scenario !== 'partial') params.worktree = fixture.worktree;
   writeTicketDispatch({ ...fixture, dispatch: join(dirname(fixture.record), 'ticket-dispatch.md') }, 'ticket_a');
   const cli = (action: string, ...args: string[]) => {
-    const proc = Bun.spawnSync(['python3', fileURLToPath(new URL('../../bin/factory', import.meta.url)),
+    const proc = Bun.spawnSync(['python3', fileURLToPath(new URL('../../../bin/factory', import.meta.url)),
       '--root', fixture.worktree, 'run', action, ...args]);
     if (!proc.success) throw new Error(proc.stdout.toString() + proc.stderr.toString());
     return JSON.parse(proc.stdout.toString()).data;

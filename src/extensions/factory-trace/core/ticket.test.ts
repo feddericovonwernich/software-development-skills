@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { context, trace } from '@opentelemetry/api';
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
-import factory from './index';
+import factory from '../index';
 import { agentName } from './records';
 import { acquireSchedule, idleAgent, layoutProcess, removeScratch, setupLayout, writeTicketDispatch } from './launch-fixture.test';
 
