@@ -21,14 +21,22 @@ SCRATCH = ('body.md', '*.txt', 'design.md', 'test_summary.py', 'slice-*.py')
 
 class RetainedFixture(ObjectiveFixture):
     baseline = 'existing'
+    owned = False  # Whether a factory owner holds the ticket, so that block-ticket can stop it.
 
     def setUp(self):
         f = closure.ClosureFixture()
         self.addCleanup(f.doCleanups)
         f.setUp()
+        if self.owned:
+            self.planning, self.ticket, _, self.report, self.outcome, _, self.transition = f.blocked_factory('full')
+            # The owned ticket has its own delivery root: retain the inputs there.
+            f.artifacts = {revision: f.retain(revision + '.txt', subprocess.check_output(
+                ['git', 'show', f'{revision}:summary'], cwd=f.root, text=True, timeout=10)) for revision in f.artifacts}
+            f.retain_inputs()
         self.setup_work(f)
         exclude = f.root / '.git/info/exclude'
-        exclude.write_text(exclude.read_text() + ''.join(p + '\n' for p in SCRATCH))
+        owner = ('/planning/', 'verification.md') if self.owned else ()  # The owned ticket's vault and block body.
+        exclude.write_text(exclude.read_text() + ''.join(p + '\n' for p in (*SCRATCH, *owner)))
         f.review('architecture')
         f.review('tests', 'plan')
         self.retained = self.commit({'counts.py': COUNTS, 'junit.py': RUNNER}, 'Count runs')

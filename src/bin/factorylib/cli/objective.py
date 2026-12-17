@@ -213,6 +213,8 @@ def is_closed(opened, brief):
 
 
 def project(opened, brief):
+    """Each objective's attempts, retry budget and decision, and whether it may verify a retained candidate."""
+    from ._verification import route
     root = Path(opened['delivery_root'])
     grouped = {}
     for item in _history(opened, brief):
@@ -220,8 +222,11 @@ def project(opened, brief):
     objectives = []
     for (gate, scope, key), attempts in grouped.items():
         state = retry.project(root, key)
-        objectives.append(dict(gate=gate, scope=scope, prerequisite=key, attempts=attempts,
-                               retry=state, **_decision(attempts, state, opened, brief)))
+        objective = dict(gate=gate, scope=scope, prerequisite=key, attempts=attempts,
+                         retry=state, **_decision(attempts, state, opened, brief))
+        # #71 EP-048: the same admission preparation asks, with the budget's route to it.
+        objective['verifyRetained'] = route(opened, brief, objective, attempts, objective, state)
+        objectives.append(objective)
     return objectives
 
 

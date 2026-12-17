@@ -48,13 +48,13 @@ The OMP extension (`src/extensions/factory-trace/`) and the bash scripts are cli
 |---|---|
 | `core.py`, `_layout.py`, `_records.py` | the kernel, at the top ([ADR-002](../adr/ADR-002-kernel-stays-at-the-top.md)) |
 | `planning/` | vault records (`records.py`) and the planning decisions (`model.py`): project and lifecycle, intake, ticket readiness and transitions, questions, docs, id allocation, bootstrap and process improvement |
-| `delivery/assignment/` | dispatches, seats, writer executions and claims, outcome submission and validation, handoffs, evidence, feedback, publication, progress, worker continuity |
+| `delivery/assignment/` | dispatches, seats, writer executions and claims, outcome submission and validation, handoffs, evidence, feedback, publication, progress and the completion requirement, observed-check receipts and their proof (`model/checks.py`, [ADR-023](../adr/ADR-023-a-check-counts-only-when-the-factory-observed-it-run.md)), worker continuity |
 | `delivery/retry/` | the retry ledger, its budget, settlement, upgrades and resets |
-| `delivery/gate/` | rounds, bindings, reviewer seats and independence, verdicts, approval, staged proof, review routes and recovery, route history |
-| `delivery/ticket/` | the run, pin and brief, ownership, journal, holds, the objective decision, blockability, closure, archive, recovery, continuity and upgrade |
+| `delivery/gate/` | rounds, bindings, reviewer seats and independence, verdicts, approval, staged proof, review routes and recovery, route history, and the retained-candidate fact (`model/retained.py`, [ADR-022](../adr/ADR-022-verifying-a-retained-candidate-is-bound-at-preparation.md)) |
+| `delivery/ticket/` | the run, pin and brief, ownership, journal, holds, the objective decision, admitting and routing a retained verification (`model/verification.py`, ADR-022, [ADR-024](../adr/ADR-024-a-retained-verification-follows-the-retry-budget-routes.md)), blockability, closure, archive, recovery, continuity and upgrade |
 | `delivery/schedule/` | the factory schedule: ownership, eligibility, write scopes and conflicts |
-| `runtime/` | the Herdr, Git, OMP-session and telemetry adapters |
-| `cli/` | one module per command and the `_` modules they share |
+| `runtime/` | the Herdr, Git, OMP-session and telemetry adapters, and the processes of a bound check (`_process.py`) |
+| `cli/` | one module per command and the `_` modules they share, such as `_observed_check.py` (`assignment run-check`) and `_verification.py` (what a retained verification's admission rests on) |
 
 A command in `cli/` reads records through repositories and observations through `runtime/`, asks the model, and writes what it decided. Observations a rule needs only on some branches are passed to the model as callables, so it asks for them exactly where the rule did (`retry.budget(configured_model)` is the first example). Three kinds of code stay in `cli/` on purpose, and the extraction PRs (#107–#112) list each case:
 - **Filesystem and Git identity checks**: symlinks, resolution, existence, byte comparison of an original against what is about to be written. They are observations, not decisions.

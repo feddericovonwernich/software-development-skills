@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import factory from './index';
+import { FACTORY } from './cli';
+import { installWorkerTools } from './worker-tools';
 import { prepareReview, reviewPrompt, type Reservation } from './continuation';
 
 const saved = { ...process.env };
@@ -127,6 +129,28 @@ test('the bound check runs through the CLI with no input and no default call tim
 test('reviewers cannot run a check', () => {
   expect(worker('reviewer').names).not.toContain('factory_run_check');
 });
+
+// VF-124 (#71): tests/delivery/test_retained_submission.py runs this against a reserved verification it prepared
+// through the CLI, so the native tools reach the real CLI. Without that dispatch there is nothing to run.
+const vf124 = process.env.FACTORY_VF124_DISPATCH;
+test.skipIf(!vf124)('vf124 the native tools run the bound check and submit through the CLI', async () => {
+  process.env.SOFTWARE_FACTORY_DISPATCH = vf124;
+  type Tool = { name: string; parameters: z.ZodType; execute: (...args: unknown[]) => Promise<{ content: { text: string }[] }> };
+  const tools = new Map<string, Tool>();
+  installWorkerTools({ zod: z, registerTool: (tool: Tool) => tools.set(tool.name, tool) } as unknown as
+    Parameters<typeof installWorkerTools>[0], FACTORY, 'author', () => vf124);
+  async function call(name: string, input = {}) {
+    const tool = tools.get(`factory_${name}`)!;
+    const result = await tool.execute('id', tool.parameters.parse(input), undefined, undefined,
+      { cwd: process.env.FACTORY_VF124_ROOT });
+    return JSON.parse(result.content[0]!.text).data;
+  }
+  const run = await call('run_check');
+  expect(run.passed).toBe(true);
+  const submitted = await call('submit_outcome', { body: 'The approved test passes on the retained candidate.',
+    evidence_files: [process.env.FACTORY_VF124_EVIDENCE!] });
+  writeFileSync(process.env.FACTORY_VF124_RESULT!, JSON.stringify({ run, submitted }));
+}, 300_000);
 
 test('authored text is not passed as an execution file on capture or submission', async () => {
   const { call } = worker('author');

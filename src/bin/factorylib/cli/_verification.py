@@ -2,15 +2,18 @@
 
 `dispatch prepare ... --verify-retained --check FILE` binds what TicketDelivery's `admit_verification`
 admits as `verify_retained`. `dispatch reserve` and `handoff accept` ask the same decision against that
-binding. This module observes and acts only: the approved rounds, the worktree, the current review of
-the scope, the holds and the objective's attempts.
+binding, and `objective inspect` projects it, with the retry budget's route, as `verifyRetained`
+(`verification_route`). This module observes and acts only: the approved rounds, the worktree, the
+current review of the scope, the holds and the objective's attempts.
 """
 
 from pathlib import Path
 
 from ..core import Failure
 from ..delivery.gate import REVIEWERS, latest_seats, retained_candidate
-from ..delivery.ticket import admit_verification, check_verification_request, require_verification
+from ..delivery.ticket import (
+    admit_verification, check_verification_request, require_verification, unverifiable, verification_route,
+)
 from ..runtime import git
 from .handoff import writer_ledger
 from .hold import holds_at
@@ -22,12 +25,16 @@ def request(metadata, args, *, planned):
                                restart_step=args.restart_step, write_scope=args.write_scope, planned=planned)
 
 
-def _source(opened, fields):
+def _source(opened, fields, rounds=None):
+    """GateRound's retained candidate; `rounds`, when given, receives the verified rounds it read."""
     from .gate import verify
 
     def verified():
-        return verify(opened, 'full', 'full', ('tests', fields['scope']), None, None, producing=True,
-                      slot=fields.get('prerequisite'))
+        found = verify(opened, 'full', 'full', ('tests', fields['scope']), None, None, producing=True,
+                       slot=fields.get('prerequisite'))
+        if rounds is not None:
+            rounds.update(found)
+        return found
     return retained_candidate(fields['scope'], verified)
 
 
@@ -100,3 +107,31 @@ def readmit(opened, brief, fields, *, reserved=True):
     if not isinstance(bound, dict) or not bound.get('candidate'):
         raise Failure('dispatch_stale', 'The dispatch binds no retained candidate', {'cause': 'stale_source'})
     require_verification(_decide(opened, brief, fields, bound=bound, reserved=reserved), stale=True)
+
+
+def route(opened, brief, objective, attempts, decision, budget):
+    """The objective's verifyRetained for objective inspect, or None where no verification can be requested.
+
+    Only a code objective without checkpoints verifies. The facts are those preparation would gather for
+    the objective's next attempt: its approved tests protected, no dispatch bound yet.
+    """
+    from ._progress import _approved
+    from .round import accepted_inputs
+    if objective['gate'] != 'code' or any('steps' in a for a in attempts):
+        return None
+    fields = {'record': opened['record'], 'gate': 'code', 'scope': objective['scope'],
+              'prerequisite': objective['prerequisite']}
+    rounds = {}
+    try:
+        source = _source(opened, fields, rounds)
+        if source['eligible']:
+            tests = rounds[('tests', fields['scope'])]
+            fields['approved_tests'] = {'path': tests['path'], **accepted_inputs(tests)}
+            fields['progress_baseline'] = {'protected': _approved(Path(opened['worktree']), fields)}
+    except Failure as exc:
+        return unverifiable(str(exc))  # Preparation would refuse with the same failure.
+    launched = [a for a in attempts if a['launch'] not in ('not_started', 'unclaimed')]
+    return verification_route(
+        source, drift=_drift(Path(opened['worktree']), source['revision'], fields) if source['eligible'] else [],
+        rejection=_rejection(opened, brief, fields), holds=holds_at(Path(opened['delivery_root'])),
+        attempts=launched, decision=decision, budget=budget)

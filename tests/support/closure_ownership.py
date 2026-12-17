@@ -71,7 +71,9 @@ class ClosureOwnership(ClosureReviews):
         self.check('light', [renewed])
         self.done(ticket, 0)
 
-    def blocked_factory(self):
+    def blocked_factory(self, mode='light'):
+        """A factory-owned ticket in progress. A light route opens final/1; a full one only captures inputs, and its
+        first review records the route."""
         # A new delivery pin explicitly associates a different Git repository.
         planning = self.root / 'planning'
         folder = ticket_project(planning)
@@ -101,10 +103,14 @@ class ClosureOwnership(ClosureReviews):
         self.owner = 'original'
         pin = self.factory('run', 'init', 'run-2', 'DEM-T-001', '--factory-run', index, '--owner', self.owner)
         self.record, self.delivery = Path(pin['record']), Path(pin['delivery_root'])
-        self.factory('run', 'route', self.record, '--mode', 'light', '--predecessor', 'present',
-                     '--replay-required', '--reason', 'Replay owner')
-        self.round = Path(self.factory('round', 'create', self.record, 'final', '1', '--mode', 'light',
-                                       '--binding', 'a' * 64, '--decision', 'Capture baseline')['round'])
+        if mode == 'light':
+            self.factory('run', 'route', self.record, '--mode', 'light', '--predecessor', 'present',
+                         '--replay-required', '--reason', 'Replay owner')
+            self.round = Path(self.factory('round', 'create', self.record, 'final', '1', '--mode', 'light',
+                                           '--binding', 'a' * 64, '--decision', 'Capture baseline')['round'])
+        else:
+            self.round = Path(self.factory('round', 'create', self.record, 'inputs', '1',
+                                           '--binding', 'a' * 64, '--decision', 'Capture inputs')['round'])
         def transition(target, status=0):
             flags = ['--preflight'] if target == 'In Progress' else ['--manifest', self.root / 'closure.json'] if target == 'Done' else []
             result = factory_process.run([FACTORY, '--root', planning, 'ticket', 'transition', 'demo', 'DEM-T-001',

@@ -19,7 +19,8 @@ from factorylib.core import Failure
 from factorylib.delivery.assignment import completion_requirement, progress_decision, validate_progress
 from factorylib.delivery.gate import retained_candidate, retained_writers
 from factorylib.delivery.ticket import (
-    VERIFICATION_CAUSES, admit_verification, check_verification_request, objective_decision, require_verification,
+    VERIFICATION_CAUSES, admit_verification, blockage_rows, check_blockable, check_verification_request,
+    objective_decision, require_verification, verification_route,
 )
 
 R, BASE = '1' * 40, '0' * 40
@@ -201,3 +202,59 @@ class VerificationProgressTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class RouteTest(unittest.TestCase):
+    """#71 EP-048: objective inspect's verifyRetained is the same admission, routed by the retry budget, and
+    blocking names that route. A historical false NO_PROGRESS recovers as a genuine one does."""
+
+    def route(self, budget=None, decision=None, **facts):
+        state = {'haltEquivalent': False, 'pending': None, 'strategiesUsed': 0, **(budget or {})}
+        facts = {**dict(drift=[], rejection=None, holds=[], attempts=[]), **facts}
+        return verification_route(SOURCE, decision=decision, budget=state, **facts)
+
+    def test_the_budget_names_what_comes_first(self):
+        halted = {'haltEquivalent': True}
+        exhausted = {'canBlock': True, 'actions': ['exhausted']}
+        cases = {
+            'not halted': (dict(), (True, None, None)),
+            'halted': (dict(budget=halted), (True, None, 'strategy')),
+            'reserved': (dict(budget={**halted, 'pending': {'disposition': 'strategy'}}), (True, None, None)),
+            'strategy spent': (dict(budget={**halted, 'strategiesUsed': 1}), (False, 'objective_held', None)),
+            'exhausted': (dict(budget=halted, decision=exhausted), (False, 'objective_held', 'reset_decision')),
+            'exhausted and drifted': (dict(budget=halted, decision=exhausted, drift=['counts.py']),
+                                      (False, 'objective_held', None)),
+            'settle first': (dict(decision={'canBlock': False, 'actions': ['settle']}), (False, 'objective_held', None)),
+            'drifted': (dict(drift=['counts.py']), (False, 'candidate_drift', None)),
+        }
+        for name, (changes, expected) in cases.items():
+            with self.subTest(name):
+                route = self.route(**changes)
+                self.assertEqual((route['eligible'], route['cause'], route['requires']), expected)
+                self.assertEqual((route['revision'], route['source']), (SOURCE['revision'], SOURCE['source']))
+                self.assertTrue(route['reason'])
+                # The admission preparation asks agrees, whatever the budget adds.
+                admitted = admit_verification(SOURCE, bound=None, reserved=True, **{
+                    k: v for k, v in {**dict(drift=[], rejection=None, holds=[], attempts=[], decision=None),
+                                      **changes}.items() if k != 'budget'})
+                if expected[2] != 'reset_decision' and name != 'strategy spent':
+                    self.assertEqual((admitted['eligible'], admitted['cause']), expected[:2])
+
+    def test_blocking_names_the_route(self):
+        objective = {'prerequisite': 'implement-slice-02', 'actions': ['repair', 'ask'], 'canBlock': False}
+        for budget, action, command in (({}, 'verify_retained', 'dispatch'),
+                                        ({'haltEquivalent': True}, 'strategy, verify_retained', 'retry')):
+            with self.subTest(action):
+                rows = blockage_rows([{**objective, 'verifyRetained': self.route(budget)}], ())
+                self.assertEqual([(r['action'], r['canBlock'], r['command'][0]) for r in rows],
+                                 [(action, False, command)])
+                with self.assertRaises(Failure) as raised:
+                    check_blockable([{**objective, 'verifyRetained': self.route(budget)}], [], lambda: [])
+                self.assertEqual(raised.exception.code, 'recovery_required')
+                self.assertIn(f'objective implement-slice-02: {action}', str(raised.exception))
+        # Without an eligible verification the objective's own row decides, as before.
+        rows = blockage_rows([{**objective, 'verifyRetained': self.route(drift=['counts.py'])}], ())
+        self.assertEqual(rows[0]['action'], 'repair, ask')
+        exhausted = {**objective, 'actions': ['exhausted'], 'canBlock': True}
+        held = self.route({'haltEquivalent': True}, decision=exhausted)
+        self.assertEqual(blockage_rows([{**exhausted, 'verifyRetained': held}], ())[0]['canBlock'], True)

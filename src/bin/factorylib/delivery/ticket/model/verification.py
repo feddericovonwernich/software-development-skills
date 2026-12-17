@@ -94,6 +94,46 @@ def admit_verification(source, *, drift, rejection, holds, attempts, decision, b
     return {'eligible': True, 'cause': None, 'action': 'verify', 'reason': source['reason'], 'binding': binding}
 
 
+def verification_route(source, *, drift, rejection, holds, attempts, decision, budget):
+    """May this objective verify its retained candidate, and what must come first? (#71 EP-048)
+
+    `objective inspect` projects it as `verifyRetained` and check_blockable names its route. It asks the
+    same admit_verification preparation asks, with the facts of no dispatch yet, and composes RetryBudget's
+    answer for the next attempt (ADR-024): `budget` is the prerequisite's retry budget.
+
+    Returns {eligible, cause, reason, requires, revision, source}. `requires` is None when a verification can
+    be prepared now; 'strategy' when the halted budget first needs the round's one different strategy
+    (`retry record --disposition strategy`); 'reset_decision' when the budget is exhausted and only the
+    owner's reset decision (`request_reset`) can renew it. No counter or original changes.
+    """
+    facts = dict(drift=drift, rejection=rejection, holds=holds, attempts=attempts)
+    admitted = admit_verification(source, decision=decision, **facts)
+    requires, reason = None, admitted['reason']
+    if admitted['eligible'] and budget['haltEquivalent'] and not budget['pending']:
+        if budget['strategiesUsed']:
+            # Exhaustion needs the upgrade too; until then the budget offers it, not a second strategy.
+            admitted = _refused('objective_held', "This round's one strategy is spent and its budget is not "
+                                                  'exhausted: follow the objective\'s actions first.')
+            reason = admitted['reason']
+        else:
+            requires = 'strategy'
+            reason = ('The budget is halted: record one different strategy for the next attempt with retry record '
+                      '--disposition strategy, then prepare that attempt with --verify-retained.')
+    elif (admitted['cause'] == 'objective_held' and decision is not None and decision['actions'] == ['exhausted']
+          and admit_verification(source, decision=None, **facts)['eligible']):
+        requires = 'reset_decision'
+        reason = ("The retry budget is exhausted: only the owner's reset decision (request_reset) renews it; "
+                  'then prepare a verification.')
+    return {'eligible': admitted['eligible'], 'cause': admitted['cause'], 'reason': reason, 'requires': requires,
+            'revision': source['revision'], 'source': source['source']}
+
+
+def unverifiable(reason):
+    """The route of an objective whose approved sequence cannot be verified now: nothing retained to verify."""
+    return {'eligible': False, 'cause': 'no_retained_candidate', 'reason': reason, 'requires': None,
+            'revision': None, 'source': None}
+
+
 def require_verification(decision, *, stale=False):
     """Refuse what admit_verification refused: with its cause, or as `dispatch_stale` once prepared."""
     if not decision['eligible']:

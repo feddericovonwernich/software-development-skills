@@ -134,6 +134,30 @@ The dispatch records `verify_retained`: `revision`, the approved `tests` and `so
 
 The worker runs the check with `factory_run_check` and submits `COMPLETE`: publication credits only a fresh receipt whose candidate is the bound one, with no product or approved-test change. `PARTIAL` is refused. If the run fails, `NO_PROGRESS` records the failed receipt and its retained output; a passing run or no run at all cannot be reported as `NO_PROGRESS`. Record that attempt `stalled`: `objective inspect` then shows `cause: verification_refuted` and the action `implement`, and a new ordinary implementation dispatch carries the work. A completed verification settles `resolved` like any completion and spends no stall.
 
+`objective inspect` answers the same question for every code objective without checkpoints, before anything is prepared: `verifyRetained = {eligible, cause, reason, requires, revision, source}` (`null` where no verification can be requested). It sits on the objective, beside its `actions`, `reviews[]` and `reviewRecovery`; it does not change them. `requires` names what the retry budget needs first:
+
+| `requires` | Budget | Next |
+|---|---|---|
+| `null` (eligible) | not halted, or a reservation is pending | `dispatch prepare ... --verify-retained --check FILE` |
+| `strategy` (eligible) | halted, its strategy unused | `retry record RECORD PREREQUISITE --assignment A --attempt N --disposition strategy --reason ... --expected ...`, then prepare that attempt with `--verify-retained` |
+| `reset_decision` (not eligible, `objective_held`) | exhausted | the owner's reset decision (`resetAction: request_reset`); see [renew an exhausted objective](#renew-an-exhausted-objective) |
+
+While a verification is eligible the objective is not stopped: `block-ticket` refuses with `recovery_required` and names the route (`objective PREREQUISITE: verify_retained`, or `strategy, verify_retained`), with the command in the violation's `rows`. An exhausted objective may stop on the owner's decision, as any other exhausted objective.
+
+### Recover a stalled ticket whose behavior was already retained
+
+Factory builds before #71 could record an author that found the behavior already present, changed nothing and asked for `COMPLETE` as `NO_PROGRESS`, settled as a stall. Recovery is the same as for a genuine stall: nothing detects or reclassifies the old outcome, no counter is reset and no original is edited. Use one new, correctly bound verification with a fresh run. In order:
+
+1. Install the new factory build.
+2. A fresh scheduling owner resumes the unfinished ticket on the same pin, worktree and attempt: `upgrade inspect DISPATCH`, then the action it returns ([resume an unfinished ticket after an upgrade](#resume-an-unfinished-ticket-after-an-upgrade)), the [writer reconciliation](#reconcile-writer-authority) and the schedule checks. Never start another ticket attempt for this.
+3. In the ticket session: `run resume-check RECORD`, then `objective inspect RECORD PREREQUISITE` and read `verifyRetained`.
+4. Follow its route: prepare the verification, after a recorded strategy when `requires` is `strategy`. On `reset_decision`, stop: block the ticket naming the owner's reset decision, and prepare only after the owner renews the budget. On any other cause, act on it as in the table above.
+5. The worker runs `factory_run_check` (`assignment run-check DISPATCH`) and completes (`assignment complete`).
+6. `handoff accept`, then `retry record RECORD PREREQUISITE --assignment A --attempt N --disposition resolved`.
+7. Independent reviews of the code slice, whose reviewers exclude the verifier and the writers of the retained candidate, then `gate check` and closure.
+
+Recovery does not answer a pending owner question. Answer it through `question answer`; the verification neither requires nor closes it.
+
 Reviewers call `factory_review_source` with a `review_sources` ID (for example `S3`) and cite `current_evidence` IDs in `factory_submit_verdict` → `evidence_refs`. IDs apply only to that dispatch; refresh context on continuation. Evidence labels identify predecessor and candidate checks by revision. RED is expected on the predecessor, not the candidate. A shared log can have both roles; supporting evidence has no designated role. Inspect the actual results before deciding. The CLI equivalents below use retained paths:
 
 ```sh

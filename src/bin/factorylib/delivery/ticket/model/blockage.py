@@ -30,11 +30,35 @@ def blockage_rows(objectives, reviews, *, closure=False):
     for objective in objectives:
         if objective['actions'] == ['review'] and not objective['canBlock']:
             continue
+        verify = objective.get('verifyRetained')
+        if verify and verify['eligible']:
+            rows.append(_verification_row(objective['prerequisite'], verify))
+            continue
         rows.append(dict(kind='objective', target=objective['prerequisite'], action=', '.join(objective['actions']),
                          actor='owner' if objective['canBlock'] else 'coordinator', canBlock=objective['canBlock'],
                          reason=f"Objective {objective['prerequisite']} offers {', '.join(objective['actions'])}",
                          command=['objective', 'inspect', 'RECORD', objective['prerequisite']]))
     return rows
+
+
+def _verification_row(prerequisite, verify):
+    """An objective that may verify its retained candidate is not stopped: its row names the route (#71 EP-048).
+
+    An admitted verification is never exhausted (admit_verification holds an exhausted objective), so the
+    row never permits blocking.
+    """
+    if verify['requires'] == 'strategy':
+        action = 'strategy, verify_retained'
+        command = ['retry', 'record', 'RECORD', prerequisite, '--assignment', 'ASSIGNMENT', '--attempt', 'N',
+                   '--disposition', 'strategy', '--reason', 'REASON', '--expected', 'EXPECTED']
+    else:
+        action = 'verify_retained'
+        command = ['dispatch', 'prepare', 'ROUND', 'author', '--prerequisite', prerequisite, '--assignment',
+                   'ASSIGNMENT', '--attempt', 'N', '--writer', 'WRITER', '--body', 'BODY', '--verify-retained',
+                   '--check', 'FILE']
+    return dict(kind='objective', target=prerequisite, action=action, actor='coordinator', canBlock=False,
+                reason=f"Objective {prerequisite} can verify the retained candidate {verify['revision']}: "
+                       f"{verify['reason']}", command=command)
 
 
 def check_blockable(objectives, holds, reviews, decision=None, *, closure=False):

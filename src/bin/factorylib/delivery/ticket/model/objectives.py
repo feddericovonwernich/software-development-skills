@@ -437,4 +437,5 @@ def objective_decision(attempts, state, *, holds, current_children, current_part
 
 def close_objectives(objectives):
     """A closed ticket's objectives: nothing is left to do until a new round reopens it (ADR-008)."""
-    return [dict(o, actions=[], canBlock=False) for o in objectives]
+    return [dict(o, actions=[], canBlock=False, **({'verifyRetained': None} if 'verifyRetained' in o else {}))
+            for o in objectives]
