@@ -616,7 +616,7 @@ esac
             'curl': '#!/bin/sh\nexit 0\n',
             'flock': '#!/bin/sh\nexit 0\n',
             'openssl': '#!/bin/sh\nprintf "%s" 0123456789abcdef0123456789abcdef\n',
-            'jq': '#!/bin/sh\nprintf "%s" test:pane\n',
+            'jq': '#!/bin/sh\ncat >/dev/null\nprintf "%s" test:pane\n',  # reads its input, as jq does: no SIGPIPE race
             'herdr': f'''#!/bin/sh
 printf '%s\n' "$*" >> "{log}"
 case "$1 $2" in
