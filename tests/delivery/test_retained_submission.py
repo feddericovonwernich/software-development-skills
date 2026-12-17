@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import select
 import sys
 
 from guards.rules.tests import process_policy
@@ -92,6 +93,29 @@ class RetainedSubmissionTest(RetainedFixture):
         latest = self.run_check()
         self.assertEqual((latest['sequence'], latest['passed']), (3, True))
         self.assertEqual(self.complete()['progress']['check_receipt']['path'], latest['receipt'])
+
+    @process_policy.real_processes('concurrency')
+    def test_vf124_a_run_keeps_its_report_while_another_waits(self):
+        # The first run holds its report; the second starts meanwhile. Sharing the report path, the second
+        # must wait for the first to finish rather than remove the report it has not yet retained.
+        self.verify(mode='hold')
+        self.reserve()
+        argv = [sys.executable, '-B', cli.FACTORY, '--root', self.f.root, 'assignment', 'run-check', self.dispatch]
+        held = self.f.root / 'held.txt'
+        os.mkfifo(held)
+        signal = os.open(held, os.O_RDONLY | os.O_NONBLOCK)
+        self.addCleanup(os.close, signal)
+        first = subprocess.Popen(argv, cwd=self.f.root, stdout=subprocess.PIPE, text=True)
+        self.assertTrue(select.select([signal], [], [], 120)[0], 'The first run never held its report')
+        self.assertEqual(os.read(signal, 64), b'held\n')
+        held.unlink()  # Only the first run holds.
+        second = subprocess.Popen(argv, cwd=self.f.root, stdout=subprocess.PIPE, text=True)
+        reports = [json.loads(run.communicate(timeout=120)[0]) for run in (first, second)]
+        self.assertTrue(all(report['ok'] for report in reports), reports)
+        runs = [report['data'] for report in reports]
+        self.assertEqual([run['sequence'] for run in runs], [1, 2])
+        self.assertNotEqual(runs[0]['receipt'], runs[1]['receipt'])
+        self.assertEqual([run['summary'] and run['summary']['tests'] for run in runs], [2, 2])
 
     @process_policy.real_processes('crash-injection')
     def test_vf124_an_interrupted_submission_resumes_to_one_original(self):

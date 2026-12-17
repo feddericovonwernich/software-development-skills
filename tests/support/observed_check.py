@@ -20,7 +20,11 @@ class CountTest(unittest.TestCase):
         self.assertEqual(count([1, 2]), 2)
 '''
 # A small JUnit runner, standing in for the project's own. Its last argument picks a misbehaviour.
-RUNNER = '''import sys
+RUNNER = '''import io
+import os
+import re
+import sys
+import time
 import unittest
 from xml.sax.saxutils import quoteattr
 
@@ -43,7 +47,10 @@ class Result(unittest.TextTestResult):
 
 
 suite = unittest.defaultTestLoader.loadTestsFromName(path[:-3])
-result = unittest.TextTestRunner(resultclass=Result, verbosity=2).run(suite)
+stream = io.StringIO()
+result = unittest.TextTestRunner(stream=stream, resultclass=Result, verbosity=2).run(suite)
+# Without its timing, two runs of the same tests write byte-identical output.
+sys.stderr.write(re.sub(r' in [0-9.]+s$', '', stream.getvalue(), flags=re.M))
 if mode == 'empty':
     cases = []
 if mode == 'touch':
@@ -53,6 +60,14 @@ body = ''.join(f'<testcase name={quoteattr(name)}>{kind}</testcase>' for name, k
 if mode != 'build':
     with open(report, 'w') as output:
         output.write(f'<testsuite name="counts" tests="{len(cases)}">{body}</testsuite>')
+if mode == 'hold' and os.path.exists('held.txt'):
+    # Tell the test, through its pipe, that this run holds its report; then hold it until another run removes
+    # it, or for a while.
+    with open('held.txt', 'w') as held:
+        held.write('held\\n')
+    deadline = time.monotonic() + 5
+    while os.path.exists(report) and time.monotonic() < deadline:
+        time.sleep(0.05)
 sys.exit(1 if mode == 'exit' or not result.wasSuccessful() else 0)
 '''
 JUNIT = '<testsuite name="counts" tests="2"><testcase name="test_empty"/><testcase name="test_many"/></testsuite>'
