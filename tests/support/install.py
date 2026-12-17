@@ -67,8 +67,8 @@ class InstallFixture(unittest.TestCase):
         return {p.relative_to(self.target): p.read_bytes()
                 for p in self.target.rglob('*') if p.is_file()}
 
-    def assert_skill_link(self, name):
-        link = self.target / '.omp/skills' / name
+    def assert_skill_link(self, name, harness='.omp'):
+        link = self.target / harness / 'skills' / name
         self.assertTrue(link.is_symlink(), str(link))
         self.assertFalse(os.path.isabs(os.readlink(link)))
         self.assertEqual(link.resolve(),

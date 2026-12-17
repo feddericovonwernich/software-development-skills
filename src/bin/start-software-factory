@@ -23,13 +23,21 @@ unset SOFTWARE_FACTORY_UPDATED
 workdir=$PWD
 state=${XDG_STATE_HOME:-$HOME/.local/state}/software-factory
 compose=$resources/deploy/langfuse/compose.yml
-wrapper=$root/bin/software-factory-omp
+wrapper=$root/bin/software-factory-lane
 fail() { printf 'software-factory: %s\n' "$*" >&2; exit 1; }
 
-for cmd in docker herdr omp bun openssl curl base64 flock jq stat; do
+for cmd in docker herdr bun openssl curl base64 flock jq stat python3; do
   command -v "$cmd" >/dev/null || fail "Missing required command: $cmd"
 done
-[[ -x $wrapper ]] || fail "Missing executable OMP wrapper: $wrapper"
+# Each harness's program is required only when some seat of the model map runs on it (ADR-030).
+harnesses=$("$root/bin/factory" runtime harnesses |
+  python3 -c 'import json, sys; print(*json.load(sys.stdin)["data"]["harnesses"])') ||
+  fail 'Invalid bin/factory-models.json; every seat needs a provider/model or a {"harness", "model"} object'
+for harness in $harnesses; do
+  command -v "$harness" >/dev/null || fail "Missing required command: $harness (a seat in bin/factory-models.json runs on it)"
+  [[ -x $root/bin/software-factory-$harness ]] || fail "Missing executable $harness launcher: $root/bin/software-factory-$harness"
+done
+[[ -x $wrapper ]] || fail "Missing executable lane launcher: $wrapper"
 docker compose version >/dev/null 2>&1 || fail 'Docker Compose is unavailable'
 docker info >/dev/null 2>&1 || fail 'Docker daemon is unavailable'
 bun install --cwd "$root/extensions/factory-trace" --frozen-lockfile --ignore-scripts >/dev/null || fail 'Could not install tracing dependencies'
@@ -95,7 +103,7 @@ run_id=$(openssl rand -hex 16)
 workspace=$(herdr workspace create --cwd "$workdir" --label 'Software Factory' --env "XDG_STATE_HOME=${XDG_STATE_HOME:-$HOME/.local/state}" --env "SOFTWARE_FACTORY_RUN_ID=$run_id" --env "SOFTWARE_FACTORY_COMPONENT=factory_orchestrator" --env "SOFTWARE_FACTORY_PARENT_BUILD=" --env "SOFTWARE_FACTORY_PARENT_SOURCE_REVISION=" --env "SOFTWARE_FACTORY_TRACEPARENT=" --env "SOFTWARE_FACTORY_WORKER_NAME=" --env "SOFTWARE_FACTORY_TICKET_ID=" --focus) || fail 'Could not create Herdr workspace'
 pane=$(printf '%s' "$workspace" | jq -er '.result.root_pane.pane_id') || fail 'Herdr did not return a pane ID'
 printf -v command 'exec %q --append-system-prompt %q' "$wrapper" "Use the software-factory-orchestrator skill. Read its instructions at $resources/skills/software-development/software-factory-orchestrator/SKILL.md and follow them for this session."
-herdr pane run "$pane" "$command" >/dev/null || fail 'Could not launch OMP in Herdr'
+herdr pane run "$pane" "$command" >/dev/null || fail 'Could not launch the factory orchestrator in Herdr'
 flock -u 9
 exec 9>&-
 exec herdr

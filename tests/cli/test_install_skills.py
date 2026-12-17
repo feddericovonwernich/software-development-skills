@@ -20,6 +20,30 @@ class InstallSkillTest(InstallFixture):
             with self.subTest(name=name):
                 self.assert_skill_link(name)
 
+    def test_install_links_every_factory_skill_for_claude_code_lanes_too(self):
+        # ADR-030: a Claude Code lane discovers the project's skills in .claude/skills, as OMP does in .omp/skills.
+        self.install()
+        names = {p.parent.name for p in self.src('skills/software-development').glob('*/SKILL.md')}
+        self.assertEqual({p.name for p in (self.target / '.claude/skills').iterdir()}, names)
+        for name in names:
+            with self.subTest(name=name):
+                self.assert_skill_link(name, '.claude')
+        manifest = json.loads((self.factory / '.install-manifest.json').read_text())['files']
+        for name in names:
+            self.assertEqual(manifest[f'.claude/skills/{name}'], {'target': f'../../.software-factory/skills/software-development/{name}'})
+        removed = REMOVED_SKILL.parent
+        shutil.rmtree(self.src(removed))
+        result = self.update()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(os.path.lexists(self.target / '.claude/skills' / removed.name))
+        # A user's own .claude/skills entry of a factory skill's name is never replaced.
+        shutil.rmtree(self.target)
+        self.target.mkdir()
+        (self.target / '.claude/skills' / SKILL.parent.name).mkdir(parents=True)
+        result = self.command(self.installer, 'install', self.target)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(os.path.lexists(self.target / '.omp'))
+
     def test_update_adds_and_removes_skill_links(self):
         self.install()
         removed = REMOVED_SKILL.parent
