@@ -17,6 +17,7 @@ from .._layout import RUNS, layout, validation_pass
 from ._publication import receipt_bytes
 from .._records import publish
 from ..core import Failure, component
+from ..delivery.schedule import parse_owner
 from ..delivery.gate import read_round
 from .dispatch import _claim
 from .handoff import _REVIEWERS, _validate
@@ -259,7 +260,7 @@ def _ticket(snapshot, scope, entry, *, review_approvals=None):
 def _factory(args, snapshot):
     run = component(args.run)
     path = args.root / RUNS / run / 'factory/factory-run.md'
-    owner = json.loads(_file(path.parent / 'owner.lock/owner.json'))
+    owner = parse_owner(_file(path.parent / 'owner.lock/owner.json'))
     if (not isinstance(owner, dict) or owner.get('run') != run or owner.get('factory_run') != str(path)
             or set(owner) - {'pane', 'run', 'factory_run', 'session', 'session_id'}):
         raise Failure('continuity_owner', 'Invalid factory scheduling owner')

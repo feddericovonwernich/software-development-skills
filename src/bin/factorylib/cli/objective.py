@@ -1,6 +1,5 @@
 """Project delivery objectives from registered dispatches and retained originals."""
 
-import json
 from pathlib import Path
 
 from ..delivery.assignment import SAFE_STOPS, incomplete, read_dispatch
@@ -8,7 +7,7 @@ from ..delivery.gate import latest_seats
 from ..delivery.ticket import effects_unknown, read_brief
 from . import _progress, retry
 from .._layout import layout
-from ..core import Failure, component, result
+from ..core import Failure, component, parse_input, result
 from .git import in_scope
 from .handoff import _validate, retained_inputs, writer_ledger
 from .hold import holds_at
@@ -61,7 +60,7 @@ def _history(opened, brief, *, target=None, include_plans=False):
 
 def _steps(path, *, parent=None, reserved=()):
     try:
-        steps = json.loads(path.read_text())
+        steps = parse_input(path.read_text())
     except ValueError as exc:
         raise Failure('invalid_steps', 'Use an ordered JSON list of implementation checkpoints') from exc
     limit = 6 if parent else 12

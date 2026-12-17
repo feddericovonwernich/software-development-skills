@@ -1,7 +1,6 @@
 """Publish immutable originals for an authorized delivery assignment."""
 
 import hashlib
-import json
 from pathlib import Path, PurePosixPath
 import re
 
@@ -9,7 +8,7 @@ from . import _progress
 from . import _submission
 from .._layout import layout
 from .._records import publish, render
-from ..core import Failure
+from ..core import Failure, parse_input
 from ..delivery.assignment import read_dispatch
 from ..delivery.gate import read_round
 from ..delivery.ticket import read_brief, read_report
@@ -134,7 +133,7 @@ def _read_body(path):
 
 def _read_json(path):
     try:
-        return json.loads(_read_body(path))
+        return parse_input(_read_body(path))
     except ValueError:
         raise Failure('invalid_source', 'Artifact metadata must be JSON') from None
 

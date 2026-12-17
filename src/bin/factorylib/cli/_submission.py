@@ -2,12 +2,11 @@
 
 import argparse
 import hashlib
-import json
 import os
 import re
 from pathlib import Path
 
-from ..core import Failure
+from ..core import Failure, parse_input
 from ..delivery.assignment import read_dispatch
 from .evidence import _capture, _reject_symlinks, _round_dir
 
@@ -144,7 +143,7 @@ def _submit(args):
 
 def _details_json(value):
     try:
-        details = json.loads(value)
+        details = parse_input(value)
         if not isinstance(details, dict):
             raise ValueError
         return details

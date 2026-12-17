@@ -1,16 +1,15 @@
 """Verify and retain delivery evidence."""
 
 import hashlib
-import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import tempfile
 
-from .._layout import layout
+from .._layout import layout, verify_retained
 from .._records import producer
-from ..core import HOME, Failure
+from ..core import Failure
 from ..delivery.gate import read_round
 
 
@@ -115,13 +114,8 @@ def _capture(root, directory, source, target=None):
 def verify(args):
     _digest(args.sha256)
     if args.kind == "verify":
-        helper = HOME / "bin/factory-run-layout"
         try:
-            checked = subprocess.run(
-                [str(helper), "verify", str(args.root), str(args.path), args.sha256],
-                capture_output=True, text=True, check=True,
-            )
-            return {"kind": "retained-file", **json.loads(checked.stdout)}
+            return {"kind": "retained-file", **verify_retained(args.root, args.path, args.sha256)}
         except (OSError, subprocess.CalledProcessError, ValueError):
             raise Failure("evidence_invalid", "Retained file verification failed") from None
 

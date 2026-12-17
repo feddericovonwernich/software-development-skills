@@ -1,10 +1,9 @@
 """Collect sanitized feedback from original assignment files."""
 
-import json
 from pathlib import Path
 import re
 
-from ..core import Failure, component, result
+from ..core import Failure, component, parse_input, result
 from ..delivery.assignment import read_feedback
 
 _FIELDS = {"id", "actor_role", "run", "ticket", "observation", "impact", "affected_tool"}
@@ -28,7 +27,7 @@ def _authorized(path):
     if any(item.is_symlink() for item in reversed((path, *path.parents))) or not path.is_file():
         raise Failure("invalid_assignments", "Assignments JSON must be a regular file without symlinks")
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = parse_input(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, ValueError):
         raise Failure("invalid_assignments", "Cannot read authorized assignments JSON") from None
     if not isinstance(data, dict) or not isinstance(data.get("assignments"), list):
