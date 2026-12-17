@@ -121,12 +121,18 @@ exit 0
     def test_noninteractive_startup_continues_when_network_is_unavailable(self):
         self.install()
         before = self.files()
+        # A gh that cannot reach GitHub. The real gh would write its own state under HOME, which is
+        # the test's temporary folder, and could race the folder's cleanup.
+        stub = self.root / 'offline bin'
+        stub.mkdir()
+        (stub / 'gh').write_text('#!/bin/sh\necho "error connecting to api.github.com" >&2\nexit 1\n')
+        (stub / 'gh').chmod(0o755)
         result = self.command(
             self.factory / 'bin/install-software-factory', 'update', '--startup',
-            env={'https_proxy': 'http://127.0.0.1:1', 'HTTPS_PROXY': 'http://127.0.0.1:1',
-                 'no_proxy': '', 'NO_PROXY': ''},
+            env={'PATH': f"{stub}{os.pathsep}{os.environ['PATH']}"},
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('update check unavailable', result.stderr)
         self.assertEqual(self.files(), before)
 
 
