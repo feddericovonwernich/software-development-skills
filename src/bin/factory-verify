@@ -32,8 +32,6 @@ def arguments():
     create.add_argument('--limit-seconds', type=int, default=3600)
     create.add_argument('--models', type=Path,
                         help="a model map (ADR-030) that replaces the candidate's for this run only (ADR-032)")
-    create.add_argument('--parent', type=Path, help='where to create the disposable project (default: the temporary '
-                        'directory); a Claude Code coordinator needs one Claude Code already trusts')
     interrupt = commands.add_parser('interrupt', help='Stop the settled VF-005 architecture or VF-107 code reviewer')
     interrupt.add_argument('run')
     interrupt.add_argument('--checkout', type=Path, required=True)

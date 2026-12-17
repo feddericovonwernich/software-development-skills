@@ -90,20 +90,10 @@ def _models(args, revision):
     return models, {'models_override': {'text': raw.decode(), 'sha256': hashlib.sha256(raw).hexdigest()}}
 
 
-def _parent(args):
-    parent = getattr(args, 'parent', None)
-    if parent is None:
-        return None
-    if not parent.is_absolute() or not parent.is_dir() or parent.resolve() != parent:
-        raise ValueError('--parent must be an existing canonical absolute directory')
-    return str(parent)
-
-
 def create(args):
     revision = git(ROOT, 'rev-parse', '--verify', '--end-of-options', args.candidate + '^{commit}')
     models, override = _models(args, revision)
     harness.refuse_omp_only(args.scenario, models)
-    parent = _parent(args)
     if args.limit_seconds <= 0:
         raise ValueError('limit must be positive')
     regression = args.regression.read_text().strip() if args.regression else None
@@ -113,7 +103,7 @@ def create(args):
     run = RUNS / rid
     run.mkdir(parents=True, mode=0o700)
     scenario = SCENARIOS[args.scenario]
-    project = Path(tempfile.mkdtemp(prefix=f'{Path(scenario.SCRIPT).stem}-{rid}-', dir=parent))
+    project = Path(tempfile.mkdtemp(prefix=f'{Path(scenario.SCRIPT).stem}-{rid}-'))
     manifest = dict(id=rid, project=str(project), candidate=revision, scenario=args.scenario,
                     version='VF-086:2' if args.scenario == 'upgrade-complex' else scenario.VERSION,
                     mode=args.mode, model=models['factoryOrchestrator'], models=models,

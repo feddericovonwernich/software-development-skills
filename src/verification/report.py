@@ -147,7 +147,7 @@ def _claude_coordinator(manifest, launch):
     """A Claude Code coordinator's usage from its Langfuse observations (ADR-031), never its transcript: Claude Code
     writes one transcript entry per content block, each repeating its call's usage, and no cost."""
     try:
-        rows = harness.observations(manifest["id"])
+        rows = harness.observations(manifest["id"], manifest["created"])
     except Exception:  # noqa: BLE001 - telemetry unavailable: the metrics stay unknown
         return {}
     return coordinator_usage(rows, manifest["id"], launch["session"])

@@ -64,7 +64,7 @@ def _claude_preflight(seat):
             raise ValueError(f'Missing required executable: {tool}')
     claude = harness.claude_preflight({'factoryOrchestrator': seat, 'worker': seat})
     processes.herdr('pane', 'current', '--current')
-    return {'model': seat, 'herdr': True, 'claude': claude['version']}
+    return {'model': seat, 'herdr': True, 'claude': claude}
 
 
 def seat(manifest):
@@ -194,9 +194,9 @@ def launch(run, manifest, *, restart=False):
     name, model = seat(manifest)
     claude = name == harness.CLAUDE
     if claude and not harness.trusted(project):
-        raise ValueError('Claude Code does not trust the exercise project or a directory above it, and an unattended '
-                         'coordinator cannot answer its trust dialog: create the exercise with --parent under a '
-                         'directory you trust in Claude Code')
+        raise ValueError(f'Claude Code has not trusted {project}, and an unattended coordinator cannot answer its '
+                         'trust dialog. The verifier never accepts it for you: run `claude` there once, trust the '
+                         'folder and exit, then launch')
     root = project / '.software-factory'
     # A Claude Code coordinator starts through the neutral lane entry point (ADR-030); OMP keeps its own launcher.
     wrapper = root / ('bin/software-factory-lane' if claude else 'bin/software-factory-omp')

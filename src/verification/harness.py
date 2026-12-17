@@ -97,16 +97,16 @@ def _claude_config():
 
 
 def trusted(project):
-    """Whether Claude Code trusts the project or a directory above it. An unattended coordinator cannot answer the
-    workspace trust dialog, and the verifier never accepts it for the user (that writes their configuration)."""
+    """Whether the user has trusted the exercise project in Claude Code. The project is its own Git root, which
+    Claude Code trusts only by its own entry, never by a trusted parent (ADR-032). An unattended coordinator cannot
+    answer the trust dialog, and the verifier never accepts it for the user: that writes their configuration."""
     base = os.environ.get('CLAUDE_CONFIG_DIR')
     config = Path(base) / '.claude.json' if base else Path.home() / '.claude.json'
     try:
-        projects = json.loads(config.read_bytes()).get('projects') or {}
+        entry = (json.loads(config.read_bytes()).get('projects') or {}).get(str(project))
     except (OSError, ValueError, AttributeError):
         return False
-    return any(isinstance(projects.get(str(path)), dict) and projects[str(path)].get('hasTrustDialogAccepted') is True
-               for path in (project, *project.parents))
+    return isinstance(entry, dict) and entry.get('hasTrustDialogAccepted') is True
 
 
 def transcript(project, session):
@@ -186,7 +186,7 @@ def _typed(entry):
     return '\0'
 
 
-def observations(run_id):
+def observations(run_id, since):
     """The run's Langfuse observations through the factory's projection (ADR-031), each with the raw usage
     numbers the projection drops. Read with the development checkout's telemetry adapter, never the candidate's."""
     root = Path(__file__).resolve().parents[2]
@@ -195,7 +195,7 @@ def observations(run_id):
     from factorylib import runtime  # noqa: PLC0415 - the verifier's own checkout, loaded only when needed
     jq = str(root / 'src/extensions/factory-trace/project-observations.jq')
     rows = []
-    for page in runtime.observation_pages():
+    for page in runtime.observation_pages(since=since):
         usage = {row.get('id'): {key: (row.get('usageDetails') or {}).get(key)
                                  for key in ('input', 'output', 'input_cached_tokens', 'cache_write.input_tokens')}
                  for row in page['data'] if isinstance(row, dict)}
