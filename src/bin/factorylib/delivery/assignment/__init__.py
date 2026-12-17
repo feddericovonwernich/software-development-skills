@@ -36,6 +36,10 @@ from .model import (
     require_outcome_status, require_production_history, require_producer_snapshot, require_seat, require_sha256,
     require_unfrozen_producer, requires_production_history, slice_predecessor, test_correction,
     writer_conflict,
+    # Continuity of interrupted workers
+    WAKE_STATUSES, continuation_peers, continuation_stop, published_worker, require_assigned_model,
+    require_continuable, require_delivery_authority, require_interrupted, require_original_approvals,
+    require_reconciled_owner, unattributed, unpublished_worker,
     # Feedback
     authorized_assignments, entry_ids, feedback_entries, sanitized,
 )
