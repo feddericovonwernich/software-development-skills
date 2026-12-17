@@ -45,6 +45,8 @@ In examples, `factory` means `.software-factory/bin/factory` from the project ro
    For the approved single-repository case, run `factory --root "$ROOT" project init SLUG --key KEY --name NAME --reuse-root`. Keep any `--types` argument from preflight.
 
    The CLI repeats preflight, creates a workspace folder only when not reusing one, creates `epics/` and `tickets/`, and atomically publishes `project.md` without replacement. On failure, inspect its reported cleanup and remaining paths before retrying; never claim a partial scaffold succeeded or remove user data.
+
+   If `factory runtime harnesses` lists `claude` and the implementation workspace is a separate repository, report that the user must trust it once in Claude Code (run `claude` there and accept the dialog) before its first ticket launch. Unattended lanes cannot answer the trust dialog; never edit Claude Code's configuration to trust it.
 5. Use `factory --root "$ROOT" project inspect SLUG` to inspect schema and any recorded Application Lifecycle. Confirm the output against the requested key, types, and separate counters. After intake establishes them, record the application's stage, core outcome and operating boundaries in `project.md` under `Application Lifecycle`. If stage or lifecycle context is missing, ask; never assume POC or invent values.
 6. Continue with `socratic-requirements-intake`. Request Intake comes before Ready downstream artifacts. Follow both constitutions for all IDs and status decisions.
 
