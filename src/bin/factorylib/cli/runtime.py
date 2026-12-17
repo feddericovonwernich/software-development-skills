@@ -1,9 +1,15 @@
-"""Read-only runtime routing for the native launcher and continuity watcher."""
+"""Runtime routing for the native launcher and continuity watcher, and a Claude Code lane's harness files."""
+import os
 from pathlib import Path
+import re
+import shutil
 
 from . import _runtime
-from ..core import Failure
+from .. import runtime
+from ..core import HOME, Failure
 from ..delivery.assignment import COMPONENTS, process_seat
+
+_SESSION = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
 
 
 def locate(args):
@@ -23,6 +29,40 @@ def seat(args):
     return dict(seat=process_seat(args.component, args.gate))
 
 
+def _private(directory):
+    """The lane's directory, created for this user alone; an existing one must already be private."""
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    stat = directory.lstat()
+    if not directory.is_dir() or directory.is_symlink() or stat.st_uid != os.getuid() or stat.st_mode & 0o077:
+        raise Failure('runtime_identity', 'The lane directory must be a private directory of this user (mode 0700)')
+
+
+def _write(path, text):
+    partial = path.with_name(f'.{path.name}.{os.getpid()}')
+    fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, 'w') as stream:
+        stream.write(text)
+    os.replace(partial, path)
+
+
+def claude_lane(args):
+    """Write a Claude Code lane's settings (its hooks) and MCP configuration (its lane host), for `--settings`
+    and `--mcp-config`. The launcher names the session with `--session-id`; its files are named after it."""
+    directory = Path(args.directory)
+    if not directory.is_absolute() or not _SESSION.fullmatch(args.session_id):
+        raise Failure('runtime_identity', 'Expected an absolute lane directory and a session UUID')
+    bun = args.bun or shutil.which('bun')
+    if not bun or not Path(bun).is_absolute():
+        raise Failure('runtime_identity', 'Bun is required to run a Claude Code lane')
+    paths, documents = runtime.claude_lane(directory, args.session_id, HOME / 'extensions/factory-trace', bun)
+    if len(os.fsencode(paths['socket'])) > runtime.CLAUDE_SOCKET_LIMIT:
+        raise Failure('runtime_identity', 'The lane directory is too long for its socket path')
+    _private(directory)
+    for name, text in documents.items():
+        _write(Path(paths[name]), text)
+    return paths
+
+
 def register(parser):
     actions = parser.add_subparsers(required=True)
     action = actions.add_parser('seat')
@@ -35,3 +75,8 @@ def register(parser):
     action.add_argument('--path')
     action.add_argument('--harness', choices=_runtime.HARNESSES, help='the agent harness of the session (default omp)')
     action.set_defaults(handler=locate)
+    action = actions.add_parser('claude-lane')
+    action.add_argument('directory', help="the lane's private directory")
+    action.add_argument('--session-id', required=True, help='the session the launcher starts with --session-id')
+    action.add_argument('--bun', help='the Bun executable (default: bun on PATH)')
+    action.set_defaults(handler=claude_lane)
