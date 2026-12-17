@@ -12,6 +12,7 @@ from ..delivery import dispatch as launches, execution
 from ..handoffs import handoff
 from ..delivery._durable import _read
 from .._layout import layout
+from ..delivery.gate import admit_contextual, contextual_route
 from ..core import Failure, load_note
 from ..recovery.hold import holds_at
 from ..recovery.retry import dispatch_slot
@@ -323,27 +324,14 @@ def _series(opened, target, entries, *, active=False, groups=None, approvals=Non
     writer = previous['previous_dispatch']
     row = dict(dispatch=writer, execution_state=execution.state(writer), runtime=status, session=refs, instance=instance)
     authority = _reconcile._classifications(opened, [row], {})[writer]
-    if authority == 'held':
-        if status in ('working', 'blocked') and instance == 'live':
-            return dict(previous, action='wait', reason='The original contextual reviewer is busy')
-        return dict(previous, action='hold', reason='Reconcile conflicting or unavailable reviewer identity and runtime')
-    if status in _runtime.SETTLED and 'retirement_digest' not in previous:
-        if (invalid or target.get('model') or target['round'] <= ordinal[0] or target['assignment'] == prior_key[0]):
-            return dict(previous, action='hold', reason='The live reviewer cannot receive this assignment; reconcile its host')
-        if target['writer'] != previous['predecessor_name']:
-            return dict(previous, action='hold', required_action='continue', reason='Settle this dispatch as never launched '
-                        'and prepare another attempt with the original contextual writer')
-        if 'path' in refs:
-            previous['session_file'] = refs['path']
-        return dict(previous, action='continue', reason='Verified the settled contextual session')
-    if target['writer'] in names:
-        return dict(previous, action='hold', required_action='replace', reason='Settle this dispatch as never launched '
-                    'and prepare another attempt with a fresh contextual writer')
-    if 'retirement_digest' in previous:
-        return dict(previous, action='replace', restart_reason='retired', reason='Unpublished reviewer execution explicitly retired')
-    if authority == 'legacy_unknown':
-        return dict(previous, action='request_decision', reason='Confirm inactivity of the historical reviewer on another boot')
-    return dict(previous, action='replace', restart_reason='pane_lost', reason=f'Previous reviewer absent ({authority})')
+    route = contextual_route(previous, authority, 'settled' if status in _runtime.SETTLED else status, instance)
+    held = admit_contextual(route, target, previous, names=names, round_number=ordinal[0], assignment=prior_key[0],
+                            invalid=invalid) if route['action'] not in ('wait', 'hold') else None
+    if held:
+        return dict(previous, **held)
+    if route['action'] == 'continue' and 'path' in refs:
+        previous['session_file'] = refs['path']
+    return dict(previous, **{key: value for key, value in route.items() if key not in ('writer', 'round')})
 
 
 def require_active(opened, dispatch, *, approvals=None):

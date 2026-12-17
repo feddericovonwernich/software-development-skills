@@ -50,7 +50,7 @@ The OMP extension (`src/extensions/factory-trace/`) and the bash scripts are cli
 | `planning/*` | `planning/` aggregates and their commands |
 | the decision rules of `recovery/_progress.py` (done: `delivery/assignment/model.py`), `delivery/dispatch.py`, `delivery/execution.py`, `handoffs/artifact.py`, `handoffs/_publication.py`, `handoffs/_submission.py`, `handoffs/handoff.py`, `handoffs/evidence.py`, `handoffs/feedback.py`, `recovery/_progress.py`, worker part of `recovery/continuity.py` | `delivery/assignment/` |
 | `recovery/retry.py`, `recovery/_reset.py`, settlement part of `recovery/objective.py` | `delivery/retry/` |
-| `delivery/round.py`, `review/binding.py`, `review/review.py`, `review/gate.py`, `review/_review_recovery.py`, `review/_review_approval.py`, review part of `recovery/objective.py` | `delivery/gate/` |
+| the contextual route rules of `review/_review_recovery.py` (done: `delivery/gate/model.py`), `delivery/round.py`, `review/binding.py`, `review/review.py`, `review/gate.py`, `review/_review_recovery.py`, `review/_review_approval.py`, review part of `recovery/objective.py` | `delivery/gate/` |
 | `delivery/run.py`, `delivery/journal.py`, `delivery/_durable.py`, the ticket rules in `cli/assignment.py` (the `assignment` command, moved from `delivery/assignment.py`), `delivery/_authority.py`, `delivery/_approval.py`, `delivery/archive.py`, `recovery/hold.py`, `recovery/objective.py`, delivery and ticket parts of `recovery/continuity.py`, `recovery/_reconcile.py`, `recovery/recovery.py`, `recovery/_preserve.py`, `recovery/_legacy.py`, `review/closure.py`, `handoffs/_blocked.py` | `delivery/ticket/` |
 | `delivery/schedule.py` | `delivery/schedule/` |
 | `integrations/*` | `runtime/` |
