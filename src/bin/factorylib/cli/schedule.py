@@ -2,7 +2,6 @@
 
 from contextlib import ExitStack, contextmanager
 import fcntl
-from itertools import combinations
 import json
 import os
 from pathlib import Path
@@ -13,7 +12,7 @@ import subprocess
 from .._layout import RUNS, ignored, layout, layout_component, validation_pass
 from .assignment import blocked_resume
 from ..core import Failure, component, parse_input, result
-from ..delivery.schedule import parse_owner
+from ..delivery import schedule as model
 
 
 def _publish_lock(parent, staging, name=b'owner.lock'):
@@ -37,9 +36,8 @@ def _ownership(root, *, acquire=False):
     env = os.environ
     from . import _runtime
     pane = _runtime.caller()
-    if (env.get('SOFTWARE_FACTORY_COMPONENT') != 'factory_orchestrator'
-            or env.get('SOFTWARE_FACTORY_WORKER_NAME') or env.get('SOFTWARE_FACTORY_TICKET_ID')):
-        raise Failure('schedule_identity', 'Expected the factory coordinator in its Herdr pane')
+    model.require_coordinator(env.get('SOFTWARE_FACTORY_COMPONENT'), env.get('SOFTWARE_FACTORY_WORKER_NAME'),
+                              env.get('SOFTWARE_FACTORY_TICKET_ID'))
     run = component(env.get('SOFTWARE_FACTORY_RUN_ID'))
     root = Path(root)
     directory = root / RUNS / run / 'factory'
@@ -72,17 +70,7 @@ def _ownership(root, *, acquire=False):
         if 'run.md' in entries or (brief.name in entries and not stat.S_ISREG(
                 os.stat(brief.name, dir_fd=parent, follow_symlinks=False).st_mode)):
             raise Failure('invalid_layout', 'Unsafe or ambiguous factory brief')
-        owner = {'run': run, 'pane': pane, 'factory_run': str(brief)}
-        if env.get('SOFTWARE_FACTORY_EXECUTION_PROTOCOL') == '1':
-            if env.get('SOFTWARE_FACTORY_OWNER_SESSION_ID'):
-                owner['session_id'] = env['SOFTWARE_FACTORY_OWNER_SESSION_ID']
-            elif env.get('SOFTWARE_FACTORY_OWNER_SESSION'):
-                session = Path(env['SOFTWARE_FACTORY_OWNER_SESSION'])
-                if not session.is_absolute() or session.resolve() != session or not session.is_file():
-                    raise Failure('schedule_identity', 'Expected the native scheduling session')
-                owner['session'] = str(session)
-            elif env.get('SOFTWARE_FACTORY_STARTUP_MODEL'):
-                raise Failure('schedule_identity', 'Missing native scheduling session')
+        owner = model.owner_record(run, pane, str(brief), env, _native_session)
         content = (json.dumps(owner, sort_keys=True) + '\n').encode()
         if acquire:
             staging = '.owner-' + secrets.token_hex(12)
@@ -110,18 +98,23 @@ def _ownership(root, *, acquire=False):
             original = os.read(fd, info.st_size + 1)
             if original != content:
                 try:
-                    pinned = parse_owner(original)
-                    if not isinstance(pinned, dict) or not ('session' in owner or 'session_id' in owner):
-                        raise ValueError
-                    if dict(pinned, pane=pane) != owner or pinned.get('pane') == pane:
+                    pinned = model.parse_owner(original)
+                    if not model.may_adopt_owner(pinned, owner, pane):
                         raise ValueError
                     status, located = _runtime.owner(_runtime.snapshot(), pinned, root)
-                    if status not in (*_runtime.SETTLED, 'working') or located != pane:
+                    if not model.adopted_owner_live(status, located, pane, _runtime.SETTLED):
                         raise ValueError
                     owner = pinned
                 except (ValueError, TypeError):
                     raise Failure('schedule_owner', 'Scheduling owner does not match this session') from None
         yield owner, parent, lock
+
+
+def _native_session(value):
+    session = Path(value)
+    if not session.is_absolute() or session.resolve() != session or not session.is_file():
+        return None
+    return str(session)
 
 
 def require_owner(root):
@@ -148,15 +141,13 @@ def _planning(root, item, slug):
 
     folder = project_dir(root, slug)
     path, meta, body = resolve(folder, item['id'], 'Ticket ID')
-    if path.parent != folder / 'tickets' or meta.get('entity') != 'ticket':
-        raise Failure('invalid_ticket', 'Expected a canonical scheduling ticket')
+    model.require_canonical_ticket(path.parent == folder / 'tickets', meta.get('entity'))
     source, violations = validate_source(folder, body, require_demo=meta.get('status') == 'Ready')
     head = revision(root, 'HEAD')
     notes = [str(note.relative_to(root)) for note in (path, source, folder / 'project.md')]
     committed = git(root, 'rev-parse', '--revs-only', *(f'{head}:{note}' for note in notes), check=False)
     checked = committed.returncode == 0 and committed.stdout == git(root, 'hash-object', '--no-filters', '--', *notes).stdout
-    return dict(status=meta.get('status'), queue=meta.get('queue'),
-                confirmed=not violations, planning_verified=checked)
+    return model.planning_facts(meta, violations, checked)
 
 
 def _manifest(path, root, selected=None):
@@ -164,104 +155,39 @@ def _manifest(path, root, selected=None):
         data = parse_input(Path(path).read_text(encoding='utf-8'))
     except (OSError, UnicodeError, ValueError) as exc:
         raise Failure('invalid_manifest', 'Cannot read scheduling manifest') from exc
-    if not isinstance(data, dict) or type(data.get('limit')) is not int or data['limit'] < 1 or not isinstance(data.get('tickets'), list) or not isinstance(data.get('holds'), list):
-        raise Failure('invalid_manifest', 'Manifest requires a positive limit, tickets and holds')
+    limit, items, hold_items = model.manifest_header(data)
     seen = set()
     tickets = []
-    for item in data['tickets']:
-        if not isinstance(item, dict):
-            raise Failure('invalid_manifest', 'Ticket must be an object')
-        identifier = component(item.get('id'))
-        if identifier in seen:
-            raise Failure('invalid_manifest', f'Duplicate ticket: {identifier}')
-        seen.add(identifier)
-        slug = item.get('project')
-        if selected and identifier == selected[0]:
-            if slug is not None and slug != selected[1]:
-                raise Failure('invalid_manifest', 'Scheduling project differs from the selected ticket')
-            slug = selected[1]
+    for item in items:
+        identifier = model.ticket_identity(item, seen)
+        slug = model.ticket_project(item, identifier, selected)
         if slug is not None:
-            facts = _planning(root, item, component(slug))
-            if any(key in item and item[key] != value for key, value in facts.items()):
-                raise Failure('invalid_manifest', 'Scheduling fields conflict with current planning records')
-            item.update(facts)
-        if (not isinstance(item.get('status'), str) or not item['status'].strip() or
-                'queue' not in item or (item['queue'] is not None and not isinstance(item['queue'], str)) or
-                any(type(item.get(key)) is not bool for key in ('confirmed', 'planning_verified', 'active', 'pi_authorized')) or
-                any(not isinstance(item.get(key), list) for key in ('dependencies', 'writes', 'effects'))):
-            raise Failure('invalid_manifest', f'Incomplete ticket: {identifier}')
-        deps = set()
-        for dep in item['dependencies']:
-            if not isinstance(dep, dict) or type(dep.get('verified')) is not bool:
-                raise Failure('invalid_manifest', f'Invalid dependency: {identifier}')
-            dep_id = component(dep.get('id'))
-            if dep_id in deps or dep_id == identifier:
-                raise Failure('invalid_manifest', f'Duplicate or self dependency: {identifier}')
-            deps.add(dep_id)
+            model.merge_planning(item, _planning(root, item, component(slug)))
+        model.require_ticket_fields(item, identifier)
+        candidates, unknown_path = model.write_scope(item['writes'])
         writes = []
-        unknown_path = False
-        for value in item['writes']:
-            if not isinstance(value, str) or not value.strip() or any(c in value for c in '*?[]') or not Path(value).is_absolute():
-                unknown_path = True
-                continue
+        for value in candidates:
             try:
                 writes.append(Path(value).resolve())
             except (OSError, RuntimeError, ValueError):
                 unknown_path = True
-        effects, unknown_effects = _effects(item['effects'])
+        effects, unknown_effects = model.effect_scope(item['effects'])
         tickets.append((item, writes, effects, unknown_path, unknown_effects))
     holds = []
     attempts = set()
-    for item in data['holds']:
-        if not isinstance(item, dict) or not isinstance(item.get('effects'), list) or item.get('state') not in ('unknown', 'resolved'):
-            raise Failure('invalid_manifest', 'Invalid external effect hold')
-        attempt = component(item.get('attempt'))
-        if attempt in attempts:
-            raise Failure('invalid_manifest', f'Duplicate hold attempt: {attempt}')
-        attempts.add(attempt)
-        effects, unknown = _effects(item['effects'])
-        if item['state'] == 'unknown':
-            holds.append((attempt, effects, unknown or not effects))
-    return data['limit'], tickets, holds
-
-
-def _effects(values):
-    effects = set()
-    unknown = False
-    for value in values:
-        if not isinstance(value, str) or not value.strip() or value.strip().lower() in ('unknown', '*'):
-            unknown = True
-        else:
-            effects.add(value.strip())
-    return effects, unknown
-
-
-def _conflict(left, right):
-    _, paths_a, effects_a, unknown_path_a, unknown_effect_a = left
-    _, paths_b, effects_b, unknown_path_b, unknown_effect_b = right
-    reasons = []
-    if unknown_path_a or unknown_path_b:
-        reasons.append('unknown write scope')
-    elif any(a == b or a in b.parents or b in a.parents for a in paths_a for b in paths_b):
-        reasons.append('overlapping write paths')
-    if unknown_effect_a or unknown_effect_b:
-        reasons.append('unknown effect scope')
-    elif effects_a & effects_b:
-        reasons.append('overlapping effects: ' + ', '.join(sorted(effects_a & effects_b)))
-    return reasons
+    for item in hold_items:
+        hold = model.manifest_hold(item, attempts)
+        if hold:
+            holds.append(hold)
+    return limit, tickets, holds
 
 
 def inspect(args):
     limit, tickets, holds = _manifest(args.manifest, args.root, getattr(args, 'planning_ticket', None))
-    if getattr(args, 'limit', None) is not None:
-        if args.limit < 1:
-            raise Failure('invalid_limit', 'Concurrency limit must be positive')
-        limit = min(limit, args.limit)
-    active = [ticket for ticket in tickets if ticket[0]['active']]
+    limit = model.effective_limit(limit, getattr(args, 'limit', None))
     by_id = {ticket[0]['id']: ticket[0] for ticket in tickets}
-    available = max(0, limit - len(active))
     resumed = {}
-    judgments = ['Verify scope, dependency evidence, authorization, external holds and business priority independently.']
+    judgments = [model.INSPECTION_JUDGMENT]
     resumes = list(getattr(args, 'resume_blocked', ()))
     for ticket in getattr(args, 'resume_journal', ()):
         from .journal import _accepted
@@ -271,22 +197,19 @@ def inspect(args):
         opened = layout('open', record)
         identifier = opened['ticket']
         item = by_id.get(identifier)
-        if (opened['planning_root'] != str(args.root) or identifier not in args.ticket or identifier in resumed
-                or not item or item['status'] not in ('Ready', 'Blocked')):
-            raise Failure('invalid_resume', 'Expected one selected pre-start Ready or Blocked ticket per planning pin')
+        model.require_resumable(opened, str(args.root), identifier, args.ticket, resumed, item)
         prior, pending = blocked_resume(opened, outcome_sha, allow_pi=item['pi_authorized'], expected_status=item['status'],
                                         replacement=getattr(args, 'replacement', None),
                                         reconciliation=getattr(args, 'reconciliation', None))
         if item['pi_authorized']:
             prior['pi_authorized'] = True
-        if str(prior['attempt']) != attempt or prior['sha256'] != dispatch_sha:
-            raise Failure('invalid_resume', 'Attempt or dispatch digest differs from current ownership')
+        model.require_resume_binding(prior, attempt, dispatch_sha)
         from . import _reconcile
         _reconcile.transfer(opened, prior['attempt'])
         resumed[identifier] = prior
         judgments.extend(pending)
     if resumed:
-        judgments.append('Verify the old writer cannot act, the blocker is resolved and replacement is authorized.')
+        judgments.append(model.RESUME_JUDGMENT)
     from .recovery import _read, eligible as adopted, store, surviving_holds
     base = store(args.root, create=False)
     recoveries = {}
@@ -300,56 +223,12 @@ def inspect(args):
             for source in sources.values():
                 for event in surviving_holds(source):
                     if event['state'] != 'resolved':
-                        effects, unknown = _effects(event.get('effects', []))
-                        holds.append((event.get('attempt', path.name), effects, unknown or not effects))
-    held = {}
-    eligible = []
-    conflicts = []
-    for left, right in combinations(tickets, 2):
-        reasons = _conflict(left, right)
-        if reasons:
-            conflicts.append({'tickets': [left[0]['id'], right[0]['id']], 'reasons': reasons})
-    for ticket in tickets:
-        item, paths, effects, unknown_path, unknown_effects = ticket
-        identifier = item['id']
-        reasons = []
-        recovery = recoveries.get(identifier)
-        if recovery and not adopted(recovery, args.root, os.environ.get('SOFTWARE_FACTORY_RUN_ID')):
-            reasons.append('orphan recovery requires an authorized successor')
-        if item['active']:
-            reasons.append('already active')
-        elif available == 0:
-            reasons.append('no available slots')
-        if item['status'] != 'Ready' and identifier not in resumed:
-            reasons.append('ticket is not Ready')
-        if not item['confirmed']:
-            reasons.append('intake is not confirmed')
-        if not item['planning_verified']:
-            reasons.append('planning is not verified')
-        for dep in item['dependencies']:
-            if not dep['verified']:
-                reasons.append(f"dependency not verified: {dep['id']}")
-            dependency = by_id.get(dep['id'])
-            if dependency and (dependency['status'] != 'Done' or dependency['active']):
-                reasons.append(f"dependency not complete or still active: {dep['id']}")
-        if ('-PI-' in identifier or item['queue'] in ('PI', 'process-improvement')) and not item['pi_authorized']:
-            reasons.append('process improvement requires explicit authorization')
-        if unknown_path:
-            reasons.append('unknown write scope')
-        if unknown_effects:
-            reasons.append('unknown effect scope')
-        for attempt, held_effects, unknown in holds:
-            if unknown or unknown_effects or effects & held_effects:
-                reasons.append(f'unresolved external effect hold: {attempt}')
-        for other in active:
-            if other is not ticket:
-                for reason in _conflict(ticket, other):
-                    reasons.append(f"active {other[0]['id']}: {reason}")
-        if reasons:
-            held[identifier] = reasons
-        else:
-            eligible.append(identifier)
-    return result({'limit': limit, 'active': [t[0]['id'] for t in active], 'available_slots': available,
+                        holds.append(model.held_effects(event.get('attempt', path.name), event.get('effects', [])))
+    run = os.environ.get('SOFTWARE_FACTORY_RUN_ID')
+    orphaned = {ticket[0]['id'] for ticket in tickets
+                if recoveries.get(ticket[0]['id']) and not adopted(recoveries[ticket[0]['id']], args.root, run)}
+    active, available, eligible, held, conflicts = model.eligibility(limit, tickets, holds, resumed, orphaned)
+    return result({'limit': limit, 'active': active, 'available_slots': available,
                    'eligible': eligible, 'held': held, 'conflicts': conflicts,
                    **({'resumed': resumed} if resumed else {})}, judgment_required=judgments)
 
@@ -358,19 +237,8 @@ def check(args):
     report = inspect(args)
     data = report['data']
     selected = args.ticket
-    violations = []
-    if len(selected) != len(set(selected)):
-        violations.append({'code': 'duplicate_selection', 'message': 'Ticket IDs must be distinct'})
-    if len(selected) > data['available_slots']:
-        violations.append({'code': 'capacity_exceeded', 'message': 'Selected tickets exceed available slots'})
-    for identifier in dict.fromkeys(selected):
-        if identifier not in data['eligible']:
-            reasons = data['held'].get(identifier, ['ticket is not in the manifest'])
-            violations.append({'code': 'ticket_not_eligible', 'message': f"{identifier}: {'; '.join(reasons)}"})
-    chosen = set(selected)
-    for conflict in data['conflicts']:
-        if set(conflict['tickets']) <= chosen:
-            violations.append({'code': 'ticket_conflict', 'message': f"{', '.join(conflict['tickets'])}: {'; '.join(conflict['reasons'])}"})
+    violations = model.selection_violations(selected, data['available_slots'], data['eligible'],
+                                            data['held'], data['conflicts'])
     data['selected'] = selected
     return result(data, judgment_required=report['judgment_required'], violations=violations)
 
