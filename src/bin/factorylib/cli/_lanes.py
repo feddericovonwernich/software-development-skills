@@ -41,8 +41,8 @@ def lane(seat, *, harness=None, model=None):
         except ValueError as exc:
             raise Failure('runtime_identity', f'Model {model} cannot run on {name} for {seat}') from exc
     elif name != configured:
-        raise Failure('runtime_identity', f'{seat} now runs on {configured}, not on the recorded {name}; '
-                                          f'restore its {name} model in bin/factory-models.json to resume')
+        raise Failure('runtime_identity', f'{seat} runs on {configured} in bin/factory-models.json, not on {name}; '
+                                          f'a session recorded on {name} resumes only while its seat runs there')
     return dict(seat=seat, harness=name, model=model or mapped)
 
 

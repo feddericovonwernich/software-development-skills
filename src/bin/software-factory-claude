@@ -1,0 +1,146 @@
+#!/bin/bash
+# Starts a factory lane on Claude Code (ADR-030). It mirrors software-factory-omp: the same identity pins and the
+# same refusal of a changed factory build, then Claude Code with the lane's hooks and MCP lane host (ADR-029),
+# isolated from the user's own Claude Code configuration. Usually started through software-factory-lane.
+set +x
+fail() {
+    printf 'software-factory-claude: %s\n' "${1:-lane environment unavailable or invalid}" >&2
+    exit 1
+}
+
+# Telemetry: the resource attributes are built as on OMP; trace export stays off until Claude Code's own spans
+# are mapped (EP-054), so no inherited exporter or Claude Code telemetry setting leaks into the lane.
+unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_EXPORTER_OTLP_HEADERS OTEL_EXPORTER_OTLP_PROTOCOL \
+    OTEL_EXPORTER_OTLP_TRACES_ENDPOINT OTEL_EXPORTER_OTLP_TRACES_HEADERS OTEL_EXPORTER_OTLP_TRACES_PROTOCOL \
+    OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT CLAUDE_CODE_ENHANCED_TELEMETRY_BETA
+export OTEL_SDK_DISABLED=true OTEL_TRACES_EXPORTER=none OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none \
+    CLAUDE_CODE_ENABLE_TELEMETRY=0
+[[ ${SOFTWARE_FACTORY_RUN_ID:-} =~ ^[0-9a-f]{32}$ ]] || fail
+export OTEL_RESOURCE_ATTRIBUTES="${OTEL_RESOURCE_ATTRIBUTES:+$OTEL_RESOURCE_ATTRIBUTES,}langfuse.trace.metadata.factory_run_id=$SOFTWARE_FACTORY_RUN_ID"
+component=${SOFTWARE_FACTORY_COMPONENT:-factory_orchestrator}
+case "$component" in factory_orchestrator|ticket_orchestrator|worker) ;; *) fail ;; esac
+export SOFTWARE_FACTORY_COMPONENT="$component" SOFTWARE_FACTORY_EXECUTION_PROTOCOL=1
+export OTEL_RESOURCE_ATTRIBUTES="$OTEL_RESOURCE_ATTRIBUTES,software_factory.schema_version=1,software_factory.component=$component"
+assignment=${SOFTWARE_FACTORY_ASSIGNMENT_ID:-}
+if [[ -n $assignment ]]; then
+    [[ $assignment =~ ^[a-zA-Z0-9_-]{1,96}$ ]] || fail
+    if [[ -z ${SOFTWARE_FACTORY_REVIEW_START:-} ]]; then
+        export OTEL_RESOURCE_ATTRIBUTES="$OTEL_RESOURCE_ATTRIBUTES,software_factory.assignment_id=$assignment"
+    fi
+fi
+mode=${SOFTWARE_FACTORY_WORKFLOW_MODE:-}
+if [[ -n $mode ]]; then
+    [[ $mode == light || $mode == full ]] || fail
+    export OTEL_RESOURCE_ATTRIBUTES="$OTEL_RESOURCE_ATTRIBUTES,software_factory.workflow_mode=$mode"
+fi
+version=${SOFTWARE_FACTORY_WORKFLOW_VERSION:-}
+attempt=${SOFTWARE_FACTORY_ATTEMPT:-}
+if [[ -n $version ]]; then
+    [[ $version =~ ^[a-zA-Z0-9_-]{1,96}$ ]] || fail
+    export OTEL_RESOURCE_ATTRIBUTES="$OTEL_RESOURCE_ATTRIBUTES,software_factory.workflow_version=$version"
+fi
+if [[ -n $attempt ]]; then
+    [[ $attempt =~ ^[1-9][0-9]{0,5}$ ]] || fail
+    if [[ -z ${SOFTWARE_FACTORY_REVIEW_START:-} ]]; then
+        export OTEL_RESOURCE_ATTRIBUTES="$OTEL_RESOURCE_ATTRIBUTES,software_factory.attempt=$attempt"
+    fi
+fi
+if [[ -n ${SOFTWARE_FACTORY_TICKET_ID:-} ]]; then
+    ticket_encoded=
+    LC_ALL=C
+    for ((i=0; i<${#SOFTWARE_FACTORY_TICKET_ID}; i++)); do
+        char=${SOFTWARE_FACTORY_TICKET_ID:i:1}
+        case "$char" in
+            [a-zA-Z0-9._~-]) ticket_encoded+="$char" ;;
+            *) printf -v encoded '%%%02X' "'$char"; ticket_encoded+="$encoded" ;;
+        esac
+    done
+    export OTEL_RESOURCE_ATTRIBUTES="$OTEL_RESOURCE_ATTRIBUTES,langfuse.trace.metadata.ticket_id=$ticket_encoded"
+fi
+if [[ -n ${SOFTWARE_FACTORY_TRACEPARENT:-} && ! $SOFTWARE_FACTORY_TRACEPARENT =~ ^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$ ]]; then fail; fi
+extension="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../extensions/factory-trace" && pwd)"
+[ -r "$extension/claude/mcp.ts" ] && [ -d "$extension/node_modules/@opentelemetry/api" ] || fail
+
+root="$(cd -- "$extension/../.." && pwd)"
+identity=unknown
+if [ -x "$root/bin/install-software-factory" ]; then
+    identity="$("$root/bin/install-software-factory" build-id --with-source 2>/dev/null)" || identity=unknown
+fi
+read -r build revision <<< "$identity"
+[[ $build =~ ^sha256:[0-9a-f]{64}$ ]] || build=unknown
+[[ $build != unknown && $revision =~ ^[0-9a-f]{40}$ ]] || revision=unknown
+if [[ -n ${SOFTWARE_FACTORY_PARENT_BUILD:-} && $SOFTWARE_FACTORY_PARENT_BUILD != "$build" ]] ||
+   [[ -n ${SOFTWARE_FACTORY_PARENT_SOURCE_REVISION:-} && $SOFTWARE_FACTORY_PARENT_SOURCE_REVISION != "$revision" ]]; then
+    fail 'factory build or source revision changed; start a new factory session before resuming'
+fi
+export SOFTWARE_FACTORY_BUILD="$build" SOFTWARE_FACTORY_SOURCE_REVISION="$revision"
+export OTEL_RESOURCE_ATTRIBUTES="$OTEL_RESOURCE_ATTRIBUTES,software_factory.factory_build=$build,software_factory.source_revision=$revision"
+
+# Arguments as the spawn tools pass them to any harness: --model, --session-id, --resume (an id or its
+# transcript) and --append-system-prompt, each as `--flag value` or `--flag=value`. Others pass through.
+session= resume= model= prompt= args=()
+take() { (($2 > 1)) || fail "Expected a value after $1"; }
+while (($#)); do
+    case "$1" in
+        --) break ;;
+        --model=*) model=${1#--model=} ;;
+        --model) take "$1" $#; shift; model=$1 ;;
+        --session-id=*) session=${1#--session-id=} ;;
+        --session-id) take "$1" $#; shift; session=$1 ;;
+        --resume=*) resume=${1#--resume=} ;;
+        --resume) take "$1" $#; shift; resume=$1 ;;
+        --append-system-prompt=*) prompt=${1#--append-system-prompt=} ;;
+        --append-system-prompt) take "$1" $#; shift; prompt=$1 ;;
+        *) args+=("$1") ;;
+    esac
+    shift
+done
+uuid='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+if [[ -n $resume ]]; then
+    # Claude Code resumes a session by its id; a transcript is named after it.
+    [[ -z $session ]] || fail 'Expected either --session-id or --resume'
+    session=${resume##*/}
+    session=${session%.jsonl}
+elif [[ -z $session ]]; then
+    session=$(python3 -c 'import uuid; print(uuid.uuid4())') || fail
+fi
+[[ $session =~ $uuid ]] || fail 'Expected a session UUID'
+
+# The CLI owns the seat, its harness and its model; a session resumed here stays on Claude Code.
+query=(runtime lane "$component" --gate "${SOFTWARE_FACTORY_GATE:-}" --harness claude)
+[[ -z $model ]] || query+=(--model "$model")
+lane=$("$root/bin/factory" "${query[@]}") ||
+    fail "$(jq -r '.violations[0].message // empty' <<< "$lane" 2>/dev/null) (cannot resolve the lane of $component)"
+model=$(jq -er '.data.model | strings' <<< "$lane") || fail "Cannot resolve the model of $component"
+# Claude Code reports the exact model id to its hooks; the startup check compares it with this pin.
+export SOFTWARE_FACTORY_HARNESS=claude SOFTWARE_FACTORY_STARTUP_MODEL="anthropic/$model"
+# A hook cannot set Claude Code's environment, so the launcher names the coordinator's owner session for the
+# CLI commands its shell runs (ADR-027: a Claude Code session is the one its launch names).
+[[ $component != factory_orchestrator ]] || export SOFTWARE_FACTORY_OWNER_SESSION_ID="$session"
+# The factory's MCP tools load directly: tool search would defer them behind ToolSearch, which the guards refuse.
+export ENABLE_TOOL_SEARCH=false
+
+# The lane's files: its hooks and MCP lane host, written by the CLI. Its socket needs a short private path.
+state=${XDG_STATE_HOME:-"$HOME/.local/state"}/software-factory
+lanes=${XDG_RUNTIME_DIR:-$state}/software-factory-lanes
+fresh=()
+if [[ $component == worker && ${SOFTWARE_FACTORY_REVIEW_MODE:-} == fresh && -n ${SOFTWARE_FACTORY_DISPATCH:-} ]]; then
+    fresh=(--fresh-review)
+fi
+files=$("$root/bin/factory" runtime claude-lane "$lanes" --session-id "$session" "${fresh[@]}") ||
+    fail "$(jq -r '.violations[0].message // empty' <<< "$files" 2>/dev/null) (cannot write the lane's files)"
+option() { jq -er --arg key "$1" '.data[$key] | strings' <<< "$files" || fail "Missing lane $1"; }
+settings=$(option settings) && mcp=$(option mcp_config) && tools=$(option tools) &&
+    allowed=$(option allowed_tools) && permission=$(option permission_mode) || exit 1
+
+# Isolation: only the project's own settings source loads (its .claude/skills, where the installer links the
+# factory skills), never the user's or the local one, and only the lane's MCP server. Claude Code restores none
+# of these options on resume, so every launch passes them all.
+launch=(--model "$model" --settings "$settings" "--mcp-config=$mcp" --strict-mcp-config --setting-sources project
+    "--tools=$tools" "--allowedTools=$allowed" --permission-mode "$permission")
+if [[ -n $resume ]]; then launch+=(--resume "$session"); else launch+=(--session-id "$session"); fi
+# Installed skills must be discoverable from ticket worktrees as well as the project: add the project, whose
+# .claude/skills the installer manages.
+if [ -f "$root/.install-manifest.json" ]; then launch+=("--add-dir=$(cd -- "$root/.." && pwd)"); fi
+[[ -z $prompt ]] || launch+=("--append-system-prompt=$prompt")
+exec claude "${launch[@]}" "${args[@]}" "$@"
