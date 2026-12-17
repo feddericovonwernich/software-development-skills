@@ -869,6 +869,12 @@ def check_brief_pin(brief, opened):
         _fail('Invalid pinned ticket brief')
 
 
+def check_round_record(fields, record):
+    """Refuse a round in the brief that belongs to another delivery record."""
+    if fields['record'] != record:
+        _fail('Round does not belong to this run')
+
+
 def superseded_decisions(brief):
     """The renewal event that supersedes each frozen decision, by round link."""
     return {ref['path']: event for event in brief['renewals'] for ref in event['decisions']}

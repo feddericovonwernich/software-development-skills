@@ -7,9 +7,9 @@ from ..core import Failure, result
 # dispatch and closure ask matches_baseline and renewed through this command.
 from ..delivery.gate import (
     UNAPPROVED, active_route, affected_keys, check_active_path, check_brief_pin, check_correctable,
-    check_correction_complete, check_predecessor_approvals, check_renewable, check_retries_settled, current_target,
-    frozen_keys, gate_sequence, held_prerequisites, matches_baseline, path_mode, read_round, renewal_start, renewed,
-    sequence_prefix, superseded_decisions, verify_sequence,
+    check_correction_complete, check_predecessor_approvals, check_renewable, check_retries_settled, check_round_record,
+    current_target, frozen_keys, gate_sequence, held_prerequisites, matches_baseline, path_mode, read_round,
+    renewal_start, renewed, sequence_prefix, superseded_decisions, verify_sequence,
 )
 from ..delivery.ticket import read_brief
 from ..runtime import revision as commit_revision
@@ -42,8 +42,7 @@ def current_rounds(opened, *, producing=False):
             fail('Noncanonical round link')
         fields, _, _, _ = _round(link, opened['worktree'])
         key = fields['gate'], fields['scope']
-        if fields['record'] != opened['record']:
-            fail('Round does not belong to this run')
+        check_round_record(fields, opened['record'])
         check_ordinal(ordinals, fields)
         record_decision(prior, frozen, link, fields)
         inspection = retained_inputs(fields, Path(opened['delivery_root']))

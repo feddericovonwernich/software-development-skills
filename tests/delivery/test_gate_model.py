@@ -369,6 +369,8 @@ class GateTest(FailureCase):
         opened = {'record': 'r', 'run': 'run', 'ticket': 't'}
         gate.check_brief_pin({**opened, 'rounds': []}, opened)
         self.refuses('invalid_gate', gate.check_brief_pin, {**opened, 'rounds': None}, opened)
+        gate.check_round_record({'record': 'r'}, 'r')
+        self.refuses('invalid_gate', gate.check_round_record, {'record': 'other'}, 'r')
         ref = {'path': 'p'}
         self.assertEqual(gate.superseded_decisions({'renewals': [{'decisions': [ref]}]}), {'p': {'decisions': [ref]}})
         self.refuses('invalid_gate', gate.check_retries_settled, [{'held': True}], [])
