@@ -21,7 +21,8 @@ afterEach(() => {
   process.env = { ...saved };
 });
 
-function worker(role: string, dispatch = pin, worktree = cwd, sources?: { kind: string; path: string; purpose?: string }[]) {
+function worker(role: string, dispatch = pin, worktree = cwd, sources?: { kind: string; path: string; purpose?: string }[],
+  context?: Record<string, unknown>) {
   Object.assign(process.env, { SOFTWARE_FACTORY_COMPONENT: 'worker', SOFTWARE_FACTORY_WORKER_NAME: 'worker',
     SOFTWARE_FACTORY_TRACEPARENT: '00-1234567890abcdef1234567890abcdef-1234567890abcdef-01',
     SOFTWARE_FACTORY_ASSIGNMENT_ROLE: role, SOFTWARE_FACTORY_DISPATCH: dispatch });
@@ -58,6 +59,10 @@ print(json.dumps(dict(ok=True, data=sys.argv[1:], assignment=os.environ['SOFTWAR
     }
     if (sources && argv[5] === 'context') {
       return { stdout: JSON.stringify({ ok: true, data: { delivery_root: worktree, review_sources: sources } }),
+        stderr: '', exited: Promise.resolve(0) };
+    }
+    if (context && argv[5] === 'context') {
+      return { stdout: JSON.stringify({ ok: true, violations: [], judgment_required: [], data: context }),
         stderr: '', exited: Promise.resolve(0) };
     }
     const failed = argv.includes('missing');
@@ -113,6 +118,26 @@ test.each(['author', 'fixer', 'planner', 'verifier'])('%s only gets assignment o
   expect(cleaned()).toBe(true);
   process.env.SOFTWARE_FACTORY_DISPATCH = '/other';
   await expect(call('assignment_context')).rejects.toThrow('No active');
+});
+
+test('a writer sees its scratch and evidence paths within the width OMP shows', async () => {
+  // VF-001 (WC-T-001, slice-fixer-03): one compact line put scratch_dir past OMP's 768-byte clip, behind the
+  // dispatch fields and approved inputs; the fixer guessed an attempt-local scratch and the guard refused it.
+  const root = `/home/user/.herdr/worktrees/${'wordcount-'.repeat(8)}/delivery/.sdlc/orchestrations/${'b'.repeat(32)}`;
+  const round = `${root}/tests/slice-01/round-05`;
+  const context = { record: `/tmp/planning/.sdlc/orchestrations/${'b'.repeat(32)}/factory/WC-T-001/delivery.json`,
+    run: 'b'.repeat(32), assignment: 'slice-fixer-03', attempt: 3, outcome: `${round}/fixer/attempt-03/outcome.md`,
+    approved_inputs: { [`${root}/architecture/round-02/round.md`]: { binding: 'c'.repeat(64), verdicts: ['d'.repeat(64)] } },
+    body: `Copy to your assigned scratch. ${'Context. '.repeat(80)}`, delivery_root: root, round_file: `${round}/round.md`,
+    scratch_dir: `${root}/scratch/slice-fixer-03`, evidence_dir: `${round}/evidence` };
+  const { text } = worker('fixer', pin, cwd, undefined, context);
+  const raw = await text('assignment_context');
+  const visible = raw.split('\n').map(line => line.slice(0, 768)).join('\n');
+  const lead = visible.slice(0, visible.indexOf('"record"'));
+  expect(lead).toContain(`"scratch_dir": "${context.scratch_dir}"`);
+  expect(lead).toContain(`"evidence_dir": "${context.evidence_dir}"`);
+  expect(lead).toContain(`"outcome": "${context.outcome}"`);
+  expect(JSON.parse(raw).data).toEqual(context);
 });
 
 test('the bound check runs through the CLI with no input and no default call timeout', async () => {
