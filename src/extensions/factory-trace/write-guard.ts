@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { emit } from './records';
+import { components } from './vocabulary';
 
 // Only structured file tools expose destinations. Shell commands and arbitrary code are not a sandbox.
 function destinations(tool: string, input: Record<string, unknown>): string[] | undefined {
@@ -51,10 +52,10 @@ function protectedPath(path: string, cwd: string, component: string): boolean {
   if (local && area === 'scratch' && parts.length >= 3 && owner === (assignment || component)) return false;
   if (area === 'feedback' && parts.length === 2 && assignment && owner === `${assignment}.md`) {
     const pinned = process.env.SOFTWARE_FACTORY_FEEDBACK_ROOT;
-    return pinned ? dirname(path) !== pinned : !local || component === 'ticket_orchestrator';
+    return pinned ? dirname(path) !== pinned : !local || component === components.ticket_orchestrator;
   }
   if (area !== 'factory') return true;
-  return !(component === 'factory_orchestrator' && local && parts.length === 2 && owner === 'factory-run.md');
+  return !(component === components.factory_orchestrator && local && parts.length === 2 && owner === 'factory-run.md');
 }
 
 function denied(raw: string, cwd: string, component: string): boolean {
@@ -76,7 +77,7 @@ export function installWriteGuard(pi: ExtensionAPI, component: string) {
       if (paths.length && paths.every(path => path && !denied(path, cwd, component))) return;
     } catch { /* An unresolved target is not permission to mutate it. */ }
     emit('write_denied', { component, tool: event.toolName, reason_code: 'managed_or_unresolved_path' });
-    const remedy = component === 'worker'
+    const remedy = component === components.worker
       ? 'Use factory_assignment_context, factory_capture_evidence and your assigned submission tool (factory_submit_outcome, factory_report_blocker or factory_submit_verdict).'
       : 'Use the installed factory CLI for scheduling, runs and reports; use assignment submit-ticket or block-ticket for the ticket handoff.';
     return { block: true, reason: `Protected factory state or unresolved write target. ${remedy} Keep drafts outside managed paths; do not bypass the guard with a shell.` };

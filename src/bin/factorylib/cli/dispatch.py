@@ -12,14 +12,14 @@ from .._records import publish, render
 from .retry import dispatch_slot
 from .ticket import check_planning
 from ..core import Failure, component, resource
-from ..delivery.assignment import parse_launch_claim, read_dispatch, read_outcome, read_settlement
+from ..delivery.assignment import (
+    LANES, PLANNER, PLANNER_LANE, REVIEW_MODES, REVIEWER, model_seat, parse_launch_claim, read_dispatch, read_outcome,
+    read_settlement,
+)
 from ..delivery.gate import read_round
 from ..delivery.ticket import read_brief
 from .handoff import _REVIEWERS, _round, _validate, production_inputs, require_mutable, writer_ledger
 from .round import accepted_inputs, layout_args, locked, publish_or_recover, replace
-
-
-LANES = ('author', 'fixer', 'verifier', 'contextual-a', 'fresh-b', 'independent')
 
 
 def _active_brief(opened, fields, path, role, writer, prerequisite):
@@ -519,16 +519,16 @@ def inspect(args):
                 if role == 'contextual-a' and (args.review_token or opened['factory_run'] or execution.managed()):
                     claim['review_token'] = decision['token']
                 reservation.update(execution.reserve(claim, digest, opened['worktree']))
-    review = {'contextual-a': 'contextual', 'fresh-b': 'fresh', 'independent': 'independent'}.get(role)
+    review = REVIEW_MODES.get(role)
     planning = gate == 'architecture' or (gate == 'tests' and scope == 'plan')
-    assignment_role = 'planner' if planning and role == 'author' else role
+    assignment_role = PLANNER if planning and role == PLANNER_LANE else role
     result = {'name': identity['writer'], 'dispatch': str(path), 'round_record': paths['round'],
               'record': record, 'run': identity['run'], 'ticket': identity['ticket'],
               'gate': gate, 'round': str(number), 'attempt': str(attempt),
-              'assignment_id': identity['assignment'], 'assignment_role': 'reviewer' if review else assignment_role,
+              'assignment_id': identity['assignment'], 'assignment_role': REVIEWER if review else assignment_role,
               'role': 'review' if review else 'planning' if planning else 'implementation', 'workflow_mode': identity['mode'],
               'workflow_version': 'sdlc-v1', 'layout': opened['layout'], 'scope': scope, 'binding': identity['binding'],
-              'outcome': paths['outcome'], 'sha256': digest, **reservation}
+              'outcome': paths['outcome'], 'sha256': digest, 'seat': model_seat(gate), **reservation}
     if 'model' in fields:
         result['model'] = fields['model']
     if scope not in ('ticket', 'cumulative'):

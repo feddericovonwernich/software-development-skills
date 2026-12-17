@@ -7,10 +7,11 @@ import re
 
 from .._layout import layout
 from ..core import Failure, result
+from ..delivery.assignment import REVIEW_LANES
 from ..delivery.gate import parse_binding_manifest, read_round
 
 _CATEGORIES = ("requirements", "artifact", "evidence")
-_REVIEW_ROLES = {"contextual-a", "fresh-b", "independent"}
+_REVIEW_ROLES = REVIEW_LANES
 
 
 def _digest(value):

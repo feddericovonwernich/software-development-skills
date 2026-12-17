@@ -11,15 +11,14 @@ from ._publication import verify_receipt
 from .artifact import _assignment
 from .binding import inspect_binding
 from ..core import Failure, component, json_safe, result
-from ..delivery.assignment import read_dispatch, read_outcome, read_validation
-from ..delivery.gate import read_round
+from ..delivery.assignment import REVIEW_SEATS, read_dispatch, read_outcome, read_validation
+from ..delivery.gate import VERDICTS, read_round
 from ..delivery.ticket import read_brief
 from .evidence import _reject_symlinks
 from .round import accepted_inputs, historical_inputs, locked, replace, validate_history
 
 
 _SHA = re.compile(r'[0-9a-f]{64}')
-REVIEW_SEATS = {'light': {'independent'}, 'full': {'contextual-a', 'fresh-b'}}
 _REVIEWERS = set.union(*REVIEW_SEATS.values())
 
 
@@ -139,7 +138,7 @@ def _validate_verdict(metadata, body, root):
             or not isinstance(metadata.get('binding'), str) or not _SHA.fullmatch(metadata['binding'])):
         raise Failure('invalid_verdict', 'Review requires a valid assigned decision and binding')
     verdict, status = metadata.get('verdict'), metadata.get('status')
-    if (not body.strip() or verdict not in ('APPROVED', 'REQUEST_CHANGES', 'BLOCKED')
+    if (not body.strip() or verdict not in VERDICTS
             or status != ('BLOCKED' if verdict == 'BLOCKED' else 'COMPLETE')):
         raise Failure('invalid_verdict', 'Review requires a body and consistent status and verdict')
     for key in ('decision', 'binding'):

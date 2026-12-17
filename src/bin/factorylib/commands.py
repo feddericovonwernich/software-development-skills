@@ -35,4 +35,5 @@ COMMANDS = {
     'telemetry': 'cli.telemetry',
     'ticket': 'cli.ticket',
     'upgrade': 'cli.upgrade',
+    'vocabulary': 'cli.vocabulary',
 }

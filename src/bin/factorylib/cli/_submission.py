@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 from ..core import Failure, parse_input
-from ..delivery.assignment import read_dispatch
+from ..delivery.assignment import BLOCK_DISPOSITIONS, read_dispatch
 from .evidence import _capture, _reject_symlinks, _round_dir
 
 
@@ -166,6 +166,6 @@ def register(actions):
             action.add_argument('--evidence-ref', action='append', default=[])
             action.add_argument('--authored-evidence', type=Path)
         if operation == 'block':
-            action.add_argument('--disposition', choices=('PARTIAL', 'IMPEDIMENT', 'NO_PROGRESS'))
+            action.add_argument('--disposition', choices=BLOCK_DISPOSITIONS)
             action.add_argument('--impediment', type=_details_json, metavar='JSON')
             action.add_argument('--handoff', type=_details_json, metavar='JSON')

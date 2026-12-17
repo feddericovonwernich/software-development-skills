@@ -1,8 +1,8 @@
 import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
 import { idleHost, waitForAgent } from './runtime';
+import { components, laneFor, launchClaim, outcomeFor, receiptPath, roles, settlementPath, writerLanes } from './vocabulary';
 
 function read(path: string) {
   if (realpathSync(path) !== path || !lstatSync(path).isFile()) throw new Error('Unsafe worker record');
@@ -23,17 +23,16 @@ export function installRetirement(pi: ExtensionAPI, dispatch: string) {
   const { HERDR_PANE_ID: pane, HERDR_WORKSPACE_ID: workspace, SOFTWARE_FACTORY_WORKER_NAME: name,
     SOFTWARE_FACTORY_ASSIGNMENT_ID: assignment, SOFTWARE_FACTORY_ASSIGNMENT_ROLE: role,
     SOFTWARE_FACTORY_REVIEW_MODE: mode } = process.env;
-  const reviewer = role === 'reviewer';
-  const lane = reviewer ? (mode === 'fresh' ? 'fresh-b' : mode === 'independent' ? mode : undefined)
-    : role === 'planner' ? 'author' : role;
+  const reviewer = role === roles.reviewer;
+  const lane = laneFor(role, mode);
   const ids = process.argv.filter(arg => arg.startsWith('--session-id='));
   const session = ids[0]?.slice('--session-id='.length);
-  const outcome = join(dirname(dispatch), reviewer ? 'verdict.md' : 'outcome.md');
-  const claim = `${dispatch}.launch.json`, receipt = `${outcome}.receipt.json`;
+  const outcome = outcomeFor(dispatch, reviewer);
+  const claim = launchClaim(dispatch), receipt = receiptPath(outcome);
   let disabled = process.env.HERDR_ENV !== '1' || !pane || !workspace || !name || !assignment ||
-    process.env.SOFTWARE_FACTORY_COMPONENT !== 'worker' || process.env.SOFTWARE_FACTORY_DISPATCH !== dispatch ||
+    process.env.SOFTWARE_FACTORY_COMPONENT !== components.worker || process.env.SOFTWARE_FACTORY_DISPATCH !== dispatch ||
     !!process.env.SOFTWARE_FACTORY_REVIEW_START || mode === 'contextual' || !lane ||
-    (!reviewer && !['author', 'fixer', 'verifier'].includes(lane)) || ids.length !== 1 ||
+    (!reviewer && !writerLanes.includes(lane)) || ids.length !== 1 ||
     !session || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(session);
   let file: string | undefined, dispatchHash: string, launch: Buffer;
   let original: { receipt: Buffer; digest: string } | undefined;
@@ -86,7 +85,7 @@ export function installRetirement(pi: ExtensionAPI, dispatch: string) {
       const manager = ctx.sessionManager;
       if (manager.getSessionId() !== session || manager.getSessionFile() !== file ||
           !ctx.isIdle() || ctx.hasPendingMessages() !== false || ctx.ui.getEditorText() !== '' ||
-          !absent(`${dispatch}.settled.md`) || !launch.equals(read(claim)) || sha(read(dispatch)) !== dispatchHash ||
+          !absent(settlementPath(dispatch)) || !launch.equals(read(claim)) || sha(read(dispatch)) !== dispatchHash ||
           !saved.receipt.equals(read(receipt)) || sha(read(outcome)) !== saved.digest) return;
       ctx.shutdown();
     })().catch(disable);

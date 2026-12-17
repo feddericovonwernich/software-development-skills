@@ -1,0 +1,65 @@
+{
+  "components": {
+    "factory_orchestrator": "factory_orchestrator",
+    "ticket_orchestrator": "ticket_orchestrator",
+    "worker": "worker"
+  },
+  "lanes": [
+    "author",
+    "fixer",
+    "verifier",
+    "contextual-a",
+    "fresh-b",
+    "independent"
+  ],
+  "writer_lanes": [
+    "author",
+    "fixer",
+    "verifier"
+  ],
+  "review_modes": {
+    "contextual-a": "contextual",
+    "fresh-b": "fresh",
+    "independent": "independent"
+  },
+  "review_seats": {
+    "light": [
+      "independent"
+    ],
+    "full": [
+      "contextual-a",
+      "fresh-b"
+    ]
+  },
+  "roles": {
+    "reviewer": "reviewer",
+    "planner": "planner"
+  },
+  "planner_lane": "author",
+  "dispositions": {
+    "outcome": [
+      "COMPLETE",
+      "PARTIAL",
+      "NO_PROGRESS"
+    ],
+    "complete": "COMPLETE",
+    "handoff": "PARTIAL"
+  },
+  "verdicts": [
+    "APPROVED",
+    "REQUEST_CHANGES",
+    "BLOCKED"
+  ],
+  "records": {
+    "outcome": "outcome.md",
+    "verdict": "verdict.md",
+    "launch_claim": "{dispatch}.launch.json",
+    "launch_host": "{dispatch}.launch.host.json",
+    "execution_event": "{dispatch}.execution.{state}.json",
+    "settlement": "{dispatch}.settled.md",
+    "continuity_marker": "{dispatch}.continuity.{marker}.json",
+    "receipt": "{outcome}.receipt.json",
+    "review_host": "{reservation}.host.json",
+    "review_settlement": "{assignment}.{attempt}.settled.json"
+  }
+}

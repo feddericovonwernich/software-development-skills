@@ -9,8 +9,8 @@ from . import _submission
 from .._layout import layout
 from .._records import publish, render
 from ..core import Failure, parse_input
-from ..delivery.assignment import read_dispatch
-from ..delivery.gate import read_round
+from ..delivery.assignment import LANES, read_dispatch
+from ..delivery.gate import VERDICTS, read_round
 from ..delivery.ticket import read_brief, read_report
 from ..planning import read_note
 from .evidence import _reject_symlinks
@@ -19,7 +19,7 @@ from .round import locked, publish_or_recover, replace
 
 _IDENTITY = ("record", "run", "ticket", "gate", "scope", "round", "decision", "binding", "mode",
              "role", "writer", "assignment", "attempt", "outcome")
-_ROLES = {"author", "fixer", "verifier", "independent", "contextual-a", "fresh-b"}
+_ROLES = set(LANES)
 
 
 def _assignment(record, worktree, gate, scope, round_number, assignment_id=None, role=None, attempt=None):
@@ -325,7 +325,7 @@ def register(parser):
 
     action = actions.add_parser('verdict')
     action.add_argument('dispatch', type=Path)
-    action.add_argument('--verdict', choices=('APPROVED', 'REQUEST_CHANGES', 'BLOCKED'), required=True)
+    action.add_argument('--verdict', choices=VERDICTS, required=True)
     action.add_argument('--body', required=True)
     action.add_argument('--evidence', help='JSON array file of captured evidence records')
     action.add_argument('--evidence-file', type=Path, action='append', default=[])

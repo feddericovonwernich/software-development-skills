@@ -18,6 +18,7 @@ import { installRetirement, workerPrompt } from './retirement';
 import { installContinuity, recordLaunchHost } from './continuity';
 import { executionCommand, installExecutionGuard, reservedExecution, type Execution } from './execution';
 import { closeUnsubmitted, createDelivery, idleHost, locate, promptAgent, promptLegacy, reserveWorkerPane, splitDelivery, startAgent } from './runtime';
+import { components, expectedReviewModes, laneFor, launchClaim, roles } from './vocabulary';
 
 const root = ROOT;
 const wrapper = `${root}bin/software-factory-omp`;
@@ -78,7 +79,7 @@ async function hasStructuredPrefix(path: string): Promise<boolean> {
 }
 
 function launchEnv() {
-  return { ...process.env, SOFTWARE_FACTORY_COMPONENT: process.env.SOFTWARE_FACTORY_COMPONENT || 'factory_orchestrator',
+  return { ...process.env, SOFTWARE_FACTORY_COMPONENT: process.env.SOFTWARE_FACTORY_COMPONENT || components.factory_orchestrator,
     SOFTWARE_FACTORY_EXECUTION_PROTOCOL: '1' };
 }
 
@@ -122,13 +123,13 @@ function reviewPacket(inspected: Record<string, string>, supplied: { review_pair
     throw new Error('Use the generated review pair and access manifest; omit review_pair_id and audit_manifest');
   }
   emitWorkflowRecord('review_pair', JSON.stringify({ gate, round, review_binding_id,
-    expected_modes: inspected.workflow_mode === 'light' ? 'independent' : 'contextual,fresh',
+    expected_modes: expectedReviewModes(inspected.workflow_mode),
     review_policy_version: 'sdlc-v1' }), run, ticket);
   return { review_pair_id: pair, audit_manifest };
 }
 
 function reserveAttempt(paths: DispatchPaths, name: string, assignment?: string) {
-  const claim = `${paths.dispatch}.launch.json`;
+  const claim = launchClaim(paths.dispatch);
   try {
     writeFileSync(claim, JSON.stringify({ ...paths, name, assignment }), { flag: 'wx', mode: 0o600 });
   } catch (error) {
@@ -144,8 +145,7 @@ async function checkRoundDispatch(cwd: string, params: {
   const record = process.env.SOFTWARE_FACTORY_DELIVERY_RECORD;
   const ticket = process.env.SOFTWARE_FACTORY_TICKET_ID;
   if (!record || !ticket) throw new Error('A verified delivery pin is required. Dispatched tickets must recover the original assignment; only standalone sessions may use factory_bind_delivery.');
-  const reviewLanes: Record<string, string> = { contextual: 'contextual-a', fresh: 'fresh-b', independent: 'independent' };
-  const role = params.assignment_role === 'reviewer' ? reviewLanes[params.review_mode ?? ''] : params.assignment_role === 'planner' ? 'author' : params.assignment_role;
+  const role = laneFor(params.assignment_role, params.review_mode);
   if (!role || !params.assignment_id || !params.gate || !params.round || !params.attempt) throw new Error('Pinned runs require an assignment, gate, round, role and attempt');
   const scope = params.review_scope === 'ticket' || params.review_scope === 'cumulative' ? undefined : params.review_scope;
   if (params.review_scope && params.round_scope && scope !== params.round_scope) throw new Error('Review and directory scope do not match');
@@ -198,10 +198,10 @@ export default function (pi: ExtensionAPI) {
         process.exit(1);
       }
       if (ctx.agent.kind !== 'main') return;
-      const required = component === 'ticket_orchestrator' ? ['herdr_spawn', 'herdr_review_continue', 'factory_telemetry']
-        : component === 'factory_orchestrator' ? ['herdr_ticket_spawn', 'factory_telemetry']
+      const required = component === components.ticket_orchestrator ? ['herdr_spawn', 'herdr_review_continue', 'factory_telemetry']
+        : component === components.factory_orchestrator ? ['herdr_ticket_spawn', 'factory_telemetry']
         : !dispatch ? []
-        : assignment.assignment_role === 'reviewer'
+        : assignment.assignment_role === roles.reviewer
           ? ['factory_assignment_context', 'factory_review_source', 'factory_submit_verdict']
           : ['factory_assignment_context', 'factory_capture_evidence', 'factory_submit_outcome', 'factory_report_blocker'];
       const active = pi.getActiveTools();
@@ -215,8 +215,8 @@ export default function (pi: ExtensionAPI) {
   const traceparent = process.env.SOFTWARE_FACTORY_TRACEPARENT;
   let installed = false;
   let workerSpan: Span | undefined;
-  const component = process.env.SOFTWARE_FACTORY_COMPONENT ?? (traceparent ? 'worker' : 'factory_orchestrator');
-  if (component === 'factory_orchestrator' && startupModel) {
+  const component = process.env.SOFTWARE_FACTORY_COMPONENT ?? (traceparent ? components.worker : components.factory_orchestrator);
+  if (component === components.factory_orchestrator && startupModel) {
     // The transcript can first appear after the empty startup session was announced.
     const bindOwner = (_event: unknown, ctx: { agent: { kind: string }; sessionManager: {
       getSessionId(): string; getSessionFile(): string | undefined } }) => {
@@ -232,9 +232,9 @@ export default function (pi: ExtensionAPI) {
   }
   installWriteGuard(pi, component);
   const deferSettlement = installContinuity(pi, factory, component);
-  if (component === 'ticket_orchestrator') installUpgradeHost(pi, factory);
+  if (component === components.ticket_orchestrator) installUpgradeHost(pi, factory);
   const channel = process.env.SOFTWARE_FACTORY_CUSTOMER_CHANNEL;
-  if (component === 'factory_orchestrator' && (channel === 'message' || channel === 'message-reset')) {
+  if (component === components.factory_orchestrator && (channel === 'message' || channel === 'message-reset')) {
     pi.on('tool_call', async (event, ctx) => {
       if (event.toolName !== 'ask') return;
       if (channel === 'message-reset') {
@@ -256,7 +256,7 @@ export default function (pi: ExtensionAPI) {
     const value = process.env[`SOFTWARE_FACTORY_${key.toUpperCase()}`];
     return value ? [[key, key === 'round' || key === 'attempt' ? Number(value) : value]] : [];
   }));
-  const audit = traceparent && component === 'worker' && typeof assignment.review_mode === 'string'
+  const audit = traceparent && component === components.worker && typeof assignment.review_mode === 'string'
     ? installAccessAudit(pi) : undefined;
   if (traceparent) {
     const workerName = process.env.SOFTWARE_FACTORY_WORKER_NAME;
@@ -280,7 +280,7 @@ export default function (pi: ExtensionAPI) {
       installed = true;
     };
     const startSpan = (fields: Record<string, string | number>) =>
-      trace.getTracer('@software-factory/worker').startSpan(component === 'worker' ? 'factory.assignment' : 'factory.ticket', {
+      trace.getTracer('@software-factory/worker').startSpan(component === components.worker ? 'factory.assignment' : 'factory.ticket', {
         attributes: { 'gen_ai.agent.name': workerName, 'software_factory.worker.name': workerName, ...(process.env.SOFTWARE_FACTORY_TICKET_ID ? { 'software_factory.ticket.id': process.env.SOFTWARE_FACTORY_TICKET_ID } : {}), ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [`software_factory.${key}`, value])) },
       }, parent);
     const startRecord = process.env.SOFTWARE_FACTORY_REVIEW_START;
@@ -305,7 +305,7 @@ export default function (pi: ExtensionAPI) {
         context.with(fallback, () => audit?.({ ...assignment, session_start_mode: 'new' },
           process.env.SOFTWARE_FACTORY_AUDIT_MANIFEST, process.env.SOFTWARE_FACTORY_AUDIT_SHA256));
       });
-      if (component === 'worker' && assignment.assignment_role === 'reviewer') {
+      if (component === components.worker && assignment.assignment_role === roles.reviewer) {
         pi.on('agent_end', event => {
           if (!workerSpan || event.willContinue || event.awaitingAsyncWork) return;
           deferSettlement(dispatch ?? '', () => {
@@ -324,7 +324,7 @@ export default function (pi: ExtensionAPI) {
 
   installExecutionGuard(pi, factory, component, activeDispatch);
 
-  if (component === 'factory_orchestrator') {
+  if (component === components.factory_orchestrator) {
     installUpgrade(pi, factory, parentTrace);
     pi.registerTool({
       name: 'factory_bind_delivery',
@@ -345,7 +345,7 @@ export default function (pi: ExtensionAPI) {
       },
     });
   }
-  if (component !== 'worker') {
+  if (component !== components.worker) {
     pi.registerTool({
       name: 'factory_telemetry',
       label: 'Record factory workflow telemetry',
@@ -366,7 +366,7 @@ export default function (pi: ExtensionAPI) {
       async execute(_toolCallId, { dispatch }, _signal, _update, ctx) {
         if (!process.env.SOFTWARE_FACTORY_DELIVERY_RECORD) throw new Error('A verified delivery pin is required');
         const inspected = await inspectDispatch(ctx.cwd, dispatch);
-        if (inspected.assignment_role !== 'reviewer' || inspected.review_mode !== 'contextual') {
+        if (inspected.assignment_role !== roles.reviewer || inspected.review_mode !== 'contextual') {
           throw new Error('Expected a contextual review dispatch for this delivery pin');
         }
         return launchWorker({ dispatch, name: inspected.name, round_record: inspected.round_record }, ctx, inspected);
@@ -374,7 +374,7 @@ export default function (pi: ExtensionAPI) {
     });
   }
 
-  if (component === 'worker') {
+  if (component === components.worker) {
     if (dispatch && traceparent) {
       const submitted = assignment.review_mode === 'contextual' ? undefined : installRetirement(pi, dispatch);
       installWorkerTools(pi, factory, assignment.assignment_role, activeDispatch, submitted, audit?.readSource);
@@ -423,10 +423,10 @@ export default function (pi: ExtensionAPI) {
       for (const key of keys) {
         if (params[key] !== undefined && params[key] !== inspected[key]) throw new Error(`Structured dispatch conflicts with ${key}`);
       }
-      await checkModel(params.model, inspected.gate === 'architecture' ? 'architecture' : 'worker', inspected.model);
+      await checkModel(params.model, inspected.seat, inspected.model);
       params.model = inspected.model;
       if (!/^[a-z][a-z0-9_-]{0,31}$/.test(inspected.name)) throw new Error('Structured dispatch writer is not a valid worker name');
-      if (inspected.assignment_role === 'reviewer') {
+      if (inspected.assignment_role === roles.reviewer) {
         params = { ...params, ...reviewPacket(inspected, params) };
         auditDigest = inspected.audit_sha256;
       }
@@ -475,7 +475,7 @@ export default function (pi: ExtensionAPI) {
       const state = process.env.XDG_STATE_HOME || `${process.env.HOME}/.local/state`;
       const env = ['--env', `XDG_STATE_HOME=${state}`, '--env', `SOFTWARE_FACTORY_RUN_ID=${process.env.SOFTWARE_FACTORY_RUN_ID}`, '--env', `SOFTWARE_FACTORY_TRACEPARENT=${traceparent}`, '--env', `SOFTWARE_FACTORY_WORKER_NAME=${params.name}`];
       if (ticket) env.push('--env', `SOFTWARE_FACTORY_TICKET_ID=${ticket}`);
-      for (const value of assignmentEnv(params, 'worker')) env.push('--env', value);
+      for (const value of assignmentEnv(params, components.worker)) env.push('--env', value);
       if (dispatchDigest) env.push('--env', `SOFTWARE_FACTORY_DISPATCH=${dispatch}`);
       const feedback = process.env.SOFTWARE_FACTORY_FEEDBACK_ROOT;
       if (feedback) env.push('--env', `SOFTWARE_FACTORY_FEEDBACK_ROOT=${feedback}`);
@@ -517,7 +517,7 @@ export default function (pi: ExtensionAPI) {
         promptAttempted = true;
         prompting();
         const message = review ? reviewPrompt(review.assignment) :
-          dispatchDigest ? workerPrompt(dispatch, params.assignment_role === 'reviewer') : prompt(dispatch);
+          dispatchDigest ? workerPrompt(dispatch, params.assignment_role === roles.reviewer) : prompt(dispatch);
         const routed = execution ? await promptAgent(ctx.cwd, pane, session, message, review ? { pane, path: sessionFile } : undefined) : undefined;
         if (!execution) await promptLegacy(params.name, pane, message);
         return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, pane: routed?.pane_id ?? pane,
@@ -603,7 +603,7 @@ export default function (pi: ExtensionAPI) {
           `SOFTWARE_FACTORY_TRACEPARENT=${traceparent}`,
           `SOFTWARE_FACTORY_WORKER_NAME=${params.name}`,
           `SOFTWARE_FACTORY_TICKET_ID=${params.ticket}`,
-          ...assignmentEnv(params, 'ticket_orchestrator'),
+          ...assignmentEnv(params, components.ticket_orchestrator),
         ];
         let workspace: string;
         let pane: string;
@@ -617,7 +617,7 @@ export default function (pi: ExtensionAPI) {
           if (preparingReplacement.has(planned.dispatch)) throw new Error('Ticket split already reserved; inspect before retrying');
           preparingReplacement.add(planned.dispatch);
           try {
-            if (lstatSync(`${planned.dispatch}.launch.json`, { throwIfNoEntry: false })) throw new Error('Ticket already reserved');
+            if (lstatSync(launchClaim(planned.dispatch), { throwIfNoEntry: false })) throw new Error('Ticket already reserved');
             pane = await splitDelivery(workspace, params.pane, worktree, env);
             const checked = await ticketCommand(ctx.cwd, ...inspection, '--worktree', worktree);
             if (checked.sha256 !== dispatchDigest) throw new Error('Ticket dispatch changed during split');

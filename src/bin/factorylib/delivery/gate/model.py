@@ -4,6 +4,9 @@ The resolver observes the series (the original contextual host, its runtime and 
 asks contextual_route; a dispatch for the seat is then checked against the route with admit_contextual.
 """
 
+# What a reviewer may decide.
+VERDICTS = ('APPROVED', 'REQUEST_CHANGES', 'BLOCKED')
+
 
 def contextual_route(previous, authority, runtime, instance):
     """The legal route for the next contextual assignment after `previous`, the last one in the series.

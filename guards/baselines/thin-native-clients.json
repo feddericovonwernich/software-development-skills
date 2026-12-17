@@ -1,9 +1,1 @@
-{
-  "src/extensions/factory-trace/continuation.ts": 5,
-  "src/extensions/factory-trace/continuity.ts": 16,
-  "src/extensions/factory-trace/execution.ts": 3,
-  "src/extensions/factory-trace/index.ts": 16,
-  "src/extensions/factory-trace/retirement.ts": 12,
-  "src/extensions/factory-trace/worker-tools.ts": 11,
-  "src/extensions/factory-trace/write-guard.ts": 1
-}
+{}
