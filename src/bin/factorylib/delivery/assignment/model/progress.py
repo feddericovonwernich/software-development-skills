@@ -4,7 +4,7 @@ The worktree observation (`progress`) and the execution proof are gathered by th
 in, so every surface that publishes or validates an outcome asks the same rules.
 """
 from ....core import Failure
-from .checks import check_receipt_proof
+from .checks import check_receipt_proof, failed_run
 from .vocabulary import DISPOSITIONS, HANDOFFS, IMPEDIMENT_CATEGORIES, IMPEDIMENT_FIELDS, REVIEW_LANES, SAFE_STOPS
 
 
@@ -16,28 +16,35 @@ def implementation(fields):
 def completion_requirement(dispatch):
     """What completing this dispatch requires (ADR-021): its kind, the product change and the proof it needs.
 
-    `kind` is `verify` for a dispatch bound to verify a retained candidate, `recheck` for implementation work
-    bound to a recheck at dispatch, `implement` for other implementation work and `other` for everything else.
-    `change` is `substantive`, `none_required`, `forbidden` or `n/a`; `proof` is `evidence`, `execution`
-    (fresh output retained for this assignment) or `observed_check` (a check the factory ran). Every surface
-    that prepares, publishes, validates or continues an assignment asks this, never the dispatch fields.
+    `kind` is `verify` for a dispatch bound to verify a retained candidate (ADR-022), `recheck` for
+    implementation work bound to a recheck at dispatch, `implement` for other implementation work and
+    `other` for everything else. `change` is `substantive`, `none_required`, `forbidden` or `n/a`; `proof` is
+    `evidence`, `execution` (fresh output retained for this assignment) or `observed_check` (a check the
+    factory ran, ADR-023), which any implementation dispatch that binds a check needs. Every surface that
+    prepares, publishes, validates or continues an assignment asks this, never the dispatch fields.
     """
     if 'verify_retained' in dispatch:
         return dict(kind='verify', change='forbidden', proof='observed_check',
-                    reason='Verify the retained candidate without changing product or approved tests, through a '
-                           'check the factory observed. This build cannot observe one, so completion is refused.')
+                    reason='Verify the retained candidate without changing product or approved tests: completion '
+                           'needs a passing run of the bound check that the factory observed on the unchanged '
+                           'candidate.')
     if not implementation(dispatch):
         return dict(kind='other', change='n/a', proof='evidence',
                     reason='Not implementation work: completion needs no product change.')
+    observed = bool(dispatch.get('check'))
     if dispatch.get('recheck'):
-        return dict(kind='recheck', change='none_required', proof='execution',
-                    reason='Reverify the bound unit with fresh execution output; unchanged product need not be edited.')
-    if dispatch.get('persistence'):
-        return dict(kind='implement', change='substantive', proof='execution',
-                    reason='Make a substantive scoped product change and retain fresh execution output.')
+        return dict(kind='recheck', change='none_required', proof='observed_check' if observed else 'execution',
+                    reason='Reverify the bound unit with ' + (
+                        'a passing run of the bound check the factory observed' if observed
+                        else 'fresh execution output') + '; unchanged product need not be edited.')
+    if dispatch.get('persistence') or observed:
+        return dict(kind='implement', change='substantive', proof='observed_check' if observed else 'execution',
+                    reason='Make a substantive scoped product change and ' + (
+                        'pass the bound check in a run the factory observed.' if observed
+                        else 'retain fresh execution output.'))
     return dict(kind='implement', change='substantive', proof='evidence',
                 reason='Make the scoped product change. A check of existing behaviour completes only when the '
-                       'dispatch binds a recheck.')
+                       'dispatch binds a recheck or a retained verification.')
 
 
 def impediment_of(fields):
@@ -114,44 +121,87 @@ def disposition_of(fields):
     return disposition, impediment
 
 
-def _checkpoint(dispatch, requirement, fields, disposition, impediment, progress, evidence, proof, receipt):
-    def reject(reason):
-        raise Failure('continuation_required', 'Continue the current assignment. ' + reason)
+def _continue(reason):
+    raise Failure('continuation_required', 'Continue the current assignment. ' + reason)
 
+
+def _credit_check(dispatch, progress, receipt):
+    """The one place a bound check is credited (ADR-023): only a fresh run the factory observed proves it.
+
+    Asked for every dispatch whose completion requirement is `observed_check`. A verification also needs
+    the run's candidate to be the retained candidate bound at preparation (ADR-022). Returns the digests
+    the outcome's execution proof records.
+    """
+    latest, observed = receipt()
+    decision = check_receipt_proof(dispatch, latest, observed)
+    if not decision['fresh']:
+        _continue(decision['reason'])
+    retained = dispatch.get('verify_retained')
+    if retained and latest['fields']['candidate_after'] != retained.get('candidate'):
+        _continue('The candidate differs from the retained candidate bound at preparation. Restore it; a '
+                  'verification never proves changed product.')
+    progress['check_receipt'] = {**decision['receipt'], 'evidence': decision['evidence']}
+    progress['execution_proof'] = decision['proof']
+    return decision['proof']
+
+
+def _verification(dispatch, requirement, disposition, impediment, progress, evidence, receipt):
+    """What a retained verification publishes (ADR-022): COMPLETE on a passing observed run of the unchanged
+    candidate, NO_PROGRESS citing the failed run, or a substantiated impediment. PARTIAL never applies."""
+    if disposition == 'PARTIAL':
+        _continue('A verification has no partial result: submit COMPLETE once the observed check passes, or '
+                  'NO_PROGRESS citing its failed run.')
+    if disposition == 'COMPLETE':
+        if progress['changed_paths'] or incomplete(progress):
+            _continue('Restore the retained candidate and the approved tests: a verification changes neither. '
+                      'If the candidate needs a change, report NO_PROGRESS citing the failed run.')
+        _credit_check(dispatch, progress, receipt)
+        return disposition
     if disposition == 'IMPEDIMENT':
         if not substantiated(impediment, evidence):
-            reject('Describe a concrete impediment and retain diagnostics, or report an explicit unsuccessful attempt.')
+            _continue('Describe a concrete impediment and retain diagnostics, or report NO_PROGRESS citing the '
+                      'failed observed run.')
+        return disposition
+    run = failed_run(dispatch, *receipt())
+    if run['fresh']:
+        _continue('The factory observed the bound check pass on this candidate. Submit COMPLETE: a verified '
+                  'candidate is not a stall.')
+    if not run['failed']:
+        _continue('NO_PROGRESS on a verification cites a failed run the factory observed. ' + run['reason'])
+    progress['check_receipt'] = {**run['receipt'], 'cause': run['cause'], 'evidence': run['evidence']}
+    return disposition
+
+
+def _checkpoint(dispatch, requirement, fields, disposition, impediment, progress, evidence, proof, receipt):
+    if disposition == 'IMPEDIMENT':
+        if not substantiated(impediment, evidence):
+            _continue('Describe a concrete impediment and retain diagnostics, or report an explicit unsuccessful attempt.')
         if impediment['category'] in SAFE_STOPS:
             return disposition
     if disposition == 'NO_PROGRESS' and 'disposition' not in fields:
-        reject('Report NO_PROGRESS explicitly with diagnostic evidence.')
+        _continue('Report NO_PROGRESS explicitly with diagnostic evidence.')
     if disposition == 'PARTIAL':
         handoff = fields.get('handoff')
         if (not isinstance(handoff, dict) or handoff.keys() != {'category', 'reason'}
                 or handoff['category'] not in HANDOFFS or not isinstance(handoff['reason'], str)
                 or len(handoff['reason'].split()) < 2):
-            reject('PARTIAL requires a concrete handoff: dependency_repair, resource_limit or authorized_pause.')
+            _continue('PARTIAL requires a concrete handoff: dependency_repair, resource_limit or authorized_pause.')
     advance = disposition in ('COMPLETE', 'PARTIAL')
     if advance:
         if incomplete(progress):
-            reject('Restore approved inputs and resolve changes outside the checkpoint scope.')
+            _continue('Restore approved inputs and resolve changes outside the checkpoint scope.')
         if disposition == 'PARTIAL' or requirement['change'] != 'none_required' or progress['changed_paths']:
             excluded = dispatch.get('milestone_exclude', {})
             if not any(pair['before'] != pair['after'] and pair['after'] not in excluded.get(name, ())
                        for name, pair in progress['fingerprints'].items()):
-                reject('Make a substantive scoped product change, not a cosmetic edit or reversion.')
-    if advance and dispatch.get('check'):
-        # ADR-023: a bound check counts only when the factory observed it run.
-        observed = check_receipt_proof(dispatch, *receipt())
-        if not observed['fresh']:
-            reject(observed['reason'])
-        progress['check_receipt'] = {**observed['receipt'], 'evidence': observed['evidence']}
-        executed = observed['proof']
+                _continue('Make a substantive scoped product change, not a cosmetic edit or reversion.')
+    if advance and requirement['proof'] == 'observed_check':
+        executed = _credit_check(dispatch, progress, receipt)
     else:
         executed = proof(advance)
     if not executed:
-        reject('Retain fresh execution output in scratch_dir, separate from source and outcome text.' if advance
-               else 'Retain diagnostic evidence in scratch_dir, separate from source and outcome text.')
+        _continue('Retain fresh execution output in scratch_dir, separate from source and outcome text.' if advance
+                  else 'Retain diagnostic evidence in scratch_dir, separate from source and outcome text.')
     progress['execution_proof'] = executed
     return disposition
 
@@ -161,7 +211,7 @@ def progress_decision(dispatch, fields, requested, progress, evidence, refs, pro
 
     `requested` is disposition_of(fields); `progress` is the worktree observation, `evidence` the submitted
     references and `refs` the well-formed ones; `proof(fresh)` returns the execution output retained for it.
-    For a checkpoint that binds a check, `receipt()` returns (latest check receipt, observation) for
+    For a dispatch that binds a check, `receipt()` returns (latest check receipt, observation) for
     check_receipt_proof, and only that receipt proves execution.
     """
     disposition, impediment = requested
@@ -169,16 +219,16 @@ def progress_decision(dispatch, fields, requested, progress, evidence, refs, pro
     changed = bool(progress['changed_paths'])
     if disposition == 'COMPLETE' and progress['outside_scope']:
         raise Failure('outside_scope', 'Completion cannot include changes outside the assigned write scope')
-    if requirement['kind'] == 'verify' and disposition in ('COMPLETE', 'PARTIAL'):
-        # Fails closed until the factory can observe the check that proves a retained candidate (#71 EP-045).
-        raise Failure('continuation_required', 'Continue the current assignment. ' + requirement['reason'] +
-                      ' If the attempt failed, report NO_PROGRESS with diagnostic evidence.')
+    if requirement['kind'] == 'verify':
+        return _verification(dispatch, requirement, disposition, impediment, progress, evidence, receipt)
     if dispatch.get('persistence'):
         return _checkpoint(dispatch, requirement, fields, disposition, impediment, progress, evidence, proof, receipt)
 
     def requires_change():
         if requirement['change'] != 'none_required':
             return requirement['change'] == 'substantive'
+        if requirement['proof'] == 'observed_check':
+            return False  # The bound check's receipt proves it, below.
         # ADR-021: a recheck is met by fresh execution output, never by any evidence reference.
         progress['execution_proof'] = recheck_output(dispatch, proof)
         return not progress['execution_proof']
@@ -194,6 +244,8 @@ def progress_decision(dispatch, fields, requested, progress, evidence, refs, pro
         if reason:
             raise Failure('continuation_required', 'Continue the current assignment. ' + reason +
                           ' If the attempt failed, report NO_PROGRESS with diagnostic evidence.')
+        if requirement['proof'] == 'observed_check':
+            _credit_check(dispatch, progress, receipt)
     elif disposition == 'IMPEDIMENT' and not substantiated(impediment, evidence):
         disposition = 'NO_PROGRESS'
     elif disposition == 'PARTIAL' and not (changed or evidence and not requires_change()):
@@ -214,7 +266,13 @@ def validate_progress(dispatch, outcome):
         return False
     requirement = completion_requirement(dispatch)
     if requirement['kind'] == 'verify':
-        raise Failure('invalid_progress', 'Completion of a retained candidate needs a check the factory observed')
+        # ADR-022: only an observed pass of the unchanged retained candidate completes a verification.
+        progress = outcome.get('progress', {})
+        if ('progress_baseline' not in dispatch or not progress.get('check_receipt')
+                or not progress.get('execution_proof') or progress.get('changed_paths') or incomplete(progress)):
+            raise Failure('invalid_progress', 'A verification completes only on an observed pass of the unchanged '
+                                              'retained candidate')
+        return True
     if 'progress_baseline' not in dispatch:
         if requirement['kind'] != 'other':
             raise Failure('invalid_progress', 'Implementation has no dispatch baseline')

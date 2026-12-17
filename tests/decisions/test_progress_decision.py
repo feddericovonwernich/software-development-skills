@@ -10,8 +10,8 @@ ADR-021 gives the question one owner: `completion_requirement(dispatch)` says
 what completing a dispatch requires, its kind, the product change and the
 proof, and every surface that prepares, publishes, validates or continues an
 assignment asks it. An ordinary recheck is met only by fresh execution output,
-and verifying a retained candidate fails closed until the factory can observe
-its check.
+and verifying a retained candidate (ADR-022) completes only on a passing run of
+its bound check that the factory observed on the unchanged candidate.
 """
 import sys
 import unittest
@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 from support.cli import FACTORY
 from support.handoff import HandoffFixture
+from support.receipts import CHECK, PROTECTED, run
 
 sys.path.insert(0, str(FACTORY.parent))
 from factorylib.core import Failure
@@ -42,7 +43,8 @@ DISPATCHES = {
     'checkpoint recheck': dict(gate='code', role='author', persistence=True, steps=STEPS, step='storage',
                                recheck={'after': 'd' * 64}),
     'legacy ordinary recheck': dict(gate='final', role='fixer', recheck={'exclude': []}),
-    'retained verification': dict(gate='code', role='author', verify_retained={}),
+    'retained verification': dict(gate='code', role='author', verify_retained={'candidate': 'c' * 64}, check=CHECK,
+                                  progress_baseline={'protected': PROTECTED}),
 }
 
 
@@ -54,15 +56,18 @@ def progress(changed):
     return observed
 
 
-def published(dispatch, *, changed, executed, requested='COMPLETE'):
-    """The disposition publication records, and the original validation then reads."""
-    dispatch = {**dispatch, 'progress_baseline': {}}
+def published(dispatch, *, changed, executed, requested='COMPLETE', receipt=None):
+    """The disposition publication records, and the original validation then reads.
+
+    `receipt` is the latest observed run of a bound check (support.receipts.run), passing by default.
+    """
+    dispatch = {'progress_baseline': {}, **dispatch}
     observed = progress(changed)
     fields = {'status': 'COMPLETE' if requested == 'COMPLETE' else 'BLOCKED', 'disposition': requested,
               'evidence': list(PROOF)}
     try:
         disposition = progress_decision(dispatch, fields, (requested, None), observed, PROOF, PROOF,
-                                        lambda fresh: [OUTPUT] if executed else [])
+                                        lambda fresh: [OUTPUT] if executed else [], receipt or run())
     except Failure as exc:
         return f'refused: {exc.code}', None
     original = dict(fields, disposition=disposition, status=fields['status'], progress=observed)
@@ -103,22 +108,29 @@ class CompletionRequirementTest(unittest.TestCase):
             ('legacy ordinary recheck', False, False): ('refused: continuation_required', None),
             ('legacy ordinary recheck', False, True): ('COMPLETE', 'valid'),
             ('legacy ordinary recheck', True, False): ('COMPLETE', 'valid'),
-            # Fails closed until the factory can observe the check (#71 EP-045, EP-046).
-            ('retained verification', False, True): ('refused: continuation_required', None),
+            # ADR-022: an observed pass of the unchanged retained candidate completes it; any change refuses it.
+            ('retained verification', False, True): ('COMPLETE', 'valid'),
             ('retained verification', True, True): ('refused: continuation_required', None),
         }
         answers = {key: published(DISPATCHES[key[0]], changed=key[1], executed=key[2]) for key in matrix}
         self.assertEqual(answers, matrix)
 
-    def test_a_retained_verification_records_only_an_unsuccessful_attempt(self):
+    def test_a_retained_verification_completes_or_cites_its_failed_run(self):
         verify = DISPATCHES['retained verification']
-        self.assertEqual(published(verify, changed=False, executed=True, requested='PARTIAL'),
-                         ('refused: continuation_required', None))
-        self.assertEqual(published(verify, changed=False, executed=False, requested='NO_PROGRESS')[0], 'NO_PROGRESS')
-        with self.assertRaises(Failure) as refused:
+        refused = ('refused: continuation_required', None)
+        self.assertEqual(published(verify, changed=False, executed=True, requested='PARTIAL'), refused)
+        # NO_PROGRESS cites a failed observed run; a pass is not a stall, and no run is nothing to cite.
+        self.assertEqual(published(verify, changed=False, executed=False, requested='NO_PROGRESS',
+                                   receipt=run('failed'))[0], 'NO_PROGRESS')
+        for kind in ('passed', 'missing'):
+            self.assertEqual(published(verify, changed=False, executed=False, requested='NO_PROGRESS',
+                                       receipt=run(kind)), refused)
+        # A fresh run of a candidate other than the one bound at preparation never proves it.
+        self.assertEqual(published(verify, changed=False, executed=True, receipt=run(candidate='1' * 64)), refused)
+        with self.assertRaises(Failure) as invalid:
             validate_progress(verify, dict(status='COMPLETE', disposition='COMPLETE', evidence=[],
                                            progress=progress(False)))
-        self.assertEqual(refused.exception.code, 'invalid_progress')
+        self.assertEqual(invalid.exception.code, 'invalid_progress')
 
     def test_a_partial_recheck_without_a_change_needs_execution_output(self):
         recheck = DISPATCHES['legacy ordinary recheck']

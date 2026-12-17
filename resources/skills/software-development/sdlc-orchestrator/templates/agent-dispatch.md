@@ -17,6 +17,8 @@ For managed work, use only the assigned session and generation. If authority is 
 
 For a checkpoint, `dispatch prepare` writes the assignment itself: it puts `## Assigned unit` (unit, kind, write scope, verification, `integration`, later units) first, then `## Context only (not this assignment)` with the parent acceptance, then this body under `## Coordinator notes`. It returns the same unit as `assignment`. Write this body for that unit. Do not restate a parent or integration goal as the objective, and do not widen its write scope.
 
+To verify the candidate an earlier slice left, add `--verify-retained --check FILE` ([verifying a retained candidate](../../../../docs/factory-records.md#verifying-a-retained-candidate)). The CLI then writes `## Assigned unit` as a `verify` unit that writes nothing, with the verify duty instead of the implementation duty. Do not ask the worker to edit or to "confirm" in prose: if the objective refuses the verification, prepare an ordinary implementation dispatch instead.
+
 Ticket and acceptance criteria: `<ticket path + version; criterion IDs and required behavior>`
 
 Objective: `<work required; for review, the one decision this gate and scope must make>`

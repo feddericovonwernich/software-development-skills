@@ -109,13 +109,30 @@ Use `factory_assignment_context` in a dispatched OMP worker. Producers submit Ma
 
 `dispatch prepare --check FILE` binds a check to an implementation dispatch: `{"setup": ARGV or null, "test": ARGV, "report": {"format": "junit", "path": RELATIVE_PATH}, "timeout_seconds": N}`. The test command must name an approved test path, as an argument or `path::selector`; any report format but `junit` is refused as `unsupported_runner`. The worker runs it with `factory_run_check` (`assignment run-check DISPATCH`). The factory runs setup, then the test, in the worktree with no shell and the bound timeout per phase. It retains their output and the report, removes the report from the worktree, and writes a check receipt beside the dispatch. Receipts are numbered and never edited; a later run adds one.
 
-The Assignment decides whether the latest receipt is fresh proof, and `run-check` returns the same answer for the run it just made: `passed`, `cause`, `action` and `reason`. A checkpoint that binds a check completes only on a fresh receipt, and publication attaches its retained output to the outcome. An authored log, a copied or renamed report, a receipt of another dispatch, attempt or execution, and a repeated receipt never count. Act on `action`:
+The Assignment decides whether the latest receipt is fresh proof, and `run-check` returns the same answer for the run it just made: `passed`, `cause`, `action` and `reason`. Any implementation dispatch that binds a check completes only on a fresh receipt, and publication attaches its retained output to the outcome. An authored log, a copied or renamed report, a receipt of another dispatch, attempt or execution, and a repeated receipt never count. Act on `action`:
 - `run_check`: no fresh run for the current bytes, for example after a product change. Run the check again.
 - `implement`: the test command failed or the report shows failures or errors. Fix the implementation, or report `NO_PROGRESS` citing the retained output.
 - `repair_setup`: setup failed, no readable report, no test case, or every case skipped. Repair the setup or the binding, or report the impediment.
 - `restore`: the approved tests changed, or the run changed product files. Restore them; a run with ambiguous effects is never proof.
 
 A receipt has the trust of the delivery root it sits in, and the factory cannot observe effects outside the worktree.
+
+### Verifying a retained candidate
+
+On a full staged route, a later slice's approved tests can find the behavior already present in the approved GREEN candidate of the previous slice: they classify their baseline `existing` on exactly that `revision`. `dispatch prepare ROUND author|fixer ... --verify-retained --check FILE` on the code slice asks the objective whether it may verify that candidate without an edit. It refuses `--steps`, `--milestones`, `--restart-step` and `--write-scope`, a dispatch without `--check`, and anything but a code author or fixer (`invalid_verification`). Otherwise it refuses with the cause, or binds what it admits:
+
+| Cause | Meaning | Next |
+|---|---|---|
+| `no_retained_candidate` | not a later slice, or its approved tests did not find the behavior present on the approved predecessor | implement |
+| `contradictory_source` | the tests observed another revision than the approved predecessor | implement |
+| `candidate_drift` | the worktree differs from that revision, untracked files included (the approved tests excepted) | restore it, or implement |
+| `change_requested` | the scope's current review rejects it, untriaged or with a disposition other than `disputed_timing` or `disputed_scope` | implement, or record the disposition |
+| `objective_held` | unknown effects, or the objective must reconcile, settle or escalate first | reconcile |
+| `verification_refuted` | an observed run of this verification already failed | implement |
+
+The dispatch records `verify_retained`: `revision`, the approved `tests` and `source` rounds (path and binding, with the source's `writers`) and the `candidate` digest the bound check must observe. Its `completion` is `{kind: verify, change: forbidden, proof: observed_check}` and its assigned unit writes nothing. `dispatch reserve` asks the objective again and refuses with `dispatch_stale` and the cause, also `stale_source` when the approvals changed. `handoff accept` of a completed verification does too, and refuses one that was never reserved (`reservation_required`).
+
+The worker runs the check with `factory_run_check` and submits `COMPLETE`: publication credits only a fresh receipt whose candidate is the bound one, with no product or approved-test change. `PARTIAL` is refused. If the run fails, `NO_PROGRESS` records the failed receipt and its retained output; a passing run or no run at all cannot be reported as `NO_PROGRESS`. Record that attempt `stalled`: `objective inspect` then shows `cause: verification_refuted` and the action `implement`, and a new ordinary implementation dispatch carries the work. A completed verification settles `resolved` like any completion and spends no stall.
 
 Reviewers call `factory_review_source` with a `review_sources` ID (for example `S3`) and cite `current_evidence` IDs in `factory_submit_verdict` → `evidence_refs`. IDs apply only to that dispatch; refresh context on continuation. Evidence labels identify predecessor and candidate checks by revision. RED is expected on the predecessor, not the candidate. A shared log can have both roles; supporting evidence has no designated role. Inspect the actual results before deciding. The CLI equivalents below use retained paths:
 

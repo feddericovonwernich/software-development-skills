@@ -41,7 +41,7 @@ def _history(opened, brief, *, target=None, include_plans=False):
                 if not include_plans:
                     continue
                 state = 'never_launched'
-            attempt = {name: item[name] for name in ('assignment', 'attempt', 'writer', 'prerequisite', 'dispatch')}
+            attempt = {name: item[name] for name in ('assignment', 'attempt', 'writer', 'prerequisite', 'dispatch', 'role')}
             attempt.update(gate=key[0], scope=key[1], disposition='PENDING', launch=state)
             if state in ('settled', 'accepted') or include_plans:
                 if state in ('unclaimed', 'not_started', 'claimed'):
@@ -92,6 +92,9 @@ def check_settlement(opened, fields, records):
 def prepare(opened, brief, metadata, args):
     if not implementation_objective(metadata, steps=args.steps, milestones=args.milestones,
                                     write_scope=args.write_scope, restart_step=args.restart_step):
+        if getattr(args, 'verify_retained', False):
+            from ._verification import request
+            request(metadata, args, planned=False)  # Refuses: only implementation verifies (ADR-022).
         return []
     registered = list(_history(opened, brief, target=(metadata['gate'], metadata['scope']), include_plans=True))
     history = launched_history(registered, args.steps)
@@ -107,6 +110,10 @@ def prepare(opened, brief, metadata, args):
             metadata.update(admit_recovery(latest, attempts, state, decision, metadata,
                                            restart_step=args.restart_step, role=args.role))
     plan = registered_plan(registered, args.prerequisite)
+    if getattr(args, 'verify_retained', False):
+        from ._verification import request
+        request(metadata, args, planned=bool(plan))  # ADR-022: a verification writes nothing.
+        return []
     steps = plan['steps'] if plan else None
     if args.steps:
         require_unplanned(steps)

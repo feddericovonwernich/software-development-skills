@@ -415,6 +415,10 @@ def objective_decision(attempts, state, *, holds, current_children, current_part
     elif state['exhausted']:
         decision['canBlock'] = exhaustion_demonstrated(state['records'], attempts)
         actions = ['exhausted'] if decision['canBlock'] else ['reconcile']
+    elif disposition == 'NO_PROGRESS' and completion_requirement(latest)['kind'] == 'verify':
+        # ADR-022: an observed failed run refutes the retained candidate; the objective returns to implementation.
+        actions = ['implement']
+        decision['cause'] = 'verification_refuted'
     elif disposition == 'IMPEDIMENT' and not state['haltEquivalent']:
         actions = ['continue']
     else:

@@ -153,10 +153,16 @@ def prepare(args):
         assignment = None
         if args.role not in _REVIEWERS:
             baseline(args.root, metadata, writes)
+            if args.verify_retained:
+                from ._verification import admit
+                admit(opened, brief, metadata)  # ADR-022: the objective binds the retained candidate it admits.
             assignment, body = dispatch_body(metadata, body)
         if args.check:
             from ._observed_check import bind
             body += bind(metadata, args.check)  # ADR-023: only an observed run of this check proves it.
+            if args.verify_retained:
+                from ._verification import bind_candidate
+                bind_candidate(metadata, args.root)
         if args.role in _REVIEWERS:
             from .handoff import review_inputs
             inputs = review_inputs(target, Path(opened['delivery_root']))
@@ -401,6 +407,9 @@ def inspect(args):
                 if role in ('author', 'fixer') and gate in ('code', 'final'):
                     from .objective import check_launch
                     check_launch(opened, brief, fields)
+                    if 'verify_retained' in fields:
+                        from ._verification import readmit
+                        readmit(opened, brief, fields)  # ADR-022: dispatch_stale unless still admitted.
                 claim = {'dispatch': str(path), 'outcome': str(outcome),
                          'name': fields['writer'], 'assignment': fields['assignment']}
                 if binds_review_token(role, args.review_token, opened['factory_run'], execution.managed()):
@@ -442,6 +451,9 @@ def register(parser):
     action.add_argument('--write-scope', action='append', default=[], help='Allowed product path, repeatable')
     action.add_argument('--check', type=Path, help='JSON check an implementation dispatch binds: setup, test, '
                         'report (JUnit) and timeout_seconds; only a run the factory observes proves it')
+    action.add_argument('--verify-retained', action='store_true',
+                        help='Verify, without an edit, the retained candidate an approved earlier slice left; '
+                        'needs --check')
     action.set_defaults(handler=prepare)
     action = actions.add_parser('inspect')
     action.add_argument('dispatch')

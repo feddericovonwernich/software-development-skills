@@ -328,6 +328,14 @@ def accept(args):
             require_closed(item['dispatch'])
             brief, _ = read_brief(Path(opened['ticket_run']))
             require_mutable(brief, path, fields, item['role'], item['writer'], opened)
+            if item['role'] in ('author', 'fixer') and current['data']['outcome']['status'] == 'COMPLETE':
+                dispatch, _ = read_dispatch(Path(item['dispatch']))
+                if 'verify_retained' in dispatch:
+                    from ._verification import readmit
+                    from .dispatch import _claim
+                    # ADR-022: a completed verification is accepted only while it is still admitted.
+                    readmit(opened, brief, {**dispatch, 'dispatch': item['dispatch']},
+                            reserved=_claim(item) is not None)
             item['outcome_sha256'] = digest
             replace(path, fields, body)
     return {'assignment': args.assignment, 'attempt': args.attempt, 'outcome_sha256': digest}
