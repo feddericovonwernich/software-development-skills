@@ -10,14 +10,11 @@ SKIPPED = {'node_modules', '__pycache__'}
 # lower it as its file is split, and delete it once the file is under the limit. A new file never enters it.
 BASELINE = {
     'src/bin/factorylib/delivery/ticket/model.py': 1991,
-    'tests/delivery/test_closure.py': 1871,
     'tests/delivery/test_ticket_model.py': 951,
     'tests/delivery/test_objective.py': 775,
-    'tests/cli/test_install.py': 701,
     'src/extensions/factory-trace/index.ts': 678,
     'src/extensions/factory-trace/ticket.test.ts': 642,
     'src/verification/scenarios/review_recovery.py': 591,
-    'tests/support/closure.py': 583,
 }
 
 

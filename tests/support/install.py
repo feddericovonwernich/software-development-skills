@@ -1,0 +1,111 @@
+"""Installations of a source snapshot into a project, and the source layouts the installer reads."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from support import ROOT
+
+
+REPO = ROOT
+SKILL = Path('skills/software-development/software-factory-orchestrator/SKILL.md')
+REMOVED_SKILL = Path('skills/software-development/development-log-maintenance/SKILL.md')
+POLICY = Path('obsidian-vault/tickets-system/REQUIREMENTS-CONSTITUTION.md')
+# Where the source keeps what installations receive, by installed path. Earlier sources kept the
+# installed layout; the installer still reads it.
+SOURCES = {'bin/factory-models.json': 'resources/factory-models.json', 'bin': 'src/bin',
+           'extensions': 'src/extensions', 'deploy': 'resources/deploy', 'docs': 'resources/docs',
+           'obsidian-vault': 'resources/obsidian-vault', 'skills': 'resources/skills'}
+
+
+def source_path(installed):
+    """The source path of a file installed at .software-factory/<installed>, or at the project root for the vault."""
+    installed = Path(installed).as_posix()
+    for runtime, source in SOURCES.items():
+        if installed == runtime or installed.startswith(runtime + '/'):
+            return Path(source + installed[len(runtime):])
+    return Path(installed)
+
+
+class InstallFixture(unittest.TestCase):
+    """A copy of the source and an empty project to install it into, with spaces in both paths."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='factory test ')
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.source = self.root / 'source snapshot'
+        shutil.copytree(REPO, self.source, ignore=shutil.ignore_patterns(
+            '.git', 'node_modules', '__pycache__', '.software-factory'))
+        self.target = self.root / 'project with spaces'
+        self.target.mkdir()
+        self.factory = self.target / '.software-factory'
+        self.installer = self.src('bin/install-software-factory')
+
+    def command(self, script, *args, env=None):
+        return subprocess.run(
+            [str(script), *map(str, args)], stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            timeout=30, env={**os.environ, 'HOME': str(self.root), **(env or {})},
+        )
+
+    def src(self, installed):
+        return self.source / source_path(installed)
+
+    def install(self):
+        result = self.command(self.installer, 'install', self.target)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def update(self, *args):
+        return self.command(self.factory / 'bin/install-software-factory',
+                            'update', *args, '--source', self.source)
+
+    def files(self):
+        return {p.relative_to(self.target): p.read_bytes()
+                for p in self.target.rglob('*') if p.is_file()}
+
+    def assert_skill_link(self, name):
+        link = self.target / '.omp/skills' / name
+        self.assertTrue(link.is_symlink(), str(link))
+        self.assertFalse(os.path.isabs(os.readlink(link)))
+        self.assertEqual(link.resolve(),
+                         (self.factory / 'skills/software-development' / name).resolve())
+
+    def omp_skill_list(self):
+        omp = shutil.which('omp')
+        if not omp:
+            self.skipTest('omp executable is unavailable')
+        result = subprocess.run(
+            [omp, 'skill', 'list', '--json'], cwd=self.target,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, timeout=30,
+            env={**os.environ, 'HOME': str(self.root),
+                 'XDG_CONFIG_HOME': str(self.root / 'config'),
+                 'XDG_DATA_HOME': str(self.root / 'data')},
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return json.loads(result.stdout)
+
+    def earlier_layout(self, name, *, code_moved):
+        """A copy of the source in the layout before #79, which kept everything at the top level, or with only
+        the code moved to src/."""
+        moves = {'resources/factory-models.json': 'bin/factory-models.json', 'resources/deploy': 'deploy',
+                 'resources/docs': 'docs', 'resources/obsidian-vault': 'obsidian-vault', 'resources/skills': 'skills'}
+        if code_moved:
+            moves['resources/factory-models.json'] = 'src/bin/factory-models.json'
+        else:
+            moves.update({'src/bin': 'bin', 'src/extensions': 'extensions', 'src/verification': 'verification'})
+        moved = self.root / name
+        shutil.copytree(self.source, moved)
+        # Folders first, so the models file lands in the bin/ that moved.
+        for new in sorted(moves, key=lambda path: path.endswith('.json')):
+            (moved / moves[new]).parent.mkdir(parents=True, exist_ok=True)
+            (moved / new).rename(moved / moves[new])
+        return moved
+
+    def installed(self, target):
+        manifest = json.loads((target / '.software-factory/.install-manifest.json').read_text())
+        return manifest['files']

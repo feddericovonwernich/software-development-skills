@@ -16,7 +16,7 @@ CASES = {
     'VF-022': _OBJECTIVE + 'missing_deliverable_cannot_block_a_ticket',
     'VF-023': _OBJECTIVE + 'completion_without_implementation_never_advances',
     'VF-024': _OBJECTIVE + 'dependency_repair_resumes_on_original_pin',
-    'VF-025': 'delivery.test_closure.FactoryClosureTest.test_staged_correction_preserves_plan_and_prior_green',
+    'VF-025': 'delivery.test_closure_slices.ClosureSliceTest.test_staged_correction_preserves_plan_and_prior_green',
     'VF-026': _OBJECTIVE + 'two_stalls_require_a_different_strategy',
     'VF-027': 'delivery.test_retry.FactoryRetryTest.test_stalls_and_upgrade_survive_repairs_and_strategy_uses_retained_model',
     'VF-028': 'delivery.test_continuity.WorkerContinuityTest.test_vf028_retains_claim_until_explicit_settlement',

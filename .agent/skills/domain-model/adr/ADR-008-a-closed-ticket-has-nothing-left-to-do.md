@@ -14,7 +14,7 @@ The live VF-001 run after the migration (`d8ae582523c01b49173a25bfbfac7fb4`) clo
 
 A coordinator resumed after compaction reads `objective inspect` before acting (workflow.md). For it, `review` on a closed ticket is an invitation to start review rounds that are already approved and closed.
 
-A later `BLOCKED` report may still supersede a closure, for example when the replay fails after approval. Existing tests in `tests/delivery/test_closure.py` cover this.
+A later `BLOCKED` report may still supersede a closure, for example when the replay fails after approval. Existing tests in `tests/delivery/test_closure_*.py` cover this.
 
 ## Options
 

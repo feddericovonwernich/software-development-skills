@@ -17,7 +17,7 @@ Moving the Assignment and TicketDelivery decisions into their models showed seve
 - **Ticket launch claim.** The first reservation (`assignment reserve-ticket`) writes the ticket claim with its `feedback` path, and submission, continuity and reconciliation expect it. `block-ticket` built its expected claim without `feedback`, so it accepted a claim naming another feedback ledger that submission refused.
 - **Messages.** `invalid_digest` read "Digest must be a lowercase SHA-256" for an attested digest and "SHA-256 must be 64 lowercase hexadecimal characters" for evidence. `outcome_digest` read "Accepted outcome digest changed" in validation and "Accepted outcome cannot be replaced" in acceptance. The same failure had two texts.
 
-Historical launch claims come in two shapes (`tests/support/review.py`, `tests/support/closure.py`, `tests/support/journal.py`, `src/verification/delivery.py`). Worker claims written by the extension before the execution protocol carry `dispatch`, `outcome`, `name` and `assignment`. Ticket claims of the same age carry `dispatch`, `record`, `outcome` and `name`, sometimes `dispatch_sha256`, but never `assignment`.
+Historical launch claims come in two shapes (`tests/support/review.py`, `tests/support/closure_ownership.py`, `tests/support/journal.py`, `src/verification/delivery.py`). Worker claims written by the extension before the execution protocol carry `dispatch`, `outcome`, `name` and `assignment`. Ticket claims of the same age carry `dispatch`, `record`, `outcome` and `name`, sometimes `dispatch_sha256`, but never `assignment`.
 
 ## Options
 
