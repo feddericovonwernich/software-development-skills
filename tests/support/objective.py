@@ -179,8 +179,8 @@ class ObjectiveFixture(unittest.TestCase):
     def reset_projection(self):
         # Replay the ledger in memory, without writing an authorization or bypassing the CLI approval path.
         from factorylib._layout import layout
-        from factorylib.recovery.objective import _decision
-        from factorylib.recovery.retry import _state
+        from factorylib.cli.objective import _decision
+        from factorylib.cli.retry import _state
         objective = self.inspect()
         self.assertTrue(objective['resetAvailable'])
         retry = objective['retry']
@@ -196,7 +196,7 @@ class ObjectiveFixture(unittest.TestCase):
         return decision
 
     def check_decision_matrix(self, state):
-        from factorylib.recovery.objective import _decision
+        from factorylib.cli.objective import _decision
         opened = {'delivery_root': self.f.delivery, 'worktree': self.f.root}
         attempts = state['attempts']
         for exhausted in (False, True):

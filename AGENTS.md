@@ -21,7 +21,7 @@ The repository has four homes: `src/` for code, `resources/` for what installati
 - `src/extensions/factory-trace/`: Herdr-spawn tools and OpenTelemetry context propagation.
 - `src/bin/factory` and `src/bin/factorylib/`: JSON CLI and command modules. Use `./src/bin/factory --root CHECKOUT …` in source or `./.software-factory/bin/factory --root CHECKOUT …` after installation. Keep `src/bin/factory-run-layout` authoritative for pinned run paths.
   - `factorylib/commands.py` maps each `factory` command to its module. A public module in a domain package is a command named after it; `_`-prefixed modules are shared internals.
-  - Domain packages: `planning/` (projects, intakes, tickets, questions, docs), `delivery/` (runs, rounds, dispatches, assignments, scheduling, writer authority), `handoffs/` (artifacts, evidence, submissions, publication, accepted handoffs), `review/` (bindings, gates, verdicts, closure), `recovery/` (objectives, retries, holds, continuity, resets, orphaned work) and `integrations/` (Herdr runtime, OMP upgrades, Git, telemetry).
+  - Packages follow the [domain model](.agent/skills/domain-model/references/architecture.md): `planning/` (vault records), `delivery/<aggregate>/` (records and pure decisions of assignment, retry, gate and ticket) and `cli/` (one module per command, with `_` modules for the application code commands share).
   - The top level holds only shared foundations: `core.py` (results, failures, `HOME`, `resource`), `_layout.py` and `_records.py`. Resolve code from `core.HOME`, not `__file__` depth, and shipped resources with `core.resource('skills/…')`, which finds them in an installation and in a checkout. The bash scripts use `$resources` and `$models`, the extension `resources` and `models`. Installed updaters require `factorylib/core.py` to stay at this path.
 - [Closure checks](resources/docs/factory-closure.md) and [handoff records](resources/docs/factory-records.md) are installed under `.software-factory/docs/`. `resources/docs/` holds only guides the installer ships; plans and audits belong in their PR or issue. Structural success never substitutes for judgment or authorization.
 - `tests/`: Python CLI, workflow, installation and wrapper tests, in one package per factorylib domain (`tests/delivery/test_dispatch.py` tests `factorylib/delivery`'s `dispatch` command) plus `cli/` for entry points and the installer, `harness/` for the test harness and `verify/` for `factory-verify`. Shared fixtures and helpers live in `tests/support/`; test modules import from there, never from each other, and resolve repository paths from `support.ROOT`. Extension tests and the review report (`report.ts`) live in `src/extensions/factory-trace/`.
@@ -46,7 +46,7 @@ From the source root with Python 3.11+ and PyYAML, run the checks relevant to th
 
 ```sh
 python3 guards/run.py
-python3 guards/run.py review.test_closure delivery
+python3 guards/run.py delivery.test_closure planning
 bash -n src/bin/start-software-factory
 bash -n src/bin/software-factory-omp
 (cd src/extensions/factory-trace && bun test)

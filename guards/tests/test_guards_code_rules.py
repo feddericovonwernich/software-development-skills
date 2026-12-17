@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import textwrap
+import json
 import unittest
 
 from guards import rules
@@ -41,22 +42,22 @@ class CodeRulesTest(unittest.TestCase):
     def test_public_modules_are_commands(self):
         (self.lib / 'delivery/stray.py').write_text('')
         (self.lib / 'delivery/_private.py').write_text('')
-        (self.lib / 'review/records.py').write_text('')  # a record repository, not a command
+        (self.lib / 'cli/records.py').write_text('')  # a record repository, not a command
         found = self.breaches(layout.public_modules_are_commands)
         self.assertEqual([path for path, _ in found], ['delivery/stray.py'])
         self.assertIn('register it in COMMANDS', found[0][1])
         commands = self.lib / 'commands.py'
-        commands.write_text(commands.read_text().replace("'ticket': 'planning.ticket'", "'tickets': 'planning.ticket'"))
+        commands.write_text(commands.read_text().replace("'ticket': 'cli.ticket'", "'tickets': 'cli.ticket'"))
         messages = [message for _, message in self.breaches(layout.public_modules_are_commands)]
-        self.assertIn("command 'tickets' must live in a module named tickets.py, not planning.ticket", messages)
+        self.assertIn("command 'tickets' must live in a module named tickets.py, not cli.ticket", messages)
 
     def test_home_from_core(self):
-        module = self.lib / 'review/gate.py'
+        module = self.lib / 'cli/gate.py'
         module.write_text(module.read_text() + '\nHERE = __file__\n')
-        self.assertEqual([path for path, _ in self.breaches(layout.home_from_core)], ['review/gate.py'])
+        self.assertEqual([path for path, _ in self.breaches(layout.home_from_core)], ['cli/gate.py'])
 
     def test_authority_handlers_resolve(self):
-        authority = self.lib / 'delivery/_authority.py'
+        authority = self.lib / 'cli/_authority.py'
         call = next(node for node in ast.walk(ast.parse(authority.read_text()))
                     if isinstance(node, ast.Call) and getattr(node.func, 'id', None) == '_is')
         module, name = call.args[1].value, call.args[2].value
@@ -279,14 +280,14 @@ class BoundaryRulesTest(unittest.TestCase):
                 for path, _, message in dict((r.id, r) for r in rules.registry())[rule_id].check(self.context)]
 
     def test_aggregate_privacy(self):
-        module = self.lib / 'planning/project.py'
-        module.write_text(module.read_text() + '\nfrom ..delivery.run import inspect_run\nfrom .._layout import layout\n')
+        module = self.lib / 'planning/records.py'
+        module.write_text(module.read_text() + '\nfrom ..cli.run import inspect_run\nfrom .._layout import layout\n')
         self.assertEqual(self.ratchet('aggregate-privacy'), [])  # the kernel's _ modules are its API
-        module.write_text(module.read_text() + 'from ..delivery._durable import _read\n'
-                          'def later():\n    from ..delivery._durable import _read\n')
+        module.write_text(module.read_text() + 'from ..cli._durable import _read\n'
+                          'def later():\n    from ..cli._durable import _read\n')
         found = self.ratchet('aggregate-privacy')
-        self.assertEqual({path for path, _ in found}, {'src/bin/factorylib/planning/project.py'})
-        self.assertIn('delivery/_durable.py', found[0][1])
+        self.assertEqual({path for path, _ in found}, {'src/bin/factorylib/planning/records.py'})
+        self.assertIn('cli/_durable.py', found[0][1])
         (self.lib / 'delivery/gate').mkdir(exist_ok=True)
         (self.lib / 'delivery/gate/__init__.py').write_text('from .model import approved\n')
         (self.lib / 'delivery/gate/model.py').write_text('def approved(): pass\n')
@@ -301,13 +302,13 @@ class BoundaryRulesTest(unittest.TestCase):
         (self.lib / 'delivery/gate').mkdir(exist_ok=True)
         (self.lib / 'delivery/gate/__init__.py').write_text('from ...core import Failure\n')
         self.assertEqual(self.ratchet('layer-direction'), [])
-        (self.lib / 'delivery/gate/model.py').write_text('from ..ticket import model\nfrom ...review import gate\n')
+        (self.lib / 'delivery/gate/model.py').write_text('from ..ticket import model\nfrom ...cli import gate\n')
         (self.lib / 'delivery/ticket').mkdir(exist_ok=True)
         (self.lib / 'delivery/ticket/__init__.py').write_text('')
         (self.lib / 'delivery/ticket/model.py').write_text('from ..gate import model\n')
         self.assertEqual(sorted(m.split('. ')[0] for _, m in self.ratchet('layer-direction')), [
-            'imports delivery/ticket/model.py from delivery/ticket, not below delivery/gate',
-            'imports review/gate.py from review, not below delivery/gate'])
+            'imports cli/gate.py from cli, not below delivery/gate',
+            'imports delivery/ticket/model.py from delivery/ticket, not below delivery/gate'])
         (self.lib / 'runtime').mkdir()
         (self.lib / 'runtime/herdr.py').write_text('from ..delivery.ticket import model\n')
         self.assertIn('adapter imports delivery/ticket/model.py; adapters use only the kernel. 1 here, 0 allowed',
@@ -329,8 +330,9 @@ class BoundaryRulesTest(unittest.TestCase):
         self.assertEqual(len(self.ratchet('thin-native-clients')), 2)
 
     def test_a_fixed_crossing_lowers_its_baseline(self):
-        module = self.lib / 'delivery/_approval.py'
-        module.write_text(module.read_text().replace('from ..integrations import _runtime', 'from ..integrations import runtime as _runtime'))
+        # The baseline still lists a crossing the file no longer has.
+        baseline = self.context.root / 'guards/baselines/aggregate-privacy.json'
+        baseline.write_text(json.dumps({'src/bin/factorylib/cli/continuity.py': 1}))
         found = self.ratchet('aggregate-privacy')
-        self.assertEqual([p for p, _ in found], ['src/bin/factorylib/delivery/_approval.py'])
+        self.assertEqual([p for p, _ in found], ['src/bin/factorylib/cli/continuity.py'])
         self.assertIn('lower its entry to 0', found[0][1])

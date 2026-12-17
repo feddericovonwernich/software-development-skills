@@ -67,7 +67,7 @@ class FactoryProcessTest(unittest.TestCase):
 
     def test_test_patches_do_not_reach_the_cli(self):
         with patch.object(sys, 'path', [str(FACTORY.parent), *sys.path]):
-            from factorylib.planning import project as theirs
+            from factorylib.cli import project as theirs
         with patch.object(theirs, 'inspect', side_effect=AssertionError('patched')):
             result = factory_process.run([FACTORY, '--root', self.root, 'project', 'inspect', 'demo'],
                                          capture_output=True)
@@ -97,7 +97,7 @@ class FactoryProcessTest(unittest.TestCase):
         entry = copy / 'factory'
         args = [entry, '--root', self.root, 'project', 'inspect', 'demo']
         self.assertEqual(factory_process.run(args, capture_output=True).returncode, 0)
-        module = copy / 'factorylib/planning/project.py'
+        module = copy / 'factorylib/cli/project.py'
         module.write_text(module.read_text().replace('def inspect(args):', 'def inspect(args):\n    raise OSError("upgraded")', 1))
         upgraded = factory_process.run(args, capture_output=True, text=True)
         self.assertEqual(upgraded.returncode, 1)

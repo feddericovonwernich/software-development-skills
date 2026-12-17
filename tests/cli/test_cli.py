@@ -145,7 +145,7 @@ class FactoryHomeTest(unittest.TestCase):
         # guards/rules/code/layout.py keeps every other module from anchoring paths on __file__.
         with patch.object(sys, 'path', [str(FACTORY.parent), *sys.path]):
             from factorylib import core
-            from factorylib.recovery.retry import _upgrade_model
+            from factorylib.cli.retry import _upgrade_model
         self.assertEqual(core.HOME, FACTORY.parent.parent)
         models = json.loads(core.resource('bin/factory-models.json').read_text())
         self.assertEqual(_upgrade_model(), models['retryUpgradeModel'])
@@ -244,9 +244,9 @@ class FactoryValidationPassTest(unittest.TestCase):
         self.assertIsNotNone(seen[0])
 
     def test_lock_holders_retake_observations(self):
-        from factorylib.delivery import execution, round
-        from factorylib.planning import question
-        from factorylib.recovery import retry
+        from factorylib.cli import execution, round
+        from factorylib.cli import question
+        from factorylib.cli import retry
         dispatch = self.directory / 'dispatch.md'
         dispatch.write_text('dispatch\n')
         locks = {
