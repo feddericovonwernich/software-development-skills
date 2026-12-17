@@ -1,2 +1,23 @@
-"""Planning records: projects, intakes, tickets, questions and project docs."""
+"""Planning: projects, intakes, tickets, questions and project docs, their records and decisions.
+
+Other packages use this API, never the modules behind it.
+"""
+from .model import (
+    DOC_SECTIONS, REPLAY_OWNER, RESUMABLE, ROLES, IssuedIds,
+    admit_planning, admit_transition, advance_counter, allocate_number, allocation_type, answer_source_conflicts,
+    binding_sequence, blocking_record, bootstrap_types, canonical_epic_violations, canonical_sequence, check_original,
+    checklist_violations, default_types, digest, doc_links, epic_parent_violations, field, filed_feedback,
+    filename_id, filing_location, fill_pi_evidence, implementation_references, intake_violations,
+    inventory_filename_id, inventory_note_id, is_process_improvement, issued_id, journal_pin, latest_attempt,
+    lifecycle, link_target, meaningful, missing_sections, names_ticket, new_note_body, new_project, next_sequence,
+    note_matches, note_slug, note_template, number_intake, only_note, parent_epic, pi_evidence_violations,
+    pi_feedback_entries, placeholder, planning_ticket, policies_support_numbering, question_entry,
+    readiness_template, registered_type, replacement_conflicts, replay_required, require_active_asker,
+    require_answered_questions, require_authorization, require_body, require_brief_pin, require_closure,
+    require_current_owner, require_earlier_attempt, require_pi_evidence, require_pin_identity, require_plain_draft,
+    require_preflight, require_project_identity, require_recovery_branch, require_reuse_root_alone, require_scaffold,
+    require_single_label, require_unfiled, require_unnumbered_intake, require_workspace_slug, resumes,
+    scenario_violations, section, sequence_file, single_pin, source_intake_id, strictly_inside,
+    ticket_content_violations, ticket_identity_violations, validate_project, wiki_links,
+)
 from .records import parse_metadata, parse_unique_metadata, read_note

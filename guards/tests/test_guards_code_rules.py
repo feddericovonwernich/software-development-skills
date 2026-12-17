@@ -41,6 +41,7 @@ class CodeRulesTest(unittest.TestCase):
         (self.lib / 'delivery/stray.py').write_text('')
         (self.lib / 'delivery/_private.py').write_text('')
         (self.lib / 'cli/records.py').write_text('')  # a record repository, not a command
+        (self.lib / 'cli/model.py').write_text('')  # an aggregate model, not a command
         found = self.breaches(layout.public_modules_are_commands)
         self.assertEqual([path for path, _ in found], ['delivery/stray.py'])
         self.assertIn('register it in COMMANDS', found[0][1])

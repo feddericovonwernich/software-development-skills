@@ -1,18 +1,10 @@
 """Inspect living project documentation without changing it."""
 
 from pathlib import Path
-import re
 
 from ..core import Failure, component, result
+from ..planning import doc_links, implementation_references, missing_sections, placeholder
 from ..planning.records import read_note
-
-HEADERS = {
-    "architecture-overview": ("Purpose", "Source Requirements", "Architecture Drivers", "System Context", "Implementation References"),
-    "interface-contract": ("Summary", "Provider", "Consumers", "Request / Input", "Response / Output", "Implementation References"),
-    "module": ("Purpose", "Responsibilities", "Interfaces", "Related Requirements", "Implementation References"),
-    "flow": ("Purpose", "Trigger", "Main Path", "Edge and Failure Paths", "Related Requirements", "Implementation References"),
-    "adr": ("Status", "Context", "Decision", "Consequences", "Implementation References"),
-}
 
 
 def inspect(args):
@@ -42,17 +34,14 @@ def inspect(args):
             continue
         text = path.read_text(encoding="utf-8")
         metadata, body = read_note(path) if text.startswith("---\n") else ({}, text)
-        kind = metadata.get("kind")
+        missing = missing_sections(metadata.get("kind"), body)
         inspected.append(path.relative_to(vault).as_posix())
-        if not isinstance(kind, str) or kind not in HEADERS:
+        if missing is None:
             judgments.append(f"Classify document kind and assess requirement coverage: {path.relative_to(vault)}")
         else:
-            present = set(re.findall(r"(?m)^#{1,6}\s+(.+?)\s*#*\s*$", body))
-            for heading in HEADERS[kind]:
-                if heading not in present:
-                    issues.append(f"Missing {heading} section: {path.relative_to(vault)}")
-        for target in re.findall(r"\[\[(docs/[^\]#|]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]", body):
-            target = target.strip()
+            for heading in missing:
+                issues.append(f"Missing {heading} section: {path.relative_to(vault)}")
+        for target in doc_links(body):
             relative = Path(target if Path(target).suffix else target + ".md")
             resolved = vault / relative
             unsafe = relative.is_absolute() or ".." in relative.parts or any(
@@ -60,21 +49,19 @@ def inspect(args):
             )
             if unsafe or not resolved.is_file() or not resolved.resolve().is_relative_to(vault.resolve()):
                 issues.append(f"Broken documentation link target {target} in {path.relative_to(vault)}")
-        section = re.search(r"(?ims)^#{1,6}\s+Implementation References\s*$([\s\S]*?)(?=^#{1,6}\s|\Z)", body)
-        if section:
-            for reference in re.findall(r"`([^`]+)`", section.group(1)):
-                name, separator, value = reference.partition(':')
-                root = roots.get(name) if separator else args.root
-                if root is None:
-                    issues.append(f"Unknown implementation root: {name}")
-                    continue
-                relative = Path(value if separator else reference)
-                target = root / relative
-                unsafe = relative.is_absolute() or ".." in relative.parts or any(
-                    parent.is_symlink() for parent in (target, *target.parents) if parent != args.root.parent
-                )
-                if "<" not in reference and (unsafe or not target.is_file()):
-                    issues.append(f"Missing or unsafe implementation reference target {reference}")
+        for reference in implementation_references(body):
+            name, separator, value = reference.partition(':')
+            root = roots.get(name) if separator else args.root
+            if root is None:
+                issues.append(f"Unknown implementation root: {name}")
+                continue
+            relative = Path(value if separator else reference)
+            target = root / relative
+            unsafe = relative.is_absolute() or ".." in relative.parts or any(
+                parent.is_symlink() for parent in (target, *target.parents) if parent != args.root.parent
+            )
+            if not placeholder(reference) and (unsafe or not target.is_file()):
+                issues.append(f"Missing or unsafe implementation reference target {reference}")
 
     data = {"project": slug, "documents": inspected}
     violations = [{"code": "docs_invalid", "message": issue} for issue in issues]

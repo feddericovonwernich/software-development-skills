@@ -6,14 +6,19 @@ import fcntl
 import json
 import os
 from pathlib import Path
-import re
 import tempfile
 
 import yaml
 
 from ..core import Failure, component, parse_input
+from ..planning import (
+    IssuedIds, advance_counter, allocate_number, allocation_type, filed_feedback, filing_location, fill_pi_evidence,
+    inventory_filename_id, inventory_note_id, issued_id, new_note_body, note_slug, note_template, number_intake,
+    policies_support_numbering, require_pi_evidence, require_single_label, require_unfiled, require_unnumbered_intake,
+    validate_project,
+)
 from ..planning.records import parse_metadata, read_note
-from .project import project_dir, validate
+from .project import project_dir
 from .feedback import entry_ids
 from .._records import publish, render
 
@@ -104,7 +109,7 @@ def save_project(path, metadata, expected):
         fail('Cannot safely patch project metadata')
     replace(path, lines[0] + source + ''.join(lines[end:]), expected)
     actual, _ = read_note(path)
-    validate(actual)
+    validate_project(actual)
     if actual != metadata:
         fail('Project metadata changed unexpectedly after update')
     return path.read_bytes()
@@ -121,23 +126,8 @@ def locked(folder):
 
 
 def inventory(folder, key, issued, shared, managed_r, types):
-    pattern = re.compile(re.escape(key) + r'-([A-Z][A-Z0-9]*)-(\d{3,})')
-    found = {}
-    suffixes = {}
+    ids = IssuedIds(key, shared, managed_r)
     consumed = set()
-    def add(identifier, source, external=False):
-        match = pattern.fullmatch(identifier)
-        if not match or int(match.group(2)) < 1:
-            fail(f'Invalid issued ID: {identifier}')
-        code, number = match.group(1), int(match.group(2))
-        identity = (code, number)
-        if identity in found and not external:
-            fail(f'Duplicate issued ID: {identifier}')
-        if shared and (code != 'R' or managed_r) and number in suffixes and suffixes[number] != identity:
-            fail(f'Duplicate shared ticket number: {number}')
-        found[identity] = source
-        if code != 'R' or managed_r:
-            suffixes[number] = identity
     def walk_error(error):
         fail(f'Cannot inventory project: {error}')
     for root, dirs, files in os.walk(folder, followlinks=False, onerror=walk_error):
@@ -149,38 +139,20 @@ def inventory(folder, key, issued, shared, managed_r, types):
             path = root / name
             if path.suffix != '.md' or path == folder / 'project.md':
                 continue
-            filename = re.match(r'^(' + pattern.pattern + r')(?:-|$)', path.stem)
-            file_id = filename.group(1) if filename else ''
-            if not file_id and re.match(r'^[A-Z][A-Z0-9]*-[A-Z][A-Z0-9]*-\d+(?:-|$)', path.stem):
-                fail(f'Invalid filename ID: {path}')
+            file_id = inventory_filename_id(key, path.stem, path)
             try:
                 text = path.read_text(encoding='utf-8')
             except (OSError, UnicodeError) as exc:
                 fail(f'Cannot inventory {path}: {exc}')
-            fields = re.findall(r'(?im)^(Request Intake|Ticket|Epic) ID:[ \t]*([^\n]*)', text)
-            if len(fields) > 1:
-                fail(f'Multiple IDs in {path}')
-            ids = [value.strip() for _, value in fields if value.strip().lower() not in ('unallocated', '')]
-            if ids and (not pattern.fullmatch(ids[0]) or (fields[0][0].lower() == 'request intake') != (pattern.fullmatch(ids[0]).group(1) == 'R')):
-                fail(f'Invalid or inconsistent body ID: {path}')
-            body_id = ids[0] if ids else ''
-            if file_id and body_id and file_id != body_id:
-                fail(f'Filename/body ID conflict: {path}')
-            identifier = file_id or body_id
+            identifier, code = inventory_note_id(key, file_id, text, types, path)
             if identifier:
-                match = pattern.fullmatch(identifier)
-                code = match.group(1)
-                if code != 'R' and code not in types and code != 'PI':
-                    fail(f'Unregistered type in {path}')
-                if fields and ids and code in types and code != 'R' and fields[0][0].lower() != types[code]['level']:
-                    fail(f'ID field does not match type level: {path}')
-                add(identifier, path)
+                ids.add(identifier, path)
                 if code == 'PI':
-                    for value in re.findall(r'(?im)^[ \t]*-[ \t]+Feedback entry IDs:[ \t]*(.*)$', text):
+                    for value in filed_feedback(text):
                         consumed.update(entry_ids(value))
     for identifier in issued:
-        add(identifier, 'external', external=True)
-    return found, consumed
+        ids.add(identifier, 'external', external=True)
+    return ids.found, consumed
 
 
 def allocate(args, kind):
@@ -189,55 +161,36 @@ def allocate(args, kind):
         fail('Authority must designate this checkout and --compatible must attest complete compatible inventory')
     folder = project_dir(root, args.slug)
     name = args.name.strip()
-    slug = re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-')
-    if not slug or '\n' in name or '\r' in name:
-        fail('Name must contain a single-line title with ASCII letters or digits')
+    slug = note_slug(name)
     project = safe_path(folder, folder / 'project.md')
     with locked(folder):
         before = project.read_bytes()
         metadata, body = read_note(project)
-        key = validate(metadata)
+        key = validate_project(metadata)
         policy = folder.parent
         try:
             ticket_rules = (policy / 'TICKETS-CONSTITUTION.md').read_text(encoding='utf-8')
             requirement_rules = (policy / 'REQUIREMENTS-CONSTITUTION.md').read_text(encoding='utf-8')
         except (OSError, UnicodeError) as exc:
             fail(f'Cannot read governing policies: {exc}')
-        if ('Per-type' not in ticket_rules or 'nextTicketNumbers' not in ticket_rules
-                or 'nextIntakeNumber: 1' not in requirement_rules):
+        if not policies_support_numbering(ticket_rules, requirement_rules):
             fail('Governing policies do not support per-type tickets and separate intake numbering')
         types = metadata['ticketTypes']
         shared = 'nextTicketNumber' in metadata
         found, consumed = inventory(folder, key, args.issued, shared, 'R' in types, types)
         code = 'R' if kind == 'intake' else component(args.type)
-        if kind == 'ticket' and code == 'R':
-            fail('R is reserved for request intakes')
-        if kind == 'ticket' and code != 'PI' and code not in types:
-            fail('Type must be registered in the project')
-        epic = kind == 'ticket' and code != 'PI' and types[code]['level'] == 'epic'
-        high = lambda c: max((number for (typ, number) in found if typ == c), default=0)
+        epic = allocation_type(kind, code, types)
         existing = None
         if kind == 'intake' and args.existing:
             existing = safe_path(folder, Path(args.existing) if Path(args.existing).is_absolute() else root / args.existing)
             original = existing.read_bytes()
             old_meta, old_body = read_note(existing)
-            if old_meta.get('entity') != 'request-intake' or old_meta.get('projectKey') != key:
-                fail('Existing note must be a project request intake')
-            values = re.findall(r'(?im)^Request Intake ID:[ \t]*([^\n]*)', old_body)
-            if len(values) > 1 or (values and values[0].strip().lower() not in ('', 'unallocated')) or re.match(re.escape(key) + r'-R-\d{3,}(?:-|$)', existing.stem):
-                fail('Existing intake is already numbered or ambiguous')
-        location = metadata.get('intakeFilingLocation', 'intakes') if kind == 'intake' else ('epics' if epic else 'tickets')
-        if not isinstance(location, str) or not location:
-            fail('Invalid filing location')
-        if location.startswith(f'tickets-system/{args.slug}/'):
-            location = location[len(f'tickets-system/{args.slug}/'):]
-        destination = safe_path(folder, folder / location)
-        template_name = 'request-intake-template.md' if kind == 'intake' else ('process-improvement-template.md' if code == 'PI' else ('epic-template.md' if epic else 'ticket-template.md'))
+            require_unnumbered_intake(old_meta, old_body, existing.stem, key)
+        destination = safe_path(folder, folder / filing_location(kind, epic, metadata, args.slug))
+        template_name, id_label = note_template(kind, code, epic)
         template = root / 'obsidian-vault' / 'tickets-system' / 'templates' / template_name
         template_meta, template_body = read_note(template)
-        id_label = 'Request Intake ID' if kind == 'intake' else ('Epic ID' if epic else 'Ticket ID')
-        if len(re.findall(r'(?m)^' + re.escape(id_label) + r':', template_body)) != 1:
-            fail(f'Template must contain exactly one {id_label} field')
+        require_single_label(template_body, id_label)
         evidence = None
         if code == 'PI':
             if not args.evidence:
@@ -246,36 +199,11 @@ def allocate(args, kind):
                 evidence = parse_input(Path(args.evidence).read_text(encoding='utf-8'))
             except (OSError, ValueError):
                 fail('Cannot read PI evidence JSON')
-            required = ('feedback_entry_ids', 'actor_role', 'run_ticket', 'observation', 'impact', 'affected_tool')
-            if not isinstance(evidence, dict) or any(not isinstance(evidence.get(k), str) or not evidence[k].strip() or '\n' in evidence[k] or '\r' in evidence[k] or '...' in evidence[k] for k in required):
-                fail('PI evidence must contain substantive single-line feedback_entry_ids, actor_role, run_ticket, observation, impact and affected_tool')
-            duplicate = consumed & entry_ids(evidence['feedback_entry_ids'])
-            if duplicate:
-                fail(f'Feedback already filed: {", ".join(sorted(duplicate))}')
-            for label, key_name in (('Feedback entry IDs', 'feedback_entry_ids'), ('Actor/role', 'actor_role'), ('Run and ticket', 'run_ticket'), ('Observation', 'observation'), ('Impact', 'impact'), ('Affected instruction or tool', 'affected_tool')):
-                template_body, count = re.subn(r'(?m)^([ \t]*- ' + re.escape(label) + r':)[^\n]*', lambda m: m.group(1) + ' ' + evidence[key_name], template_body)
-                if count != 1:
-                    fail(f'PI template must contain exactly one {label} field')
-        if kind == 'intake':
-            number = max(metadata.get('nextIntakeNumber', 1), high('R') + 1)
-            if 'nextIntakeNumber' not in metadata:
-                if 'R' in types:
-                    del types['R']
-                metadata['nextIntakeNumber'] = high('R') + 1
-        else:
-            if code == 'PI' and code not in types:
-                types[code] = {'name': 'Process Improvement', 'level': 'ticket'}
-                if not shared:
-                    metadata['nextTicketNumbers'][code] = high(code) + 1
-            if shared and 'R' not in types:
-                del metadata['nextTicketNumber']
-                metadata['nextTicketNumbers'] = {typ: high(typ) + 1 for typ in types}
-                shared = False
-            if shared:
-                number = max(metadata['nextTicketNumber'], max((n for (t, n) in found if t != 'R' or 'R' in types), default=0) + 1)
-            else:
-                number = max(metadata['nextTicketNumbers'][code], high(code) + 1)
-        identifier = f'{key}-{code}-{number:03d}'
+            require_pi_evidence(evidence)
+            require_unfiled(consumed, entry_ids(evidence['feedback_entry_ids']))
+            template_body = fill_pi_evidence(template_body, evidence)
+        number, metadata, shared = allocate_number(kind, code, metadata, found)
+        identifier = issued_id(key, code, number)
         path = existing or destination / f'{identifier}-{slug}.md'
         if not existing and path.exists():
             fail(f'Note already exists: {path}')
@@ -286,29 +214,12 @@ def allocate(args, kind):
         if project.read_bytes() != before:
             fail('Project counters changed during allocation; retry with a fresh inventory')
         if existing:
-            text = original.decode('utf-8')
-            if re.search(r'(?im)^Request Intake ID:', text):
-                text = re.sub(r'(?im)^Request Intake ID:[^\n]*', f'Request Intake ID: {identifier}', text, count=1)
-            else:
-                parts = text.splitlines(keepends=True)
-                end = next(i for i in range(1, len(parts)) if parts[i].strip() == '---')
-                parts.insert(end + 1, f'Request Intake ID: {identifier}\n')
-                text = ''.join(parts)
-            replace(existing, text, original)
+            replace(existing, number_intake(original.decode('utf-8'), identifier), original)
             path = existing
         else:
             template_meta.update({'status': 'Draft', 'projectKey': key, 'created': date.today().isoformat()})
-            template_body = re.sub(r'(?m)^' + id_label + r':[^\n]*', lambda _: f'{id_label}: {identifier}', template_body, count=1)
-            template_body = re.sub(r'(?m)^Title:[^\n]*', lambda _: f'Title: {name}', template_body, count=1)
-            template_body = re.sub(r'(?m)^Project Note:[^\n]*', lambda _: f'Project Note: [[tickets-system/{args.slug}/project]]', template_body, count=1)
-            template_body = re.sub(r'(?im)^([ \t]*(?:- )?Source intake:)[^\n]*', r'\1', template_body, count=1)
-            publish(path, render(template_meta, template_body))
-        if kind == 'intake':
-            metadata['nextIntakeNumber'] = number + 1
-        elif shared:
-            metadata['nextTicketNumber'] = number + 1
-        else:
-            metadata['nextTicketNumbers'][code] = number + 1
+            publish(path, render(template_meta, new_note_body(template_body, id_label, identifier, name, args.slug)))
+        metadata = advance_counter(metadata, kind, code, shared, number)
         try:
             save_project(project, metadata, before)
         except (OSError, Failure) as exc:
