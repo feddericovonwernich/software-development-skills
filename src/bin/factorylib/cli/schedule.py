@@ -12,7 +12,8 @@ import subprocess
 
 from .._layout import RUNS, ignored, layout, layout_component, validation_pass
 from .assignment import blocked_resume
-from ..core import Failure, component, result
+from ..core import Failure, component, parse_input, result
+from ..delivery.schedule import parse_owner
 
 
 def _publish_lock(parent, staging, name=b'owner.lock'):
@@ -109,7 +110,7 @@ def _ownership(root, *, acquire=False):
             original = os.read(fd, info.st_size + 1)
             if original != content:
                 try:
-                    pinned = json.loads(original)
+                    pinned = parse_owner(original)
                     if not isinstance(pinned, dict) or not ('session' in owner or 'session_id' in owner):
                         raise ValueError
                     if dict(pinned, pane=pane) != owner or pinned.get('pane') == pane:
@@ -160,7 +161,7 @@ def _planning(root, item, slug):
 
 def _manifest(path, root, selected=None):
     try:
-        data = json.loads(Path(path).read_text(encoding='utf-8'))
+        data = parse_input(Path(path).read_text(encoding='utf-8'))
     except (OSError, UnicodeError, ValueError) as exc:
         raise Failure('invalid_manifest', 'Cannot read scheduling manifest') from exc
     if not isinstance(data, dict) or type(data.get('limit')) is not int or data['limit'] < 1 or not isinstance(data.get('tickets'), list) or not isinstance(data.get('holds'), list):

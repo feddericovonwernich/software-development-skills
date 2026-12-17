@@ -8,7 +8,8 @@ import tempfile
 
 import yaml
 
-from ..core import Failure, UniqueSafeLoader, component, load_note, result
+from ..core import Failure, UniqueSafeLoader, component, result
+from ..delivery.ticket import read_brief
 from ..planning.records import parse_unique_metadata, read_note
 from .project import project_dir
 from .feedback import entry_ids
@@ -244,7 +245,7 @@ def transition(args):
             brief = Path(opened['ticket_run'])
             if brief.is_symlink() or not brief.is_file():
                 raise Failure('brief_missing', 'Expected the original delivery brief')
-            fields, _ = load_note(brief)
+            fields, _ = read_brief(brief)
             if fields.get('record') != opened['record']:
                 raise Failure('dispatch_identity', 'Delivery brief differs from the planning pin')
             require_blockable(opened, fields, args.reason)

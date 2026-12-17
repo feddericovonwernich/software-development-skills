@@ -1,6 +1,7 @@
 """Use the canonical factory-run-layout helper in process."""
 
 import argparse
+import json
 from pathlib import Path
 import runpy
 import subprocess
@@ -14,6 +15,14 @@ validation_pass = _helper['validation_pass']
 RUNS = _helper['RUNS']
 layout_component = _helper['component']
 ignored = _helper['ignored']
+
+
+
+def verify_retained(root, path, sha256):
+    """The layout helper's check of a retained file. Raises OSError, CalledProcessError or ValueError."""
+    checked = subprocess.run([str(HOME / 'bin/factory-run-layout'), 'verify', str(root), str(path), sha256],
+                             capture_output=True, text=True, check=True)
+    return json.loads(checked.stdout)
 
 
 class _Parser(argparse.ArgumentParser):

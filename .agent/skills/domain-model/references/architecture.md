@@ -52,7 +52,7 @@ The OMP extension (`src/extensions/factory-trace/`) and the bash scripts are cli
 | the budget decision of `cli/retry.py` (done: `delivery/retry/model.py`), `cli/retry.py`, `cli/_reset.py`, settlement part of `cli/objective.py` | `delivery/retry/` |
 | the contextual route rules of `cli/_review_recovery.py` (done: `delivery/gate/model.py`), `cli/round.py`, `cli/binding.py`, `cli/review.py`, `cli/gate.py`, `cli/_review_recovery.py`, `cli/_review_approval.py`, review part of `cli/objective.py` | `delivery/gate/` |
 | `cli/run.py`, `cli/journal.py`, `cli/_durable.py`, the ticket rules in `cli/assignment.py` (the `assignment` command, moved from `delivery/assignment.py`), `cli/_authority.py`, `cli/_approval.py`, `cli/archive.py`, `cli/hold.py`, `cli/objective.py`, delivery and ticket parts of `cli/continuity.py`, `cli/_reconcile.py`, `cli/recovery.py`, `cli/_preserve.py`, `cli/_legacy.py`, `cli/closure.py`, `cli/_blocked.py` | `delivery/ticket/` |
-| `cli/schedule.py` | `delivery/schedule/` |
+| the scheduling rules of `cli/schedule.py` (records done: `delivery/schedule/records.py`) | `delivery/schedule/` |
 | the Herdr, Git, OMP and telemetry calls of `cli/_runtime.py`, `cli/git.py`, `cli/telemetry.py`, `cli/_approval.py` (done: `runtime/`), and of `cli/upgrade.py` | `runtime/` |
 | command entry points of all of the above (done) | `cli/` |
 

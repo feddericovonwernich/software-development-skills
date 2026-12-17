@@ -11,7 +11,8 @@ from types import SimpleNamespace
 from .._layout import layout, validation_pass
 from .._records import publish, render
 from .assignment import _dispatches, _factory_paths, _orchestrator, inspect_ticket, ownership
-from ..core import Failure, component, load_note, result
+from ..core import Failure, component, result
+from ..delivery.ticket import read_brief, read_ticket_dispatch
 from ..planning.records import read_note
 from .evidence import _reject_symlinks
 
@@ -165,7 +166,7 @@ def _answer_binding(fields, opened, sequence):
     source = Path(paths['dispatch'])
     if source.is_symlink() or not source.is_file():
         raise Failure('dispatch_missing', 'Source dispatch for the selected answer is missing or unsafe')
-    prior, _ = load_note(source)
+    prior, _ = read_ticket_dispatch(source)
     assignment = component(prior.get('assignment'))
     if (type(prior.get('attempt')) is not int or prior['attempt'] != attempt
             or any(prior.get(key) != opened[key] for key in ('run', 'ticket', 'factory_run', 'record'))
@@ -196,7 +197,7 @@ def bind_answer(args):
     _reject_symlinks(draft, 'Dispatch draft must not use symlinks')
     if not draft.is_file():
         raise Failure('invalid_draft', 'Expected a regular Markdown dispatch draft')
-    fields, body = load_note(draft, raw=draft.read_bytes())
+    fields, body = read_ticket_dispatch(draft, raw=draft.read_bytes())
     if not body.strip() or fields.keys() & {'answer_binding', 'answer_sha256', 'answer_file_sha256',
                                            'question_sha256', 'question_file_sha256'}:
         raise Failure('invalid_draft', 'Supply assignment instructions without manual answer bindings or digests')
@@ -212,7 +213,7 @@ def bind_answer(args):
         if brief_path.is_symlink():
             raise Failure('invalid_brief', 'Unsafe ticket brief')
         if brief_path.exists():
-            brief, _ = load_note(brief_path)
+            brief, _ = read_brief(brief_path)
             owner = ownership(opened, brief)[-1]
             if (any(brief.get(key) != opened[key] for key in ('record', 'run', 'ticket'))
                     or owner.get('attempt', latest[0]) != latest[0]):

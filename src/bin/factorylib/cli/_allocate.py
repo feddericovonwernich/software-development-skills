@@ -11,7 +11,7 @@ import tempfile
 
 import yaml
 
-from ..core import Failure, component
+from ..core import Failure, component, parse_input
 from ..planning.records import parse_metadata, read_note
 from .project import project_dir, validate
 from .feedback import entry_ids
@@ -243,7 +243,7 @@ def allocate(args, kind):
             if not args.evidence:
                 fail('PI requires --evidence JSON with sanitized observation fields')
             try:
-                evidence = json.loads(Path(args.evidence).read_text(encoding='utf-8'))
+                evidence = parse_input(Path(args.evidence).read_text(encoding='utf-8'))
             except (OSError, ValueError):
                 fail('Cannot read PI evidence JSON')
             required = ('feedback_entry_ids', 'actor_role', 'run_ticket', 'observation', 'impact', 'affected_tool')

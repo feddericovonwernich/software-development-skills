@@ -1,10 +1,9 @@
 """Read-only Git workspace and delivery checks."""
 
-import json
 from pathlib import PurePosixPath
 
 from ..core import Failure, result
-from ..runtime import command, git, paths, revision
+from ..runtime import git, paths, pull_request, revision
 
 
 def scope_paths(values):
@@ -83,11 +82,7 @@ def planning_check(args):
     judgment = []
     merged = None
     if args.pr:
-        raw = command(root, 'gh', 'pr', 'view', args.pr, '--json', 'state,mergedAt,baseRefName,headRefName,url').stdout
-        try:
-            merged = json.loads(raw)
-        except ValueError as exc:
-            raise Failure('invalid_pr_response', 'Cannot parse PR evidence') from exc
+        merged = pull_request(root, args.pr, 'state,mergedAt,baseRefName,headRefName,url')
         if merged.get('state') != 'MERGED' or not merged.get('mergedAt'):
             problems.append(violation('planning_pr_not_merged', 'Planning PR is not merged'))
         judgment.append('Confirm the PR and its base correspond to the agreed planning repository and base')
@@ -139,12 +134,7 @@ def delivery_check(args):
         counts = git(args.root, 'rev-list', '--left-right', '--count', 'HEAD...@{upstream}').stdout.split()
         data['ahead'], data['behind'] = map(int, counts)
     if args.pr:
-        raw = command(args.root, 'gh', 'pr', 'view', args.pr,
-                      '--json', 'state,url,headRefName,baseRefName,mergedAt').stdout
-        try:
-            data['pr'] = json.loads(raw)
-        except ValueError as exc:
-            raise Failure('invalid_pr_response', 'Cannot parse PR evidence') from exc
+        data['pr'] = pull_request(args.root, args.pr, 'state,url,headRefName,baseRefName,mergedAt')
     problems = []
     if data['outside_scope']:
         problems.append(violation('outside_scope', 'Outgoing changes include paths outside the declared scope'))

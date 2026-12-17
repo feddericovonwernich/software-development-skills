@@ -1,15 +1,1 @@
-{
-  "src/bin/factorylib/cli/_allocate.py": 1,
-  "src/bin/factorylib/cli/_bootstrap.py": 1,
-  "src/bin/factorylib/cli/_submission.py": 1,
-  "src/bin/factorylib/cli/artifact.py": 1,
-  "src/bin/factorylib/cli/continuity.py": 1,
-  "src/bin/factorylib/cli/evidence.py": 1,
-  "src/bin/factorylib/cli/feedback.py": 1,
-  "src/bin/factorylib/cli/git.py": 2,
-  "src/bin/factorylib/cli/objective.py": 1,
-  "src/bin/factorylib/cli/question.py": 3,
-  "src/bin/factorylib/cli/retry.py": 1,
-  "src/bin/factorylib/cli/schedule.py": 2,
-  "src/bin/factorylib/cli/ticket.py": 1
-}
+{}

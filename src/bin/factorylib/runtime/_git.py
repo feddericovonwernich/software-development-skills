@@ -1,5 +1,6 @@
 """Git, run read-only: no optional locks, a timeout, and failures as factory Failures."""
 
+import json
 import os
 import subprocess
 
@@ -29,3 +30,12 @@ def revision(root, ref):
 
 def paths(output):
     return [item for item in output.split('\0') if item]
+
+
+def pull_request(root, pr, fields):
+    """`gh pr view PR --json FIELDS`, decoded."""
+    raw = command(root, 'gh', 'pr', 'view', pr, '--json', fields).stdout
+    try:
+        return json.loads(raw)
+    except ValueError as exc:
+        raise Failure('invalid_pr_response', 'Cannot parse PR evidence') from exc

@@ -2,13 +2,12 @@
 
 from contextlib import contextmanager
 import fcntl
-import json
 import os
 from pathlib import Path
 
 from .._layout import layout, validation_pass
 from .._records import publish, render
-from ..core import Failure, component, resource
+from ..core import Failure, component, configured_models
 from ..delivery.retry import DISPOSITIONS as _DISPOSITIONS, MODEL_ID as _MODEL_ID, budget, read_retry_record
 from .round import locked
 
@@ -118,8 +117,7 @@ def inspect(args):
 
 def _upgrade_model():
     try:
-        config = resource("bin/factory-models.json")
-        return json.loads(config.read_text())["retryUpgradeModel"]
+        return configured_models()["retryUpgradeModel"]
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise Failure("upgrade_not_allowed", "Cannot read the configured upgrade model") from exc
 

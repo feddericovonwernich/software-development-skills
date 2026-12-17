@@ -1,13 +1,12 @@
 """Preflight and initialize a new project scaffold."""
 
 import fcntl
-import json
 import os
 from pathlib import Path
 import re
 
 from .._records import publish, render
-from ..core import Failure
+from ..core import Failure, parse_input
 from ..planning.records import read_note
 
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
@@ -24,7 +23,7 @@ def _types(value):
         value = {"E": {"name": "Epic", "level": "epic"}, "T": {"name": "Task", "level": "ticket"}}
     elif isinstance(value, str):
         try:
-            value = json.loads(value)
+            value = parse_input(value)
         except ValueError:
             _fail("--types must be a JSON object")
     if not isinstance(value, dict) or not value:

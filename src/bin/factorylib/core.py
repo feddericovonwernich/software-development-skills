@@ -1,3 +1,4 @@
+import json
 import math
 from pathlib import Path
 import re
@@ -104,3 +105,15 @@ def result(data, judgment_required=(), violations=()):
     violations = list(violations)
     return {'ok': not violations, 'violations': violations,
             'judgment_required': list(judgment_required), 'data': data}
+
+
+def parse_input(text):
+    """JSON the caller passed in: an argument value, or the text of a file an argument names.
+
+    Not a record: records are parsed only by their aggregate's records.py."""
+    return json.loads(text)
+
+
+def configured_models():
+    """The installation's model routing (bin/factory-models.json)."""
+    return json.loads(resource('bin/factory-models.json').read_text())
