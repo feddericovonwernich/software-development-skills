@@ -25,7 +25,7 @@ Each entry gives:
 - **Added:** #64, 2026-12-16
 - **Prevents:** public domain modules that are not a CLI command, and commands whose module has another name.
 - **Incident:** introduced with the #64 layout, where each public module is the command of the same name, so the CLI registry and the file tree tell the same story.
-- **Comply:** register a public module in `COMMANDS` under its own name, or prefix a helper module with `_`. A package's record repository, `records.py`, is not a command; `records-through-repositories` requires that name.
+- **Comply:** register a public module in `COMMANDS` under its own name, or prefix a helper module with `_`. A package's record repository, `records.py`, is not a command; `records-through-repositories` requires that name. Nor is its model, `model.py`, which `pure-models` holds by that name.
 
 ### home-from-core
 - **Scope:** code
