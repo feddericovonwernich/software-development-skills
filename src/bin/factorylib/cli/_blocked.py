@@ -8,7 +8,9 @@ from . import execution
 from .._layout import layout
 from .._records import render
 from .artifact import _publish_report, _read_body, _read_evidence, _report_name, current_report, require_linked_report
-from .assignment import _current_scope, _inspect_ticket, _launch, ownership
+from ._ticket_dispatches import _launch
+from ._ticket_inspection import _current_scope, _inspect_ticket
+from ._ticket_ownership import ownership
 from ..core import Failure, result
 from ..delivery.gate import read_round
 from ..delivery.ticket import (

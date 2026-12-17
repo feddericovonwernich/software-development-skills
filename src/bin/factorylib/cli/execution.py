@@ -262,7 +262,7 @@ def _change(args):
             opened = layout('open', info['record'], '--worktree', args.root)
             require_pinned_launch(opened, info, os.path.lexists(dispatch + '.settled.md'))
             if info['role'] == 'ticket_orchestrator':
-                from .assignment import _repository
+                from ._ticket_inspection import _repository
                 fields, _ = read_ticket_dispatch(Path(dispatch))
                 if (fields['factory_run'] != opened['factory_run'] or
                         _repository(opened['worktree'], fields['branch']) != _repository(fields['repository'])):

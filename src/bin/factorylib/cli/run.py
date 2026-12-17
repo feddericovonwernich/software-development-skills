@@ -83,7 +83,7 @@ def init(args):
     else:
         options = []
         if args.factory_run:
-            from .assignment import inspect_ticket
+            from ._ticket_inspection import inspect_ticket
             from .journal import _check_launch, _open
             index = Path(args.factory_run).absolute()
             options = ['--factory-run', str(index)]
@@ -104,7 +104,8 @@ def init(args):
         raise Failure('invalid_layout', 'Planning root differs from the delivery pin')
     history = []
     if data['factory_run']:
-        from .assignment import _dispatches, owner_record
+        from ._ticket_dispatches import _dispatches
+        from ._ticket_ownership import owner_record
         first = Path(layout('factory', args.run, args.ticket, data['factory_run'])['dispatch'])
         if first.is_file() and first.read_bytes().startswith(b'---'):
             attempts = _dispatches(data['factory_run'], args.run, args.ticket)
@@ -127,7 +128,8 @@ def init(args):
 
 def handover(args):
     from .artifact import current_report
-    from .assignment import _dispatches, owner_record, ownership
+    from ._ticket_dispatches import _dispatches
+    from ._ticket_ownership import owner_record, ownership
     from .handoff import writer_ledger
     opened = layout('open', args.record, '--worktree', args.root)
     path = Path(opened['ticket_run'])
@@ -168,7 +170,8 @@ def handover(args):
 
 
 def _brief_owner(opened, brief):
-    from .assignment import active_ticket, ownership
+    from ._ticket_inspection import active_ticket
+    from ._ticket_ownership import ownership
     owner = ownership(opened, brief)[-1]
     name = component(owner['owner'])
     if opened['factory_run']:
@@ -273,7 +276,7 @@ def resume_check(args):
     fields, _ = read_brief(brief)
     frozen = validate_history(fields)
     check_planning(opened, fields)
-    from .assignment import ownership
+    from ._ticket_ownership import ownership
     history = ownership(opened, fields)
     latest, prior, ledgers = {}, {}, {}
     accepted = {}

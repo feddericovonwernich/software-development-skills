@@ -125,7 +125,7 @@ def _validate_verdict(metadata, body, root):
 
 
 def _independent(opened, brief, writer):
-    from .assignment import ownership
+    from ._ticket_ownership import ownership
     require_independent(ownership(opened, brief), writer)
 
 

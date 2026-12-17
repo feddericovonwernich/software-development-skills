@@ -27,8 +27,8 @@ def writer(args):
         recovery = require_access(args.root, args.id, os.environ.get('SOFTWARE_FACTORY_RUN_ID'))
         opened = ticket._blocking_pin(args.root, args.id, recovery)
     elif _is(handler, 'cli.question', 'create'):
-        from . import assignment
-        matches = [str(row[1]) for row in assignment._dispatches(args.factory_run, args.run, args.ticket)
+        from . import _ticket_dispatches
+        matches = [str(row[1]) for row in _ticket_dispatches._dispatches(args.factory_run, args.run, args.ticket)
                    if row[3] == args.assignment]
         return matches[0] if len(matches) == 1 else actor
     else:
@@ -54,8 +54,8 @@ def writer(args):
     brief = Path(opened['ticket_run'])
     if not brief.is_file():
         return actor
-    from . import assignment
-    owners = assignment.ownership(opened, read_brief(brief)[0])
+    from . import _ticket_ownership
+    owners = _ticket_ownership.ownership(opened, read_brief(brief)[0])
     target = owners[-1].get('dispatch', actor)
     if target and not actor and (_is(handler, 'cli.handoff', 'accept')
                                  or _is(handler, 'cli.dispatch', 'settle')):

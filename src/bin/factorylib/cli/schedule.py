@@ -10,7 +10,7 @@ import stat
 import subprocess
 
 from .._layout import RUNS, ignored, layout, layout_component, validation_pass
-from .assignment import blocked_resume
+from ._ticket_inspection import blocked_resume
 from ..core import Failure, component, parse_input, result
 from ..delivery import schedule as model
 

@@ -9,7 +9,9 @@ from types import SimpleNamespace
 
 from .._layout import layout, validation_pass
 from .._records import publish, render
-from .assignment import _dispatches, _factory_paths, _orchestrator, inspect_ticket, ownership
+from ._ticket_dispatches import _dispatches, _factory_paths, _orchestrator
+from ._ticket_inspection import inspect_ticket
+from ._ticket_ownership import ownership
 from ..core import Failure, component, result
 from ..delivery.ticket import read_brief, read_ticket_dispatch
 from ..planning import (
