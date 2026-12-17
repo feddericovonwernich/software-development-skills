@@ -125,17 +125,13 @@ PY
 )" || fail
 fi
 
-# Route by workflow gate rather than the Herdr tab role.
-case "$component:${SOFTWARE_FACTORY_GATE:-}" in
-    factory_orchestrator:*) seat=factoryOrchestrator ;;
-    ticket_orchestrator:*) seat=ticketOrchestrator ;;
-    worker:architecture) seat=architecture ;;
-    worker:*) seat=worker ;;
-esac
 model_error() {
     printf 'software-factory-omp: %s\n' "$1" >&2
     exit 1
 }
+# The CLI owns the seat: it routes by workflow gate rather than the Herdr tab role.
+seat=$("$root/bin/factory" runtime seat "$component" --gate "${SOFTWARE_FACTORY_GATE:-}" | jq -er '.data.seat | strings') ||
+    model_error "Cannot resolve the model seat for $component"
 model=$(jq -er --arg seat "$seat" '.[$seat] | strings' "$models" 2>/dev/null) ||
     model_error "Missing or invalid model for $seat in bin/factory-models.json"
 model_id='^[a-zA-Z0-9_.-]+/[^[:space:][:cntrl:]]+$'
