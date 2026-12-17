@@ -18,8 +18,8 @@ from .model import (
     contextual_route, current_target, evidence_start, executable, expected_reservation, fingerprint, first_route,
     frozen_keys, gate_folder, gate_sequence, held_prerequisites, historical_inputs, is_digest, latest_seats,
     link_producers, manifest_shape_valid, matches_baseline, owner_approved, path_mode, posix_path, proven_evidence,
-    record_decision, renewal_boundary, renewal_start, renewed, require_superseded, review_seats, round_matches,
-    round_pinned, round_shape_valid, route_change, safe_relative, seats_approved, sequence_prefix, series_decision,
+    record_decision, renewal_boundary, renewal_start, renewed, require_superseded, review_seats, round_approval,
+    round_matches, round_pinned, round_shape_valid, route_change, safe_relative, sequence_prefix, series_decision,
     snapshot_revision, superseded_decisions, technical_artifact, technical_digest, tests_correction, unstarted,
     valid_host, valid_revision, validate_history, verify_sequence,
 )

@@ -234,15 +234,22 @@ class ReviewTest(FailureCase):
         self.assertEqual(gate.technical_digest(inputs), A)
         self.assertIsNone(gate.technical_digest({'artifact': []}))
 
-    def test_seats_approved_asks_verdicts_only_while_open(self):
-        seats = [{'role': 'contextual-a', 'attempt': 1, 'outcome_sha256': A},
-                 {'role': 'fresh-b', 'attempt': 1, 'outcome_sha256': B}]
-        asked = []
-        verdict = lambda item: asked.append(item['role']) or 'REQUEST_CHANGES'
-        self.assertFalse(gate.seats_approved(review_fields(assignments=seats), verdict))
-        self.assertEqual(asked, ['contextual-a'])
-        self.assertTrue(gate.seats_approved(review_fields(assignments=seats), lambda item: 'APPROVED'))
-        self.assertFalse(gate.seats_approved(review_fields(mode='light', assignments=seats), lambda item: 'APPROVED'))
+    def test_round_approval_is_the_whole_check(self):
+        verified = review_fields()
+        self.assertEqual(gate.round_approval(lambda: verified),
+                         dict(approved=True, round=verified, failure=None, invalid=False))
+
+        def refused(code):
+            def check():
+                raise Failure(code, 'refused')
+            return gate.round_approval(check)
+
+        rejected = refused('review_not_approved')
+        self.assertEqual((rejected['approved'], rejected['invalid'], rejected['failure'].code),
+                         (False, False, 'review_not_approved'))
+        # Seats that say APPROVED do not make a round approved when the rest of its check refuses it.
+        for code in ('review_independence', 'unaccepted_handoff'):
+            self.assertEqual((refused(code)['approved'], refused(code)['invalid']), (False, True))
 
     def test_associate_records_revisions_and_baselines(self):
         paths = {'logs/run.txt': A, 'logs/base.txt': B}

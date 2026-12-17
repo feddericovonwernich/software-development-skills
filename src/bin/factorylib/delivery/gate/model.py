@@ -19,6 +19,9 @@ from ..assignment import LANES, REVIEW_LANES, REVIEW_SEATS
 
 REVIEWERS = set.union(*REVIEW_SEATS.values())
 
+# The failures of a round's check that mean it is simply not approved, not that it is invalid.
+UNAPPROVED = ('review_not_approved', 'review_seats', 'missing_outcome')
+
 # What a reviewer may decide.
 VERDICTS = ('APPROVED', 'REQUEST_CHANGES', 'BLOCKED')
 
@@ -539,15 +542,25 @@ def technical_digest(inputs):
     return next((a['sha256'] for a in inputs['artifact'] if a['path'] == inputs.get('technical_artifact')), None)
 
 
-def seats_approved(fields, verdict):
-    """Whether a round is approved: each seat of its mode has an accepted latest handoff whose verdict approves.
+def round_approval(check):
+    """Is this gate round approved? The one answer every surface asks (ADR-011).
 
-    verdict(item) observes the verdict of an accepted handoff; it is asked only while the answer is open.
+    A round is approved only when its whole check passes: its ledger is sound, the latest seats are
+    exactly its mode's reviewers, each latest handoff is the accepted one (its outcome_sha256 is the
+    latest digest), COMPLETE and APPROVED, the reviewers are distinct and independent of the round's
+    producers, its evidence is retained and it is bound to its binding. Seats that say APPROVED are
+    not enough.
+
+    check() makes those observations and returns the verified round, or raises the Failure that
+    refuses it. Returns dict(approved, round, failure, invalid): round is the verified round when
+    approved; failure is the refusal otherwise, and invalid whether it is more than a missing or
+    rejecting verdict (UNAPPROVED), for callers that refuse an invalid round instead of passing over it.
     """
-    seats = latest_seats(fields['assignments'])
-    return seats.keys() == REVIEW_SEATS[fields['mode']] and all(
-        item.get('outcome_sha256') and verdict(item) == 'APPROVED'
-        for item in seats.values())
+    try:
+        verified = check()
+    except Failure as exc:
+        return dict(approved=False, round=None, failure=exc, invalid=exc.code not in UNAPPROVED)
+    return dict(approved=True, round=verified, failure=None, invalid=False)
 
 
 def tests_correction(fields, inputs, reviews, production_evidence, fixer, history, renewals, provenance, *,
@@ -853,10 +866,6 @@ def check_latest_handoff(role, item, reviewers, outcome, digest):
 
 
 # The gate sequence, staged proof and renewals (moved from cli/gate.py).
-
-# The failures of a round's check that mean it is simply not approved.
-UNAPPROVED = ('review_not_approved', 'review_seats', 'missing_outcome')
-
 
 def _fail(message):
     raise Failure('invalid_gate', message)

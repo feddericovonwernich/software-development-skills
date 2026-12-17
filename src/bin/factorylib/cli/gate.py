@@ -6,7 +6,7 @@ from .._layout import validation_pass
 from ..core import Failure, result
 # dispatch and closure ask matches_baseline and renewed through this command.
 from ..delivery.gate import (
-    UNAPPROVED, active_route, affected_keys, check_active_path, check_brief_pin, check_correctable,
+    active_route, affected_keys, check_active_path, check_brief_pin, check_correctable,
     check_correction_complete, check_predecessor_approvals, check_renewable, check_retries_settled, check_round_record,
     current_target, frozen_keys, gate_sequence, held_prerequisites, matches_baseline, path_mode, read_round,
     renewal_start, renewed, sequence_prefix, superseded_decisions, verify_sequence,
@@ -16,7 +16,7 @@ from ..runtime import revision as commit_revision
 from .handoff import _round, contributes, retained_inputs, validate_one, writer_ledger
 from .dispatch import launch_status
 from .run import _retry_status
-from .review import approved_seats, check_round, technical_digest
+from .review import approval, check_round, technical_digest
 from .ticket import check_planning
 from .round import accepted_inputs, check_ordinal, record_decision, validate_history
 
@@ -84,7 +84,7 @@ def _test_approval(opened, key, renewals):
         if not current or digest and current != digest:
             break
         digest = current
-        if approved_seats(link, fields):
+        if approval(link, fields['binding'])['approved']:
             return fields['round'], link, index, fields['binding']
     fail('No approved decision to renew; distinguish initial production from correction')
 
@@ -105,13 +105,12 @@ def affected_decisions(opened, active, drift, scope, correction):
         fields, _ = read_round(Path(link))
         if not fields.get('manifest'):
             continue
-        try:
-            decision = check_round(Path(link), binding)
-        except Failure as exc:
-            if exc.code in UNAPPROVED:
-                continue
-            raise
-        affected.append({'path': link, **accepted_inputs(decision)})
+        decision = approval(link, binding)
+        if not decision['approved']:
+            if decision['invalid']:
+                raise decision['failure']
+            continue
+        affected.append({'path': link, **accepted_inputs(decision['round'])})
         approved.add(key)
         last = key
     check_renewable(drift, correction, target, approved)
