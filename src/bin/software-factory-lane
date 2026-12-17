@@ -1,0 +1,29 @@
+#!/bin/bash
+# The neutral entry point of every factory lane (ADR-030). The CLI resolves the lane's harness from its seat in
+# the model map, or keeps the harness its launcher pinned in SOFTWARE_FACTORY_HARNESS (a resumed session stays
+# on its own harness), and this execs that harness's launcher with the same environment and arguments.
+set +x
+fail() {
+    printf 'software-factory-lane: %s\n' "$1" >&2
+    exit 1
+}
+bin="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+component=${SOFTWARE_FACTORY_COMPONENT:-factory_orchestrator}
+query=(runtime lane "$component" --gate "${SOFTWARE_FACTORY_GATE:-}")
+[[ -z ${SOFTWARE_FACTORY_HARNESS:-} ]] || query+=(--harness "$SOFTWARE_FACTORY_HARNESS")
+# An explicit model (a reserved upgrade) must run on the lane's harness; prompt arguments after -- are not options.
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do
+    case "${args[i]}" in
+        --) break ;;
+        --model=*) query+=(--model "${args[i]#--model=}") ;;
+        --model) ((i + 1 < ${#args[@]})) || fail 'Expected a model after --model'
+            query+=(--model "${args[i + 1]}") ;;
+    esac
+done
+lane=$("$bin/factory" "${query[@]}") ||
+    fail "$(jq -r '.violations[0].message // empty' <<< "$lane" 2>/dev/null || true)${lane:+ }(cannot resolve the lane of $component)"
+harness=$(jq -er '.data.harness | strings' <<< "$lane") || fail "Cannot resolve the lane of $component"
+[[ $harness =~ ^[a-z]+$ && -x $bin/software-factory-$harness ]] || fail "No launcher for agent harness $harness"
+export SOFTWARE_FACTORY_HARNESS="$harness"
+exec "$bin/software-factory-$harness" "$@"

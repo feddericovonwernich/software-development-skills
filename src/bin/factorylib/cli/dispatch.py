@@ -4,7 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from . import execution
+from . import _lanes, execution
 from .._layout import layout
 from ._publication import receipt_bytes, receipt_path, verify_receipt
 from .._records import publish, render
@@ -426,6 +426,8 @@ def inspect(args):
               'outcome': paths['outcome'], 'sha256': digest, 'seat': model_seat(gate), **reservation}
     if 'model' in fields:
         result['model'] = fields['model']
+    # The harness the worker's lane runs on, which the launcher pins; a reserved model must run on it (ADR-030).
+    result['harness'] = _lanes.lane(model_seat(gate), model=fields.get('model'))['harness']
     if scope not in ('ticket', 'cumulative'):
         result['round_scope'] = scope
     if review:

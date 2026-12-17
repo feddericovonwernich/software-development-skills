@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { runProgram } from './cli';
 import { reservedExecution } from './execution';
 import type { Host } from './host';
-import { promptAgent, reserveWorkerPane, startAgent } from './runtime';
+import { nonDefault, ownHarness, promptAgent, reserveWorkerPane, startAgent } from './runtime';
 import { components } from './vocabulary';
 
 async function upgrade(factory: string, cwd: string, ...args: string[]) {
@@ -25,7 +25,9 @@ export function installUpgradeHost(host: Host, factory: string) {
     try {
       if (!dispatch || !path) throw new Error('Missing original ticket session');
       process.env.SOFTWARE_FACTORY_UPGRADE_INSTANCE = randomUUID();
-      await upgrade(factory, ctx.cwd, 'attach', dispatch, '--id', ctx.session.id(), '--path', path);
+      const harness = ownHarness();
+      await upgrade(factory, ctx.cwd, 'attach', dispatch, '--id', ctx.session.id(), '--path', path,
+        ...(harness ? ['--harness', harness] : []));
     } catch (error) {
       process.stderr.write(`Cannot attach upgraded ticket host: ${error}\n`);
       process.exit(1);
@@ -50,7 +52,10 @@ export function installUpgrade(host: Host, factory: string, parentTrace: () => s
         const pane = await reserveWorkerPane('planning', plan.worktree, process.env.HERDR_WORKSPACE_ID!, async () => []);
         const launch = await command('resume', '--pane', pane);
         if (launch.worktree !== plan.worktree || launch.pane !== pane) throw new Error('Ticket startup target changed');
+        // The original session resumes on its own harness, whatever the model map says now (ADR-030).
+        const harness = nonDefault(launch.session.harness);
         const environment = {
+          SOFTWARE_FACTORY_HARNESS: harness ?? 'omp',
           XDG_STATE_HOME: process.env.XDG_STATE_HOME || `${process.env.HOME}/.local/state`,
           SOFTWARE_FACTORY_COMPONENT: components.ticket_orchestrator, SOFTWARE_FACTORY_TRACEPARENT: trace,
           SOFTWARE_FACTORY_PARENT_BUILD: process.env.SOFTWARE_FACTORY_BUILD,
@@ -61,7 +66,7 @@ export function installUpgrade(host: Host, factory: string, parentTrace: () => s
           SOFTWARE_FACTORY_FEEDBACK_ROOT: launch.feedback, SOFTWARE_FACTORY_UPGRADE: launch.upgrade_sha256,
           ...reservedExecution(dispatch).env,
         };
-        const wrapper = join(dirname(factory), 'software-factory-omp');
+        const wrapper = join(dirname(factory), 'software-factory-lane');
         const instructions = `Resume the existing factory delivery as its ticket orchestrator. Use the installed sdlc-herdr-orchestrator skill and ${factory}. ` +
           `Run run inspect and run resume-check on ${launch.record} before acting. Never initialize or transfer the delivery. ` +
           'Reconcile outstanding assignments and reviews on this same dispatch, preserving completed work and retry history. ' +
@@ -72,12 +77,12 @@ export function installUpgrade(host: Host, factory: string, parentTrace: () => s
           if (/[\x00-\x1f\x7f]/.test(s)) throw new Error('Unsafe ticket launch argument');
           return `'${s.replaceAll("'", "'\\''")}'`;
         };
-        await startAgent(launch.worktree, pane, launch.writer, `exec env ${args.map(quote).join(' ')}`, launch.session.id);
+        await startAgent(launch.worktree, pane, launch.writer, `exec env ${args.map(quote).join(' ')}`, launch.session.id, harness);
       }
       const target = await command('prompt');
       await promptAgent(target.worktree, target.pane, target.session.id,
         `Resume the unfinished original dispatch ${dispatch} after the factory upgrade. Reconcile retained work and complete its assigned handoff.`,
-        { path: target.session.path, pane: target.pane });
+        { path: target.session.path, pane: target.pane }, nonDefault(target.session.harness));
       return { content: [{ type: 'text', text: JSON.stringify({ ...target, action: 'submitted' }) }] };
     },
   });

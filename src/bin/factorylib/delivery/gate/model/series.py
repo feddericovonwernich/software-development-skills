@@ -225,6 +225,9 @@ def series_decision(route, previous, refs, target, *, names, round_number, assig
         return dict(previous, **held)
     if route['action'] == 'continue' and 'path' in refs:
         previous['session_file'] = refs['path']
+    if route['action'] == 'continue' and 'harness' in refs:
+        # The reviewer continues on its own harness, whatever the model map says now (ADR-030).
+        previous['harness'] = refs['harness']
     return dict(previous, **{key: value for key, value in route.items() if key not in ('writer', 'round')})
 
 

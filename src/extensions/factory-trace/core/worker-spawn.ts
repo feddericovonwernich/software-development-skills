@@ -10,10 +10,10 @@ import { workerPrompt } from './retirement';
 import { recordLaunchHost } from './continuity';
 import { executionCommand, reservedExecution, type Execution } from './execution';
 import type { Host, ToolContext } from './host';
-import { closeUnsubmitted, idleHost, locate, promptAgent, promptLegacy, reserveWorkerPane, startAgent } from './runtime';
+import { closeUnsubmitted, idleHost, locate, nonDefault, ownHarness, promptAgent, promptLegacy, reserveWorkerPane, startAgent } from './runtime';
 import { components, expectedReviewModes, laneFor, launchClaim, roles } from './vocabulary';
-import { assignmentEnv, assignmentFields, checkModel, detail, launchEnv, layout, modelArg, modelId, observeLaunch, prompt, quote,
-  reviewPath, ticketCommand, wrapper } from './launch';
+import { assignmentEnv, assignmentFields, checkModel, detail, harnessEnv, launchEnv, layout, modelArg, modelId, observeLaunch, prompt,
+  quote, reviewPath, ticketCommand, wrapper } from './launch';
 import { parentTrace } from './tracing';
 
 const factory = FACTORY;
@@ -131,9 +131,12 @@ export function installWorkerSpawn(host: Host) {
     if (!params.round_record && await hasStructuredPrefix(dispatch)) throw new Error('Structured dispatch requires round_record and verified inspection');
     let dispatchDigest: string | undefined;
     let auditDigest: string | undefined;
+    // The lane's harness, as the CLI resolved it for the dispatch's seat (ADR-030).
+    let harness: string | undefined;
     if (params.round_record) {
       const inspected = contextual ?? await inspectDispatch(ctx.cwd, dispatch);
       dispatchDigest = inspected.sha256;
+      harness = inspected.harness;
       if (inspected.round_record !== params.round_record || inspected.record !== process.env.SOFTWARE_FACTORY_DELIVERY_RECORD ||
           inspected.run !== process.env.SOFTWARE_FACTORY_RUN_ID || inspected.ticket !== process.env.SOFTWARE_FACTORY_TICKET_ID) {
         throw new Error('Structured dispatch does not match the active round, run and delivery pin');
@@ -177,16 +180,18 @@ export function installWorkerSpawn(host: Host) {
     };
     return observeLaunch(fields, async prompting => {
       if (decision?.action === 'continue') {
+        // A continued reviewer stays on the harness its host recorded, not the one the map names now.
         const { pane, session, session_file: path } = decision;
+        const recorded = nonDefault(decision.harness);
         const retained = await prepareReview(ctx.cwd, params as ReviewParams, decision, claim);
         Object.assign(fields, reviewAttributes(retained.assignment));
-        const host = await idleHost(ctx.cwd, pane, session, path);
+        const host = await idleHost(ctx.cwd, pane, session, path, undefined, recorded);
         if (host.pane_id !== pane) throw new Error('Selected reviewer moved after reservation; reconcile the claim');
-        recordLaunchHost(dispatch, pane, host.workspace_id, host, session);
+        recordLaunchHost(dispatch, pane, host.workspace_id, host, session, recorded);
         await executionCommand(factory, ctx.cwd, 'activate', execution!);
         prompting();
         try {
-          await promptAgent(ctx.cwd, pane, session, reviewPrompt(retained.assignment), { pane, path });
+          await promptAgent(ctx.cwd, pane, session, reviewPrompt(retained.assignment), { pane, path }, recorded);
         } catch (error) {
           throw new Error(`Contextual reviewer ${params.name}: ${detail(error)}; inspect before retrying`);
         }
@@ -199,7 +204,8 @@ export function installWorkerSpawn(host: Host) {
       const env = ['--env', `XDG_STATE_HOME=${state}`, '--env', `SOFTWARE_FACTORY_RUN_ID=${process.env.SOFTWARE_FACTORY_RUN_ID}`, '--env', `SOFTWARE_FACTORY_TRACEPARENT=${traceparent}`, '--env', `SOFTWARE_FACTORY_WORKER_NAME=${params.name}`];
       if (ticket) env.push('--env', `SOFTWARE_FACTORY_TICKET_ID=${ticket}`);
       for (const value of assignmentEnv(params, components.worker)) env.push('--env', value);
-      if (dispatchDigest) env.push('--env', `SOFTWARE_FACTORY_DISPATCH=${dispatch}`);
+      if (dispatchDigest) env.push('--env', `SOFTWARE_FACTORY_DISPATCH=${dispatch}`, '--env', harnessEnv(harness));
+      const lane = nonDefault(harness);
       const feedback = process.env.SOFTWARE_FACTORY_FEEDBACK_ROOT;
       if (feedback) env.push('--env', `SOFTWARE_FACTORY_FEEDBACK_ROOT=${feedback}`);
       if (params.audit_manifest) env.push('--env', `SOFTWARE_FACTORY_AUDIT_MANIFEST=${params.audit_manifest}`);
@@ -207,7 +213,7 @@ export function installWorkerSpawn(host: Host) {
       let workspace = process.env.HERDR_WORKSPACE_ID!;
       if (ctx.session && process.env.HERDR_PANE_ID) {
         const { agent } = await locate(ctx.cwd, process.env.HERDR_PANE_ID,
-          ctx.session.id(), ctx.session.file());
+          ctx.session.id(), ctx.session.file(), undefined, ownHarness());
         if (!agent) throw new Error('Cannot uniquely resolve the launching coordinator in this checkout');
         workspace = agent.workspace_id;
       }
@@ -227,8 +233,8 @@ export function installWorkerSpawn(host: Host) {
       let promptAttempted = false;
       let closeOnFailure = !execution;
       try {
-        const agent = await startAgent(ctx.cwd, pane, params.name, command, execution ? session : undefined);
-        if (execution) recordLaunchHost(dispatch, agent.pane_id, agent.workspace_id, agent, session);
+        const agent = await startAgent(ctx.cwd, pane, params.name, command, execution ? session : undefined, lane);
+        if (execution) recordLaunchHost(dispatch, agent.pane_id, agent.workspace_id, agent, session, lane);
         let sessionFile: string | undefined;
         if (review) {
           // The host is identified, but its review guard may never have acknowledged startup.
@@ -241,7 +247,8 @@ export function installWorkerSpawn(host: Host) {
         prompting();
         const message = review ? reviewPrompt(review.assignment) :
           dispatchDigest ? workerPrompt(dispatch, params.assignment_role === roles.reviewer) : prompt(dispatch);
-        const routed = execution ? await promptAgent(ctx.cwd, pane, session, message, review ? { pane, path: sessionFile } : undefined) : undefined;
+        const routed = execution
+          ? await promptAgent(ctx.cwd, pane, session, message, review ? { pane, path: sessionFile } : undefined, lane) : undefined;
         if (!execution) await promptLegacy(params.name, pane, message);
         return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, pane: routed?.pane_id ?? pane,
           ...(params.review_pair_id ? { review_pair_id: params.review_pair_id } : {}),
@@ -249,7 +256,7 @@ export function installWorkerSpawn(host: Host) {
       } catch (error) {
         if (!promptAttempted && closeOnFailure) {
           try {
-            await closeUnsubmitted(ctx.cwd, pane, execution ? session : undefined);
+            await closeUnsubmitted(ctx.cwd, pane, execution ? session : undefined, lane);
             if (review) recordReviewNotSubmitted(review, target);
           } catch { /* Without confirmed closure keep writer availability unknown. */ }
         }

@@ -35,10 +35,16 @@ class ClaudeLaneTest(unittest.TestCase):
         self.assertEqual(first, runtime.claude_lane(self.lane, SESSION, self.extension, '/opt/bun'))
         paths, documents = first
         base = f'{self.lane}/{SESSION}'
+        # EP-053 (ADR-030) added the launch options the CLI decides: built-in tools, allow rules, permission mode.
         self.assertEqual(paths, dict(socket=f'{base}.sock', receipt=f'{base}.session.json',
-                                     settings=f'{base}.settings.json', mcp_config=f'{base}.mcp.json'))
+                                     settings=f'{base}.settings.json', mcp_config=f'{base}.mcp.json',
+                                     tools=','.join(runtime.CLAUDE_LANE_TOOLS),
+                                     allowed_tools=','.join(runtime.CLAUDE_LANE_TOOLS) + ',mcp__factory',
+                                     permission_mode='dontAsk'))
         settings = json.loads(documents['settings'])
-        self.assertEqual(list(settings), ['hooks'])
+        # The lane keeps no auto-memory of its own (ADR-030).
+        self.assertEqual(sorted(settings), ['autoMemoryEnabled', 'hooks'])
+        self.assertIs(settings['autoMemoryEnabled'], False)
         self.assertEqual(sorted(settings['hooks']), EVENTS)
         for event, groups in settings['hooks'].items():
             group, = groups
@@ -52,7 +58,22 @@ class ClaudeLaneTest(unittest.TestCase):
         self.assertEqual(json.loads(documents['mcp_config']), {'mcpServers': {'factory': {
             'type': 'stdio', 'command': '/opt/bun', 'env': {}, 'args': [
                 str(self.extension / 'claude/mcp.ts'), '--socket', paths['socket'], '--receipt', paths['receipt'],
-                '--server', 'factory', '--stop-blocks', '8']}}})
+                '--server', 'factory', '--stop-blocks', '8', '--wake', 'pane']}}})
+
+    def test_a_fresh_reviewer_lane_exposes_only_read_todo_and_its_three_factory_tools(self):
+        paths, documents = runtime.claude_lane(self.lane, SESSION, self.extension, '/opt/bun', fresh_review=True)
+        self.assertEqual((paths['tools'], paths['allowed_tools']), ('Read,TodoWrite', 'Read,TodoWrite,mcp__factory'))
+        server = json.loads(documents['mcp_config'])['mcpServers']['factory']
+        # Exposure, not --disallowedTools: the host registers only these, so its startup check sees exactly them.
+        self.assertEqual(server['args'][-2:], ['--tools', 'factory_assignment_context,factory_review_source,factory_submit_verdict'])
+        data = factory('runtime', 'claude-lane', self.lane, '--session-id', SESSION, '--bun', '/opt/bun', '--fresh-review')['data']
+        self.assertEqual(data, paths)
+        self.assertEqual(Path(data['mcp_config']).read_text(), documents['mcp_config'])
+
+    def test_every_lane_tool_is_one_the_registration_maps(self):
+        mapped = (self.extension / 'claude/tools.ts').read_text()
+        for tool in runtime.CLAUDE_LANE_TOOLS:
+            self.assertIn(f'  {tool}: [', mapped)
 
     def test_the_command_writes_private_files_in_a_private_directory(self):
         data = factory('runtime', 'claude-lane', self.lane, '--session-id', SESSION, '--bun', '/opt/bun')['data']

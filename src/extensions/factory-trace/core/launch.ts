@@ -7,7 +7,8 @@ import { basename } from 'node:path';
 import { components } from './vocabulary';
 
 const root = ROOT;
-export const wrapper = `${root}bin/software-factory-omp`;
+// Every lane starts through the neutral entry point, which execs its harness's launcher (ADR-030).
+export const wrapper = `${root}bin/software-factory-lane`;
 // Shipped resources sit beside the code when installed, and in resources/ beside src/ in a checkout.
 const checkout = basename(root) === 'src' && existsSync(`${root}../resources`);
 const resources = checkout ? `${root}../resources/` : root;
@@ -25,7 +26,9 @@ export const assignmentFields = ['assignment_id', 'gate', 'round', 'assignment_r
 export async function checkModel(requested: string | undefined, seat: string, reserved?: string) {
   if (reserved !== undefined && !modelId.test(reserved)) throw new Error('Invalid reserved provider/model');
   if (requested === undefined) return;
-  const expected = reserved ?? (await Bun.file(models).json())[seat];
+  // A seat is a provider/model string or, naming its harness, an object with its model (ADR-030).
+  const configured = (await Bun.file(models).json())[seat];
+  const expected = reserved ?? (typeof configured === 'string' ? configured : configured?.model);
   if (requested !== expected) throw new Error('Model conflicts with factory routing. Omit model; the factory selects the configured seat or reserved upgrade.');
 }
 
@@ -64,6 +67,13 @@ export async function ticketCommand(cwd: string, ...args: string[]): Promise<Rec
   const response = JSON.parse(stdout);
   if (!response.ok || !response.data || typeof response.data !== 'object') throw new Error('Invalid ticket dispatch inspection result');
   return response.data;
+}
+
+// The harness the CLI resolved for a lane, pinned in its environment so that the launcher, and every later
+// lookup of its session, uses the same one (ADR-030). An answer without one is OMP's (ADR-027).
+export function harnessEnv(harness: unknown): string {
+  if (harness !== undefined && (typeof harness !== 'string' || !/^[a-z]+$/.test(harness))) throw new Error('Invalid lane harness');
+  return `SOFTWARE_FACTORY_HARNESS=${harness ?? 'omp'}`;
 }
 
 export function assignmentEnv(params: Partial<Record<typeof assignmentFields[number], string>>, component: string): string[] {

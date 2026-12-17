@@ -5,30 +5,36 @@ import { reviewPrompt } from './continuation';
 import { workerPrompt } from './retirement';
 import { runProgram } from './cli';
 import { deny, type Host } from './host';
-import { idleHost, waitForAgent } from './runtime';
+import { harnessLabel, idleHost, nonDefault, ownHarness, promptAgent, waitForAgent } from './runtime';
 import { components, continuityMarker, executionEvent, isVerdict, launchClaim, launchHost, outcomeFor, receiptPath, roles, settlementPath } from './vocabulary';
 
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
 type Agent = {
-  agent_status?: string; pane_id?: string; workspace_id?: string;
+  agent_status?: string; pane_id?: string; workspace_id?: string; agent?: string;
   agent_session?: { source: string; agent: string; kind: string; value: string };
 };
 
-// Record the identified host before submitting. This is not a submission receipt.
-export function recordLaunchHost(dispatch: string, pane: string, workspace: string, agent?: Agent, session?: string) {
+// Record the identified host before submitting. This is not a submission receipt. On OMP, Herdr's reference
+// identifies the session. A harness Herdr reports no reference for (Claude Code) was identified by the CLI from
+// the session the launcher named, and its record names that harness (ADR-027, ADR-030).
+export function recordLaunchHost(dispatch: string, pane: string, workspace: string, agent?: Agent, session?: string, harness?: string) {
   const ref = agent?.agent_session;
-  const observed = agent && agent.pane_id === pane && agent.workspace_id === workspace &&
-    ref?.source === 'herdr:omp' && ref.agent === 'omp' ? ref : undefined;
+  const name = nonDefault(harness);
+  const here = !!agent && agent.pane_id === pane && agent.workspace_id === workspace;
+  const observed = here && ref?.source === `herdr:${name ?? 'omp'}` && ref.agent === (name ?? 'omp') ? ref
+    : here && name && !ref && agent!.agent === name && session ? { kind: 'id', value: session } : undefined;
   if (observed?.kind === 'id' && session && observed.value !== session) {
-    throw new Error('Unexpected OMP host session; reconcile the launch reservation before retrying');
+    throw new Error(`Unexpected ${harnessLabel(name)} host session; reconcile the launch reservation before retrying`);
   }
   const path = observed?.kind === 'path' && isAbsolute(observed.value) ? observed.value : undefined;
-  if (!path && !(observed?.kind === 'id' && observed.value)) throw new Error('No verified OMP host session; reconcile the launch reservation');
+  if (!path && !(observed?.kind === 'id' && observed.value)) {
+    throw new Error(`No verified ${harnessLabel(name)} host session; reconcile the launch reservation`);
+  }
   const id = session ?? (observed?.kind === 'id' ? observed.value : undefined);
   const claim = launchClaim(dispatch);
   if (!lstatSync(claim).isFile() || !lstatSync(dispatch).isFile()) throw new Error('Unsafe launch originals');
-  writeFileSync(launchHost(dispatch), JSON.stringify({ pane, workspace, id, path,
+  writeFileSync(launchHost(dispatch), JSON.stringify({ pane, workspace, id, path, ...(name ? { harness: name } : {}),
     claim_sha256: sha(readFileSync(claim)), dispatch_sha256: sha(readFileSync(dispatch)) }), { flag: 'wx', mode: 0o600 });
 }
 
@@ -48,7 +54,7 @@ const wakeType = 'software-factory.continuity';
 const pauseType = `${wakeType}.pause`;
 
 async function isSameIdleHost(cwd: string, pane: string, session: string, file: string, signal: AbortSignal) {
-  const agent = await idleHost(cwd, pane, session, file, signal);
+  const agent = await idleHost(cwd, pane, session, file, signal, ownHarness());
   return agent.pane_id === pane;
 }
 
@@ -221,6 +227,9 @@ export function installContinuity(host: Host, factory: string, component: string
       if (event.toolName === 'ask' || event.toolName === 'factory_report_blocker') disabled = true;
     });
   } else if (![components.factory_orchestrator, components.ticket_orchestrator].includes(component)) return immediate;
+  // A harness that cannot start a turn after its agent stopped has its orchestrator woken through its idle Herdr
+  // pane (ADR-030). A worker's continuation stays disarmed there: it needs terminal input to watch.
+  const paneWake = host.paneWake === true && !initial;
   let active: AbortController | undefined;
   let last = '';
   const cancel = () => { active?.abort(); active = undefined; };
@@ -246,7 +255,7 @@ export function installContinuity(host: Host, factory: string, component: string
     },
   });
   host.on('agentEnd', (event, ctx) => {
-    if (event.willContinue || event.awaitingAsyncWork || active || ctx.agentKind !== 'main' || !ctx.interactive ||
+    if (event.willContinue || event.awaitingAsyncWork || active || ctx.agentKind !== 'main' || !(ctx.interactive || paneWake) ||
         ctx.pendingMessages() !== false) return;
     const record = process.env.SOFTWARE_FACTORY_DELIVERY_RECORD;
     if (component === components.ticket_orchestrator && !record) return;
@@ -259,8 +268,8 @@ export function installContinuity(host: Host, factory: string, component: string
     const session = ctx.session.id(), file = ctx.session.file();
     const final = event.messages?.at(-1);
     const pause = ctx.session.entries?.().findLast(entry => entry.type === 'custom' && entry.customType === pauseType);
-    const wakeable = ctx.mode === 'tui' && !!ctx.ui.onTerminalInput && !!file &&
-      typeof host.wake === 'function' && !!ctx.session.entries &&
+    const native = ctx.mode === 'tui' && !!ctx.ui.onTerminalInput && typeof host.wake === 'function' && !!ctx.session.entries;
+    const wakeable = (native || paneWake) && !!file &&
       !(pause?.type === 'custom' && pause.data !== false) &&
       final?.role === 'assistant' && final.stopReason === 'stop' && !final.content.some(part => part.type === 'toolCall');
     if (dispatch && (!wakeable || !file || ctx.ui.editorText() !== '')) return;
@@ -313,13 +322,19 @@ export function installContinuity(host: Host, factory: string, component: string
         .filter(worker => worker.action).map(w => ({ label: `${w.assignment}/${w.attempt}: ${w.action}`, wake: w.wake })) : [])
         : (data.tickets ?? []).filter(ticket => ticket.action).map(t => ({ label: `${t.ticket}/${t.attempt}: ${t.action}`, wake: t.wake }));
       const command = record ? 'continuity delivery' : 'continuity factory';
-      const canWake = file && unsubscribe && wakeable && actions.some(action => action.wake);
+      const canWake = file && (unsubscribe || paneWake) && wakeable && actions.some(action => action.wake);
       if ((canWake || data.coordinator_pane !== pane) &&
           (!file || !await isSameIdleHost(ctx.cwd, data.coordinator_pane, session, file, signal) || !current())) return;
+      // The same fixed message either way: the harness starts the turn, or the factory prompts the idle pane.
+      const coordinator = data.coordinator_pane!;
+      const deliver = async (content: string) => {
+        if (!paneWake) return host.wake!(wakeType, content);
+        await promptAgent(ctx.cwd, coordinator, session, content, { pane: coordinator, path: file }, ownHarness());
+      };
       if (canWake && current()) {
         for (const action of actions) {
           if (!action.wake || !claimWake(action.wake, session)) continue;
-          host.wake!(wakeType,
+          await deliver(
             ('host_sha256' in action.wake
               ? `${action.wake.missing ? 'Worker no longer observed; absence alone is not proof of exit' : 'Repeated worker stop'}: ${action.label}. ` +
                 `Re-run ${command}. Confirm inactivity, effects and retirement authority. ` +

@@ -17,6 +17,9 @@ import shlex
 import subprocess
 
 NAME = 'claude'
+# An exact Claude Code model id, as Claude Code reports it to its hooks. Aliases (`sonnet`, `opus`) are refused:
+# the launcher pins the startup model before Claude Code resolves an alias, so only an exact id can match.
+MODEL = re.compile(r'claude-[a-z0-9]+(?:[-.][a-z0-9]+)*')
 # Claude Code shortens longer slugs with a hash of the path; such a directory is not derived here.
 _SLUG_LIMIT = 200
 # The entries before the first one with a cwd are a handful of bookkeeping lines.
@@ -37,24 +40,42 @@ _HOOKS = (('SessionStart', 50_000, 60), ('UserPromptSubmit', 50_000, 60), ('PreT
 SOCKET_LIMIT = 103
 
 
-def lane(directory, session, extension, bun):
-    """The paths and contents of a Claude Code lane's files, for the session the launcher names.
+# The Claude Code built-ins a lane may use: those the registration maps onto the core (claude/tools.ts).
+# `ToolSearch` is left out: the launcher turns tool search off so the factory's MCP tools load directly.
+LANE_TOOLS = ('Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash', 'Glob', 'Grep', 'AskUserQuestion',
+              'TodoWrite', 'Agent', 'Task', 'WebSearch', 'WebFetch', 'Skill')
+# A fresh reviewer's capabilities, as on OMP: read and todo, and the factory's three review tools.
+FRESH_TOOLS = ('Read', 'TodoWrite')
+FRESH_FACTORY_TOOLS = ('factory_assignment_context', 'factory_review_source', 'factory_submit_verdict')
+# A lane is unattended, so it never asks for a permission: what its allow rules name runs, anything else is
+# refused, and the factory's PreToolUse guard still denies within that.
+PERMISSION_MODE = 'dontAsk'
+
+
+def lane(directory, session, extension, bun, *, fresh_review=False):
+    """The paths, launch options and file contents of a Claude Code lane, for the session the launcher names.
 
     `directory` is the lane's private directory, `extension` the factory-trace package and `bun` the runtime.
-    Returns `{socket, receipt, settings, mcp_config}` paths and `{settings, mcp_config}` JSON documents:
-    the settings hold only the factory's hooks, and the MCP configuration only its lane host.
+    Returns `{socket, receipt, settings, mcp_config, tools, allowed_tools, permission_mode}` and the
+    `{settings, mcp_config}` JSON documents: the settings hold only the factory's hooks and turn auto-memory
+    off, and the MCP configuration holds only its lane host. A fresh reviewer's host registers only its
+    three factory tools, so the startup check sees exactly what the lane can call.
     """
     base = Path(directory) / session
+    builtins = FRESH_TOOLS if fresh_review else LANE_TOOLS
     paths = dict(socket=f'{base}.sock', receipt=f'{base}.session.json', settings=f'{base}.settings.json',
-                 mcp_config=f'{base}.mcp.json')
+                 mcp_config=f'{base}.mcp.json', tools=','.join(builtins),
+                 allowed_tools=','.join((*builtins, f'mcp__{LANE_SERVER}')), permission_mode=PERMISSION_MODE)
     client = str(Path(extension) / 'claude/hook.ts')
     hooks = {event: [{**({'matcher': '*'} if event.endswith('ToolUse') else {}), 'hooks': [{
         'type': 'command', 'command': shlex.join([bun, client, event, paths['socket'], str(deadline)]),
         'timeout': timeout}]}] for event, deadline, timeout in _HOOKS}
+    exposed = ['--tools', ','.join(FRESH_FACTORY_TOOLS)] if fresh_review else []
     server = {'type': 'stdio', 'command': bun, 'args': [
         str(Path(extension) / 'claude/mcp.ts'), '--socket', paths['socket'], '--receipt', paths['receipt'],
-        '--server', LANE_SERVER, '--stop-blocks', str(_STOP_BLOCKS)], 'env': {}}
-    documents = dict(settings={'hooks': hooks}, mcp_config={'mcpServers': {LANE_SERVER: server}})
+        '--server', LANE_SERVER, '--stop-blocks', str(_STOP_BLOCKS), '--wake', 'pane', *exposed], 'env': {}}
+    documents = dict(settings={'hooks': hooks, 'autoMemoryEnabled': False},
+                     mcp_config={'mcpServers': {LANE_SERVER: server}})
     return paths, {name: json.dumps(document, indent=2, sort_keys=True) + '\n' for name, document in documents.items()}
 
 
