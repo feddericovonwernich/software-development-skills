@@ -1,25 +1,11 @@
 """Read-only Git workspace and delivery checks."""
 
-from pathlib import PurePosixPath
-
 from ..core import Failure, result
+from ..delivery.assignment import (
+    checkpoint_violations, delivery_violations, in_scope, is_run_evidence, planning_violations, preflight_judgment,
+    preflight_violations, scope_paths,
+)
 from ..runtime import git, paths, pull_request, revision
-
-
-def scope_paths(values):
-    for value in values:
-        path = PurePosixPath(value)
-        if not value or path.is_absolute() or '..' in path.parts or value.startswith(':') or str(path) == '.':
-            raise Failure('invalid_path', f'Expected a repository-relative literal path: {value}')
-    return values
-
-
-def in_scope(path, scope):
-    return any(path == prefix.rstrip('/') or path.startswith(prefix.rstrip('/') + '/') for prefix in scope)
-
-
-def violation(code, message):
-    return {'code': code, 'message': message}
 
 
 def inspect(args):
@@ -39,29 +25,17 @@ def inspect(args):
 def preflight(args):
     data = inspect(args)
     data['ticket'] = args.ticket
-    problems = []
     if args.base:
         data['base'] = revision(args.root, args.base)
         ancestor = git(args.root, 'merge-base', '--is-ancestor', data['base'], data['head'], check=False)
         if ancestor.returncode not in (0, 1):
             raise Failure('git_error', ancestor.stderr.strip() or 'Unable to compare base')
         data['base_is_ancestor'] = ancestor.returncode == 0
-        if ancestor.returncode:
-            problems.append(violation('base_not_ancestor', 'Agreed base is not an ancestor of HEAD'))
-    if not data['branch']:
-        problems.append(violation('detached_head', 'A dedicated work branch is required'))
-    if args.base and args.base == data['branch']:
-        problems.append(violation('base_branch', 'Current branch is the agreed base'))
     scope = scope_paths(args.scope)
     changed = set(data['staged'] + data['unstaged'] + data['untracked'])
     data['outside_scope'] = sorted(p for p in changed if scope and not in_scope(p, scope))
-    if data['outside_scope']:
-        problems.append(violation('outside_scope', 'Worktree has changes outside the declared scope'))
-    judgment = ['Confirm branch ownership, scope, worktree isolation and separate commit, push and PR authorizations']
-    if not args.base:
-        judgment.append('Identify and verify the agreed base')
-    if not scope:
-        judgment.append('Identify the approved scope and classify existing changes')
+    problems = preflight_violations(data['branch'], args.base, data.get('base_is_ancestor'), data['outside_scope'])
+    judgment = preflight_judgment(args.base, scope)
     return result(data, judgment_required=judgment, violations=problems)
 
 
@@ -76,20 +50,8 @@ def planning_check(args):
         for commit in (approved, base):
             if git(root, 'cat-file', '-e', f'{commit}:{path}', check=False).returncode:
                 missing.append({'revision': commit, 'path': path})
-    problems = []
-    if differences or missing:
-        problems.append(violation('planning_content_mismatch', 'Approved artifacts are missing or differ on the planning base'))
-    judgment = []
-    merged = None
-    if args.pr:
-        merged = pull_request(root, args.pr, 'state,mergedAt,baseRefName,headRefName,url')
-        if merged.get('state') != 'MERGED' or not merged.get('mergedAt'):
-            problems.append(violation('planning_pr_not_merged', 'Planning PR is not merged'))
-        judgment.append('Confirm the PR and its base correspond to the agreed planning repository and base')
-    elif args.pr_evidence:
-        judgment.append('Verify merged planning PR evidence and its relationship to the agreed planning base')
-    else:
-        problems.append(violation('planning_pr_proof_missing', 'Merged planning PR proof is required'))
+    merged = pull_request(root, args.pr, 'state,mergedAt,baseRefName,headRefName,url') if args.pr else None
+    problems, judgment = planning_violations(bool(differences or missing), merged, args.pr_evidence)
     return result({'ticket': args.ticket, 'base': base, 'approved': approved, 'artifacts': artifacts,
                    'differences': differences, 'missing': missing, 'pr': merged,
                    'pr_evidence': args.pr_evidence}, judgment_required=judgment, violations=problems)
@@ -100,17 +62,8 @@ def checkpoint_check(args):
     untracked = paths(git(args.root, 'ls-files', '--others', '--exclude-standard', '-z').stdout)
     scope = scope_paths(args.scope)
     outside = [p for p in staged if scope and not in_scope(p, scope)]
-    evidence = [p for p in staged if p == '.sdlc/orchestrations' or p.startswith('.sdlc/orchestrations/')]
-    problems = []
-    if outside:
-        problems.append(violation('outside_scope', 'Staged changes include paths outside the declared scope'))
-    if evidence:
-        problems.append(violation('run_evidence_staged', 'Local orchestration evidence must not be committed'))
-    if args.red and args.all_commits_green:
-        problems.append(violation('red_checkpoint', 'A standalone RED checkpoint conflicts with the all-commits-green policy'))
-    judgment = ['Confirm milestone approval, commit authorization, and whether staged content belongs to scope']
-    if not scope:
-        judgment.append('Identify the approved scope')
+    evidence = [p for p in staged if is_run_evidence(p)]
+    problems, judgment = checkpoint_violations(outside, evidence, args.red, args.all_commits_green, scope)
     return result({'milestone': args.milestone, 'staged': staged, 'untracked': untracked,
                    'empty': not staged, 'outside_scope': outside, 'run_evidence': evidence,
                    'red': args.red, 'all_commits_green': args.all_commits_green},
@@ -135,15 +88,7 @@ def delivery_check(args):
         data['ahead'], data['behind'] = map(int, counts)
     if args.pr:
         data['pr'] = pull_request(args.root, args.pr, 'state,url,headRefName,baseRefName,mergedAt')
-    problems = []
-    if data['outside_scope']:
-        problems.append(violation('outside_scope', 'Outgoing changes include paths outside the declared scope'))
-    if any(p == '.sdlc/orchestrations' or p.startswith('.sdlc/orchestrations/') for p in outgoing):
-        problems.append(violation('run_evidence_outgoing', 'Outgoing changes include local orchestration evidence'))
-    judgment = ['Verify exact-revision approvals, GREEN checks, outgoing history, and separate publication authorizations',
-                'Confirm actual pushed and PR states independently; local upstream is not proof of publication']
-    if not scope:
-        judgment.append('Identify the approved scope')
+    problems, judgment = delivery_violations(data['outside_scope'], outgoing, scope)
     return result(data, judgment_required=judgment, violations=problems)
 
 

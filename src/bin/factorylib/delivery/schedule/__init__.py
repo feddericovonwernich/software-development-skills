@@ -8,4 +8,5 @@ from .model import (
     require_canonical_ticket, require_coordinator, require_resumable, require_resume_binding,
     require_ticket_fields, selection_violations, ticket_identity, ticket_project, write_scope,
 )
+from .model import require_owner_shape
 from .records import parse_owner

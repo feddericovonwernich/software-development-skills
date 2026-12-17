@@ -21,7 +21,7 @@ from .._layout import RUNS, layout, validation_pass
 from ._publication import receipt_bytes
 from .._records import publish
 from ..core import Failure, component
-from ..delivery.schedule import parse_owner
+from ..delivery.schedule import parse_owner, require_owner_shape
 from ..delivery.ticket import (
     delivery_state, effects_unknown, offers_wakes, ticket_claim, ticket_handoff_state, ticket_state,
 )
@@ -244,9 +244,7 @@ def _factory(args, snapshot):
     run = component(args.run)
     path = args.root / RUNS / run / 'factory/factory-run.md'
     owner = parse_owner(_file(path.parent / 'owner.lock/owner.json'))
-    if (not isinstance(owner, dict) or owner.get('run') != run or owner.get('factory_run') != str(path)
-            or set(owner) - {'pane', 'run', 'factory_run', 'session', 'session_id'}):
-        raise Failure('continuity_owner', 'Invalid factory scheduling owner')
+    require_owner_shape(owner, run, str(path))
     _file(path)
     _, _, histories = journal._open(path, owner)
     coordinator, pane = _runtime.owner(snapshot, owner, args.root)

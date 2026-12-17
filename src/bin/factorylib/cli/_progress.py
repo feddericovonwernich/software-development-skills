@@ -13,7 +13,7 @@ from ..delivery.assignment import (
     approved_input_refs, approved_verdict, approved_verdicts, disposition_of, path_unchanged, progress_decision,
     publication_inputs, require_unchanged_progress, snapshot_protection, status_of, tracks_progress, validate_progress,
 )
-from .git import in_scope
+from ..delivery.assignment import in_scope
 from ..runtime import git, paths
 
 
