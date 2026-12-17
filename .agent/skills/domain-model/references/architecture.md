@@ -66,6 +66,7 @@ Each is strict: a crossing fails the build, with no allowlist. They were ratchet
 - **aggregate-privacy**: other packages import an aggregate's package (`delivery.gate`), never its modules (`delivery.gate.records`), and no package imports another's `_` modules or names.
 - **records-through-repositories**: record files are parsed (`load_note`, `json.loads`, `yaml` loads) only in a `records.py` repository or the kernel. With every reader going through the owner, no other module has the facts to re-derive the owner's decisions.
 - **domain-packages**: every factorylib module sits in a package the model places (kernel, planning, an aggregate, runtime or cli). A new package is a design change: add it here and to the ranks first.
+- **pure-models**: an aggregate's `model.py` takes records and observations as values and returns decisions. It does no file, process or clock I/O, and imports no records module, `runtime/` or `cli/`. Commands read, call the model, and write what it decided.
 - **thin-native-clients**: the extension and the bash scripts spawn the CLI only through `cli.ts` and hard-code no seats, roles, dispositions, verdicts or record names.
 - **Decision equivalence**: `tests/decisions/` feeds the same records to every surface and requires the same answer. It starts as a characterization of today's answers, including the known disagreements, and each disagreement turns into an equality when its owner is in place.
 

@@ -168,6 +168,41 @@ def unranked_packages(context):
                         'with the architecture document')
 
 
+# A model decides from what it is given: it never reads, writes, runs or asks the clock.
+MODEL_MODULE = 'model.py'
+IMPURE_MODULES = {'os', 'io', 'glob', 'shutil', 'socket', 'subprocess', 'tempfile', 'fcntl', 'pathlib', 'time'}
+IMPURE_CALLS = {'open', 'now', 'today', 'utcnow', 'read_text', 'read_bytes', 'write_text', 'write_bytes',
+                'exists', 'is_file', 'is_dir', 'stat', 'iterdir', 'glob', 'rglob', 'mkdir', 'unlink'}
+
+
+def impure_models(context):
+    """An aggregate's model.py that does I/O, or imports records, adapters or the application."""
+    for path, tree in context.factory_sources():
+        if path.name != MODEL_MODULE:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names = [alias.name.split('.')[0] for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                module = node.module or ''
+                if node.level and (module.split('.')[-1] == 'records' or module == 'records'
+                                   or module.split('.')[0] in ('cli', 'runtime')
+                                   or (not module and any(a.name == 'records' for a in node.names))):
+                    yield path, node.lineno, f'{module or "records"} imported by a model: callers pass records in'
+                names = [] if node.level else [module.split('.')[0]]
+            elif isinstance(node, ast.Call):
+                func = node.func
+                name = func.attr if isinstance(func, ast.Attribute) else getattr(func, 'id', None)
+                if name in IMPURE_CALLS:
+                    yield path, node.lineno, f'{name}() in a model: observe in cli/ or a repository and pass the result'
+                continue
+            else:
+                continue
+            for name in names:
+                if name in IMPURE_MODULES:
+                    yield path, node.lineno, f'{name} imported by a model: models are pure'
+
+
 RULES = (
     Rule('aggregate-privacy', 'code', "imports of another package's private modules or names",
          strict('aggregate-privacy', import_crossings)),
@@ -179,4 +214,6 @@ RULES = (
          strict('thin-native-clients', native_policy)),
     Rule('domain-packages', 'code', 'factorylib modules in a package the domain model does not place',
          unranked_packages),
+    Rule('pure-models', 'code', 'I/O, records, adapters or commands in an aggregate model',
+         impure_models),
 )
