@@ -18,7 +18,7 @@ From the inside out. A layer may import only the layers before it.
 2. **Records**, one package per aggregate (`<aggregate>/records.py`): the only code that opens, parses, validates and writes that aggregate's files. It translates historical formats into the current model, so legacy branches stop at this edge. It returns typed records, never a raw frontmatter dict.
 3. **Model** (`<aggregate>/model.py`): the aggregate, its invariants and its **decisions**. Pure: it takes records and observations and returns values. It never touches the file system, Herdr, Git or the clock.
 4. **Application** (`cli/`): one module per CLI command. It loads aggregates through their packages, gathers observations through adapters, asks the model for a decision and carries it out. It holds no policy of its own.
-5. **Adapters** (`runtime/`): Herdr, Git, OMP sessions and telemetry. They report observations, such as whether a host is live, and perform effects. They decide nothing about the workflow.
+5. **Adapters** (`runtime/`): Herdr, Git, native agent sessions (OMP and Claude Code, one adapter per harness, [ADR-027](../adr/ADR-027-native-sessions-run-behind-a-harness-port.md)) and telemetry. They report observations, such as whether a host is live, and perform effects. They decide nothing about the workflow.
 
 A decision returns one value with everything its consumers need, for example `Decision(action, reason, can_block, next=…)`. A command that needs a decision calls the owner; it never re-derives part of it, and it does not post-check the answer with a rule of its own.
 
@@ -37,7 +37,7 @@ Everything between a ready ticket and its closure. Its aggregates, in dependency
 5. **Schedule**: the factory-level ownership lock and the eligibility of tickets to run side by side.
 
 ### Runtime (adapters)
-Herdr panes and agents, Git, OMP session upgrades, telemetry and the processes of a bound check (`_process.py`). Observations go in, effects come out.
+Herdr panes and agents, Git, native sessions and their upgrades, telemetry and the processes of a bound check (`_process.py`). Observations go in, effects come out. A native session runs on a harness, OMP or Claude Code; the harness port (`_harness.py`) gives each its adapter (`_omp.py`, `_claude.py`) for its session identity, transcripts, Herdr reference and foreground process ([ADR-027](../adr/ADR-027-native-sessions-run-behind-a-harness-port.md)). A session reference without a harness is OMP's.
 
 ### Native tools and scripts
 The OMP extension (`src/extensions/factory-trace/`) and the bash scripts are clients of the CLI. They pass context in and act on what the CLI returns. The CLI returns everything they would otherwise compute: seat and model, lane, record paths, review series and pair ids. Hot paths that do not call the CLI (the write guard, the continuity watcher, retirement) take workflow names, such as lanes, roles, components, dispositions, verdicts and record names, from `vocabulary.ts`, which reads `vocabulary.json` as `factory vocabulary` generates it from the owners ([ADR-007](../adr/ADR-007-native-vocabulary-is-generated.md)). Native code keeps only transport, last-moment target checks (the target changed under me) and presentation. One TypeScript client module spawns the CLI.
@@ -53,7 +53,7 @@ The OMP extension (`src/extensions/factory-trace/`) and the bash scripts are cli
 | `delivery/gate/` | rounds, bindings, reviewer seats and independence, verdicts, approval, staged proof, review routes and recovery, route history, and the retained-candidate fact (`model/retained.py`, [ADR-022](../adr/ADR-022-verifying-a-retained-candidate-is-bound-at-preparation.md)) |
 | `delivery/ticket/` | the run, pin and brief, ownership, journal, holds, the objective decision, admitting and routing a retained verification (`model/verification.py`, ADR-022, [ADR-024](../adr/ADR-024-a-retained-verification-follows-the-retry-budget-routes.md)), blockability, closure and the final commit it binds (`model/checkpoint.py`, [ADR-026](../adr/ADR-026-closure-accepts-the-approved-tests-committed-over-the-reviewed-revision.md)), archive, recovery, continuity and upgrade |
 | `delivery/schedule/` | the factory schedule: ownership, eligibility, write scopes and conflicts |
-| `runtime/` | the Herdr, Git, OMP-session and telemetry adapters, and the processes of a bound check (`_process.py`) |
+| `runtime/` | the Herdr, Git and telemetry adapters, the native-session harness port and its OMP and Claude Code adapters (`_harness.py`, `_omp.py`, `_claude.py`, [ADR-027](../adr/ADR-027-native-sessions-run-behind-a-harness-port.md)), and the processes of a bound check (`_process.py`) |
 | `cli/` | one module per command and the `_` modules they share, such as `_observed_check.py` (`assignment run-check`) and `_verification.py` (what a retained verification's admission rests on) |
 
 A command in `cli/` reads records through repositories and observations through `runtime/`, asks the model, and writes what it decided. Observations a rule needs only on some branches are passed to the model as callables, so it asks for them exactly where the rule did (`retry.budget(configured_model)` is the first example). Three kinds of code stay in `cli/` on purpose, and the extraction PRs (#107–#112) list each case:

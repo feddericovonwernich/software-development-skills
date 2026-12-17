@@ -1,0 +1,154 @@
+"""The Claude Code harness adapter: Claude Code session transcripts and how Herdr and the process table show one.
+
+A Claude Code transcript is `<projects>/<slug of the launch directory>/<session id>.jsonl`, where the slug
+replaces every character but ASCII letters and digits with `-`. It has no header line: every entry is a
+JSON object with a `type`, most carry the `sessionId`, and conversational entries also carry the `cwd`.
+Only identity fields and the owner's answers are read; prompts and tool output are never copied.
+
+Herdr detects `agent: claude` in a pane but reports no session reference unless its Claude integration is
+installed, which the factory does not require. The launcher names the session with `--session-id`, so the
+foreground process's launch argument identifies it (ADR-027).
+"""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+
+NAME = 'claude'
+# Claude Code shortens longer slugs with a hash of the path; such a directory is not derived here.
+_SLUG_LIMIT = 200
+# The entries before the first one with a cwd are a handful of bookkeeping lines.
+_HEADER_LINES = 64
+_LAUNCH = ('--session-id', '--resume')
+
+
+def projects():
+    """Where Claude Code keeps its transcripts: `$CLAUDE_CONFIG_DIR/projects`, by default `~/.claude/projects`."""
+    base = os.environ.get('CLAUDE_CONFIG_DIR')
+    return (Path(base) if base else Path.home() / '.claude') / 'projects'
+
+
+def holds(path):
+    """Whether a transcript path lies in Claude Code's projects directory."""
+    return path.is_absolute() and path.is_relative_to(projects())
+
+
+def slug(cwd):
+    """The transcript directory name of a launch directory, or None when Claude Code would shorten it."""
+    name = re.sub(r'[^A-Za-z0-9]', '-', str(cwd))
+    return name if len(name) <= _SLUG_LIMIT else None
+
+
+def session_header(path, *, limit=65536):
+    """The session's identity, `{type: 'session', id, cwd}`, from its first entry with a cwd.
+
+    Entries carry prompts, so `limit` bounds the lines read rather than their length. Raises ValueError,
+    AttributeError or OSError when the transcript names no single session before a cwd.
+    """
+    del limit
+    session = None
+    with path.open('rb') as stream:
+        for _ in range(_HEADER_LINES):
+            raw = stream.readline()
+            if not raw:
+                break
+            entry = json.loads(raw)
+            if not isinstance(entry, dict):
+                raise ValueError('Transcript entry is not an object')
+            current = entry.get('sessionId')
+            if current is not None:
+                if not isinstance(current, str) or not current or session not in (None, current):
+                    raise ValueError('Transcript names more than one session')
+                session = current
+            if 'cwd' in entry:
+                if session is None or not isinstance(entry['cwd'], str):
+                    raise ValueError('Transcript entry has a cwd but no session')
+                return dict(type='session', id=session, cwd=entry['cwd'])
+    raise ValueError('Transcript has no session entry')
+
+
+def identified(row, ref):
+    """Whether a Herdr agent row is a Claude Code session: Herdr detects the agent, with or without a reference."""
+    return row.get('agent') == NAME and (ref is None or ref.harness == NAME)
+
+
+def launched(argv, session):
+    """Whether a Claude Code command line starts or resumes exactly this session, and does not fork it."""
+    named = []
+    for index, arg in enumerate(argv):
+        option, equals, value = arg.partition('=')
+        if option == '--fork-session':
+            return False
+        if option in _LAUNCH:
+            named.append(value if equals else argv[index + 1] if index + 1 < len(argv) else None)
+    return named == [session]
+
+
+def corroborate(pane, row, ref, refs, process_info):
+    """Whether a Claude Code pane is the session `refs` names, by its foreground launch argument.
+
+    True, False, or None when it is uncertain. `process_info()` is Herdr's process information of the pane.
+    A Herdr reference, when present, has already been compared; this reads the process only without one.
+    """
+    if ref is not None or row.get('agent') != NAME or 'id' not in refs:
+        return False
+    try:
+        info = process_info()
+        leader = info['foreground_process_group_id']
+        # Claude Code's MCP servers share its foreground process group; the group leader is Claude Code.
+        foreground, = (process for process in info['foreground_processes'] if process['pid'] == leader)
+        if info['pane_id'] != pane or foreground['name'] != NAME:
+            return None
+        return foreground['cwd'] == row['cwd'] and launched(foreground['argv'], refs['id'])
+    except (KeyError, TypeError, ValueError, AttributeError, OSError, subprocess.SubprocessError):
+        return None
+
+
+def transcript(ref, cwd):
+    """The transcript of a session launched in `cwd`, or None when it cannot be derived."""
+    if ref.kind == 'path':
+        return Path(ref.value)
+    name = slug(cwd)
+    if name is None or not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', ref.value):
+        return None
+    return projects() / name / f'{ref.value}.jsonl'
+
+
+def _form(call):
+    questions = call.get('input', {}).get('questions') if isinstance(call.get('input'), dict) else None
+    if isinstance(questions, list) and len(questions) == 1 and isinstance(questions[0], dict):
+        return questions[0].get('question')
+    return None
+
+
+def _result(entry, part, attributable):
+    answered = entry.get('toolUseResult') if attributable else None
+    answers = answered.get('answers') if isinstance(answered, dict) else None
+    answers = list(answers.items()) if isinstance(answers, dict) else []
+    return dict(call=part.get('tool_use_id'), ok=part.get('is_error') in (None, False) and bool(answers),
+                answers=answers, confirmed={question for question, _ in answers})
+
+
+def approval_entry(entry):
+    """A Claude Code transcript entry as the owner-approval decision reads it (see runtime.approval_entries).
+
+    The Claude Code native ask is an assistant `tool_use` of `AskUserQuestion` with the form as its one
+    question, answered by a user entry's `tool_result` whose `toolUseResult.answers` maps the question to
+    the chosen option's label. Typed user messages, meta entries and sidechains (subagents) carry nothing,
+    as OMP's chat messages do not.
+    """
+    if not isinstance(entry, dict):
+        return None
+    message = entry.get('message')
+    content = message.get('content') if isinstance(message, dict) else None
+    if entry.get('isSidechain') is not False or entry.get('isMeta') or not isinstance(content, list):
+        return dict(asks=[], results=[])
+    parts = [part for part in content if isinstance(part, dict)]
+    if entry.get('type') == 'assistant' and message.get('role') == 'assistant':
+        return dict(asks=[(part.get('id'), _form(part)) for part in parts
+                          if part.get('type') == 'tool_use' and part.get('name') == 'AskUserQuestion'], results=[])
+    if entry.get('type') == 'user' and message.get('role') == 'user':
+        results = [part for part in parts if part.get('type') == 'tool_result']
+        return dict(asks=[], results=[_result(entry, part, len(results) == 1) for part in results])
+    return dict(asks=[], results=[])

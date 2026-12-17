@@ -70,7 +70,7 @@ def _ownership(root, *, acquire=False):
         if 'run.md' in entries or (brief.name in entries and not stat.S_ISREG(
                 os.stat(brief.name, dir_fd=parent, follow_symlinks=False).st_mode)):
             raise Failure('invalid_layout', 'Unsafe or ambiguous factory brief')
-        owner = model.owner_record(run, pane, str(brief), env, _native_session)
+        owner = model.owner_record(run, pane, str(brief), env, _native_session, _runtime.launched(env))
         content = (json.dumps(owner, sort_keys=True) + '\n').encode()
         if acquire:
             staging = '.owner-' + secrets.token_hex(12)

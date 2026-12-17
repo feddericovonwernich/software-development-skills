@@ -30,3 +30,4 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-024](ADR-024-a-retained-verification-follows-the-retry-budget-routes.md): A retained verification follows the retry budget's existing routes
 - [ADR-025](ADR-025-proof-evidence-is-execution-output-never-authored-text.md): Proof evidence is execution output, never authored text
 - [ADR-026](ADR-026-closure-accepts-the-approved-tests-committed-over-the-reviewed-revision.md): Closure accepts the approved tests committed over the reviewed revision
+- [ADR-027](ADR-027-native-sessions-run-behind-a-harness-port.md): Native sessions run behind a harness port

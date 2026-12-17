@@ -3,7 +3,6 @@
 Legacy attestation: an owner's confirmation that historical writers are inactive.
 """
 import hashlib
-import re
 
 from ....core import Failure
 
@@ -117,33 +116,31 @@ def owner_approval(entries, form, *, field, label, session):
 
     Trusts only the native ask call and its matching result in the owner session: a tool argument,
     chat message, copied response or environment flag is not a decision. entries yields
-    (raw line, entry) pairs of the session.
+    (raw line, entry) pairs of the session, each entry as the session's harness adapter reads it
+    (runtime.approval_entries): None for a line that is not an entry, otherwise its native asks
+    `(call, form)` and results `{call, ok, answers: [(question, label)], confirmed: {question}}`.
+    The one answer must be to the form's question, which a harness names by the form's field or by
+    the form itself, and confirmed as approving.
     """
     call = approval = None
     for raw, entry in entries:
-        try:
-            message = entry.get('message', {})  # None: the line is not JSON
-        except AttributeError as exc:
-            raise Failure('reset_held', 'Reconcile incomplete coordinator session') from exc
-        if message.get('role') == 'assistant':
-            for part in message.get('content', []):
-                if (part.get('type') == 'toolCall' and part.get('name') == 'ask'
-                        and part.get('arguments', {}).get('html') == form):
-                    if call:
-                        raise Failure('reset_held', 'Multiple approval submissions; request a fresh decision')
-                    call = part.get('id')
-        if not call or message.get('role') != 'toolResult' or message.get('toolCallId') != call:
-            continue
-        if approval:
-            raise Failure('reset_held', 'Conflicting approval results; request a fresh decision')
-        answers = (message.get('details') or {}).get('answers') or []
-        if (message.get('toolName') != 'ask' or message.get('isError') is not False or len(answers) != 1
-                or answers[0].get('name') != field or answers[0].get('answer') != label
-                or not any(part.get('type') == 'text' and re.fullmatch(
-                    r'User answers:\s*\{\s*"' + field + r'"\s*:\s*"approve"\s*\}\s*', part.get('text', ''))
-                           for part in message.get('content', []))):
-            raise Failure('reset_denied', 'No affirmative owner decision; keep blocked')
-        approval = dict(session=session, call=call, result=hashlib.sha256(raw.rstrip(b'\n')).hexdigest())
+        if entry is None:
+            raise Failure('reset_held', 'Reconcile incomplete coordinator session')
+        for ask, asked in entry['asks']:
+            if asked == form:
+                if call:
+                    raise Failure('reset_held', 'Multiple approval submissions; request a fresh decision')
+                call = ask
+        for result in entry['results']:
+            if not call or result['call'] != call:
+                continue
+            if approval:
+                raise Failure('reset_held', 'Conflicting approval results; request a fresh decision')
+            answers = result['answers']
+            if not (result['ok'] and len(answers) == 1 and answers[0][0] in (field, form)
+                    and answers[0][1] == label and answers[0][0] in result['confirmed']):
+                raise Failure('reset_denied', 'No affirmative owner decision; keep blocked')
+            approval = dict(session=session, call=call, result=hashlib.sha256(raw.rstrip(b'\n')).hexdigest())
     if approval is None:
         raise Failure('approval_required', 'Use the exact returned form in the scheduling owner’s native ask tool')
     return approval

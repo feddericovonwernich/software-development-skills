@@ -6,7 +6,10 @@ from pathlib import Path
 
 from ..core import Failure
 from ..delivery.assignment import parse_launch_host
-from ..runtime import PANE as _PANE, SETTLED, caller, locate, session_matches as _matches, process, reference, shell_only as _shell_only, snapshot
+from ..runtime import (
+    PANE as _PANE, SETTLED, HARNESSES, caller, harness, launched, locate, qualified, session_matches as _matches, process,
+    reference, shell_only as _shell_only, snapshot,
+)
 
 
 def owner(view, pin, cwd):
@@ -15,10 +18,13 @@ def owner(view, pin, cwd):
     if not isinstance(pane, str) or not _PANE.fullmatch(pane) or session is not None and (
             not isinstance(session, str) or not Path(session).is_absolute()):
         raise Failure('continuity_owner', 'Invalid scheduling owner')
+    named = {'harness': pin['harness']} if 'harness' in pin else {}
+    if named and (harness(named) is None or 'session_id' not in pin):
+        raise Failure('continuity_owner', 'Invalid scheduling harness')
     if 'session_id' in pin:
         if session or not isinstance(pin['session_id'], str) or not pin['session_id']:
             raise Failure('continuity_owner', 'Invalid scheduling session')
-        return locate(view, pane, {'id': pin['session_id']}, cwd)
+        return locate(view, pane, {'id': pin['session_id'], **named}, cwd)
     return locate(view, pane, {'path': session} if session else None, cwd)
 
 
@@ -39,7 +45,13 @@ def host(view, dispatch, claim_sha, cwd):
         if (not refs or not all(isinstance(v, str) and v for v in refs.values())
                 or 'path' in refs and not Path(refs['path']).is_absolute()):
             raise ValueError('Invalid host reference')
-        if 'path' in refs and 'id' in refs and Path(refs['path']).exists() and not _matches(('path', refs['path']), {'id': refs['id']}):
+        if 'harness' in binding:
+            # A launch on another harness than OMP names it; a launch record without one is OMP's (ADR-027).
+            refs['harness'] = binding['harness']
+            if harness(refs) is None:
+                raise ValueError('Unknown host harness')
+        if ('path' in refs and 'id' in refs and Path(refs['path']).exists()
+                and not _matches(qualified(refs, 'path'), {'id': refs['id'], 'harness': harness(refs)})):
             raise ValueError('Conflicting session identifiers')
         status, current = locate(view, pane, refs, cwd)
         return status, current, refs
@@ -60,7 +72,9 @@ def require_inactive(view, worktree, *, controller=None):
                 exempt = pane
     elif (os.environ.get('SOFTWARE_FACTORY_COMPONENT') == 'factory_orchestrator'
           and os.environ.get('SOFTWARE_FACTORY_OWNER_SESSION_ID')):
-        status, pane = locate(view, caller(), {'id': os.environ['SOFTWARE_FACTORY_OWNER_SESSION_ID']}, worktree)
+        named = launched(os.environ)
+        status, pane = locate(view, caller(), {'id': os.environ['SOFTWARE_FACTORY_OWNER_SESSION_ID'],
+                                               **({'harness': named} if named else {})}, worktree)
         if status == 'working':
             exempt = pane
     for pane, row in view[1].items():

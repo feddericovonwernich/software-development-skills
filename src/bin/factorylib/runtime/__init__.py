@@ -1,9 +1,13 @@
-"""Runtime adapters: Herdr, Git, OMP sessions and bound check processes. They observe and act; they decide nothing about the workflow.
+"""Runtime adapters: Herdr, Git, native agent sessions and bound check processes. They observe and act; they decide nothing about the workflow.
 
+Native sessions run on a harness, OMP or Claude Code, each behind its own adapter (ADR-027).
 Adapters use only the kernel. Other packages use this API, never the modules behind it.
 """
 from ._git import command, git, paths, pull_request, revision
-from ._herdr import PANE, SETTLED, caller, locate, process, reference, session_matches, shell_only, snapshot
-from ._omp import session_entries, session_header
+from ._harness import (
+    HARNESSES, Reference, approval_entries, harness, launched, qualified, reference, session_header, session_matches, transcript,
+    transcript_harness,
+)
+from ._herdr import PANE, SETTLED, caller, locate, process, shell_only, snapshot
 from ._process import run_bound
 from ._telemetry import exported_pages, observation_pages, project_page, review_report

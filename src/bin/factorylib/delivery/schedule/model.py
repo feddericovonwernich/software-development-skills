@@ -23,16 +23,19 @@ def require_coordinator(component_name, worker, ticket):
         raise Failure('schedule_identity', 'Expected the factory coordinator in its Herdr pane')
 
 
-def owner_record(run, pane, factory_run, env, session_path):
+def owner_record(run, pane, factory_run, env, session_path, harness=None):
     """The scheduling owner this caller would pin, with its native session when the protocol needs one.
 
     session_path(value) returns the canonical transcript path or None when it is not a native session file;
-    it is asked only when the owner names a session path.
+    it is asked only when the owner names a session path. `harness` names the agent harness of a session
+    named by its id when it is not the default one; an OMP owner keeps the pin it always had (ADR-027).
     """
     owner = {'run': run, 'pane': pane, 'factory_run': factory_run}
     if env.get('SOFTWARE_FACTORY_EXECUTION_PROTOCOL') == '1':
         if env.get('SOFTWARE_FACTORY_OWNER_SESSION_ID'):
             owner['session_id'] = env['SOFTWARE_FACTORY_OWNER_SESSION_ID']
+            if harness:
+                owner['harness'] = harness
         elif env.get('SOFTWARE_FACTORY_OWNER_SESSION'):
             session = session_path(env['SOFTWARE_FACTORY_OWNER_SESSION'])
             if session is None:
@@ -283,5 +286,5 @@ def selection_violations(selected, available, eligible, held, conflicts):
 def require_owner_shape(owner, run, factory_run):
     """Whether a pinned scheduling owner belongs to this run and carries only owner fields."""
     if (not isinstance(owner, dict) or owner.get('run') != run or owner.get('factory_run') != factory_run
-            or set(owner) - {'pane', 'run', 'factory_run', 'session', 'session_id'}):
+            or set(owner) - {'pane', 'run', 'factory_run', 'session', 'session_id', 'harness'}):
         raise Failure('continuity_owner', 'Invalid factory scheduling owner')

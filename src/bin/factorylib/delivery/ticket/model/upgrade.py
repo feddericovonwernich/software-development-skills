@@ -95,10 +95,11 @@ def require_upgrade_pin(history, dispatch):
 
 
 def require_original_host(session, build, matches):
-    """Refuse an upgrade without the original launch host, an identified build and a matching OMP transcript.
+    """Refuse an upgrade without the original launch host, an identified build and the original session's
+    transcript on its harness.
 
-    `build()` is this factory's build; `matches()` says whether the session's recorded transcript is still
-    the session's.
+    `build()` is this factory's build; `matches()` says whether the session's recorded transcript, read by
+    the session's harness adapter, is still the session's.
     """
     if not (session and 'id' in session and build() != 'unknown'):
         raise upgrade_held('Expected the original launch host and an identified factory build')
@@ -107,7 +108,7 @@ def require_original_host(session, build, matches):
     except ValueError:
         valid = False
     if not (valid and ('path' not in session or matches())):
-        raise upgrade_held('Missing or conflicting original OMP transcript')
+        raise upgrade_held('Missing or conflicting original session transcript on its harness')
 
 
 def upgrade_hold(current, status):

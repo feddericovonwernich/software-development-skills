@@ -55,6 +55,11 @@ def _host(path, digest, name):
         if not file.is_absolute() or str(file.resolve()) != host['sessionFile']:
             raise Failure('review_held', 'Noncanonical contextual session file')
         refs['path'] = str(file)
+    if 'harness' in host:
+        # A contextual host on another harness than OMP names it (ADR-027).
+        refs['harness'] = host['harness']
+        if _runtime.harness(refs) is None:
+            raise Failure('review_held', 'Unknown contextual host harness')
     return host, sha, refs
 
 
@@ -63,7 +68,9 @@ def _route(dispatch, claim, cwd, host, refs, starting):
     if not pin:
         return None
     if (starting and pane != host['pane'] or any(k in refs and refs[k] != v for k, v in pin.items())
-            or 'id' not in pin and not _runtime._matches(('path', pin['path']), {'id': host['session']})):
+            or _runtime.harness(refs) != _runtime.harness(pin)
+            or 'id' not in pin and not _runtime._matches(_runtime.qualified(pin, 'path'),
+                                                         {'id': host['session'], 'harness': _runtime.harness(pin)})):
         raise Failure('review_held', 'Launch session conflicts with the acknowledged contextual host')
     refs.update(pin)
     return pane

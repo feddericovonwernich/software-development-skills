@@ -7,7 +7,7 @@ from ..delivery.assignment import COMPONENTS, process_seat
 
 
 def locate(args):
-    refs = {k: v for k, v in (('id', args.id), ('path', args.path)) if v is not None}
+    refs = {k: v for k, v in (('id', args.id), ('path', args.path), ('harness', args.harness)) if v is not None}
     if (not _runtime._PANE.fullmatch(args.pane) or not all(refs.values())
             or args.path is not None and not Path(args.path).is_absolute()):
         raise Failure('runtime_identity', 'Expected a runtime pane and canonical session references')
@@ -33,4 +33,5 @@ def register(parser):
     action.add_argument('pane')
     action.add_argument('--id')
     action.add_argument('--path')
+    action.add_argument('--harness', choices=_runtime.HARNESSES, help='the agent harness of the session (default omp)')
     action.set_defaults(handler=locate)
