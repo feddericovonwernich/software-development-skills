@@ -20,14 +20,14 @@ export type LaneOptions = {
 
 type Handler = (event: unknown, ctx: HookContext) => unknown;
 // SessionEnd reasons onto the core's events: /clear and /resume leave the lane process running on another session.
-const ended: Record<string, HookEvent> = { clear: 'sessionClear', resume: 'sessionSwitch' };
+const endings: Record<string, HookEvent> = { clear: 'sessionClear', resume: 'sessionSwitch' };
 
 export function claudeLane(options: LaneOptions) {
   const tools = new Map<string, ToolDefinition>();
   const handlers: [HookEvent, Handler][] = [];
   let current: { id: string; file?: string; cwd: string } | undefined;
   let model: string | undefined;
-  let started = false, idle = true, blocks = 0;
+  let started = false, ended = false, idle = true, blocks = 0;
   let stop: string[] | undefined;
 
   const session = (): Session | undefined => current && {
@@ -93,15 +93,19 @@ export function claudeLane(options: LaneOptions) {
 
   // One Claude Code hook event, answered with Claude Code's hook output.
   async function handle(event: string, input: HookInput): Promise<Output> {
+    // A hook of another session than the one this lane started, with no end in between, is a switch.
+    const switched = started && !ended && !!current && typeof input.session_id === 'string' && input.session_id !== current.id;
     observe(input);
     const notes: string[] = [];
     const ctx = hookContext(input, notes);
+    if (switched) await run('sessionSwitch', {}, ctx, notes);
     switch (event) {
       case 'SessionStart': {
         receipt(input);
         // Compaction keeps the session; the core sees no new start.
         if (input.source === 'compact') return {};
         started = true;
+        ended = false;
         idle = true;
         await run('sessionStart', {}, ctx, notes);
         return shown(notes);
@@ -146,7 +150,8 @@ export function claudeLane(options: LaneOptions) {
       }
       case 'SessionEnd': {
         idle = true;
-        await run(ended[String(input.reason)] ?? 'sessionShutdown', {}, ctx, notes);
+        ended = true;
+        await run(endings[String(input.reason)] ?? 'sessionShutdown', {}, ctx, notes);
         return shown(notes);
       }
       default:
