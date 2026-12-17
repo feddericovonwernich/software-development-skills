@@ -7,7 +7,7 @@ from .._layout import validation_pass
 from ..core import Failure, result
 from ..delivery.gate import read_round
 from ..delivery.ticket import read_brief
-from .git import revision as commit_revision
+from ..runtime import revision as commit_revision
 from .handoff import _round, contributes, retained_inputs, validate_one, writer_ledger
 from .dispatch import launch_status
 from .run import _retry_status

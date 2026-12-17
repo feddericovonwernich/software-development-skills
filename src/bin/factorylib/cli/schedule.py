@@ -141,7 +141,7 @@ def release(args):
 
 
 def _planning(root, item, slug):
-    from .git import git, revision
+    from ..runtime import git, revision
     from .intake import resolve, validate_source
     from .project import project_dir
 

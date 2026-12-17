@@ -10,7 +10,8 @@ import stat
 from ..core import Failure
 from ..delivery.gate import read_round
 from ..delivery.assignment import disposition_of, implementation, incomplete, progress_decision, validate_progress
-from .git import git, in_scope, paths
+from .git import in_scope
+from ..runtime import git, paths
 
 
 _NOISE = ('.git', '.sdlc', '.software-factory', '.omp', '.agents')

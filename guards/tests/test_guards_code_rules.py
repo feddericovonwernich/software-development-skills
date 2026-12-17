@@ -309,7 +309,7 @@ class BoundaryRulesTest(unittest.TestCase):
         self.assertEqual(sorted(m.split('. ')[0] for _, m in self.ratchet('layer-direction')), [
             'imports cli/gate.py from cli, not below delivery/gate',
             'imports delivery/ticket/model.py from delivery/ticket, not below delivery/gate'])
-        (self.lib / 'runtime').mkdir()
+        (self.lib / 'runtime').mkdir(exist_ok=True)
         (self.lib / 'runtime/herdr.py').write_text('from ..delivery.ticket import model\n')
         self.assertIn('adapter imports delivery/ticket/model.py; adapters use only the kernel. 1 here, 0 allowed',
                       [m.split(': follow')[0] for _, m in self.ratchet('layer-direction')][-1])
@@ -321,7 +321,7 @@ class BoundaryRulesTest(unittest.TestCase):
         (self.lib / 'delivery/gate/model.py').write_text('from ...core import load_note\nload_note(None)\n')
         self.assertEqual([p for p, _ in self.ratchet('records-through-repositories')],
                          ['src/bin/factorylib/delivery/gate/model.py'])
-        (self.lib / 'runtime').mkdir()
+        (self.lib / 'runtime').mkdir(exist_ok=True)
         (self.lib / 'runtime/__init__.py').write_text('import json\njson.loads("[]")  # Herdr output, not a record\n')
         self.assertEqual([p for p, _ in self.ratchet('records-through-repositories')],
                          ['src/bin/factorylib/delivery/gate/model.py'])
