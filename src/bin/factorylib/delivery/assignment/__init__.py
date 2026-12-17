@@ -15,13 +15,13 @@ from .model import (
     # Dispatch preparation, launch claims and settlement
     binds_review_token, check_dispatch_binding, check_dispatch_identity, check_launch_claim, check_launch_identity,
     check_launch_state, check_ledger_entry, check_settlement, check_writer_entry, check_writer_ledger, claimed,
-    competing_writer, evidence_roles, lane_attempt, launch_view, needs_approved_inputs, needs_approved_tests,
+    competing_writer, evidence_roles, lane_attempt, launch_identity, launch_view, needs_approved_inputs, needs_approved_tests,
     needs_inactive_writer, require_after_prerequisites, require_after_tests, require_assignable, require_attempt,
     require_claimed_producer, require_complete_original, require_inactive_writer, require_never_launched,
     require_new_assignment, require_on_route, require_registered_round, require_retirable, require_review_input,
     require_review_token,
     # Writer executions
-    check_closing_event, check_execution_claim, execution_binding, legacy_launch, execution_closed, replayed, require_active, require_coordinator,
+    check_closing_event, execution_binding, legacy_launch, execution_closed, replayed, require_active, require_coordinator,
     require_execution, require_execution_environment, require_pinned_launch, require_retirement, require_slot,
     require_ticket_handoff, require_transition, require_worktree, unmanaged_legacy,
     # Publication and submission
@@ -31,11 +31,15 @@ from .model import (
     source_purpose, verdict_fields,
     # Handoffs and evidence
     check_approval_evidence, check_evidence_list, check_evidence_reference, check_verdict, check_verdict_evidence,
-    contributes, plan_review, require_accepted_digest, require_attestation, require_evidence_digest,
-    require_independent, require_latest_round, require_mutable_round, require_outcome_identity,
+    contributes, plan_review, require_accepted_digest, require_attestation,
+    orchestrated, require_independent, require_latest_round, require_mutable_round, require_outcome_identity,
     require_outcome_status, require_production_history, require_producer_snapshot, require_seat, require_sha256,
-    require_unfrozen_producer, require_unreplaced, requires_production_history, slice_predecessor, test_correction,
-    writer_conflict, writer_ledger_valid,
+    require_unfrozen_producer, requires_production_history, slice_predecessor, test_correction,
+    writer_conflict,
+    # Continuity of interrupted workers
+    WAKE_STATUSES, continuation_peers, continuation_stop, published_worker, require_assigned_model,
+    require_continuable, require_delivery_authority, require_interrupted, require_original_approvals,
+    require_reconciled_owner, unattributed, unpublished_worker,
     # Feedback
     authorized_assignments, entry_ids, feedback_entries, sanitized,
 )

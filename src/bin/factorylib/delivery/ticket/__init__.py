@@ -13,7 +13,7 @@ from .model import (
     correction_scope, current_children, decomposition_reserved, delivery_access, delivery_state, effects_unknown,
     evidenced, excluded, exhaustion_demonstrated, final_decisions, handoff_digest, handoff_entry, hold_effects,
     hold_evidence_path, hold_resolution, holds_extend, implementation_objective, initial_ownership, journal_attempt,
-    journal_histories, launch_claim, launched_history, legacy_journal, legacy_writers, milestone_plans,
+    journal_histories, launch_claim, ticket_claim, launched_history, legacy_journal, legacy_writers, milestone_plans,
     next_milestone, next_step, objective_decision, obstructed, offers_wakes, orchestrator, owner_approval,
     owner_assigned, owner_entry, ownership_step, pin_appends, project_holds, recheck_after, recorded_ownership,
     recovery_authorization, recovery_event_valid, recovery_step, registered_plan, report_attempt_valid,
@@ -27,7 +27,7 @@ from .model import (
     require_initial_successor, require_integration, require_latest_assignment, require_markdown,
     require_matched_blocked, require_narrative, require_new_hold, require_new_run, require_next_attempt,
     require_no_answer_binding, require_orchestrator_name, require_original_owner, require_orphan_pin,
-    require_owner_attempt, require_owner_dispatch, require_owner_report, require_owner_ticket, require_pinned_brief,
+    require_owner_attempt, require_owner_dispatch, require_owner_process, require_owner_report, require_owner_ticket, require_pinned_brief,
     require_pinned_run, require_pinned_ticket_dispatch, require_preserved_refs, require_ready_successor,
     require_reconciled_ticket, require_replacement_owner, require_replacement_resume, require_report_fields,
     require_resolved_holds, require_resumable_brief, require_resumable_status, require_same_handoff,
@@ -37,6 +37,11 @@ from .model import (
     successor_eligible, survives, ticket_dispatch_attempt, ticket_handoff_state, ticket_outcome_matches,
     ticket_owner, ticket_state, transfer_action, validate_hold_events, validate_steps, verified_rounds,
     writers_closed,
+    # Upgrade
+    check_upgrade_prompt, check_upgrade_receipt, check_upgrade_reservation, require_attachable, require_current_build,
+    require_native_owner, require_original_host, require_prompt_target, require_startup_pane,
+    require_upgradable_delivery, require_upgrade_host, require_upgrade_pin, require_upgraded_session, upgrade_action,
+    upgrade_held, upgrade_hold, upgrade_receipt, upgrade_reservation,
 )
 from .records import (
     parse_archive_manifest, parse_closure_manifest, parse_coordination_event, parse_legacy_receipt,

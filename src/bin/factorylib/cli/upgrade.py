@@ -4,7 +4,6 @@ import hashlib
 import os
 from pathlib import Path
 from types import SimpleNamespace
-from uuid import UUID
 
 from . import _approval, _durable, execution, journal, schedule
 from . import _runtime
@@ -13,6 +12,12 @@ from . import continuity
 from .._records import producer
 from ..core import Failure
 from ..delivery.assignment import parse_upgrade_record
+from ..delivery.ticket import (
+    check_upgrade_prompt, check_upgrade_receipt, check_upgrade_reservation, require_attachable, require_current_build,
+    require_native_owner, require_original_host, require_prompt_target, require_startup_pane, require_upgradable_delivery,
+    require_upgrade_host, require_upgrade_pin, require_upgraded_session, upgrade_action, upgrade_hold, upgrade_reservation,
+    upgrade_receipt,
+)
 
 
 def _require(condition, reason):
@@ -67,26 +72,18 @@ def _history(info):
         _require(path in files, 'Missing or conflicting upgrade history')
         files.remove(path)
         reservation, digest = _load(path)
-        _require(reservation.get('previous') == previous and binding.items() <= reservation.items()
-                 and isinstance(reservation.get('build'), str) and reservation['build'].startswith('sha256:')
-                 and isinstance(reservation.get('session'), dict) and reservation['session'].get('id')
-                 and isinstance(reservation.get('pane'), str) and runtime.PANE.fullmatch(reservation['pane']),
-                 'Conflicting startup reservation')
+        check_upgrade_reservation(reservation, previous, binding, runtime.PANE.fullmatch)
         started = Path(prefix + '.started.json')
         receipt = receipt_sha = None
         if started in files:
             files.remove(started)
             receipt, receipt_sha = _load(started)
-            _require(receipt.get('upgrade_sha256') == digest and receipt.get('pane') == reservation['pane']
-                     and receipt.get('build') == reservation.get('build') and receipt.get('instance')
-                     and isinstance(receipt.get('session'), dict) and isinstance(receipt['session'].get('path'), str)
-                     and reservation['session'].items() <= receipt['session'].items(), 'Conflicting startup receipt')
+            check_upgrade_receipt(receipt, digest, reservation)
         prompt = Path(prefix + '.prompt.json')
         sent = prompt in files
         if sent:
             files.remove(prompt)
-            _require(not files and receipt and _load(prompt)[0] == {'started_sha256': receipt_sha},
-                     'Conflicting or uncertain upgrade prompt')
+            check_upgrade_prompt(files, receipt, receipt_sha, lambda: _load(prompt)[0])
         current = SimpleNamespace(reservation=reservation, digest=digest, started=started, receipt=receipt,
                                   receipt_sha=receipt_sha, prompt=prompt, sent=sent, index=index)
         previous = digest
@@ -95,7 +92,7 @@ def _history(info):
 
 
 def _current_build(current):
-    _require(current.reservation['build'] == producer()['factoryBuild'], 'Upgrade host belongs to another factory build')
+    require_current_build(current.reservation, producer()['factoryBuild'])
 
 
 def guard(info):
@@ -104,14 +101,11 @@ def guard(info):
     if not token and not any(_base(info).parent.glob(_base(info).name + '*.json')):
         return
     current = _history(info)
-    if (not current or not current.sent or current.digest != token
-            or current.receipt.get('instance') != os.environ.get('SOFTWARE_FACTORY_UPGRADE_INSTANCE')):
-        raise Failure('execution_stale', 'Only the acknowledged upgraded ticket host may continue')
+    require_upgrade_host(current, token, os.environ.get('SOFTWARE_FACTORY_UPGRADE_INSTANCE'))
     _current_build(current)
     pane = runtime.caller()
     status, located = runtime.locate(runtime.snapshot(), current.receipt['pane'], current.receipt['session'], info['worktree'])
-    if pane != located or status not in (*runtime.SETTLED, 'working'):
-        raise Failure('execution_stale', 'Reconcile the unique upgraded ticket session before continuing')
+    require_upgraded_session(pane, located, status, runtime.SETTLED)
 
 
 def _active(dispatch):
@@ -132,50 +126,36 @@ def _attach(args):
         current = _history(info)
         instance = os.environ.get('SOFTWARE_FACTORY_UPGRADE_INSTANCE')
         session = dict(id=args.id, path=args.path)
-        _require(current and not current.receipt and os.environ.get('SOFTWARE_FACTORY_COMPONENT') == 'ticket_orchestrator'
-                 and current.digest == os.environ.get('SOFTWARE_FACTORY_UPGRADE') and instance
-                 and current.reservation['pane'] == runtime.caller() and str(args.root) == info['worktree']
-                 and current.reservation['session'].items() <= session.items()
-                 and runtime.session_matches(('path', args.path), {'id': args.id}, cwd=args.root), 'Wrong or duplicate upgraded native host')
+        require_attachable(current, os.environ.get('SOFTWARE_FACTORY_COMPONENT'), os.environ.get('SOFTWARE_FACTORY_UPGRADE'),
+                           instance, str(args.root), info['worktree'], session, caller=runtime.caller,
+                           matches=lambda: runtime.session_matches(('path', args.path), {'id': args.id}, cwd=args.root))
         _current_build(current)
-        receipt = dict(upgrade_sha256=current.digest, pane=current.reservation['pane'], session=session,
-                       instance=instance, build=current.reservation['build'])
+        receipt = upgrade_receipt(current, session, instance)
         _save(current.started, receipt)
         return receipt
 
 
 def _plan(args, owner, view):
     info = _active(args.dispatch)
-    _require(owner.get('session_id') or owner.get('session'), 'Expected the native scheduling session, not a pane-only owner')
+    require_native_owner(owner)
     _approval.session(view, owner, args.root)
     history = journal._open(Path(owner['factory_run']), owner)[2].get(info['ticket'])
-    _require(history and history[-1].get('dispatch') == args.dispatch and 'handoff' not in history[-1],
-             'Expected the latest unaccepted scheduling pin')
+    require_upgrade_pin(history, args.dispatch)
     entry = history[-1]
     scope = SimpleNamespace(root=args.root, run=owner['run'], factory_run=owner['factory_run'],
                             worktree=info['worktree'], ticket=info['ticket'], attempt=info['attempt'])
     ticket = continuity._ticket(view, scope, entry)
     session = ticket.get('coordinator_session')
-    _require(session and 'id' in session and producer()['factoryBuild'] != 'unknown',
-             'Expected the original launch host and an identified factory build')
-    try:
-        valid = str(UUID(session['id'])) == session['id']
-    except ValueError:
-        valid = False
-    _require(valid and ('path' not in session or runtime.session_matches(
-        ('path', session['path']), {'id': session['id']}, cwd=info['worktree'])),
-             'Missing or conflicting original OMP transcript')
+    require_original_host(session, lambda: producer()['factoryBuild'], lambda: runtime.session_matches(
+        ('path', session['path']), {'id': session['id']}, cwd=info['worktree']))
     current = _history(info)
     status, pane = ticket['coordinator'], ticket['coordinator_pane']
     data = dict(dispatch=args.dispatch, session=session, pane=pane, worktree=info['worktree'],
                 writer=info['writer'], attempt=info['attempt'], record=info['record'])
-    if current and current.sent:
-        return dict(data, action='reconcile_prompt', reason='Prompt committed, delivery uncertain; inspect the original session, never repeat it')
-    if status in ('working', 'blocked'):
-        return dict(data, action='wait', reason='Original session is still active')
-    delivery = ticket.get('delivery', {})
-    _require(not delivery.get('questions') and 'violations' in delivery and not any(
-        v['code'] != 'outcome_missing' for v in delivery['violations']), 'Reconcile the delivery originals, questions and effects')
+    hold = upgrade_hold(current, status)
+    if hold:
+        return dict(data, action=hold[0], reason=hold[1])
+    require_upgradable_delivery(ticket.get('delivery', {}))
     if args.action != 'inspect':
         # Re-observe after the potentially long original and delivery checks.
         view = runtime.snapshot()
@@ -183,24 +163,19 @@ def _plan(args, owner, view):
         _require(_runtime.host(view, args.dispatch, info['claim_sha256'], info['worktree']) == (status, pane, session),
                  'Ticket session changed during reconciliation')
     _runtime.require_inactive(view, info['worktree'])
-    if not current and status in runtime.SETTLED:
-        return dict(data, action='stop_required', reason='Have the operator stop only this verified idle session, then recheck')
-    if current and current.receipt and status in runtime.SETTLED:
+    action, reason = upgrade_action(current, status, runtime.SETTLED, view[0])
+    if action == 'stop_required':
+        return dict(data, action=action, reason=reason)
+    if action == 'prompt':
         _current_build(current)
         target = current.receipt['session']
-        _require(pane == current.receipt['pane'] and runtime.locate(view, pane, target, info['worktree']) == (status, pane),
-                 'Reconcile the changed upgraded session before prompting')
+        require_prompt_target(current, pane, status, lambda: runtime.locate(view, pane, target, info['worktree']))
         if args.action == 'prompt':
             _save(current.prompt, dict(started_sha256=current.receipt_sha))
         return dict(data, action='prompt', session=target)
-    _require(status == 'missing' and (not current or current.reservation['pane'] not in view[0]),
-             'Cannot prove the previous session and any pending startup are gone')
     if args.action == 'resume':
-        _require(args.pane in view[0] and args.pane not in view[1] and runtime.shell_only(args.pane, view[0][args.pane]),
-                 'Expected an unused startup pane')
-        reservation = dict(_binding(info), build=producer()['factoryBuild'], session=session, pane=args.pane,
-                           previous=current.digest if current else None)
-        suffix = f'.{current.index + 1}' if current else ''
+        require_startup_pane(args.pane, view[0], view[1], lambda: runtime.shell_only(args.pane, view[0][args.pane]))
+        suffix, reservation = upgrade_reservation(_binding(info), producer()['factoryBuild'], session, args.pane, current)
         digest = _save(Path(f'{_base(info)}{suffix}.json'), reservation)
         data.update(pane=args.pane, upgrade_sha256=digest, run=info['run'], ticket=info['ticket'],
                     assignment=info['assignment'], feedback=entry['feedback'])

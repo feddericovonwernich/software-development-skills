@@ -4,6 +4,7 @@ The commands that read the records are tested by the other modules here; these t
 rule of delivery/ticket/model.py (and the settlement and review rules it composes) on its own.
 """
 import sys
+from types import SimpleNamespace
 import unittest
 
 from support.cli import FACTORY
@@ -421,6 +422,7 @@ class OwnershipTest(unittest.TestCase):
         for body in ('', '---\nx', 'a\x01'):
             with self.subTest(body=body):
                 self.assertEqual(str(refuses(self, 'invalid_body', model.require_markdown, body, 'm')), 'm')
+        refuses(self, 'invalid_report', model.require_markdown, ' ', 'm', 'invalid_report')
 
     def test_replacements(self):
         prior = dict(status='matched_outcome', outcome_status='BLOCKED', launch_claim_present=True, attempt=1,
@@ -500,7 +502,8 @@ class OwnershipTest(unittest.TestCase):
         refuses(self, 'invalid_report', model.require_done_ticket, dict(status='Done'), dict(sha256='s'))
         refuses(self, 'invalid_report', model.require_assigned_closure, dict(record='/x', report_sha256='s'), '/rec',
                 dict(sha256='s'))
-        env = dict(SOFTWARE_FACTORY_WORKER_NAME='o', SOFTWARE_FACTORY_ASSIGNMENT_ID='o-01')
+        env = dict(SOFTWARE_FACTORY_COMPONENT='ticket_orchestrator', SOFTWARE_FACTORY_WORKER_NAME='o',
+                   SOFTWARE_FACTORY_ASSIGNMENT_ID='o-01')
         model.require_ticket_owner(TICKET, owner, env)
         refuses(self, 'dispatch_identity', model.require_ticket_owner, TICKET, owner,
                 dict(env, SOFTWARE_FACTORY_DISPATCH='/other'))
@@ -558,8 +561,14 @@ class RunTest(unittest.TestCase):
         factory = dict(factory_run='/j')
         env = dict(SOFTWARE_FACTORY_COMPONENT='ticket_orchestrator', SOFTWARE_FACTORY_WORKER_NAME='o',
                    SOFTWARE_FACTORY_ASSIGNMENT_ID='o-01')
-        model.require_brief_writer(factory, 'o', dict(attempt=1), env, 'o-01')
-        refuses(self, 'dispatch_identity', model.require_brief_writer, factory, 'o', dict(attempt=2), env, 'o-01')
+        model.require_brief_writer(factory, 'o', dict(attempt=1), env, TICKET)
+        model.require_brief_writer(factory, 'o', dict(attempt=1), dict(env, SOFTWARE_FACTORY_DISPATCH='/d'), TICKET)
+        refuses(self, 'dispatch_identity', model.require_brief_writer, factory, 'o', dict(attempt=2), env, TICKET)
+        # ADR-014: a process launched for another dispatch is not the owner, for the brief as for submission.
+        other = dict(env, SOFTWARE_FACTORY_DISPATCH='/other')
+        refuses(self, 'dispatch_identity', model.require_brief_writer, factory, 'o', dict(attempt=1), other, TICKET)
+        refuses(self, 'dispatch_identity', model.require_ticket_owner, TICKET, dict(owner='o', attempt=1, sha256=DIGEST),
+                other)
         standalone = dict(factory_run=None, record='/rec', run='r', ticket='T')
         model.require_brief_writer(standalone, 'o', {}, {})
         refuses(self, 'dispatch_identity', model.require_brief_writer, standalone, 'o', {},
@@ -827,12 +836,116 @@ class ClosureTest(unittest.TestCase):
         refuses(self, 'invalid_closure', model.require_closure_report, report, 'r2', [], DIGEST)
         model.require_narrative('Verified.')
         refuses(self, 'invalid_closure', model.require_narrative, '---\nx')
+        # ADR-014: the narrative follows the one note body rule, control characters included.
+        model.require_narrative('Verified.')
+        refuses(self, 'invalid_closure', model.require_narrative, 'Verified \x1b[31mred\x1b[0m')
         owner = dict(owner='o', after_reports=0)
         previous = dict(closure_sha256=DIGEST, writer='o', status='COMPLETE')
         self.assertTrue(model.reuses_report(previous, DIGEST, owner, [dict(after_rounds=2)], 2))
         self.assertFalse(model.reuses_report(previous, DIGEST, owner, [dict(after_rounds=1)], 2))
         self.assertFalse(model.reuses_report(None, DIGEST, owner, [], 0))
 
+
+
+class UpgradeTest(unittest.TestCase):
+    UUID = '12345678-abcd-4def-8123-567812345678'
+    BINDING = dict(dispatch='/d', execution_id='e')
+    RESERVATION = dict(BINDING, build='sha256:b', session=dict(id='s'), pane='w1:p2', previous=None)
+    RECEIPT = dict(upgrade_sha256=DIGEST, pane='w1:p2', build='sha256:b', instance='i', session=dict(id='s', path='/f'))
+
+    def current(self, **changed):
+        fields = dict(reservation=self.RESERVATION, digest=DIGEST, receipt=None, receipt_sha=None, sent=False, index=1)
+        return SimpleNamespace(**{**fields, **changed})
+
+    def test_history_consistency(self):
+        pane = lambda value: value.startswith('w')  # noqa: E731
+        model.check_upgrade_reservation(self.RESERVATION, None, self.BINDING, pane)
+        for changed in (dict(previous='x'), dict(execution_id='f'), dict(build='b'), dict(session={}), dict(pane='p')):
+            with self.subTest(changed=changed):
+                refuses(self, 'upgrade_held', model.check_upgrade_reservation, {**self.RESERVATION, **changed}, None,
+                        self.BINDING, pane)
+        model.check_upgrade_receipt(self.RECEIPT, DIGEST, self.RESERVATION)
+        for changed in (dict(upgrade_sha256='b'), dict(pane='w1:p3'), dict(instance=''), dict(session=dict(id='t', path='/f'))):
+            with self.subTest(changed=changed):
+                refuses(self, 'upgrade_held', model.check_upgrade_receipt, {**self.RECEIPT, **changed}, DIGEST,
+                        self.RESERVATION)
+        model.check_upgrade_prompt(set(), self.RECEIPT, 'r', lambda: dict(started_sha256='r'))
+        refuses(self, 'upgrade_held', model.check_upgrade_prompt, {'/later'}, self.RECEIPT, 'r', never)
+        refuses(self, 'upgrade_held', model.check_upgrade_prompt, set(), None, None, never)
+        refuses(self, 'upgrade_held', model.check_upgrade_prompt, set(), self.RECEIPT, 'r', lambda: dict(started_sha256='s'))
+        model.require_current_build(self.RESERVATION, 'sha256:b')
+        refuses(self, 'upgrade_held', model.require_current_build, self.RESERVATION, 'sha256:c')
+
+    def test_stale_host(self):
+        sent = self.current(sent=True, receipt=self.RECEIPT)
+        model.require_upgrade_host(sent, DIGEST, 'i')
+        for current, token, instance in ((None, DIGEST, 'i'), (self.current(), DIGEST, 'i'), (sent, 'b', 'i'),
+                                         (sent, DIGEST, 'j')):
+            with self.subTest(current=current, token=token, instance=instance):
+                refuses(self, 'execution_stale', model.require_upgrade_host, current, token, instance)
+        model.require_upgraded_session('w1:p2', 'w1:p2', 'working', SETTLED)
+        refuses(self, 'execution_stale', model.require_upgraded_session, 'w1:p1', 'w1:p2', 'idle', SETTLED)
+        refuses(self, 'execution_stale', model.require_upgraded_session, 'w1:p2', 'w1:p2', 'missing', SETTLED)
+
+    def test_attach(self):
+        session = dict(id='s', path='/f')
+        args = ('ticket_orchestrator', DIGEST, 'i', '/w', '/w', session)
+        model.require_attachable(self.current(), *args, caller=lambda: 'w1:p2', matches=lambda: True)
+        refuses(self, 'upgrade_held', model.require_attachable, self.current(receipt=self.RECEIPT), *args,
+                caller=never, matches=never)
+        refuses(self, 'upgrade_held', model.require_attachable, self.current(), 'worker', *args[1:],
+                caller=never, matches=never)
+        refuses(self, 'upgrade_held', model.require_attachable, self.current(), *args,
+                caller=lambda: 'w1:p3', matches=never)
+        refuses(self, 'upgrade_held', model.require_attachable, self.current(), *args[:3], '/v', '/w', session,
+                caller=lambda: 'w1:p2', matches=never)
+        refuses(self, 'upgrade_held', model.require_attachable, self.current(), *args,
+                caller=lambda: 'w1:p2', matches=lambda: False)
+        self.assertEqual(model.upgrade_receipt(self.current(), session, 'i'),
+                         dict(upgrade_sha256=DIGEST, pane='w1:p2', session=session, instance='i', build='sha256:b'))
+
+    def test_plan(self):
+        model.require_native_owner(dict(session_id='s'))
+        refuses(self, 'upgrade_held', model.require_native_owner, dict(pane='w1:p1'))
+        model.require_upgrade_pin([dict(dispatch='/d')], '/d')
+        for history in ([], [dict(dispatch='/e')], [dict(dispatch='/d', handoff={})]):
+            with self.subTest(history=history):
+                refuses(self, 'upgrade_held', model.require_upgrade_pin, history, '/d')
+        model.require_original_host(dict(id=self.UUID), lambda: 'sha256:b', never)
+        model.require_original_host(dict(id=self.UUID, path='/f'), lambda: 'sha256:b', lambda: True)
+        refuses(self, 'upgrade_held', model.require_original_host, None, never, never)
+        refuses(self, 'upgrade_held', model.require_original_host, dict(id=self.UUID), lambda: 'unknown', never)
+        refuses(self, 'upgrade_held', model.require_original_host, dict(id='s'), lambda: 'sha256:b', never)
+        refuses(self, 'upgrade_held', model.require_original_host, dict(id=self.UUID, path='/f'), lambda: 'sha256:b',
+                lambda: False)
+        model.require_upgradable_delivery(dict(violations=[dict(code='outcome_missing')]))
+        for delivery in ({}, dict(violations=[], questions=[1]), dict(violations=[dict(code='effect_unknown')])):
+            with self.subTest(delivery=delivery):
+                refuses(self, 'upgrade_held', model.require_upgradable_delivery, delivery)
+
+    def test_action_choice(self):
+        received = self.current(receipt=self.RECEIPT)
+        self.assertEqual(model.upgrade_hold(self.current(sent=True), 'idle')[0], 'reconcile_prompt')
+        self.assertEqual(model.upgrade_hold(None, 'working')[0], 'wait')
+        self.assertEqual(model.upgrade_hold(None, 'blocked')[0], 'wait')
+        self.assertIsNone(model.upgrade_hold(received, 'idle'))
+        self.assertEqual(model.upgrade_action(None, 'idle', SETTLED, {})[0], 'stop_required')
+        self.assertEqual(model.upgrade_action(received, 'done', SETTLED, {}), ('prompt', None))
+        self.assertEqual(model.upgrade_action(None, 'missing', SETTLED, {}), ('resume', None))
+        self.assertEqual(model.upgrade_action(self.current(), 'missing', SETTLED, {'w1:p9': {}}), ('resume', None))
+        refuses(self, 'upgrade_held', model.upgrade_action, self.current(), 'missing', SETTLED, {'w1:p2': {}})
+        refuses(self, 'upgrade_held', model.upgrade_action, self.current(), 'idle', SETTLED, {})
+        model.require_prompt_target(received, 'w1:p2', 'idle', lambda: ('idle', 'w1:p2'))
+        refuses(self, 'upgrade_held', model.require_prompt_target, received, 'w1:p3', 'idle', never)
+        refuses(self, 'upgrade_held', model.require_prompt_target, received, 'w1:p2', 'idle', lambda: ('done', 'w1:p2'))
+        model.require_startup_pane('w1:p4', {'w1:p4': {}}, {}, lambda: True)
+        refuses(self, 'upgrade_held', model.require_startup_pane, 'w1:p4', {}, {}, never)
+        refuses(self, 'upgrade_held', model.require_startup_pane, 'w1:p4', {'w1:p4': {}}, {'w1:p4': {}}, never)
+        refuses(self, 'upgrade_held', model.require_startup_pane, 'w1:p4', {'w1:p4': {}}, {}, lambda: False)
+        self.assertEqual(model.upgrade_reservation(self.BINDING, 'sha256:c', dict(id='s'), 'w1:p4', None),
+                         ('', dict(self.BINDING, build='sha256:c', session=dict(id='s'), pane='w1:p4', previous=None)))
+        suffix, reservation = model.upgrade_reservation(self.BINDING, 'sha256:c', dict(id='s'), 'w1:p4', self.current())
+        self.assertEqual((suffix, reservation['previous']), ('.2', DIGEST))
 
 if __name__ == '__main__':
     unittest.main()

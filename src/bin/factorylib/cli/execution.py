@@ -13,8 +13,9 @@ from ._publication import receipt_bytes, verify_receipt
 from .._records import publish
 from ..core import Failure
 from ..delivery.assignment import (
-    EXECUTION_TERMINAL, check_closing_event, check_execution_claim, execution_binding, execution_closed, legacy_launch,
-    parse_execution_event, parse_launch_claim, read_dispatch, read_outcome, replayed, require_active, require_coordinator, require_execution,
+    EXECUTION_TERMINAL, check_closing_event, check_launch_claim, execution_binding, execution_closed, launch_identity,
+    legacy_launch, parse_execution_event, parse_launch_claim, read_dispatch, read_outcome, replayed, require_active,
+    require_coordinator, require_execution,
     require_execution_environment, require_pinned_launch, require_retirement, require_slot, require_ticket_handoff,
     require_transition, require_worktree, unmanaged_legacy,
 )
@@ -116,14 +117,19 @@ def _commitment(name, raw):
 def _load(dispatch):
     path = Path(dispatch + '.launch.json')
     raw = _read(path) if os.path.lexists(path) else None
-    claim = parse_launch_claim(raw) if raw is not None else {}
-    check_execution_claim(claim)
+    claim, original = {}, None
+    if raw is not None:
+        # Every claim proves its dispatch identity, legacy included (ADR-013).
+        claim, original = parse_launch_claim(raw), _read(dispatch)
+        fields, _ = read_dispatch(Path(dispatch), raw=original)
+        check_launch_claim(claim, launch_identity(dispatch, fields), ticket='orchestrator' in fields)
     events = {s: path for s in _EVENTS if os.path.lexists(path := _event(dispatch, s))}
     if legacy_launch(events, claim):
         return dict(dispatch=dispatch, state='legacy')
     saved = _read(events['reserved'])
-    original = _read(dispatch)
-    fields, _ = read_dispatch(Path(dispatch), raw=original)
+    if original is None:
+        original = _read(dispatch)
+        fields, _ = read_dispatch(Path(dispatch), raw=original)
     info = execution_binding(dispatch, fields, _digest(original), claim, _digest(raw), parse_execution_event(saved)['worktree'])
     if _encode(info).encode() != saved:
         raise Failure('execution_invalid', 'Reservation no longer matches original claim and dispatch')

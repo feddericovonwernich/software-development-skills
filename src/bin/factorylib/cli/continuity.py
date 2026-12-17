@@ -6,7 +6,11 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
-from ..delivery.assignment import implementation, incomplete, parse_continuation
+from ..delivery.assignment import (
+    continuation_peers, continuation_stop, incomplete, parse_continuation, published_worker, require_assigned_model,
+    require_continuable, require_delivery_authority, require_interrupted, require_original_approvals,
+    require_reconciled_owner, unattributed, unpublished_worker,
+)
 from . import _runtime
 from . import assignment
 from . import execution, journal
@@ -18,7 +22,9 @@ from ._publication import receipt_bytes
 from .._records import publish
 from ..core import Failure, component
 from ..delivery.schedule import parse_owner
-from ..delivery.ticket import delivery_state, effects_unknown, offers_wakes, ticket_handoff_state, ticket_state
+from ..delivery.ticket import (
+    delivery_state, effects_unknown, offers_wakes, ticket_claim, ticket_handoff_state, ticket_state,
+)
 from ..delivery.gate import read_round
 from .dispatch import _claim
 from .handoff import _REVIEWERS, _validate
@@ -92,34 +98,28 @@ def _worker(snapshot, item, entries, round_path, worktree):
             return dict(data, state='settled', publication='retired', never_launched=not claim and never_launched(entry))
         if _original_exists(outcome):
             metadata, digest = _validate(round_path, item['assignment'], item['attempt'])
-            accepted = 'outcome_sha256' in entry
-            if accepted and state != 'accepted':
-                raise Failure('continuity_original', 'Accepted handoff failed original validation')
             status = metadata.get('status', metadata.get('Status'))
-            data.update(state='settled', publication='accepted' if accepted else 'ready',
-                        outcome_status=status, action=None if accepted else 'validate_handoff')
-            if not accepted and data['execution_state'] not in ('legacy', 'released', 'retired'):
-                return dict(data, state='waiting', action='await_release')
-            if not accepted and status in ('COMPLETE', 'APPROVED', 'REQUEST_CHANGES') and runtime in _SETTLED:
+            state, publication, action, wake = published_worker(
+                state, 'outcome_sha256' in entry, status, data['execution_state'], runtime, _SETTLED)
+            data.update(state=state, publication=publication, outcome_status=status, action=action)
+            if wake:
                 raw = receipt_bytes(outcome)
                 if raw is not None:
                     _wake(data, str(outcome) + '.receipt.json', digest, _sha(raw))
             return data
-        if 'outcome_sha256' in entry:
-            raise Failure('continuity_original', 'Accepted outcome is missing')
-        partial = receipt_bytes(outcome) is not None
-        if not claim and (partial or state not in ('not_started', 'unclaimed')):
-            raise Failure('continuity_original', 'No matching launch claim for this state')
-        state = ('interrupted' if runtime in _SETTLED else runtime)
-        if state == 'missing' and not partial and data['execution_state'] == 'active' and session:
-            return dict(data, state=state, publication='missing', action='reconcile_absence')
-        if state in ('interrupted', 'missing') and not partial and premature_exit(entry):
-            return dict(data, state=state, publication='missing', action='reconcile_retirement')
-        if state == 'interrupted' and not partial and os.path.lexists(dispatch + '.continuity.continue.json'):
-            _stop_marker(Path(dispatch + '.continuity.continue.json'), _exit_binding(dispatch, item['outcome']))
-            return dict(data, state=state, publication='missing', action='reconcile_continuation')
-        return dict(data, state=state, publication='partial' if partial else 'missing',
-                    action='reconcile_publication' if state in ('interrupted', 'missing') else None)
+
+        def continued():
+            marker = Path(dispatch + '.continuity.continue.json')
+            if not os.path.lexists(marker):
+                return False
+            _stop_marker(marker, _exit_binding(dispatch, item['outcome']))
+            return True
+
+        state, publication, action = unpublished_worker(
+            'outcome_sha256' in entry, bool(claim), state, runtime, data['execution_state'], session, _SETTLED,
+            partial=lambda: receipt_bytes(outcome) is not None, premature_exit=lambda: premature_exit(entry),
+            continued=continued)
+        return dict(data, state=state, publication=publication, action=action)
     except (Failure, OSError) as exc:
         return dict(data, state='unknown', publication='invalid', reason=str(exc), action='inspect_ambiguous_publication')
 
@@ -202,9 +202,7 @@ def _ticket(snapshot, scope, entry, *, review_approvals=None):
     record, dispatch, outcome = (ticket[key] for key in ('record', 'dispatch', 'outcome'))
     data = {key: ticket[key] for key in ('ticket', 'attempt', 'assignment', 'record', 'dispatch', 'outcome')}
     claim = Path(dispatch + '.launch.json')
-    expected = {key: ticket[key] for key in ('dispatch', 'record', 'outcome', 'assignment', 'attempt', 'feedback')}
-    expected.update(name=ticket['orchestrator'], dispatch_sha256=ticket['sha256'])
-    claimed, uncertain = assignment._launch(dispatch, expected)
+    claimed, uncertain = assignment._launch(dispatch, ticket_claim(ticket, ticket['orchestrator'], ticket['sha256']))
     if uncertain:
         return dict(data, state='unknown', reason='Ambiguous ticket launch claim')
     if not claimed:
@@ -269,25 +267,15 @@ def _stop(args, worker):
     binding = _exit_binding(pin, worker['outcome'])
     first = Path(pin + '.continuity.continue.json')
     prior = _stop_marker(first, binding) if _original_exists(first) else None
-    if args.resumed is not None and args.stop is None:
-        raise Failure('continuity_held', 'Expected the session that resumed the assignment')
-    if args.stop is None or prior is not None and args.resumed is None:
-        # Observing a claim, even after a restart, does not prove that its turn ran.
-        action = 'reconcile_continuation' if prior is not None else 'continue_current_assignment'
+    marker, action = continuation_stop(
+        args.stop, args.resumed, None if prior is None else _sha(prior), worker,
+        lambda: os.path.lexists(worker['outcome']) or receipt_bytes(Path(worker['outcome'])) is not None)
+    if marker is None:
         return dict(worker, action=action, continuation=binding)
-    session, file = args.stop
-    host = worker['session']
-    if (worker['execution_state'] != 'active' or host.get('id') != session or host.get('path', file) != file
-            or os.path.lexists(worker['outcome']) or receipt_bytes(Path(worker['outcome'])) is not None):
-        raise Failure('continuity_held', 'Expected the active unpublished execution in its exact session')
-    if args.resumed is not None:
-        if prior is None or _sha(prior) != args.resumed:
-            raise Failure('continuity_held', 'Cannot identify the resumed continuation')
-        marker, action = Path(pin + '.continuity.exit.json'), 'reconcile_retirement'
-        text = prior.decode()
+    if marker == 'exit':
+        marker, text = Path(pin + '.continuity.exit.json'), prior.decode()
     else:
-        marker, action = first, 'continue_current_assignment'
-        text = json.dumps(binding, ensure_ascii=False, separators=(',', ':'))
+        marker, text = first, json.dumps(binding, ensure_ascii=False, separators=(',', ':'))
     # The CLI holds the execution fence and delivery lock. Never retry an uncertain send.
     publish(marker, text)
     return dict(worker, action=action, continuation=binding, stop_sha256=_sha(text.encode()))
@@ -303,8 +291,7 @@ def _continuation(args, snapshot):
     fields, paths, root = registered(args)
     pin = fields['dispatch']
     review = fields['role'] in _REVIEWERS
-    if not review and not implementation(fields):
-        raise Failure('continuity_held', 'Only implementation and review assignments can continue')
+    require_continuable(fields, review)
     with locked(root):
         opened = layout('open', args.record, '--worktree', args.root)
         review_approvals = set()
@@ -315,51 +302,21 @@ def _continuation(args, snapshot):
             scope = SimpleNamespace(root=Path(opened['planning_root']), run=opened['run'], ticket=opened['ticket'],
                                     factory_run=opened['factory_run'], attempt=history[-1]['attempt'], worktree=opened['worktree'])
             ticket = _ticket(snapshot, scope, history[-1], review_approvals=review_approvals)
-            if ticket.get('coordinator') not in (*_SETTLED, 'working') or 'delivery' not in ticket:
-                raise Failure('continuity_held', 'Reconcile the ticket owner first')
+            require_reconciled_owner(ticket, _SETTLED)
             delivery = ticket['delivery']
         else:
             delivery = _delivery(opened, snapshot, 'unknown')
         ledger, _ = read_round(Path(paths['round']))
         worker = next((w for w in delivery['workers'] if w['dispatch'] == pin), None)
-        if (delivery['state'] != 'attention' or not worker or worker['state'] != 'interrupted'
-                or worker['publication'] != 'missing'
-                or worker['action'] not in ('reconcile_publication', 'reconcile_continuation')
-                or {v['code'] for v in delivery['violations']} != {'outcome_missing'}):
-            raise Failure('continuity_held', 'Reconcile the original assignment and unresolved work')
-        # Independent seats in the same bound round may review concurrently, never
-        # another implementation writer, another attempt or an uncertain publication.
-        peers = {row['dispatch'] for row in ledger['assignments']
-                 if review and row['role'] in _REVIEWERS and row['role'] != fields['role']}
-        closed = []
-        active_peer = None
-        for other in delivery['workers']:
-            if other is worker:
-                continue
-            if other['publication'] in ('accepted', 'retired'):
-                closed.append(other)
-            elif not (other['dispatch'] in peers and other['publication'] in ('missing', 'ready')
-                      and other['state'] in ('unclaimed', 'working', 'interrupted', 'waiting', 'settled')
-                      and other.get('pane') != worker['pane']):
-                raise Failure('continuity_held', 'Reconcile the original assignment and unresolved work')
-            elif fields['role'] == 'fresh-b' and (other['runtime'] == 'working' or
-                    other['state'] == 'interrupted' and other['execution_state'] == 'active'):
-                if active_peer or other['execution_state'] != 'active':
-                    raise Failure('continuity_held', 'Reconcile the active contextual review execution')
-                active_peer = other
+        require_interrupted(delivery, worker)
+        closed, active_peer = continuation_peers(worker, delivery['workers'], ledger['assignments'], fields['role'], review)
         if active_peer:
-            # A retained session reports its current activity for every old launch.
-            # Attribute it only to the exact successor verified by the native chain.
             predecessors = require_active(opened, active_peer['dispatch'], approvals=review_approvals)
-            if active_peer['runtime'] == 'working':
-                closed = (w for w in closed if not (
-                    w['dispatch'] in predecessors and w['publication'] == 'accepted' and w['runtime'] == 'working'
-                    and w.get('instance') == 'live' and w['pane'] == active_peer['pane']
-                    and w['session']['id'] == active_peer['session'].get('id')))
+            closed = unattributed(closed, active_peer, predecessors)
         brief, _, _ = dispatch._active_brief(opened, ledger, paths['round'], fields['role'], fields['writer'], fields['prerequisite'])
         planning = brief.get('planning')
-        if (opened['factory_run'] and not planning or planning and read_note(Path(planning['path']))[0].get('status') != 'In Progress'):
-            raise Failure('continuity_held', 'Expected active delivery authority')
+        require_delivery_authority(opened['factory_run'], planning,
+                                   lambda: read_note(Path(planning['path']))[0].get('status'))
         if review:
             dispatch._review_packet(paths, root)
             if fields['role'] == 'contextual-a':
@@ -367,14 +324,13 @@ def _continuation(args, snapshot):
         else:
             if incomplete(_progress.observe(args.root, fields, [])):
                 raise Failure('continuity_held', 'Reconcile the write scope and protected inputs')
-            if fields['gate'] == 'code' and fields.get('approved_tests') != dispatch._implementation_inputs(opened, fields, paths['round'], brief):
-                raise Failure('continuity_held', 'Reconcile original test approvals')
+            require_original_approvals(
+                fields, lambda: dispatch._implementation_inputs(opened, fields, paths['round'], brief))
         from . import _reconcile
         if not _reconcile.closed(opened, closed, review_approvals):
             raise Failure('continuity_held', 'Reconcile other writers before continuing')
         with retry.dispatch_slot(root, fields['prerequisite'], fields['assignment'], fields['attempt'], pin, preparing=False) as model:
-            if fields.get('model') != model:
-                raise Failure('continuity_held', 'Reconcile the assigned model')
+            require_assigned_model(fields, model)
         return _stop(args, worker)
 
 

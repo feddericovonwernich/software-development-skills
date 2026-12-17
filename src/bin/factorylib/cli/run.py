@@ -173,7 +173,7 @@ def _brief_owner(opened, brief):
     name = component(owner['owner'])
     if opened['factory_run']:
         ticket = active_ticket(opened, owner)
-        require_brief_writer(opened, name, owner, os.environ, ticket['assignment'])
+        require_brief_writer(opened, name, owner, os.environ, ticket)
         execution.guard(owner['dispatch'])
     else:
         require_brief_writer(opened, name, owner, os.environ)

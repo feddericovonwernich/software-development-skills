@@ -13,12 +13,12 @@ from ..core import Failure, component, json_safe, result
 # REVIEW_SEATS, check_approval_evidence, contributes and plan_review stay importable here for review and gate.
 from ..delivery.assignment import (
     REVIEW_LANES, REVIEW_SEATS, SHA256, check_approval_evidence, check_evidence_list, check_evidence_reference,
-    check_verdict, check_verdict_evidence, contributes, plan_review, read_dispatch, read_outcome, read_validation,
+    check_verdict, check_verdict_evidence, check_writer_ledger, contributes, plan_review, read_dispatch, read_outcome,
+    read_validation,
     require_accepted_digest, require_attempt, require_attestation, require_complete_evidence, require_independent,
     require_latest_round, require_mutable_round, require_outcome_identity, require_outcome_status,
     require_production_history, require_producer_snapshot, require_seat, require_sha256, require_unfrozen_producer,
-    require_unreplaced, requires_production_history, slice_predecessor, test_correction, writer_conflict,
-    writer_ledger_valid,
+    requires_production_history, slice_predecessor, test_correction, writer_conflict,
 )
 from ..delivery.gate import VERDICTS, accepted_digests_valid, read_round, round_pinned, round_shape_valid
 from ..delivery.ticket import read_brief
@@ -148,7 +148,7 @@ def _validate(path, assignment, attempt, worktree=None):
         metadata, body = read_outcome(outcome, raw=raw)
         require_outcome_identity(metadata, identity)
         entry = next(item for item in fields['assignments'] if item.get('assignment') == assignment and item.get('attempt') == attempt)
-        require_accepted_digest(entry, digest)
+        require_accepted_digest(entry.get('outcome_sha256'), digest)
         status = metadata.get('status')
         require_outcome_status(status)
         brief, _ = read_brief(Path(opened['ticket_run']))
@@ -206,8 +206,7 @@ def writer_ledger(link, root, record):
     if path.resolve() != path or not path.is_relative_to(root):
         raise Failure('invalid_brief', 'Unsafe writer history')
     ledger, _ = read_round(path)
-    if not writer_ledger_valid(ledger, record):
-        raise Failure('invalid_round', 'Malformed writer history')
+    check_writer_ledger(ledger, record)
     return ledger
 
 
@@ -323,7 +322,7 @@ def accept(args):
         fields, body, _, _ = _round(path, args.root)
         item = next(item for item in fields['assignments'] if item.get('assignment') == args.assignment and item.get('attempt') == args.attempt)
         old = item.get('outcome_sha256')
-        require_unreplaced(old, digest)
+        require_accepted_digest(old, digest)
         if old is None:
             from .execution import require_closed
             require_closed(item['dispatch'])

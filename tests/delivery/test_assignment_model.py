@@ -203,10 +203,27 @@ class LaunchTest(ModelTest):
         with self.refused('invalid_assignment'):
             model.check_launch_identity({**ITEM, 'writer': None})
         claim = {'dispatch': '/d.md', 'outcome': '/o.md', 'assignment': 'a1', 'name': 'w1'}
-        model.check_launch_claim(claim, ITEM)
+        identity = model.launch_identity('/d.md', ITEM)
+        self.assertEqual(identity, claim)
+        self.assertEqual(model.launch_identity('/t.md', {'outcome': '/o.md', 'assignment': 'a1', 'orchestrator': 'o'})['name'], 'o')
+        model.check_launch_claim(claim, identity)
+        with self.refused('launch_claim_invalid', 'Malformed'):
+            model.check_launch_claim([], identity)
         for changed in ({'name': 'w2'}, {'state': 'unknown'}, {'status': 'unknown'}):
             with self.subTest(changed=changed), self.refused('launch_claim_invalid'):
-                model.check_launch_claim({**claim, **changed}, ITEM)
+                model.check_launch_claim({**claim, **changed}, identity)
+
+    def test_every_launch_claim_proves_its_identity(self):
+        # ADR-013: a legacy claim (no execution id) is checked as far as it carries identity. Only a legacy
+        # ticket claim may lack its assignment, which ticket claims never recorded before the protocol.
+        legacy = {'dispatch': '/d.md', 'outcome': '/o.md', 'name': 'w1'}
+        identity = model.launch_identity('/d.md', ITEM)
+        model.check_launch_claim(legacy, identity, ticket=True)
+        for claim, ticket in (({**legacy, 'name': 'other'}, True), ({**legacy, 'outcome': '/x.md'}, True),
+                              ({**legacy, 'assignment': 'a2'}, True), (legacy, False),
+                              ({**legacy, 'generation': 1}, True)):
+            with self.subTest(claim=claim, ticket=ticket), self.refused('launch_claim_invalid', 'differs'):
+                model.check_launch_claim(claim, identity, ticket=ticket)
 
     def test_a_settlement_matches_the_attempt_it_retires(self):
         never = {'never_launched': True, 'claim_sha256': None, 'dispatch_sha256': SHA, 'dispatch': '/d.md',
@@ -275,9 +292,10 @@ class LaunchTest(ModelTest):
             model.require_inactive_writer({'rejected_sha256': SHA}, True, 'b' * 64)
 
     def test_exclusive_writers(self):
-        model.check_writer_ledger({'record': 'r', 'assignments': []}, 'r')
-        with self.refused('invalid_round'):
-            model.check_writer_ledger({'record': 'other', 'assignments': []}, 'r')
+        ledger = {'record': 'r', 'round': 1, 'assignments': [], 'gate': 'code', 'scope': 'ticket'}
+        model.check_writer_ledger(ledger, 'r')
+        with self.refused('invalid_round', 'Malformed writer history'):
+            model.check_writer_ledger({**ledger, 'record': 'other'}, 'r')
         model.check_writer_entry({'role': 'author', 'prerequisite': 'p'})
         with self.refused('invalid_assignment'):
             model.check_writer_entry({'role': 'author'})
@@ -346,11 +364,6 @@ class ExecutionTest(ModelTest):
                 model.execution_binding('/d.md', DISPATCH_FIELDS, SHA, {**CLAIM, **changed}, 'b' * 64, '/w')
 
     def test_launch_protocol(self):
-        model.check_execution_claim({})
-        with self.refused('launch_claim_invalid'):
-            model.check_execution_claim([])
-        with self.refused('launch_claim_invalid'):
-            model.check_execution_claim({'status': 'unknown'})
         self.assertTrue(model.legacy_launch({}, {'dispatch': '/d.md'}))
         self.assertFalse(model.legacy_launch({'reserved': '/r'}, CLAIM))
         with self.refused('execution_invalid'):
@@ -602,16 +615,18 @@ class HandoffTest(ModelTest):
             model.check_verdict_evidence({**plan, 'scope': 'ticket'}, [])
 
     def test_outcome_checks(self):
+        self.assertTrue(model.orchestrated([{'owner': 'w0'}, {'owner': 'lead'}], 'lead'))
+        self.assertFalse(model.orchestrated([{'owner': 'lead'}], 'w1'))
         model.require_independent([{'owner': 'lead'}], 'w1')
         with self.refused('review_independence'):
             model.require_independent([{'owner': 'lead'}], 'lead')
         model.require_outcome_identity({'run': 'u', 'x': 1}, {'run': 'u'})
         with self.refused('outcome_identity'):
             model.require_outcome_identity({'run': 'v'}, {'run': 'u'})
-        model.require_accepted_digest({}, SHA)
-        model.require_accepted_digest({'outcome_sha256': SHA}, SHA)
-        with self.refused('outcome_digest', 'digest changed'):
-            model.require_accepted_digest({'outcome_sha256': 'b' * 64}, SHA)
+        model.require_accepted_digest(None, SHA)
+        model.require_accepted_digest(SHA, SHA)
+        with self.refused('outcome_digest', 'Accepted outcome digest changed'):
+            model.require_accepted_digest('b' * 64, SHA)
         model.require_outcome_status('BLOCKED')
         with self.refused('invalid_outcome'):
             model.require_outcome_status('PARTIAL')
@@ -621,9 +636,13 @@ class HandoffTest(ModelTest):
         self.assertTrue(model.contributes({'gate': 'final', 'scope': 'ticket'}, {'gate': 'code', 'scope': 'cumulative'}))
         self.assertFalse(model.contributes({'gate': 'tests', 'scope': 'ticket'}, {'gate': 'code', 'scope': 'ticket'}))
         ledger = {'record': 'r', 'round': 1, 'assignments': [{}], 'gate': 'code', 'scope': 'ticket'}
-        self.assertTrue(model.writer_ledger_valid(ledger, 'r'))
-        self.assertFalse(model.writer_ledger_valid(ledger, 's'))
-        self.assertFalse(model.writer_ledger_valid({**ledger, 'assignments': ['x']}, 'r'))
+        model.check_writer_ledger(ledger, 'r')
+        # ADR-013: the dispatch surface once accepted a ledger with only its record and list.
+        for changed in ({'record': 's'}, {'assignments': ['x']}, {'round': '1'}, {'gate': None}, {'scope': None}):
+            with self.subTest(changed=changed), self.refused('invalid_round', 'Malformed writer history'):
+                model.check_writer_ledger({**ledger, **changed}, 'r')
+        with self.refused('invalid_round'):
+            model.check_writer_ledger({'record': 'r', 'assignments': []}, 'r')
 
     def test_slice_predecessors(self):
         self.assertIsNone(model.slice_predecessor(['slice-01', 'slice-02'], 'slice-01'))
@@ -700,17 +719,131 @@ class HandoffTest(ModelTest):
             model.require_attestation('w2', None, 'w1', SHA)
         with self.refused('attestation_mismatch'):
             model.require_attestation('w1', 'b' * 64, 'w1', SHA)
-        model.require_unreplaced(None, SHA)
-        model.require_unreplaced(SHA, SHA)
-        with self.refused('outcome_digest', 'cannot be replaced'):
-            model.require_unreplaced('b' * 64, SHA)
+
+
+SETTLED = ('idle', 'done')
+
+
+def never():
+    raise AssertionError('observed although the decision did not need it')
+
+
+class ContinuityTest(ModelTest):
+    def test_published_worker(self):
+        self.assertEqual(model.published_worker('accepted', True, 'COMPLETE', 'released', 'idle', SETTLED),
+                         ('settled', 'accepted', None, False))
+        with self.refused('continuity_original', 'Accepted handoff'):
+            model.published_worker('submitted', True, 'COMPLETE', 'released', 'idle', SETTLED)
+        self.assertEqual(model.published_worker('submitted', False, 'COMPLETE', 'active', 'idle', SETTLED),
+                         ('waiting', 'ready', 'await_release', False))
+        self.assertEqual(model.published_worker('submitted', False, 'COMPLETE', 'legacy', 'idle', SETTLED),
+                         ('settled', 'ready', 'validate_handoff', True))
+        self.assertFalse(model.published_worker('submitted', False, 'BLOCKED', 'released', 'idle', SETTLED)[3])
+        self.assertFalse(model.published_worker('submitted', False, 'APPROVED', 'retired', 'working', SETTLED)[3])
+
+    def unpublished(self, *, accepted=False, claimed=True, launch='launched', runtime='idle', execution='active',
+                    session=None, partial=False, premature=never, continued=never):
+        return model.unpublished_worker(accepted, claimed, launch, runtime, execution, session, SETTLED,
+                                        partial=lambda: partial, premature_exit=premature, continued=continued)
+
+    def test_unpublished_worker(self):
+        with self.refused('continuity_original', 'Accepted outcome is missing'):
+            self.unpublished(accepted=True, partial=None)
+        with self.refused('continuity_original', 'No matching launch claim'):
+            self.unpublished(claimed=False)
+        self.assertEqual(self.unpublished(claimed=False, launch='not_started', runtime='unclaimed'),
+                         ('unclaimed', 'missing', None))
+        self.assertEqual(self.unpublished(runtime='missing', session={'id': 's'}),
+                         ('missing', 'missing', 'reconcile_absence'))
+        self.assertEqual(self.unpublished(premature=lambda: True), ('interrupted', 'missing', 'reconcile_retirement'))
+        self.assertEqual(self.unpublished(premature=lambda: False, continued=lambda: True),
+                         ('interrupted', 'missing', 'reconcile_continuation'))
+        self.assertEqual(self.unpublished(premature=lambda: False, continued=lambda: False),
+                         ('interrupted', 'missing', 'reconcile_publication'))
+        self.assertEqual(self.unpublished(partial=True), ('interrupted', 'partial', 'reconcile_publication'))
+        self.assertEqual(self.unpublished(runtime='working'), ('working', 'missing', None))
+
+    def test_continuation_stop(self):
+        worker = dict(execution_state='active', session={'id': 's', 'path': '/f'})
+        unpublished = lambda: False  # noqa: E731
+        with self.refused('continuity_held', 'resumed the assignment'):
+            model.continuation_stop(None, SHA, None, worker, never)
+        self.assertEqual(model.continuation_stop(None, None, None, worker, never), (None, 'continue_current_assignment'))
+        self.assertEqual(model.continuation_stop(('s', '/f'), None, SHA, worker, never), (None, 'reconcile_continuation'))
+        self.assertEqual(model.continuation_stop(('s', '/f'), None, None, worker, unpublished),
+                         ('continue', 'continue_current_assignment'))
+        self.assertEqual(model.continuation_stop(('s', '/f'), SHA, SHA, worker, unpublished), ('exit', 'reconcile_retirement'))
+        with self.refused('continuity_held', 'Cannot identify'):
+            model.continuation_stop(('s', '/f'), 'b' * 64, SHA, worker, unpublished)
+        for stop, changed, published in ((('t', '/f'), {}, False), (('s', '/g'), {}, False),
+                                         (('s', '/f'), {'execution_state': 'reserved'}, False), (('s', '/f'), {}, True)):
+            with self.subTest(stop=stop, changed=changed, published=published), \
+                    self.refused('continuity_held', 'exact session'):
+                model.continuation_stop(stop, None, None, {**worker, **changed}, lambda: published)
+
+    def test_continuation_requirements(self):
+        model.require_continuable({'role': 'author', 'gate': 'code'}, False)
+        model.require_continuable({'role': 'fresh-b', 'gate': 'code'}, True)
+        with self.refused('continuity_held', 'Only implementation'):
+            model.require_continuable({'role': 'author', 'gate': 'tests'}, False)
+        model.require_reconciled_owner({'coordinator': 'idle', 'delivery': {}}, SETTLED)
+        for ticket in ({'coordinator': 'missing', 'delivery': {}}, {'coordinator': 'working'}):
+            with self.subTest(ticket=ticket), self.refused('continuity_held', 'ticket owner'):
+                model.require_reconciled_owner(ticket, SETTLED)
+        worker = dict(state='interrupted', publication='missing', action='reconcile_publication')
+        delivery = dict(state='attention', violations=[{'code': 'outcome_missing'}])
+        model.require_interrupted(delivery, worker)
+        for changed, held in (({'state': 'idle'}, {}), ({}, {'publication': 'partial'}),
+                              ({'violations': []}, {}), ({}, {'action': 'reconcile_absence'})):
+            with self.subTest(changed=changed, held=held), self.refused('continuity_held'):
+                model.require_interrupted({**delivery, **changed}, {**worker, **held})
+        with self.refused('continuity_held'):
+            model.require_interrupted(delivery, None)
+        model.require_delivery_authority(None, None, never)
+        model.require_delivery_authority('/j', {'path': '/t.md'}, lambda: 'In Progress')
+        for factory_run, planning in (('/j', None), (None, {'path': '/t.md'})):
+            with self.subTest(factory_run=factory_run), self.refused('continuity_held', 'delivery authority'):
+                model.require_delivery_authority(factory_run, planning, lambda: 'Blocked')
+        model.require_original_approvals({'gate': 'tests'}, never)
+        model.require_original_approvals({'gate': 'code', 'approved_tests': [1]}, lambda: [1])
+        with self.refused('continuity_held', 'test approvals'):
+            model.require_original_approvals({'gate': 'code', 'approved_tests': [1]}, lambda: [2])
+        model.require_assigned_model({'model': 'm'}, 'm')
+        with self.refused('continuity_held', 'assigned model'):
+            model.require_assigned_model({'model': 'm'}, 'n')
+
+    def test_continuation_peers(self):
+        worker = dict(dispatch='/a', pane='w1:p1')
+        accepted = dict(dispatch='/c', publication='accepted')
+        peer = dict(dispatch='/b', publication='missing', state='interrupted', pane='w1:p2', runtime='idle',
+                    execution_state='active')
+        rows = [dict(dispatch='/a', role='fresh-b'), dict(dispatch='/b', role='contextual-a')]
+        closed, active = model.continuation_peers(worker, [worker, accepted, peer], rows, 'fresh-b', True)
+        self.assertEqual((closed, active), ([accepted], peer))
+        closed, active = model.continuation_peers(worker, [worker, accepted, dict(peer, state='settled')], rows,
+                                                  'fresh-b', True)
+        self.assertIsNone(active)
+        with self.refused('continuity_held', 'unresolved work'):
+            model.continuation_peers(worker, [worker, peer], rows, 'author', False)
+        with self.refused('continuity_held', 'unresolved work'):
+            model.continuation_peers(worker, [worker, dict(peer, pane='w1:p1')], rows, 'fresh-b', True)
+        with self.refused('continuity_held', 'contextual review'):
+            model.continuation_peers(worker, [worker, dict(peer, execution_state='reserved', runtime='working')], rows,
+                                     'fresh-b', True)
+        live = dict(accepted, runtime='working', instance='live', pane='w1:p2', session={'id': 's'})
+        working = dict(peer, runtime='working', session={'id': 's'})
+        idle = dict(accepted, runtime='idle')
+        self.assertEqual(list(model.unattributed([live, idle], working, {'/c'})), [idle])
+        self.assertEqual(list(model.unattributed([live], working, set())), [live])
+        self.assertEqual(model.unattributed([live], dict(working, runtime='idle'), {'/c'}), [live])
 
 
 class EvidenceAndFeedbackTest(ModelTest):
     def test_evidence_digests(self):
-        model.require_evidence_digest(SHA)
-        with self.refused('invalid_digest', '64 lowercase'):
-            model.require_evidence_digest('a' * 63)
+        # ADR-013: evidence and attested digests share one check and one message.
+        model.require_sha256(SHA)
+        with self.refused('invalid_digest', 'Digest must be a lowercase SHA-256'):
+            model.require_sha256('a' * 63)
 
     def test_sanitized_text(self):
         self.assertTrue(model.sanitized('Gate output was truncated'))

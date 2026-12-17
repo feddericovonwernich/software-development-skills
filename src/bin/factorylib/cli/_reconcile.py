@@ -10,7 +10,7 @@ from .._layout import layout
 from ..core import Failure
 from ..delivery.ticket import (
     classify_writer, handoff_entry, obstructed, owner_entry, read_brief, require_blocked_handoff,
-    require_transferable_delivery, transfer_action, writers_closed,
+    require_transferable_delivery, ticket_claim, transfer_action, writers_closed,
 )
 
 
@@ -51,9 +51,7 @@ def closed(opened, workers, review_approvals):
 def project(opened, entry, view):
     require_blocked_handoff(entry, lambda: continuity._questions(entry))
     dispatch = entry['dispatch']
-    expected = {key: entry[key] for key in ('dispatch', 'record', 'outcome', 'assignment', 'attempt', 'feedback', 'dispatch_sha256')}
-    expected['name'] = entry['orchestrator']
-    if assignment._launch(dispatch, expected) != (True, False):
+    if assignment._launch(dispatch, ticket_claim(entry, entry['orchestrator'], entry['dispatch_sha256'])) != (True, False):
         raise Failure('execution_held', 'Expected the original ticket launch')
     _runtime.require_inactive(view, opened['worktree'])
     runtime, _, session = _runtime.host(view, dispatch, entry['handoff']['claim_sha256'], opened['worktree'])

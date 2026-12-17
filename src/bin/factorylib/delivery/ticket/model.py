@@ -6,9 +6,10 @@ branch that needs them, so the command reads no more than before.
 """
 import hashlib
 import re
+from uuid import UUID
 
 from ...core import Failure, component
-from ..assignment import SAFE_STOPS, implementation, incomplete
+from ..assignment import SAFE_STOPS, implementation, incomplete, orchestrated
 from ..retry import attempt_settlement, partial_consumed
 
 
@@ -585,7 +586,7 @@ def validate_hold_events(events):
 def hold_evidence_path(relative, digest):
     """The run-relative evidence a resolution may cite: independent retained evidence, never the hold ledger."""
     if not isinstance(relative, str) or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
-        raise Failure("invalid_digest", "Evidence SHA-256 must be lowercase hexadecimal")
+        raise Failure("invalid_digest", "Digest must be a lowercase SHA-256")
     parts = relative.split("/")
     if (relative.startswith("/") or not relative or any(part in ("", ".", "..") for part in parts)
             or "evidence" not in parts[:-1] or parts[0] == "holds"):
@@ -789,6 +790,16 @@ def require_dispatch_pin(fields, run, ticket, attempt):
         raise Failure('dispatch_identity', 'Ticket dispatch identity does not match its pinned path')
 
 
+def ticket_claim(ticket, name, digest):
+    """The launch claim of a ticket attempt: its dispatch identity, attempt and feedback, its owner and digest (ADR-013).
+
+    The first reservation writes it; submission, blocking, continuity and reconciliation expect exactly it.
+    """
+    claim = {key: ticket[key] for key in ('dispatch', 'record', 'outcome', 'assignment', 'attempt', 'feedback')}
+    claim.update(name=name, dispatch_sha256=digest)
+    return claim
+
+
 def launch_claim(data, expected=None):
     """Whether a parsed launch claim is uncertain, or differs from the expected claim when one is given."""
     if not isinstance(data, dict) or data.get('state') == 'unknown' or data.get('status') == 'unknown':
@@ -806,11 +817,15 @@ def require_orchestrator_name(name):
         raise Failure('dispatch_identity', 'Expected a valid Herdr orchestrator name')
 
 
-def require_markdown(body, message):
-    """The body of a brief or handoff: nonempty Markdown without frontmatter or control characters."""
+def require_markdown(body, message, code='invalid_body'):
+    """A note body: nonempty Markdown without frontmatter or control characters (ADR-014).
+
+    The one rule for every note a ticket owner writes: the brief, the handoff, the verification
+    narrative and the blocked report. Each surface keeps its own failure code and message.
+    """
     content = body.lstrip('\ufeff \t\n')
     if not content.strip() or content.splitlines()[0].strip() == '---' or re.search(r'[\x00-\x08\x0b-\x1f\x7f]', body):
-        raise Failure('invalid_body', message)
+        raise Failure(code, message)
     return body
 
 
@@ -1009,14 +1024,26 @@ def require_assigned_closure(verified, record, link):
         raise Failure('invalid_report', 'Closure does not match the assigned report')
 
 
-def require_ticket_owner(ticket, owner, env):
-    """Refuse a submission unless the caller is the active ticket owner, assignment and attempt."""
-    if (ticket['sha256'] != owner['sha256'] or ticket['orchestrator'] != owner['owner']
+def require_owner_process(env, owner, ticket):
+    """Refuse a process that is not the active ticket owner (ADR-014).
+
+    The owner is the ticket orchestrator launched under the owner's name for the ticket's
+    assignment, the owner's attempt and the ticket's dispatch. A process launched for another
+    dispatch is not the owner; one whose environment names no dispatch is judged by the rest.
+    """
+    if (env.get('SOFTWARE_FACTORY_COMPONENT') != 'ticket_orchestrator'
             or env.get('SOFTWARE_FACTORY_WORKER_NAME') != owner['owner']
             or env.get('SOFTWARE_FACTORY_ASSIGNMENT_ID') != ticket['assignment']
             or env.get('SOFTWARE_FACTORY_ATTEMPT', '1') != str(owner['attempt'])
             or env.get('SOFTWARE_FACTORY_DISPATCH', ticket['dispatch']) != ticket['dispatch']):
         raise Failure('dispatch_identity', 'Expected the active ticket owner, assignment and attempt')
+
+
+def require_ticket_owner(ticket, owner, env):
+    """Refuse a submission unless the ticket is the owner's and the caller is its owner process."""
+    if ticket['sha256'] != owner['sha256'] or ticket['orchestrator'] != owner['owner']:
+        raise Failure('dispatch_identity', 'Expected the active ticket owner, assignment and attempt')
+    require_owner_process(env, owner, ticket)
 
 
 def require_report_fields(report, fields):
@@ -1160,17 +1187,14 @@ def require_independent(writer, owner, never_launched):
         raise Failure('review_independence', 'Replacement conflicts with an existing assignment')
 
 
-def require_brief_writer(opened, name, owner, env, assignment=None):
+def require_brief_writer(opened, name, owner, env, ticket=None):
     """Refuse a brief writer other than the run's owner: the active ticket owner, or the standalone owner.
 
-    assignment is the active ticket's assignment on a factory run.
+    ticket is the active ticket on a factory run, whose owner process `require_owner_process` decides.
     """
     role = env.get('SOFTWARE_FACTORY_COMPONENT')
     if opened['factory_run']:
-        if (role != 'ticket_orchestrator' or env.get('SOFTWARE_FACTORY_WORKER_NAME') != name
-                or env.get('SOFTWARE_FACTORY_ASSIGNMENT_ID') != assignment
-                or env.get('SOFTWARE_FACTORY_ATTEMPT', '1') != str(owner['attempt'])):
-            raise Failure('dispatch_identity', 'Expected the active ticket owner, assignment and attempt')
+        require_owner_process(env, dict(owner, owner=name), ticket)
     elif (role not in (None, 'factory_orchestrator')
           or env.get('SOFTWARE_FACTORY_WORKER_NAME') not in (None, '', name)
           or any(env.get('SOFTWARE_FACTORY_' + key) not in (None, '', opened[field])
@@ -1210,7 +1234,7 @@ def assignment_identity(item, dispatch, outcome):
 
 def owner_assigned(writer, history, never_launched):
     """Refuse a launched handoff assigned to one of the ticket's orchestrators."""
-    if any(writer == entry['owner'] for entry in history) and not never_launched():
+    if orchestrated(history, writer) and not never_launched():
         raise Failure('review_independence', 'Ticket orchestrator assigned to a handoff')
 
 
@@ -1793,9 +1817,8 @@ def require_closure_report(report, revision, checks, digest):
 
 
 def require_narrative(body):
-    """Refuse an empty verification narrative or one with frontmatter."""
-    if not body.strip() or body.lstrip('\ufeff \t\n').splitlines()[:1] == ['---']:
-        raise closure_failure('Supply a verification narrative without frontmatter')
+    """Refuse a verification narrative that is not a valid note body (`require_markdown`, ADR-014)."""
+    require_markdown(body, 'Supply a verification narrative without frontmatter', 'invalid_closure')
 
 
 def reuses_report(previous, digest, owner, links, rounds):
@@ -1803,3 +1826,166 @@ def reuses_report(previous, digest, owner, links, rounds):
     return bool(previous and previous.get('closure_sha256') == digest and previous['writer'] == owner['owner']
                 and previous['status'] == 'COMPLETE' and len(links) > owner['after_reports']
                 and links[-1]['after_rounds'] == rounds)
+
+
+# Upgrade: restarting the original ticket session on a new factory build (cli/upgrade.py).
+#
+# The upgrade history is a chain of startup reservations, each with an optional startup receipt and,
+# last, the one committed prompt. Runtime observations a command makes only on the branch that needs
+# them are callables, so it reads no more than before.
+
+def upgrade_held(reason):
+    """The Failure an upgrade that cannot proceed raises."""
+    return Failure('upgrade_held', reason)
+
+
+def check_upgrade_reservation(reservation, previous, binding, valid_pane):
+    """Refuse a startup reservation that does not follow `previous`, bind the execution, or name a build, session and pane.
+
+    `valid_pane(pane)` says whether a pane id is a Herdr pane.
+    """
+    if not (reservation.get('previous') == previous and binding.items() <= reservation.items()
+            and isinstance(reservation.get('build'), str) and reservation['build'].startswith('sha256:')
+            and isinstance(reservation.get('session'), dict) and reservation['session'].get('id')
+            and isinstance(reservation.get('pane'), str) and valid_pane(reservation['pane'])):
+        raise upgrade_held('Conflicting startup reservation')
+
+
+def check_upgrade_receipt(receipt, digest, reservation):
+    """Refuse a startup receipt that does not acknowledge its reservation's digest, pane, build and session."""
+    if not (receipt.get('upgrade_sha256') == digest and receipt.get('pane') == reservation['pane']
+            and receipt.get('build') == reservation.get('build') and receipt.get('instance')
+            and isinstance(receipt.get('session'), dict) and isinstance(receipt['session'].get('path'), str)
+            and reservation['session'].items() <= receipt['session'].items()):
+        raise upgrade_held('Conflicting startup receipt')
+
+
+def check_upgrade_prompt(remaining, receipt, receipt_sha256, prompt):
+    """Refuse a prompt that is not the last original, after a receipt, committing exactly that receipt.
+
+    `prompt()` reads the prompt record.
+    """
+    if not (not remaining and receipt and prompt() == {'started_sha256': receipt_sha256}):
+        raise upgrade_held('Conflicting or uncertain upgrade prompt')
+
+
+def require_current_build(reservation, build):
+    """Refuse an upgrade host reserved for another factory build than this one."""
+    if reservation['build'] != build:
+        raise upgrade_held('Upgrade host belongs to another factory build')
+
+
+def require_upgrade_host(current, token, instance):
+    """Refuse a process other than the acknowledged upgraded host: the prompted reservation and its instance."""
+    if (not current or not current.sent or current.digest != token
+            or current.receipt.get('instance') != instance):
+        raise Failure('execution_stale', 'Only the acknowledged upgraded ticket host may continue')
+
+
+def require_upgraded_session(pane, located, status, settled):
+    """Refuse an upgraded host whose pane is not the unique located session, settled or working."""
+    if pane != located or status not in (*settled, 'working'):
+        raise Failure('execution_stale', 'Reconcile the unique upgraded ticket session before continuing')
+
+
+def require_attachable(current, component_name, token, instance, root, worktree, session, *, caller, matches):
+    """Refuse attaching a startup host other than the reserved one, or a second time.
+
+    A startup receipt alone is not writer authority: the scheduler must still rediscover the host and
+    commit the single prompt. `caller()` is the calling pane; `matches()` whether the transcript is the session's.
+    """
+    if not (current and not current.receipt and component_name == 'ticket_orchestrator'
+            and current.digest == token and instance
+            and current.reservation['pane'] == caller() and root == worktree
+            and current.reservation['session'].items() <= session.items() and matches()):
+        raise upgrade_held('Wrong or duplicate upgraded native host')
+
+
+def upgrade_receipt(current, session, instance):
+    """The startup receipt an attached host publishes for its reservation."""
+    return dict(upgrade_sha256=current.digest, pane=current.reservation['pane'], session=session,
+                instance=instance, build=current.reservation['build'])
+
+
+def require_native_owner(owner):
+    """Refuse an upgrade scheduled by a pane-only owner rather than the native scheduling session."""
+    if not (owner.get('session_id') or owner.get('session')):
+        raise upgrade_held('Expected the native scheduling session, not a pane-only owner')
+
+
+def require_upgrade_pin(history, dispatch):
+    """Refuse upgrading a dispatch that is not the ticket's latest unaccepted journal pin."""
+    if not (history and history[-1].get('dispatch') == dispatch and 'handoff' not in history[-1]):
+        raise upgrade_held('Expected the latest unaccepted scheduling pin')
+
+
+def require_original_host(session, build, matches):
+    """Refuse an upgrade without the original launch host, an identified build and a matching OMP transcript.
+
+    `build()` is this factory's build; `matches()` says whether the session's recorded transcript is still
+    the session's.
+    """
+    if not (session and 'id' in session and build() != 'unknown'):
+        raise upgrade_held('Expected the original launch host and an identified factory build')
+    try:
+        valid = str(UUID(session['id'])) == session['id']
+    except ValueError:
+        valid = False
+    if not (valid and ('path' not in session or matches())):
+        raise upgrade_held('Missing or conflicting original OMP transcript')
+
+
+def upgrade_hold(current, status):
+    """What an upgrade does before reconciling the delivery: (action, reason), or None to go on."""
+    if current and current.sent:
+        return 'reconcile_prompt', 'Prompt committed, delivery uncertain; inspect the original session, never repeat it'
+    if status in ('working', 'blocked'):
+        return 'wait', 'Original session is still active'
+    return None
+
+
+def require_upgradable_delivery(delivery):
+    """Refuse an upgrade while the delivery has questions, or violations other than its missing outcome."""
+    if not (not delivery.get('questions') and 'violations' in delivery
+            and not any(v['code'] != 'outcome_missing' for v in delivery['violations'])):
+        raise upgrade_held('Reconcile the delivery originals, questions and effects')
+
+
+def upgrade_action(current, status, settled, panes):
+    """What an upgrade of a reconciled, inactive delivery does: (action, reason).
+
+    'stop_required' for an idle original never restarted, 'prompt' for an acknowledged startup, and
+    'resume' once the previous session and any pending startup are gone. `panes` are the live panes.
+    """
+    if not current and status in settled:
+        return 'stop_required', 'Have the operator stop only this verified idle session, then recheck'
+    if current and current.receipt and status in settled:
+        return 'prompt', None
+    if not (status == 'missing' and (not current or current.reservation['pane'] not in panes)):
+        raise upgrade_held('Cannot prove the previous session and any pending startup are gone')
+    return 'resume', None
+
+
+def require_prompt_target(current, pane, status, locate):
+    """Refuse prompting unless the acknowledged startup is the located session in its reserved pane.
+
+    `locate()` is the (status, pane) of the receipt's session.
+    """
+    if not (pane == current.receipt['pane'] and locate() == (status, pane)):
+        raise upgrade_held('Reconcile the changed upgraded session before prompting')
+
+
+def require_startup_pane(pane, panes, agents, shell_only):
+    """Refuse a startup pane that is not live, runs an agent, or holds more than a shell.
+
+    `shell_only()` says whether the pane holds only a shell.
+    """
+    if not (pane in panes and pane not in agents and shell_only()):
+        raise upgrade_held('Expected an unused startup pane')
+
+
+def upgrade_reservation(binding, build, session, pane, current):
+    """The next startup reservation and its file suffix: the first has none, later ones count up from 2."""
+    reservation = dict(binding, build=build, session=session, pane=pane,
+                       previous=current.digest if current else None)
+    return (f'.{current.index + 1}' if current else ''), reservation
