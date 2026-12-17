@@ -99,9 +99,6 @@ if [[ -n ${SOFTWARE_FACTORY_PARENT_BUILD:-} && $SOFTWARE_FACTORY_PARENT_BUILD !=
 fi
 export SOFTWARE_FACTORY_BUILD="$build" SOFTWARE_FACTORY_SOURCE_REVISION="$revision"
 export OTEL_RESOURCE_ATTRIBUTES="$OTEL_RESOURCE_ATTRIBUTES,software_factory.factory_build=$build,software_factory.source_revision=$revision"
-# Claude Code removes OTEL_* from its MCP servers' environment: the lane host, which exports the factory's spans,
-# gets the same attributes under the factory's name, and reads the endpoint and credentials from $config.
-export SOFTWARE_FACTORY_TRACE_RESOURCE="$OTEL_RESOURCE_ATTRIBUTES"
 
 # Arguments as the spawn tools pass them to any harness: --model, --session-id, --resume (an id or its
 # transcript) and --append-system-prompt, each as `--flag value` or `--flag=value`. Others pass through.
@@ -154,7 +151,9 @@ fresh=()
 if [[ $component == worker && ${SOFTWARE_FACTORY_REVIEW_MODE:-} == fresh && -n ${SOFTWARE_FACTORY_DISPATCH:-} ]]; then
     fresh=(--fresh-review)
 fi
-files=$("$root/bin/factory" runtime claude-lane "$lanes" --session-id "$session" "${fresh[@]}") ||
+# The lane host exports the factory's spans with the lane's resource attributes (ADR-031).
+files=$("$root/bin/factory" runtime claude-lane "$lanes" --session-id "$session" "${fresh[@]}" \
+    --trace-resource "$OTEL_RESOURCE_ATTRIBUTES") ||
     fail "$(jq -r '.violations[0].message // empty' <<< "$files" 2>/dev/null) (cannot write the lane's files)"
 option() { jq -er --arg key "$1" '.data[$key] | strings' <<< "$files" || fail "Missing lane $1"; }
 settings=$(option settings) && mcp=$(option mcp_config) && tools=$(option tools) &&

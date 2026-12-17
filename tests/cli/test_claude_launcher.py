@@ -116,12 +116,15 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(env['SOFTWARE_FACTORY_OWNER_SESSION_ID'], session)
         self.assertEqual(env['ENABLE_TOOL_SEARCH'], 'false')
         self.assertEqual(env['SOFTWARE_FACTORY_EXECUTION_PROTOCOL'], '1')
-        # The resource attributes are OMP's; the lane host gets them under the factory's name (ADR-031).
+        # The resource attributes are OMP's.
         self.assertEqual(env['OTEL_RESOURCE_ATTRIBUTES'], 'langfuse.trace.metadata.factory_run_id=' + 'a' * 32 +
                          ',software_factory.schema_version=1,software_factory.component=factory_orchestrator'
                          ',software_factory.factory_build=unknown,software_factory.source_revision=unknown')
-        self.assertEqual(env['SOFTWARE_FACTORY_TRACE_RESOURCE'], env['OTEL_RESOURCE_ATTRIBUTES'])
         settings, server = self.files(argv)
+        # Its lane host exports the factory's spans with them, in its own environment (ADR-031).
+        self.assertEqual(server['env'], {'SOFTWARE_FACTORY_TRACE_ENDPOINT': 'http://localhost:3037/api/public/otel/v1/traces',
+                                         'SOFTWARE_FACTORY_TRACE_HEADERS': 'Authorization=Basic%20c2VjcmV0,x-langfuse-ingestion-version=4',
+                                         'SOFTWARE_FACTORY_TRACE_RESOURCE': env['OTEL_RESOURCE_ATTRIBUTES']})
         self.assertEqual(sorted(settings['hooks']), ['PostToolUse', 'PreToolUse', 'SessionEnd', 'SessionStart', 'Stop',
                                                      'UserPromptSubmit'])
         self.assertEqual(server['args'][-2:], ['--wake', 'pane'])

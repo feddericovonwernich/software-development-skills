@@ -1,13 +1,10 @@
 // Trace export for a lane host that is not the harness's own process (ADR-031). On OMP the harness's
 // OpenTelemetry SDK exports the factory's spans; a Claude Code lane host has none, so it installs this one:
-// OTLP/HTTP JSON to the endpoint and headers of the factory's telemetry configuration, with the resource
-// attributes the launcher built. Claude Code removes every OTEL_* variable from its MCP servers' environment,
-// so the launcher hands the attributes over as SOFTWARE_FACTORY_TRACE_RESOURCE, and the host reads the
-// configuration file itself: the credentials never enter an environment the agent's commands see. Each tool
+// OTLP/HTTP JSON to the endpoint and headers of the factory's telemetry configuration, with the lane's resource
+// attributes. Claude Code removes every OTEL_* variable from its MCP servers' environment, so the CLI writes
+// them into the lane host's own environment (`factory runtime claude-lane --trace-resource`) as
+// SOFTWARE_FACTORY_TRACE_ENDPOINT, _HEADERS and _RESOURCE, which no shell command of the agent sees. Each tool
 // call runs in a span of its own, the active span the spawn tools hand to the lanes they launch.
-import { lstatSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { context, SpanKind, trace } from '@opentelemetry/api';
 import type { AttributeValue, Context, HrTime } from '@opentelemetry/api';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
@@ -82,34 +79,16 @@ export function otlpExporter(endpoint: string, headers: Record<string, string>, 
   };
 }
 
-export const ENDPOINT = 'http://localhost:3037/api/public/otel/v1/traces';
-
-// The trace endpoint and headers of the factory's telemetry configuration, held to the checks the launchers make.
-export function telemetryConfig(path: string): { endpoint: string; headers: Record<string, string> } {
-  const stat = lstatSync(path);
-  if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o777) !== 0o600) throw new Error('Telemetry configuration unavailable or invalid');
-  const values = new Map(readFileSync(path, 'utf8').split('\n').flatMap(line => {
-    // As the launchers source it: `export` is optional, and a value may be quoted.
-    const match = /^(?:export\s+)?(OTEL_EXPORTER_OTLP_TRACES_(?:ENDPOINT|HEADERS))=(['"]?)(\S+?)\2$/.exec(line.trim());
-    return match ? [[match[1]!, match[3]!] as const] : [];
-  }));
-  const endpoint = values.get('OTEL_EXPORTER_OTLP_TRACES_ENDPOINT');
-  const headers = pairs(values.get('OTEL_EXPORTER_OTLP_TRACES_HEADERS'));
-  if (endpoint !== ENDPOINT || !/^Basic [A-Za-z0-9+/]+={0,2}$/.test(headers.Authorization ?? '') ||
-      headers['x-langfuse-ingestion-version'] !== '4') throw new Error('Telemetry configuration unavailable or invalid');
-  return { endpoint, headers };
-}
-
-// Installs the exporting tracer provider when the launcher handed over the lane's resource attributes. Returns the
+// Installs the exporting tracer provider when the CLI configured the lane host's export. Returns the
 // host's stop: `close` ends what the lane holds open, then the spans still being sent are awaited. Claude Code
 // interrupts, then terminates, its MCP servers when it exits, so either signal stops the host the same way.
-// Without the attributes the factory's spans stay no-ops, as before, and the host keeps the default signals.
+// Without it the factory's spans stay no-ops, as before, and the host keeps the default signals.
 export function installTraceExport(close: () => Promise<void>, env: Record<string, string | undefined> = process.env):
   (() => Promise<void>) | undefined {
-  const attributes = env.SOFTWARE_FACTORY_TRACE_RESOURCE;
-  if (!attributes) return undefined;
-  const { endpoint, headers } = telemetryConfig(join(env.XDG_STATE_HOME || join(homedir(), '.local/state'), 'software-factory/telemetry.env'));
-  const exporter = otlpExporter(endpoint, headers, { ...pairs(attributes), 'service.name': SERVICE });
+  const endpoint = env.SOFTWARE_FACTORY_TRACE_ENDPOINT;
+  if (!endpoint) return undefined;
+  const exporter = otlpExporter(endpoint, pairs(env.SOFTWARE_FACTORY_TRACE_HEADERS),
+    { ...pairs(env.SOFTWARE_FACTORY_TRACE_RESOURCE), 'service.name': SERVICE });
   const provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter })] });
   if (!trace.setGlobalTracerProvider(provider)) throw new Error('Could not install the lane host trace export');
   context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());

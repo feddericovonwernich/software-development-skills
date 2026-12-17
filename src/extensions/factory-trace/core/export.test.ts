@@ -1,14 +1,12 @@
 // The lane host's trace export (ADR-031): what a Claude Code lane host sends Langfuse for the factory's spans.
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { context, isSpanContextValid, trace } from '@opentelemetry/api';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
-import { ENDPOINT, inToolSpan, installTraceExport, otlpExporter, pairs, SERVICE, telemetryConfig } from './export';
+import { inToolSpan, installTraceExport, otlpExporter, pairs, SERVICE } from './export';
 
 const RUN = 'c1a0de5a0000400080000000000c1a0d';
+const ENDPOINT = 'http://localhost:3037/api/public/otel/v1/traces';
 const RESOURCE = `langfuse.trace.metadata.factory_run_id=${RUN},software_factory.component=worker,software_factory.assignment_id=a-1,` +
   'software_factory.attempt=1,langfuse.trace.metadata.ticket_id=T%201';
 const HEADERS = 'Authorization=Basic%20c2VjcmV0,x-langfuse-ingestion-version=4';
@@ -22,33 +20,11 @@ afterEach(() => {
   }
 });
 
-function config(content: string, mode = 0o600) {
-  const state = mkdtempSync(join(tmpdir(), 'lane-export-'));
-  mkdirSync(join(state, 'software-factory'));
-  const path = join(state, 'software-factory/telemetry.env');
-  writeFileSync(path, content);
-  chmodSync(path, mode);
-  return { state, path };
-}
-const valid = `export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=${ENDPOINT}\nexport OTEL_EXPORTER_OTLP_TRACES_HEADERS=${HEADERS}\n` +
-  'export OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf\n';
-
 test('environment pairs are split on commas and percent-decoded', () => {
   expect(pairs(RESOURCE)).toEqual({ 'langfuse.trace.metadata.factory_run_id': RUN, 'software_factory.component': 'worker',
     'software_factory.assignment_id': 'a-1', 'software_factory.attempt': '1', 'langfuse.trace.metadata.ticket_id': 'T 1' });
   expect(pairs(HEADERS)).toEqual({ Authorization: 'Basic c2VjcmV0', 'x-langfuse-ingestion-version': '4' });
   expect(pairs(undefined)).toEqual({});
-});
-
-test('the configuration is read only from a private file naming the local Langfuse', () => {
-  expect(telemetryConfig(config(valid).path)).toEqual({ endpoint: ENDPOINT,
-    headers: { Authorization: 'Basic c2VjcmV0', 'x-langfuse-ingestion-version': '4' } });
-  const quoted = valid.replace(/^export (\w+)=(.*)$/gm, "$1='$2'");
-  expect(telemetryConfig(config(quoted).path).endpoint).toBe(ENDPOINT);
-  for (const [content, mode] of [[valid, 0o644], [valid.replace('3037', '3038'), 0o600],
-    [valid.replace(',x-langfuse-ingestion-version=4', ''), 0o600], [valid.replace('Basic%20', 'Bearer%20'), 0o600]] as const) {
-    expect(() => telemetryConfig(config(content, mode).path)).toThrow('Telemetry configuration unavailable or invalid');
-  }
 });
 
 test('a finished span is sent as OTLP/HTTP JSON with the lane resource and the configured headers', async () => {
@@ -83,26 +59,27 @@ test('a finished span is sent as OTLP/HTTP JSON with the lane resource and the c
   ]);
 });
 
-test('a lane host exports only when the launcher handed over its resource attributes', async () => {
-  const { state } = config(valid);
-  expect(installTraceExport(async () => {}, { XDG_STATE_HOME: state })).toBeUndefined();
-  expect(() => installTraceExport(async () => {}, { XDG_STATE_HOME: config(valid, 0o644).state, SOFTWARE_FACTORY_TRACE_RESOURCE: RESOURCE }))
-    .toThrow('Telemetry configuration unavailable or invalid');
+test('a lane host exports only where the CLI configured its export, with its resource attributes', async () => {
+  expect(installTraceExport(async () => {}, { SOFTWARE_FACTORY_TRACE_RESOURCE: RESOURCE })).toBeUndefined();
+  expect(process.listeners('SIGTERM')).toEqual(before.SIGTERM);
   const posted: string[] = [];
-  spyOn(globalThis, 'fetch').mockImplementation((async (_url: string, init: { body: string }) => {
-    posted.push(init.body); return new Response('{}');
+  spyOn(globalThis, 'fetch').mockImplementation((async (url: string, init: { body: string; headers: Record<string, string> }) => {
+    posted.push(url, init.headers.Authorization!, init.body); return new Response('{}');
   }) as unknown as typeof fetch);
   const closed: string[] = [];
   let open: ReturnType<ReturnType<typeof trace.getTracer>['startSpan']> | undefined;
-  const stop = installTraceExport(async () => { closed.push('close'); open?.end(); }, { XDG_STATE_HOME: state, SOFTWARE_FACTORY_TRACE_RESOURCE: RESOURCE })!;
+  const stop = installTraceExport(async () => { closed.push('close'); open?.end(); }, {
+    SOFTWARE_FACTORY_TRACE_ENDPOINT: ENDPOINT, SOFTWARE_FACTORY_TRACE_HEADERS: HEADERS, SOFTWARE_FACTORY_TRACE_RESOURCE: RESOURCE })!;
   expect(process.listeners('SIGTERM').length).toBe(before.SIGTERM.length + 1);
   expect(process.listeners('SIGINT').length).toBe(before.SIGINT.length + 1);
   // A span the lane still holds open when the host stops is ended by its close, then sent before the host exits.
   open = trace.getTracer('@software-factory/worker').startSpan('factory.assignment');
   await Promise.all([stop(), stop()]);
   expect(closed).toEqual(['close']);
-  expect(posted).toHaveLength(1);
-  expect(JSON.parse(posted[0]!).resourceSpans[0].scopeSpans[0].spans[0].name).toBe('factory.assignment');
+  expect(posted.slice(0, 2)).toEqual([ENDPOINT, 'Basic c2VjcmV0']);
+  const body = JSON.parse(posted[2]!).resourceSpans[0];
+  expect(body.scopeSpans[0].spans[0].name).toBe('factory.assignment');
+  expect(body.resource.attributes).toContainEqual({ key: 'software_factory.assignment_id', value: { stringValue: 'a-1' } });
 });
 
 test('a tool call runs in its own active GenAI tool span, which records a failure', async () => {

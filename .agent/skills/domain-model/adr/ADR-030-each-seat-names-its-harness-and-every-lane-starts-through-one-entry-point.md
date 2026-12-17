@@ -56,7 +56,7 @@ Chosen: **B**. The spawn tools, the ticket spawn, the upgrade resume and `start-
 
 `src/bin/software-factory-claude` mirrors `software-factory-omp`:
 - **The same pins.** The resource attributes, the run, component, assignment, attempt, workflow and ticket checks, and the refusal of a changed factory build or source revision.
-- **Telemetry off.** Inherited OTLP exporters are unset, the OpenTelemetry SDK and Claude Code's own telemetry are off, until EP-054 maps Claude Code's spans.
+- **Telemetry off.** Inherited OTLP exporters are unset, the OpenTelemetry SDK and Claude Code's own telemetry are off, until EP-054 maps Claude Code's spans. [ADR-031](ADR-031-claude-code-lanes-trace-through-claude-code-s-spans-and-their-lane-host.md) turns them on.
 - **Identity.** `SOFTWARE_FACTORY_HARNESS=claude`, `SOFTWARE_FACTORY_STARTUP_MODEL=anthropic/<id>`. A fresh launch gets `--session-id <uuid>`, its own or a fresh one; `--resume` takes the id or its transcript path. A factory orchestrator also gets `SOFTWARE_FACTORY_OWNER_SESSION_ID=<id>`, because a hook cannot set the environment Claude Code's shell commands see, and on Claude Code the launch names the session (ADR-027).
 - **The lane's files.** The CLI writes them (`factory runtime claude-lane`, ADR-029) in `$XDG_RUNTIME_DIR/software-factory-lanes`, or the state directory, so the socket path fits.
 - **Every flag, every time.** Claude Code restores none of them on `--resume`:
@@ -118,4 +118,4 @@ Chosen: **B**, for orchestrators. The decision stays in the core and CLI: the sa
 - Limit: environment changes the native tools make in their own process do not reach Claude Code's `Bash`. The launcher exports what shell commands need (the owner session id).
 - Limit: `TodoWrite` is named but not offered by this Claude Code build.
 - Limit: the plugin and flag names are observed behaviour of Claude Code 2.1.352. A new built-in plugin that brings tools would reach lanes until it is turned off here.
-- Follow-up (EP-054): Claude Code's own spans, and trace export for its lanes.
+- Follow-up (EP-054): Claude Code's own spans, and trace export for its lanes: [ADR-031](ADR-031-claude-code-lanes-trace-through-claude-code-s-spans-and-their-lane-host.md).
