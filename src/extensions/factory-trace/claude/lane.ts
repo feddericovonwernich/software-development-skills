@@ -97,6 +97,18 @@ export function claudeLane(options: LaneOptions) {
     renameSync(partial, options.receipt);
   }
 
+  // Claude Code has no hook for /rewind: it keeps the session and transcript and forks the conversation, which the
+  // transcript shows once the next message is written. A message the lane saw on the branch that is no longer on it
+  // is a rewind, which the core sees as OMP's session tree navigation (ADR-029). Compaction restarts the chain and is
+  // no rewind: its session start takes a new baseline.
+  let tip: Set<string> | undefined;
+  function forked(): boolean {
+    const ids = new Set(branch(current?.file).map(entry => entry.id).filter((id): id is string => !!id));
+    const lost = !!tip && [...tip].some(id => !ids.has(id));
+    tip = ids;
+    return lost;
+  }
+
   const shown = (notes: string[], output: Output = {}) => notes.length ? { ...output, ...message(notes.join('\n')) } : output;
 
   // One Claude Code hook event, answered with Claude Code's hook output.
@@ -106,7 +118,9 @@ export function claudeLane(options: LaneOptions) {
     observe(input);
     const notes: string[] = [];
     const ctx = hookContext(input, notes);
-    if (switched) await run('sessionSwitch', {}, ctx, notes);
+    if (switched) { tip = undefined; await run('sessionSwitch', {}, ctx, notes); }
+    if (event === 'SessionStart') { tip = undefined; forked(); }
+    else if (started && !ended && event !== 'SessionEnd' && forked()) await run('sessionTree', {}, ctx, notes);
     switch (event) {
       case 'SessionStart': {
         receipt(input);

@@ -183,3 +183,33 @@ test("a shell's cd never moves the lane's working directory, so the factory root
   await handle('PreToolUse', { ...sample('PreToolUse'), cwd: '/work/lane/.software-factory/skills/sdlc-orchestrator' });
   expect(cwds).toEqual(['/work/lane', '/work/lane']);
 });
+
+// Recorded live in #130: /rewind fires no hook and keeps the session and transcript; the next message forks the chain.
+test('a rewind, seen as a fork of the transcript, reaches the core as session tree navigation once; compaction does not', async () => {
+  const { host, handle, dir } = lane();
+  const seen: string[] = [];
+  host.on('sessionTree', (() => { seen.push('tree'); }) as never);
+  const file = join(dir, 'transcript.jsonl');
+  const user = (uuid: string, parentUuid: string | null, text: string) =>
+    ({ type: 'user', uuid, parentUuid, message: { role: 'user', content: text } });
+  const said = (uuid: string, parentUuid: string, text: string) =>
+    ({ type: 'assistant', uuid, parentUuid, message: { role: 'assistant', content: [{ type: 'text', text }] } });
+  const write = (...rows: object[]) => writeFileSync(file, rows.map(row => JSON.stringify(row)).join('\n') + '\n');
+  const at = (name: string, extra: Record<string, unknown> = {}) => ({ ...sample(name), transcript_path: file, ...extra });
+  const one = [user('u1', null, 'one'), said('a1', 'u1', 'one')];
+  const two = [...one, user('u2', 'a1', 'two'), said('a2', 'u2', 'two')];
+  write(...two);
+  await handle('SessionStart', at('SessionStart'));
+  await handle('PreToolUse', at('PreToolUse'));
+  expect(seen).toEqual([]);
+  // /rewind to before "two", then "three": appended, with the parent "two" had.
+  write(...two, user('u3', 'a1', 'three'));
+  await handle('PreToolUse', at('PreToolUse'));
+  await handle('PreToolUse', at('PreToolUse'));
+  expect(seen).toEqual(['tree']);
+  // Compaction restarts the chain at its boundary; its session start takes a new baseline.
+  write(...two, user('u3', 'a1', 'three'), user('c1', null, 'summary'), said('c2', 'c1', 'go on'));
+  await handle('SessionStart', at('SessionStart', { source: 'compact' }));
+  await handle('PreToolUse', at('PreToolUse'));
+  expect(seen).toEqual(['tree']);
+});
