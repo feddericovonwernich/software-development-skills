@@ -8,25 +8,16 @@ import re
 import stat
 
 from ..core import Failure, load_note
+from ..delivery.assignment import disposition_of, implementation, incomplete, progress_decision, validate_progress
 from ..integrations.git import git, in_scope, paths
 
 
 _NOISE = ('.git', '.sdlc', '.software-factory', '.omp', '.agents')
-_DISPOSITIONS = ('COMPLETE', 'PARTIAL', 'IMPEDIMENT', 'NO_PROGRESS')
-_SAFE_STOPS = ('access', 'authorization', 'uncertain_effects', 'conflicting_requirements')
-_CATEGORIES = ('missing_input', 'invalid_input', 'environment', 'dependency',
-               *_SAFE_STOPS, 'capability', 'unknown', 'missing_deliverable')
-_IMPEDIMENT_FIELDS = ('category', 'operation', 'observation', 'impact', 'resolution')
-_HANDOFFS = ('dependency_repair', 'resource_limit', 'authorized_pause')
 # A conservative churn check, not a substitute for reviewing the changed behavior.
 _C_STYLE = ('.c', '.cc', '.cpp', '.h', '.hpp', '.js', '.jsx', '.mjs', '.ts', '.tsx', '.java', '.go', '.rs')
 _C_TRIVIA = re.compile(rb'''("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)'''
                        rb'''|(?<!\S)//.*|/\*.*?\*/|\s+''')
 _EMPTY = hashlib.sha256(b'').hexdigest()
-
-
-def implementation(fields):
-    return fields['role'] in ('author', 'fixer') and fields['gate'] in ('code', 'final')
 
 
 def _product(name):
@@ -252,92 +243,8 @@ def observe(root, dispatch, evidence, publication_inputs=()):
     return progress
 
 
-def _impediment(fields):
-    if 'impediment' not in fields:
-        return None
-    value = fields['impediment']
-    if (not isinstance(value, dict) or value.keys() != set(_IMPEDIMENT_FIELDS)
-            or any(not isinstance(text, str) or not text.strip() for text in value.values())
-            or value['category'] not in _CATEGORIES):
-        raise Failure('invalid_impediment', 'Supply a valid category, operation, observation, impact and resolution')
-    return {key: value[key].strip() for key in _IMPEDIMENT_FIELDS}
-
-
-def _substantiated(impediment, evidence):
-    if not impediment:
-        return False
-    category = impediment['category']
-    return category in _SAFE_STOPS or bool(evidence and category not in ('unknown', 'missing_deliverable'))
-
-
-def _incomplete(progress):
-    inputs = progress['protected_inputs']
-    return (progress.get('error') or progress['outside_scope'] or inputs['changed_paths']
-            or not inputs['retained_intact'])
-
-
-def _stale_proof(dispatch, evidence):
-    excluded = dispatch.get('fresh_after_repair')
-    return excluded is not None and not any(e.get('sha256') not in excluded for e in evidence)
-
-
-def _needs_change(dispatch, evidence):
-    if not implementation(dispatch):
-        return False
-    recheck = dispatch.get('recheck')
-    if not recheck:
-        return True
-    # Old dispatches kept the exclusion set on the recheck itself.
-    excluded = recheck.get('exclude', dispatch.get('fresh_after_repair', ()))
-    return not any(e.get('sha256') not in excluded for e in evidence)
-
-
-def _require_eligible(tree, dispatch, fields, disposition, impediment, progress, evidence, sources):
-    from ..handoffs._publication import execution_proof
-
-    def reject(reason):
-        raise Failure('continuation_required', 'Continue the current assignment. ' + reason)
-
-    if disposition == 'IMPEDIMENT':
-        if not _substantiated(impediment, evidence):
-            reject('Describe a concrete impediment and retain diagnostics, or report an explicit unsuccessful attempt.')
-        if impediment['category'] in _SAFE_STOPS:
-            return
-    if disposition == 'NO_PROGRESS' and 'disposition' not in fields:
-        reject('Report NO_PROGRESS explicitly with diagnostic evidence.')
-    if disposition == 'PARTIAL':
-        handoff = fields.get('handoff')
-        if (not isinstance(handoff, dict) or handoff.keys() != {'category', 'reason'}
-                or handoff['category'] not in _HANDOFFS or not isinstance(handoff['reason'], str)
-                or len(handoff['reason'].split()) < 2):
-            reject('PARTIAL requires a concrete handoff: dependency_repair, resource_limit or authorized_pause.')
-    advance = disposition in ('COMPLETE', 'PARTIAL')
-    if advance:
-        if _incomplete(progress):
-            reject('Restore approved inputs and resolve changes outside the checkpoint scope.')
-        if disposition == 'PARTIAL' or not dispatch.get('recheck') or progress['changed_paths']:
-            excluded = dispatch.get('milestone_exclude', {})
-            if not any(pair['before'] != pair['after'] and pair['after'] not in excluded.get(name, ())
-                       for name, pair in progress['fingerprints'].items()):
-                reject('Make a substantive scoped product change, not a cosmetic edit or reversion.')
-    proof = execution_proof(tree, dispatch, evidence, progress, sources, fresh=advance)
-    if not proof:
-        reject('Retain fresh execution output in scratch_dir, separate from source and outcome text.' if advance
-               else 'Retain diagnostic evidence in scratch_dir, separate from source and outcome text.')
-    progress['execution_proof'] = proof
-
-
 def publish_fields(tree, dispatch, fields, sources=()):
-    status = fields.get('status')
-    impediment = _impediment(fields)
-    disposition = fields.get('disposition', 'COMPLETE' if status == 'COMPLETE' else
-                             'IMPEDIMENT' if impediment else 'NO_PROGRESS')
-    if disposition not in _DISPOSITIONS or status != ('COMPLETE' if disposition == 'COMPLETE' else 'BLOCKED'):
-        raise Failure('invalid_outcome', 'Status and assignment disposition conflict')
-    if impediment and disposition != 'IMPEDIMENT':
-        raise Failure('invalid_impediment', 'Report impediments with the IMPEDIMENT disposition')
-    if 'handoff' in fields and disposition != 'PARTIAL':
-        raise Failure('invalid_outcome', 'Handoff is only valid for PARTIAL')
+    requested = disposition_of(fields)
     evidence = fields.get('evidence', [])
     if not isinstance(evidence, list):
         raise Failure('invalid_evidence', 'Evidence must be a list of retained references')
@@ -361,20 +268,13 @@ def publish_fields(tree, dispatch, fields, sources=()):
             if _product(name):
                 publication_inputs.add(name)
     progress = observe(tree, dispatch, refs, sorted(publication_inputs))
-    changed = bool(progress['changed_paths'])
-    if disposition == 'COMPLETE' and progress['outside_scope']:
-        raise Failure('outside_scope', 'Completion cannot include changes outside the assigned write scope')
-    if dispatch.get('persistence'):
-        _require_eligible(tree, dispatch, fields, disposition, impediment, progress, evidence, sources)
-    else:
-        requires_change = _needs_change(dispatch, refs)
-        if disposition == 'IMPEDIMENT' and not _substantiated(impediment, evidence):
-            disposition = 'NO_PROGRESS'
-        elif disposition == 'COMPLETE' and (_stale_proof(dispatch, refs) or requires_change and not changed or
-                                           'progress_baseline' in dispatch and _incomplete(progress)):
-            disposition = 'PARTIAL' if changed else 'NO_PROGRESS'
-        elif disposition == 'PARTIAL' and not (changed or evidence and not requires_change):
-            disposition = 'NO_PROGRESS'
+
+    def proof(fresh):
+        from ..handoffs._publication import execution_proof
+        return execution_proof(tree, dispatch, evidence, progress, sources, fresh=fresh)
+
+    disposition = progress_decision(dispatch, fields, requested, progress, evidence, refs, proof)
+    impediment = requested[1]
     fields.update(disposition=disposition, status='COMPLETE' if disposition == 'COMPLETE' else 'BLOCKED',
                   progress=progress)
     if impediment:
@@ -382,24 +282,9 @@ def publish_fields(tree, dispatch, fields, sources=()):
 
 
 def validate(tree, dispatch, outcome, accepted):
-    disposition = outcome.get('disposition')
-    if disposition is None and 'progress_baseline' not in dispatch:
-        return  # Historical originals predate progress capture; retain their existing gates.
-    if disposition not in _DISPOSITIONS or outcome['status'] != ('COMPLETE' if disposition == 'COMPLETE' else 'BLOCKED'):
-        raise Failure('invalid_outcome', 'Status and assignment disposition conflict')
-    if disposition == 'IMPEDIMENT' and not _substantiated(_impediment(outcome), outcome.get('evidence')):
-        raise Failure('invalid_impediment', 'Impediment is not substantiated')
-    if disposition != 'COMPLETE' and not (dispatch.get('persistence') and disposition == 'PARTIAL'):
+    if not validate_progress(dispatch, outcome) or accepted:
         return
-    if 'progress_baseline' not in dispatch:
-        if implementation(dispatch):
-            raise Failure('invalid_progress', 'Implementation has no dispatch baseline')
-        return
-    progress = outcome.get('progress', {})
-    if (_incomplete(progress) or _stale_proof(dispatch, outcome['evidence'])
-            or _needs_change(dispatch, outcome['evidence']) and not progress['changed_paths']):
-        raise Failure('invalid_progress', 'Completion lacks clean scoped progress')
-    if not accepted:
-        current = observe(tree, dispatch, outcome['evidence'], progress['publication_inputs'])
-        if _incomplete(current) or progress['changed_paths'] != current['changed_paths']:
-            raise Failure('progress_mismatch', 'Worktree progress changed since submission')
+    progress = outcome['progress']
+    current = observe(tree, dispatch, outcome['evidence'], progress['publication_inputs'])
+    if incomplete(current) or progress['changed_paths'] != current['changed_paths']:
+        raise Failure('progress_mismatch', 'Worktree progress changed since submission')

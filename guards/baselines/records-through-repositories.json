@@ -1,8 +1,8 @@
 {
+  "src/bin/factorylib/cli/assignment.py": 16,
   "src/bin/factorylib/delivery/_approval.py": 3,
   "src/bin/factorylib/delivery/_authority.py": 2,
   "src/bin/factorylib/delivery/_durable.py": 1,
-  "src/bin/factorylib/delivery/assignment.py": 16,
   "src/bin/factorylib/delivery/dispatch.py": 10,
   "src/bin/factorylib/delivery/execution.py": 10,
   "src/bin/factorylib/delivery/journal.py": 4,

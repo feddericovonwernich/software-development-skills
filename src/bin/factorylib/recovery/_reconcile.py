@@ -3,7 +3,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from ..integrations import _runtime
-from ..delivery import assignment, execution, journal
+from ..cli import assignment
+from ..delivery import execution, journal
 from . import continuity
 from .._layout import layout
 from ..core import Failure, load_note

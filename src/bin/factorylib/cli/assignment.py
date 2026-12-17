@@ -8,11 +8,11 @@ import re
 import subprocess
 from types import SimpleNamespace
 
-from . import execution
+from ..delivery import execution
 from .._layout import layout
 from ..core import Failure, component, load_note, result
 from ..handoffs.handoff import validate_one
-from .run import resume_check
+from ..delivery.run import resume_check
 
 
 def _factory_paths(factory_run, run, ticket, attempt=1):
@@ -149,11 +149,11 @@ def _repository(path, branch=None):
 def prepare_ticket(args):
     """Publish the first assignment from the selected, validated planning ticket."""
     import os
-    from . import schedule
+    from ..delivery import schedule
     from ..planning import ticket
     from ..handoffs.artifact import _read_body
     from .._records import render
-    from .round import publish_or_recover
+    from ..delivery.round import publish_or_recover
 
     factory_run = str(schedule.require_owner(args.root))
     run = component(os.environ.get('SOFTWARE_FACTORY_RUN_ID'))
@@ -199,10 +199,10 @@ def _handoff_body(path):
 
 
 def _prepare_replacement(args):
-    from . import schedule
+    from ..delivery import schedule
     from .._records import render
     from ..handoffs.artifact import _read_json
-    from .round import locked, publish_or_recover
+    from ..delivery.round import locked, publish_or_recover
 
     saved = _read_json(args.reconciliation)
     prior = saved.get('data') if isinstance(saved, dict) else None
@@ -256,7 +256,7 @@ def _prepare_replacement(args):
 def inspect_ticket(args, *, draft_fields=None):
     ticket = _inspect_ticket(args, draft_fields=draft_fields)
     if getattr(args, 'launch', False):
-        from .journal import _check_launch
+        from ..delivery.journal import _check_launch
         _check_launch(ticket)
     if args.attempt > 1:
         from ..planning.ticket import planning_requirements
@@ -284,8 +284,8 @@ def inspect_ticket(args, *, draft_fields=None):
 def reserve_ticket(args):
     """Claim a checked native launch under the same ownership lock as recovery decisions."""
     import os
-    from . import schedule
-    from .journal import _check_launch
+    from ..delivery import schedule
+    from ..delivery.journal import _check_launch
 
     ticket = inspect_ticket(args)
     planning = Path(ticket['planning_root'])
@@ -322,7 +322,7 @@ def _inspect_ticket(args, *, draft_fields=None, locked_owner=None):
         if _repository(str(args.root)) != _repository(str(planning)):
             raise Failure('dispatch_identity', 'Launch only from the planning checkout or a linked worktree')
     if getattr(args, 'launch', False):
-        from .schedule import require_owner
+        from ..delivery.schedule import require_owner
         owned = locked_owner['factory_run'] if locked_owner else str(require_owner(planning))
         if owned != factory_run:
             raise Failure('schedule_owner', 'Launch requires ownership of this factory run')
@@ -384,7 +384,7 @@ def owner_record(opened, attempt, after_reports, *, historical=False):
     if ticket['record'] != opened['record']:
         raise Failure('dispatch_identity', 'Assignment does not own this delivery locator')
     if not historical:
-        from .journal import _check_launch
+        from ..delivery.journal import _check_launch
         _check_launch(ticket)
     return {'attempt': attempt, 'owner': ticket['orchestrator'], 'after_reports': after_reports,
             'dispatch': ticket['dispatch'], 'sha256': ticket['sha256']}
@@ -598,7 +598,7 @@ def _submit_ticket(args):
     import os
     from ..handoffs._blocked import _fields
     from .._records import publish, render
-    from .round import locked
+    from ..delivery.round import locked
 
     env = os.environ
     if env.get('SOFTWARE_FACTORY_COMPONENT') != 'ticket_orchestrator':

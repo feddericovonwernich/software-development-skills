@@ -202,7 +202,8 @@ def capture(args, data):
     """Capture published coordination originals only; never walk scratch or delivery trees."""
     if args.domain not in ('schedule', 'journal', 'assignment', 'question', 'ticket', 'run', 'hold'):
         return
-    from . import assignment, run, schedule
+    from ..cli import assignment
+    from . import run, schedule
     from ..recovery import hold
     from ..planning import question, ticket
     from ..handoffs._blocked import block_ticket

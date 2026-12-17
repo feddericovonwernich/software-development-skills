@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import assignment
+from ..cli import assignment
 from ..handoffs._blocked import _fields, validate_blocked_link
 from .._layout import layout
 from .._records import render

@@ -10,7 +10,7 @@ from ..delivery import _approval, _durable
 from ..integrations import _runtime
 from .._layout import layout
 from ..recovery._reset import _digest, _encode
-from ..delivery.assignment import ownership
+from ..cli.assignment import ownership
 from ..core import Failure, load_note
 from ..delivery.round import locked
 from ..delivery.schedule import _ownership

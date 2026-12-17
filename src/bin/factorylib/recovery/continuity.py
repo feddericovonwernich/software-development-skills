@@ -6,8 +6,10 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
+from ..delivery.assignment import implementation, incomplete
 from ..integrations import _runtime
-from ..delivery import assignment, execution, journal
+from ..cli import assignment
+from ..delivery import execution, journal
 from ..planning import question
 from ..integrations._runtime import SETTLED as _SETTLED
 from .._layout import _helper, layout, validation_pass
@@ -313,7 +315,7 @@ def _continuation(args, snapshot):
     fields, paths, root = registered(args)
     pin = fields['dispatch']
     review = fields['role'] in _REVIEWERS
-    if not review and not _progress.implementation(fields):
+    if not review and not implementation(fields):
         raise Failure('continuity_held', 'Only implementation and review assignments can continue')
     with locked(root):
         opened = layout('open', args.record, '--worktree', args.root)
@@ -375,7 +377,7 @@ def _continuation(args, snapshot):
             if fields['role'] == 'contextual-a':
                 require_active(opened, pin, approvals=review_approvals)
         else:
-            if _progress._incomplete(_progress.observe(args.root, fields, [])):
+            if incomplete(_progress.observe(args.root, fields, [])):
                 raise Failure('continuity_held', 'Reconcile the write scope and protected inputs')
             if fields['gate'] == 'code' and fields.get('approved_tests') != dispatch._implementation_inputs(opened, fields, paths['round'], brief):
                 raise Failure('continuity_held', 'Reconcile original test approvals')

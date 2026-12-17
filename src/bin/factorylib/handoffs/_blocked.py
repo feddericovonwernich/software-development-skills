@@ -8,7 +8,7 @@ from ..delivery import execution
 from .._layout import layout
 from .._records import render
 from .artifact import _publish_report, _read_body, _read_evidence, _report_name, current_report, require_linked_report
-from ..delivery.assignment import _current_scope, _inspect_ticket, _launch, ownership
+from ..cli.assignment import _current_scope, _inspect_ticket, _launch, ownership
 from ..core import Failure, load_note, result
 from .evidence import _reject_symlinks
 from ..delivery.round import locked, publish_or_recover, validate_history

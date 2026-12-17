@@ -285,7 +285,7 @@ def _change(args):
             if any(opened[k] != info[k] for k in ('run', 'ticket')) or os.path.lexists(dispatch + '.settled.md'):
                 raise Failure('execution_stale', 'Launch does not match the pinned delivery')
             if info['role'] == 'ticket_orchestrator':
-                from .assignment import _repository
+                from ..cli.assignment import _repository
                 fields, _ = load_note(Path(dispatch))
                 if (fields['factory_run'] != opened['factory_run'] or
                         _repository(opened['worktree'], fields['branch']) != _repository(fields['repository'])):

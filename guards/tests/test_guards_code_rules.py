@@ -279,9 +279,10 @@ class BoundaryRulesTest(unittest.TestCase):
 
     def test_aggregate_privacy(self):
         module = self.lib / 'planning/project.py'
-        module.write_text(module.read_text() + '\nfrom ..delivery.run import inspect_run\n')
-        self.assertEqual(self.ratchet('aggregate-privacy'), [])
-        module.write_text(module.read_text() + 'from ..delivery._durable import _read\n')
+        module.write_text(module.read_text() + '\nfrom ..delivery.run import inspect_run\nfrom .._layout import layout\n')
+        self.assertEqual(self.ratchet('aggregate-privacy'), [])  # the kernel's _ modules are its API
+        module.write_text(module.read_text() + 'from ..delivery._durable import _read\n'
+                          'def later():\n    from ..delivery._durable import _read\n')
         found = self.ratchet('aggregate-privacy')
         self.assertEqual({path for path, _ in found}, {'src/bin/factorylib/planning/project.py'})
         self.assertIn('delivery/_durable.py', found[0][1])

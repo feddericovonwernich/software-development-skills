@@ -11,7 +11,7 @@ import stat
 import subprocess
 
 from .._layout import _helper, layout, validation_pass
-from .assignment import blocked_resume
+from ..cli.assignment import blocked_resume
 from ..core import Failure, component, result
 
 

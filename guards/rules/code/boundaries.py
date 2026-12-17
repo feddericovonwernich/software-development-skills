@@ -24,7 +24,7 @@ RANKS = {
     'delivery/ticket': 5,
     'delivery/schedule': 6,
     'runtime': 7,
-    'commands': 9,
+    'cli': 9,
 }
 # Packages that predate the model. They rank as application code until they dissolve.
 LEGACY_RANK = 8
@@ -88,7 +88,9 @@ def import_crossings(context):
                 if target == source:
                     continue
                 shown = module.relative_to(lib).as_posix() + (f':{name}' if name else '')
-                if module.stem.startswith('_') and module.stem != '__init__' or (name or '').startswith('_'):
+                # The kernel's modules keep their historical _ names (ADR-002); they are its API, not internals.
+                if (module.stem.startswith('_') and module.stem != '__init__' and target != KERNEL
+                        or (name or '').startswith('_')):
                     yield 'aggregate-privacy', path, node.lineno, f'imports {shown}, private to {target}'
                 elif target.startswith('delivery/') and module.name != '__init__.py':
                     yield 'aggregate-privacy', path, node.lineno, (
@@ -141,11 +143,19 @@ def _baseline(context, rule_id):
     return json.loads(path.read_text()) if path.is_file() else {}
 
 
+def _key(rule_id, path, line, message):
+    # An import crossing is a dependency: the same name imported again in the file is the same crossing.
+    # Every other crossing is a site of its own.
+    return (path, message) if SOURCES[rule_id] is import_crossings else (path, line, message)
+
+
 def ratchet(rule_id, source):
     def check(context):
         found = defaultdict(list)
+        seen = set()
         for rid, path, line, message in source(context):
-            if rid == rule_id:
+            if rid == rule_id and _key(rule_id, path, line, message) not in seen:
+                seen.add(_key(rule_id, path, line, message))
                 found[path.relative_to(context.root).as_posix()].append((path, line, message))
         allowed = _baseline(context, rule_id)
         for name in sorted(set(found) | set(allowed)):
@@ -161,8 +171,8 @@ def ratchet(rule_id, source):
 
 
 def counts(context, rule_id, source):
-    found = Counter(path.relative_to(context.root).as_posix()
-                    for rid, path, _, _ in source(context) if rid == rule_id)
+    keys = {_key(rule_id, path, line, message) for rid, path, line, message in source(context) if rid == rule_id}
+    found = Counter(key[0].relative_to(context.root).as_posix() for key in keys)
     return dict(sorted(found.items()))
 
 

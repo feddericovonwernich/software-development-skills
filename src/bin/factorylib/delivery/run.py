@@ -93,7 +93,7 @@ def init(args):
     else:
         options = []
         if args.factory_run:
-            from .assignment import inspect_ticket
+            from ..cli.assignment import inspect_ticket
             from .journal import _check_launch, _open
             index = Path(args.factory_run).absolute()
             options = ['--factory-run', str(index)]
@@ -115,7 +115,7 @@ def init(args):
         raise Failure('invalid_layout', 'Planning root differs from the delivery pin')
     history = []
     if data['factory_run']:
-        from .assignment import _dispatches, owner_record
+        from ..cli.assignment import _dispatches, owner_record
         first = Path(layout('factory', args.run, args.ticket, data['factory_run'])['dispatch'])
         if first.is_file() and first.read_bytes().startswith(b'---'):
             attempts = _dispatches(data['factory_run'], args.run, args.ticket)
@@ -141,7 +141,7 @@ def init(args):
 
 def handover(args):
     from ..handoffs.artifact import current_report
-    from .assignment import _dispatches, owner_record, ownership
+    from ..cli.assignment import _dispatches, owner_record, ownership
     from ..handoffs.handoff import writer_ledger
     opened = layout('open', args.record, '--worktree', args.root)
     path = Path(opened['ticket_run'])
@@ -186,7 +186,7 @@ def handover(args):
 
 
 def _brief_owner(opened, brief):
-    from .assignment import active_ticket, ownership
+    from ..cli.assignment import active_ticket, ownership
     owner = ownership(opened, brief)[-1]
     name = component(owner['owner'])
     env = os.environ
@@ -307,7 +307,7 @@ def resume_check(args):
     fields, _ = load_note(brief)
     frozen = validate_history(fields)
     check_planning(opened, fields)
-    from .assignment import ownership
+    from ..cli.assignment import ownership
     history = ownership(opened, fields)
     latest, prior, ledgers = {}, {}, {}
     accepted = {}
