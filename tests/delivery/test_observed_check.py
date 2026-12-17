@@ -1,9 +1,12 @@
 """VF-122: a check counts only when the factory observed it run (ADR-023, #71 EP-046)."""
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
+from unittest.mock import patch
 
+from support.execution import authority
 from support.handoff import metadata
 from support.observed_check import JUNIT, ObservedCheckFixture
 
@@ -32,6 +35,19 @@ class ObservedCheckTest(ObservedCheckFixture):
         self.assertIn(second['sha256'], proof)
         self.assertNotIn(first['sha256'], proof)
         self.assertTrue({e['sha256'] for e in second['evidence']} <= {e['sha256'] for e in outcome['evidence']})
+
+    def test_a_managed_worker_runs_its_check_inside_its_own_fence(self):
+        # The command is fenced on the worker's dispatch; publishing the receipt fences it again, never waiting on itself.
+        with patch.dict(os.environ, SOFTWARE_FACTORY_EXECUTION_PROTOCOL='1', SOFTWARE_FACTORY_COMPONENT='factory_orchestrator'):
+            launch = self.prepare(1, '--steps', self.plan(), '--check', self.check())
+        self.product.write_text('def count(runs): return len(runs)\n')
+        worker = dict(authority(launch), SOFTWARE_FACTORY_EXECUTION_PROTOCOL='1', SOFTWARE_FACTORY_COMPONENT='worker',
+                      SOFTWARE_FACTORY_ASSIGNMENT_ID=self.assignment, SOFTWARE_FACTORY_WORKER_NAME=self.writer)
+        with patch.dict(os.environ, worker):
+            self.call('execution', 'activate', self.dispatch)
+            self.assertTrue(self.run_check()['passed'])
+            self.call('assignment', 'complete', self.dispatch, '--body', self.body, '--evidence', self.log)
+        self.assertEqual(metadata(self.original)['disposition'], 'COMPLETE')
 
     def test_authored_copied_and_renamed_evidence_never_proves(self):
         self.storage()

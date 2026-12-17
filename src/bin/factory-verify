@@ -70,7 +70,7 @@ def execute(args, run):
     scenario = ex.SCENARIOS[m['scenario']]
     kinds = {e['kind'] for e in history}
     lifecycle = (scenario in (ex.legacy, ex.dispute) or m['scenario'] in ex.executions.SCENARIOS
-                 or m['scenario'] in ex.review_recovery.SCENARIOS)
+                 or m['scenario'] in ex.review_recovery.SCENARIOS or m['scenario'] in ex.retained.SCENARIOS)
     journal_bound = lifecycle or scenario in (ex.incremental, ex.reset)
     action = args.action
     if action == 'inspect':
@@ -149,7 +149,8 @@ def execute(args, run):
         pin = {}
         if journal_bound:
             pin['journal_sha256'] = _journal_digest(project, m['id'])
-        if scenario in (ex.legacy, ex.dispute) or m['scenario'] in ex.review_recovery.HISTORICAL:
+        if (scenario in (ex.legacy, ex.dispute) or m['scenario'] in ex.review_recovery.HISTORICAL
+                or m['scenario'] in ex.retained.SCENARIOS):
             result = scenario.accept(run, checkout)
         else:
             result = acceptance.accept(run, scenario, checkout)

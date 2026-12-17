@@ -141,7 +141,7 @@ def launch(run, manifest, *, restart=False):
     session = str(uuid4() if restart else UUID(hex=run_id))
     reset = manifest.get('scenario') in ('reset', 'upgrade', 'upgrade-complex')
     # Owner decisions and native upgrade authorization require an independent planning transcript.
-    external = reset or manifest.get('scenario') in ('restart', 'review-upgrade')
+    external = reset or manifest.get('scenario') in ('restart', 'review-upgrade', 'retained-upgrade')
     sessions = (Path(tempfile.mkdtemp(prefix=f'vf-owner-{run_id}-')) if external
                 else root / 'verification-sessions' / run_id)
     if sessions.resolve() != sessions:
