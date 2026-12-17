@@ -348,13 +348,13 @@ class BoundaryRulesTest(unittest.TestCase):
 
     def test_pure_models(self):
         self.assertEqual(self.crossings('pure-models'), [])
-        model = self.lib / 'delivery/ticket/model.py'
+        model = self.lib / 'delivery/ticket/model/holds.py'
         original = model.read_text()
-        model.write_text(original + '\nfrom pathlib import Path\nfrom .records import read_brief\n'
+        model.write_text(original + '\nfrom pathlib import Path\nfrom ..records import read_brief\n'
                                     'def stamp(p):\n    return Path(p).read_text()\n')
         self.assertEqual(sorted(m.split(' ')[0] for _, m in self.crossings('pure-models')),
                          ['pathlib', 'read_text()', 'records'])
-        model.write_text(original + '\nimport re\nfrom ...core import Failure\n')
+        model.write_text(original + '\nimport re\nfrom ....core import Failure\n')
         self.assertEqual(self.crossings('pure-models'), [])  # pure helpers and the kernel's Failure are fine
 
     def test_a_model_package_belongs_to_its_aggregate(self):

@@ -30,7 +30,7 @@ A later `BLOCKED` report may still supersede a closure, for example when the rep
 
 ## Decision
 
-TicketDelivery's `closed(report, links, rounds)` in `delivery/ticket/model.py` decides it. The ticket is closed when its current report is `COMPLETE`, carries a `closure_sha256` and was published after the last round.
+TicketDelivery's `closed(report, links, rounds)` in `delivery/ticket/model/closure.py` decides it. The ticket is closed when its current report is `COMPLETE`, carries a `closure_sha256` and was published after the last round.
 
 `objective inspect` returns `closed`. When it is true, every objective has `actions: []` and `canBlock: false`. `require_blockable` and publication are unchanged.
 
