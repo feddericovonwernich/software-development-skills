@@ -220,12 +220,13 @@ class Delivery:
         dispatch = self.dispatch = launch['dispatch']
         fields = delivery.note(dispatch)
         pane = f'wOffline:pTicket{number}'
-        host = dict(id=f'offline-{number}-{uuid4()}', pane=pane, workspace='wOffline',
+        # A real OMP session id: the upgrade path refuses a host whose session is not a UUID.
+        host = dict(id=str(uuid4()), pane=pane, workspace='wOffline',
                     dispatch_sha256=delivery.digest(dispatch), claim_sha256=delivery.digest(dispatch + '.launch.json'))
         if self.sessions is not None:
             folder = self.sessions / f'ticket-{number}'
             folder.mkdir(mode=0o700)
-            session = folder / f'{uuid4()}.jsonl'
+            session = folder / f"{host['id']}.jsonl"
             session.write_text(json.dumps(dict(type='session', version=3, id=host['id'], cwd=str(self.tree),
                                                synthetic=True)) + '\n')
             host['path'] = str(session)

@@ -14,6 +14,10 @@ from verification.exercise import build
 from verification.fixtures import legacy_fixture, retained_fixture
 from verification.fixtures.retained_delivery import TESTS
 from verification.scenarios import legacy, retained
+from support.cli import FACTORY
+
+sys.path.insert(0, str(FACTORY.parent))
+from factorylib.delivery.ticket import require_original_host  # noqa: E402
 
 
 def worktree_head(tree):
@@ -108,3 +112,6 @@ class RetainedFixtureTest(unittest.TestCase):
         tree = Path(pin['checkout'])
         self.assertEqual(delivery.factory(tree, 'execution', 'inspect', pin['dispatch'])['state'], 'active')
         self.assertFalse(Path(pin['question']).with_name('answer-01.md').exists())
+        # The upgrade path must accept the owner's original host: a session id that is not a UUID is held.
+        host = json.loads(Path(pin['dispatch'] + '.launch.host.json').read_text())
+        require_original_host(host, lambda: 'sha256:candidate', lambda: True)
