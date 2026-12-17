@@ -8,6 +8,7 @@ from uuid import UUID
 
 from . import _approval, _durable, execution, journal, schedule
 from . import _runtime
+from .. import runtime
 from . import continuity
 from .._records import producer
 from ..core import Failure
@@ -69,7 +70,7 @@ def _history(info):
         _require(reservation.get('previous') == previous and binding.items() <= reservation.items()
                  and isinstance(reservation.get('build'), str) and reservation['build'].startswith('sha256:')
                  and isinstance(reservation.get('session'), dict) and reservation['session'].get('id')
-                 and isinstance(reservation.get('pane'), str) and _runtime._PANE.fullmatch(reservation['pane']),
+                 and isinstance(reservation.get('pane'), str) and runtime.PANE.fullmatch(reservation['pane']),
                  'Conflicting startup reservation')
         started = Path(prefix + '.started.json')
         receipt = receipt_sha = None
@@ -107,9 +108,9 @@ def guard(info):
             or current.receipt.get('instance') != os.environ.get('SOFTWARE_FACTORY_UPGRADE_INSTANCE')):
         raise Failure('execution_stale', 'Only the acknowledged upgraded ticket host may continue')
     _current_build(current)
-    pane = _runtime.caller()
-    status, located = _runtime.locate(_runtime.snapshot(), current.receipt['pane'], current.receipt['session'], info['worktree'])
-    if pane != located or status not in (*_runtime.SETTLED, 'working'):
+    pane = runtime.caller()
+    status, located = runtime.locate(runtime.snapshot(), current.receipt['pane'], current.receipt['session'], info['worktree'])
+    if pane != located or status not in (*runtime.SETTLED, 'working'):
         raise Failure('execution_stale', 'Reconcile the unique upgraded ticket session before continuing')
 
 
@@ -133,9 +134,9 @@ def _attach(args):
         session = dict(id=args.id, path=args.path)
         _require(current and not current.receipt and os.environ.get('SOFTWARE_FACTORY_COMPONENT') == 'ticket_orchestrator'
                  and current.digest == os.environ.get('SOFTWARE_FACTORY_UPGRADE') and instance
-                 and current.reservation['pane'] == _runtime.caller() and str(args.root) == info['worktree']
+                 and current.reservation['pane'] == runtime.caller() and str(args.root) == info['worktree']
                  and current.reservation['session'].items() <= session.items()
-                 and _runtime._matches(('path', args.path), {'id': args.id}, cwd=args.root), 'Wrong or duplicate upgraded native host')
+                 and runtime.session_matches(('path', args.path), {'id': args.id}, cwd=args.root), 'Wrong or duplicate upgraded native host')
         _current_build(current)
         receipt = dict(upgrade_sha256=current.digest, pane=current.reservation['pane'], session=session,
                        instance=instance, build=current.reservation['build'])
@@ -161,7 +162,7 @@ def _plan(args, owner, view):
         valid = str(UUID(session['id'])) == session['id']
     except ValueError:
         valid = False
-    _require(valid and ('path' not in session or _runtime._matches(
+    _require(valid and ('path' not in session or runtime.session_matches(
         ('path', session['path']), {'id': session['id']}, cwd=info['worktree'])),
              'Missing or conflicting original OMP transcript')
     current = _history(info)
@@ -177,17 +178,17 @@ def _plan(args, owner, view):
         v['code'] != 'outcome_missing' for v in delivery['violations']), 'Reconcile the delivery originals, questions and effects')
     if args.action != 'inspect':
         # Re-observe after the potentially long original and delivery checks.
-        view = _runtime.snapshot()
+        view = runtime.snapshot()
         _approval.session(view, owner, args.root)
         _require(_runtime.host(view, args.dispatch, info['claim_sha256'], info['worktree']) == (status, pane, session),
                  'Ticket session changed during reconciliation')
     _runtime.require_inactive(view, info['worktree'])
-    if not current and status in _runtime.SETTLED:
+    if not current and status in runtime.SETTLED:
         return dict(data, action='stop_required', reason='Have the operator stop only this verified idle session, then recheck')
-    if current and current.receipt and status in _runtime.SETTLED:
+    if current and current.receipt and status in runtime.SETTLED:
         _current_build(current)
         target = current.receipt['session']
-        _require(pane == current.receipt['pane'] and _runtime.locate(view, pane, target, info['worktree']) == (status, pane),
+        _require(pane == current.receipt['pane'] and runtime.locate(view, pane, target, info['worktree']) == (status, pane),
                  'Reconcile the changed upgraded session before prompting')
         if args.action == 'prompt':
             _save(current.prompt, dict(started_sha256=current.receipt_sha))
@@ -195,7 +196,7 @@ def _plan(args, owner, view):
     _require(status == 'missing' and (not current or current.reservation['pane'] not in view[0]),
              'Cannot prove the previous session and any pending startup are gone')
     if args.action == 'resume':
-        _require(args.pane in view[0] and args.pane not in view[1] and _runtime._shell_only(args.pane, view[0][args.pane]),
+        _require(args.pane in view[0] and args.pane not in view[1] and runtime.shell_only(args.pane, view[0][args.pane]),
                  'Expected an unused startup pane')
         reservation = dict(_binding(info), build=producer()['factoryBuild'], session=session, pane=args.pane,
                            previous=current.digest if current else None)
@@ -209,7 +210,7 @@ def _plan(args, owner, view):
 def _schedule(args):
     try:
         with schedule._ownership(args.root) as (owner, _, _), execution._locked(args.dispatch):
-            data = _plan(args, owner, _runtime.snapshot())
+            data = _plan(args, owner, runtime.snapshot())
             _require(args.action in ('inspect', data['action']), data.get('reason', f"Expected {data['action']} instead"))
             return data
     except Failure as exc:
