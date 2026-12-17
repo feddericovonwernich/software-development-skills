@@ -24,7 +24,7 @@ The factory's bugs come mostly from one shape: a workflow decision computed in s
 - **Something the extension or a bash script needs to know**: make the CLI return it. Native code never routes seats, maps lanes, builds record paths, computes ids or re-validates a CLI answer.
 - **Something a skill tells an agent**: teach the decision and the command that makes it. Never restate the algorithm; it will drift from the code.
 
-Keep every file under 500 lines (`file-size`, [ADR-015](adr/ADR-015-files-own-one-concept.md)). When a module grows past it, split it by the concepts it already holds, into modules named for them: never `part1`/`part2`, `utils` or `helpers`, and never raise a baseline to make a change pass.
+Keep every file under 500 lines (`file-size`, [ADR-015](adr/ADR-015-files-own-one-concept.md)). When a module grows past it, split it by the concepts it already holds, into modules named for them: never `part1`/`part2`, `utils` or `helpers`. The rule has no allowlist.
 
 ## Review checklist
 
