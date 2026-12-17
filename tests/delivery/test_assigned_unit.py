@@ -71,6 +71,7 @@ class AssignedUnitTest(ObjectiveFixture):
                            '--body', self.body, *options)
         self.number, self.assignment, self.writer = str(number), assignment, writer
         self.dispatch, self.original = result['dispatch'], Path(result['outcome'])
+        self.completion = result['completion']
         self.call('dispatch', 'reserve', self.dispatch, '--digest', result['sha256'])
         return result['assignment']
 
@@ -94,6 +95,9 @@ class AssignedUnitTest(ObjectiveFixture):
         unit = self.prepared(4)
         dispatch = metadata(Path(self.dispatch))
         self.assertIn('recheck', dispatch)
+        # ADR-021: preparation returns what completing it requires, the same kind the unit leads with.
+        self.assertEqual({key: self.completion[key] for key in ('kind', 'change', 'proof')},
+                         dict(kind='recheck', change='none_required', proof='execution'))
         self.assertEqual(unit, dict(
             unit='storage', kind='recheck', checkpoint='storage', writes=['counts.py'], verify='Empty count is zero',
             recheck=True, integration=False, downstream=['integrate'],

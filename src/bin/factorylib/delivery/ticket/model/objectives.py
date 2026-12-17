@@ -1,6 +1,6 @@
 """Objectives: one implementation prerequisite's checkpoints, recovery and next action."""
 from ....core import Failure, component
-from ...assignment import SAFE_STOPS, implementation, incomplete
+from ...assignment import SAFE_STOPS, completion_requirement, implementation, incomplete
 from ...retry import attempt_settlement, partial_consumed
 from .holds import effects_unknown
 
@@ -319,10 +319,11 @@ def check_continuation(fields, holds, attempts, *, recheck_after, current_childr
     """
     if effects_unknown(holds):
         raise Failure('objective_held', 'Reconcile unknown effects before launch')
-    if not fields.get('progress_from') and not fields.get('recheck'):
+    recheck = completion_requirement(fields)['kind'] == 'recheck'
+    if not fields.get('progress_from') and not recheck:
         return
     attempts = attempts()
-    if (fields.get('recheck') and fields.get('persistence')
+    if (recheck and fields.get('persistence')
             and recheck_after(attempts) != fields['recheck']['after']):
         raise Failure('dispatch_stale', 'The product backing this recheck changed before launch')
     if not fields.get('progress_from'):

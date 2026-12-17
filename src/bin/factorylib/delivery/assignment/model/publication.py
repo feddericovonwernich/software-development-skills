@@ -2,6 +2,7 @@
 from ....core import Failure
 from .vocabulary import LANES, REVIEW_LANES
 from .dispatch import needs_approved_inputs, needs_approved_tests
+from .progress import completion_requirement
 
 # The identity an outcome or verdict carries from its dispatch.
 OUTCOME_IDENTITY = ('record', 'run', 'ticket', 'gate', 'scope', 'round', 'decision', 'binding', 'mode',
@@ -149,6 +150,8 @@ def require_worker(fields, dispatch, environ):
 
 def remaining_checks(dispatch):
     """The checks a refused submission still owes: the current milestone's or checkpoint's, none for an ordinary dispatch."""
+    if completion_requirement(dispatch)['kind'] not in ('implement', 'recheck'):
+        return []
     step = dispatch.get('milestone') or next((s for s in dispatch.get('steps', ()) if s['id'] == dispatch.get('step')),
                                              None)
     return [step['check']] if step else []

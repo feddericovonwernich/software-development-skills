@@ -7,7 +7,8 @@ from .model import (
     FEEDBACK_FIELDS, HANDOFF_DISPOSITION, HANDOFFS, IMPEDIMENT_CATEGORIES, IMPEDIMENT_FIELDS, LANES, OUTCOME_DISPOSITIONS,
     OUTCOME_IDENTITY, PLANNER, PLANNER_LANE, PRODUCER_LANES, RETIRABLE_VIOLATIONS, REVIEW_LANES, REVIEW_MODES, REVIEW_SEATS,
     REVIEWER, SAFE_STOPS, SHA256, TICKET_ORCHESTRATOR, WORKER, WRITER_LANES, model_seat, process_seat,
-    disposition_of, implementation, incomplete, needs_change, progress_decision, stale_proof, substantiated,
+    completion_requirement, disposition_of, implementation, incomplete, needs_change, progress_decision, stale_proof,
+    substantiated,
     validate_progress,
     # Progress
     approved_input_refs, approved_verdict, approved_verdicts, path_unchanged, publication_inputs,

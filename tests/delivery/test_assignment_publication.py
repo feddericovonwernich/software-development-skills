@@ -113,10 +113,15 @@ class PublicationTest(ModelTest):
             model.require_worker(fields, '/d', {'SOFTWARE_FACTORY_ATTEMPT': '2'})
 
     def test_remaining_checks(self):
-        self.assertEqual(model.remaining_checks({}), [])
-        self.assertEqual(model.remaining_checks({'milestone': {'check': 'm'}}), ['m'])
-        self.assertEqual(model.remaining_checks({'step': 's2', 'steps': [{'id': 's1', 'check': 'a'},
-                                                                          {'id': 's2', 'check': 'b'}]}), ['b'])
+        author = {'role': 'author', 'gate': 'code'}
+        self.assertEqual(model.remaining_checks(author), [])
+        self.assertEqual(model.remaining_checks({**author, 'milestone': {'check': 'm'}}), ['m'])
+        self.assertEqual(model.remaining_checks({**author, 'step': 's2', 'steps': [{'id': 's1', 'check': 'a'},
+                                                                                     {'id': 's2', 'check': 'b'}]}),
+                         ['b'])
+        # Only implementation work owes a unit's check (ADR-021).
+        self.assertEqual(model.remaining_checks({'role': 'independent', 'gate': 'code', 'milestone': {'check': 'm'}}),
+                         [])
 
     def test_source_purpose(self):
         roles = {'logs/run.log': 'Candidate x: behavior'}

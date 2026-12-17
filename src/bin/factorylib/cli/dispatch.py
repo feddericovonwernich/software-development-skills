@@ -13,6 +13,7 @@ from .ticket import check_planning
 from ..core import Failure, component, resource
 from ..delivery.assignment import (
     LANES, RETIRABLE_VIOLATIONS, binds_review_token, check_dispatch_binding, check_dispatch_identity, check_launch_claim,
+    completion_requirement,
     check_launch_identity, check_launch_state, check_ledger_entry, check_settlement, check_writer_entry,
     check_writer_ledger, claimed, competing_writer, evidence_roles, lane_attempt, launch_identity,
     launch_view, model_seat, needs_approved_inputs, needs_approved_tests, needs_inactive_writer, parse_launch_claim, read_dispatch,
@@ -177,7 +178,8 @@ def prepare(args):
                                 'outcome': target['outcome'], 'sha256': digest})
             replace(path, fields, round_body)
     return {'dispatch': target['dispatch'], 'outcome': target['outcome'], 'sha256': assignments[-1]['sha256'],
-            'scratch_dir': str(Path(opened['delivery_root']) / 'scratch' / args.assignment), 'assignment': assignment}
+            'scratch_dir': str(Path(opened['delivery_root']) / 'scratch' / args.assignment), 'assignment': assignment,
+            'completion': completion_requirement(metadata)}
 
 
 def _claim(item):

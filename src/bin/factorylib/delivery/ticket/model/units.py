@@ -3,7 +3,7 @@
 The selected checkpoint (or milestone) is the assignment. The gate decision, a parent checkpoint and the
 integrated behavior are context: they explain why the unit exists and never widen its scope or credit.
 """
-from ...assignment import implementation
+from ...assignment import completion_requirement, implementation
 
 IMPLEMENTATION_DUTY = ('Implement the assigned behavior. Its absence is not a missing prerequisite. '
                        'Retain actual check results. Report partial work or a specific impediment if unsafe '
@@ -20,7 +20,7 @@ def _kind(metadata, step):
         return 'milestone'
     if step['id'] == 'integrate':
         return 'integrate'
-    return 'recheck' if 'recheck' in metadata else 'implement'
+    return 'recheck' if completion_requirement(metadata)['kind'] == 'recheck' else 'implement'
 
 
 def assignment_brief(metadata):
@@ -38,6 +38,7 @@ def assignment_brief(metadata):
     milestone = metadata.get('milestone')
     unit = milestone or step
     kind = _kind(metadata, step)
+    recheck = completion_requirement(metadata)['kind'] == 'recheck'
     downstream = []
     if milestone:
         children = [m['id'] for m in metadata['milestones']]
@@ -51,7 +52,7 @@ def assignment_brief(metadata):
     if step['id'] != 'integrate' and steps[-1]['id'] == 'integrate':
         context['integrate'] = {'id': 'integrate', 'check': steps[-1]['check']}
     return dict(unit=unit['id'], kind=kind, checkpoint=step['id'], writes=list(unit['writes']),
-                verify=unit['check'], recheck='recheck' in metadata, integration=kind == 'integrate',
+                verify=unit['check'], recheck=recheck, integration=kind == 'integrate',
                 downstream=downstream, context=context)
 
 
