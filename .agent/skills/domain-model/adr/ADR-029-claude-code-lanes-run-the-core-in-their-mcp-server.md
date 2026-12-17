@@ -153,3 +153,7 @@ The command returns the four paths. The socket path must fit a Unix socket (103 
 - Limit: Claude Code may defer MCP tools behind `ToolSearch`, which a fresh reviewer's access audit denies like any other tool. EP-053 must expose the factory tools directly, or allow `ToolSearch` for that lane.
 - Limit: the hook and MCP shapes are observed behaviour of Claude Code 2.1.352, not a published contract. A change that drops a field is caught as a refusal: an unmapped tool, a missing session, or an unanswered hook.
 - Follow-up (EP-053): `software-factory-claude` runs `factory runtime claude-lane` and starts `claude --session-id <id> --settings <settings> --mcp-config <mcp> --strict-mcp-config` with the lane's environment. It also restricts `--tools` to tools the registration maps, and pins the startup model as above.
+
+## Amendment: the lane's working directory
+
+Claude Code reports the shell's current directory with every hook, and that directory follows a `cd` in the Bash tool. The core reads `ctx.cwd` as the session's checkout: the execution guard runs `factory --root <cwd> execution guard`. Taking each hook's directory let a ticket lane that changed into the installed skill folder fail its guard as `execution_stale` and then refuse every call, including the `cd` back (found live in #130's verification). The lane's working directory is therefore the directory its first session started in, held for the life of the lane, which is what OMP's session cwd is. Hooks still pass their own directory to Claude Code; only the core's context is pinned.
