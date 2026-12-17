@@ -4,7 +4,7 @@ from pathlib import Path
 
 from ..delivery.assignment import SAFE_STOPS, incomplete, read_dispatch
 from ..delivery.gate import latest_seats
-from ..delivery.ticket import effects_unknown, read_brief
+from ..delivery.ticket import closed, effects_unknown, read_brief
 from . import _progress, retry
 from .._layout import layout
 from ..core import Failure, component, parse_input, result
@@ -516,6 +516,11 @@ def _decision(attempts, state, opened, brief):
     return dict(decision, actions=actions)
 
 
+def is_closed(opened, brief):
+    from .artifact import current_report
+    return closed(current_report(opened, brief, publishing=True), brief.get('reports', []), brief.get('rounds', []))
+
+
 def project(opened, brief):
     root = Path(opened['delivery_root'])
     grouped = {}
@@ -611,7 +616,12 @@ def inspect(args):
         objectives = project(opened, brief)
         if args.prerequisite:
             objectives = [o for o in objectives if o['prerequisite'] == component(args.prerequisite)]
-        return result({'objectives': objectives, 'reviewRecovery': list(review_actions(opened, brief))}, judgment_required=(
+        done = is_closed(opened, brief)
+        if done:
+            # ADR-008: the coordinator has nothing left to do here until a new round reopens the ticket.
+            # A later BLOCKED report still supersedes the closure; require_blockable is unchanged.
+            objectives = [dict(o, actions=[], canBlock=False) for o in objectives]
+        return result({'closed': done, 'objectives': objectives, 'reviewRecovery': list(review_actions(opened, brief))}, judgment_required=(
             'Verify actual progress, diagnose impediments, choose a safe distinct strategy or ask for a decision.',))
 
 
