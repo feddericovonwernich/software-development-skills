@@ -5,9 +5,10 @@ import shutil
 import tempfile
 import textwrap
 import unittest
+import unittest.mock
 
 from guards import rules
-from guards.rules.code import boundaries, layout, locks, repository, verifier, vocabulary
+from guards.rules.code import boundaries, layout, locks, repository, size, verifier, vocabulary
 
 SOURCE = rules.ROOT / 'src/bin/factorylib'
 
@@ -356,6 +357,21 @@ class BoundaryRulesTest(unittest.TestCase):
         model.write_text(original + '\nimport re\nfrom ...core import Failure\n')
         self.assertEqual(self.crossings('pure-models'), [])  # pure helpers and the kernel's Failure are fine
 
+    def test_a_model_package_belongs_to_its_aggregate(self):
+        """#119: an aggregate's model may be a package of concept modules, held to the model's rules."""
+        package = self.lib / 'delivery/retry/model'
+        package.mkdir()
+        (self.lib / 'delivery/retry/model.py').rename(package / '__init__.py')
+        (package / 'ledger.py').write_text('from ...assignment import LANES\nfrom ....core import Failure\n')
+        for rule_id in ('domain-packages', 'layer-direction', 'aggregate-privacy', 'pure-models'):
+            self.assertEqual(self.crossings(rule_id), [], rule_id)
+        (package / 'ledger.py').write_text('from ...ticket import closed\nimport os\n')
+        self.assertEqual([m.split(' ')[0] for _, m in self.crossings('pure-models')], ['os'])
+        self.assertEqual(len(self.crossings('layer-direction')), 1)  # retry may not ask the ticket above it
+        cli = self.lib / 'cli/retry.py'
+        cli.write_text(cli.read_text() + '\nfrom ..delivery.retry.model import ledger\nfrom ..delivery.retry.model import budget\n')
+        self.assertEqual(len(self.crossings('aggregate-privacy')), 2)  # the model package is internal too
+
     def test_domain_packages(self):
         self.assertEqual(self.crossings('domain-packages'), [])
         (self.lib / 'review').mkdir()
@@ -364,3 +380,45 @@ class BoundaryRulesTest(unittest.TestCase):
         self.assertEqual([p for p, _ in self.crossings('domain-packages')], ['src/bin/factorylib/review/gate.py'])
         (self.lib / 'delivery/__init__.py').write_text('from .assignment import LANES\n')
         self.assertEqual(len(self.crossings('domain-packages')), 2)
+
+
+class RepositoryFileSizeTest(unittest.TestCase):
+    def test_the_repository_is_within_its_baseline(self):
+        self.assertEqual(list(size.oversized(rules.Context())), [])
+
+
+class FileSizeTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (self.root / 'src/bin').mkdir(parents=True)
+        (self.root / 'tests').mkdir()
+        self.enterContext(unittest.mock.patch.object(size, 'BASELINE', {'tests/test_big.py': 600}))
+
+    def messages(self):
+        return [(Path(p).relative_to(self.root).as_posix(), m.split(':')[0])
+                for p, _, m in size.oversized(rules.Context(root=self.root))]
+
+    def write(self, name, lines):
+        (self.root / name).write_text('x = 1\n' * lines)
+
+    def test_a_new_file_may_not_pass_the_limit(self):
+        self.write('tests/test_big.py', 600)
+        self.write('src/bin/factory-new', size.LIMIT)  # scripts count; at the limit is fine
+        self.write('src/new.ts', size.LIMIT + 1)
+        self.assertEqual(self.messages(), [('src/new.ts', f'{size.LIMIT + 1} lines, over {size.LIMIT}')])
+
+    def test_a_baseline_only_shrinks(self):
+        self.write('tests/test_big.py', 601)
+        self.assertEqual(self.messages(), [('tests/test_big.py', '601 lines, over 600')])
+        self.write('tests/test_big.py', 550)
+        self.assertEqual(self.messages(), [('tests/test_big.py', 'now 550 lines')])
+        self.write('tests/test_big.py', 400)
+        self.assertEqual(self.messages(), [('tests/test_big.py', 'now 400 lines, within the limit')])
+        (self.root / 'tests/test_big.py').unlink()
+        self.assertEqual(self.messages(), [('guards/rules/code/size.py', 'BASELINE lists tests/test_big.py, which no longer exists')])
+
+    def test_dependencies_and_caches_are_not_counted(self):
+        (self.root / 'src/node_modules').mkdir()
+        self.write('src/node_modules/vendor.ts', size.LIMIT * 3)
+        self.write('tests/test_big.py', 600)
+        self.assertEqual(self.messages(), [])

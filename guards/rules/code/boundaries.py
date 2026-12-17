@@ -28,10 +28,16 @@ ADAPTERS = {'runtime': {KERNEL}}
 # Raw readers of record files. Only a repository (records.py) or the kernel calls them.
 RAW_READERS = {'load_note', 'loads', 'safe_load', 'load'}
 RECORD_MODULE = 'records.py'
+# A model is a module (model.py) or, once it outgrows one file, a package of concept modules (model/).
+MODEL_MODULE = 'model.py'
+MODEL_PACKAGE = 'model'
 
 
 def package(lib, path):
     folder = path.parent.relative_to(lib).as_posix()
+    # An aggregate's model may be a package of concept modules (#119): they belong to the aggregate.
+    if folder.endswith('/' + MODEL_PACKAGE):
+        folder = folder[:-len(MODEL_PACKAGE) - 1]
     # The foundations at the top of factorylib (core, _layout, _records) are the kernel until they move into it.
     return KERNEL if folder == '.' else folder
 
@@ -86,7 +92,8 @@ def import_crossings(context):
                 if (module.stem.startswith('_') and module.stem != '__init__' and target != KERNEL
                         or (name or '').startswith('_')):
                     yield 'aggregate-privacy', path, node.lineno, f'imports {shown}, private to {target}'
-                elif target.startswith('delivery/') and module.name != '__init__.py':
+                elif target.startswith('delivery/') and (module.name != '__init__.py'
+                                                         or module.parent.name == MODEL_PACKAGE):
                     yield 'aggregate-privacy', path, node.lineno, (
                         f'imports {shown}; use the API of the {target} package, not its modules')
                 if source in ADAPTERS and target not in ADAPTERS[source]:
@@ -169,7 +176,6 @@ def unranked_packages(context):
 
 
 # A model decides from what it is given: it never reads, writes, runs or asks the clock.
-MODEL_MODULE = 'model.py'
 IMPURE_MODULES = {'os', 'io', 'glob', 'shutil', 'socket', 'subprocess', 'tempfile', 'fcntl', 'pathlib', 'time'}
 IMPURE_CALLS = {'open', 'now', 'today', 'utcnow', 'read_text', 'read_bytes', 'write_text', 'write_bytes',
                 'exists', 'is_file', 'is_dir', 'stat', 'iterdir', 'glob', 'rglob', 'mkdir', 'unlink'}
@@ -178,7 +184,7 @@ IMPURE_CALLS = {'open', 'now', 'today', 'utcnow', 'read_text', 'read_bytes', 'wr
 def impure_models(context):
     """An aggregate's model.py that does I/O, or imports records, adapters or the application."""
     for path, tree in context.factory_sources():
-        if path.name != MODEL_MODULE:
+        if path.name != MODEL_MODULE and path.parent.name != MODEL_PACKAGE:
             continue
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
