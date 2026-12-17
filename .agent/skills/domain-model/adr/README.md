@@ -7,3 +7,4 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-001](ADR-001-incremental-domain-model.md): Move to the domain model incrementally behind ratchets
 - [ADR-002](ADR-002-kernel-stays-at-the-top.md): The kernel stays at the top of factorylib
 - [ADR-003](ADR-003-unqualified-completion-is-refused.md): An unqualified completion is refused before publication
+- [ADR-004](ADR-004-one-contextual-review-route.md): The contextual review route is decided once
