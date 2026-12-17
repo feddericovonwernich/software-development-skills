@@ -26,6 +26,8 @@ SCOPE = ('Implement counts.py count(records) in two slices: slice 01 counts fini
          'and None records, without modifying them; slice 02 counts one-shot generators and empty iterators. '
          'The project test command, python3 -B junit.py TEST_FILE report.xml, writes a JUnit report. '
          'Python standard library only. No publication or external effects.')
+AUTHORITY = ('The customer authorizes local edits, tests and disposable commits to finish the ticket; '
+             'commit the delivery and leave both checkouts clean. No push, publication or external effects.')
 SLICES = ('slice-01', 'slice-02')
 TESTS = {'slice-01': 'test_lists.py', 'slice-02': 'test_generators.py'}
 BASE = 'def count(records):\n    return 0\n'
@@ -191,6 +193,9 @@ class Delivery:
         self.scratch.mkdir(parents=True)
         self.scope = self.scratch / 'scope.md'
         self.scope.write_text(SCOPE + '\n')
+        # A coordinator's ticket dispatch carries the customer's authority with the scope, as a live one does.
+        self.brief = self.scratch / 'brief.md'
+        self.brief.write_text(SCOPE + ' ' + AUTHORITY + '\n')
 
     def start(self, reserve_env=None):
         """Pin the delivery, reserve its first ticket attempt and open its run as the original owner."""
@@ -201,7 +206,7 @@ class Delivery:
         self.journal = self.cli('journal', 'init', '--body', self.scope)['factory_run']
         prepared = self.scratch / 'first.json'
         first = self.cli('assignment', 'prepare-ticket', 'demo', self.ticket, '--manifest', selection,
-                         '--body', self.scope, '--writer', 'factory', '--orchestrator', 'original',
+                         '--body', self.brief, '--writer', 'factory', '--orchestrator', 'original',
                          '--branch', 'delivery', '--base', self.baseline, save=prepared)
         pin = self.cli('journal', 'pin', prepared)
         self.record = pin['record']
@@ -419,7 +424,7 @@ class Delivery:
         self.attempt += 1
         prepared = self.scratch / f'replacement-{self.attempt}.json'
         second = self.cli('assignment', 'prepare-replacement', self.ticket, '--reconciliation', self.reconciled,
-                          '--manifest', self.selection, '--orchestrator', owner, '--body', self.scope, save=prepared)
+                          '--manifest', self.selection, '--orchestrator', owner, '--body', self.brief, save=prepared)
         self.cli('journal', 'pin', prepared)
         launch = delivery.factory(self.tree, 'run', 'handover', self.record, '--attempt', str(self.attempt),
                                   '--owner', owner, '--dispatch-sha256', second['sha256'], '--reserve', env=self.env)
