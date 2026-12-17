@@ -36,4 +36,4 @@ During the migration, code still sits in the old packages. Put new code where th
 
 ## Enforcement
 
-The boundary rules in `guards/rules/code/boundaries.py` make crossings fail the build. Each is a ratchet during the migration: `guards/baselines/` lists today's crossings per file, and `guards/ratchet.py` refuses a change that raises a total. When you remove crossings, lower the baselines with `python3 guards/ratchet.py main --write` in the same change. Follow [deterministic-guards](../deterministic-guards/SKILL.md) when you add or change one. When you find a crossing that a rule could have refused but none did, add the rule in the same change.
+The boundary rules in `guards/rules/code/boundaries.py` make every crossing fail the build; there is no allowlist. Follow [deterministic-guards](../deterministic-guards/SKILL.md) when you add or change one. When you find a crossing that a rule could have refused but none did, add the rule in the same change.
