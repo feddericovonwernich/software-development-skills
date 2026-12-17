@@ -30,6 +30,7 @@ function command(...args: string[]) {
   return child.stdout.toString();
 }
 
+// Runs the real factory CLI for every case: about 6s on a workstation, and past 10s on CI runners.
 test('herdr_spawn checks structured identity and round before reserving a worker', async () => {
   const run = 'run-1';
   const ticket = 'DEM-T-001';
@@ -237,4 +238,4 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   expect(external).toEqual([]);
   expect(existsSync(`${dispatch}.launch.json`)).toBe(true);
   span.end();
-}, 10_000);
+}, 30_000);
