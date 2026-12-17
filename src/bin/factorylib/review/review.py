@@ -4,6 +4,7 @@ from pathlib import Path, PurePosixPath
 import re
 
 from ..delivery.dispatch import LANES, launch_status, never_launched
+from ..delivery.gate import latest_seats
 from ..core import Failure, load_note, result
 from ..handoffs.handoff import REVIEW_SEATS, _REVIEWERS, _round, _validate, check_production_history, check_writer, contributes, check_approval_evidence, plan_review, production_inputs, retained_inputs, writer_ledger
 from ..delivery.round import accepted_inputs, renewal_boundary, validate_history
@@ -13,17 +14,8 @@ def technical_digest(inputs):
     return next((a['sha256'] for a in inputs['artifact'] if a['path'] == inputs.get('technical_artifact')), None)
 
 
-def _latest(assignments):
-    latest = {}
-    for item in assignments:
-        role = item['role']
-        if role not in latest or item['attempt'] > latest[role]['attempt']:
-            latest[role] = item
-    return latest
-
-
 def approved_seats(link, fields):
-    seats = _latest(fields['assignments'])
+    seats = latest_seats(fields['assignments'])
     return seats.keys() == REVIEW_SEATS[fields['mode']] and all(
         item.get('outcome_sha256') and
         _validate(link, item['assignment'], item['attempt'])[0].get('verdict') == 'APPROVED'
@@ -323,7 +315,7 @@ def check_round(path: Path, expected_binding=None, *, reports=None):
             raise Failure('invalid_round', 'Duplicate assignment or role attempt')
         names.add(item['assignment'])
         lanes.add(lane)
-    latest = _latest(assignments)
+    latest = latest_seats(assignments)
     reviewers = REVIEW_SEATS[fields['mode']]
     if _REVIEWERS.intersection(latest) != reviewers:
         raise Failure('review_seats', 'Review seats do not match the selected mode')

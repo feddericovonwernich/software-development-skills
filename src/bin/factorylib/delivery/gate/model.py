@@ -1,4 +1,4 @@
-"""Which route may fill a contextual review seat. Pure: observations of the series in, a route out.
+"""The seats of a review round and the route that may fill a contextual seat. Pure: observations of the series in, a route out.
 
 The resolver observes the series (the original contextual host, its runtime and its settlement) and
 asks contextual_route; a dispatch for the seat is then checked against the route with admit_contextual.
@@ -44,3 +44,13 @@ def admit_contextual(route, target, previous, *, names, round_number, assignment
         return dict(action='hold', required_action='replace', reason='Settle this dispatch as never launched '
                     'and prepare another attempt with a fresh contextual writer')
     return None
+
+
+def latest_seats(assignments):
+    """The latest assignment of each role in a round's ledger, by attempt."""
+    latest = {}
+    for item in assignments:
+        role = item['role']
+        if role not in latest or item['attempt'] > latest[role]['attempt']:
+            latest[role] = item
+    return latest

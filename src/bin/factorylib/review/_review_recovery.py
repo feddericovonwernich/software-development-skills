@@ -129,6 +129,8 @@ def _assignments(opened, brief, target):
                     raise Failure('review_held', 'Reconcile the historical reviewer host without a launch claim')
                 continue
             yield link, fields, item
+    if target['dispatch'] is None:
+        return  # Routing the next assignment: there is no registered dispatch yet.
     if not candidate:
         raise Failure('review_held', 'Contextual assignment is not registered in this delivery')
     # Registration order does not grant an earlier attempt authority over a later one.
@@ -309,6 +311,8 @@ def _series(opened, target, entries, *, active=False, groups=None, approvals=Non
         path = following
     if groups is not None:
         return
+    if target['dispatch'] is None and previous is None:
+        return dict(action='start', writer='fresh', reason='First contextual review in the series', used_writers=[])
     if host is None:
         status, pane, refs, instance = 'unknown', None, None, None
     else:
@@ -325,6 +329,8 @@ def _series(opened, target, entries, *, active=False, groups=None, approvals=Non
     row = dict(dispatch=writer, execution_state=execution.state(writer), runtime=status, session=refs, instance=instance)
     authority = _reconcile._classifications(opened, [row], {})[writer]
     route = contextual_route(previous, authority, 'settled' if status in _runtime.SETTLED else status, instance)
+    if target['dispatch'] is None:
+        return dict(route, predecessor=previous['predecessor_name'], previous_round=ordinal[0], used_writers=sorted(names))
     held = admit_contextual(route, target, previous, names=names, round_number=ordinal[0], assignment=prior_key[0],
                             invalid=invalid) if route['action'] not in ('wait', 'hold') else None
     if held:
@@ -332,6 +338,19 @@ def _series(opened, target, entries, *, active=False, groups=None, approvals=Non
     if route['action'] == 'continue' and 'path' in refs:
         previous['session_file'] = refs['path']
     return dict(previous, **{key: value for key, value in route.items() if key not in ('writer', 'round')})
+
+
+def next_route(opened, brief, fields):
+    """The route for the next contextual assignment in this round's series, before any dispatch for it exists.
+
+    The same walk and the same GateRound rules decide it as review resolve applies to a prepared dispatch.
+    """
+    target = dict(run=opened['run'], ticket=opened['ticket'], gate=fields['gate'], scope=fields['scope'],
+                  round=fields['round'], attempt=float('inf'), dispatch=None)
+    try:
+        return _series(opened, target, _assignments(opened, brief, target))
+    except (Failure, *_INVALID) as exc:
+        return dict(action='hold', reason=f'Reconcile the contextual series before preparing: {exc}')
 
 
 def require_active(opened, dispatch, *, approvals=None):

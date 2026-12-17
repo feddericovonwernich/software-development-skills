@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from ..delivery.assignment import SAFE_STOPS, incomplete
+from ..delivery.gate import latest_seats
 from . import _progress, retry
 from .._layout import layout
 from ..core import Failure, component, load_note, result
@@ -414,7 +415,6 @@ def check_launch(opened, brief, fields):
 
 def _rejections(opened, brief, latest):
     """Only the current review of this exact integrated original can fund a repair."""
-    from ..review.review import _latest
     root = Path(opened['delivery_root'])
     for link in reversed(brief['rounds']):
         fields = writer_ledger(link, root, opened['record'])
@@ -426,7 +426,7 @@ def _rejections(opened, brief, latest):
             continue
         inputs = retained_inputs(fields, root)['inputs']
         if any(p['sha256'] == latest['outcome_sha256'] for p in inputs.get('producers', [])):
-            for seat in _latest(fields['assignments']).values():
+            for seat in latest_seats(fields['assignments']).values():
                 if seat.get('outcome_sha256'):
                     verdict, digest = _validate(link, seat['assignment'], seat['attempt'])
                     if verdict['verdict'] == 'REQUEST_CHANGES':
@@ -526,11 +526,29 @@ def project(opened, brief):
     return objectives
 
 
+def _contextual_recommendation(link, fields, seat, route):
+    """Recommend the route review resolve will admit for a missing contextual verdict (ADR-004)."""
+    attempt = seat['attempt'] + 1 if seat else 1
+    action = route['action']
+    if action == 'continue' and fields['round'] <= route['previous_round']:
+        return dict(round=link, action='hold', canBlock=False, reason=(
+            'The original contextual reviewer is settled and live, and a continuation needs a later round. '
+            'Retire its execution to replace it on this round, or continue it in a later round.'))
+    if action in ('start', 'replace', 'continue'):
+        writer = route['predecessor'] if action == 'continue' else None
+        who = (f'with the original contextual writer {writer}' if writer else
+               'with a fresh contextual writer' + (f" (not {', '.join(route['used_writers'])})" if route['used_writers'] else ''))
+        return dict(round=link, action='prepare', canBlock=False, attempt=attempt, writer=writer,
+                    excludeWriters=route['used_writers'] if not writer else [], reason=(
+                        f"{route['reason']}. Prepare contextual-a on this round {who}, then review resolve DISPATCH. "
+                        'Keep the accepted fresh-b verdict.'))
+    return dict(round=link, action=action, canBlock=action == 'request_decision', reason=route['reason'])
+
+
 def review_actions(opened, brief):
     """An unclaimed contextual seat can depend on an earlier host, even across objectives."""
-    from ..review._review_recovery import resolve
+    from ..review._review_recovery import next_route, resolve
     from ..delivery.dispatch import launch_status
-    from ..review.review import _latest
     seen = set()
     root = Path(opened['delivery_root'])
     for link in reversed(brief['rounds']):
@@ -539,7 +557,7 @@ def review_actions(opened, brief):
         if key in seen:
             continue
         seen.add(key)
-        seats = _latest(fields['assignments'])
+        seats = latest_seats(fields['assignments'])
         seat = seats.get('contextual-a')
         if seat and seat.get('outcome_sha256'):
             continue
@@ -555,9 +573,7 @@ def review_actions(opened, brief):
             fresh = seats.get('fresh-b')
             if (fresh and fresh.get('outcome_sha256') and fields['mode'] == 'full'
                     and _validate(link, fresh['assignment'], fresh['attempt'])[0].get('verdict') == 'APPROVED'):
-                yield dict(round=link, action='prepare', canBlock=False, attempt=seat['attempt'] + 1 if seat else 1,
-                           reason='Prepare contextual-a with dispatch prepare on this round, then review resolve DISPATCH. '
-                                  'Keep the accepted fresh-b verdict. No ticket replacement or inactivity decision is needed to prepare.')
+                yield _contextual_recommendation(link, fields, seat, next_route(opened, brief, fields))
         elif state in ('not_started', 'unclaimed'):
             decision = resolve(opened, seat['dispatch'])
             yield dict(decision, dispatch=seat['dispatch'], canBlock=decision['action'] == 'request_decision')

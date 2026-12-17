@@ -2,4 +2,4 @@
 
 Other packages use this API, never the modules behind it.
 """
-from .model import admit_contextual, contextual_route
+from .model import admit_contextual, contextual_route, latest_seats
