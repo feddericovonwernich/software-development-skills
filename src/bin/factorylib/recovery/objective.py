@@ -5,6 +5,7 @@ from pathlib import Path
 
 from ..delivery.assignment import SAFE_STOPS, incomplete
 from ..delivery.gate import latest_seats
+from ..delivery.ticket import effects_unknown
 from . import _progress, retry
 from .._layout import layout
 from ..core import Failure, component, load_note, result
@@ -451,9 +452,12 @@ def _decision(attempts, state, opened, brief):
     resumed = reset and (reset['assignment'], reset['attempt']) == (latest['assignment'], latest['attempt'])
     settlement = _settlement(state, latest)
     pending = state['pending']
-    if (disposition == 'PENDING' or state['unknown']
-            or any(h['state'] == 'unknown' for h in holds_at(Path(opened['delivery_root'])))):
+    if disposition == 'PENDING' or state['unknown']:
         actions = ['reconcile']
+    elif effects_unknown(holds_at(Path(opened['delivery_root']))):
+        # ADR-005: reconcile the unknown effect first; meanwhile the ticket may stop, as for uncertain_effects.
+        actions = ['reconcile']
+        decision['canBlock'] = True
     elif disposition == 'IMPEDIMENT' and not settlement:
         if latest['impediment']['category'] in SAFE_STOPS:
             actions = ['reconcile' if latest['impediment']['category'] == 'uncertain_effects' else 'ask']
@@ -581,8 +585,8 @@ def review_actions(opened, brief):
 
 def require_blockable(opened, brief, decision=None):
     objectives = project(opened, brief)
-    if any(h['state'] == 'unknown' for h in holds_at(Path(opened['delivery_root']))):
-        return
+    if effects_unknown(holds_at(Path(opened['delivery_root']))):
+        return  # ADR-005: a safe stop; the hold itself records why.
     reviews = list(review_actions(opened, brief))
     if reviews:
         for review in reviews:

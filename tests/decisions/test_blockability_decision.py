@@ -3,7 +3,9 @@
 The objective projection answers it for the coordinator (`canBlock` and the
 next actions); `require_blockable` answers it when the ticket report is
 published, whether through `assignment block-ticket`, a ticket transition or
-an artifact. With an unknown-effect hold they disagree.
+an artifact. With an unknown-effect hold both ask TicketDelivery's
+effects_unknown and agree (ADR-005): reconcile the effect, and the ticket may
+stop meanwhile, as for an uncertain_effects impediment.
 """
 from support.objective import ObjectiveFixture
 
@@ -15,7 +17,6 @@ class BlockabilityDecisionTest(ObjectiveFixture):
         self.call(*self.f.block, status=1, violation='recovery_required')
         self.call('hold', 'record', self.f.record, 'unconfirmed-send', '--effect', 'remote write')
         objective = self.inspect()
-        # The projection says reconcile first; the ticket cannot be blocked yet.
-        self.assertEqual((objective['actions'], objective['canBlock']), (['reconcile'], False))
-        # Publishing the block report skips every objective and review check, and needs no --decision.
+        self.assertEqual((objective['actions'], objective['canBlock']), (['reconcile'], True))
+        # The hold records why; publishing the block report needs no separate --decision.
         self.call(*self.f.block)
