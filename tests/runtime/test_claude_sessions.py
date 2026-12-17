@@ -17,6 +17,8 @@ from support.transcripts import claude_answer, claude_ask, claude_header, claude
 
 sys.path.insert(0, str(FACTORY.parent))
 from factorylib import runtime
+from factorylib.cli import _approval
+from factorylib.core import Failure
 from factorylib.delivery import ticket as model
 
 SESSION = '11111111-2222-4333-8444-555555555555'
@@ -136,6 +138,46 @@ class ClaudeLocateTest(StructuredHerdr, unittest.TestCase):
         self.assertEqual(self.locate(reported), ('working', 'w1:p2'))
         self.assertEqual(self.locate(self.pane('w1:p2', ['claude', '--session-id', SESSION], session=OTHER),
                                      original='w1:p9'), ('missing', 'w1:p9'))
+
+
+class ClaudeOwnerApprovalTest(StructuredHerdr, unittest.TestCase):
+    """The scheduling owner's session and approval as the reset, legacy and reviewer decisions ask for them."""
+
+    def setUp(self):
+        self.install_snapshot()
+        self.dir = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.planning = self.dir / 'planning'
+        self.enterContext(patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(self.dir / 'config'), HERDR_PANE_ID='w1:p1'))
+        self.owner = dict(run='r', pane='w1:p1', factory_run='/f', session_id=SESSION, harness='claude')
+        self.transcript = runtime.transcript(runtime.Reference('claude', 'id', SESSION), self.planning)
+        write(self.transcript, claude_header(SESSION, self.planning))
+        launch = dict(pid=20, name='claude', cwd=str(self.planning), argv=['claude', '--session-id', SESSION])
+        self.row = dict(pane_id='w1:p1', workspace_id='w1', agent='claude', agent_status='working', cwd=str(self.planning),
+                        process_info=dict(pane_id='w1:p1', foreground_process_group_id=20, foreground_processes=[launch]))
+
+    def session(self, row=None, owner=None):
+        self.observe(row or self.row)
+        return _approval.session(runtime.snapshot(), owner or self.owner, self.planning)
+
+    def test_owner_transcript_and_approval(self):
+        path = self.session()
+        self.assertEqual(path, self.transcript)
+        offset = path.stat().st_size
+        write(path, [claude_typed(SESSION, self.planning, LABEL), claude_ask(SESSION, self.planning, FORM, LABEL),
+                     claude_answer(SESSION, self.planning, FORM, LABEL)])
+        approval = _approval.verify(path, FORM, offset, field=FIELD, label=LABEL)
+        self.assertEqual((approval['session'], approval['call']), (str(path), 'toolu_01'))
+
+    def test_owner_must_be_the_launched_session(self):
+        other = dict(self.row['process_info']['foreground_processes'][0], argv=['claude', '--session-id', OTHER])
+        moved = dict(self.row, process_info=dict(self.row['process_info'], foreground_processes=[other]))
+        for row, owner in ((moved, None), (None, dict(self.owner, harness='omp')), (None, dict(self.owner, harness='x'))):
+            with self.subTest(owner=owner), self.assertRaises(Failure):
+                self.session(row, owner)
+        write(self.transcript, claude_header(OTHER, self.planning), mode='w')
+        with self.assertRaises(Failure) as caught:
+            self.session()
+        self.assertEqual(caught.exception.code, 'reset_held')
 
 
 if __name__ == '__main__':
