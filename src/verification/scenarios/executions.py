@@ -138,6 +138,14 @@ const watcher = fs.watch('.', {recursive:true}, (_, path) => {
 '''
 
 
+def same_session(observed, agent, worker):
+    """An OMP pane names its session to Herdr. A Claude Code pane names none (ADR-032): its session is the launch
+    argument that _stop checks on the process itself, so here it must still be a Claude Code pane without one."""
+    if worker == harness.OMP:
+        return bool(agent.get('agent_session')) and observed.get('agent_session') == agent['agent_session']
+    return observed.get('agent') == worker and not observed.get('agent_session') and not agent.get('agent_session')
+
+
 def _interrupt(run, m, checkout, seconds):
     project = Path(m['project'])
     if (not 1 <= seconds <= 900 or checkout is None or checkout == project or checkout.resolve() != checkout
@@ -171,7 +179,7 @@ def _interrupt(run, m, checkout, seconds):
 
     def eligible():
         observed = processes.herdr('agent', 'get', pane)['agent']
-        return (observed['agent_session'] == agent['agent_session'] and observed['focused'] is False
+        return (same_session(observed, agent, worker) and observed['focused'] is False
                 and observed['agent_status'] == 'working' and observed['cwd'] == str(checkout)
                 and not os.path.lexists(row['outcome']) and not os.path.lexists(row['outcome'] + '.receipt.json'))
 
