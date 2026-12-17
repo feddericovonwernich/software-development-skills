@@ -11,7 +11,10 @@ from .artifact import _publish_report, _read_body, _read_evidence, _report_name,
 from .assignment import _current_scope, _inspect_ticket, _launch, ownership
 from ..core import Failure, result
 from ..delivery.gate import read_round
-from ..delivery.ticket import read_brief, read_report, read_ticket_outcome
+from ..delivery.ticket import (
+    blocked_fields, check_blocked_link, read_brief, read_report, read_ticket_outcome, require_current_blocked,
+    require_owner_attempt, require_owner_ticket,
+)
 from ..planning import read_note
 from .evidence import _reject_symlinks
 from .round import locked, publish_or_recover, validate_history
@@ -19,10 +22,7 @@ from .round import locked, publish_or_recover, validate_history
 
 def _fields(ticket, evidence):
     claim = Path(ticket['dispatch'] + '.launch.json')
-    fields = {key: ticket[key] for key in ('record', 'run', 'ticket', 'dispatch', 'assignment', 'attempt', 'outcome')}
-    fields.update(writer=ticket['orchestrator'], dispatch_sha256=ticket['sha256'],
-                  claim_sha256=hashlib.sha256(claim.read_bytes()).hexdigest(), status='BLOCKED', evidence=evidence)
-    return fields
+    return blocked_fields(ticket, evidence, hashlib.sha256(claim.read_bytes()).hexdigest())
 
 
 def _report(opened, brief, fields, body):
@@ -36,8 +36,7 @@ def _report(opened, brief, fields, body):
                 continue
             # A crash after linking must not allocate a second report for this attempt.
             require_linked_report(root, brief)
-            if number != len(links) or boundary != len(brief['rounds']):
-                raise Failure('invalid_report', 'The blocked report is no longer current')
+            require_current_blocked(number, links, boundary, brief['rounds'])
             if 'preflight_ticket_sha256' in report:
                 fields['preflight_ticket_sha256'] = report['preflight_ticket_sha256']
             publish_or_recover(root / links[-1]['path'], render(fields, body))
@@ -69,13 +68,11 @@ def block_ticket(args):
         brief, _ = read_brief(brief_path)
         validate_history(brief)
         owner = ownership(opened, brief)[-1]
-        if owner.get('attempt') != args.attempt:
-            raise Failure('dispatch_identity', 'Expected the current registered ticket attempt')
+        require_owner_attempt(owner, args.attempt)
         scope = _current_scope(opened, owner)
         ticket = _inspect_ticket(SimpleNamespace(**scope, root=Path(opened['planning_root']),
                                                 attempt=args.attempt, worktree=opened['worktree']))
-        if ticket['sha256'] != owner['sha256'] or ticket['orchestrator'] != owner['owner']:
-            raise Failure('dispatch_digest', 'Ticket dispatch differs from the active owner record')
+        require_owner_ticket(ticket, owner)
         expected = {key: ticket[key] for key in ('dispatch', 'record', 'outcome', 'attempt', 'assignment')}
         expected.update(name=owner['owner'], dispatch_sha256=owner['sha256'])
         if _launch(ticket['dispatch'], expected) != (True, False):
@@ -95,13 +92,6 @@ def block_ticket(args):
 
 def validate_blocked_link(opened, ticket, link, report):
     outcome, body = read_ticket_outcome(Path(ticket['outcome']))
-    if 'outcome' not in report and 'report_sha256' not in outcome:
-        return
     path = Path(opened['delivery_root']) / link['path']
-    expected = _fields(ticket, report.get('evidence'))
-    if (any(report.get(k) != v or outcome.get(k) != v for k, v in expected.items())
-            or report.get('preflight_ticket_sha256') != outcome.get('preflight_ticket_sha256')
-            or report.get('decision') != outcome.get('decision')
-            or outcome.get('report') != str(path) or outcome.get('report_sha256') != link['sha256']
-            or body != read_report(path)[1]):
-        raise Failure('invalid_resume', 'Ticket outcome does not match the current blocked report and launch')
+    check_blocked_link(report, outcome, body, expected=lambda: _fields(ticket, report.get('evidence')),
+                       path=str(path), link_sha256=link['sha256'], report_body=lambda: read_report(path)[1])
