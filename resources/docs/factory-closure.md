@@ -18,6 +18,14 @@ Create an author round on its **input** binding. Accept the original handoff. Pr
 
 Compute `binding inspect RECORD MANIFEST`. Create a distinct, higher-numbered review round with `round create RECORD GATE N --scope SCOPE --mode light|full --decision TEXT --binding SHA --manifest MANIFEST`. Add `--checklist` only for verification-only `final/ticket`. Use the same binding for all reviewers. `review check ROUND --binding SHA` verifies originals and independence. **Advance only after `gate check ROUND --binding SHA`**, which additionally checks the target decision against the current brief and gate requirements. A newer author round, rejection or open review supersedes an older decision. Recheck after changing dependencies.
 
+A review is not spent on a binding the gate would refuse. Review `round create`, reviewer `dispatch prepare`, `inspect` and `reserve`, `review check` and `gate check` ask the same review preflight. Each refuses an incomplete staged proof, a wrong starting revision, stale slice GREEN or an uncovered renewal with `review_preflight` and its `findings`. Each finding names the bound `field` and a `remedy`:
+- `rebind`: open a new round that binds the missing metadata, or one of the listed retained `candidates`. Never copy or edit evidence.
+- `new_proof`: observe again on the required revision.
+- `fix`: a fixer must change the artifact.
+- `order`: follow the dependency order.
+
+Verdicts, seats and a tests decision's candidate GREEN are not part of the preflight.
+
 Review creation freezes accepted originals in `accepted_producers`. Preparation, reservation, verdict acceptance and review recheck them. Do not backfill an older review with a later acceptance. Keep historical runs on their original protocol. The brief owner may supply checklist or cumulative evidence without an invented author, but cannot occupy any reviewer seat.
 
 Creation, reviewer preparation, inspection, reservation and `review check` require current predecessor gates. Resolve affected corrections and retry holds on predecessors and contributing producers first. Independent work and the exact reserved upgrade can continue; final gate checks still require a clear ledger. Only the latest round for that gate and scope permits dispatch preparation, inspection or reservation for any role. Use `independent` on light, `contextual-a` and `fresh-b` on full, including checklists. Reconcile earlier claims, accept valid historical originals or retire verified unlaunched dispatches without relaunching obsolete work.

@@ -66,8 +66,7 @@ class ClosureCheckTest(ClosureFixture):
                                     {'baseline': 'not_applicable'}, {'baseline_evidence': self.requirements['path']},
                                     {'baseline_status': 'failed'}), 2):
             inputs = {**self.final[0], 'proof': {**proof, **change}}
-            tests = self.review('tests', number=n, inputs=(inputs, self.final[1]))
-            self.gate(tests, 1)
+            self.review('tests', number=n, inputs=(inputs, self.final[1]), violation='review_preflight')
             self.code_dispatch(n, status=1)
         inputs = {**self.final[0], 'proof': {**proof, 'baseline': 'existing'}, 'baseline_revision': self.first}
         tests = self.review('tests', number=6, inputs=(inputs, self.final[1]))

@@ -8,15 +8,16 @@ from ..core import Failure, result
 from ..delivery.gate import (
     active_route, affected_keys, check_active_path, check_brief_pin, check_correctable,
     check_correction_complete, check_history_settled, check_lane_may_proceed, check_predecessor_approvals,
-    check_renewable, check_round_record, current_target, frozen_keys, gate_sequence, matches_baseline, path_mode, read_round,
-    renewal_start, renewed, sequence_prefix, superseded_decisions, verify_sequence,
+    check_renewable, check_review_ready, check_round_record, current_target, frozen_keys, gate_sequence,
+    matches_baseline, path_mode, read_round, renewal_start, renewed, review_preflight, sequence_prefix,
+    slice_predecessor, superseded_decisions, verify_sequence,
 )
 from ..delivery.ticket import read_brief
 from ..runtime import revision as commit_revision
 from .handoff import _round, contributes, retained_inputs, validate_one, writer_ledger
 from .dispatch import launch_status
 from .run import _retry_status
-from .review import approval, check_round, technical_digest
+from .review import approval, check_round, review_candidate, technical_digest
 from .ticket import check_planning
 from .round import accepted_inputs, check_ordinal, record_decision, validate_history
 
@@ -163,11 +164,18 @@ def _check_dependencies(opened, keys, review=None, slot=None):
     check_lane_may_proceed(states, violations, dependencies, slot)
 
 
-def verify_predecessors(opened, fields, slot=None):
-    """Check the active prefix without requiring verdicts for the review being staffed."""
+def verify_predecessors(opened, fields, slot=None, *, preflight=None):
+    """Check the active prefix without requiring verdicts for the review being staffed.
+
+    With preflight, the round's binding and producer provenance, GateRound's review_preflight must
+    also find the review ready (ADR-018).
+    """
     target = fields['gate'], fields['scope']
     if fields['gate'] in ('architecture', 'final'):
         _check_dependencies(opened, (), fields, slot)
+        if preflight is not None:
+            renewals = current_rounds(opened, producing=True)[2] if _renewing(opened) else {}
+            require_review_ready(opened, preflight, renewals.get(target, ()), (), {})
         return {}
     latest, active, renewals = current_rounds(opened, producing=True)
     # The full, non-checklist path.
@@ -180,11 +188,33 @@ def verify_predecessors(opened, fields, slot=None):
     _check_dependencies(opened, keys, fields, slot)
     _verify_sequence(opened, latest, renewals, keys, verified, 'full', 'full')
     check_predecessor_approvals(fields, verified[keys[-1]])
+    if preflight is not None:
+        require_review_ready(opened, preflight, renewals.get(target, ()), keys, verified)
     return verified
 
 
+def _renewing(opened):
+    """Whether the brief records any renewal, so that a superseded approval may need renewing."""
+    brief, _ = read_brief(Path(opened['ticket_run']))
+    return bool(brief['renewals'])
+
+
+def require_review_ready(opened, current, renewals, keys, verified):
+    """Refuse to spend a review on a binding GateRound's review_preflight finds incomplete."""
+    def commit(revision):
+        # A revision Git cannot resolve is not an exact commit: a finding, not a Git failure.
+        try:
+            return commit_revision(opened['worktree'], revision)
+        except Failure:
+            return None
+    check_review_ready(review_preflight(current, renewals, slice_predecessor(keys, verified), commit))
+
+
 @validation_pass()
-def verify(opened, mode, review_mode, target, path, binding, *, producing=False, slot=None, reports=None):
+def verify(opened, mode, review_mode, target, path, binding, *, producing=False, slot=None, reports=None,
+           preflight=False):
+    """Verify the active sequence up to the target round. With preflight, the target's binding must
+    first pass GateRound's review_preflight, as it did before its review (ADR-018)."""
     latest, active, renewals = current_rounds(opened, producing=producing)
     check_active_path(active, mode, review_mode)
     verified = {}
@@ -192,6 +222,10 @@ def verify(opened, mode, review_mode, target, path, binding, *, producing=False,
                           latest, target, path, binding, producing=producing)
     if producing:
         _check_dependencies(opened, keys, slot=slot)
+    if preflight:
+        _verify_sequence(opened, latest, renewals, keys[:-1], verified, mode, review_mode, reports)
+        require_review_ready(opened, review_candidate(path, reports=reports), renewals.get(target, ()),
+                             keys[:-1], verified)
     return _verify_sequence(opened, latest, renewals, keys, verified, mode, review_mode, reports)
 
 
@@ -206,7 +240,7 @@ def check(args):
     fields, _, opened, _ = _round(path, args.root)
     key = fields['gate'], fields['scope']
     mode = path_mode(fields)
-    rounds = verify(opened, mode, fields['mode'], key, str(path), args.binding)
+    rounds = verify(opened, mode, fields['mode'], key, str(path), args.binding, preflight=True)
     return result(rounds[key], judgment_required=('Determine whether the reviewed decision and scope cover the intended gate.',))
 
 

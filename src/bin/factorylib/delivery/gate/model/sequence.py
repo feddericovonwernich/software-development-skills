@@ -2,7 +2,10 @@
 import re
 
 from ....core import Failure
-from .preflight import proof_findings, raise_first, renewal_findings, renewal_raises, staged_test_findings
+from .preflight import (
+    proof_findings, raise_first, renewal_findings, renewal_raises, slice_green_findings,
+    staged_test_findings,
+)
 from .rounds import accepted_inputs
 
 
@@ -233,9 +236,7 @@ def verify_sequence(latest, renewals, keys, verified, mode, review_mode, *, revi
             if inputs.get('baseline_revision') != tests['baseline_revision' if scope == 'ticket' else 'revision']:
                 _fail('Implementation must bind its approved test baseline')
             if scope.startswith('slice-'):
-                check_proof(inputs, False)
-                if any(inputs['proof'][name] not in current['green'] for name in ('setup_evidence', 'behavior_evidence')):
-                    _fail('Slice GREEN must cite the current implementation observations')
+                raise_first(slice_green_findings(current))
                 predecessor = revision
                 slice_writers.update(current['producer_writers'])
         if scope == 'cumulative':

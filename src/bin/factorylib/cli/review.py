@@ -171,11 +171,24 @@ def check_round(path: Path, expected_binding=None, *, reports=None):
     return {**fields, 'inspection': inspection, 'producer_writers': sorted(authors), **provenance}
 
 
+def review_candidate(path, *, reports=None):
+    """A linked review round's binding and producer provenance, before any verdict: what review_preflight asks."""
+    path = Path(path).absolute()
+    fields, _, opened, _ = _round(path)
+    inspection = retained_inputs(fields, Path(opened['delivery_root']))
+    brief, _ = read_brief(Path(opened['ticket_run']))
+    links = brief['rounds']
+    check_linked(str(path), links)
+    _, _, provenance = producers(fields, brief, links[:links.index(str(path))], opened, inspection['inputs'],
+                                 reports=reports)
+    return {**fields, 'inspection': inspection, **provenance}
+
+
 def check(args):
     from .gate import verify_predecessors
     _, _, opened, _ = _round(args.round_file, args.root)
     fields = check_round(Path(args.round_file), args.binding)
-    verify_predecessors(opened, fields)
+    verify_predecessors(opened, fields, preflight=fields)
     return result(fields, judgment_required=('Verify actual attribution, evidence meaning, review scope and fresh-context isolation independently.',))
 
 

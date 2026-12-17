@@ -27,8 +27,9 @@ _MESSAGES = {
     'baseline_evidence_revision': 'Baseline evidence belongs to a different revision',
     'predecessor_revision': 'Slice test baseline must follow the previous approved GREEN candidate',
     'baseline_commit': 'Expected the exact pre-change commit',
+    'green_stale': 'Slice GREEN must cite the current implementation observations',
 }
-_PROOF_CODES = {code for code, message in _MESSAGES.items() if message in (_PROOF, _MESSAGES['baseline_classification'])}
+_PROOF_CODES = {'proof_missing', 'proof_unexpected', 'proof_status', 'proof_evidence', 'baseline_classification'}
 
 
 def _finding(code, field, reason, remedy, candidates=None):
@@ -124,6 +125,18 @@ def staged_test_findings(current, scope, predecessor, commit):
     return findings
 
 
+def slice_green_findings(current):
+    """Does a slice candidate's GREEN proof cite the current implementation's observations?"""
+    inputs = current['inspection']['inputs']
+    findings = proof_findings(inputs, False)
+    proof = inputs.get('proof') if isinstance(inputs.get('proof'), dict) else {}
+    for name in ('setup_evidence', 'behavior_evidence'):
+        if name in proof and isinstance(proof[name], str) and proof[name] not in current['green']:
+            findings.append(_finding('green_stale', f'proof.{name}',
+                                     'Cite an observation of the current implementation', 'new_proof'))
+    return findings
+
+
 def renewal_findings(old, replacement, event, checks=()):
     """Does a replacement decision renew a superseded approval: corrected inputs, new production and new evidence?
 
@@ -200,7 +213,8 @@ def renewal_findings(old, replacement, event, checks=()):
         if correction is not None and all(c['evidence'] == current['proof']['baseline_evidence']
                                           for c in checks if c['name'] == 'baseline'):
             return []
-        return [_finding('renewal_checks', 'checks', 'The baseline check must cite the corrected baseline', 'new_proof')]
+        return [_finding('renewal_checks', 'checks', 'The baseline check must cite the corrected baseline',
+                         'new_proof')]
     if not fresh:
         return [_finding('renewal_fresh_evidence', 'evidence', 'Bind evidence observed after the renewal', 'new_proof')]
     if any(c['evidence'] not in fresh for c in checks if c['name'] in ('setup', 'behavior')):
@@ -223,3 +237,67 @@ def renewal_raises(findings):
     if findings and findings[0]['code'] in _PROOF_CODES:
         raise_first(findings)
     return not findings
+
+
+def slice_predecessor(keys, verified):
+    """The revision a slice's tests start from: the last approved GREEN slice candidate before them, if any."""
+    revisions = [verified[key]['inspection']['inputs'].get('revision') for key in keys
+                 if key[0] == 'code' and key[1].startswith('slice-')]
+    return revisions[-1] if revisions else None
+
+
+def review_preflight(current, renewals, predecessor, commit):
+    """May a review be spent on this binding? {ready, findings}
+
+    Everything the gate requires of a review round that exists before its verdicts: the renewal of
+    each approval it supersedes, a tests decision's baseline proof at its exact starting revision, and
+    a slice candidate's GREEN proof. Seats, verdicts and a tests decision's candidate GREEN come later
+    and are not asked. current is the round with its retained inputs and producer provenance;
+    renewals are the (superseded round, renewal event) pairs of its gate and scope; predecessor is
+    slice_predecessor's.
+    """
+    gate, scope = current['gate'], current['scope']
+    findings = []
+    for old, event in renewals:
+        # A superseded round is not asked to renew itself; only a later round renews it.
+        if old['round'] < current['round']:
+            findings += renewal_findings(old, current, event)
+    if gate == 'tests' and scope != 'plan':
+        findings += staged_test_findings(current, scope, predecessor, commit)
+    elif gate == 'code' and scope.startswith('slice-'):
+        findings += slice_green_findings(current)
+    unique = {}
+    for finding in findings:
+        unique.setdefault((finding['code'], finding['field']), finding)
+    findings = [_with_candidates(current, predecessor, finding) for finding in unique.values()]
+    return {'ready': not findings, 'findings': findings}
+
+
+def _with_candidates(current, predecessor, finding):
+    """A rebind finding lists the retained producer observations it could cite; it never copies them."""
+    if finding['remedy'] != 'rebind' or 'candidates' in finding:
+        return finding
+    candidates = []
+    field = finding['field']
+    if field == 'proof' or field.startswith('proof.') and field.endswith('_evidence'):
+        inputs = current['inspection']['inputs']
+        if current['gate'] == 'tests':
+            bound = 'revision' if current['scope'].startswith('slice-') else 'baseline_revision'
+            revision = predecessor or inputs.get(bound)
+        else:
+            revision = inputs.get('revision')
+        seen = set()
+        for _, _, entries in reversed(current.get('production_evidence', ())):
+            for entry in entries:
+                if entry['path'] not in seen and revision and _attributed(current, entry['sha256'], revision):
+                    seen.add(entry['path'])
+                    candidates.append({'path': entry['path'], 'sha256': entry['sha256']})
+    return {**finding, 'candidates': candidates}
+
+
+def check_review_ready(decision):
+    """Refuse to spend a review on a binding review_preflight finds incomplete, naming every finding."""
+    if not decision['ready']:
+        fields = ', '.join(finding['field'] for finding in decision['findings'])
+        raise Failure('review_preflight', f'Complete the staged proof before review: {fields}',
+                      {'findings': decision['findings']})
