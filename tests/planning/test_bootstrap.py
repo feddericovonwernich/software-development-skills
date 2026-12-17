@@ -129,6 +129,15 @@ class FactoryBootstrapTest(unittest.TestCase):
                 self.bootstrap('init', ok=False)
                 path.write_text(original)
 
+    def test_undecodable_policy_is_refused_like_a_missing_one(self):
+        # ADR-010: bootstrap reads its policies as allocation does, so a non-UTF-8 one is a refusal, not a crash.
+        path = self.system / 'OBSIDIAN-USAGE.md'
+        for damage in (lambda: path.write_bytes(b'\xff\xfe'), path.unlink):
+            damage()
+            report = self.bootstrap('check', ok=False)
+            self.assertEqual(report['violations'][0]['code'], 'bootstrap_invalid')
+            self.assertIn('Cannot read governing policies', report['violations'][0]['message'])
+
     def test_rejects_symlinks_including_broken_and_approved_destinations(self):
         for destination in (self.folder, self.app):
             for target in (self.base / 'missing', self.base / 'planning'):

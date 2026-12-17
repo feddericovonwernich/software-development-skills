@@ -15,7 +15,7 @@ from ..planning import (
     IssuedIds, advance_counter, allocate_number, allocation_type, filed_feedback, filing_location, fill_pi_evidence,
     inventory_filename_id, inventory_note_id, issued_id, new_note_body, note_slug, note_template, number_intake,
     policies_support_numbering, require_pi_evidence, require_single_label, require_unfiled, require_unnumbered_intake,
-    validate_project,
+    read_policies, validate_project,
 )
 from ..planning.records import parse_metadata, read_note
 from .project import project_dir
@@ -167,12 +167,8 @@ def allocate(args, kind):
         before = project.read_bytes()
         metadata, body = read_note(project)
         key = validate_project(metadata)
-        policy = folder.parent
-        try:
-            ticket_rules = (policy / 'TICKETS-CONSTITUTION.md').read_text(encoding='utf-8')
-            requirement_rules = (policy / 'REQUIREMENTS-CONSTITUTION.md').read_text(encoding='utf-8')
-        except (OSError, UnicodeError) as exc:
-            fail(f'Cannot read governing policies: {exc}')
+        ticket_rules, requirement_rules = read_policies(
+            folder.parent, ('TICKETS-CONSTITUTION.md', 'REQUIREMENTS-CONSTITUTION.md'), 'allocation_failed')
         if not policies_support_numbering(ticket_rules, requirement_rules):
             fail('Governing policies do not support per-type tickets and separate intake numbering')
         types = metadata['ticketTypes']

@@ -3,8 +3,17 @@
 from pathlib import Path
 
 from ..core import Failure, component, result
-from ..planning import doc_links, implementation_references, missing_sections, placeholder
+from ..planning import doc_links, implementation_references, missing_sections, placeholder, strictly_inside
 from ..planning.records import read_note
+
+
+def symlinked_below(path, root):
+    """Whether path, or a directory between it and root, is a symlink.
+
+    root itself and what lies above it are not checked: where a root sits is the environment's choice,
+    and only the links inside it can redirect a target (ADR-010).
+    """
+    return any(part.is_symlink() for part in (path, *path.parents) if strictly_inside(part, root))
 
 
 def inspect(args):
@@ -24,7 +33,7 @@ def inspect(args):
     if not directory.is_dir():
         raise Failure("docs_not_found", f"Project documentation does not exist: {slug}")
 
-    files = [p for p in directory.rglob("*.md") if not any(parent.is_symlink() for parent in p.parents if parent != args.root)]
+    files = [p for p in directory.rglob("*.md") if not symlinked_below(p.parent, args.root)]
     if not files:
         raise Failure("docs_not_found", f"No Markdown documentation found for: {slug}")
     issues, judgments, inspected = [], [], []
@@ -44,9 +53,7 @@ def inspect(args):
         for target in doc_links(body):
             relative = Path(target if Path(target).suffix else target + ".md")
             resolved = vault / relative
-            unsafe = relative.is_absolute() or ".." in relative.parts or any(
-                parent.is_symlink() for parent in (resolved, *resolved.parents) if parent != vault.parent
-            )
+            unsafe = relative.is_absolute() or ".." in relative.parts or symlinked_below(resolved, args.root)
             if unsafe or not resolved.is_file() or not resolved.resolve().is_relative_to(vault.resolve()):
                 issues.append(f"Broken documentation link target {target} in {path.relative_to(vault)}")
         for reference in implementation_references(body):
@@ -57,9 +64,7 @@ def inspect(args):
                 continue
             relative = Path(value if separator else reference)
             target = root / relative
-            unsafe = relative.is_absolute() or ".." in relative.parts or any(
-                parent.is_symlink() for parent in (target, *target.parents) if parent != args.root.parent
-            )
+            unsafe = relative.is_absolute() or ".." in relative.parts or symlinked_below(target, root)
             if not placeholder(reference) and (unsafe or not target.is_file()):
                 issues.append(f"Missing or unsafe implementation reference target {reference}")
 
