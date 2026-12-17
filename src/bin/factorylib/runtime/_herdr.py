@@ -7,7 +7,7 @@ import re
 import subprocess
 
 from ..core import Failure
-from ._omp import session_header
+from ._harness import adapter, harness, only, qualified, reference, session_matches
 
 
 PANE = re.compile(r'(w[0-9A-Za-z]+):p[0-9A-Za-z]+')
@@ -48,68 +48,29 @@ def snapshot():
         return None
 
 
-def reference(agent):
-    ref = agent.get('agent_session')
-    if isinstance(ref, dict) and ref.get('source') == 'herdr:omp' and ref.get('agent') == 'omp':
-        kind, value = ref.get('kind'), ref.get('value')
-        if kind in ('id', 'path') and isinstance(value, str) and value:
-            return kind, value
-    return None
-
-
-def session_matches(ref, expected, *, cwd=None):
-    if not ref:
-        return False
-    kind, value = ref
-    if kind in expected:
-        return expected[kind] == value
-    # OMP reports a session ID at start and its absolute transcript path later.
-    path, session = (value, expected['id']) if kind == 'path' else (expected['path'], value)
-    file = Path(path)
-    if not file.is_absolute() or file.resolve() != file or file.suffix != '.jsonl' or not file.is_file():
-        return False
-    try:
-        header = session_header(file)
-        return (header.get('type') == 'session' and header.get('id') == session
-                and (cwd is None or header.get('cwd') == str(cwd)))
-    except (ValueError, AttributeError, OSError):
-        return False
+def _process_info(pane):
+    proc = subprocess.run(['herdr', 'pane', 'process-info', '--pane', pane], capture_output=True,
+                          timeout=2, check=True)
+    return json.loads(proc.stdout)['result']['process_info']
 
 
 def _live_session(pane, row, refs):
+    """Whether a pane runs the session `refs` names: True, False, or None when that is uncertain."""
+    name = harness(refs)
+    if name is None:
+        return None
     ref = reference(row)
     if session_matches(ref, refs):
         return True
-    # An empty OMP session advertises its future transcript before the first prompt.
-    # Only the foreground launch argument can corroborate that pending identity.
-    if not ref or ref[0] != 'path' or 'path' in refs or 'id' not in refs:
-        return False
-    path = Path(ref[1])
-    if not path.name.endswith('_' + refs['id'] + '.jsonl'):
-        return False
-    if path.resolve() != path or os.path.lexists(path):
-        return None
-    try:
-        proc = subprocess.run(['herdr', 'pane', 'process-info', '--pane', pane], capture_output=True,
-                              timeout=2, check=True)
-        info = json.loads(proc.stdout)['result']['process_info']
-        foreground, = info['foreground_processes']
-        if (info['pane_id'] == pane and foreground['name'] == 'omp' and foreground['cwd'] == row['cwd']
-                and [arg for arg in foreground['argv'] if arg.startswith('--session-id')]
-                == ['--session-id=' + refs['id']]):
-            return True
-    except (KeyError, TypeError, ValueError, AttributeError, OSError, subprocess.SubprocessError):
-        return None
-    return None
+    own = ref if ref and ref.harness == name else None
+    return adapter(name).corroborate(pane, row, own, refs, lambda: _process_info(pane))
 
 
 def shell_only(pane, row):
     if row.get('agent') or row.get('agent_session'):
         return False
     try:
-        proc = subprocess.run(['herdr', 'pane', 'process-info', '--pane', pane], capture_output=True,
-                              timeout=2, check=True)
-        info = json.loads(proc.stdout)['result']['process_info']
+        info = _process_info(pane)
         pid = info['shell_pid']
         foreground, = info['foreground_processes']
         return (info['pane_id'] == pane and type(pid) is int and pid > 0
@@ -119,23 +80,29 @@ def shell_only(pane, row):
 
 
 def locate(view, original, refs=None, cwd=None):
-    """Rediscover a unique session. Never follow the next occupant of a location."""
+    """Rediscover a unique session on its harness. Never follow the next occupant of a location.
+
+    Without references, the pane's own session counts only on the default harness, as before the port.
+    """
     if view is None:
         return 'unknown', original
     panes, agents = view
     pane = original
+    name = harness(refs)
+    if name is None:
+        return 'unknown', original
     if refs:
         identity = refs
         pinned = refs.get('path')
         if pinned and 'id' in refs:
-            identity = {'id': refs['id']}
-            if os.path.lexists(pinned) and not session_matches(('path', pinned), identity):
+            identity = only(refs, 'id')
+            if os.path.lexists(pinned) and not session_matches(qualified(refs, 'path'), identity):
                 return 'unknown', original
         matches = []
         for key, row in agents.items():
             match = _live_session(key, row, identity)
             ref = reference(row)
-            if match is None or (pinned and match and ref[0] == 'path' and ref[1] != pinned):
+            if match is None or (pinned and match and ref and ref.kind == 'path' and ref.value != pinned):
                 return 'unknown', original
             if match:
                 matches.append(key)
@@ -145,7 +112,7 @@ def locate(view, original, refs=None, cwd=None):
             return 'unknown', original
         pane, = matches
     row = agents.get(pane)
-    if not row or not reference(row) or cwd is not None and row.get('cwd') != str(cwd):
+    if not row or not adapter(name).identified(row, reference(row)) or cwd is not None and row.get('cwd') != str(cwd):
         return 'unknown', pane
     status = row.get('agent_status')
     return (status if status in (*SETTLED, 'working', 'blocked') else 'unknown'), pane

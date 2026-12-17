@@ -1,4 +1,4 @@
-"""Restart the original OMP ticket session without transferring its execution."""
+"""Restart the original native ticket session, on its harness, without transferring its execution."""
 
 import hashlib
 import os
@@ -117,6 +117,13 @@ def _active(dispatch):
     return info
 
 
+def _attached(current, session, root):
+    # The reserved session's harness, and its transcript naming the session it attaches.
+    return (runtime.harness(current.reservation['session']) == runtime.harness(session)
+            and runtime.session_matches(runtime.qualified(session, 'path'),
+                                        {'id': session['id'], 'harness': runtime.harness(session)}, cwd=root))
+
+
 def _attach(args):
     # A startup receipt alone is not writer authority: the scheduler must still
     # rediscover this host and commit the single prompt before any tool may run.
@@ -125,10 +132,10 @@ def _attach(args):
         execution._authority(info, activating=True)
         current = _history(info)
         instance = os.environ.get('SOFTWARE_FACTORY_UPGRADE_INSTANCE')
-        session = dict(id=args.id, path=args.path)
+        session = dict(id=args.id, path=args.path, **({'harness': args.harness} if args.harness else {}))
         require_attachable(current, os.environ.get('SOFTWARE_FACTORY_COMPONENT'), os.environ.get('SOFTWARE_FACTORY_UPGRADE'),
                            instance, str(args.root), info['worktree'], session, caller=runtime.caller,
-                           matches=lambda: runtime.session_matches(('path', args.path), {'id': args.id}, cwd=args.root))
+                           matches=lambda: _attached(current, session, args.root))
         _current_build(current)
         receipt = upgrade_receipt(current, session, instance)
         _save(current.started, receipt)
@@ -147,7 +154,7 @@ def _plan(args, owner, view):
     ticket = continuity._ticket(view, scope, entry)
     session = ticket.get('coordinator_session')
     require_original_host(session, lambda: producer()['factoryBuild'], lambda: runtime.session_matches(
-        ('path', session['path']), {'id': session['id']}, cwd=info['worktree']))
+        runtime.qualified(session, 'path'), {'id': session['id'], 'harness': runtime.harness(session)}, cwd=info['worktree']))
     current = _history(info)
     status, pane = ticket['coordinator'], ticket['coordinator_pane']
     data = dict(dispatch=args.dispatch, session=session, pane=pane, worktree=info['worktree'],
@@ -205,3 +212,5 @@ def register(parser):
         if name == 'attach':
             action.add_argument('--id', required=True)
             action.add_argument('--path', required=True)
+            action.add_argument('--harness', choices=runtime.HARNESSES,
+                                help='the agent harness of a session not on OMP (ADR-027)')

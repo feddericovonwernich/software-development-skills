@@ -17,7 +17,8 @@ from ..delivery.assignment import in_scope
 from ..runtime import git, paths
 
 
-_NOISE = ('.git', '.sdlc', '.software-factory', '.omp', '.agents')
+# Factory state and the native skill installs of both harnesses (ADR-027).
+_NOISE = ('.git', '.sdlc', '.software-factory', '.omp', '.claude', '.agents')
 # A conservative churn check, not a substitute for reviewing the changed behavior.
 _C_STYLE = ('.c', '.cc', '.cpp', '.h', '.hpp', '.js', '.jsx', '.mjs', '.ts', '.tsx', '.java', '.go', '.rs')
 _C_TRIVIA = re.compile(rb'''("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)'''

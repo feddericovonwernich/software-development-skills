@@ -57,23 +57,31 @@ class TransferTest(unittest.TestCase):
         refuses(self, 'legacy_stale', model.require_unchanged_request, dict(a=1), dict(a=2))
 
     def test_owner_approval(self):
+        # Entries as a harness adapter reads them (runtime.approval_entries); tests/runtime reads real shapes.
         form, field, label = '<form/>', 'legacy_inactive', 'Confirm'
         model.check_session_header(dict(type='session', cwd='/p', id='s'), '/p', 'id', 's')
         refuses(self, 'reset_held', model.check_session_header, dict(type='session', cwd='/p', id='s'), '/p', 'id', 't')
-        call = dict(message=dict(role='assistant', content=[dict(type='toolCall', name='ask', id='c',
-                                                                 arguments=dict(html=form))]))
-        answer = dict(message=dict(role='toolResult', toolCallId='c', toolName='ask', isError=False,
-                                   details=dict(answers=[dict(name=field, answer=label)]),
-                                   content=[dict(type='text', text='User answers: {"legacy_inactive": "approve"}')]))
+        call = dict(asks=[('c', form)], results=[])
+        answer = dict(asks=[], results=[dict(call='c', ok=True, answers=[(field, label)], confirmed={field})])
         approval = model.owner_approval([(b'1\n', call), (b'2\n', answer)], form, field=field, label=label, session='/s')
         self.assertEqual((approval['call'], approval['session']), ('c', '/s'))
-        denied = dict(message=dict(answer['message'], details=dict(answers=[dict(name=field, answer='Keep')])))
-        refuses(self, 'reset_denied', model.owner_approval, [(b'1', call), (b'2', denied)], form, field=field,
-                label=label, session='/s')
+        by_form = dict(asks=[], results=[dict(call='c', ok=True, answers=[(form, label)], confirmed={form})])
+        self.assertEqual(model.owner_approval([(b'1', call), (b'2', by_form)], form, field=field, label=label,
+                                              session='/s')['call'], 'c')
+        for result in (dict(answers=[(field, 'Keep')]), dict(ok=False), dict(confirmed=set()),
+                       dict(answers=[('other', label)], confirmed={'other'}), dict(answers=[(field, label)] * 2)):
+            denied = dict(asks=[], results=[dict(answer['results'][0], **result)])
+            refuses(self, 'reset_denied', model.owner_approval, [(b'1', call), (b'2', denied)], form, field=field,
+                    label=label, session='/s')
         refuses(self, 'approval_required', model.owner_approval, [(b'1', call)], form, field=field, label=label,
                 session='/s')
+        refuses(self, 'approval_required', model.owner_approval, [(b'2', answer)], form, field=field, label=label,
+                session='/s')
+        refuses(self, 'reset_held', model.owner_approval, [(b'1', call), (b'1', call)], form, field=field, label=label,
+                session='/s')
+        refuses(self, 'reset_held', model.owner_approval, [(b'1', call), (b'2', answer), (b'3', answer)], form,
+                field=field, label=label, session='/s')
         refuses(self, 'reset_held', model.owner_approval, [(b'x', None)], form, field=field, label=label, session='/s')
-
 
 if __name__ == '__main__':
     unittest.main()
