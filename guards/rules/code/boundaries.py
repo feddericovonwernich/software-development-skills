@@ -1,14 +1,9 @@
 """Boundaries of the domain model: .agent/skills/domain-model/references/architecture.md.
 
-Each rule counts crossings per file. While the migration is in progress a rule
-is a ratchet: guards/baselines/<rule-id>.json lists the crossings each file has
-today, the count must match exactly (fix a crossing, then lower its entry),
-and guards/ratchet.py refuses a change that raises a rule's total. A rule with
-an empty baseline is strict.
+Every crossing fails. #82 migrated the code until none was left, and the rules
+turned strict; the ratchet that held them meanwhile is retired.
 """
 import ast
-from collections import Counter, defaultdict
-import json
 import re
 
 from .._rule import Rule
@@ -26,9 +21,8 @@ RANKS = {
     'runtime': 7,
     'cli': 9,
 }
-# Packages that predate the model. They rank as application code until they dissolve.
-LEGACY_RANK = 8
-LEGACY = {'delivery', 'handoffs', 'review', 'recovery', 'integrations'}
+# Context packages that only group aggregates: their __init__.py holds no code.
+NAMESPACES = {'delivery'}
 # Adapters observe and act for the application; they use only the kernel.
 ADAPTERS = {'runtime': {KERNEL}}
 # Raw readers of record files. Only a repository (records.py) or the kernel calls them.
@@ -70,7 +64,7 @@ def _resolve(lib, path, node):
 
 
 def _rank(name):
-    return RANKS.get(name, LEGACY_RANK if name in LEGACY else None)
+    return RANKS.get(name)
 
 
 def import_crossings(context):
@@ -143,58 +137,46 @@ def native_policy(context):
                 yield 'thin-native-clients', path, number, f'hard-codes workflow vocabulary {match.group(0)}'
 
 
-def _baseline(context, rule_id):
-    path = context.root / 'guards/baselines' / f'{rule_id}.json'
-    return json.loads(path.read_text()) if path.is_file() else {}
-
-
-def _key(rule_id, path, line, message):
+def _key(source, path, line, message):
     # An import crossing is a dependency: the same name imported again in the file is the same crossing.
     # Every other crossing is a site of its own.
-    return (path, message) if SOURCES[rule_id] is import_crossings else (path, line, message)
+    return (path, message) if source is import_crossings else (path, line, message)
 
 
-def ratchet(rule_id, source):
+def strict(rule_id, source):
     def check(context):
-        found = defaultdict(list)
         seen = set()
         for rid, path, line, message in source(context):
-            if rid == rule_id and _key(rule_id, path, line, message) not in seen:
-                seen.add(_key(rule_id, path, line, message))
-                found[path.relative_to(context.root).as_posix()].append((path, line, message))
-        allowed = _baseline(context, rule_id)
-        for name in sorted(set(found) | set(allowed)):
-            items, limit = found.get(name, []), allowed.get(name, 0)
-            if len(items) > limit:
-                for path, line, message in items:
-                    yield path, line, (f'{message}. {len(items)} here, {limit} allowed: follow the domain model '
-                                       '(.agent/skills/domain-model) instead of adding a crossing')
-            elif len(items) < limit:
-                yield context.root / name, 1, (f'{limit - len(items)} fewer {rule_id} crossings than '
-                                               f'guards/baselines/{rule_id}.json allows: lower its entry to {len(items)}')
+            if rid == rule_id and _key(source, path, line, message) not in seen:
+                seen.add(_key(source, path, line, message))
+                yield path, line, f'{message}: follow the domain model (.agent/skills/domain-model)'
     return check
 
 
-def counts(context, rule_id, source):
-    keys = {_key(rule_id, path, line, message) for rid, path, line, message in source(context) if rid == rule_id}
-    found = Counter(key[0].relative_to(context.root).as_posix() for key in keys)
-    return dict(sorted(found.items()))
+def unranked_packages(context):
+    """A factorylib module in a package the domain model does not place."""
+    lib = context.factorylib
+    for path, tree in context.factory_sources():
+        name = package(lib, path)
+        if name in RANKS or name == KERNEL:
+            continue
+        if name in NAMESPACES and path.name == '__init__.py' and not any(
+                not isinstance(node, ast.Expr) for node in tree.body):
+            continue
+        yield path, 1, (f'{name}/ is not a package of the domain model: place the module in an aggregate, '
+                        'cli/ or runtime/, or add the package to RANKS in guards/rules/code/boundaries.py '
+                        'with the architecture document')
 
-
-SOURCES = {
-    'aggregate-privacy': import_crossings,
-    'layer-direction': import_crossings,
-    'records-through-repositories': record_reads,
-    'thin-native-clients': native_policy,
-}
 
 RULES = (
     Rule('aggregate-privacy', 'code', "imports of another package's private modules or names",
-         ratchet('aggregate-privacy', import_crossings)),
+         strict('aggregate-privacy', import_crossings)),
     Rule('layer-direction', 'code', 'imports against the layer and context order, and adapters that import the domain',
-         ratchet('layer-direction', import_crossings)),
+         strict('layer-direction', import_crossings)),
     Rule('records-through-repositories', 'code', 'record files parsed outside their repository (records.py)',
-         ratchet('records-through-repositories', record_reads)),
+         strict('records-through-repositories', record_reads)),
     Rule('thin-native-clients', 'code', 'CLI spawns outside the client module and workflow vocabulary in native code',
-         ratchet('thin-native-clients', native_policy)),
+         strict('thin-native-clients', native_policy)),
+    Rule('domain-packages', 'code', 'factorylib modules in a package the domain model does not place',
+         unranked_packages),
 )

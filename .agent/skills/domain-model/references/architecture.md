@@ -1,6 +1,6 @@
 # Factory domain architecture
 
-The target design for `src/bin/factorylib` and the code that talks to it. [The domain-model skill](../SKILL.md) explains how to work with it. Until the migration below is finished, the code does not match this document. The guards in `guards/rules/code/boundaries.py` hold the line in the meantime: today's crossings are listed in `guards/baselines/`, and `guards/ratchet.py` keeps the lists from growing.
+The target design for `src/bin/factorylib` and the code that talks to it. [The domain-model skill](../SKILL.md) explains how to work with it. The guards in `guards/rules/code/boundaries.py` hold the code to it: every crossing fails the build.
 
 Decisions that shape or bend this design are recorded as ADRs in [adr/](../adr/README.md).
 
@@ -60,11 +60,12 @@ The OMP extension (`src/extensions/factory-trace/`) and the bash scripts are cli
 
 ## Rules the guards enforce
 
-Each is a ratchet: `guards/baselines/<rule>.json` lists today's crossings per file, the count must match exactly, and CI refuses a change that raises a rule's total. A rule becomes strict when its baseline is empty.
+Each is strict: a crossing fails the build, with no allowlist. They were ratchets during the migration (#82), until no crossing was left.
 
-- **layer-direction**: packages rank kernel, planning, assignment, retry, gate, ticket, schedule, runtime, cli, and an import points to a lower rank. So Delivery may use Planning but not the reverse, aggregates follow the order above, and the CLI commands in `cli/` sit on top. Runtime adapters import only the kernel. Packages from before the model rank as application code: nothing in the model may import them, and imports among them count.
+- **layer-direction**: packages rank kernel, planning, assignment, retry, gate, ticket, schedule, runtime, cli, and an import points to a lower rank. So Delivery may use Planning but not the reverse, aggregates follow the order above, and the CLI commands in `cli/` sit on top. Runtime adapters import only the kernel.
 - **aggregate-privacy**: other packages import an aggregate's package (`delivery.gate`), never its modules (`delivery.gate.records`), and no package imports another's `_` modules or names.
 - **records-through-repositories**: record files are parsed (`load_note`, `json.loads`, `yaml` loads) only in a `records.py` repository or the kernel. With every reader going through the owner, no other module has the facts to re-derive the owner's decisions.
+- **domain-packages**: every factorylib module sits in a package the model places (kernel, planning, an aggregate, runtime or cli). A new package is a design change: add it here and to the ranks first.
 - **thin-native-clients**: the extension and the bash scripts spawn the CLI only through `cli.ts` and hard-code no seats, roles, dispositions, verdicts or record names.
 - **Decision equivalence**: `tests/decisions/` feeds the same records to every surface and requires the same answer. It starts as a characterization of today's answers, including the known disagreements, and each disagreement turns into an equality when its owner is in place.
 
