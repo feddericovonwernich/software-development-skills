@@ -35,3 +35,4 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-029](ADR-029-claude-code-lanes-run-the-core-in-their-mcp-server.md): A Claude Code lane runs the native core in its MCP server, and its hooks are clients of it
 - [ADR-030](ADR-030-each-seat-names-its-harness-and-every-lane-starts-through-one-entry-point.md): Each seat names its harness, and every lane starts through one entry point
 - [ADR-031](ADR-031-claude-code-lanes-trace-through-claude-code-s-spans-and-their-lane-host.md): Claude Code lanes trace through Claude Code's own spans and their lane host
+- [ADR-032](ADR-032-live-verification-puts-any-seat-on-either-harness.md): Live verification puts any seat on either harness

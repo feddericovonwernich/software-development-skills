@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from support import ROOT
+from support import ROOT, worktree
 from support.cli import FACTORY
 from support.exercise import ExerciseFixture
 from verification import exercise as ex, harness, live, processes, report
@@ -81,7 +81,7 @@ class CreateWithModelsTest(ExerciseFixture):
         return path
 
     def create(self, scenario='wordcount', **kwargs):
-        return self.command('create', candidate='HEAD', mode='qualification', scenario=scenario, regression=None,
+        return self.command('create', candidate=worktree.revision(), mode='qualification', scenario=scenario, regression=None,
                             limit_seconds=3600, **kwargs)
 
     def test_a_models_file_is_pinned_and_installed_for_this_run_only(self):
