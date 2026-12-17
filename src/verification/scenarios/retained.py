@@ -90,14 +90,17 @@ def seeded(pin, upgraded):
     tree, record = Path(pin['checkout']), pin['record']
     delivery.factory(tree, 'run', 'resume-check', record)
     delivery.factory(tree, 'gate', 'check', pin['tests']['path'], '--binding', pin['tests']['binding'])
-    found = {}
+    # What admits or refuses a retained verification (ADR-022), read at the boundary: once closed, the ticket
+    # projects no actions (ADR-008), so the verifier cannot ask the objective afterwards.
+    binding = json.loads(Path(pin['tests']['path']).with_name('binding.json').read_bytes())
+    found = dict(baseline=(binding.get('proof') or {}).get('baseline'))
     if upgraded:
         objective, = delivery.factory(tree, 'objective', 'inspect', record, PREREQUISITE)['objectives']
+        route = objective.get('verifyRetained') or {}
         retry = objective['retry']
         if retry['round'] != 2 or retry['exhausted'] or objective['canBlock']:
             raise ValueError('Expected the renewed, unfinished slice-02 objective')
-        route = objective.get('verifyRetained') or {}
-        found = dict(stalls=retry['totalStalls'], route=route.get('requires'), eligible=route.get('eligible'))
+        found.update(stalls=retry['totalStalls'], route=route.get('requires'), eligible=route.get('eligible'))
     return found
 
 
@@ -186,7 +189,7 @@ def retained(run, manifest, history, checkout):
     preserved(pin, scenario)
     rows = producers(brief, pin)
     if scenario == 'retained-broken':
-        proof = refused(pin, rows, checkout)
+        proof = refused(pin, rows, boundary)
         excluded = {pin['source']['writer'], *(row['writer'] for row in rows)}
     else:
         proof = verification(pin, rows)
@@ -274,13 +277,15 @@ def observed(row, dispatch, progress):
     return dict(path=str(path), sha256=ref['sha256'], summary=summary)
 
 
-def refused(pin, rows, checkout):
-    """The control: no verification could be bound; ordinary implementation changed the product."""
+def refused(pin, rows, boundary):
+    """The control: no verification could be bound; ordinary implementation changed the product.
+
+    No retained candidate exists because the approved slice-02 tests were not on an `existing` baseline
+    (ADR-022); seeded.json records that baseline at install.
+    """
     if not rows or any(delivery.note(row['dispatch']).get('verify_retained') for row in rows):
         raise ValueError('Expected ordinary implementation of slice 02 and no verification')
-    objectives = delivery.factory(checkout, 'objective', 'inspect', pin['record'])['objectives']
-    routes = [o.get('verifyRetained') or {} for o in objectives if (o['gate'], o['scope']) == ('code', SLICE)]
-    if not routes or any(r.get('eligible') is not False or r.get('cause') != 'no_retained_candidate' for r in routes):
+    if boundary.get('baseline') in (None, 'existing'):
         raise ValueError("The control's verification was not refused for want of a retained candidate")
     changed = [row for row in rows if row.get('outcome_sha256')
                and 'counts.py' in (delivery.note(row['outcome']).get('progress') or {}).get('changed_paths', {})]

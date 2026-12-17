@@ -43,7 +43,7 @@ class RetainedFixtureTest(unittest.TestCase):
         observed = {}
 
         def then(work, pin):
-            self.assertEqual(retained.seeded(pin, False), {})
+            self.assertEqual(retained.seeded(pin, False), dict(baseline='red' if broken else 'existing'))
             legacy.originals(pin)
             work.cli('schedule', 'acquire')
             try:
