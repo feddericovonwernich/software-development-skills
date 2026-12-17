@@ -118,7 +118,8 @@ def _historical_authority(root, pin, previous, unfinished):
         raise ValueError('Original reviewer inactivity and separate retry decision are not bound to the blocked handoff')
 
 
-def _upgraded(pin, build):
+def upgraded(pin, build):
+    """The one acknowledged, prompted native upgrade of a historical active ticket execution."""
     dispatch = pin['dispatch']
     host = json.loads(Path(pin['host']).read_bytes())
     session = {key: host[key] for key in ('id', 'path')}
@@ -238,7 +239,7 @@ def historical(run, manifest, history, checkout):
     proof = review_loss.successor(root, checkout, previous, review, historical_b=before['b'])
     if unfinished:
         installed, = (e for e in history if e['kind'] == 'installed')
-        proof['ticket'] = _upgraded(pin, installed['build'])
+        proof['ticket'] = upgraded(pin, installed['build'])
     executions.releases(manifest, checkout, root, historical=pin['originals'])
     proof.update(_integration(root, checkout, pin, closure, tests, unfinished))
     return proof

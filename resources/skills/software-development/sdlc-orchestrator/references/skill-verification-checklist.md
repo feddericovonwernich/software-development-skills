@@ -114,6 +114,8 @@ Use disposable projects. Retain installed build identity, independent observatio
 - [ ] VF-123: the no-edit contract refuses edits and `PARTIAL`; a failed run is `NO_PROGRESS` citing it and routes to an ordinary implementation.
 - [ ] VF-124: the CLI and the native worker tools reach the same accepted result and retry accounting; a duplicate identical submission is accepted once, a conflicting retry fails on the publication receipt, concurrent check runs get distinct receipts, and an interrupted submission resumes to exactly one original.
 - [ ] VF-125: recreate a false `NO_PROGRESS` history with a pending question and an unfinished owner; `objective inspect` reports `verifyRetained` and blocking names its route; a halted budget recovers through a strategy, an exhausted one holds for the owner's reset decision and a renewed one verifies directly; no counter or original changes.
+- [ ] VF-126: from an offline staged delivery whose slice-01 candidate already covers the approved slice-02 tests, qualify one bound verification with the worker's own passing check receipt, no product edit, reviews excluding the slice-01 writer and the verifier, a private replay and closure; its control must refuse verification and implement.
+- [ ] VF-127: from the offline #71 incident on its own build, qualify the upgraded resumption of the unfinished attempt, only the required retry decision, one owner answer, one verification and closure, with the originals and the retry ledger kept.
 
 ## Traced routing pilot
 
