@@ -11,14 +11,12 @@ SKIPPED = {'node_modules', '__pycache__'}
 BASELINE = {
     'src/bin/factorylib/delivery/ticket/model.py': 1991,
     'tests/delivery/test_closure.py': 1871,
-    'src/bin/factorylib/delivery/gate/model.py': 1382,
     'tests/delivery/test_ticket_model.py': 951,
     'src/bin/factorylib/planning/model.py': 936,
     'tests/delivery/test_objective.py': 775,
     'tests/cli/test_install.py': 701,
     'src/extensions/factory-trace/index.ts': 678,
     'src/extensions/factory-trace/ticket.test.ts': 642,
-    'tests/delivery/test_gate_model.py': 605,
     'src/verification/scenarios/review_recovery.py': 591,
     'tests/support/closure.py': 583,
 }
