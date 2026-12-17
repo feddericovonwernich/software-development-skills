@@ -335,7 +335,7 @@ class BoundaryRulesTest(unittest.TestCase):
 
     def test_native_vocabulary_is_generated(self):
         committed = self.context.root / vocabulary.VOCABULARY
-        model = self.lib / 'delivery/assignment/model.py'
+        model = self.lib / 'delivery/assignment/model/vocabulary.py'
         model.write_text(model.read_text().replace("'fresh-b'", "'fresh-c'"))
         found = list(vocabulary.vocabulary_generated(self.context))
         self.assertEqual([Path(path) for path, _, _ in found], [committed])
