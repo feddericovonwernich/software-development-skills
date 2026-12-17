@@ -157,3 +157,7 @@ The command returns the four paths. The socket path must fit a Unix socket (103 
 ## Amendment: the lane's working directory
 
 Claude Code reports the shell's current directory with every hook, and that directory follows a `cd` in the Bash tool. The core reads `ctx.cwd` as the session's checkout: the execution guard runs `factory --root <cwd> execution guard`. Taking each hook's directory let a ticket lane that changed into the installed skill folder fail its guard as `execution_stale` and then refuse every call, including the `cd` back (found live in #130's verification). The lane's working directory is therefore the directory its first session started in, held for the life of the lane, which is what OMP's session cwd is. Hooks still pass their own directory to Claude Code; only the core's context is pinned.
+
+## Amendment: a prompt arrives while the lane is idle
+
+On OMP, an input reaches the core's `userInput` while the agent is still idle, and the contextual-review guard accepts a continuation prompt only then. The lane host had marked the lane busy at `UserPromptSubmit` before running `userInput`, so every contextual reviewer prompt on Claude Code was refused as "not ready" (found live in #130's verification). The lane now becomes busy only after the core accepts the input.

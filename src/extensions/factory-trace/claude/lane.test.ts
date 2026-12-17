@@ -44,7 +44,7 @@ test('each Claude Code event reaches the core events it stands for, in order, wi
   expect(await handle('SessionEnd', sample('SessionEnd'))).toEqual({});
   expect(seen.map(([event]) => event)).toEqual(['sessionStart', 'userInput', 'beforeAgentStart', 'agentStart',
     'beforeToolCall', 'afterToolResult', 'agentEnd', 'sessionShutdown']);
-  for (const [event, , ctx] of seen) expect(ctx).toEqual({ ...context, idle: !['beforeAgentStart', 'agentStart', 'beforeToolCall', 'afterToolResult'].includes(event) && event !== 'userInput' });
+  for (const [event, , ctx] of seen) expect(ctx).toEqual({ ...context, idle: !['beforeAgentStart', 'agentStart', 'beforeToolCall', 'afterToolResult'].includes(event) });
   expect(seen[1]![1]).toEqual({ text: 'Reply with one word.', source: 'interactive', images: [] });
   expect(seen[2]![1]).toEqual({ reason: 'prompt', prompt: 'Reply with one word.', images: [] });
   expect(seen[4]![1]).toEqual({ toolName: 'read', input: { path: '/work/lane/a.txt' } });

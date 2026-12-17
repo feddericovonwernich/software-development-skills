@@ -130,12 +130,13 @@ export function claudeLane(options: LaneOptions) {
       }
       case 'UserPromptSubmit': {
         if (!started) return block('The factory lane did not see this session start. Restart the lane.');
-        idle = false;
         const prompt = typeof input.prompt === 'string' ? input.prompt : '';
+        // As on OMP, the input arrives while the lane is still idle: a contextual reviewer accepts only a prompt
+        // that reaches it settled. The turn starts once the input is accepted.
         if (await run('userInput', { text: prompt, source: 'interactive', images: [] }, ctx, notes)) {
-          idle = true;
           return block(notes.join('\n') || 'The factory did not accept this prompt.');
         }
+        idle = false;
         await run('beforeAgentStart', { reason: 'prompt', prompt, images: [] }, ctx, notes);
         await run('agentStart', {}, ctx, notes);
         return shown(notes);
