@@ -9,7 +9,10 @@ import stat
 
 from ..core import Failure
 from ..delivery.gate import read_round
-from ..delivery.assignment import disposition_of, implementation, incomplete, progress_decision, validate_progress
+from ..delivery.assignment import (
+    approved_input_refs, approved_verdict, approved_verdicts, disposition_of, path_unchanged, progress_decision,
+    publication_inputs, require_unchanged_progress, snapshot_protection, status_of, tracks_progress, validate_progress,
+)
 from .git import in_scope
 from ..runtime import git, paths
 
@@ -120,10 +123,7 @@ def _approved(root, fields, *, capture=True):
     from .handoff import retained_inputs
 
     protected = {}
-    refs = dict(fields.get('approved_inputs') or {})
-    if fields.get('approved_tests'):
-        tests = fields['approved_tests']
-        refs[tests['path']] = tests
+    refs = approved_input_refs(fields)
     if not refs:
         return protected
     from .._layout import layout
@@ -133,22 +133,15 @@ def _approved(root, fields, *, capture=True):
         if not path.is_relative_to(delivery) or path.resolve() != path:
             raise Failure('invalid_progress', 'Unsafe approved input link')
         decision, _ = read_round(path)
-        if ref['binding'] != decision.get('binding'):
-            raise Failure('invalid_progress', 'Approved input binding changed')
-        verdicts = {item.get('outcome_sha256'): item['outcome'] for item in decision['assignments']}
+        verdicts = approved_verdicts(ref, decision)
         for digest in ref['verdicts']:
-            if digest not in verdicts:
-                raise Failure('invalid_progress', 'Approved input verdict disappeared')
-            layout('verify', delivery, verdicts[digest], digest)
+            layout('verify', delivery, approved_verdict(verdicts, digest), digest)
         inputs = retained_inputs(decision, delivery)['inputs']
         if not capture:
             continue
         artifacts = {item['path']: item['sha256'] for item in inputs['artifact']}
         if 'snapshot' in inputs:
-            for name, entry in inputs['snapshot'].items():
-                protected[name] = None if entry is None else {
-                    'mode': entry['mode'], 'sha256': artifacts[entry['artifact']],
-                }
+            protected.update(snapshot_protection(inputs['snapshot'], artifacts))
         elif fields.get('approved_tests') and inputs.get('technical_artifact'):
             # Older approvals can bind a retained file or a test patch without a checkout map.
             technical = delivery / inputs['technical_artifact']
@@ -171,8 +164,7 @@ def _approved(root, fields, *, capture=True):
 
 def baseline(root, metadata, writes):
     """Pin checkout state before dispatch; empty writes means Git-visible paths."""
-    from .handoff import _REVIEWERS
-    if metadata['role'] in _REVIEWERS:
+    if not tracks_progress(metadata['role']):
         return
     writes = list(writes)
     for name in writes:
@@ -219,13 +211,7 @@ def observe(root, dispatch, evidence, publication_inputs=()):
             scoped = not writes or in_scope(name, writes)
             after, oid = _file(root, name, ('sha1' if len(head) == 40 else 'sha256') if previous else None,
                                fingerprints=fingerprints if scoped else None)
-            if name in dirty:
-                unchanged = after == dirty[name]
-            elif previous:
-                unchanged = oid == previous
-            else:
-                unchanged = after is None
-            if unchanged:
+            if path_unchanged(name, after, oid, dirty, previous):
                 continue
             if not scoped:
                 progress['outside_scope'].append(name)
@@ -252,24 +238,15 @@ def publish_fields(tree, dispatch, fields, sources=()):
         raise Failure('invalid_evidence', 'Evidence must be a list of retained references')
     refs = [item for item in evidence if isinstance(item, dict) and isinstance(item.get('path'), str)]
     from ._publication import worktree_input
-    publication_inputs = {name for ref in refs
-                          if (name := worktree_input(ref, authored_only=True))}
-    if not dispatch.get('persistence'):
-        # Capturing an explicit deliverable alongside a separate result must not
-        # hide a measured change. Broad scopes and authored inputs stay excluded.
-        writes = dispatch.get('progress_baseline', {}).get('writes', ()) if implementation(dispatch) else ()
-        results = {ref['sha256'] for ref in refs if ref.get('sha256') and not worktree_input(ref)}
-        for ref in refs:
-            name = worktree_input(ref)
-            if name and (name not in writes or not results or results == {ref.get('sha256')}):
-                publication_inputs.add(name)
+    inputs = publication_inputs(dispatch, refs, [worktree_input(ref) for ref in refs],
+                                [worktree_input(ref, authored_only=True) for ref in refs])
     for source in sources:
         path = Path(source).resolve()
         if path.is_relative_to(tree):
             name = path.relative_to(tree).as_posix()
             if _product(name):
-                publication_inputs.add(name)
-    progress = observe(tree, dispatch, refs, sorted(publication_inputs))
+                inputs.add(name)
+    progress = observe(tree, dispatch, refs, sorted(inputs))
 
     def proof(fresh):
         from ._publication import execution_proof
@@ -277,8 +254,7 @@ def publish_fields(tree, dispatch, fields, sources=()):
 
     disposition = progress_decision(dispatch, fields, requested, progress, evidence, refs, proof)
     impediment = requested[1]
-    fields.update(disposition=disposition, status='COMPLETE' if disposition == 'COMPLETE' else 'BLOCKED',
-                  progress=progress)
+    fields.update(disposition=disposition, status=status_of(disposition), progress=progress)
     if impediment:
         fields['impediment'] = impediment
 
@@ -288,5 +264,4 @@ def validate(tree, dispatch, outcome, accepted):
         return
     progress = outcome['progress']
     current = observe(tree, dispatch, outcome['evidence'], progress['publication_inputs'])
-    if incomplete(current) or progress['changed_paths'] != current['changed_paths']:
-        raise Failure('progress_mismatch', 'Worktree progress changed since submission')
+    require_unchanged_progress(progress, current)

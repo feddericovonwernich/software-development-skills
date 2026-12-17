@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .._records import producer, publish
 from ..core import Failure
+from ..delivery.assignment import proof_exclusions, publication_writes, receipt_operation
 from ..delivery.gate import read_round
 
 
@@ -31,9 +32,7 @@ def execution_proof(tree, dispatch, evidence, progress, sources, *, fresh):
     paths = layout(*layout_args(dispatch['record'], dispatch['gate'], dispatch['round'], dispatch['scope']),
                    '--worktree', tree)
     directory = Path(paths['evidence'])
-    excluded = set(dispatch.get('fresh_after_repair', ())) if fresh else set()
-    excluded.update(entry['sha256'] for entry in progress['changed_paths'].values() if entry)
-    excluded.update(item['sha256'] for item in evidence if worktree_input(item))
+    excluded = proof_exclusions(dispatch, progress, evidence, [worktree_input(item) for item in evidence], fresh)
     for source in sources:
         with Path(source).open('rb') as stream:
             excluded.add(hashlib.file_digest(stream, 'sha256').hexdigest())
@@ -63,9 +62,8 @@ def receipt_bytes(outcome):
 
 def _receipt(fields, dispatch_digest, outcome_digest, source):
     from .artifact import _IDENTITY
-    from .handoff import _REVIEWERS
     return json.dumps({
-        'operation': 'verdict' if fields['role'] in _REVIEWERS else 'outcome',
+        'operation': receipt_operation(fields['role']),
         'identity': {key: fields[key] for key in _IDENTITY},
         'producer': source,
         'dispatch_sha256': dispatch_digest,
@@ -100,16 +98,11 @@ def publish_outcome(root, paths, fields, text):
     content = text.encode()
     receipt = _receipt(fields, item['sha256'], hashlib.sha256(content).hexdigest(), producer())
     existing = receipt_bytes(target)
-    if target.exists():
-        if not target.is_file() or target.read_bytes() != content:
-            raise FileExistsError(target)
-        if existing is None:
-            raise Failure('missing_receipt', 'Cannot adopt an unsupported original')
-    elif 'outcome_sha256' in item:
-        raise Failure('outcome_missing', 'Cannot recreate an accepted original')
-    if existing is None:
+    published = target.exists()
+    if published and (not target.is_file() or target.read_bytes() != content):
+        raise FileExistsError(target)
+    write_receipt, write_outcome = publication_writes(published, 'outcome_sha256' in item, existing, receipt.encode())
+    if write_receipt:
         publish(receipt_path(target), receipt)
-    elif existing != receipt.encode():
-        raise Failure('invalid_receipt', 'Retry conflicts with the original publication receipt')
-    if not target.exists():
+    if write_outcome:
         publish(target, text)

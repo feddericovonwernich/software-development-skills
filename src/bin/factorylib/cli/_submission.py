@@ -7,21 +7,17 @@ import re
 from pathlib import Path
 
 from ..core import Failure, parse_input
-from ..delivery.assignment import BLOCK_DISPOSITIONS, read_dispatch
+from ..delivery.assignment import (
+    BLOCK_DISPOSITIONS, REVIEW_LANES, read_dispatch, remaining_checks, require_complete_evidence, require_producer,
+    require_worker, source_purpose,
+)
 from .evidence import _capture, _reject_symlinks, _round_dir
 
 
 def check_worker(fields, paths):
     from .execution import guard
     guard(paths['dispatch'])
-    pin = os.environ.get('SOFTWARE_FACTORY_DISPATCH')
-    if pin and pin != paths['dispatch']:
-        raise Failure('worker_mismatch', 'Use the active worker dispatch')
-    for name, key in (('RUN_ID', 'run'), ('WORKER_NAME', 'writer'), ('ASSIGNMENT_ID', 'assignment'),
-                      ('TICKET_ID', 'ticket'), ('ATTEMPT', 'attempt')):
-        value = os.environ.get('SOFTWARE_FACTORY_' + name)
-        if value and value != str(fields[key]):
-            raise Failure('worker_mismatch', f'Active worker {key} differs from the registered dispatch')
+    require_worker(fields, paths['dispatch'], os.environ)
 
 
 def active(paths):
@@ -87,11 +83,10 @@ def collect(args, root, paths):
 
 def _submit(args):
     from .artifact import _IDENTITY, _publish_outcome, _read_body
-    from .handoff import _REVIEWERS
     dispatch, paths, root = registered(args)
     if args.operation == 'context':
         _, body = read_dispatch(Path(paths['dispatch']))
-        if dispatch['role'] in _REVIEWERS:
+        if dispatch['role'] in REVIEW_LANES:
             from .dispatch import review_sources
             from .handoff import review_inputs
             inputs = review_inputs(paths, root)
@@ -101,26 +96,26 @@ def _submit(args):
             sources = dispatch['review_sources'] = []
             for kind, path, _ in review_sources(paths, root, inputs):
                 source = {'kind': kind, 'path': str(path)}
-                if kind == 'current_evidence':
-                    source['purpose'] = roles.get(str(path.relative_to(root)), 'Supporting evidence (no designated proof role)')
-                elif kind == 'current_artifact' and path in snapshot and dispatch['gate'] in ('code', 'final', 'documentation'):
-                    source['purpose'] = f"Candidate {inputs['revision']}: snapshot file"
+                # Review inputs sit under the root; the dispatch and lifecycle policy need no relative path.
+                relative = str(path.relative_to(root)) if path.is_relative_to(root) else None
+                purpose = source_purpose(kind, relative, roles, path in snapshot, dispatch['gate'], inputs)
+                if purpose is not None:
+                    source['purpose'] = purpose
                 sources.append(source)
         return {**dispatch, 'body': body, 'delivery_root': str(root), 'round_file': paths['round'],
                 'scratch_dir': str(root / 'scratch' / dispatch['assignment']), 'evidence_dir': paths['evidence']}
     if args.operation == 'capture':
         return _retain(args.root, root, paths, args.evidence or args.authored_evidence,
                        authored=args.authored_evidence is not None)
-    if dispatch['role'] in _REVIEWERS:
-        raise Failure('invalid_dispatch', 'Reviewers must submit an artifact verdict, including when blocked')
+    require_producer(dispatch['role'])
     body = _read_body(args.body)
     if not body.strip():
         raise Failure('invalid_source', 'Outcome body must not be blank')
     evidence = collect(args, root, paths)
-    if args.operation == 'complete' and not evidence:
-        raise Failure('invalid_evidence', 'Complete work requires retained evidence')
+    status = 'COMPLETE' if args.operation == 'complete' else 'BLOCKED'
+    require_complete_evidence(status, evidence)
     fields = {key: dispatch[key] for key in (*_IDENTITY, 'approved_inputs', 'approved_tests') if key in dispatch}
-    fields.update(status='COMPLETE' if args.operation == 'complete' else 'BLOCKED', evidence=evidence)
+    fields.update(status=status, evidence=evidence)
     if args.operation == 'block':
         if args.disposition:
             fields['disposition'] = args.disposition
@@ -135,9 +130,7 @@ def _submit(args):
             raise
         from ..core import result
         # A checkpoint names the check that remains; an ordinary dispatch has only the refusal's reason (ADR-003).
-        step = dispatch.get('milestone') or next((s for s in dispatch.get('steps', ()) if s['id'] == dispatch.get('step')),
-                                                 None)
-        return result({'action': 'continue_current_assignment', 'remaining': [step['check']] if step else []},
+        return result({'action': 'continue_current_assignment', 'remaining': remaining_checks(dispatch)},
                       violations=[{'code': exc.code, 'message': str(exc)}])
 
 
