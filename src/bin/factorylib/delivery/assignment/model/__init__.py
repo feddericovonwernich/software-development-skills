@@ -10,7 +10,8 @@ from .vocabulary import (
 )
 from .progress import (
     approved_input_refs, approved_verdict, approved_verdicts, disposition_of, impediment_of, implementation, incomplete,
-    needs_change, path_unchanged, progress_decision, publication_inputs, require_unchanged_progress,
+    completion_requirement, needs_change, path_unchanged, progress_decision, publication_inputs,
+    require_unchanged_progress,
     snapshot_protection, stale_proof, status_of, substantiated, tracks_progress, validate_progress,
 )
 from .dispatch import (

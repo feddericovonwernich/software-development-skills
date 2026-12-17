@@ -174,17 +174,18 @@ class ObjectiveTest(unittest.TestCase):
     def test_continuation_follows_the_accepted_original(self):
         check = model.check_continuation
         observers = dict(recheck_after=never, current_children=never, rejections=never, current_partial=never)
-        refuses(self, 'objective_held', check, {}, [{'state': 'unknown'}], never, **observers)
-        check({}, [], never, **observers)
+        author = dict(role='author', gate='code')
+        refuses(self, 'objective_held', check, author, [{'state': 'unknown'}], never, **observers)
+        check(author, [], never, **observers)
         previous = attempt(1, 'COMPLETE')
-        check(dict(progress_from='o1'), [], lambda: [previous], **observers)
-        refuses(self, 'dispatch_stale', check, dict(progress_from='o0'), [], lambda: [previous], **observers)
-        refuses(self, 'dispatch_stale', check, dict(progress_from='o1', rejected_by='r'), [], lambda: [previous],
-                **dict(observers, rejections=lambda item: []))
-        refuses(self, 'dispatch_stale', check, dict(progress_from='o1'), [], lambda: [attempt(1, 'PARTIAL')],
+        check(dict(author, progress_from='o1'), [], lambda: [previous], **observers)
+        refuses(self, 'dispatch_stale', check, dict(author, progress_from='o0'), [], lambda: [previous], **observers)
+        refuses(self, 'dispatch_stale', check, dict(author, progress_from='o1', rejected_by='r'), [],
+                lambda: [previous], **dict(observers, rejections=lambda item: []))
+        refuses(self, 'dispatch_stale', check, dict(author, progress_from='o1'), [], lambda: [attempt(1, 'PARTIAL')],
                 **dict(observers, current_partial=lambda item: False))
-        refuses(self, 'dispatch_stale', check, dict(recheck={'after': 'o1'}, persistence=True), [], lambda: [],
-                **dict(observers, recheck_after=lambda attempts: None))
+        refuses(self, 'dispatch_stale', check, dict(author, recheck={'after': 'o1'}, persistence=True), [],
+                lambda: [], **dict(observers, recheck_after=lambda attempts: None))
 
     def test_objective_decision(self):
         decide = model.objective_decision

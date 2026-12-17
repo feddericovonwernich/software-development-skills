@@ -48,7 +48,7 @@ def _history(opened, brief, *, target=None, include_plans=False):
                     layout('verify', root, item['dispatch'], item['sha256'])
                 dispatch, _ = read_dispatch(Path(item['dispatch']))
                 for name in ('step', 'steps', 'milestone', 'milestones', 'restart_step', 'model',
-                             'approved_tests', 'progress_from', 'rejected_by'):
+                             'approved_tests', 'progress_from', 'rejected_by', 'verify_retained', 'check'):
                     if name in dispatch:
                         attempt[name] = dispatch[name]
             if state == 'settled':
