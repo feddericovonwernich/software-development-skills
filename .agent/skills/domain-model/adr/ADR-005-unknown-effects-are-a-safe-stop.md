@@ -30,7 +30,7 @@ The projection also disagreed with itself. The same uncertainty reported as an `
 
 ## Decision
 
-An unknown-effect hold is a safe stop. `effects_unknown` in the TicketDelivery aggregate (`delivery/ticket/model.py`) decides it, and both surfaces ask it:
+An unknown-effect hold is a safe stop. `effects_unknown` in the TicketDelivery aggregate (`delivery/ticket/model/holds.py`) decides it, and both surfaces ask it:
 - The objective projection keeps `actions: ['reconcile']` and reports `canBlock: true`.
 - `require_blockable` allows the block without `--decision`.
 
