@@ -359,6 +359,24 @@ class BoundaryRulesTest(unittest.TestCase):
             "import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';\nimport { ompHost } from '../omp/host';\n")
         self.assertEqual(check(), [('core/leak.ts', 1), ('core/leak.ts', 2)])
 
+    def test_hook_client_reaches_no_core(self):
+        extension = self.context.root / boundaries.EXTENSION
+        check = lambda: [(Path(path).relative_to(extension).as_posix(), line)
+                         for path, line, _ in registrations.registration_policy(self.context)]
+        self.assertEqual(check(), [])
+        client = extension / 'claude/hook.ts'
+        original = client.read_text()
+        # Near miss: node's built-ins and the registration's own output shapes.
+        client.write_text("import { createConnection } from 'node:net';\nimport { refusal } from './output';\n")
+        self.assertEqual(check(), [])
+        # A sibling that is a registration module (lane.ts) still loads the core and a package behind it.
+        client.write_text(original + "import { claudeLane } from './lane';\nimport { z } from 'zod';\n"
+                          "import type { Host } from '../core';\n")
+        found = check()
+        self.assertIn(('claude/hook.ts', original.count('\n') + 2), found)
+        self.assertIn(('claude/hook.ts', original.count('\n') + 3), found)
+        self.assertTrue(any(path == 'claude/lane.ts' for path, _ in found))
+
     def test_native_vocabulary_is_generated(self):
         committed = self.context.root / vocabulary.VOCABULARY
         model = self.lib / 'delivery/assignment/model/vocabulary.py'

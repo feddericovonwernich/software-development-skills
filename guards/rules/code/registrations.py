@@ -1,9 +1,11 @@
 """Registrations only map a harness onto the native core, and the core names no harness (ADR-028).
 
 The extension is one package: core/ holds every native tool and hook, harness-neutral; each other
-directory (omp/ today, an MCP server and Claude Code hooks next) is a registration that maps one
+directory (omp/, and claude/ for Claude Code's MCP lane host and hooks) is a registration that maps one
 harness's events, contexts and tool calls onto the core. index.ts at the package root is the entry
-OMP loads and counts as a registration.
+OMP loads and counts as a registration. A hook client (claude/hook.ts) runs as a process of its own for
+each harness event and only carries it to the registration's lane host: nothing it loads reaches the
+core or a package (ADR-029).
 """
 import re
 
@@ -20,6 +22,8 @@ DECISIONS = (
     (re.compile(r'\bBun\.spawn'), 'spawns a process'),
     (re.compile(r'''['"](?:node:)?child_process['"]'''), 'spawns a process'),
 )
+# Registration modules that run as their own process for each harness event (ADR-029).
+HOOK_CLIENTS = ('claude/hook.ts',)
 # Names of the harness APIs the core must not reference.
 HARNESS_API = re.compile(r'''@oh-my-pi/|\bExtensionAPI\b|\bExtensionContext\b|@anthropic-ai/claude-code|@modelcontextprotocol/''')
 
@@ -41,6 +45,28 @@ def _target(path, specifier):
         if candidate.is_file():
             return candidate
     return base
+
+
+def _hook_client(package, local):
+    """What a hook client loads beyond node's built-ins and its registration's own modules, transitively."""
+    owner, queue, seen = _registration(local), [package / local], set()
+    while queue:
+        path = queue.pop()
+        if path in seen or not path.is_file():
+            continue
+        seen.add(path)
+        for number, line in enumerate(path.read_text().splitlines(), 1):
+            match = IMPORT.match(line)
+            specifier = match and (match.group(1) or match.group(2))
+            if not specifier or specifier.startswith('node:'):
+                continue
+            target = _target(path, specifier)
+            name = target.relative_to(package).as_posix() if target and target.is_relative_to(package) else specifier
+            if target is None or not target.is_relative_to(package) or _registration(name) != owner:
+                yield path, number, (f'the hook client {local} loads {name}: it only carries the event to the lane '
+                                     "host, so it loads node's built-ins and its registration's own modules, never the core")
+            else:
+                queue.append(target)
 
 
 def registration_policy(context):
@@ -79,6 +105,8 @@ def registration_policy(context):
             if name != CORE_ENTRY and (target_owner is None or (owner != 'index.ts' and target_owner != owner)):
                 yield path, number, (f'a registration imports {name}: import the core only through {CORE_ENTRY}, '
                                      'and no other registration')
+    for local in HOOK_CLIENTS:
+        yield from _hook_client(package, local)
 
 
 RULES = (

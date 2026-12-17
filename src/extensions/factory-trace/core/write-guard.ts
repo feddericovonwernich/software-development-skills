@@ -70,6 +70,11 @@ function denied(raw: string, cwd: string, component: string): boolean {
 
 export function installWriteGuard(host: Host, component: string) {
   host.on('beforeToolCall', (event, ctx) => {
+    // A tool the core has no name for may write anywhere; it is refused, never assumed harmless (ADR-029).
+    if (event.unmapped) {
+      emit('write_denied', { component, tool: event.toolName, reason_code: 'unmapped_tool' });
+      return deny(`${event.toolName} is not a tool this factory lane can guard. Use the file and factory tools instead.`);
+    }
     const paths = destinations(event.toolName, event.input);
     if (!paths) return;
     try {

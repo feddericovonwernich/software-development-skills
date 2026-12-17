@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 
 NAME = 'claude'
@@ -21,6 +22,40 @@ _SLUG_LIMIT = 200
 # The entries before the first one with a cwd are a handful of bookkeeping lines.
 _HEADER_LINES = 64
 _LAUNCH = ('--session-id', '--resume')
+
+
+# A Claude Code lane (ADR-029): the MCP server Claude Code starts once per session hosts the native core, and
+# each hook event runs the hook client, which forwards it to that host on the lane's socket.
+LANE_SERVER = 'factory'
+# Claude Code honours this many consecutive Stop blocks before it lets the agent stop anyway.
+_STOP_BLOCKS = 8
+# The hook events a lane subscribes to: the hook client's deadline (ms), within Claude Code's timeout (s). A
+# hook that Claude Code times out does not refuse, so the client answers first, with a refusal if it must.
+_HOOKS = (('SessionStart', 50_000, 60), ('UserPromptSubmit', 50_000, 60), ('PreToolUse', 90_000, 100),
+          ('PostToolUse', 20_000, 30), ('Stop', 90_000, 100), ('SessionEnd', 1_000, 2))
+# The longest Unix socket path every platform accepts.
+SOCKET_LIMIT = 103
+
+
+def lane(directory, session, extension, bun):
+    """The paths and contents of a Claude Code lane's files, for the session the launcher names.
+
+    `directory` is the lane's private directory, `extension` the factory-trace package and `bun` the runtime.
+    Returns `{socket, receipt, settings, mcp_config}` paths and `{settings, mcp_config}` JSON documents:
+    the settings hold only the factory's hooks, and the MCP configuration only its lane host.
+    """
+    base = Path(directory) / session
+    paths = dict(socket=f'{base}.sock', receipt=f'{base}.session.json', settings=f'{base}.settings.json',
+                 mcp_config=f'{base}.mcp.json')
+    client = str(Path(extension) / 'claude/hook.ts')
+    hooks = {event: [{**({'matcher': '*'} if event.endswith('ToolUse') else {}), 'hooks': [{
+        'type': 'command', 'command': shlex.join([bun, client, event, paths['socket'], str(deadline)]),
+        'timeout': timeout}]}] for event, deadline, timeout in _HOOKS}
+    server = {'type': 'stdio', 'command': bun, 'args': [
+        str(Path(extension) / 'claude/mcp.ts'), '--socket', paths['socket'], '--receipt', paths['receipt'],
+        '--server', LANE_SERVER, '--stop-blocks', str(_STOP_BLOCKS)], 'env': {}}
+    documents = dict(settings={'hooks': hooks}, mcp_config={'mcpServers': {LANE_SERVER: server}})
+    return paths, {name: json.dumps(document, indent=2, sort_keys=True) + '\n' for name, document in documents.items()}
 
 
 def projects():

@@ -272,7 +272,7 @@ For `request_legacy` on the accepted `BLOCKED` handoff, the scheduling owner alo
 "$F" --root "$PLANNING" execution legacy-apply "$RECORD" --request "$REQUEST"
 ```
 
-Stop on denial, cancellation or missing approval. A chat reply is not a native decision. If the inventory changes, reconcile afresh; never reuse stale approval. Apply records the decision for that snapshot without rewriting originals, clearing uncertain effects, granting work authority or restoring attempts. Run `execution reconcile` again. If exhausted, obtain a **separate** reset decision below.
+On Claude Code the native ask is `AskUserQuestion`: put `data.form` as its one question, verbatim, and the form's choices as its options, each labelled exactly as the form labels it. Only the approving label, chosen in that answer, counts. Stop on denial, cancellation or missing approval. A chat reply is not a native decision. If the inventory changes, reconcile afresh; never reuse stale approval. Apply records the decision for that snapshot without rewriting originals, clearing uncertain effects, granting work authority or restoring attempts. Run `execution reconcile` again. If exhausted, obtain a **separate** reset decision below.
 
 ### Renew an exhausted objective
 
@@ -287,6 +287,10 @@ A reset renews the ordinary attempts, strategy and capability reservation for **
 Use short plain-text files. The request digest binds the specific delivery, product, ledger, plan and owner session. A chat reply, edited prompt, denial, cancellation or command-line flag is not approval. If state changes, reconcile before proposing another round. After an uncertain apply, inspect the ledger and repeat only the identical apply; it cannot grant another round. The local OMP session and Herdr are trusted records, not an isolation boundary against another process with the same OS privileges.
 
 `retry inspect` reports `round`, `roundStalls`, `strategiesUsed` and `upgradesUsed` separately from `totalStalls`, `historicalStrategies` and `historicalUpgrades`. Earlier ledgers begin in round 1. A retained model at the policy ceiling can use the capability slot for a fresh diagnosis without another model increase. Recheck scheduling and use [blocked replacement](#blocked-replacement); never relaunch a closed assignment or change pins, tests, gate requirements or external authority.
+
+### Claude Code lane files
+
+A lane on Claude Code keeps its files in a private directory (mode 0700) named by its launcher, each named after the session the launch starts with `--session-id ID`. `runtime claude-lane DIRECTORY --session-id ID` writes `ID.settings.json` (the factory's hooks, for `--settings`) and `ID.mcp.json` (the lane host, for `--mcp-config`). The lane host serves its hooks on `ID.sock` and, at every session start, writes the session receipt `ID.session.json`: `{"harness": "claude", "source", "session_id", "transcript_path", "cwd"}`, as Claude Code reported them. After `/clear` the receipt names the new session, which no longer matches the launch; the lane then refuses to continue the bound work.
 
 ### Publication integrity
 

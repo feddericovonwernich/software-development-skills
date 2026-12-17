@@ -77,7 +77,8 @@ export interface ToolDefinition<Params = any> {
 
 // The neutral events. Built-in tool names and inputs use the core's vocabulary: read, write, edit,
 // apply_patch, ast_edit, ask, todo, with a `path` or `files` input (ADR-028 maps each harness onto it).
-export type ToolCallEvent = { toolName: string; input: Record<string, any> };
+// `unmapped` marks a harness tool the registration has no core name for: the core cannot tell what it changes.
+export type ToolCallEvent = { toolName: string; input: Record<string, any>; unmapped?: boolean };
 export type ToolResultEvent = { toolName: string; content?: { type: string; text: string }[]; details?: unknown; isError?: boolean };
 export type InputEvent = { text: string; source?: string; images?: unknown[] };
 export type BeforeAgentStartEvent = { reason?: string; prompt?: string; images?: unknown[] };
