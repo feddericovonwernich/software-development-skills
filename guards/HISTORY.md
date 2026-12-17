@@ -195,7 +195,7 @@ Each entry gives:
 ### records-through-repositories
 - **Scope:** code
 - **Added:** #83, 2026-12-16
-- **Prevents:** parsing record files (`load_note`, `json.loads`, `yaml` loads) outside a `records.py` repository or the kernel. Each record type gets one parser and validator, so every reader sees the same record.
+- **Prevents:** parsing record files (`load_note`, `json.loads`, `yaml` loads) outside a `records.py` repository or the kernel. Each record type gets one parser and validator, so every reader sees the same record. Runtime adapters (`runtime/`) parse the output of external systems, which is not a record; `layer-direction` limits them to the kernel.
 - **Incident:** the same workflow decisions were re-derived in every CLI stage, the native tools and the skills, and the copies drifted (#71, #63; #62 unified a decision without giving it an owner, and it drifted again). Every factorylib package imported every other. #82 moves the code to a domain model where each record and decision has one owner; this rule holds each boundary while it does.
 - **Comply:** read the record through its owning aggregate's `records.py`, adding the field or query there if it is missing. Until the migration is done the rule is a ratchet: `guards/baselines/records-through-repositories.json` lists the crossings each file still has, the count must match exactly, and `guards/ratchet.py` (run in CI against the base branch) refuses a change that raises the total. When you remove a crossing, lower its entry (`python3 guards/ratchet.py main --write`).
 

@@ -320,6 +320,10 @@ class BoundaryRulesTest(unittest.TestCase):
         (self.lib / 'delivery/gate/model.py').write_text('from ...core import load_note\nload_note(None)\n')
         self.assertEqual([p for p, _ in self.ratchet('records-through-repositories')],
                          ['src/bin/factorylib/delivery/gate/model.py'])
+        (self.lib / 'runtime').mkdir()
+        (self.lib / 'runtime/__init__.py').write_text('import json\njson.loads("[]")  # Herdr output, not a record\n')
+        self.assertEqual([p for p, _ in self.ratchet('records-through-repositories')],
+                         ['src/bin/factorylib/delivery/gate/model.py'])
 
     def test_thin_native_clients(self):
         extension = self.context.root / boundaries.EXTENSION
