@@ -7,6 +7,7 @@ from datetime import datetime
 from itertools import count
 from pathlib import Path
 
+from verification import harness
 from verification.core import event, events, observed_delivery
 
 
@@ -112,6 +113,8 @@ def _coordinator_metrics(run, manifest, launch, ledger):
             if first[key] is not None and second[key] is not None:
                 result[key] = first[key] + second[key]
         return result
+    if launch.get("harness", harness.OMP) != harness.OMP:
+        return {**result, **_claude_coordinator(manifest, launch)}
     root = Path(launch.get("session_dir") or project / ".software-factory/verification-sessions" / manifest["id"])
     if root.resolve() != root or not root.is_dir():
         return result
@@ -138,6 +141,50 @@ def _coordinator_metrics(run, manifest, launch, ledger):
     except (OSError, StopIteration, ValueError, KeyError, TypeError, AttributeError):
         pass
     return result
+
+
+def _claude_coordinator(manifest, launch):
+    """A Claude Code coordinator's usage from its Langfuse observations (ADR-031), never its transcript: Claude Code
+    writes one transcript entry per content block, each repeating its call's usage, and no cost."""
+    try:
+        rows = harness.observations(manifest["id"], manifest["created"])
+    except Exception:  # noqa: BLE001 - telemetry unavailable: the metrics stay unknown
+        return {}
+    return coordinator_usage(rows, manifest["id"], launch["session"])
+
+
+def coordinator_usage(rows, run_id, session):
+    """Turns, tool calls, tokens and estimated cost of one Claude Code coordinator session, from projected rows.
+
+    A turn is one model call (`GENERATION`), as an OMP turn is one assistant message; a tool call is Claude Code's
+    span named after the tool (`execute_tool`), not its execution or permission children. Input is the uncached
+    input, as on OMP: Langfuse's `input` less the cache writes it includes. Cost is Claude Code's own estimate.
+    """
+    mine = {row["id"]: row for row in rows if isinstance(row, dict) and row.get("id")
+            and row.get("harness") == harness.CLAUDE and row.get("sessionId") == session
+            and (row.get("metadata") or {}).get("resourceAttributes.langfuse.trace.metadata.factory_run_id") == run_id
+            and (row.get("metadata") or {}).get("resourceAttributes.software_factory.component") == "factory_orchestrator"}
+    calls = [row for row in mine.values() if row.get("type") == "GENERATION"]
+    if not calls:
+        return {}
+    tools = [row for row in mine.values() if row.get("type") == "TOOL"
+             and (row.get("metadata") or {}).get("attributes.gen_ai.operation.name") == "execute_tool"]
+
+    def total(values):
+        values = list(values)
+        return sum(values) if all(type(v) in (int, float) and math.isfinite(v) and v >= 0 for v in values) else None
+
+    def usage(row, key):
+        return (row.get("usage") or {}).get(key)
+
+    writes = [usage(row, "cache_write.input_tokens") or 0 for row in calls]
+    uncached = [usage(row, "input") - write if type(usage(row, "input")) is int and type(write) is int else None
+                for row, write in zip(calls, writes)]
+    return dict(coordinator_turns=len(calls), coordinator_tool_calls=len(tools), coordinator_input=total(uncached),
+                coordinator_cache_read=total(usage(row, "input_cached_tokens") for row in calls),
+                coordinator_output=total(usage(row, "output") for row in calls),
+                coordinator_cost_usd=total(row.get("estimatedCostUsd") for row in calls),
+                coordinator_tokens=total((row.get("usageDetails") or {}).get("total") for row in calls))
 
 
 def report(run, manifest, assessment):

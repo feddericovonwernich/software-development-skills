@@ -11,7 +11,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from verification import acceptance
+from verification import acceptance, harness
 from verification.core import event, events, now
 # review_loss and review_history hold the review recovery cases; review_recovery registers them.
 from verification.scenarios import (ambiguous, bugfix, dispute, executions, feature, gateway, incremental, interruption,
@@ -56,18 +56,44 @@ def prerequisites(models):
             raise ValueError('Langfuse health check failed')
     finally:
         client.close()
-    catalog = json.loads(subprocess.check_output(['omp', 'models', 'ls', '--json', '--no-extensions'], timeout=20))
-    available = {item['provider'] + '/' + item['id'] for item in catalog['models']}
-    missing = set(models.values()) - available
-    if missing:
-        raise ValueError('missing OMP model(s): ' + ', '.join(sorted(missing)))
-    return {'models': models, 'telemetry_health': 'reachable'}
+    lanes = harness.lanes(models)
+    result = {'models': models, 'telemetry_health': 'reachable'}
+    omp = {model for name, model in lanes.values() if name == harness.OMP}
+    if omp:
+        catalog = json.loads(subprocess.check_output(['omp', 'models', 'ls', '--json', '--no-extensions'], timeout=20))
+        available = {item['provider'] + '/' + item['id'] for item in catalog['models']}
+        missing = omp - available
+        if missing:
+            raise ValueError('missing OMP model(s): ' + ', '.join(sorted(missing)))
+    if harness.CLAUDE in harness.harnesses(models):
+        result['claude'] = harness.claude_preflight(models)
+    return result
+
+
+def _models(args, revision):
+    """The run's model map: the candidate's, or a `--models` file that replaces it for this run only (ADR-032)."""
+    candidate = json.loads(git(ROOT, 'show', revision + (':resources/factory-models.json' if moved_layout(revision)
+                                                         else ':bin/factory-models.json')))
+    path = getattr(args, 'models', None)
+    if path is None:
+        return candidate, {}
+    raw = path.read_bytes()
+    try:
+        models = json.loads(raw)
+    except ValueError as exc:
+        raise ValueError('--models must be a JSON model map') from exc
+    if not isinstance(models, dict) or set(models) != set(candidate):
+        raise ValueError('--models must name exactly the seats of the candidate\'s map: ' + ', '.join(sorted(candidate)))
+    harness.lanes(models)
+    if hasattr(SCENARIOS[args.scenario], 'install'):
+        raise ValueError(f'{args.scenario} installs its own historical build; --models is not supported')
+    return models, {'models_override': {'text': raw.decode(), 'sha256': hashlib.sha256(raw).hexdigest()}}
 
 
 def create(args):
     revision = git(ROOT, 'rev-parse', '--verify', '--end-of-options', args.candidate + '^{commit}')
-    models = json.loads(git(ROOT, 'show', revision + (':resources/factory-models.json' if moved_layout(revision)
-                                                      else ':bin/factory-models.json')))
+    models, override = _models(args, revision)
+    harness.refuse_omp_only(args.scenario, models)
     if args.limit_seconds <= 0:
         raise ValueError('limit must be positive')
     regression = args.regression.read_text().strip() if args.regression else None
@@ -82,7 +108,8 @@ def create(args):
                     version='VF-086:2' if args.scenario == 'upgrade-complex' else scenario.VERSION,
                     mode=args.mode, model=models['factoryOrchestrator'], models=models,
                     created=now(), limit_seconds=args.limit_seconds, tool_revision=git(ROOT, 'rev-parse', 'HEAD'),
-                    tooling=fingerprint(), regression=regression, authority='Disposable local commits only; no publication')
+                    tooling=fingerprint(), regression=regression, authority='Disposable local commits only; no publication',
+                    **override)
     manifest['project_inode'] = [project.stat().st_dev, project.stat().st_ino]
     (run / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     event(run, 'created', manifest_sha256=hashlib.sha256((run / 'manifest.json').read_bytes()).hexdigest())
@@ -128,9 +155,14 @@ def extract_source(revision, tmp):
     return Path(tmp) / ('src/bin' if moved else 'bin') / 'install-software-factory'
 
 
-def install_bundle(project, revision):
+def install_bundle(project, revision, models=None):
+    """Install a revision's bundle; `models` (the bytes of a --models map) replaces its model map in the source, so
+    the installation manifest and build identity cover the map the run uses."""
     with tempfile.TemporaryDirectory() as tmp:
         installer = extract_source(revision, tmp)
+        if models is not None:
+            source = Path(tmp) / ('resources' if moved_layout(revision) else 'bin') / 'factory-models.json'
+            source.write_bytes(models)
         subprocess.run([installer, 'install', project, '--source', tmp], check=True, stdout=subprocess.DEVNULL)
 
 
@@ -148,7 +180,11 @@ def install(run, m):
             (project / name).write_text(text, encoding='utf-8')
         git(project, 'add', *scenario.FILES)
         git(project, 'commit', '-qm', f'Add {scenario.SCRIPT} and unit tests')
-    install_bundle(project, m['candidate'])
+    override = m.get('models_override')
+    install_bundle(project, m['candidate'], override['text'].encode() if override else None)
+    installed_map = project / '.software-factory/bin/factory-models.json'
+    if override and hashlib.sha256(installed_map.read_bytes()).hexdigest() != override['sha256']:
+        raise ValueError('installed model map differs from the pinned --models map')
     (project / '.gitignore').write_text('/.sdlc/\n/.software-factory/\n/.omp/\n/.claude/\n__pycache__/\n')
     git(project, 'add', '.gitignore', 'obsidian-vault')
     git(project, 'commit', '-qm', 'Install planning policies')

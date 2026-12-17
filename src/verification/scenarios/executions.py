@@ -8,7 +8,7 @@ import signal
 import subprocess
 from types import SimpleNamespace
 
-from verification import delivery, live, processes, qualify
+from verification import delivery, harness, live, processes, qualify
 from verification.core import event
 from verification.scenarios import incremental, interruption, ledger, wordcount
 
@@ -52,8 +52,11 @@ SCENARIOS = {name: SimpleNamespace(VERSION=f'VF-{n:03}:2', SCRIPT=wordcount.SCRI
 
 
 def _unique(pin):
-    agent, = (row for row in processes.herdr('agent', 'list')['agents']
-              if live.matches_session(pin, row.get('agent_session')))
+    if live.pinned_harness(pin) == harness.OMP:
+        agent, = (row for row in processes.herdr('agent', 'list')['agents']
+                  if live.matches_session(pin, row.get('agent_session')))
+    else:
+        agent = live.locate(pin)
     if agent.get('focused') is not False or agent.get('cwd') != pin['project']:
         raise ValueError('Refusing a focused or unverified coordinator')
     return agent
@@ -96,21 +99,23 @@ def _restart(run, m, pin, directory, history):
             or list(directory.glob('*/ticket-dispatch*.md')) or not live.ready(pin, live.live_agent(pin))):
         raise ValueError('Need a clean committed planning checkpoint, no lock, dispatch or active coordinator')
     _stop(run, pin['pane'], pin['session'], project, 'restart_intent',
-          lambda: live.ready(pin, live.verified_agent(pin, {'agent': _unique(pin)})), checkpoint=revision)
+          lambda: live.ready(pin, live.verified_agent(pin, {'agent': _unique(pin)})), checkpoint=revision,
+          harness_name=live.pinned_harness(pin))
     event(run, 'owner_stopped', checkpoint=revision, session=pin['session'])
     return live.launch(run, m, restart=True)
 
 
-def _stop(run, pane, session, cwd, intent, eligible, **fields):
+def _stop(run, pane, session, cwd, intent, eligible, *, harness_name=harness.OMP, **fields):
+    """Stop the one foreground process that launched the session: OMP's, or Claude Code's (whose MCP servers share
+    its foreground group but never name the session)."""
     info = processes.herdr('pane', 'process-info', '--pane', pane)['process_info']
-    arg = '--session-id=' + session
-    pid, = (p['pid'] for p in info['foreground_processes'] if arg in p['argv'])
+    pid, = (p['pid'] for p in info['foreground_processes'] if harness.names_session(harness_name, p['argv'], session))
     proc = Path('/proc') / str(pid)
     fd = os.pidfd_open(pid)
     try:
         if (pid <= 1 or pid == os.getpid() or proc.stat().st_uid != os.getuid() or (proc / 'cwd').resolve() != cwd
-                or arg.encode() not in (proc / 'cmdline').read_bytes().split(b'\0') or info['pane_id'] != pane
-                or not eligible()):
+                or not harness.names_session(harness_name, (proc / 'cmdline').read_bytes().split(b'\0'), session)
+                or info['pane_id'] != pane or not eligible()):
             raise ValueError('Refusing to stop an unverified process')
         event(run, intent, session=session, pane=pane, **fields)
         signal.pidfd_send_signal(fd, signal.SIGTERM)
@@ -150,7 +155,9 @@ def _interrupt(run, m, checkout, seconds):
     brief, pin = interruption.settled_pin(root, project)
     current = delivery.factory(checkout, 'execution', 'inspect', dispatch)
     row, = (item for item in delivery.note(brief['rounds'][-1])['assignments'] if item['dispatch'] == str(dispatch))
-    route = delivery.factory(checkout, 'runtime', 'locate', pane, '--id', host['id'])
+    worker = host.get('harness', harness.OMP)
+    route = delivery.factory(checkout, 'runtime', 'locate', pane, '--id', host['id'],
+                             *(('--harness', worker) if worker != harness.OMP else ()))
     agent = route['agent']
     name = row['writer']
     alias = name[:19] + '-' + hashlib.sha256(json.dumps([name, pane], separators=(',', ':')).encode()).hexdigest()[:12]
@@ -169,7 +176,8 @@ def _interrupt(run, m, checkout, seconds):
                 and not os.path.lexists(row['outcome']) and not os.path.lexists(row['outcome'] + '.receipt.json'))
 
     _stop(run, pane, host['id'], checkout, 'interrupt_worker_intent', eligible, dispatch=str(dispatch),
-          execution_id=current['execution_id'], claim=current['claim_sha256'], checkout=str(checkout))
+          execution_id=current['execution_id'], claim=current['claim_sha256'], checkout=str(checkout),
+          harness_name=worker)
     if os.path.lexists(row['outcome']) or os.path.lexists(row['outcome'] + '.receipt.json'):
         raise ValueError('Publication raced the interruption; do not repeat')
     return event(run, 'worker_interrupted', execution_id=current['execution_id'])

@@ -45,8 +45,9 @@ def trace_export():
     return {"endpoint": endpoint, "headers": headers}
 
 
-def observation_pages():
-    """The local Langfuse observations, page by page, with the credentials the factory configured."""
+def observation_pages(*, since=None):
+    """The local Langfuse observations, page by page, with the credentials the factory configured; with `since`
+    (an ISO-8601 time), only those that started then or later."""
     try:
         token = _configuration()[2]
         cursor, seen = None, set()
@@ -56,6 +57,7 @@ def observation_pages():
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
         while True:
             query = urllib.parse.urlencode({"limit": 100, "fields": "core,basic,metadata,usage,metrics",
+                                            **({"fromStartTime": since} if since else {}),
                                             **({"cursor": cursor} if cursor else {})})
             req = urllib.request.Request(f"http://127.0.0.1:3037/api/public/v2/observations?{query}",
                                          headers={"Authorization": "Basic " + token})

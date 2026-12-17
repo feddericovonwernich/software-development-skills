@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from verification import delivery, live, qualify
+from verification import delivery, harness, live, qualify
 from verification.scenarios import gateway, ledger
 from verification.scenarios.gateway import FILES, PROTECTED, SCRIPT, portable, replay
 
@@ -24,6 +24,9 @@ def before_answer(run, manifest, history, text):
 def messages(manifest, history, *, session=None):
     """Check actual coordinator inputs as well as verifier receipts. Never retain transcript text."""
     pin = live.recorded_launch(history, manifest)
+    if live.pinned_harness(pin) == harness.CLAUDE:
+        yield from _claude_messages(manifest, history, pin, session)
+        return
     directory = Path(pin['session_dir'])
     # OMP writes the transcript at the root and sidecars such as <stem>/changes.jsonl below it.
     path, = directory.glob('*.jsonl')
@@ -52,6 +55,20 @@ def messages(manifest, history, *, session=None):
                 inputs.append(ledger.prompt_digest(text.removesuffix(' ')))
             yield msg, line
     if not header or inputs != qualify.customer_messages(manifest, history):
+        raise ValueError('Coordinator received unrecorded customer input')
+
+
+def _claude_messages(manifest, history, pin, session):
+    """A Claude Code coordinator's transcript entries, from the transcript its launch named (ADR-032)."""
+    path = Path(pin['transcript'])
+    if path.resolve() != path or not path.is_file() or session is not None and path != Path(session):
+        raise ValueError('Expected original coordinator session')
+    inputs = []
+    for entry, line, text in harness.inputs(path, pin['session'], manifest['project']):
+        if text is not None:
+            inputs.append(ledger.prompt_digest(text.removesuffix(' ')))
+        yield entry.get('message') or {}, line
+    if inputs != qualify.customer_messages(manifest, history):
         raise ValueError('Coordinator received unrecorded customer input')
 
 
