@@ -70,6 +70,7 @@ from .closure import (
     closure_manifest, closure_requirements, closure_route_mode, final_decisions, require_baseline_classification,
     require_closure_report, require_narrative, required_checks, reuses_report, verified_rounds,
 )
+from .checkpoint import approved_test_decisions, approved_tests, final_commit
 from .upgrade import (
     check_upgrade_prompt, check_upgrade_receipt, check_upgrade_reservation, require_attachable,
     require_current_build, require_native_owner, require_original_host, require_prompt_target, require_startup_pane,

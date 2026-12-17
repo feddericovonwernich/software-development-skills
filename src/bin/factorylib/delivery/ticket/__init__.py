@@ -49,6 +49,8 @@ from .model import (
     # Verifying a retained candidate (ADR-022)
     VERIFICATION_CAUSES, admit_verification, check_verification_request, require_verification, unverifiable,
     verification_route,
+    # The final commit closure binds (ADR-026)
+    approved_test_decisions, approved_tests, final_commit,
 )
 from .records import (
     parse_archive_manifest, parse_closure_manifest, parse_coordination_event, parse_legacy_receipt,

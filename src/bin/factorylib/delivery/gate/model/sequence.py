@@ -240,7 +240,11 @@ def verify_sequence(latest, renewals, keys, verified, mode, review_mode, *, revi
                 predecessor = revision
                 slice_writers.update(current['producer_writers'])
         if scope == 'cumulative':
-            if revision != predecessor or any(item['writer'] in slice_writers for item in current['assignments']):
+            if revision != predecessor:
+                # A test checkpoint is closure's to accept, never the cumulative review's (ADR-026).
+                _fail(f'Cumulative review must independently approve the last GREEN candidate {predecessor}, not '
+                      f'{revision}; commit the approved tests after the cumulative review')
+            if any(item['writer'] in slice_writers for item in current['assignments']):
                 _fail('Cumulative review must independently approve the last GREEN candidate')
         verified[key] = current
     return verified
