@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""The installed launcher: workspace focus, telemetry and update checks at startup."""
+import os
+import pty
+import subprocess
+import unittest
+
+from support.install import InstallFixture, SKILL
+
+
+class InstallLauncherTest(InstallFixture):
+    def test_check_and_noninteractive_startup_do_not_apply_available_update(self):
+        self.install()
+        (self.src(SKILL)).write_text('upstream change\n')
+        before = self.files()
+        result = self.update('--check')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((result.stdout + result.stderr).strip())
+        self.assertEqual(self.files(), before)
+        result = self.update('--startup')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.files(), before)
+
+    def test_launcher_focuses_factory_workspace(self):
+        state = self.root / 'state'
+        config_dir = state / 'software-factory'
+        config_dir.mkdir(parents=True)
+        (config_dir / 'langfuse.env').write_text(
+            "LANGFUSE_INIT_PROJECT_PUBLIC_KEY='pub'\n"
+            "LANGFUSE_INIT_PROJECT_SECRET_KEY='sec'\n"
+        )
+        (config_dir / 'telemetry.env').write_text(
+            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT='http://localhost:3037/api/public/otel/v1/traces'\n"
+            "OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Basic%20cHViOnNlYw==,x-langfuse-ingestion-version=4'\n"
+            "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL='http/protobuf'\n"
+            "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT='full'\n"
+            "OTEL_LOGS_EXPORTER='none'\n"
+            "OTEL_METRICS_EXPORTER='none'\n"
+        )
+        for path in config_dir.iterdir():
+            path.chmod(0o600)
+        log = self.root / 'herdr.log'
+        stub_bin = self.root / 'stub bin'
+        stub_bin.mkdir()
+        for name, body in {
+            'docker': '#!/bin/sh\nexit 0\n',
+            'omp': '#!/bin/sh\nexit 0\n',
+            'bun': '#!/bin/sh\nexit 0\n',
+            'curl': '#!/bin/sh\nexit 0\n',
+            'flock': '#!/bin/sh\nexit 0\n',
+            'openssl': '#!/bin/sh\nprintf "%s" 0123456789abcdef0123456789abcdef\n',
+            'jq': '#!/bin/sh\ncat >/dev/null\nprintf "%s" test:pane\n',  # reads its input, as jq does: no SIGPIPE race
+            'herdr': f'''#!/bin/sh
+printf '%s\n' "$*" >> "{log}"
+case "$1 $2" in
+  "workspace list") exit 0 ;;
+  "workspace create") printf '%s\n' '{{"result":{{"root_pane":{{"pane_id":"test:pane"}}}}}}' ;;
+esac
+exit 0
+''',
+        }.items():
+            script = stub_bin / name
+            script.write_text(body)
+            script.chmod(0o755)
+        result = self.command(
+            self.src('bin/start-software-factory'),
+            env={'HOME': str(self.root), 'XDG_STATE_HOME': str(state),
+                 'PATH': str(stub_bin) + os.pathsep + os.environ['PATH']},
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = log.read_text().splitlines()
+        self.assertIn('--focus', calls[1])
+        self.assertNotIn('--no-focus', calls[1])
+        self.assertIn('SOFTWARE_FACTORY_COMPONENT=factory_orchestrator', calls[1])
+
+    def test_launcher_checks_updates_before_starting_factory(self):
+        self.install()
+        marker = self.root / 'update-checked'
+        updater = self.factory / 'bin/install-software-factory'
+        updater.write_text('#!/bin/sh\nprintf "%s" "$*" > "$UPDATE_MARKER"\n')
+        updater.chmod(0o755)
+        stub_bin = self.root / 'stub bin'
+        stub_bin.mkdir()
+        docker = stub_bin / 'docker'
+        docker.write_text('#!/bin/sh\nexit 1\n')
+        docker.chmod(0o755)
+        result = self.command(
+            self.factory / 'bin/start-software-factory',
+            env={'PATH': str(stub_bin) + os.pathsep + os.environ['PATH'], 'UPDATE_MARKER': str(marker)},
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(marker.read_text(), 'update --startup')
+
+    def test_interactive_startup_requires_consent_to_update(self):
+        self.install()
+        (self.src(SKILL)).write_text('updated skill\n')
+        installed = self.factory / SKILL
+        before = installed.read_text()
+        for answer, expected_code, expected_content in (
+            ('n\n', 0, before),
+            ('y\n', 10, 'updated skill\n'),
+        ):
+            master, slave = pty.openpty()
+            try:
+                process = subprocess.Popen(
+                    [str(self.factory / 'bin/install-software-factory'), 'update', '--startup',
+                     '--source', str(self.source)],
+                    stdin=slave, stdout=slave, stderr=slave,
+                    env={**os.environ, 'HOME': str(self.root)},
+                )
+                os.close(slave)
+                slave = -1
+                os.write(master, answer.encode())
+                self.assertEqual(process.wait(timeout=30), expected_code)
+                self.assertEqual(installed.read_text(), expected_content)
+            finally:
+                os.close(master)
+                if slave != -1:
+                    os.close(slave)
+
+    def test_noninteractive_startup_continues_when_network_is_unavailable(self):
+        self.install()
+        before = self.files()
+        result = self.command(
+            self.factory / 'bin/install-software-factory', 'update', '--startup',
+            env={'https_proxy': 'http://127.0.0.1:1', 'HTTPS_PROXY': 'http://127.0.0.1:1',
+                 'no_proxy': '', 'NO_PROXY': ''},
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.files(), before)
+
+
+if __name__ == '__main__':
+    unittest.main()
