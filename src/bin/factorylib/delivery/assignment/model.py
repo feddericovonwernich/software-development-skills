@@ -1,9 +1,14 @@
-"""What a submission is worth. Pure: the dispatch, the submitted fields and observations in; a decision out.
+"""The Assignment's decisions. Pure: the dispatch, its ledger entry, the submitted fields and observations in; a decision out.
 
-The worktree observation (`progress`) and the execution proof are gathered by the caller and passed in,
-so every surface that publishes or validates an outcome asks the same rules.
+What a submission is worth comes first: the worktree observation (`progress`) and the execution proof
+are gathered by the caller and passed in, so every surface that publishes or validates an outcome asks
+the same rules. Then dispatch preparation, launch claims and settlement, writer executions, publication,
+handoffs, evidence and feedback.
 """
-from ...core import Failure
+import re
+from uuid import UUID
+
+from ...core import Failure, component
 
 DISPOSITIONS = ('COMPLETE', 'PARTIAL', 'IMPEDIMENT', 'NO_PROGRESS')
 SAFE_STOPS = ('access', 'authorization', 'uncertain_effects', 'conflicting_requirements')
@@ -194,3 +199,999 @@ def validate_progress(dispatch, outcome):
             or needs_change(dispatch, outcome['evidence']) and not progress['changed_paths']):
         raise Failure('invalid_progress', 'Completion lacks clean scoped progress')
     return True
+
+
+# Progress observation (cli/_progress.py).
+
+def status_of(disposition):
+    """The outcome status a disposition publishes: COMPLETE, or BLOCKED for every other disposition."""
+    return 'COMPLETE' if disposition == 'COMPLETE' else 'BLOCKED'
+
+
+def tracks_progress(role):
+    """Whether a dispatch of this lane pins a progress baseline: every lane but the review seats."""
+    return role not in REVIEW_LANES
+
+
+def approved_input_refs(fields):
+    """The approved round decisions a producer dispatch protects, by round link."""
+    refs = dict(fields.get('approved_inputs') or {})
+    if fields.get('approved_tests'):
+        tests = fields['approved_tests']
+        refs[tests['path']] = tests
+    return refs
+
+
+def approved_verdicts(ref, decision):
+    """The verdict outcomes of an approved input's round by digest, refusing a round whose binding changed."""
+    if ref['binding'] != decision.get('binding'):
+        raise Failure('invalid_progress', 'Approved input binding changed')
+    return {item.get('outcome_sha256'): item['outcome'] for item in decision['assignments']}
+
+
+def approved_verdict(verdicts, digest):
+    """The outcome an approved verdict digest names, refusing one that left its round."""
+    if digest not in verdicts:
+        raise Failure('invalid_progress', 'Approved input verdict disappeared')
+    return verdicts[digest]
+
+
+def snapshot_protection(snapshot, artifacts):
+    """The protected state of each approved snapshot path: its mode and retained digest, or None when removed."""
+    return {name: None if entry is None else {'mode': entry['mode'], 'sha256': artifacts[entry['artifact']]}
+            for name, entry in snapshot.items()}
+
+
+def path_unchanged(name, after, oid, dirty, previous):
+    """Whether a candidate path still matches the baseline: its dirty capture, its committed blob, or its absence."""
+    if name in dirty:
+        return after == dirty[name]
+    if previous:
+        return oid == previous
+    return after is None
+
+
+def publication_inputs(dispatch, refs, captured, authored):
+    """The worktree paths a submission's evidence publishes rather than changes.
+
+    `captured[i]` and `authored[i]` are the worktree origins of `refs[i]` (any capture, and authored
+    captures only), or None. Capturing an explicit deliverable alongside a separate result must not
+    hide a measured change; broad scopes and authored inputs stay excluded.
+    """
+    inputs = {name for name in authored if name}
+    if not dispatch.get('persistence'):
+        writes = dispatch.get('progress_baseline', {}).get('writes', ()) if implementation(dispatch) else ()
+        results = {ref['sha256'] for ref, name in zip(refs, captured) if ref.get('sha256') and not name}
+        for ref, name in zip(refs, captured):
+            if name and (name not in writes or not results or results == {ref.get('sha256')}):
+                inputs.add(name)
+    return inputs
+
+
+def require_unchanged_progress(recorded, current):
+    """Refuse an unaccepted original whose worktree progress changed since it was submitted."""
+    if incomplete(current) or recorded['changed_paths'] != current['changed_paths']:
+        raise Failure('progress_mismatch', 'Worktree progress changed since submission')
+
+
+# Dispatch preparation (cli/dispatch.py).
+
+PRODUCER_LANES = ('author', 'fixer')
+SHA256 = re.compile(r'[0-9a-f]{64}')
+
+
+def require_registered_round(brief, opened, link):
+    """Refuse a dispatch round the pinned ticket brief does not register, or a brief without a route."""
+    if (any(brief.get(k) != opened[k] for k in ('record', 'run', 'ticket'))
+            or link not in brief['rounds'] or not brief['routes']):
+        raise Failure('invalid_brief', 'Unregistered dispatch round')
+
+
+def require_on_route(fields, active):
+    """Refuse a round whose gate, mode, checklist or scope lies outside the active delivery route."""
+    gate, scope = fields['gate'], fields['scope']
+    if (gate not in ('architecture', 'tests', 'code', 'documentation', 'final')
+            or fields['mode'] != active['mode'] or fields.get('checklist', False) != active['checklist']
+            or (gate == 'final') != (active['mode'] == 'light' or active['checklist'])
+            or (gate in ('tests', 'code') and (scope != 'ticket') != active['staged'])
+            or (gate == 'documentation' and not active['docs_required'])):
+        raise Failure('invalid_route', 'Round is outside the active delivery route')
+
+
+def require_after_prerequisites(refs, rounds, link):
+    """Refuse a producer round registered before the rounds whose approvals it consumes."""
+    if not refs.keys() <= set(rounds[:rounds.index(link)]):
+        raise Failure('invalid_gate', 'Open a producer round after its prerequisites')
+
+
+def require_after_tests(tests, rounds, link):
+    """Refuse an implementation round registered before its approved tests round."""
+    if link not in rounds or tests['path'] not in rounds[:rounds.index(link)]:
+        raise Failure('invalid_gate', 'Open a production round after its approved tests')
+
+
+def require_review_input(path, name, parent, parts, producers):
+    """Refuse workflow history as a review input: producer outcomes, attempt outcomes, ledgers, review control, feedback.
+
+    `path` is the input's delivery-root-relative path, `name` and `parent` its file and directory names,
+    `parts` its relative parts; `producers` are the review's accepted producers.
+    """
+    if (any(path == producer['path'] for producer in producers)
+            or (name == 'outcome.md' and parent.startswith('attempt-'))
+            or 'review-control' in parts or 'feedback' in parts
+            or name in ('verdict.md', 'ticket-run.md', 'round.md', 'dispatch.md')):
+        raise Failure('invalid_manifest', 'Review inputs cannot include workflow history')
+
+
+def evidence_roles(fields, inputs, verified, observations, matches_baseline):
+    """The purpose label of each review evidence path: follow copied baseline bytes, keep candidate eligibility path-specific.
+
+    `verified` are the verified predecessor decisions by (gate, scope); `matches_baseline(observations,
+    digest, revision)` answers whether a log's recorded revisions are that baseline's.
+    """
+    labels = {}
+    copies = {}
+    for item in inputs['evidence']:
+        copies.setdefault(item['sha256'], []).append(item['path'])
+
+    def baseline(source, scope):
+        proof = source.get('proof')
+        if not isinstance(proof, dict):
+            return
+        classification = proof.get('baseline')
+        revision = source.get('revision' if scope.startswith('slice-') else 'baseline_revision')
+        if not revision or classification not in ('red', 'existing', 'not_applicable'):
+            return
+        for item in source['evidence']:
+            checks = [name for name in ('baseline_setup', 'baseline') if proof.get(name + '_evidence') == item['path']]
+            if checks and (source is not inputs or matches_baseline(observations, item['sha256'], revision)):
+                for path in copies.get(item['sha256'], ()):
+                    purpose = f'({classification})' if 'baseline' in checks else '(setup only)'
+                    labels.setdefault(path, []).append(f"Predecessor {revision} {purpose}: {', '.join(checks)}")
+
+    for (gate, scope), prior in verified.items():
+        if gate == 'tests' and scope != 'plan':
+            baseline(prior['inspection']['inputs'], scope)
+    if fields['gate'] in ('tests', 'final') and fields['scope'] != 'plan' and not fields.get('checklist'):
+        baseline(inputs, fields['scope'])
+    for digest, paths in copies.items():
+        for revision in observations['baselines'].get(digest, ()):
+            if isinstance(revision, str) and re.fullmatch('[a-f0-9]{40}(?:[a-f0-9]{24})?', revision):
+                for path in paths:
+                    parts = labels.setdefault(path, [])
+                    if not any(p.startswith(f'Predecessor {revision} ') for p in parts):
+                        parts.append(f'Predecessor {revision} (recorded baseline check)')
+    if observations['candidate_evidence'] and inputs.get('revision'):
+        green = set(observations['green'])
+        proof = inputs.get('proof')
+        eligible = set(observations['candidate_evidence'])
+        for item in inputs['evidence']:
+            path = item['path']
+            if path not in eligible:
+                continue
+            if path not in green:
+                labels.setdefault(path, []).append(f"Eligible for replay on {inputs['revision']}; not setup or behavior proof")
+                continue
+            checks = [name for name in ('setup', 'behavior')
+                      if isinstance(proof, dict) and proof.get(name + '_evidence') == path]
+            if checks or inputs['revision'] in observations['revisions'].get(item['sha256'], ()):
+                label = f"Candidate {inputs['revision']}: {', '.join(checks) or 'recorded observation'}"
+            else:
+                label = f"Eligible for setup or behavior on {inputs['revision']}; verify actual revision and results"
+            labels.setdefault(path, []).append(label)
+    return {path: '; '.join(parts) for path, parts in labels.items()}
+
+
+def require_attempt(attempt):
+    """Refuse an attempt ordinal that is not a positive integer."""
+    if type(attempt) is not int or attempt < 1:
+        raise Failure('invalid_attempt', 'Attempt must be positive')
+
+
+def require_assignable(fields, role):
+    """Refuse an assignment the round cannot receive: preflight inputs, or production under a checklist."""
+    if fields['gate'] == 'inputs':
+        raise Failure('invalid_round', 'Preflight inputs cannot receive assignments')
+    if fields.get('checklist') and role in PRODUCER_LANES:
+        raise Failure('invalid_round', 'A checklist permits verification, not implementation')
+
+
+def check_ledger_entry(item):
+    """Refuse a malformed assignment entry of a round ledger."""
+    if (not isinstance(item, dict) or not isinstance(item.get('assignment'), str) or
+            not isinstance(item.get('writer'), str) or item.get('role') not in LANES or
+            type(item.get('attempt')) is not int or item['attempt'] < 1 or
+            not isinstance(item.get('sha256'), str) or
+            not SHA256.fullmatch(item['sha256'])):
+        raise Failure('invalid_round', 'Malformed assignment metadata')
+    component(item['assignment'])
+    component(item['writer'])
+
+
+def require_new_assignment(assignments, assignment, role, attempt):
+    """Refuse an assignment id, or a lane attempt, the round already registers."""
+    if any(item.get('assignment') == assignment or
+           (item.get('role') == role and item.get('attempt') == attempt) for item in assignments):
+        raise Failure('assignment_exists', 'Assignment or role attempt already registered')
+
+
+def needs_approved_inputs(gate, role):
+    """Whether a dispatch binds its predecessors' approvals: production of tests or documentation."""
+    return gate in ('tests', 'documentation') and role in PRODUCER_LANES
+
+
+def needs_approved_tests(gate, role):
+    """Whether a dispatch binds its approved tests: production of code."""
+    return gate == 'code' and role in PRODUCER_LANES
+
+
+# Launch claims and settlement (cli/dispatch.py).
+
+# The validation failures that let an authorized settlement retire a published but unsupported original.
+RETIRABLE_VIOLATIONS = ('invalid_frontmatter', 'outcome_identity', 'invalid_outcome', 'invalid_verdict',
+                        'invalid_evidence', 'review_independence', 'missing_receipt', 'invalid_receipt',
+                        'progress_mismatch')
+
+
+def check_launch_identity(item):
+    """Refuse a ledger entry that lacks the dispatch, outcome, assignment, writer and digest of a launch."""
+    if not isinstance(item, dict) or not all(isinstance(item.get(k), str) for k in
+                                             ('dispatch', 'outcome', 'assignment', 'writer', 'sha256')):
+        raise Failure('invalid_assignment', 'Malformed launch identity')
+
+
+def check_launch_claim(claim, item):
+    """Refuse a launch claim whose identity differs from its ledger entry, or whose state is unknown."""
+    expected = {key: item[key] for key in ('dispatch', 'outcome', 'assignment')}
+    expected['name'] = item['writer']
+    if (not isinstance(claim, dict) or any(claim.get(k) != v for k, v in expected.items())
+            or claim.get('state') == 'unknown' or claim.get('status') == 'unknown'):
+        raise Failure('launch_claim_invalid', 'Launch identity differs from the dispatch')
+
+
+def check_settlement(fields, item, state, claim, rejected, receipt):
+    """Refuse a settlement that conflicts with the attempt it retires.
+
+    `claim`, `rejected` and `receipt` are the digests of the launch claim, the retired outcome and its
+    publication receipt, each None when absent.
+    """
+    never_launched = claim is None and rejected is None and receipt is None
+    if (fields.get('never_launched', False) is not never_launched
+            or (never_launched and state not in (None, 'not_started'))
+            or fields.get('claim_sha256') != claim or fields.get('dispatch_sha256') != item['sha256']
+            or fields.get('dispatch') != item['dispatch'] or fields.get('authorized') is not True
+            or not isinstance(fields.get('reason'), str) or not fields['reason'].strip()
+            or fields.get('receipt_sha256') != receipt
+            or (fields.get('violation') == 'incomplete_work' and
+                (item.get('role') not in PRODUCER_LANES or not claim or not rejected or not receipt))
+            or ((fields.get('violation') in ('missing_receipt', 'invalid_receipt', 'incomplete_publication',
+                                             'incomplete_work', 'progress_mismatch')
+                 or (not never_launched and claim is None)) and fields.get('writer_inactive') is not True)
+            or fields.get('rejected_sha256') != rejected or 'outcome_sha256' in item):
+        raise Failure('launch_conflict', 'Launch settlement conflicts with the original attempt')
+
+
+def check_launch_state(state, claim, outcome_exists):
+    """Refuse a recorded launch state that is unknown or contradicts the claim and outcome."""
+    if state not in (None, 'not_started', 'submitted') or (state == 'not_started' and (claim or outcome_exists)):
+        raise Failure('launch_state_unknown', 'Inconsistent or unknown launch state')
+
+
+def claimed(item, state, claim):
+    """Whether the attempt was claimed, submitted or accepted, so its original outcome must stand."""
+    return bool(claim or state == 'submitted' or 'outcome_sha256' in item)
+
+
+def check_dispatch_identity(fields):
+    """Refuse a dispatch whose record, gate, scope, round, lane, attempt, assignment or writer is malformed."""
+    record, gate, scope = fields['record'], fields['gate'], fields['scope']
+    number, role, attempt = fields['round'], fields['role'], fields['attempt']
+    if (not isinstance(record, str) or not isinstance(gate, str) or not isinstance(scope, str) or
+            type(number) is not int or number < 1 or role not in LANES or
+            type(attempt) is not int or attempt < 1 or
+            not isinstance(fields['assignment'], str) or not isinstance(fields['writer'], str)):
+        raise Failure('invalid_dispatch', 'Dispatch identity is malformed')
+    component(fields['assignment'])
+    component(fields['writer'])
+
+
+def check_dispatch_binding(identity):
+    """Refuse a dispatch whose workflow mode or review binding is invalid."""
+    if (identity['mode'] not in ('light', 'full') or not isinstance(identity['binding'], str) or
+            not SHA256.fullmatch(identity['binding'])):
+        raise Failure('invalid_dispatch', 'Dispatch binding or workflow mode is invalid')
+
+
+def require_retirable(reason, outcome_safe, item, authorized):
+    """Refuse a retirement without a reason and authorization, of an accepted attempt or an unsafe outcome path."""
+    if not reason.strip() or not outcome_safe or 'outcome_sha256' in item or not authorized:
+        raise Failure('launch_conflict', 'Retirement must match an inactive, unaccepted assignment')
+
+
+def require_claimed_producer(claim, published, role):
+    """Refuse rejecting incomplete work that is not a claimed, published author or fixer handoff."""
+    if not claim or not published or role not in PRODUCER_LANES:
+        raise Failure('launch_conflict', 'Expected a claimed producer handoff')
+
+
+def require_complete_original(metadata):
+    """Refuse rejecting as incomplete an original that was not submitted as COMPLETE."""
+    if metadata['status'] != 'COMPLETE':
+        raise Failure('launch_conflict', 'Reconcile the blocked original')
+
+
+def require_never_launched(claim, state, outcome_exists, receipt, writer_inactive, digest):
+    """Refuse a never-launched attestation the claim, launch state, outcome, receipt or arguments contradict."""
+    if (claim or state not in (None, 'not_started') or outcome_exists
+            or receipt is not None or writer_inactive or digest is not None):
+        raise Failure('launch_conflict', 'Cannot rule out a prior launch')
+
+
+def needs_inactive_writer(never_launched, unsupported, claim, writer_inactive, digest):
+    """Whether retiring requires confirming an inactive writer and the retained digest."""
+    return not never_launched and bool(unsupported or not claim or writer_inactive or digest is not None)
+
+
+def require_inactive_writer(rejection, writer_inactive, digest):
+    """Refuse a retirement that does not confirm the inactive writer and the exact retained digest."""
+    expected = rejection.get('rejected_sha256', rejection.get('receipt_sha256'))
+    if not writer_inactive or digest != expected:
+        raise Failure('launch_conflict', 'Confirm inactive writer and the exact retained digest')
+
+
+def check_writer_ledger(ledger, record):
+    """Refuse a round ledger of another record, or one without an assignment list."""
+    if ledger.get('record') != record or not isinstance(ledger.get('assignments'), list):
+        raise Failure('invalid_round', 'Invalid writer ledger')
+
+
+def check_writer_entry(item):
+    """Refuse a writer ledger entry without a lane and prerequisite."""
+    if not isinstance(item, dict) or item.get('role') not in LANES or not item.get('prerequisite'):
+        raise Failure('invalid_assignment', 'Invalid writer assignment')
+
+
+def competing_writer(item, fields):
+    """Whether another producer dispatch holds the same prerequisite, so it must be closed first."""
+    return (item.get('dispatch') != fields['dispatch'] and item['role'] in PRODUCER_LANES
+            and item['prerequisite'] == fields['prerequisite'])
+
+
+def lane_attempt(item, attempt, prerequisite):
+    """How a ledger attempt of the launching lane relates to it: 'earlier' (must be closed) or 'current'.
+
+    Refuses a later attempt, and a current one already launched, accepted or bound to another prerequisite.
+    """
+    if item['attempt'] > attempt:
+        raise Failure('dispatch_stale', 'A later attempt exists for this lane')
+    if item['attempt'] < attempt:
+        return 'earlier'
+    if (item.get('launch_state') not in (None, 'not_started') or item.get('outcome_sha256')
+            or item.get('prerequisite') != prerequisite):
+        raise Failure('dispatch_held', 'Attempt is not available for launch')
+    return 'current'
+
+
+def require_review_token(token, decision):
+    """Refuse a contextual reservation not bound to the resolved reviewer decision."""
+    if (token or decision['action'] != 'start') and token != decision['token']:
+        raise Failure('review_stale', 'Resolve the current reviewer before reserving this assignment')
+
+
+def binds_review_token(role, token, factory_run, managed):
+    """Whether a contextual reservation's claim carries the review decision token."""
+    return bool(role == 'contextual-a' and (token or factory_run or managed))
+
+
+def launch_view(gate, scope, role):
+    """How a launch presents its lane: assignment role, kind of work ('review', 'planning' or 'implementation') and review mode."""
+    review = REVIEW_MODES.get(role)
+    planning = gate == 'architecture' or (gate == 'tests' and scope == 'plan')
+    assignment_role = PLANNER if planning and role == PLANNER_LANE else role
+    return dict(assignment_role=REVIEWER if review else assignment_role,
+                role='review' if review else 'planning' if planning else 'implementation', review_mode=review)
+
+
+# Writer executions (cli/execution.py).
+
+EXECUTION_TERMINAL = ('released', 'retired')
+EXECUTION_CLOSED = ('legacy', *EXECUTION_TERMINAL)
+# The worker environment an execution must agree with, as SOFTWARE_FACTORY_<name>: field.
+EXECUTION_ENVIRONMENT = (('RUN_ID', 'run'), ('TICKET_ID', 'ticket'), ('ASSIGNMENT_ID', 'assignment'),
+                         ('WORKER_NAME', 'writer'), ('ATTEMPT', 'attempt'), ('DELIVERY_RECORD', 'record'))
+
+
+def require_coordinator(dispatch, executing, managed, component_name):
+    """Refuse a reservation from the dispatch's own execution, or from a managed process that is no coordinator."""
+    if executing == dispatch or managed and component_name not in (FACTORY_ORCHESTRATOR, TICKET_ORCHESTRATOR):
+        raise Failure('execution_stale', 'Only a coordinator may reserve a new execution')
+
+
+def execution_binding(dispatch, fields, digest, claim, claim_sha, worktree):
+    """The reserved execution of a dispatch and claim, refusing a claim that differs from its dispatch."""
+    identity = {key: fields[key] for key in ('record', 'run', 'ticket', 'assignment', 'attempt', 'outcome')}
+    if 'orchestrator' in fields:
+        identity.update(role='ticket_orchestrator', scope='ticket', writer=fields['orchestrator'])
+    else:
+        identity.update({key: fields[key] for key in ('writer', 'role', 'scope', 'gate', 'round', 'binding', 'prerequisite')})
+    expected = dict(dispatch=dispatch, assignment=identity['assignment'], name=identity['writer'], outcome=identity['outcome'])
+    if (any(claim.get(k) != v for k, v in expected.items()) or type(claim['generation']) is not int
+            or claim['generation'] != identity['attempt'] or claim['generation'] < 1
+            or not isinstance(claim['execution_id'], str) or str(UUID(claim['execution_id'])) != claim['execution_id']):
+        raise Failure('execution_invalid', 'Execution differs from its original dispatch')
+    return dict(identity, dispatch=dispatch, dispatch_sha256=digest, claim_sha256=claim_sha,
+                execution_id=claim['execution_id'], generation=claim['generation'], worktree=worktree, state='reserved')
+
+
+def check_execution_claim(claim):
+    """Refuse a launch claim that is no mapping, or whose state is unknown."""
+    if not isinstance(claim, dict) or claim.get('state') == 'unknown' or claim.get('status') == 'unknown':
+        raise Failure('launch_claim_invalid', 'Malformed or unknown launch claim')
+
+
+def legacy_launch(events, claim):
+    """Whether a launch predates the execution protocol, refusing a managed one missing its reservation or identity.
+
+    `events` are the execution events present, by state.
+    """
+    if not events and not {'execution_id', 'generation'}.intersection(claim):
+        return True
+    if 'reserved' not in events or not {'execution_id', 'generation'} <= claim.keys():
+        raise Failure('execution_invalid', 'Incomplete launch: reconcile the original reservation and claim')
+    return False
+
+
+def check_closing_event(name, state, event):
+    """Refuse a release without an active, published execution, or a retirement after release or without a reason."""
+    if name == 'released':
+        if state != 'active' or not event.get('outcome_sha256'):
+            raise Failure('execution_invalid', 'Release without an active execution and publication')
+    elif state == 'released' or not isinstance(event['reason'], str) or not event['reason'].strip():
+        raise Failure('execution_invalid', 'Invalid retirement history')
+
+
+def execution_closed(state):
+    """Whether an execution state no longer holds writer authority: legacy, released or retired."""
+    return state in EXECUTION_CLOSED
+
+
+def require_execution(info, dispatch, execution_id, generation):
+    """Refuse a process that is not the assigned execution, dispatch and generation."""
+    if (not info.get('execution_id') or dispatch != info['dispatch']
+            or execution_id != info['execution_id'] or generation != str(info['generation'])):
+        raise Failure('execution_stale', 'Expected the assigned execution, dispatch and generation')
+
+
+def require_execution_environment(info, environ):
+    """Refuse a worker environment whose run, ticket, assignment, writer, attempt or record differs from the execution."""
+    for key, field in EXECUTION_ENVIRONMENT:
+        if environ.get('SOFTWARE_FACTORY_' + key) not in (None, '', str(info[field])):
+            raise Failure('execution_stale', f'Execution {field} differs from the reserved launch')
+
+
+def require_slot(entries, expected):
+    """Refuse an execution that no longer owns exactly one matching delivery or worker slot."""
+    if len(entries) != 1 or not isinstance(entries[0], dict) or any(entries[0].get(k) != v for k, v in expected.items()):
+        raise Failure('execution_stale', 'Execution no longer owns its assigned delivery or worker slot')
+
+
+def unmanaged_legacy(info, managed):
+    """Whether a legacy execution runs outside the execution protocol, so no authority applies."""
+    return info['state'] == 'legacy' and not managed
+
+
+def require_active(info, settled):
+    """Refuse writer authority to an execution that is not active, or whose dispatch is settled."""
+    if info['state'] != 'active' or settled:
+        raise Failure('execution_stale', f"Execution {info['execution_id']} is {info['state']}; writer authority denied")
+
+
+def require_retirement(info, reason, component_name, execution_id, generation):
+    """Refuse a retirement without a reason, from a worker, or of another execution or generation."""
+    if (not reason.strip() or component_name == 'worker'
+            or info.get('execution_id') != execution_id or info.get('generation') != generation):
+        raise Failure('execution_stale', 'Retirement requires the exact execution and an independent decision')
+
+
+def require_worktree(info, worktree):
+    """Refuse a transition from another worktree than the authorized one."""
+    if info['worktree'] is not None and info['worktree'] != worktree:
+        raise Failure('execution_stale', 'Use the original authorized worktree')
+
+
+def replayed(current, target, info, reason):
+    """Whether the transition already happened, refusing a retirement replay with another reason."""
+    if current != target:
+        return False
+    if target == 'retired' and reason != info['reason']:
+        raise Failure('execution_conflict', 'Conflicting replay of an immutable writer decision')
+    return True
+
+
+def require_transition(current, target):
+    """Refuse a transition out of a closed state, or a release of an execution that is not active."""
+    if current not in ('reserved', 'active') or target == 'released' and current != 'active':
+        raise Failure('execution_stale', f'Cannot transition {current} execution to {target}')
+
+
+def require_pinned_launch(opened, info, settled):
+    """Refuse an activation for another run or ticket than the pin, or of a settled dispatch."""
+    if any(opened[k] != info[k] for k in ('run', 'ticket')) or settled:
+        raise Failure('execution_stale', 'Launch does not match the pinned delivery')
+
+
+def require_ticket_handoff(fields, info):
+    """Refuse a ticket handoff without a final status, or that differs from its execution."""
+    if (fields.get('status') not in ('COMPLETE', 'BLOCKED') or
+            any(fields.get(k) != info[k] for k in ('dispatch', 'dispatch_sha256', 'claim_sha256', 'writer', 'assignment', 'attempt'))):
+        raise Failure('execution_held', 'Ticket handoff differs from the original execution')
+
+
+# Artifact publication (cli/artifact.py, cli/_publication.py, cli/_submission.py).
+
+# The identity an outcome or verdict carries from its dispatch.
+OUTCOME_IDENTITY = ('record', 'run', 'ticket', 'gate', 'scope', 'round', 'decision', 'binding', 'mode',
+                    'role', 'writer', 'assignment', 'attempt', 'outcome')
+
+
+def select_assignment(assignments, assignment_id=None, role=None, attempt=None):
+    """The one ledger entry the destination names, refusing none, several, or a malformed one."""
+    matches = [item for item in assignments if isinstance(item, dict) and
+               (assignment_id is None or item.get('assignment') == assignment_id) and
+               (role is None or item.get('role') == role) and (attempt is None or item.get('attempt') == attempt)]
+    if len(matches) != 1:
+        raise Failure('assignment_missing', 'Destination does not identify exactly one round assignment')
+    item = matches[0]
+    if item.get('role') not in LANES or not isinstance(item.get('attempt'), int) or not isinstance(item.get('writer'), str):
+        raise Failure('invalid_assignment', 'Round assignment is malformed')
+    return item
+
+
+def dispatch_identity(dispatch, item, pinned, round_fields):
+    """The identity an outcome inherits from its dispatch, refusing one that conflicts with its ledger entry or round.
+
+    `pinned` holds the record, run, ticket, gate, scope, round and outcome path the layout pins.
+    """
+    identity = {key: dispatch.get(key) for key in OUTCOME_IDENTITY}
+    expected = {**pinned, 'role': item['role'], 'writer': item['writer'], 'assignment': item['assignment'],
+                'attempt': item['attempt']}
+    if not isinstance(item.get('prerequisite'), str) or item['prerequisite'] != dispatch.get('prerequisite'):
+        raise Failure('dispatch_identity', 'Dispatch prerequisite differs from the assignment')
+    if any(identity.get(key) != value for key, value in expected.items()):
+        raise Failure('dispatch_identity', 'Dispatch identity conflicts with the round assignment')
+    for key in ('decision', 'binding', 'mode'):
+        if identity[key] != round_fields.get(key):
+            raise Failure('dispatch_identity', 'Dispatch identity conflicts with the round record')
+    if needs_approved_inputs(pinned['gate'], item['role']):
+        identity['approved_inputs'] = dispatch.get('approved_inputs')
+    if needs_approved_tests(pinned['gate'], item['role']):
+        identity['approved_tests'] = dispatch.get('approved_tests')
+    return identity
+
+
+def merge_identity(fields, identity, report):
+    """The submitted fields with the verified identity, refusing another writer or a conflicting identity field."""
+    if not isinstance(fields, dict) or not report and fields.get('writer') != identity['writer']:
+        raise Failure('writer_mismatch', 'Artifact writer must match the assigned or pinned writer')
+    if any(key in fields and fields[key] != value for key, value in identity.items()):
+        raise Failure('identity_conflict', 'Artifact fields conflict with verified identity')
+    return {**fields, **identity}
+
+
+def require_reviewer(role):
+    """Refuse a verdict for a dispatch that is not a review seat."""
+    if role not in REVIEW_LANES:
+        raise Failure('invalid_dispatch', 'Verdicts require a reviewer dispatch')
+
+
+def require_producer(role):
+    """Refuse an outcome for a review seat, which submits a verdict even when blocked."""
+    if role in REVIEW_LANES:
+        raise Failure('invalid_dispatch', 'Reviewers must submit an artifact verdict, including when blocked')
+
+
+def require_evidence_or_exception(evidence, not_applicable, supplied):
+    """Refuse evidence that is not a list, or a not-applicable exception alongside evidence."""
+    if not isinstance(evidence, list) or (not_applicable is not None and (evidence or supplied)):
+        raise Failure('invalid_evidence', 'Supply evidence records or an exception, not both')
+
+
+def checks_bound_references(role, refs):
+    """Whether a verdict's evidence references must come from the bound evidence: a fresh review citing any."""
+    return bool(role == 'fresh-b' and refs)
+
+
+def require_bound_references(refs, allowed):
+    """Refuse fresh verdict references outside the bound evidence."""
+    if not allowed.issuperset(refs):
+        raise Failure('invalid_evidence', 'Fresh verdict references must come from bound_evidence')
+
+
+def verdict_fields(dispatch, verdict, evidence, not_applicable):
+    """The fields a verdict publishes: its identity, status, evidence, exception and, for an approval, what it approves."""
+    fields = {key: dispatch[key] for key in OUTCOME_IDENTITY}
+    fields.update(verdict=verdict, status='BLOCKED' if verdict == 'BLOCKED' else 'COMPLETE', evidence=evidence)
+    if not_applicable is not None:
+        fields['evidence_not_applicable'] = not_applicable
+    if verdict == 'APPROVED':
+        fields.update(approved_binding=fields['binding'], approved_decision=fields['decision'])
+    return fields
+
+
+def require_complete_evidence(status, evidence):
+    """Refuse COMPLETE work without retained evidence."""
+    if status == 'COMPLETE' and not evidence:
+        raise Failure('invalid_evidence', 'Complete work requires retained evidence')
+
+
+def proof_exclusions(dispatch, progress, evidence, captured, fresh):
+    """The evidence digests that cannot prove execution: stale repairs, changed product bytes and captured worktree inputs.
+
+    `captured[i]` is the worktree origin of `evidence[i]`, or None.
+    """
+    excluded = set(dispatch.get('fresh_after_repair', ())) if fresh else set()
+    excluded.update(entry['sha256'] for entry in progress['changed_paths'].values() if entry)
+    excluded.update(item['sha256'] for item, name in zip(evidence, captured) if name)
+    return excluded
+
+
+def receipt_operation(role):
+    """The publication a receipt records for this lane: a verdict for review seats, an outcome otherwise."""
+    return 'verdict' if role in REVIEW_LANES else 'outcome'
+
+
+def publication_writes(published, accepted, existing, receipt):
+    """Which originals a publication still writes, as (receipt, outcome).
+
+    `published` is whether the identical outcome already exists, `accepted` whether the ledger accepted
+    one, `existing` the retained receipt bytes (or None) and `receipt` the expected ones. Refuses adopting
+    an original without a receipt, recreating an accepted one and a conflicting retry.
+    """
+    if published:
+        if existing is None:
+            raise Failure('missing_receipt', 'Cannot adopt an unsupported original')
+    elif accepted:
+        raise Failure('outcome_missing', 'Cannot recreate an accepted original')
+    if existing is not None and existing != receipt:
+        raise Failure('invalid_receipt', 'Retry conflicts with the original publication receipt')
+    return existing is None, not published
+
+
+# The worker environment a submission must agree with, as SOFTWARE_FACTORY_<name>: field.
+WORKER_ENVIRONMENT = (('RUN_ID', 'run'), ('WORKER_NAME', 'writer'), ('ASSIGNMENT_ID', 'assignment'),
+                      ('TICKET_ID', 'ticket'), ('ATTEMPT', 'attempt'))
+
+
+def require_worker(fields, dispatch, environ):
+    """Refuse a submission from a worker pinned to another dispatch, run, writer, assignment, ticket or attempt."""
+    pin = environ.get('SOFTWARE_FACTORY_DISPATCH')
+    if pin and pin != dispatch:
+        raise Failure('worker_mismatch', 'Use the active worker dispatch')
+    for name, key in WORKER_ENVIRONMENT:
+        value = environ.get('SOFTWARE_FACTORY_' + name)
+        if value and value != str(fields[key]):
+            raise Failure('worker_mismatch', f'Active worker {key} differs from the registered dispatch')
+
+
+def remaining_checks(dispatch):
+    """The checks a refused submission still owes: the current milestone's or checkpoint's, none for an ordinary dispatch."""
+    step = dispatch.get('milestone') or next((s for s in dispatch.get('steps', ()) if s['id'] == dispatch.get('step')),
+                                             None)
+    return [step['check']] if step else []
+
+
+def source_purpose(kind, relative, roles, snapshotted, gate, inputs):
+    """The purpose a review source shows the reviewer, or None: an evidence label, or a candidate snapshot file."""
+    if kind == 'current_evidence':
+        return roles.get(relative, 'Supporting evidence (no designated proof role)')
+    if kind == 'current_artifact' and snapshotted and gate in ('code', 'final', 'documentation'):
+        return f"Candidate {inputs['revision']}: snapshot file"
+    return None
+
+
+# Handoffs (cli/handoff.py).
+
+def require_producer_snapshot(fields, inputs):
+    """Refuse a review round whose producer acceptance snapshot differs from its binding's producers."""
+    if fields.get('accepted_producers') != inputs.get('producers', []):
+        raise Failure('unaccepted_handoff', 'Review lacks its original producer acceptance snapshot')
+
+
+def check_approval_evidence(outcome, bound):
+    """Refuse an approval citing evidence outside the review's bound evidence."""
+    for item in outcome.get('evidence', []):
+        if {'path': item['path'], 'sha256': item['sha256']} not in bound:
+            raise Failure('invalid_evidence', 'Cite only bound_evidence from assignment context for approval; '
+                          'for a plan without applicable evidence explain why with --evidence-not-applicable')
+
+
+def check_evidence_list(items):
+    """Refuse evidence that is not a list of references."""
+    if not isinstance(items, list):
+        raise Failure('invalid_evidence', 'Evidence must be a list of relative paths and SHA-256 digests')
+
+
+def check_evidence_reference(entry):
+    """Refuse an evidence reference without a path and a SHA-256 digest."""
+    if (not isinstance(entry, dict) or not isinstance(entry.get('path'), str) or not isinstance(entry.get('sha256'), str)
+            or not SHA256.fullmatch(entry['sha256'])):
+        raise Failure('invalid_evidence', 'Malformed evidence reference')
+
+
+def plan_review(fields):
+    """Whether a review judges a plan (architecture, or the tests plan), which may lack applicable evidence."""
+    return (fields['gate'], fields['scope']) in (('architecture', 'ticket'), ('tests', 'plan'))
+
+
+def require_seat(role, mode):
+    """Refuse a review seat the workflow mode does not have."""
+    if mode not in ('light', 'full') or role not in REVIEW_SEATS[mode]:
+        raise Failure('review_seats', 'Reviewer seat does not match the selected mode')
+
+
+def check_verdict(metadata, body, verdicts):
+    """Refuse a verdict of a foreign seat, without decision and binding, with inconsistent status, or approving other content.
+
+    `verdicts` are the verdicts a reviewer may decide.
+    """
+    require_seat(metadata['role'], metadata['mode'])
+    if (not isinstance(metadata.get('decision'), str) or not metadata['decision'].strip()
+            or not isinstance(metadata.get('binding'), str) or not SHA256.fullmatch(metadata['binding'])):
+        raise Failure('invalid_verdict', 'Review requires a valid assigned decision and binding')
+    verdict, status = metadata.get('verdict'), metadata.get('status')
+    if (not body.strip() or verdict not in verdicts
+            or status != ('BLOCKED' if verdict == 'BLOCKED' else 'COMPLETE')):
+        raise Failure('invalid_verdict', 'Review requires a body and consistent status and verdict')
+    for key in ('decision', 'binding'):
+        approved = 'approved_' + key
+        if verdict == 'APPROVED':
+            if metadata.get(approved) != metadata[key]:
+                raise Failure('invalid_verdict', 'Approval must match the assigned decision and binding')
+        elif approved in metadata:
+            raise Failure('invalid_verdict', 'Only an approval may specify approved content')
+
+
+def check_verdict_evidence(metadata, evidence):
+    """Refuse a not-applicable exception outside a plan review with empty evidence, or a COMPLETE verdict without evidence."""
+    if 'evidence_not_applicable' in metadata:
+        reason = metadata['evidence_not_applicable']
+        if (not plan_review(metadata) or metadata.get('evidence') != []
+                or not isinstance(reason, str) or not reason.strip()):
+            raise Failure('invalid_evidence', 'Only a plan review with empty evidence may explain an exception')
+    elif metadata.get('status') == 'COMPLETE' and not evidence:
+        raise Failure('invalid_evidence', 'Complete work requires retained evidence or an explained plan-review exception')
+
+
+def require_independent(history, writer):
+    """Refuse a handoff written by any ticket orchestrator of the delivery."""
+    if any(writer == entry['owner'] for entry in history):
+        raise Failure('review_independence', 'A ticket orchestrator cannot write an assigned handoff')
+
+
+def require_outcome_identity(metadata, identity):
+    """Refuse an outcome whose identity conflicts with its dispatch."""
+    if any(metadata.get(key) != value for key, value in identity.items()):
+        raise Failure('outcome_identity', 'Outcome identity conflicts with its dispatch')
+
+
+def require_accepted_digest(entry, digest):
+    """Refuse an outcome whose bytes differ from the digest its ledger entry accepted."""
+    if entry.get('outcome_sha256') is not None and entry['outcome_sha256'] != digest:
+        raise Failure('outcome_digest', 'Accepted outcome digest changed')
+
+
+def require_outcome_status(status):
+    """Refuse an outcome status other than COMPLETE or BLOCKED."""
+    if status not in ('COMPLETE', 'BLOCKED'):
+        raise Failure('invalid_outcome', 'Outcome status must be COMPLETE or BLOCKED')
+
+
+def contributes(producer, review):
+    """Whether a producer round feeds a review round: same gate and scope, or ticket code and final work feeding code."""
+    return ((producer.get('gate'), producer.get('scope')) == (review['gate'], review['scope']) or
+            review['gate'] == 'code' and producer.get('scope') == 'ticket' and producer.get('gate') in ('final', 'code'))
+
+
+def writer_ledger_valid(ledger, record):
+    """Whether a round ledger of the writer history belongs to the record and is well formed."""
+    return not (ledger.get('record') != record or type(ledger.get('round')) is not int
+                or not isinstance(ledger.get('assignments'), list)
+                or not isinstance(ledger.get('gate'), str) or not isinstance(ledger.get('scope'), str)
+                or any(not isinstance(item, dict) for item in ledger['assignments']))
+
+
+def slice_predecessor(slices, scope):
+    """The slice whose code a slice's tests follow, or None for the first, refusing a slice the plan lacks."""
+    if not isinstance(slices, list) or scope not in slices:
+        raise Failure('invalid_gate', 'Slice not in approved plan')
+    index = slices.index(scope)
+    if not index:
+        return None
+    previous = slices[index - 1]
+    if not isinstance(previous, str):
+        raise Failure('invalid_gate', 'Invalid predecessor scope')
+    return previous
+
+
+def requires_production_history(fields):
+    """Whether a dispatch must carry its predecessors' approvals: production of tests, code or documentation."""
+    return fields['gate'] in ('tests', 'code', 'documentation') and fields['role'] in PRODUCER_LANES
+
+
+def require_production_history(fields, expected, historical):
+    """Refuse production whose recorded approvals differ from the predecessors it requires.
+
+    `expected` are the current approvals by round link; `historical(ref, current)` answers whether a
+    recorded approval is an earlier snapshot of the current one.
+    """
+    actual = fields.get('approved_inputs')
+    if fields['gate'] == 'code':
+        tests = fields.get('approved_tests')
+        if not isinstance(tests, dict) or tests.get('path') != next(iter(expected)):
+            raise Failure('invalid_gate', 'Implementation lacks its prior approved test decision')
+        actual = {tests['path']: {k: v for k, v in tests.items() if k != 'path'}}
+    if not isinstance(actual, dict) or actual.keys() != expected.keys():
+        raise Failure('invalid_gate', 'Missing prior approvals for production')
+    for link, ref in actual.items():
+        verdicts = ref.get('verdicts') if isinstance(ref, dict) else None
+        if (not isinstance(verdicts, list) or len(verdicts) < 2 or
+                not historical(ref, expected[link])):
+            raise Failure('invalid_gate', 'Production conflicts with historical approvals')
+
+
+def writer_conflict(fields, role, prior_gate, prior_scope, prior_role, correcting_light=False):
+    """The independence a writer's prior assignment breaks, as a Failure to raise, or None.
+
+    Reviewers stay distinct from producers and from the other review seat on overlapping work, and an
+    implementer may not correct tests.
+    """
+    gate, scope = fields['gate'], fields['scope']
+    implementation_work = prior_gate in ('code', 'final')
+    overlap = (gate == prior_gate or implementation_work and gate in ('code', 'final')
+               or prior_gate == 'final' and gate == 'tests' and scope != 'plan') and (
+        scope == prior_scope or scope in ('ticket', 'cumulative') or prior_scope in ('ticket', 'cumulative'))
+    review_conflict = overlap and ((role in REVIEW_LANES) != (prior_role in REVIEW_LANES) or
+                                   (role, prior_role) in (('contextual-a', 'fresh-b'), ('fresh-b', 'contextual-a')))
+    test_conflict = (implementation_work and prior_role in PRODUCER_LANES and role in PRODUCER_LANES
+                     and (gate == 'tests' and scope != 'plan' or gate == 'final' and correcting_light))
+    if review_conflict:
+        return Failure('review_independence', 'Keep reviewers distinct from producers and the other review seat')
+    if test_conflict:
+        return Failure('review_independence', 'An implementer cannot correct tests')
+    return None
+
+
+def require_mutable_round(link, rounds, frozen, role, fields):
+    """Refuse changing an unregistered or frozen round, or mixing production and bound review in one round."""
+    if link not in rounds:
+        raise Failure('invalid_brief', 'Round is not registered')
+    if link in frozen:
+        raise Failure('invalid_route', 'Cannot change a frozen decision')
+    if (role in REVIEW_LANES) != ('manifest' in fields):
+        raise Failure('invalid_round', 'Use separate production and bound review rounds')
+
+
+def require_unfrozen_producer(fields, decision):
+    """Refuse changing a producer round that feeds a frozen decision."""
+    if contributes(fields, decision):
+        raise Failure('invalid_route', 'Cannot change producers of a frozen decision')
+
+
+def test_correction(renewals, position):
+    """The latest test-correction renewal in effect at this round position, or None."""
+    return next((e for e in reversed(renewals) if e['test_correction'] and e['after_rounds'] <= position), None)
+
+
+def require_latest_round(ledger, fields):
+    """Refuse launching in a round that a newer round of the same gate and scope supersedes."""
+    if ledger['round'] >= fields['round']:
+        raise Failure('dispatch_stale', 'A newer round supersedes this assignment')
+
+
+def require_sha256(value):
+    """Refuse an attested digest that is not a lowercase SHA-256."""
+    if not SHA256.fullmatch(value):
+        raise Failure('invalid_digest', 'Digest must be a lowercase SHA-256')
+
+
+def require_attestation(writer, digest, outcome_writer, actual):
+    """Refuse an acceptance whose attested writer or digest differs from the outcome."""
+    if writer != outcome_writer or (digest is not None and digest != actual):
+        raise Failure('attestation_mismatch', 'Attested writer or digest does not match the outcome')
+
+
+def require_unreplaced(old, digest):
+    """Refuse accepting other bytes than an already accepted outcome."""
+    if old is not None and old != digest:
+        raise Failure('outcome_digest', 'Accepted outcome cannot be replaced')
+
+
+# Evidence (cli/evidence.py).
+
+def require_evidence_digest(value):
+    """Refuse an evidence digest that is not 64 lowercase hexadecimal characters."""
+    if not SHA256.fullmatch(value):
+        raise Failure('invalid_digest', 'SHA-256 must be 64 lowercase hexadecimal characters')
+
+
+# Feedback (cli/feedback.py).
+
+FEEDBACK_FIELDS = {'id', 'actor_role', 'run', 'ticket', 'observation', 'impact', 'affected_tool'}
+_SECRET = re.compile(r"(?i)(?:\b(?:password|secret|api[_ -]?key|token|authorization)\s*[:=]\s*\S+|\bBearer\s+\S+)")
+
+
+def sanitized(value):
+    """Whether feedback text is one non-blank line, without elision or anything that looks like a secret."""
+    return (isinstance(value, str) and bool(value.strip()) and '\n' not in value and '\r' not in value
+            and '...' not in value and not _SECRET.search(value))
+
+
+def entry_ids(value):
+    """The feedback entry ids a comma-separated list names, refusing duplicates and malformed ids."""
+    ids = [item.strip() for item in value.split(',')]
+    if len(set(ids)) != len(ids) or any(not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*:[1-9][0-9]*', item) for item in ids):
+        raise Failure('invalid_feedback', 'Expected distinct comma-separated assignment:sequence IDs')
+    return set(ids)
+
+
+def authorized_assignments(data):
+    """The authorized feedback writers by assignment, from the assignments JSON, refusing incomplete or duplicate entries."""
+    if not isinstance(data, dict) or not isinstance(data.get('assignments'), list):
+        raise Failure('invalid_assignments', 'Assignments JSON must contain an assignments list')
+    rows = {}
+    for item in data['assignments']:
+        if not isinstance(item, dict) or any(not sanitized(item.get(key)) for key in ('assignment', 'writer', 'run', 'ticket', 'role')):
+            raise Failure('invalid_assignments', 'Authorized assignment entry is incomplete')
+        try:
+            identifier = component(item['assignment'])
+        except Failure:
+            raise Failure('invalid_assignments', 'Authorized assignment identifier is invalid') from None
+        if identifier in rows:
+            raise Failure('invalid_assignments', 'Duplicate authorized assignment')
+        rows[identifier] = {key: item[key] for key in ('writer', 'run', 'ticket', 'role')}
+    return rows
+
+
+def feedback_entries(fields, stem, authorized, ids):
+    """The sanitized entries of one feedback original and its violations, as (entries, violations).
+
+    `stem` is the original's file stem, `authorized` the authorized writers (or None to accept any) and
+    `ids` the entry ids already collected, which this adds to.
+    """
+    entries, violations = [], []
+    assignment, writer = fields.get('assignment'), fields.get('writer')
+    base = {key: fields.get(key) for key in ('run', 'ticket', 'role')}
+    if (not isinstance(assignment, str) or stem != assignment or not isinstance(writer, str) or
+            not all(sanitized(value) for value in base.values())):
+        return entries, [{'code': 'invalid_feedback', 'message': 'Invalid assignment identity'}]
+    try:
+        component(assignment)
+    except Failure:
+        return entries, [{'code': 'invalid_feedback', 'message': 'Invalid assignment identity'}]
+    if authorized is not None and (assignment not in authorized or authorized[assignment] != {'writer': writer, **base}):
+        return entries, [{'code': 'unauthorized_feedback', 'message': 'Feedback assignment is not authorized'}]
+    items = fields.get('entries')
+    if not isinstance(items, list) or not items:
+        return entries, [{'code': 'invalid_feedback', 'message': 'Feedback entries are missing'}]
+    for item in items:
+        if not isinstance(item, dict) or set(item) - (FEEDBACK_FIELDS | {'suggestion'}) or not FEEDBACK_FIELDS <= set(item):
+            violations.append({'code': 'invalid_feedback', 'message': 'Invalid feedback entry'})
+            continue
+        identifier = item.get('id')
+        if (not isinstance(identifier, str) or not re.fullmatch(re.escape(assignment) + r':[1-9][0-9]*', identifier)
+                or identifier in ids):
+            violations.append({'code': 'duplicate_feedback_id', 'message': 'Invalid or duplicate feedback ID'})
+            continue
+        projected = {key: item.get(key) for key in FEEDBACK_FIELDS}
+        if (projected['run'] != base['run'] or projected['ticket'] != base['ticket'] or
+                projected['actor_role'] != f"{writer}/{base['role']}" or
+                not all(sanitized(value) for key, value in projected.items() if key != 'id') or
+                ('suggestion' in item and not sanitized(item['suggestion']))):
+            violations.append({'code': 'invalid_feedback', 'message': 'Feedback entry is not sanitized or lacks authorized context'})
+            continue
+        ids.add(identifier)
+        projected['assignment'], projected['writer'] = assignment, writer
+        if 'suggestion' in item:
+            projected['suggestion'] = item['suggestion']
+        entries.append(projected)
+    return entries, violations

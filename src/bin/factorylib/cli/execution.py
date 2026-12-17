@@ -6,19 +6,24 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from .._layout import layout, validation_pass
 from ._publication import receipt_bytes, verify_receipt
 from .._records import publish
 from ..core import Failure
-from ..delivery.assignment import parse_execution_event, parse_launch_claim, read_dispatch, read_outcome
+from ..delivery.assignment import (
+    EXECUTION_TERMINAL, check_closing_event, check_execution_claim, execution_binding, execution_closed, legacy_launch,
+    parse_execution_event, parse_launch_claim, read_dispatch, read_outcome, replayed, require_active, require_coordinator, require_execution,
+    require_execution_environment, require_pinned_launch, require_retirement, require_slot, require_ticket_handoff,
+    require_transition, require_worktree, unmanaged_legacy,
+)
 from ..delivery.gate import read_round
 from ..delivery.ticket import parse_pin, read_brief, read_ticket_dispatch, read_ticket_outcome
 
 
 _ENV = 'SOFTWARE_FACTORY_EXECUTION_'
-_TERMINAL = ('released', 'retired')
+_TERMINAL = EXECUTION_TERMINAL
 _EVENTS = ('reserved', 'active', 'closed', *_TERMINAL)
 
 
@@ -54,21 +59,6 @@ def _locked(dispatch):
             yield
 
 
-def _binding(dispatch, fields, digest, claim, claim_sha, worktree):
-    identity = {key: fields[key] for key in ('record', 'run', 'ticket', 'assignment', 'attempt', 'outcome')}
-    if 'orchestrator' in fields:
-        identity.update(role='ticket_orchestrator', scope='ticket', writer=fields['orchestrator'])
-    else:
-        identity.update({key: fields[key] for key in ('writer', 'role', 'scope', 'gate', 'round', 'binding', 'prerequisite')})
-    expected = dict(dispatch=dispatch, assignment=identity['assignment'], name=identity['writer'], outcome=identity['outcome'])
-    if (any(claim.get(k) != v for k, v in expected.items()) or type(claim['generation']) is not int
-            or claim['generation'] != identity['attempt'] or claim['generation'] < 1
-            or not isinstance(claim['execution_id'], str) or str(UUID(claim['execution_id'])) != claim['execution_id']):
-        raise Failure('execution_invalid', 'Execution differs from its original dispatch')
-    return dict(identity, dispatch=dispatch, dispatch_sha256=digest, claim_sha256=claim_sha,
-                execution_id=claim['execution_id'], generation=claim['generation'], worktree=worktree, state='reserved')
-
-
 def managed():
     return os.environ.get(_ENV + 'PROTOCOL') == '1'
 
@@ -78,9 +68,7 @@ def reserve(claim, digest, worktree):
     dispatch = claim['dispatch']
     path = Path(dispatch + '.launch.json')
     is_managed = managed()
-    if (os.environ.get(_ENV + 'DISPATCH') == dispatch or
-            is_managed and os.environ.get('SOFTWARE_FACTORY_COMPONENT') not in ('factory_orchestrator', 'ticket_orchestrator')):
-        raise Failure('execution_stale', 'Only a coordinator may reserve a new execution')
+    require_coordinator(dispatch, os.environ.get(_ENV + 'DISPATCH'), is_managed, os.environ.get('SOFTWARE_FACTORY_COMPONENT'))
     with _locked(dispatch):
         if os.path.lexists(path) or any(os.path.lexists(_event(dispatch, s)) for s in _EVENTS):
             raise Failure('launch_conflict', 'Already reserved; reconcile the original execution')
@@ -94,7 +82,7 @@ def reserve(claim, digest, worktree):
         identity = dict(execution_id=str(uuid4()), generation=fields['attempt'])
         claim = {**claim, **identity}
         text = _encode(claim)
-        reservation = _binding(dispatch, fields, digest, claim, _digest(text.encode()), worktree)
+        reservation = execution_binding(dispatch, fields, digest, claim, _digest(text.encode()), worktree)
         # Write the independent commitment first. An interrupted launch or lost
         # claim must never become an unclaimed legacy attempt.
         publish(_event(dispatch, 'reserved'), _encode(reservation))
@@ -117,9 +105,8 @@ def _check_publication(info):
     fields, _ = (read_ticket_outcome if info['role'] == 'ticket_orchestrator' else read_outcome)(path, raw=raw)
     if info['role'] != 'ticket_orchestrator':
         verify_receipt(dict(outcome=str(path), sha256=info['dispatch_sha256']), fields, _digest(raw))
-    elif (fields.get('status') not in ('COMPLETE', 'BLOCKED') or
-          any(fields.get(k) != info[k] for k in ('dispatch', 'dispatch_sha256', 'claim_sha256', 'writer', 'assignment', 'attempt'))):
-        raise Failure('execution_held', 'Ticket handoff differs from the original execution')
+    else:
+        require_ticket_handoff(fields, info)
 
 
 def _commitment(name, raw):
@@ -130,17 +117,14 @@ def _load(dispatch):
     path = Path(dispatch + '.launch.json')
     raw = _read(path) if os.path.lexists(path) else None
     claim = parse_launch_claim(raw) if raw is not None else {}
-    if not isinstance(claim, dict) or claim.get('state') == 'unknown' or claim.get('status') == 'unknown':
-        raise Failure('launch_claim_invalid', 'Malformed or unknown launch claim')
+    check_execution_claim(claim)
     events = {s: path for s in _EVENTS if os.path.lexists(path := _event(dispatch, s))}
-    if not events and not {'execution_id', 'generation'}.intersection(claim):
+    if legacy_launch(events, claim):
         return dict(dispatch=dispatch, state='legacy')
-    if 'reserved' not in events or not {'execution_id', 'generation'} <= claim.keys():
-        raise Failure('execution_invalid', 'Incomplete launch: reconcile the original reservation and claim')
     saved = _read(events['reserved'])
     original = _read(dispatch)
     fields, _ = read_dispatch(Path(dispatch), raw=original)
-    info = _binding(dispatch, fields, _digest(original), claim, _digest(raw), parse_execution_event(saved)['worktree'])
+    info = execution_binding(dispatch, fields, _digest(original), claim, _digest(raw), parse_execution_event(saved)['worktree'])
     if _encode(info).encode() != saved:
         raise Failure('execution_invalid', 'Reservation no longer matches original claim and dispatch')
     closed = _read(events['closed']) if 'closed' in events else None
@@ -160,12 +144,10 @@ def _load(dispatch):
                 raise Failure('execution_invalid', 'Activation differs from the reserved worktree')
             info.update(worktree=worktree, record_sha256=_digest(pin))
         elif name == 'released':
-            if info['state'] != 'active' or not event.get('outcome_sha256'):
-                raise Failure('execution_invalid', 'Release without an active execution and publication')
+            check_closing_event(name, info['state'], event)
             info.update(**_snapshot(info))
         else:
-            if info['state'] == 'released' or not isinstance(event['reason'], str) or not event['reason'].strip():
-                raise Failure('execution_invalid', 'Invalid retirement history')
+            check_closing_event(name, info['state'], event)
             info.update(reason=event['reason'], authorized=True, writer_inactive=True, **_snapshot(info))
         info['state'] = name
         if _encode(info).encode() != raw:
@@ -191,25 +173,19 @@ def state(dispatch):
 
 def require_closed(dispatch):
     """Closed authority is not evidence of physical inactivity or a valid handoff."""
-    if state(dispatch) not in ('legacy', 'released', 'retired'):
+    if not execution_closed(state(dispatch)):
         raise Failure('execution_held', f'Reconcile the original writer before advancing: {dispatch}')
 
 
 def _authority(info, *, activating=False):
     env = os.environ
-    if (not info.get('execution_id') or env.get(_ENV + 'DISPATCH') != info['dispatch']
-            or env.get(_ENV + 'ID') != info['execution_id']
-            or env.get(_ENV + 'GENERATION') != str(info['generation'])):
-        raise Failure('execution_stale', 'Expected the assigned execution, dispatch and generation')
+    require_execution(info, env.get(_ENV + 'DISPATCH'), env.get(_ENV + 'ID'), env.get(_ENV + 'GENERATION'))
     if activating:
         return  # The launcher still has its own worker/assignment environment.
     if info.get('role') == 'ticket_orchestrator':
         from . import upgrade
         upgrade.guard(info)
-    for key, field in (('RUN_ID', 'run'), ('TICKET_ID', 'ticket'), ('ASSIGNMENT_ID', 'assignment'),
-                       ('WORKER_NAME', 'writer'), ('ATTEMPT', 'attempt'), ('DELIVERY_RECORD', 'record')):
-        if env.get('SOFTWARE_FACTORY_' + key) not in (None, '', str(info[field])):
-            raise Failure('execution_stale', f'Execution {field} differs from the reserved launch')
+    require_execution_environment(info, env)
 
 
 def _current(info):
@@ -234,17 +210,15 @@ def _current(info):
                    and row.get('dispatch') == info['dispatch'] and 'outcome_sha256' not in row]
         expected = {k: info[k] for k in ('assignment', 'role', 'writer', 'outcome')}
     expected.update(dispatch=info['dispatch'], sha256=info['dispatch_sha256'], attempt=info['attempt'])
-    if len(entries) != 1 or not isinstance(entries[0], dict) or any(entries[0].get(k) != v for k, v in expected.items()):
-        raise Failure('execution_stale', 'Execution no longer owns its assigned delivery or worker slot')
+    require_slot(entries, expected)
 
 
 def guard(dispatch):
     info = inspect(dispatch)
-    if info['state'] == 'legacy' and not any(os.environ.get(_ENV + key) for key in ('ID', 'GENERATION', 'DISPATCH')):
+    if unmanaged_legacy(info, any(os.environ.get(_ENV + key) for key in ('ID', 'GENERATION', 'DISPATCH'))):
         return
     _authority(info)
-    if info['state'] != 'active' or os.path.lexists(str(dispatch) + '.settled.md'):
-        raise Failure('execution_stale', f"Execution {info['execution_id']} is {info['state']}; writer authority denied")
+    require_active(info, os.path.lexists(str(dispatch) + '.settled.md'))
     _current(info)
     return info
 
@@ -266,27 +240,21 @@ def _change(args):
     with fenced(parent) if parent else nullcontext(), _locked(dispatch):
         info = inspect(dispatch)
         if target == 'retired':
-            if (not args.reason.strip() or os.environ.get('SOFTWARE_FACTORY_COMPONENT') == 'worker'
-                    or info.get('execution_id') != args.execution_id or info.get('generation') != args.generation):
-                raise Failure('execution_stale', 'Retirement requires the exact execution and an independent decision')
+            require_retirement(info, args.reason, os.environ.get('SOFTWARE_FACTORY_COMPONENT'), args.execution_id,
+                               args.generation)
         else:
             _authority(info, activating=target == 'active')
-        if info['worktree'] is not None and info['worktree'] != str(args.root):
-            raise Failure('execution_stale', 'Use the original authorized worktree')
+        require_worktree(info, str(args.root))
         current = info['state']
         if 'pending' in info and target in _TERMINAL:
             current = info.pop('pending')
             info.pop('reason')
-        if current == target:
-            if target == 'retired' and args.reason != info['reason']:
-                raise Failure('execution_conflict', 'Conflicting replay of an immutable writer decision')
+        if replayed(current, target, info, getattr(args, 'reason', None)):  # only retire takes a reason
             return info
-        if current not in ('reserved', 'active') or target == 'released' and current != 'active':
-            raise Failure('execution_stale', f'Cannot transition {current} execution to {target}')
+        require_transition(current, target)
         if target == 'active':
             opened = layout('open', info['record'], '--worktree', args.root)
-            if any(opened[k] != info[k] for k in ('run', 'ticket')) or os.path.lexists(dispatch + '.settled.md'):
-                raise Failure('execution_stale', 'Launch does not match the pinned delivery')
+            require_pinned_launch(opened, info, os.path.lexists(dispatch + '.settled.md'))
             if info['role'] == 'ticket_orchestrator':
                 from .assignment import _repository
                 fields, _ = read_ticket_dispatch(Path(dispatch))

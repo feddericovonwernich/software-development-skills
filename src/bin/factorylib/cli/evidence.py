@@ -10,12 +10,8 @@ import tempfile
 from .._layout import layout, verify_retained
 from .._records import producer
 from ..core import Failure
-from ..delivery.gate import read_round
-
-
-def _digest(value):
-    if not re.fullmatch(r"[0-9a-f]{64}", value):
-        raise Failure("invalid_digest", "SHA-256 must be 64 lowercase hexadecimal characters")
+from ..delivery.assignment import require_evidence_digest
+from ..delivery.gate import read_round, round_matches
 
 
 def _reject_symlinks(path, message, *, code="unsafe_path"):
@@ -54,13 +50,9 @@ def _round_dir(record, relative, leaf, worktree):
     if round_path.is_symlink() or not round_path.is_file():
         raise Failure("invalid_round", "Pinned round record is unavailable")
     fields, _ = read_round(round_path)
-    actual_scope = fields.get("scope")
-    expected_scope = scope if scope is not None else actual_scope
-    if (fields.get("record") != str(Path(record).resolve()) or fields.get("run") != info["run"] or
-            fields.get("ticket") != info["ticket"] or fields.get("gate") != gate or
-            fields.get("scope") != expected_scope or
-            (scope is None and actual_scope not in ("ticket", "cumulative")) or
-            fields.get("round") != int(parts[index][6:]) or not isinstance(fields.get("assignments"), list)):
+    if (not round_matches(fields, str(Path(record).resolve()), info["run"], info["ticket"], gate, scope,
+                          int(parts[index][6:]))
+            or not isinstance(fields.get("assignments"), list)):
         raise Failure("invalid_round", "Round record does not match pinned layout")
     return root, expected, target, round_path
 
@@ -112,7 +104,7 @@ def _capture(root, directory, source, target=None):
 
 
 def verify(args):
-    _digest(args.sha256)
+    require_evidence_digest(args.sha256)
     if args.kind == "verify":
         try:
             return {"kind": "retained-file", **verify_retained(args.root, args.path, args.sha256)}

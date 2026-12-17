@@ -9,16 +9,22 @@ from . import _submission
 from .._layout import layout
 from .._records import publish, render
 from ..core import Failure, parse_input
-from ..delivery.assignment import LANES, read_dispatch
-from ..delivery.gate import VERDICTS, read_round
-from ..delivery.ticket import read_brief, read_report
+from ..delivery.assignment import (
+    LANES, OUTCOME_IDENTITY, check_approval_evidence, checks_bound_references, dispatch_identity, merge_identity,
+    read_dispatch, require_bound_references, require_evidence_or_exception, require_reviewer, select_assignment,
+    verdict_fields,
+)
+from ..delivery.gate import VERDICTS, read_round, round_matches
+from ..delivery.ticket import (
+    read_brief, read_report, report_attempt_valid, report_closes, report_final, report_index_valid, report_link_valid,
+    report_omits_handoff, report_owner, report_valid, ticket_owner,
+)
 from ..planning import read_note
 from .evidence import _reject_symlinks
 from .round import locked, publish_or_recover, replace
 
 
-_IDENTITY = ("record", "run", "ticket", "gate", "scope", "round", "decision", "binding", "mode",
-             "role", "writer", "assignment", "attempt", "outcome")
+_IDENTITY = OUTCOME_IDENTITY
 _ROLES = set(LANES)
 
 
@@ -33,22 +39,12 @@ def _assignment(record, worktree, gate, scope, round_number, assignment_id=None,
     fields, _ = read_round(round_path)
     opened = layout("open", record, "--worktree", worktree)
     actual_scope = fields.get("scope")
-    if (fields.get("record") != str(Path(record).resolve()) or fields.get("run") != opened["run"] or
-            fields.get("ticket") != opened["ticket"] or fields.get("gate") != gate or
-            (scope is not None and actual_scope != scope) or
-            (scope is None and actual_scope not in ("ticket", "cumulative")) or fields.get("round") != round_number):
+    if not round_matches(fields, str(Path(record).resolve()), opened["run"], opened["ticket"], gate, scope, round_number):
         raise Failure("invalid_round", "Round record does not match pinned layout")
     assignments = fields.get("assignments")
     if not isinstance(assignments, list):
         raise Failure("invalid_round", "Round has no assignment ledger")
-    matches = [item for item in assignments if isinstance(item, dict) and
-               (assignment_id is None or item.get("assignment") == assignment_id) and
-               (role is None or item.get("role") == role) and (attempt is None or item.get("attempt") == attempt)]
-    if len(matches) != 1:
-        raise Failure("assignment_missing", "Destination does not identify exactly one round assignment")
-    item = matches[0]
-    if item.get("role") not in _ROLES or not isinstance(item.get("attempt"), int) or not isinstance(item.get("writer"), str):
-        raise Failure("invalid_assignment", "Round assignment is malformed")
+    item = select_assignment(assignments, assignment_id, role, attempt)
     opts = ["paths", record, gate, str(round_number)]
     if scope == "plan" or (scope and re.fullmatch(r"slice-[0-9]{2,6}", scope)):
         opts += ["--scope", scope]
@@ -63,23 +59,9 @@ def _assignment(record, worktree, gate, scope, round_number, assignment_id=None,
     if hashlib.sha256(content).hexdigest() != item["sha256"]:
         raise Failure("dispatch_digest", "Dispatch no longer matches its recorded digest")
     dispatch, _ = read_dispatch(dispatch_path)
-    identity = {key: dispatch.get(key) for key in _IDENTITY}
-    expected = {"record": str(Path(record).resolve()), "run": opened["run"], "ticket": opened["ticket"],
-                "gate": gate, "scope": actual_scope, "round": round_number, "role": item["role"],
-                "writer": item["writer"], "assignment": item["assignment"], "attempt": item["attempt"],
-                "outcome": paths["outcome"]}
-    if not isinstance(item.get('prerequisite'), str) or item['prerequisite'] != dispatch.get('prerequisite'):
-        raise Failure('dispatch_identity', 'Dispatch prerequisite differs from the assignment')
-    if any(identity.get(key) != value for key, value in expected.items()):
-        raise Failure("dispatch_identity", "Dispatch identity conflicts with the round assignment")
-    for key in ("decision", "binding", "mode"):
-        if identity[key] != fields.get(key):
-            raise Failure("dispatch_identity", "Dispatch identity conflicts with the round record")
-    if gate in ('tests', 'documentation') and item['role'] in ('author', 'fixer'):
-        identity['approved_inputs'] = dispatch.get('approved_inputs')
-    if gate == 'code' and item['role'] in ('author', 'fixer'):
-        identity['approved_tests'] = dispatch.get('approved_tests')
-    return identity, paths
+    pinned = {"record": str(Path(record).resolve()), "run": opened["run"], "ticket": opened["ticket"],
+              "gate": gate, "scope": actual_scope, "round": round_number, "outcome": paths["outcome"]}
+    return dispatch_identity(dispatch, item, pinned, fields), paths
 
 
 def _report_name(number):
@@ -96,20 +78,19 @@ def require_linked_report(root, brief):
 def current_report(opened, brief, *, publishing=False, observations=None):
     root = Path(opened['delivery_root'])
     reports = brief.get('reports', [])
-    if not isinstance(reports, list) or any(brief.get(k) != opened[k] for k in ('record', 'run', 'ticket')):
+    if not report_index_valid(brief, opened):
         raise Failure('invalid_report', 'Invalid ticket report index')
     from .assignment import ownership
     history = ownership(opened, brief)
     current = None
     for number, link in enumerate(reports, 1):
-        owner = next(entry['owner'] for entry in reversed(history) if entry['after_reports'] < number)
+        owner = report_owner(history, number)
         path = root / _report_name(number)
-        if not isinstance(link, dict) or link.get('path') != path.name or not isinstance(link.get('sha256'), str):
+        if not report_link_valid(link, path.name):
             raise Failure('invalid_report', 'Invalid report revision link')
         layout('verify', root, path, link['sha256'])
         current, body = read_report(path)
-        if (any(current.get(k) != opened[k] for k in ('record', 'run', 'ticket')) or not body.strip()
-                or current.get('writer') != owner or current.get('status') not in ('COMPLETE', 'BLOCKED')):
+        if not report_valid(current, body, opened, owner):
             raise Failure('invalid_report', 'Invalid verification report identity or disposition')
         from .handoff import _evidence
         _evidence(current.get('evidence', []), root)
@@ -143,13 +124,9 @@ def _read_evidence(path):
 
 
 def check_report_fields(fields, brief):
-    if fields.get('status') != 'COMPLETE':
-        return
-    if 'attempt' in fields and (type(fields['attempt']) is not int or not brief.get('ownership')
-                                or fields['attempt'] != brief['ownership'][-1]['attempt']):
+    if not report_attempt_valid(fields, brief):
         raise Failure('invalid_report', 'Report attempt differs from the registered ticket owner')
-    if fields.keys() & {
-            'assignment', 'dispatch', 'dispatch_sha256', 'claim_sha256', 'outcome', 'report', 'report_sha256'}:
+    if not report_omits_handoff(fields):
         raise Failure('invalid_report', 'Omit ticket handoff fields; submit-ticket derives them from the assignment')
 
 
@@ -160,10 +137,9 @@ def _publish_report(opened, relative, fields, body):
     brief = Path(opened['ticket_run'])
     _reject_symlinks(brief, 'Unsafe ticket brief')
     _evidence(fields.get('evidence', []), root)
-    if not body.strip() or fields.get('status') not in ('COMPLETE', 'BLOCKED'):
+    if not report_final(fields, body):
         raise Failure('invalid_report', 'Report requires a body and COMPLETE or BLOCKED status')
-    if fields['status'] == 'COMPLETE' and (not re.fullmatch(r'[0-9a-f]{64}', str(fields.get('closure_sha256', '')))
-                                            or not fields.get('checks') or not fields.get('revision')):
+    if not report_closes(fields):
         raise Failure('invalid_report', 'Completed report requires revision, checks and closure manifest SHA-256')
     index, brief_body = read_brief(brief)
     validate_history(index)
@@ -173,8 +149,7 @@ def _publish_report(opened, relative, fields, body):
         require_blockable(opened, index, fields.get('decision'))
     current_report(opened, index, publishing=True)
     links = index.setdefault('reports', [])
-    owner = index['ownership'][-1]['owner'] if index.get('ownership') else index['owner']
-    if fields.get('writer') != owner:
+    if fields.get('writer') != ticket_owner(index):
         raise Failure('writer_mismatch', 'Report writer must be the active ticket orchestrator')
     if relative != _report_name(len(links) + 1):
         raise Failure('invalid_report', 'Use the next report revision and pinned writer')
@@ -232,11 +207,7 @@ def _publish(args):
             raise Failure("invalid_path", "Artifact is outside the assigned outcome path")
     fields = _read_json(args.fields)
     body = _read_body(args.body)
-    if not isinstance(fields, dict) or not report and fields.get("writer") != identity["writer"]:
-        raise Failure("writer_mismatch", "Artifact writer must match the assigned or pinned writer")
-    if any(key in fields and fields[key] != value for key, value in identity.items()):
-        raise Failure("identity_conflict", "Artifact fields conflict with verified identity")
-    fields = {**fields, **identity}
+    fields = merge_identity(fields, identity, report)
     if report:
         with locked(root):
             return _publish_report(opened, relative, fields, body)
@@ -244,30 +215,19 @@ def _publish(args):
 
 
 def _verdict(args):
-    from .handoff import _REVIEWERS
     dispatch, paths, root = _submission.registered(args)
-    if dispatch['role'] not in _REVIEWERS:
-        raise Failure('invalid_dispatch', 'Verdicts require a reviewer dispatch')
+    require_reviewer(dispatch['role'])
     body = _read_body(args.body)
     if not body.strip():
         raise Failure('invalid_verdict', 'Verdict body must not be blank')
     evidence = _read_evidence(args.evidence)
-    if not isinstance(evidence, list) or (args.evidence_not_applicable is not None and
-                                         (evidence or args.evidence_file or args.evidence_ref or args.authored_evidence)):
-        raise Failure('invalid_evidence', 'Supply evidence records or an exception, not both')
-    if dispatch['role'] == 'fresh-b' and args.evidence_ref:
+    require_evidence_or_exception(evidence, args.evidence_not_applicable,
+                                  bool(args.evidence_file or args.evidence_ref or args.authored_evidence))
+    if checks_bound_references(dispatch['role'], args.evidence_ref):
         from .handoff import bound_evidence
-        allowed = {item['path'] for item in bound_evidence(paths, root)}
-        if not allowed.issuperset(args.evidence_ref):
-            raise Failure('invalid_evidence', 'Fresh verdict references must come from bound_evidence')
+        require_bound_references(args.evidence_ref, {item['path'] for item in bound_evidence(paths, root)})
     evidence.extend(_submission.collect(args, root, paths))
-    fields = {key: dispatch[key] for key in _IDENTITY}
-    fields.update(verdict=args.verdict, status='BLOCKED' if args.verdict == 'BLOCKED' else 'COMPLETE',
-                  evidence=evidence)
-    if args.evidence_not_applicable is not None:
-        fields['evidence_not_applicable'] = args.evidence_not_applicable
-    if args.verdict == 'APPROVED':
-        fields.update(approved_binding=fields['binding'], approved_decision=fields['decision'])
+    fields = verdict_fields(dispatch, args.verdict, evidence, args.evidence_not_applicable)
     return _publish_outcome(root, paths, fields, body, retry=True)
 
 
@@ -294,7 +254,7 @@ def _publish_outcome(root, paths, fields, body, *, tree=None, sources=(), retry=
                     _evidence(fields.get('evidence', []), root)
                 _progress.publish_fields(tree, dispatch, fields, sources)
             elif fields['verdict'] == 'APPROVED':
-                from .handoff import bound_evidence, check_approval_evidence
+                from .handoff import bound_evidence
                 check_approval_evidence(fields, bound_evidence(paths, root))
             text = render(fields, body)
             from ._publication import publish_outcome
