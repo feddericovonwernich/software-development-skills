@@ -48,6 +48,15 @@ def _invalid(message):
     raise Failure("invalid_project", message)
 
 
+# The reserved Process Improvement type, exactly as every project registers it (ADR-009).
+PROCESS_IMPROVEMENT = {"name": "Process Improvement", "level": "ticket"}
+
+
+def process_improvement_type(definition):
+    """Whether a project's PI type definition is the reserved Process Improvement type, and nothing more."""
+    return definition == PROCESS_IMPROVEMENT
+
+
 def _positive_int(value):
     return type(value) is int and value > 0
 
@@ -69,7 +78,7 @@ def validate_project(metadata):
             _invalid(f"Invalid ticket type definition: {code}")
         if code == "R" and definition != {"name": "Request Intake", "level": "ticket"}:
             _invalid("Legacy R type must represent Request Intake")
-        if code == "PI" and (definition.get("name") != "Process Improvement" or definition.get("level") != "ticket"):
+        if code == "PI" and not process_improvement_type(definition):
             _invalid("PI is reserved for Process Improvement tickets")
 
     if ("nextTicketNumbers" in metadata) == ("nextTicketNumber" in metadata):
@@ -109,9 +118,26 @@ def policies_support_numbering(ticket_rules, requirement_rules):
 
 # Note identity and links
 
+# A canonical planning ID is KEY-TYPE-NNN: its number is ASCII digits, padded to at least three and
+# positive. Every surface that reads or checks an intake, ticket or epic ID uses these (ADR-010).
+CODE = r'[A-Z][A-Z0-9]*'
+NUMBER = r'(?!0+(?![0-9]))[0-9]{3,}'
+
+
+def planning_id(key=CODE, code=CODE):
+    """The pattern of a canonical planning ID of project key and type code (any by default), each a group."""
+    return f'({key})-({code})-({NUMBER})'
+
+
+def ticket_type(identifier):
+    """The type code of a canonical planning ID, or None when identifier is not one."""
+    match = TICKET_ID.fullmatch(identifier) if isinstance(identifier, str) else None
+    return match[2] if match else None
+
+
 def filename_id(stem):
     """The note ID a filename carries ('' when none)."""
-    filename = re.match(r'^([A-Z][A-Z0-9]*-[A-Z][A-Z0-9]*-\d{3,})(?:-|$)', stem)
+    filename = re.match(r'^(' + planning_id() + r')(?:-|$)', stem)
     return filename.group(1) if filename else ''
 
 
@@ -156,7 +182,7 @@ def intake_violations(identifier, meta, body, project_meta, project, require_dem
     """Why an intake is not confirmed and ready for decomposition: its violations, in order."""
     violations, require = _collector('invalid_intake')
     key = project_meta.get('projectKey')
-    require(isinstance(key, str) and bool(re.fullmatch(re.escape(key) + r'-R-0*[1-9]\d*', identifier)), 'Intake ID must belong to this project')
+    require(isinstance(key, str) and bool(re.fullmatch(planning_id(re.escape(key), 'R'), identifier)), 'Intake ID must belong to this project')
     require(meta.get('projectKey') == key, 'Intake projectKey must match project')
     require(field(body, 'Project Note') == f'[[tickets-system/{project}/project]]', 'Project Note must identify this project')
     require(meta.get('entity') == 'request-intake', 'Expected request-intake entity')
@@ -183,7 +209,7 @@ def source_intake_id(body, stem):
     """The ID a ticket's source intake carries: its Request Intake ID field, else its filename's."""
     identifier = field(body, 'Request Intake ID')
     if not identifier:
-        match = re.match(r'^([A-Z][A-Z0-9]*-R-\d{3,})(?:-|$)', stem)
+        match = re.match(r'^(' + planning_id(code='R') + r')(?:-|$)', stem)
         identifier = match[1] if match else ''
     return identifier
 
@@ -191,7 +217,7 @@ def source_intake_id(body, stem):
 # Ticket readiness
 
 ROLES = ('Delivery', 'Integration checklist')
-TICKET_ID = re.compile(r'([A-Z][A-Z0-9]*)-([A-Z][A-Z0-9]*)-(\d{3,})')
+TICKET_ID = re.compile(planning_id())
 STATUSES = ('Draft', 'Ready', 'In Progress', 'Blocked', 'Done', 'Cancelled')
 RESUMABLE = ('In Progress', 'Blocked')
 TRANSITIONS = {('Ready', 'In Progress'), ('Blocked', 'In Progress'),
@@ -227,7 +253,7 @@ def replay_required(owner, stems, project, identifier):
 
     text = re.sub(WIKI_LINK, target, owner)
     owners = {m[0] for m in re.finditer(r'(?<![A-Za-z0-9])' + TICKET_ID.pattern + r'(?![A-Za-z0-9])', text)
-              if m[1] == project.get('projectKey') and registered_type(project, m[2], 'ticket') and m[3].strip('0')}
+              if m[1] == project.get('projectKey') and registered_type(project, m[2], 'ticket')}
     return owners == {identifier}
 
 
@@ -256,9 +282,12 @@ def admit_planning(planning, brief, ticket_path=None):
             raise Failure('invalid_route', 'Route conflicts with ticket ownership or required replay')
 
 
-def is_process_improvement(identifier):
-    """Whether identifier names a process-improvement (PI) ticket."""
-    return bool(re.fullmatch(r'[A-Z][A-Z0-9]*-PI-\d{3,}', identifier))
+def is_process_improvement(ticket_type, queue):
+    """Whether a ticket is process improvement: its type (from its canonical ID) is PI, or its queue says so.
+
+    Readiness and the schedule both ask this (ADR-009); readiness then requires the type and queue to agree.
+    """
+    return ticket_type == 'PI' or queue in ('PI', 'process-improvement')
 
 
 def resumes(status, resume):
@@ -271,16 +300,16 @@ def ticket_identity_violations(identifier, stem, in_tickets, meta, project, *, r
     violations, require = _collector('invalid_ticket')
     key = project.get('projectKey')
     match = TICKET_ID.fullmatch(identifier)
-    require(bool(match and match.group(1) == key and int(match.group(3)) > 0), 'Ticket ID must be a padded positive ID belonging to this project')
+    require(bool(match and match.group(1) == key), 'Ticket ID must be a padded positive ID belonging to this project')
     require(match is not None and registered_type(project, match.group(2), 'ticket'), 'Ticket type must be registered at ticket level')
     require(in_tickets and bool(re.match(re.escape(identifier) + r'(?:-|$)', stem)), 'Ticket filename ID must match in the tickets folder')
     require(meta.get('projectKey') == key, 'Ticket projectKey must match project')
     require(meta.get('entity') == 'ticket', 'Expected ticket entity')
     status = meta.get('status')
-    is_pi = is_process_improvement(identifier)
+    code = match.group(2) if match else None
     require(status == 'Ready' or resumed, 'Ticket is not ready for delivery')
-    if is_pi or meta.get('queue') == 'process-improvement':
-        require(is_pi and meta.get('queue') == 'process-improvement', 'PI type and process-improvement queue must agree')
+    if is_process_improvement(code, meta.get('queue')):
+        require(code == 'PI' and meta.get('queue') == 'process-improvement', 'PI type and process-improvement queue must agree')
         require(allow_pi, 'Process improvement requires an explicit request')
     return violations
 
@@ -323,8 +352,7 @@ def epic_parent_violations(epic, project):
     """Whether a parent epic ID is a padded positive epic ID registered in this project: its violations."""
     violations, require = _collector('invalid_ticket')
     parent = TICKET_ID.fullmatch(epic)
-    require(parent and parent[1] == project.get('projectKey') and parent[3].isascii() and parent[3].strip('0')
-            and registered_type(project, parent[2], 'epic'),
+    require(parent and parent[1] == project.get('projectKey') and registered_type(project, parent[2], 'epic'),
             'Parent ID must be a padded positive epic ID registered in this project')
     return violations
 
@@ -633,16 +661,16 @@ class IssuedIds:
     """The intake and ticket IDs a project has issued, refusing invalid IDs and duplicates."""
 
     def __init__(self, key, shared, managed_r):
-        self.pattern = re.compile(re.escape(key) + r'-([A-Z][A-Z0-9]*)-(\d{3,})')
+        self.pattern = re.compile(planning_id(re.escape(key)))
         self.shared, self.managed_r = shared, managed_r
         self.found, self.suffixes = {}, {}
 
     def add(self, identifier, source, external=False):
         """Record an issued ID; Failure('allocation_failed') when it is invalid or collides."""
         match = self.pattern.fullmatch(identifier)
-        if not match or int(match.group(2)) < 1:
+        if not match:
             _allocation_failed(f'Invalid issued ID: {identifier}')
-        code, number = match.group(1), int(match.group(2))
+        code, number = match.group(2), int(match.group(3))
         identity = (code, number)
         if identity in self.found and not external:
             _allocation_failed(f'Duplicate issued ID: {identifier}')
@@ -656,7 +684,7 @@ class IssuedIds:
 
 def inventory_filename_id(key, stem, path):
     """The ID a project note's filename issues ('' when none); Failure('allocation_failed') when it is malformed."""
-    filename = re.match(r'^(' + re.escape(key) + r'-([A-Z][A-Z0-9]*)-(\d{3,})' + r')(?:-|$)', stem)
+    filename = re.match(r'^(' + planning_id(re.escape(key)) + r')(?:-|$)', stem)
     file_id = filename.group(1) if filename else ''
     if not file_id and re.match(r'^[A-Z][A-Z0-9]*-[A-Z][A-Z0-9]*-\d+(?:-|$)', stem):
         _allocation_failed(f'Invalid filename ID: {path}')
@@ -665,12 +693,12 @@ def inventory_filename_id(key, stem, path):
 
 def inventory_note_id(key, file_id, text, types, path):
     """The (ID, type) a project note issues, ('', None) when none; Failure('allocation_failed') when inconsistent."""
-    pattern = re.compile(re.escape(key) + r'-([A-Z][A-Z0-9]*)-(\d{3,})')
+    pattern = re.compile(planning_id(re.escape(key)))
     fields = re.findall(r'(?im)^(Request Intake|Ticket|Epic) ID:[ \t]*([^\n]*)', text)
     if len(fields) > 1:
         _allocation_failed(f'Multiple IDs in {path}')
     ids = [value.strip() for _, value in fields if value.strip().lower() not in ('unallocated', '')]
-    if ids and (not pattern.fullmatch(ids[0]) or (fields[0][0].lower() == 'request intake') != (pattern.fullmatch(ids[0]).group(1) == 'R')):
+    if ids and (not pattern.fullmatch(ids[0]) or (fields[0][0].lower() == 'request intake') != (pattern.fullmatch(ids[0]).group(2) == 'R')):
         _allocation_failed(f'Invalid or inconsistent body ID: {path}')
     body_id = ids[0] if ids else ''
     if file_id and body_id and file_id != body_id:
@@ -678,7 +706,7 @@ def inventory_note_id(key, file_id, text, types, path):
     identifier = file_id or body_id
     if not identifier:
         return '', None
-    code = pattern.fullmatch(identifier).group(1)
+    code = pattern.fullmatch(identifier).group(2)
     if code != 'R' and code not in types and code != 'PI':
         _allocation_failed(f'Unregistered type in {path}')
     if fields and ids and code in types and code != 'R' and fields[0][0].lower() != types[code]['level']:
@@ -705,7 +733,7 @@ def require_unnumbered_intake(meta, body, stem, key):
     if meta.get('entity') != 'request-intake' or meta.get('projectKey') != key:
         _allocation_failed('Existing note must be a project request intake')
     values = re.findall(r'(?im)^Request Intake ID:[ \t]*([^\n]*)', body)
-    if len(values) > 1 or (values and values[0].strip().lower() not in ('', 'unallocated')) or re.match(re.escape(key) + r'-R-\d{3,}(?:-|$)', stem):
+    if len(values) > 1 or (values and values[0].strip().lower() not in ('', 'unallocated')) or re.match(planning_id(re.escape(key), 'R') + r'(?:-|$)', stem):
         _allocation_failed('Existing intake is already numbered or ambiguous')
 
 
@@ -737,9 +765,13 @@ PI_EVIDENCE = (('Feedback entry IDs', 'feedback_entry_ids'), ('Actor/role', 'act
 
 
 def require_pi_evidence(evidence):
-    """Whether PI evidence has every sanitized single-line field; Failure('allocation_failed') otherwise."""
+    """Whether PI evidence has every sanitized single-line field; Failure('allocation_failed') otherwise.
+
+    A field is substantive as readiness judges it (`meaningful`), so allocation never files evidence that
+    `pi_evidence_violations` would reject (ADR-009).
+    """
     required = tuple(name for _, name in PI_EVIDENCE)
-    if not isinstance(evidence, dict) or any(not isinstance(evidence.get(k), str) or not evidence[k].strip() or '\n' in evidence[k] or '\r' in evidence[k] or '...' in evidence[k] for k in required):
+    if not isinstance(evidence, dict) or any(not isinstance(evidence.get(k), str) or not evidence[k].strip() or '\n' in evidence[k] or '\r' in evidence[k] or not meaningful(evidence[k]) for k in required):
         _allocation_failed('PI evidence must contain substantive single-line feedback_entry_ids, actor_role, run_ticket, observation, impact and affected_tool')
 
 
@@ -776,7 +808,7 @@ def allocate_number(kind, code, metadata, found):
             metadata['nextIntakeNumber'] = high('R') + 1
     else:
         if code == 'PI' and code not in types:
-            types[code] = {'name': 'Process Improvement', 'level': 'ticket'}
+            types[code] = dict(PROCESS_IMPROVEMENT)
             if not shared:
                 metadata['nextTicketNumbers'][code] = high(code) + 1
         if shared and 'R' not in types:
@@ -829,7 +861,6 @@ def new_note_body(template_body, label, identifier, name, project):
 
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 KEY = re.compile(r"[A-Z][A-Z0-9]*\Z")
-PROCESS_IMPROVEMENT = {"name": "Process Improvement", "level": "ticket"}
 
 
 def _bootstrap_invalid(message):
@@ -848,7 +879,7 @@ def bootstrap_types(value):
     types = dict(value)
     if "R" in types:
         _bootstrap_invalid("R is reserved for Request Intake and cannot be configured as a ticket type")
-    if "PI" in types and types.pop("PI") != PROCESS_IMPROVEMENT:
+    if "PI" in types and not process_improvement_type(types.pop("PI")):
         _bootstrap_invalid("PI is reserved for Process Improvement tickets")
     for code, definition in types.items():
         if not isinstance(code, str) or not KEY.fullmatch(code) or not isinstance(definition, dict):

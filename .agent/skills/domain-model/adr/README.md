@@ -12,3 +12,5 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-006](ADR-006-legacy-retry-records-replay-under-their-rules.md): Legacy retry records replay under their own rules
 - [ADR-007](ADR-007-native-vocabulary-is-generated.md): Native code gets workflow vocabulary from its owners
 - [ADR-008](ADR-008-a-closed-ticket-has-nothing-left-to-do.md): A closed ticket has nothing left to do
+- [ADR-009](ADR-009-process-improvement-is-one-planning-rule.md): Process improvement is one planning rule
+- [ADR-010](ADR-010-planning-identifiers-are-canonical.md): Planning identifiers are canonical

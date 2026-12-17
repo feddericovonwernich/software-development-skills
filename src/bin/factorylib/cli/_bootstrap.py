@@ -7,7 +7,7 @@ from pathlib import Path
 from .._records import publish, render
 from ..core import Failure, parse_input
 from ..planning import (
-    bootstrap_types, default_types, new_project, policies_support_numbering, require_project_identity,
+    bootstrap_types, default_types, new_project, policies_support_numbering, read_policies, require_project_identity,
     require_reuse_root_alone, require_scaffold, require_workspace_slug, strictly_inside, validate_project,
 )
 from ..planning.records import read_note
@@ -87,13 +87,9 @@ def _preflight(args):
         if metadata.get("projectKey") == args.key:
             _fail("Project key is already in use")
 
-    policy = tickets
-    try:
-        ticket_rules = (policy / "TICKETS-CONSTITUTION.md").read_text(encoding="utf-8")
-        requirement_rules = (policy / "REQUIREMENTS-CONSTITUTION.md").read_text(encoding="utf-8")
-        (policy / "OBSIDIAN-USAGE.md").read_text(encoding="utf-8")
-    except OSError:
-        _fail("Required ticket-system policies are unavailable")
+    # A new project is held to all three: OBSIDIAN-USAGE.md governs the links its notes will carry.
+    ticket_rules, requirement_rules, _ = read_policies(
+        tickets, ("TICKETS-CONSTITUTION.md", "REQUIREMENTS-CONSTITUTION.md", "OBSIDIAN-USAGE.md"), "bootstrap_invalid")
     if not policies_support_numbering(ticket_rules, requirement_rules):
         _fail("Vault policies do not support per-type tickets and separate intake numbering")
 

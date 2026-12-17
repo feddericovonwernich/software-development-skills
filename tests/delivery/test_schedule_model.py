@@ -178,18 +178,18 @@ class EligibilityTest(unittest.TestCase):
             entry(ticket('A', active=True), ['/repo/a']),
             entry(ticket('B'), ['/repo/a/b']),
             entry(ticket('C', dependencies=[{'id': 'A', 'verified': False}]), ['/repo/c']),
-            entry(ticket('D-PI-1', status='Blocked', confirmed=False, planning_verified=False), ['/repo/d'], ['mail']),
+            entry(ticket('DEM-PI-001', status='Blocked', confirmed=False, planning_verified=False), ['/repo/d'], ['mail']),
             entry(ticket('E'), ['/repo/e']),
             entry(ticket('F', queue='PI', pi_authorized=True), ['/repo/f'], unknown_effects=True),
         ]
         holds = [('h1', {'mail'}, False)]
-        active, available, eligible, held, conflicts = schedule.eligibility(3, tickets, holds, {'D-PI-1': {}}, {'E'})
+        active, available, eligible, held, conflicts = schedule.eligibility(3, tickets, holds, {'DEM-PI-001': {}}, {'E'})
         self.assertEqual((active, available, eligible), (['A'], 2, []))
         self.assertEqual(held, {
             'A': ['already active'],
             'B': ['active A: overlapping write paths'],
             'C': ['dependency not verified: A', 'dependency not complete or still active: A'],
-            'D-PI-1': ['intake is not confirmed', 'planning is not verified',
+            'DEM-PI-001': ['intake is not confirmed', 'planning is not verified',
                        'process improvement requires explicit authorization', 'unresolved external effect hold: h1'],
             'E': ['orphan recovery requires an authorized successor'],
             'F': ['unknown effect scope', 'unresolved external effect hold: h1', 'active A: unknown effect scope'],

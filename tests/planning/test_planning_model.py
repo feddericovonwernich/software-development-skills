@@ -156,8 +156,10 @@ class TicketReadinessTest(PlanningModelTest):
                               'Ticket filename ID must match in the tickets folder',
                               'PI type and process-improvement queue must agree',
                               'Process improvement requires an explicit request'])
-        self.assertTrue(planning.is_process_improvement('DEM-PI-001'))
-        self.assertFalse(planning.is_process_improvement('DEM-T-001'))
+        self.assertTrue(planning.is_process_improvement('PI', None))
+        self.assertTrue(planning.is_process_improvement('T', 'PI'))
+        self.assertTrue(planning.is_process_improvement(None, 'process-improvement'))
+        self.assertFalse(planning.is_process_improvement('T', 'delivery'))
 
     def test_content_violations(self):
         body = ('Title: Demo\nOwner: Ada\nProject Note: [[tickets-system/demo/project]]\n'
