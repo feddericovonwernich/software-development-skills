@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import threading
 from uuid import uuid4
 
 from .._layout import layout, validation_pass
@@ -26,6 +27,10 @@ from ..delivery.ticket import parse_pin, read_brief, read_ticket_dispatch, read_
 _ENV = 'SOFTWARE_FACTORY_EXECUTION_'
 _TERMINAL = EXECUTION_TERMINAL
 _EVENTS = ('reserved', 'active', 'closed', *_TERMINAL)
+# The dispatches this thread holds locked. A command fenced on its writer's dispatch (factory `operate`) can
+# fence it again, as `assignment run-check` does to publish its receipt: a second flock on a new descriptor of
+# the same file would wait forever on the first.
+_HELD = threading.local()
 
 
 def _event(dispatch, name):
@@ -54,10 +59,18 @@ def _locked(dispatch):
     path = Path(dispatch)
     if path.resolve() != path or not path.is_file():
         raise Failure('execution_invalid', 'Expected a canonical dispatch original')
+    held = _HELD.__dict__.setdefault('paths', set())
+    if path in held:
+        yield  # Already exclusive in this thread, under the enclosing lock.
+        return
     with path.open('rb') as source:
         fcntl.flock(source, fcntl.LOCK_EX)
-        with validation_pass():
-            yield
+        held.add(path)
+        try:
+            with validation_pass():
+                yield
+        finally:
+            held.discard(path)
 
 
 def managed():
