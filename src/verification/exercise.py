@@ -149,7 +149,7 @@ def install(run, m):
         git(project, 'add', *scenario.FILES)
         git(project, 'commit', '-qm', f'Add {scenario.SCRIPT} and unit tests')
     install_bundle(project, m['candidate'])
-    (project / '.gitignore').write_text('/.sdlc/\n/.software-factory/\n/.omp/\n__pycache__/\n')
+    (project / '.gitignore').write_text('/.sdlc/\n/.software-factory/\n/.omp/\n/.claude/\n__pycache__/\n')
     git(project, 'add', '.gitignore', 'obsidian-vault')
     git(project, 'commit', '-qm', 'Install planning policies')
     installed = build(project)

@@ -79,10 +79,7 @@ export function installTicketSpawn(host: Host) {
           `SOFTWARE_FACTORY_WORKER_NAME=${params.name}`,
           `SOFTWARE_FACTORY_TICKET_ID=${params.ticket}`,
           ...assignmentEnv(params, components.ticket_orchestrator),
-          // The ticket orchestrator's harness, as the CLI resolved it for its seat (ADR-030).
-          harnessEnv(original.harness),
         ];
-        const lane = nonDefault(original.harness as string | undefined);
         let workspace: string;
         let pane: string;
         let worktree: string;
@@ -138,6 +135,10 @@ export function installTicketSpawn(host: Host) {
             `After Done use assignment submit-ticket RECORD --body FILE; for blockers use assignment block-ticket. Never write the outcome directly. ` +
             `Other planning writes only: authorized assigned ticket updates, question create and own assignment feedback file. ` +
             `Do not edit factory records or other tickets. Checkout access: ${JSON.stringify(delivery.access)}`;
+          // The ticket orchestrator's harness, as the CLI resolves it for its seat, pinned for its launcher (ADR-030).
+          const { harness } = await ticketCommand(worktree, 'runtime', 'lane', components.ticket_orchestrator);
+          env.push(harnessEnv(harness));
+          const lane = nonDefault(harness as string | undefined);
           const session = randomUUID();
           const agent = await startAgent(worktree, pane, params.name, `exec env ${env.map(quote).join(' ')} ${quote(wrapper)}${model} ${quote(`--session-id=${session}`)} --append-system-prompt ${quote(instructions)}`, session, lane);
           recordLaunchHost(planned.dispatch, agent.pane_id, agent.workspace_id, agent, session, lane);

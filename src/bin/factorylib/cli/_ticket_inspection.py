@@ -6,10 +6,9 @@ from pathlib import Path
 import subprocess
 from types import SimpleNamespace
 
-from . import _lanes, execution
+from . import execution
 from .._layout import layout
 from ..core import Failure, component
-from ..delivery.assignment import TICKET_ORCHESTRATOR, process_seat
 from ..delivery.gate import read_round
 from ..delivery.ticket import (
     check_dispatch_refs, orchestrator, read_brief, read_ticket_dispatch, require_active_ticket, require_blocked_run,
@@ -117,9 +116,7 @@ def _inspect_ticket(args, *, draft_fields=None, locked_owner=None):
     return {**identity, 'dispatch': str(dispatch), 'planning_root': str(planning), 'feedback': paths['feedback'],
             'assignment': assignment, 'sha256': digest,
             'writer': fields['writer'], 'orchestrator': owner,
-            'repository': repository, 'branch': fields['branch'], 'base': fields['base'],
-            # The harness the ticket orchestrator's lane runs on; the launcher pins it (ADR-030).
-            'harness': _lanes.lane(process_seat(TICKET_ORCHESTRATOR, ''))['harness']}
+            'repository': repository, 'branch': fields['branch'], 'base': fields['base']}
 
 
 def _current_scope(opened, owner, replacement=None):

@@ -369,7 +369,7 @@ def _validate_steps(steps, protected):
             or len({step['id'] for step in steps}) != len(steps) or steps[-1]['id'] != 'integrate'
             or any(not step['writes'] for step in steps)
             or any(not isinstance(name, str) or not re.fullmatch(r'[\w.-]+(?:/[\w.-]+)*', name)
-                   or set(name.split('/')) & {'.', '..', '.git', '.sdlc', '.omp', '.software-factory'}
+                   or set(name.split('/')) & {'.', '..', '.git', '.sdlc', '.omp', '.claude', '.software-factory'}
                    or name in protected for step in steps for name in step['writes'])):
         raise ValueError('Expected ordered checkpoints with bounded writes and final integrate step')
 

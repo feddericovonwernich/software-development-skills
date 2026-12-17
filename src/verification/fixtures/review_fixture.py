@@ -150,7 +150,7 @@ def create(project: Path, run_id: str, unfinished: bool):
     git(project, 'config', 'user.email', 'demo@example.invalid')
     install_bundle(project, PRECURSOR)
     build = legacy_fixture.verified_build(project, PRECURSOR)
-    (project / '.gitignore').write_text('/.sdlc/\n/.software-factory/\n/.omp/\n__pycache__/\n')
+    (project / '.gitignore').write_text('/.sdlc/\n/.software-factory/\n/.omp/\n/.claude/\n__pycache__/\n')
     (project / 'counts.py').write_text(_BASE)
     git(project, 'add', '.gitignore', 'counts.py', 'obsidian-vault')
     git(project, 'commit', '-qm', 'Install planning policies and reproduce zero counts')
