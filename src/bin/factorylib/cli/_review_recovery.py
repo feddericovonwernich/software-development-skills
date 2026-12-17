@@ -346,7 +346,7 @@ def _resolve(opened, dispatch, check_approval):
     packet = launches._review_packet(paths, root)
     decision = _series(opened, target, _assignments(opened, brief, target))
     if not decision:
-        decision = first_route(registered=True)
+        decision = first_route()
     decision.update(name=target['writer'], dispatch_digest=item['sha256'], audit_digest=packet['audit_sha256'])
     if decision['action'] == 'request_decision' and check_approval:
         from ._review_approval import approved

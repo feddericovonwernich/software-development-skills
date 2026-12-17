@@ -89,6 +89,9 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
         dispatch = prior['dispatch']
         first = self.factory('review', 'resolve', dispatch)
         self.assertEqual(first['action'], 'start', first)
+        if not offline:
+            # The first route has one shape, for a registered dispatch as for the next one (ADR-012).
+            self.assertEqual((first['writer'], first['used_writers']), ('fresh', []), first)
         if managed:
             with patch.dict(os.environ, SOFTWARE_FACTORY_EXECUTION_PROTOCOL='1'):
                 launch = self.factory('dispatch', 'reserve', dispatch, '--digest', prior['sha256'],

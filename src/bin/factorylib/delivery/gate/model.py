@@ -19,6 +19,9 @@ from ..assignment import LANES, REVIEW_LANES, REVIEW_SEATS
 
 REVIEWERS = set.union(*REVIEW_SEATS.values())
 
+# The failures of a round's check that mean it is simply not approved, not that it is invalid.
+UNAPPROVED = ('review_not_approved', 'review_seats', 'missing_outcome')
+
 # What a reviewer may decide.
 VERDICTS = ('APPROVED', 'REQUEST_CHANGES', 'BLOCKED')
 
@@ -539,15 +542,25 @@ def technical_digest(inputs):
     return next((a['sha256'] for a in inputs['artifact'] if a['path'] == inputs.get('technical_artifact')), None)
 
 
-def seats_approved(fields, verdict):
-    """Whether a round is approved: each seat of its mode has an accepted latest handoff whose verdict approves.
+def round_approval(check):
+    """Is this gate round approved? The one answer every surface asks (ADR-011).
 
-    verdict(item) observes the verdict of an accepted handoff; it is asked only while the answer is open.
+    A round is approved only when its whole check passes: its ledger is sound, the latest seats are
+    exactly its mode's reviewers, each latest handoff is the accepted one (its outcome_sha256 is the
+    latest digest), COMPLETE and APPROVED, the reviewers are distinct and independent of the round's
+    producers, its evidence is retained and it is bound to its binding. Seats that say APPROVED are
+    not enough.
+
+    check() makes those observations and returns the verified round, or raises the Failure that
+    refuses it. Returns dict(approved, round, failure, invalid): round is the verified round when
+    approved; failure is the refusal otherwise, and invalid whether it is more than a missing or
+    rejecting verdict (UNAPPROVED), for callers that refuse an invalid round instead of passing over it.
     """
-    seats = latest_seats(fields['assignments'])
-    return seats.keys() == REVIEW_SEATS[fields['mode']] and all(
-        item.get('outcome_sha256') and verdict(item) == 'APPROVED'
-        for item in seats.values())
+    try:
+        verified = check()
+    except Failure as exc:
+        return dict(approved=False, round=None, failure=exc, invalid=exc.code not in UNAPPROVED)
+    return dict(approved=True, round=verified, failure=None, invalid=False)
 
 
 def tests_correction(fields, inputs, reviews, production_evidence, fixer, history, renewals, provenance, *,
@@ -854,10 +867,6 @@ def check_latest_handoff(role, item, reviewers, outcome, digest):
 
 # The gate sequence, staged proof and renewals (moved from cli/gate.py).
 
-# The failures of a round's check that mean it is simply not approved.
-UNAPPROVED = ('review_not_approved', 'review_seats', 'missing_outcome')
-
-
 def _fail(message):
     raise Failure('invalid_gate', message)
 
@@ -880,8 +889,13 @@ def superseded_decisions(brief):
     return {ref['path']: event for event in brief['renewals'] for ref in event['decisions']}
 
 
-def check_retries_settled(states, violations):
-    """Refuse gate checks while a retry is held or the retry ledger is invalid."""
+def check_history_settled(states, violations):
+    """Verifying a gate sequence: is this history settled? (ADR-012)
+
+    Any held retry, including one whose outcome is unknown, and any retry ledger violation, including
+    retry_unknown, leaves it unsettled: refused. Producing asks a different question,
+    check_lane_may_proceed.
+    """
     if any(state['held'] for state in states) or violations:
         _fail('Unresolved or invalid retry ledger')
 
@@ -1052,17 +1066,34 @@ def check_correction_complete(index, event):
 def held_prerequisites(states, violations, slot=None):
     """The prerequisites whose pending retry holds dependent work, refused if the retry ledger is invalid.
 
-    The retry of slot itself holds only while its outcome is unknown; dispatch_slot separately requires
-    the exact non-ambiguous upgrade for this slot.
+    retry_unknown is tolerated: its prerequisite is held instead. The retry of slot itself holds only
+    while its outcome is unknown; dispatch_slot separately requires the exact non-ambiguous upgrade for
+    this slot.
     """
     if any(v['code'] != 'retry_unknown' for v in violations):
         _fail('Invalid retry ledger')
     return {s['prerequisite'] for s in states if s['held'] and (s['unknown'] or s['prerequisite'] != slot)}
 
 
+def check_lane_may_proceed(states, violations, dependencies, slot=None):
+    """Producing in a gate sequence: may this lane proceed? (ADR-012)
+
+    Only its own dependencies matter. A held retry blocks the lane only if a round it depends on has
+    an assignment for that held prerequisite; an unknown retry outcome holds its prerequisite rather
+    than the whole sequence. A ledger violation other than retry_unknown is refused. Verifying asks a
+    different question, check_history_settled.
+
+    dependencies() yields the prerequisites of the assignments in the rounds the lane depends on; it is
+    asked only when some prerequisite is held, and only until one of them is.
+    """
+    held = held_prerequisites(states, violations, slot)
+    if held and any(prerequisite in held for prerequisite in dependencies()):
+        _fail('Resolve the upstream retry before dependent work')
+
+
 def check_active_path(active, mode, review_mode):
     """Refuse a review whose mode or checklist ownership is not the active route's."""
-    if active['mode'] != review_mode or active['checklist'] != (mode == 'checklist'):
+    if active['mode'] != review_mode or bool(active['checklist']) != (mode == 'checklist'):
         _fail('Not the active delivery path')
 
 
@@ -1247,10 +1278,11 @@ def check_continuation(item, host, fields, ordinal, prior_key):
         raise Failure('review_held', 'Continuation differs from the original contextual host or round')
 
 
-def first_route(*, registered=False):
-    """The route of the first contextual review in a series: for a registered dispatch, or for the next one."""
-    if registered:
-        return dict(action='start', reason='First contextual review in the series')
+def first_route():
+    """The route of the first contextual review in a series, for a registered dispatch or for the next one.
+
+    One shape for both (ADR-012): a fresh writer, with no writers used yet.
+    """
     return dict(action='start', writer='fresh', reason='First contextual review in the series', used_writers=[])
 
 

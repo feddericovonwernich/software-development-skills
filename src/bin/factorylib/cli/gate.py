@@ -6,9 +6,9 @@ from .._layout import validation_pass
 from ..core import Failure, result
 # dispatch and closure ask matches_baseline and renewed through this command.
 from ..delivery.gate import (
-    UNAPPROVED, active_route, affected_keys, check_active_path, check_brief_pin, check_correctable,
-    check_correction_complete, check_predecessor_approvals, check_renewable, check_retries_settled, check_round_record,
-    current_target, frozen_keys, gate_sequence, held_prerequisites, matches_baseline, path_mode, read_round,
+    active_route, affected_keys, check_active_path, check_brief_pin, check_correctable,
+    check_correction_complete, check_history_settled, check_lane_may_proceed, check_predecessor_approvals,
+    check_renewable, check_round_record, current_target, frozen_keys, gate_sequence, matches_baseline, path_mode, read_round,
     renewal_start, renewed, sequence_prefix, superseded_decisions, verify_sequence,
 )
 from ..delivery.ticket import read_brief
@@ -16,7 +16,7 @@ from ..runtime import revision as commit_revision
 from .handoff import _round, contributes, retained_inputs, validate_one, writer_ledger
 from .dispatch import launch_status
 from .run import _retry_status
-from .review import approved_seats, check_round, technical_digest
+from .review import approval, check_round, technical_digest
 from .ticket import check_planning
 from .round import accepted_inputs, check_ordinal, record_decision, validate_history
 
@@ -57,7 +57,7 @@ def current_rounds(opened, *, producing=False):
         latest[key] = fields['round'], link, index, fields['binding']
     violations = []
     if not producing:
-        check_retries_settled(_retry_status(Path(opened['delivery_root']), [], violations), violations)
+        check_history_settled(_retry_status(Path(opened['delivery_root']), [], violations), violations)
     active = active_route(brief, latest)
     return latest, active, renewals
 
@@ -84,7 +84,7 @@ def _test_approval(opened, key, renewals):
         if not current or digest and current != digest:
             break
         digest = current
-        if approved_seats(link, fields):
+        if approval(link, fields['binding'])['approved']:
             return fields['round'], link, index, fields['binding']
     fail('No approved decision to renew; distinguish initial production from correction')
 
@@ -105,13 +105,12 @@ def affected_decisions(opened, active, drift, scope, correction):
         fields, _ = read_round(Path(link))
         if not fields.get('manifest'):
             continue
-        try:
-            decision = check_round(Path(link), binding)
-        except Failure as exc:
-            if exc.code in UNAPPROVED:
-                continue
-            raise
-        affected.append({'path': link, **accepted_inputs(decision)})
+        decision = approval(link, binding)
+        if not decision['approved']:
+            if decision['invalid']:
+                raise decision['failure']
+            continue
+        affected.append({'path': link, **accepted_inputs(decision['round'])})
         approved.add(key)
         last = key
     check_renewable(drift, correction, target, approved)
@@ -142,25 +141,26 @@ def completed_renewals(brief, active):
 
 
 def _check_dependencies(opened, keys, review=None, slot=None):
-    """A pending retry holds consumers of its decision, not unrelated lanes."""
+    """A pending retry holds consumers of its decision, not unrelated lanes (GateRound's check_lane_may_proceed)."""
     root = Path(opened['delivery_root'])
     violations = []
     states = _retry_status(root, [], violations)
-    held = held_prerequisites(states, violations, slot)
-    if not held:
-        return
-    brief, _ = read_brief(Path(opened['ticket_run']))
-    decisions = [{'gate': gate, 'scope': scope} for gate, scope in keys]
-    if review:
-        decisions.append(review)
-    for link in brief['rounds']:
-        prior = writer_ledger(link, root, opened['record'])
-        if 'manifest' in prior:
-            relevant = (prior['gate'], prior['scope']) in keys
-        else:
-            relevant = any(contributes(prior, decision) for decision in decisions)
-        if relevant and any(item.get('prerequisite') in held for item in prior['assignments']):
-            fail('Resolve the upstream retry before dependent work')
+
+    def dependencies():
+        brief, _ = read_brief(Path(opened['ticket_run']))
+        decisions = [{'gate': gate, 'scope': scope} for gate, scope in keys]
+        if review:
+            decisions.append(review)
+        for link in brief['rounds']:
+            prior = writer_ledger(link, root, opened['record'])
+            if 'manifest' in prior:
+                relevant = (prior['gate'], prior['scope']) in keys
+            else:
+                relevant = any(contributes(prior, decision) for decision in decisions)
+            if relevant:
+                yield from (item.get('prerequisite') for item in prior['assignments'])
+
+    check_lane_may_proceed(states, violations, dependencies, slot)
 
 
 def verify_predecessors(opened, fields, slot=None):
@@ -170,7 +170,7 @@ def verify_predecessors(opened, fields, slot=None):
         _check_dependencies(opened, (), fields, slot)
         return {}
     latest, active, renewals = current_rounds(opened, producing=True)
-    # validate_history holds the route's checklist flag to a bool, so this is the full, non-checklist path.
+    # The full, non-checklist path.
     check_active_path(active, 'full', 'full')
     verified = {}
     if target == ('tests', 'plan'):

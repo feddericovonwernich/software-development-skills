@@ -8,7 +8,7 @@ from ..delivery.gate import (
     associate, candidate_evidence, check_current_binding, check_expected_binding, check_independence,
     check_latest_handoff, check_ledger, check_linked, check_producer_order, check_producing_roles, check_production,
     check_review_evidence, check_review_inputs, check_review_round, code_boundaries, evidence_start, executable,
-    latest_seats, link_producers, posix_path, proven_evidence, require_superseded, review_seats, seats_approved,
+    latest_seats, link_producers, posix_path, proven_evidence, require_superseded, review_seats, round_approval,
     technical_digest, tests_correction,
 )
 from ..core import result
@@ -18,8 +18,9 @@ from .handoff import _REVIEWERS, _round, _validate, check_production_history, ch
 from .round import accepted_inputs, validate_history
 
 
-def approved_seats(link, fields):
-    return seats_approved(fields, lambda item: _validate(link, item['assignment'], item['attempt'])[0].get('verdict'))
+def approval(link, binding, *, reports=None):
+    """Is this gate round approved? GateRound's round_approval decides it from check_round's observations."""
+    return round_approval(lambda: check_round(Path(link), binding, reports=reports))
 
 
 def producers(fields, brief, links, opened, inputs, *, derive=False, reports=None):
@@ -130,7 +131,8 @@ def producers(fields, brief, links, opened, inputs, *, derive=False, reports=Non
     correction = current = green = None
     if replaying and fields['gate'] != 'code' and not fields.get('checklist'):
         correction = tests_correction(fields, inputs, reviews, production_evidence, fixer, history,
-                                      brief['renewals'], provenance, approved=approved_seats, check_writer=check_writer)
+                                      brief['renewals'], provenance, check_writer=check_writer,
+                                      approved=lambda link, prior: approval(link, prior['binding'], reports=reports)['approved'])
     if fields['gate'] in ('final', 'code'):
         start = evidence_start(boundary, test_boundary, correction)
         current, green = candidate_evidence(fields, inputs, reviews, production_evidence, boundary=start, **provenance)

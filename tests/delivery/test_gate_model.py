@@ -234,15 +234,22 @@ class ReviewTest(FailureCase):
         self.assertEqual(gate.technical_digest(inputs), A)
         self.assertIsNone(gate.technical_digest({'artifact': []}))
 
-    def test_seats_approved_asks_verdicts_only_while_open(self):
-        seats = [{'role': 'contextual-a', 'attempt': 1, 'outcome_sha256': A},
-                 {'role': 'fresh-b', 'attempt': 1, 'outcome_sha256': B}]
-        asked = []
-        verdict = lambda item: asked.append(item['role']) or 'REQUEST_CHANGES'
-        self.assertFalse(gate.seats_approved(review_fields(assignments=seats), verdict))
-        self.assertEqual(asked, ['contextual-a'])
-        self.assertTrue(gate.seats_approved(review_fields(assignments=seats), lambda item: 'APPROVED'))
-        self.assertFalse(gate.seats_approved(review_fields(mode='light', assignments=seats), lambda item: 'APPROVED'))
+    def test_round_approval_is_the_whole_check(self):
+        verified = review_fields()
+        self.assertEqual(gate.round_approval(lambda: verified),
+                         dict(approved=True, round=verified, failure=None, invalid=False))
+
+        def refused(code):
+            def check():
+                raise Failure(code, 'refused')
+            return gate.round_approval(check)
+
+        rejected = refused('review_not_approved')
+        self.assertEqual((rejected['approved'], rejected['invalid'], rejected['failure'].code),
+                         (False, False, 'review_not_approved'))
+        # Seats that say APPROVED do not make a round approved when the rest of its check refuses it.
+        for code in ('review_independence', 'unaccepted_handoff'):
+            self.assertEqual((refused(code)['approved'], refused(code)['invalid']), (False, True))
 
     def test_associate_records_revisions_and_baselines(self):
         paths = {'logs/run.txt': A, 'logs/base.txt': B}
@@ -373,8 +380,8 @@ class GateTest(FailureCase):
         self.refuses('invalid_gate', gate.check_round_record, {'record': 'other'}, 'r')
         ref = {'path': 'p'}
         self.assertEqual(gate.superseded_decisions({'renewals': [{'decisions': [ref]}]}), {'p': {'decisions': [ref]}})
-        self.refuses('invalid_gate', gate.check_retries_settled, [{'held': True}], [])
-        self.refuses('invalid_gate', gate.check_retries_settled, [], [{'code': 'x'}])
+        self.refuses('invalid_gate', gate.check_history_settled, [{'held': True}], [])
+        self.refuses('invalid_gate', gate.check_history_settled, [], [{'code': 'x'}])
         self.refuses('invalid_gate', gate.active_route, {'routes': []}, {})
         light = route_event(mode='light')
         self.refuses('invalid_gate', gate.active_route, {'routes': [light]}, {('code', 'ticket'): 1})
@@ -444,9 +451,28 @@ class GateTest(FailureCase):
         self.assertEqual(gate.held_prerequisites(states, [], slot='p1'), {'p2'})
         self.refuses('invalid_gate', gate.held_prerequisites, states, [{'code': 'retry_invalid'}])
 
+    def test_lane_may_proceed_asks_its_dependencies_only_while_held(self):
+        held = [{'prerequisite': 'p1', 'held': True, 'unknown': False}]
+        asked = []
+
+        def dependencies():
+            asked.append(True)
+            yield 'p2'
+            yield 'p1'
+            raise AssertionError('Read past the held dependency')
+
+        gate.check_lane_may_proceed([], [], dependencies)
+        self.assertEqual(asked, [])
+        self.refuses('invalid_gate', gate.check_lane_may_proceed, held, [], dependencies)
+        gate.check_lane_may_proceed(held, [], lambda: iter(['p2']))
+        gate.check_lane_may_proceed(held, [], dependencies, slot='p1')
+
     def test_paths_and_targets(self):
         gate.check_active_path(route_event(), 'full', 'full')
         self.refuses('invalid_gate', gate.check_active_path, route_event(checklist=True), 'full', 'full')
+        # Compared as a boolean, without relying on validate_history to have forced one.
+        gate.check_active_path(route_event(checklist=None), 'full', 'full')
+        gate.check_active_path(route_event(mode='light', checklist=1), 'checklist', 'light')
         keys = [('architecture', 'ticket'), ('tests', 'ticket'), ('code', 'ticket')]
         self.assertEqual(gate.sequence_prefix(keys, ('code', 'ticket')), keys[:2])
         self.refuses('invalid_gate', gate.sequence_prefix, keys, ('final', 'ticket'))
@@ -530,8 +556,8 @@ class ContextualSeriesTest(FailureCase):
         self.refuses('review_held', gate.check_continuation, item, host(), fields, (2, 1), ('a', 1))
 
     def test_series_decisions(self):
-        self.assertEqual(gate.first_route()['used_writers'], [])
-        self.assertNotIn('writer', gate.first_route(registered=True))
+        self.assertEqual(gate.first_route(), dict(action='start', writer='fresh', used_writers=[],
+                                                  reason='First contextual review in the series'))
         previous = {'predecessor_name': 'w1'}
         route = dict(action='replace', writer='fresh', reason='gone')
         nxt = gate.series_decision(route, dict(previous), None, {'dispatch': None}, names={'w1'}, round_number=1,
