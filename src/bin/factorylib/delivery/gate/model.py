@@ -1149,3 +1149,178 @@ def verify_sequence(latest, renewals, keys, verified, mode, review_mode, *, revi
 def path_mode(fields):
     """The delivery path a round reviews: checklist, or its review mode."""
     return 'checklist' if fields.get('checklist') else fields['mode']
+
+
+# The contextual review series (moved from cli/_review_recovery.py).
+
+# The routes on which a contextual reviewer may launch.
+LAUNCH_ACTIONS = ('start', 'continue', 'replace')
+
+
+def fingerprint(*values):
+    """The identity of a series or review pair: the SHA-256 of its JSON values, as records.ts computes it."""
+    # records.ts hashes JSON.stringify(values), including string ordinals.
+    return hashlib.sha256(json.dumps(values, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest()
+
+
+def expected_reservation(fields, item, series, audit_digest):
+    """The native reservation a registered contextual assignment must have; audit_digest(path) observes its audit manifest."""
+    run, ticket, gate, binding = (fields[k] for k in ('run', 'ticket', 'gate', 'binding'))
+    number = str(fields['round'])
+    audit = item['dispatch'] + '.audit.json'
+    return dict(run=run, ticket=ticket, gate=gate, round=number, review_scope=fields['scope'], series=series,
+                review_pair_id=fingerprint(run, ticket, gate, number, binding), review_binding_id=binding,
+                name=item['writer'], assignment_id=item['assignment'], attempt=str(item['attempt']),
+                dispatch=item['dispatch'], verdict=item['outcome'], dispatch_digest=item['sha256'],
+                audit_manifest=audit, audit_digest=audit_digest(audit))
+
+
+def valid_host(host, pane, name, digest):
+    """Whether a host acknowledgment names this reviewer, reservation and session; pane is the match of its pane id."""
+    return not (not pane or pane[1] != host['workspace'] or host['name'] != name or host['reservationDigest'] != digest
+                or not re.fullmatch('[a-zA-Z0-9_-]{1,96}', host['session']) or not isinstance(host['instance'], dict))
+
+
+def check_settlement(receipt, host, assignment, verdict, reservation, host_digest):
+    """Refuse a contextual settlement that differs from the reservation, host or verdict it settles."""
+    expected = dict(host, assignment=assignment, turn=receipt['turn'], reservationDigest=reservation, hostDigest=host_digest)
+    if verdict is not None:
+        expected['verdictDigest'] = verdict
+    if not isinstance(receipt['turn'], str) or not receipt['turn'].strip() or receipt != expected:
+        raise Failure('review_held', 'Contextual settlement conflicts with the reservation, host or verdict')
+
+
+def unstarted(info):
+    """Whether an execution was retired before its writer ever started."""
+    # The verified retirement event retains the activation pin if the writer ever activated.
+    return (info['state'] == 'retired' and 'record_sha256' not in info
+            and not info['outcome_sha256'] and not info['receipt_sha256'])
+
+
+def check_review_token(token):
+    """Refuse a malformed contextual launch token."""
+    if not re.fullmatch('[a-f0-9]{64}', token):
+        raise Failure('review_held', 'Invalid contextual launch token')
+
+
+def check_successor(fields, item, ordinal, prior_key, prior_binding):
+    """Refuse a contextual assignment that does not follow its predecessor, or rebinds its round."""
+    if ((fields['round'], item['attempt']) <= ordinal or (item['assignment'], item['attempt']) == prior_key
+            or fields['round'] == ordinal[0] and fields['binding'] != prior_binding):
+        raise Failure('review_held', 'Invalid contextual successor order or binding')
+
+
+def check_restart(assignment, previous):
+    """Refuse a restart without a predecessor, with an unknown reason, or whose reason disagrees with a retirement."""
+    if (not previous or assignment['restart_reason'] not in ('pane_lost', 'owner_approved', 'retired')
+            or ('retirement_digest' in previous) != (assignment['restart_reason'] == 'retired')):
+        raise Failure('review_held', 'Invalid contextual restart')
+
+
+def check_restart_approval(approval):
+    """Refuse an owner-approved restart without its approval digest."""
+    if not re.fullmatch('[a-f0-9]{64}', approval):
+        raise Failure('review_held', 'Missing historical restart evidence')
+
+
+def check_fresh_writer(writer, names):
+    """Refuse a contextual replacement by a writer already used in the series."""
+    if writer in names:
+        raise Failure('review_held', 'A contextual replacement must have a fresh writer')
+
+
+def check_fresh_session(session, sessions):
+    """Refuse a contextual replacement in a session already used in the series."""
+    if session in sessions:
+        raise Failure('review_held', 'A contextual replacement must use a fresh session')
+
+
+def check_continuation(item, host, fields, ordinal, prior_key):
+    """Refuse a continuation by another writer than the original host's, or in the same round or assignment."""
+    if item['writer'] != host['name'] or fields['round'] == ordinal[0] or item['assignment'] == prior_key[0]:
+        raise Failure('review_held', 'Continuation differs from the original contextual host or round')
+
+
+def first_route(*, registered=False):
+    """The route of the first contextual review in a series: for a registered dispatch, or for the next one."""
+    if registered:
+        return dict(action='start', reason='First contextual review in the series')
+    return dict(action='start', writer='fresh', reason='First contextual review in the series', used_writers=[])
+
+
+def series_decision(route, previous, refs, target, *, names, round_number, assignment, invalid):
+    """The decision for a contextual dispatch, or for the next one when target has none, after its route.
+
+    previous describes the last assignment in the series; names are its writers; round_number and
+    assignment identify it; refs are its session references and invalid whether its host was invalidated.
+    """
+    if target['dispatch'] is None:
+        return dict(route, predecessor=previous['predecessor_name'], previous_round=round_number, used_writers=sorted(names))
+    held = admit_contextual(route, target, previous, names=names, round_number=round_number, assignment=assignment,
+                            invalid=invalid) if route['action'] not in ('wait', 'hold') else None
+    if held:
+        return dict(previous, **held)
+    if route['action'] == 'continue' and 'path' in refs:
+        previous['session_file'] = refs['path']
+    return dict(previous, **{key: value for key, value in route.items() if key not in ('writer', 'round')})
+
+
+def check_contextual_dispatch(target, pinned):
+    """Refuse a dispatch that is not a registered full contextual review in this delivery (pinned: its record matches)."""
+    if (not pinned or target['role'] != 'contextual-a' or target['mode'] != 'full'
+            or not re.fullmatch('[a-z][a-z0-9_-]{0,31}', target['writer'])):
+        raise Failure('review_held', 'Expected a registered full contextual review dispatch in this delivery')
+
+
+def check_retry_model(model, target):
+    """Refuse a dispatch whose model differs from its retry's."""
+    if model != target.get('model'):
+        raise Failure('review_held', 'Dispatch differs from the retry model')
+
+
+def owner_approved(decision, receipt):
+    """Turn a request for decision into a replacement once the owner confirmed the historical reviewer inactive."""
+    decision.update(action='replace', reason='Confirmed inactivity of the historical reviewer',
+                    restart_reason='owner_approved', restart_approval_digest=receipt)
+
+
+def check_launch(decision):
+    """Refuse to launch a contextual reviewer unless its route starts, continues or replaces one."""
+    if decision['action'] not in LAUNCH_ACTIONS:
+        raise Failure('review_held', decision['reason'])
+
+
+# Owner confirmation that a historical reviewer is inactive (moved from cli/_review_approval.py).
+
+# The decision fields an owner's confirmation binds.
+APPROVAL_FIELDS = ('restart_from', 'preceding_verdict_digest', 'preceding_reservation_digest',
+                   'host_digest', 'settlement_digest', 'previous_dispatch', 'session', 'audit_digest')
+
+
+def approval_state(decision):
+    """The part of a request-for-decision route an owner's confirmation binds."""
+    return {k: decision[k] for k in APPROVAL_FIELDS}
+
+
+def check_request_key(key):
+    """Refuse a reviewer request key that is not a request digest."""
+    if not isinstance(key, str) or not re.fullmatch('[a-f0-9]{64}', key):
+        raise Failure('review_invalid', 'Expected the original reviewer request digest')
+
+
+def check_request(request, binding, session=None):
+    """Refuse a reviewer request whose binding, or owner session when given, has changed."""
+    if request['binding'] != binding or session is not None and request['session'] != session:
+        raise Failure('review_stale', 'Reviewer evidence or owner changed; reconcile before requesting again')
+
+
+def check_decider(opened, owner, root):
+    """Refuse an inactivity decision from other than the current planning owner and delivery."""
+    if opened['factory_run'] != owner['factory_run'] or opened['planning_root'] != root:
+        raise Failure('review_invalid', 'Use the current planning owner and delivery')
+
+
+def check_inactivity_eligible(decision):
+    """Refuse an inactivity decision unless the route awaits confirmation of a settled historical reviewer."""
+    if decision['action'] != 'request_decision':
+        raise Failure('review_held', 'Only a settled historical reviewer awaiting confirmation is eligible')
