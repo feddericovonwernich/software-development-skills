@@ -11,10 +11,10 @@ from ..core import Failure, UniqueSafeLoader, component, result
 from ..delivery.ticket import read_brief
 from ..planning import (
     REPLAY_OWNER, RESUMABLE, ROLES, admit_planning, admit_transition, canonical_epic_violations, checklist_violations,
-    epic_parent_violations, field, is_process_improvement, journal_pin, names_ticket, parent_epic, pi_evidence_violations,
+    epic_parent_violations, field, journal_pin, names_ticket, parent_epic, pi_evidence_violations,
     pi_feedback_entries, planning_ticket, readiness_template, replay_required, require_authorization, require_brief_pin,
     require_closure, require_pin_identity, require_preflight, require_recovery_branch, resumes, scenario_violations,
-    section, single_pin, blocking_record, ticket_content_violations, ticket_identity_violations, wiki_links,
+    section, single_pin, blocking_record, ticket_content_violations, ticket_identity_violations, ticket_type, wiki_links,
 )
 from ..planning.records import parse_unique_metadata, read_note
 from .project import project_dir
@@ -58,7 +58,8 @@ def validate(args, identity_only=False):
     path, meta, body = resolve(folder, identifier, 'Ticket ID')
     project_meta = _project(folder)
     key = project_meta.get('projectKey')
-    is_pi = is_process_improvement(identifier)
+    # The PI template and evidence follow the type the note was allocated as, as allocation's template does.
+    is_pi = ticket_type(identifier) == 'PI'
     resumed = resumes(meta.get('status'), getattr(args, 'resume', False))
     violations = ticket_identity_violations(identifier, path.stem, path.parent == folder / 'tickets', meta, project_meta,
                                             resumed=resumed, allow_pi=getattr(args, 'allow_pi', False))

@@ -7,6 +7,7 @@ from itertools import combinations
 import posixpath
 
 from ...core import Failure, component
+from ...planning import is_process_improvement, ticket_type
 from ..assignment import FACTORY_ORCHESTRATOR
 
 # What the coordinator still has to judge after any inspection.
@@ -241,7 +242,7 @@ def eligibility(limit, tickets, holds, resumed, orphaned):
             dependency = by_id.get(dep['id'])
             if dependency and (dependency['status'] != 'Done' or dependency['active']):
                 reasons.append(f"dependency not complete or still active: {dep['id']}")
-        if ('-PI-' in identifier or item['queue'] in ('PI', 'process-improvement')) and not item['pi_authorized']:
+        if is_process_improvement(ticket_type(identifier), item['queue']) and not item['pi_authorized']:
             reasons.append('process improvement requires explicit authorization')
         if unknown_path:
             reasons.append('unknown write scope')

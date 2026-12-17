@@ -48,6 +48,15 @@ def _invalid(message):
     raise Failure("invalid_project", message)
 
 
+# The reserved Process Improvement type, exactly as every project registers it (ADR-009).
+PROCESS_IMPROVEMENT = {"name": "Process Improvement", "level": "ticket"}
+
+
+def process_improvement_type(definition):
+    """Whether a project's PI type definition is the reserved Process Improvement type, and nothing more."""
+    return definition == PROCESS_IMPROVEMENT
+
+
 def _positive_int(value):
     return type(value) is int and value > 0
 
@@ -69,7 +78,7 @@ def validate_project(metadata):
             _invalid(f"Invalid ticket type definition: {code}")
         if code == "R" and definition != {"name": "Request Intake", "level": "ticket"}:
             _invalid("Legacy R type must represent Request Intake")
-        if code == "PI" and (definition.get("name") != "Process Improvement" or definition.get("level") != "ticket"):
+        if code == "PI" and not process_improvement_type(definition):
             _invalid("PI is reserved for Process Improvement tickets")
 
     if ("nextTicketNumbers" in metadata) == ("nextTicketNumber" in metadata):
@@ -273,9 +282,12 @@ def admit_planning(planning, brief, ticket_path=None):
             raise Failure('invalid_route', 'Route conflicts with ticket ownership or required replay')
 
 
-def is_process_improvement(identifier):
-    """Whether identifier names a process-improvement (PI) ticket."""
-    return bool(re.fullmatch(r'[A-Z][A-Z0-9]*-PI-\d{3,}', identifier))
+def is_process_improvement(ticket_type, queue):
+    """Whether a ticket is process improvement: its type (from its canonical ID) is PI, or its queue says so.
+
+    Readiness and the schedule both ask this (ADR-009); readiness then requires the type and queue to agree.
+    """
+    return ticket_type == 'PI' or queue in ('PI', 'process-improvement')
 
 
 def resumes(status, resume):
@@ -294,10 +306,10 @@ def ticket_identity_violations(identifier, stem, in_tickets, meta, project, *, r
     require(meta.get('projectKey') == key, 'Ticket projectKey must match project')
     require(meta.get('entity') == 'ticket', 'Expected ticket entity')
     status = meta.get('status')
-    is_pi = is_process_improvement(identifier)
+    code = match.group(2) if match else None
     require(status == 'Ready' or resumed, 'Ticket is not ready for delivery')
-    if is_pi or meta.get('queue') == 'process-improvement':
-        require(is_pi and meta.get('queue') == 'process-improvement', 'PI type and process-improvement queue must agree')
+    if is_process_improvement(code, meta.get('queue')):
+        require(code == 'PI' and meta.get('queue') == 'process-improvement', 'PI type and process-improvement queue must agree')
         require(allow_pi, 'Process improvement requires an explicit request')
     return violations
 
@@ -753,9 +765,13 @@ PI_EVIDENCE = (('Feedback entry IDs', 'feedback_entry_ids'), ('Actor/role', 'act
 
 
 def require_pi_evidence(evidence):
-    """Whether PI evidence has every sanitized single-line field; Failure('allocation_failed') otherwise."""
+    """Whether PI evidence has every sanitized single-line field; Failure('allocation_failed') otherwise.
+
+    A field is substantive as readiness judges it (`meaningful`), so allocation never files evidence that
+    `pi_evidence_violations` would reject (ADR-009).
+    """
     required = tuple(name for _, name in PI_EVIDENCE)
-    if not isinstance(evidence, dict) or any(not isinstance(evidence.get(k), str) or not evidence[k].strip() or '\n' in evidence[k] or '\r' in evidence[k] or '...' in evidence[k] for k in required):
+    if not isinstance(evidence, dict) or any(not isinstance(evidence.get(k), str) or not evidence[k].strip() or '\n' in evidence[k] or '\r' in evidence[k] or not meaningful(evidence[k]) for k in required):
         _allocation_failed('PI evidence must contain substantive single-line feedback_entry_ids, actor_role, run_ticket, observation, impact and affected_tool')
 
 
@@ -792,7 +808,7 @@ def allocate_number(kind, code, metadata, found):
             metadata['nextIntakeNumber'] = high('R') + 1
     else:
         if code == 'PI' and code not in types:
-            types[code] = {'name': 'Process Improvement', 'level': 'ticket'}
+            types[code] = dict(PROCESS_IMPROVEMENT)
             if not shared:
                 metadata['nextTicketNumbers'][code] = high(code) + 1
         if shared and 'R' not in types:
@@ -845,7 +861,6 @@ def new_note_body(template_body, label, identifier, name, project):
 
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 KEY = re.compile(r"[A-Z][A-Z0-9]*\Z")
-PROCESS_IMPROVEMENT = {"name": "Process Improvement", "level": "ticket"}
 
 
 def _bootstrap_invalid(message):
@@ -864,7 +879,7 @@ def bootstrap_types(value):
     types = dict(value)
     if "R" in types:
         _bootstrap_invalid("R is reserved for Request Intake and cannot be configured as a ticket type")
-    if "PI" in types and types.pop("PI") != PROCESS_IMPROVEMENT:
+    if "PI" in types and not process_improvement_type(types.pop("PI")):
         _bootstrap_invalid("PI is reserved for Process Improvement tickets")
     for code, definition in types.items():
         if not isinstance(code, str) or not KEY.fullmatch(code) or not isinstance(definition, dict):
