@@ -286,10 +286,10 @@ class BoundaryRulesTest(unittest.TestCase):
         found = self.ratchet('aggregate-privacy')
         self.assertEqual({path for path, _ in found}, {'src/bin/factorylib/planning/project.py'})
         self.assertIn('delivery/_durable.py', found[0][1])
-        (self.lib / 'delivery/gate').mkdir()
+        (self.lib / 'delivery/gate').mkdir(exist_ok=True)
         (self.lib / 'delivery/gate/__init__.py').write_text('from .model import approved\n')
         (self.lib / 'delivery/gate/model.py').write_text('def approved(): pass\n')
-        (self.lib / 'delivery/ticket').mkdir()
+        (self.lib / 'delivery/ticket').mkdir(exist_ok=True)
         (self.lib / 'delivery/ticket/__init__.py').write_text('from ..gate import approved\nfrom ..gate.model import approved\n')
         found = self.ratchet('aggregate-privacy')
         ticket = [message for path, message in found if path == 'src/bin/factorylib/delivery/ticket/__init__.py']
@@ -297,11 +297,11 @@ class BoundaryRulesTest(unittest.TestCase):
         self.assertIn('use the API of the delivery/gate package', ticket[0])
 
     def test_layer_direction(self):
-        (self.lib / 'delivery/gate').mkdir()
+        (self.lib / 'delivery/gate').mkdir(exist_ok=True)
         (self.lib / 'delivery/gate/__init__.py').write_text('from ...core import Failure\n')
         self.assertEqual(self.ratchet('layer-direction'), [])
         (self.lib / 'delivery/gate/model.py').write_text('from ..ticket import model\nfrom ...review import gate\n')
-        (self.lib / 'delivery/ticket').mkdir()
+        (self.lib / 'delivery/ticket').mkdir(exist_ok=True)
         (self.lib / 'delivery/ticket/__init__.py').write_text('')
         (self.lib / 'delivery/ticket/model.py').write_text('from ..gate import model\n')
         self.assertEqual(sorted(m.split('. ')[0] for _, m in self.ratchet('layer-direction')), [
@@ -313,7 +313,7 @@ class BoundaryRulesTest(unittest.TestCase):
                       [m.split(': follow')[0] for _, m in self.ratchet('layer-direction')][-1])
 
     def test_records_through_repositories(self):
-        (self.lib / 'delivery/gate').mkdir()
+        (self.lib / 'delivery/gate').mkdir(exist_ok=True)
         (self.lib / 'delivery/gate/records.py').write_text('import json\njson.loads("{}")\n')
         self.assertEqual(self.ratchet('records-through-repositories'), [])
         (self.lib / 'delivery/gate/model.py').write_text('from ...core import load_note\nload_note(None)\n')

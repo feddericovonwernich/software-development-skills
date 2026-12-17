@@ -1,0 +1,46 @@
+"""Which route may fill a contextual review seat. Pure: observations of the series in, a route out.
+
+The resolver observes the series (the original contextual host, its runtime and its settlement) and
+asks contextual_route; a dispatch for the seat is then checked against the route with admit_contextual.
+"""
+
+
+def contextual_route(previous, authority, runtime, instance):
+    """The legal route for the next contextual assignment after `previous`, the last one in the series.
+
+    authority is the writer classification of the previous dispatch, runtime its pane state (settled,
+    working, blocked, ...) and instance whether its process is live. Returns dict(action, reason) with,
+    for routes that start a review, the writer it needs ('original' or 'fresh') and the round ('later'
+    for a continuation, which must not reuse the previous round).
+    """
+    if authority == 'held':
+        if runtime in ('working', 'blocked') and instance == 'live':
+            return dict(action='wait', reason='The original contextual reviewer is busy')
+        return dict(action='hold', reason='Reconcile conflicting or unavailable reviewer identity and runtime')
+    if runtime == 'settled' and 'retirement_digest' not in previous:
+        return dict(action='continue', writer='original', round='later', reason='Verified the settled contextual session')
+    if 'retirement_digest' in previous:
+        return dict(action='replace', writer='fresh', restart_reason='retired',
+                    reason='Unpublished reviewer execution explicitly retired')
+    if authority == 'legacy_unknown':
+        return dict(action='request_decision', writer='fresh',
+                    reason='Confirm inactivity of the historical reviewer on another boot')
+    return dict(action='replace', writer='fresh', restart_reason='pane_lost', reason=f'Previous reviewer absent ({authority})')
+
+
+def admit_contextual(route, target, previous, *, names, round_number, assignment, invalid):
+    """Hold a dispatch the route cannot accept: dict(action='hold', ...), or None when it may proceed.
+
+    round_number and assignment identify the previous contextual assignment; names are the writers
+    already used in the series.
+    """
+    if route['action'] == 'continue':
+        if invalid or target.get('model') or target['round'] <= round_number or target['assignment'] == assignment:
+            return dict(action='hold', reason='The live reviewer cannot receive this assignment; reconcile its host')
+        if target['writer'] != previous['predecessor_name']:
+            return dict(action='hold', required_action='continue', reason='Settle this dispatch as never launched '
+                        'and prepare another attempt with the original contextual writer')
+    elif route.get('writer') == 'fresh' and target['writer'] in names:
+        return dict(action='hold', required_action='replace', reason='Settle this dispatch as never launched '
+                    'and prepare another attempt with a fresh contextual writer')
+    return None
