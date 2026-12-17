@@ -44,6 +44,8 @@ class RetainedFixtureTest(unittest.TestCase):
 
         def then(work, pin):
             self.assertEqual(retained.seeded(pin, False), dict(baseline='red' if broken else 'existing'))
+            # The resumed owner reads only its dispatch: it must carry the customer's commit authority.
+            self.assertIn('disposable commits', Path(pin['dispatch']).read_text())
             legacy.originals(pin)
             work.cli('schedule', 'acquire')
             try:
