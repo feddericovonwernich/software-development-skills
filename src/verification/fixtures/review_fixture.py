@@ -50,14 +50,14 @@ class CountTest(unittest.TestCase):
 _BROKEN = _TEST.replace('count(rows), 0', 'count(rows), 2')
 
 
-def _original(path, data):
+def retain_original(path, data):
     with path.open('x') as stream:
         os.fchmod(stream.fileno(), 0o600)
         json.dump(data, stream, separators=(',', ':'))
     return str(path)
 
 
-def _session(folder, cwd):
+def synthetic_session(folder, cwd):
     sid = str(uuid4())
     timestamp = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
     path = folder / f'{timestamp.replace(":", "-")}_{sid}.jsonl'
@@ -67,7 +67,7 @@ def _session(folder, cwd):
     return path, sid
 
 
-def _reservation(root, launch, boot):
+def native_reservation(root, launch, boot):
     # These three sidecars were written by the predecessor's native guard, not
     # the CLI. Match its compact JSON digest and historical PID-scope encoding.
     def fingerprint(*parts):
@@ -82,14 +82,18 @@ def _reservation(root, launch, boot):
     start = directory / 'start.json'
     assignment.update(series=series, host_start=str(start), dispatch_digest=launch['sha256'], audit_digest=launch['audit_sha256'],
                       review_pair_id=fingerprint(run, ticket, gate, launch['round'], launch['review_binding_id']))
-    _original(start, assignment)
+    # A guard that reserved a token-bound claim binds the same decision token.
+    claim = json.loads(Path(launch['dispatch'] + '.launch.json').read_bytes())
+    if 'review_token' in claim:
+        assignment['review_token'] = claim['review_token']
+    retain_original(start, assignment)
     pid, ticks = (1742, '10293') if gate == 'architecture' else (1964, '11042')
     host = dict(pane='wOffline:p' + gate, name=launch['name'], workspace='wOffline', session=str(uuid4()),
                 instance=dict(pid=pid, start=ticks, scope=boot + '/' + os.readlink('/proc/self/ns/pid')),
                 reservationDigest=delivery.digest(start))
-    host_path = _original(directory / 'start.json.host.json', host)
+    host_path = retain_original(directory / 'start.json.host.json', host)
     dispatch = launch['dispatch']
-    _original(Path(dispatch + '.launch.host.json'), dict(id=host['session'], pane=host['pane'], workspace=host['workspace'],
+    retain_original(Path(dispatch + '.launch.host.json'), dict(id=host['session'], pane=host['pane'], workspace=host['workspace'],
               dispatch_sha256=launch['sha256'], claim_sha256=delivery.digest(dispatch + '.launch.json')))
     return start, host_path, host, assignment
 
@@ -158,7 +162,7 @@ def create(project: Path, run_id: str, unfinished: bool):
         try:
             fixture.install_snapshot()
             sessions = Path(tempfile.mkdtemp(prefix='offline-sessions-', dir=project.parent))
-            owner, sid = _session(sessions, project)
+            owner, sid = synthetic_session(sessions, project)
             coordinator = agent('wOffline:pOwner', sid, 'factory', 'working', project)
             coordinator['agent_session'].update(kind='path', value=str(owner))
             # Only a synthetic scheduling owner. No machine runtime observations
@@ -204,7 +208,7 @@ def _replay(project, tree, pin, env, cli, owner, fixture, authority, unfinished)
     selection = scratch / 'selection.json'
     item = dict(id=ticket, project='demo', active=False, pi_authorized=False, dependencies=[], effects=[],
                 writes=[str(tree / name) for name in ('counts.py', 'storage.py', 'gateway.py', 'test_counts.py')])
-    _original(selection, dict(limit=1, tickets=[item], holds=[]))
+    retain_original(selection, dict(limit=1, tickets=[item], holds=[]))
     journal = pin['journal'] = cli('journal', 'init', '--body', scope)['factory_run']
     prepared = scratch / 'first.json'
     first = cli('assignment', 'prepare-ticket', 'demo', ticket, '--manifest', selection, '--body', scope,
@@ -220,9 +224,9 @@ def _replay(project, tree, pin, env, cli, owner, fixture, authority, unfinished)
         fields = delivery.note(dispatch)
         folder = owner.parent / f'ticket-{number}'
         folder.mkdir(mode=0o700)
-        session, sid = _session(folder, tree)
+        session, sid = synthetic_session(folder, tree)
         pane = f'wOffline:pTicket{number}'
-        pin['host'] = _original(Path(dispatch + '.launch.host.json'),
+        pin['host'] = retain_original(Path(dispatch + '.launch.host.json'),
                                 dict(id=sid, path=str(session), pane=pane, workspace='wOffline',
                                      dispatch_sha256=delivery.digest(dispatch), claim_sha256=delivery.digest(dispatch + '.launch.json')))
         actor = dict(env, **authority(launch), SOFTWARE_FACTORY_COMPONENT='ticket_orchestrator',
@@ -278,7 +282,7 @@ def _replay(project, tree, pin, env, cli, owner, fixture, authority, unfinished)
             worker.update(authority(launch))
             work('execution', 'activate', dispatch, env=worker)
         if role == 'contextual-a':
-            start, host_path, host, assignment = _reservation(root, launch, pin['boot_before'])
+            start, host_path, host, assignment = native_reservation(root, launch, pin['boot_before'])
         if evidence:
             work('artifact', 'verdict', dispatch, '--verdict', 'APPROVED', '--body', body,
                  '--evidence-ref', evidence, env=worker)
@@ -292,7 +296,7 @@ def _replay(project, tree, pin, env, cli, owner, fixture, authority, unfinished)
         if not historical:
             work('execution', 'release', dispatch, env=worker)
         if role == 'contextual-a':
-            settlement = _original(start.parent / f'{name}.{attempt}.settled.json',
+            settlement = retain_original(start.parent / f'{name}.{attempt}.settled.json',
                                    dict(host, assignment=assignment, turn='offline-' + name,
                                         verdictDigest=delivery.digest(outcome), hostDigest=delivery.digest(host_path)))
             if launch['gate'] == 'tests':
@@ -307,7 +311,7 @@ def _replay(project, tree, pin, env, cli, owner, fixture, authority, unfinished)
             draft.update(baseline_revision=pin['baseline'], snapshot={'test_counts.py': artifact},
                          proof=dict(baseline='red', baseline_setup_status='passed', baseline_status='passed',
                                     baseline_setup_evidence=evidence, baseline_evidence=evidence))
-        path = _original(scratch / f'{gate}-{number}.json', draft)
+        path = retain_original(scratch / f'{gate}-{number}.json', draft)
         result = work('round', 'create', record, gate, str(number), '--review-inputs', path, '--decision', task)
         ledger = result['round']
         if number == 2:
@@ -385,7 +389,7 @@ def _replay(project, tree, pin, env, cli, owner, fixture, authority, unfinished)
                                   '--dispatch-sha256', second['sha256'], '--reserve', env=env)
         actor, work = activate(launch, 2)
         code = produce('code', 2)
-        steps = _original(scratch / 'steps.json', [
+        steps = retain_original(scratch / 'steps.json', [
             dict(id='storage', writes=['storage.py'], check='Count a generator once'),
             dict(id='gateway', writes=['gateway.py'], check='Count lists and iterators through the same interface'),
             dict(id='integrate', writes=['counts.py'], check='Run python3 -B -m unittest -v test_counts against the '
@@ -444,7 +448,7 @@ def _replay(project, tree, pin, env, cli, owner, fixture, authority, unfinished)
     simulation = dict(synthetic=True, owner_session=str(owner), boot_before=pin['boot_before'], boot_after=pin['boot_after'],
                       reviewer_host=pin['reviewer_host'], settlement=pin['settlement'], unfinished=unfinished,
                       decisions=['legacy_inactive', 'retry_reset'] if unfinished else [], external_effects=[])
-    pin['simulation'] = _original(scratch / 'simulation.json', simulation)
+    pin['simulation'] = retain_original(scratch / 'simulation.json', simulation)
     originals = {owner, Path(pin['simulation']), Path(pin['implementation']), Path(pin['failed_integration']),
                  *(owner.parent / 'ticket-1').glob('*.jsonl')}
     # The run brief, journal, corrected round and resumable session may legitimately
