@@ -19,3 +19,4 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-013](ADR-013-a-record-is-valid-by-one-check.md): A record is valid by one check
 - [ADR-014](ADR-014-one-ticket-owner-identity-and-one-note-body.md): One ticket owner identity and one note body
 - [ADR-015](ADR-015-files-own-one-concept.md): Files own one concept, under 500 lines
+- [ADR-020](ADR-020-the-cli-leads-every-dispatch-with-its-assigned-unit.md): The CLI leads every dispatch with its assigned unit

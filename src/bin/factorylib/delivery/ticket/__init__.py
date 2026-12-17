@@ -42,6 +42,8 @@ from .model import (
     require_native_owner, require_original_host, require_prompt_target, require_startup_pane,
     require_upgradable_delivery, require_upgrade_host, require_upgrade_pin, require_upgraded_session, upgrade_action,
     upgrade_held, upgrade_hold, upgrade_receipt, upgrade_reservation,
+    # Assigned units
+    assignment_brief, dispatch_body,
 )
 from .records import (
     parse_archive_manifest, parse_closure_manifest, parse_coordination_event, parse_legacy_receipt,

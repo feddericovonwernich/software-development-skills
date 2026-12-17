@@ -14,7 +14,7 @@ from ..core import Failure, component, resource
 from ..delivery.assignment import (
     LANES, RETIRABLE_VIOLATIONS, binds_review_token, check_dispatch_binding, check_dispatch_identity, check_launch_claim,
     check_launch_identity, check_launch_state, check_ledger_entry, check_settlement, check_writer_entry,
-    check_writer_ledger, claimed, competing_writer, evidence_roles, implementation, lane_attempt, launch_identity,
+    check_writer_ledger, claimed, competing_writer, evidence_roles, lane_attempt, launch_identity,
     launch_view, model_seat, needs_approved_inputs, needs_approved_tests, needs_inactive_writer, parse_launch_claim, read_dispatch,
     read_outcome, read_settlement, require_after_prerequisites, require_after_tests, require_assignable,
     require_attempt, require_claimed_producer, require_complete_original, require_inactive_writer,
@@ -22,7 +22,7 @@ from ..delivery.assignment import (
     require_review_input, require_review_token,
 )
 from ..delivery.gate import read_round
-from ..delivery.ticket import read_brief
+from ..delivery.ticket import dispatch_body, read_brief
 from .handoff import _REVIEWERS, _round, _validate, production_inputs, require_mutable, writer_ledger
 from .round import accepted_inputs, layout_args, locked, publish_or_recover, replace
 
@@ -141,24 +141,10 @@ def prepare(args):
         from . import objective
         from ._progress import baseline
         writes = objective.prepare(opened, brief, metadata, args)
+        assignment = None
         if args.role not in _REVIEWERS:
             baseline(args.root, metadata, writes)
-            if 'step' in metadata:
-                step = next(s for s in metadata['steps'] if s['id'] == metadata['step'])
-                unit = metadata.get('milestone', step)
-                body += f"\n\nCheckpoint: {step['id']}. Parent acceptance: {step['check']}\n"
-                if 'milestone' in metadata:
-                    body += f"Complete only the assigned milestone: {unit['id']}. The parent requires separate verification.\n"
-                if 'recheck' in metadata:
-                    body += 'Reverify this unit with fresh evidence; unchanged working code need not be edited.\n'
-                body += (f"Write only {writes}. Verify: {unit['check']}\n"
-                         "Submit COMPLETE with fresh execution evidence when this unit passes, even if later "
-                         "checkpoints remain. Continue while actionable. PARTIAL requires a verified intermediate "
-                         "result and a specific reason this unit cannot finish. NO_PROGRESS requires diagnostic evidence.\n")
-            if implementation({'role': args.role, 'gate': fields['gate']}):
-                body += ('\nImplement the assigned behavior. Its absence is not a missing prerequisite. '
-                         'Retain actual check results. Report partial work or a specific impediment if unsafe '
-                         'to continue; never claim completion for inspection alone.\n')
+            assignment, body = dispatch_body(metadata, body)
         if args.role in _REVIEWERS:
             from .handoff import review_inputs
             inputs = review_inputs(target, Path(opened['delivery_root']))
@@ -186,7 +172,7 @@ def prepare(args):
                                 'outcome': target['outcome'], 'sha256': digest})
             replace(path, fields, round_body)
     return {'dispatch': target['dispatch'], 'outcome': target['outcome'], 'sha256': assignments[-1]['sha256'],
-            'scratch_dir': str(Path(opened['delivery_root']) / 'scratch' / args.assignment)}
+            'scratch_dir': str(Path(opened['delivery_root']) / 'scratch' / args.assignment), 'assignment': assignment}
 
 
 def _claim(item):
