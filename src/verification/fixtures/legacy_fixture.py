@@ -16,9 +16,12 @@ from verification.scenarios import orphan
 # those incidents with the original tool, not by editing a modern retry ledger.
 INCIDENT = 'ffd533ab9cf00d96e10fffd3747993975c3e21d9'
 PRECURSOR = '0ab6912aa2d41d35e7b7a2b3bd7e0a578e219871'
+# Its code author could not verify an earlier slice's accepted candidate without editing it (#71, VF-127).
+RETAINED_INCIDENT = '04ed897196149d3e88b4293c2bc8c16e07855022'
 _BUILDS = {
     INCIDENT: 'sha256:2461cd26f60ae63568b60ecde9503964cc1259f2be24eaa991787906f7436d1c',
     PRECURSOR: 'sha256:d9e912faf68b53c8958b1354389776c60690b546a59382b8e2b0b0040c88f19d',
+    RETAINED_INCIDENT: 'sha256:bab18163c40ebfd1d392361289d2f88932482dc42b3dd0f830ae230c0cf24f70',
 }
 SCOPE = ('Implement counts.py count(records) for any finite iterable, including generators. '
          'Count duplicates, return zero for empty input and do not modify input collections. '
