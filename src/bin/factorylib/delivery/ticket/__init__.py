@@ -37,6 +37,11 @@ from .model import (
     successor_eligible, survives, ticket_dispatch_attempt, ticket_handoff_state, ticket_outcome_matches,
     ticket_owner, ticket_state, transfer_action, validate_hold_events, validate_steps, verified_rounds,
     writers_closed,
+    # Upgrade
+    check_upgrade_prompt, check_upgrade_receipt, check_upgrade_reservation, require_attachable, require_current_build,
+    require_native_owner, require_original_host, require_prompt_target, require_startup_pane,
+    require_upgradable_delivery, require_upgrade_host, require_upgrade_pin, require_upgraded_session, upgrade_action,
+    upgrade_held, upgrade_hold, upgrade_receipt, upgrade_reservation,
 )
 from .records import (
     parse_archive_manifest, parse_closure_manifest, parse_coordination_event, parse_legacy_receipt,
