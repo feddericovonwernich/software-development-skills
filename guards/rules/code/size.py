@@ -9,9 +9,6 @@ SKIPPED = {'node_modules', '__pycache__'}
 # Files that were over the limit when the rule was added, at their size then. An entry may only shrink:
 # lower it as its file is split, and delete it once the file is under the limit. A new file never enters it.
 BASELINE = {
-    'src/bin/factorylib/delivery/ticket/model.py': 1991,
-    'tests/delivery/test_ticket_model.py': 951,
-    'tests/delivery/test_objective.py': 775,
 }
 
 
