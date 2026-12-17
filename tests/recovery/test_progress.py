@@ -6,11 +6,20 @@ from support.cli import FACTORY
 from support.handoff import HandoffFixture, metadata
 
 sys.path.insert(0, str(FACTORY.parent))
+from factorylib.core import Failure
 from factorylib.recovery import _progress
 
 
 class FactoryProgressTest(HandoffFixture):
     initial_gate = 'final'
+
+    def disposition(self, dispatch, fields):
+        """The published disposition, or the code of the refusal."""
+        try:
+            _progress.publish_fields(self.root, dispatch, fields)
+        except Failure as exc:
+            return exc.code
+        return fields['disposition']
 
     def git(self, *args):
         subprocess.run(['git', *args], cwd=self.root, check=True, capture_output=True)
@@ -62,9 +71,9 @@ class FactoryProgressTest(HandoffFixture):
                 digest = hashlib.sha256(log.read_bytes()).hexdigest()
                 fields = {'status': 'COMPLETE', 'evidence': [
                     {'path': f'final/round-01/evidence/worktree/{digest}/check.log', 'sha256': digest}]}
-                _progress.publish_fields(self.root, dispatch, fields, [body])
-                self.assertEqual(fields['disposition'], 'NO_PROGRESS')
-                self.assertEqual(fields['progress']['changed_paths'], {})
+                with self.assertRaises(Failure) as refused:
+                    _progress.publish_fields(self.root, dispatch, fields, [body])
+                self.assertEqual(refused.exception.code, 'continuation_required')
 
     def test_captured_explicit_deliverable_with_separate_result_keeps_progress(self):
         product = self.root / 'count.py'
@@ -73,15 +82,13 @@ class FactoryProgressTest(HandoffFixture):
         product.write_text('print(2)\n')
         digest = hashlib.sha256(product.read_bytes()).hexdigest()
         capture = {'path': f'code/round-01/evidence/worktree/{digest}/count.py', 'sha256': digest}
-        for result, expected in ((digest, 'NO_PROGRESS'), ('a' * 64, 'COMPLETE')):
+        for result, expected in ((digest, 'continuation_required'), ('a' * 64, 'COMPLETE')):
             fields = {'status': 'COMPLETE', 'evidence': [capture, {
                 'path': f'code/round-01/evidence/authored/{result}/result.md', 'sha256': result}]}
-            _progress.publish_fields(self.root, dispatch, fields)
-            self.assertEqual(fields['disposition'], expected)
+            self.assertEqual(self.disposition(dispatch, fields), expected)
         self.assertEqual(fields['progress']['changed_paths']['count.py']['sha256'], digest)
         _progress.baseline(self.root, dispatch, ['count.py'])
-        _progress.publish_fields(self.root, dispatch, fields)
-        self.assertEqual(fields['disposition'], 'NO_PROGRESS')
+        self.assertEqual(self.disposition(dispatch, fields), 'continuation_required')
 
     def test_duplicate_bytes_and_basename_do_not_hide_an_unrelated_product(self):
         dispatch = {'gate': 'code', 'role': 'author'}
@@ -149,10 +156,9 @@ class FactoryProgressTest(HandoffFixture):
         dispatch = {'gate': 'code', 'role': 'fixer', 'fresh_after_repair': ['a' * 64]}
         _progress.baseline(self.root, dispatch, ['product.py'])
         (self.root / 'product.py').write_text('def run(): return True\n')
-        for digest, expected in [('a', 'PARTIAL'), ('b', 'COMPLETE')]:
+        for digest, expected in [('a', 'continuation_required'), ('b', 'COMPLETE')]:
             fields = {'status': 'COMPLETE', 'evidence': [{'path': 'proof.log', 'sha256': digest * 64}]}
-            _progress.publish_fields(self.root, dispatch, fields)
-            self.assertEqual(fields['disposition'], expected)
+            self.assertEqual(self.disposition(dispatch, fields), expected)
 
     def test_missing_deliverable_is_not_a_substantiated_blocker(self):
         dispatch = {'gate': 'code', 'role': 'author'}
