@@ -61,6 +61,10 @@ class ClosureReviews(HandoffFixture):
         self.base = self.commit_summary('No summary\n')
         self.first = self.commit_summary('Show nonempty run counts\n')
         self.head = self.commit_summary('Show all run counts, including zero\n')
+        self.retain_inputs()
+
+    def retain_inputs(self):
+        """Retain the requirements, design and final proof in the current delivery root."""
         self.requirements = self.retain('requirements.txt', 'Show the local run count even when zero.\n')
         self.final = self.bind('final', self.head, f'{self.base} baseline: count missing\n'
                                                   f'{self.head} setup, behavior and replay passed\n')

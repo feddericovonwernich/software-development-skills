@@ -27,3 +27,4 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-016](ADR-016-a-gate-decision-has-one-review-status.md): A gate decision has one review status
 - [ADR-017](ADR-017-a-rejecting-verdict-has-one-recorded-disposition.md): A rejecting verdict has one recorded disposition
 - [ADR-022](ADR-022-verifying-a-retained-candidate-is-bound-at-preparation.md): Verifying a retained candidate is bound by the objective at preparation
+- [ADR-024](ADR-024-a-retained-verification-follows-the-retry-budget-routes.md): A retained verification follows the retry budget's existing routes

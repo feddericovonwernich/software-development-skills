@@ -47,7 +47,8 @@ from .model import (
     # Blockage
     bears_on_blockage, blockage_rows, delivery_next,
     # Verifying a retained candidate (ADR-022)
-    VERIFICATION_CAUSES, admit_verification, check_verification_request, require_verification,
+    VERIFICATION_CAUSES, admit_verification, check_verification_request, require_verification, unverifiable,
+    verification_route,
 )
 from .records import (
     parse_archive_manifest, parse_closure_manifest, parse_coordination_event, parse_legacy_receipt,
