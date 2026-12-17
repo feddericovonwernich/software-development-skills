@@ -82,8 +82,10 @@ def load(selected, factory):
         # A fixture imported earlier keeps the factory it saw then.
         raise RuntimeError(f'Load controlled cases in a fresh process; already imported: {loaded[:3]}')
     os.environ['FACTORY_TESTS_CLI'] = str(factory)
-    if str(ROOT / 'tests') not in sys.path:
-        sys.path.insert(0, str(ROOT / 'tests'))
+    # Tests import their own support from tests/ and the process policy from guards/ at the root.
+    for path in (ROOT, ROOT / 'tests'):
+        if str(path) not in sys.path:
+            sys.path.insert(0, str(path))
     return {scenario: unittest.defaultTestLoader.loadTestsFromName(CASES[scenario]) for scenario in selected or CASES}
 
 

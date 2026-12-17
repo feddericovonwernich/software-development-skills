@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import textwrap
 import unittest
 
@@ -39,6 +40,27 @@ class ControlledCasesTest(unittest.TestCase):
         self.assertIn('support.cli', seen)
         self.assertIn('support.rounds', seen)
         self.assertEqual({name: path for name, path in seen.items() if path != candidate}, {})
+
+    def test_every_case_imports_outside_the_checkout(self):
+        # factory-verify loads cases in a fresh process whose working directory is not the checkout.
+        script = textwrap.dedent(f'''
+            import json, sys, unittest
+            from pathlib import Path
+            sys.path.insert(0, {str(ROOT / 'src')!r})
+            from verification import controlled
+            def flatten(suite):
+                for item in suite:
+                    yield from flatten(item) if isinstance(item, unittest.TestSuite) else [item]
+            failed = sorted(case for case, suite in controlled.load(None, Path({str(ROOT / 'src/bin/factory')!r})).items()
+                            if any(isinstance(t, unittest.loader._FailedTest) for t in flatten(suite)))
+            print(json.dumps(failed))
+        ''')
+        env = {key: value for key, value in os.environ.items() if key not in ('FACTORY_TESTS_CLI', 'PYTHONPATH')}
+        with tempfile.TemporaryDirectory() as elsewhere:
+            result = subprocess.run([sys.executable, '-B', '-c', script], capture_output=True, text=True,
+                                    timeout=60, env=env, cwd=elsewhere)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), [])
 
     def test_loading_after_fixtures_were_imported_is_refused(self):
         # This process imported support already, so its fixtures keep the checkout's factory.
