@@ -75,6 +75,8 @@ What stays with review, because no rule can decide it: whether a new rule belong
 
 One step per pull request. Moves never change behaviour; behaviour changes never move code. Each step shrinks a baseline and leaves the suite green; behavioural steps end with a live VF-001.
 
+Complete (#82, #81–#103): every step below landed, the boundary rules are strict, and VF-001 passed live on the result. Decisions that still sit inline in `cli/` move into their aggregates' models when that code is next changed, with a characterization in `tests/decisions/` when two surfaces could disagree.
+
 1. This design, the domain-model skill and an `AGENTS.md` pointer.
 2. Characterization tests in `tests/decisions/`: progress, review route, blockability, retry state. Add a family when a step reaches it, for example staged proof before review (#63) with GateRound.
 3. Ratchet guards in `guards/rules/code/boundaries.py`, with today's crossings as their baselines.
