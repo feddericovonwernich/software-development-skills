@@ -120,9 +120,13 @@ def inspect(args):
 
 def _upgrade_model():
     try:
-        return configured_models()["retryUpgradeModel"]
+        model = configured_models()["retryUpgradeModel"]
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise Failure("upgrade_not_allowed", "Cannot read the configured upgrade model") from exc
+    # An upgrade is an exact model id; the worker's lane runs it only on the harness it names (ADR-030).
+    if not isinstance(model, str):
+        raise Failure("upgrade_not_allowed", "The configured upgrade model must be one model id")
+    return model
 
 
 def record(args):

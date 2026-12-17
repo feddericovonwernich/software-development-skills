@@ -141,8 +141,9 @@ def require_same_retry(state, fields):
         raise Failure('invalid_recovery', 'Conflicting retry of a recorded decision')
 
 
-SECRET_NAMES = frozenset({'.git', '.sdlc', '.software-factory', '.omp', '.agents', '.aws', '.ssh', '.npmrc', '.netrc',
-                          '.pypirc', '.git-credentials', 'id_rsa', 'id_ed25519'})
+# `.omp` and `.claude` hold each harness's skill links and its local settings, never the product (ADR-030).
+SECRET_NAMES = frozenset({'.git', '.sdlc', '.software-factory', '.omp', '.claude', '.agents', '.aws', '.ssh', '.npmrc',
+                          '.netrc', '.pypirc', '.git-credentials', 'id_rsa', 'id_ed25519'})
 
 
 def excluded(parts):

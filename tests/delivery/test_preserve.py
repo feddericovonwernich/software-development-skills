@@ -81,8 +81,13 @@ class PreserveTest(unittest.TestCase):
         skills = self.worktree / '.omp/skills'
         skills.mkdir(parents=True)
         (skills / 'delivery').symlink_to('../../.software-factory/skills/delivery')
-        self.git('add', 'credentials.json', '.omp', cwd=self.worktree)
-        excluded.append('.omp')
+        # A Claude Code lane's skill links and local settings are never copied either (ADR-030).
+        claude = self.worktree / '.claude'
+        (claude / 'skills').mkdir(parents=True)
+        (claude / 'skills/delivery').symlink_to('../../.software-factory/skills/delivery')
+        (claude / 'settings.local.json').write_text('{"env": {"TOKEN": "secret"}}')
+        self.git('add', 'credentials.json', '.omp', '.claude', cwd=self.worktree)
+        excluded.extend(['.omp', '.claude'])
         source = self.inspect()
         snapshot = preserve(source, self.dest)
         self.assertEqual(snapshot, hashlib.sha256((self.dest / 'manifest.json').read_bytes()).hexdigest())
