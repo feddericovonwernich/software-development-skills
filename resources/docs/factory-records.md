@@ -105,10 +105,23 @@ Choose `APPROVED`, `REQUEST_CHANGES` or `BLOCKED`. The command derives the exact
 
 Use `factory_assignment_context` in a dispatched OMP worker. Producers submit Markdown and evidence with `factory_submit_outcome` or explain a blocker with `factory_report_blocker`. For early capture use `factory_capture_evidence`; pass its retained relative path in `evidence_refs`.
 
+### Observed checks
+
+`dispatch prepare --check FILE` binds a check to an implementation dispatch: `{"setup": ARGV or null, "test": ARGV, "report": {"format": "junit", "path": RELATIVE_PATH}, "timeout_seconds": N}`. The test command must name an approved test path, as an argument or `path::selector`; any report format but `junit` is refused as `unsupported_runner`. The worker runs it with `factory_run_check` (`assignment run-check DISPATCH`). The factory runs setup, then the test, in the worktree with no shell and the bound timeout per phase. It retains their output and the report, removes the report from the worktree, and writes a check receipt beside the dispatch. Receipts are numbered and never edited; a later run adds one.
+
+The Assignment decides whether the latest receipt is fresh proof, and `run-check` returns the same answer for the run it just made: `passed`, `cause`, `action` and `reason`. A checkpoint that binds a check completes only on a fresh receipt, and publication attaches its retained output to the outcome. An authored log, a copied or renamed report, a receipt of another dispatch, attempt or execution, and a repeated receipt never count. Act on `action`:
+- `run_check`: no fresh run for the current bytes, for example after a product change. Run the check again.
+- `implement`: the test command failed or the report shows failures or errors. Fix the implementation, or report `NO_PROGRESS` citing the retained output.
+- `repair_setup`: setup failed, no readable report, no test case, or every case skipped. Repair the setup or the binding, or report the impediment.
+- `restore`: the approved tests changed, or the run changed product files. Restore them; a run with ambiguous effects is never proof.
+
+A receipt has the trust of the delivery root it sits in, and the factory cannot observe effects outside the worktree.
+
 Reviewers call `factory_review_source` with a `review_sources` ID (for example `S3`) and cite `current_evidence` IDs in `factory_submit_verdict` → `evidence_refs`. IDs apply only to that dispatch; refresh context on continuation. Evidence labels identify predecessor and candidate checks by revision. RED is expected on the predecessor, not the candidate. A shared log can have both roles; supporting evidence has no designated role. Inspect the actual results before deciding. The CLI equivalents below use retained paths:
 
 ```sh
 "$F" --root "$WORKTREE" assignment context "$DISPATCH"
+"$F" --root "$WORKTREE" assignment run-check "$DISPATCH"   # only when the dispatch binds a check
 "$F" --root "$WORKTREE" assignment complete "$DISPATCH" --body result.md --evidence check-output.txt
 # Instead of completion when blocked:
 "$F" --root "$WORKTREE" assignment block "$DISPATCH" --body blocker.md

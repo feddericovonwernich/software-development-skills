@@ -37,7 +37,7 @@ Everything between a ready ticket and its closure. Its aggregates, in dependency
 5. **Schedule**: the factory-level ownership lock and the eligibility of tickets to run side by side.
 
 ### Runtime (adapters)
-Herdr panes and agents, Git, OMP session upgrades and telemetry. Observations go in, effects come out.
+Herdr panes and agents, Git, OMP session upgrades, telemetry and the processes of a bound check (`_process.py`). Observations go in, effects come out.
 
 ### Native tools and scripts
 The OMP extension (`src/extensions/factory-trace/`) and the bash scripts are clients of the CLI. They pass context in and act on what the CLI returns. The CLI returns everything they would otherwise compute: seat and model, lane, record paths, review series and pair ids. Hot paths that do not call the CLI (the write guard, the continuity watcher, retirement) take workflow names, such as lanes, roles, components, dispositions, verdicts and record names, from `vocabulary.ts`, which reads `vocabulary.json` as `factory vocabulary` generates it from the owners ([ADR-007](../adr/ADR-007-native-vocabulary-is-generated.md)). Native code keeps only transport, last-moment target checks (the target changed under me) and presentation. One TypeScript client module spawns the CLI.

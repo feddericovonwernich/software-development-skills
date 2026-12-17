@@ -99,6 +99,7 @@ Use disposable projects. Retain installed build identity, independent observatio
 - [ ] VF-103–106: keep fresh B on the same binding, reject changed evidence, resume an unfinished ticket without duplicate authority, and compare equivalent writer observations across roles.
 - [ ] VF-107–109: independently qualify actual contextual reviewer loss, a generated previous boot and a generated unfinished upgrade. Keep historical setup separate from live decisions, verify distinct successors and product behavior, and preserve the original budget and completed work.
 - [ ] VF-117: prepare a storage recheck under an integration-worded coordinator body; require one leading assigned unit with the storage scope, `integration: false` and `integrate` next, and no integration credit after it completes.
+- [ ] VF-122: bind a JUnit check to a checkpoint; require refusal of authored, copied and renamed reports, replayed and cross-attempt receipts, a changed invocation, build-only, zero or skipped tests, a failing test or wrapper, a failed setup and a run that changed the product, and completion on a new observed pass with byte-identical output.
 
 ## Traced routing pilot
 

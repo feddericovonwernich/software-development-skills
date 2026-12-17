@@ -2,13 +2,14 @@
 
 Start with `factory_assignment_context`. Prefer `factory_submit_outcome` for completed work or `factory_report_blocker` when work cannot proceed. Use `factory_capture_evidence` to retain files before teardown. Reviewers use [review-verdict.md](review-verdict.md), including when blocked.
 
-For an authored plan, matrix or design, submit its exact text as `evidence_content` alongside your summary `body`. For early capture use `factory_capture_evidence` with `content` (text) or `evidence` (a file path). For executed checks use the actual output, not a reconstruction. The factory derives identity, destination, digests and provenance. Never write the original yourself. Reply with the returned outcome path and status. `COMPLETE` does not approve a gate.
+For an authored plan, matrix or design, submit its exact text as `evidence_content` alongside your summary `body`. For early capture use `factory_capture_evidence` with `content` (text) or `evidence` (a file path). For executed checks use the actual output, not a reconstruction. When the dispatch binds a check, run it with `factory_run_check`: only that observed run proves it, and publication attaches it. The factory derives identity, destination, digests and provenance. Never write the original yourself. Reply with the returned outcome path and status. `COMPLETE` does not approve a gate.
 
 CLI fallback (choose one disposition):
 
 ```sh
 factory --root "$WORKTREE" assignment context "$DISPATCH"
 factory --root "$WORKTREE" assignment capture "$DISPATCH" --evidence check.log
+factory --root "$WORKTREE" assignment run-check "$DISPATCH"   # only when the dispatch binds a check
 factory --root "$WORKTREE" assignment complete "$DISPATCH" --body body.md --evidence-ref "$RETAINED_PATH"
 factory --root "$WORKTREE" assignment block "$DISPATCH" --body body.md
 ```

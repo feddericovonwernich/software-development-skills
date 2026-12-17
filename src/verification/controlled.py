@@ -51,6 +51,7 @@ CASES = {
     'VF-056': _RESET + 'restart',
     'VF-057': _RESET + 'decision',
     'VF-117': 'delivery.test_assigned_unit.AssignedUnitTest.test_vf117',
+    'VF-122': 'delivery.test_observed_check.ObservedCheckTest',
     'VF-112': 'delivery.test_review_route.ImpossibleDispatchTest.test_vf112',
     'VF-113': 'delivery.test_review_route.SettlementTest',
     'VF-114': 'delivery.test_review_preflight.StagedFieldPreflightTest',

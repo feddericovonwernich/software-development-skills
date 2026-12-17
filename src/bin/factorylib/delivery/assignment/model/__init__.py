@@ -50,6 +50,9 @@ from .continuity import (
     require_delivery_authority, require_interrupted, require_original_approvals, require_reconciled_owner, unattributed,
     unpublished_worker,
 )
+from .checks import (
+    CHECK_FORMATS, RUN_CHECK, bound_tests, check_binding, check_receipt_proof, digest_of, junit_summary, named_tests,
+)
 from .feedback import FEEDBACK_FIELDS, authorized_assignments, entry_ids, feedback_entries, sanitized
 from .workspace import (
     RUN_EVIDENCE, checkpoint_violations, delivery_violations, in_scope, is_run_evidence, planning_violations,
