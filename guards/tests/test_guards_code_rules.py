@@ -392,7 +392,6 @@ class FileSizeTest(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (self.root / 'src/bin').mkdir(parents=True)
         (self.root / 'tests').mkdir()
-        self.enterContext(unittest.mock.patch.object(size, 'BASELINE', {'tests/test_big.py': 600}))
 
     def messages(self):
         return [(Path(p).relative_to(self.root).as_posix(), m.split(':')[0])
@@ -401,24 +400,14 @@ class FileSizeTest(unittest.TestCase):
     def write(self, name, lines):
         (self.root / name).write_text('x = 1\n' * lines)
 
-    def test_a_new_file_may_not_pass_the_limit(self):
-        self.write('tests/test_big.py', 600)
+    def test_no_file_may_pass_the_limit(self):
         self.write('src/bin/factory-new', size.LIMIT)  # scripts count; at the limit is fine
+        self.write('tests/test_big.py', size.LIMIT + 1)
         self.write('src/new.ts', size.LIMIT + 1)
-        self.assertEqual(self.messages(), [('src/new.ts', f'{size.LIMIT + 1} lines, over {size.LIMIT}')])
-
-    def test_a_baseline_only_shrinks(self):
-        self.write('tests/test_big.py', 601)
-        self.assertEqual(self.messages(), [('tests/test_big.py', '601 lines, over 600')])
-        self.write('tests/test_big.py', 550)
-        self.assertEqual(self.messages(), [('tests/test_big.py', 'now 550 lines')])
-        self.write('tests/test_big.py', 400)
-        self.assertEqual(self.messages(), [('tests/test_big.py', 'now 400 lines, within the limit')])
-        (self.root / 'tests/test_big.py').unlink()
-        self.assertEqual(self.messages(), [('guards/rules/code/size.py', 'BASELINE lists tests/test_big.py, which no longer exists')])
+        self.assertEqual(self.messages(), [('src/new.ts', f'{size.LIMIT + 1} lines, over {size.LIMIT}'),
+                                           ('tests/test_big.py', f'{size.LIMIT + 1} lines, over {size.LIMIT}')])
 
     def test_dependencies_and_caches_are_not_counted(self):
         (self.root / 'src/node_modules').mkdir()
         self.write('src/node_modules/vendor.ts', size.LIMIT * 3)
-        self.write('tests/test_big.py', 600)
         self.assertEqual(self.messages(), [])
