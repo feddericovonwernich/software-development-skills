@@ -97,7 +97,7 @@ class LauncherTest(unittest.TestCase):
         lanes = self.runtime / 'software-factory-lanes'
         self.assertEqual(argv, [
             '--model', 'claude-opus-5-5', '--settings', f'{lanes}/{session}.settings.json',
-            f'--mcp-config={lanes}/{session}.mcp.json', '--strict-mcp-config', '--setting-sources', 'project',
+            f'--mcp-config={lanes}/{session}.mcp.json', '--strict-mcp-config', '--setting-sources', 'project', '--no-chrome',
             '--tools=Read,Write,Edit,MultiEdit,NotebookEdit,Bash,Glob,Grep,AskUserQuestion,TodoWrite,Agent,Task,WebSearch,WebFetch,Skill',
             '--allowedTools=Read,Write,Edit,MultiEdit,NotebookEdit,Bash,Glob,Grep,AskUserQuestion,TodoWrite,Agent,Task,WebSearch,WebFetch,Skill,mcp__factory',
             '--permission-mode', 'dontAsk', '--session-id', session, '--append-system-prompt=Use the skill.'])

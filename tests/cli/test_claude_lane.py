@@ -43,8 +43,9 @@ class ClaudeLaneTest(unittest.TestCase):
                                      permission_mode='dontAsk'))
         settings = json.loads(documents['settings'])
         # The lane keeps no auto-memory of its own (ADR-030).
-        self.assertEqual(sorted(settings), ['autoMemoryEnabled', 'hooks'])
+        self.assertEqual(sorted(settings), ['autoMemoryEnabled', 'enabledPlugins', 'hooks'])
         self.assertIs(settings['autoMemoryEnabled'], False)
+        self.assertEqual(settings['enabledPlugins'], {'cc-plugin-easel@builtin': False})
         self.assertEqual(sorted(settings['hooks']), EVENTS)
         for event, groups in settings['hooks'].items():
             group, = groups

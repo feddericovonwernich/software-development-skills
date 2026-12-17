@@ -50,6 +50,9 @@ FRESH_FACTORY_TOOLS = ('factory_assignment_context', 'factory_review_source', 'f
 # A lane is unattended, so it never asks for a permission: what its allow rules name runs, anything else is
 # refused, and the factory's PreToolUse guard still denies within that.
 PERMISSION_MODE = 'dontAsk'
+# Claude Code's built-in plugins load under every setting source. The one that brings tools of its own is turned
+# off, as is Claude in Chrome (`--no-chrome`), so a lane sees only its built-ins and the factory's tools.
+DISABLED_PLUGINS = ('cc-plugin-easel@builtin',)
 
 
 def lane(directory, session, extension, bun, *, fresh_review=False):
@@ -57,8 +60,8 @@ def lane(directory, session, extension, bun, *, fresh_review=False):
 
     `directory` is the lane's private directory, `extension` the factory-trace package and `bun` the runtime.
     Returns `{socket, receipt, settings, mcp_config, tools, allowed_tools, permission_mode}` and the
-    `{settings, mcp_config}` JSON documents: the settings hold only the factory's hooks and turn auto-memory
-    off, and the MCP configuration holds only its lane host. A fresh reviewer's host registers only its
+    `{settings, mcp_config}` JSON documents: the settings hold only the factory's hooks, turn auto-memory
+    off and turn off the built-in plugin that brings tools, and the MCP configuration holds only its lane host. A fresh reviewer's host registers only its
     three factory tools, so the startup check sees exactly what the lane can call.
     """
     base = Path(directory) / session
@@ -74,7 +77,8 @@ def lane(directory, session, extension, bun, *, fresh_review=False):
     server = {'type': 'stdio', 'command': bun, 'args': [
         str(Path(extension) / 'claude/mcp.ts'), '--socket', paths['socket'], '--receipt', paths['receipt'],
         '--server', LANE_SERVER, '--stop-blocks', str(_STOP_BLOCKS), '--wake', 'pane', *exposed], 'env': {}}
-    documents = dict(settings={'hooks': hooks, 'autoMemoryEnabled': False},
+    plugins = {name: False for name in DISABLED_PLUGINS}
+    documents = dict(settings={'hooks': hooks, 'autoMemoryEnabled': False, 'enabledPlugins': plugins},
                      mcp_config={'mcpServers': {LANE_SERVER: server}})
     return paths, {name: json.dumps(document, indent=2, sort_keys=True) + '\n' for name, document in documents.items()}
 

@@ -135,9 +135,9 @@ settings=$(option settings) && mcp=$(option mcp_config) && tools=$(option tools)
 
 # Isolation: only the project's own settings source loads (its .claude/skills, where the installer links the
 # factory skills), never the user's or the local one, and only the lane's MCP server. Claude Code restores none
-# of these options on resume, so every launch passes them all.
+# of these options on resume; Claude in Chrome stays off, so every launch passes them all.
 launch=(--model "$model" --settings "$settings" "--mcp-config=$mcp" --strict-mcp-config --setting-sources project
-    "--tools=$tools" "--allowedTools=$allowed" --permission-mode "$permission")
+    --no-chrome "--tools=$tools" "--allowedTools=$allowed" --permission-mode "$permission")
 if [[ -n $resume ]]; then launch+=(--resume "$session"); else launch+=(--session-id "$session"); fi
 # Installed skills must be discoverable from ticket worktrees as well as the project: add the project, whose
 # .claude/skills the installer manages.
