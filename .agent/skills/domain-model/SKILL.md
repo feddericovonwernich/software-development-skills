@@ -18,7 +18,7 @@ The factory's bugs come mostly from one shape: a workflow decision computed in s
 ## Where things go
 
 - **A new record or field**: in the owning aggregate's `records.py`, parsed into a typed record. Historical formats are translated there. Nothing else opens the file.
-- **A new rule**: a decision in the owner's `model.py`, pure, returning one value that carries the action, reason and anything consumers need. Consumers call it and act on the answer; they do not re-check it with a rule of their own.
+- **A new rule**: a decision in the owner's `model.py`, pure (the `pure-models` rule refuses I/O there), returning one value that carries the action, reason and anything consumers need. Consumers call it and act on the answer; they do not re-check it with a rule of their own.
 - **A new CLI command**: a thin module in `cli/` that loads aggregates, gathers observations through adapters, asks for a decision and carries it out.
 - **Something Herdr, Git or OMP must do or report**: an adapter in `runtime/`, called from the application layer. Adapters observe and act; they never decide workflow.
 - **Something the extension or a bash script needs to know**: make the CLI return it. Native code never routes seats, maps lanes, builds record paths, computes ids or re-validates a CLI answer.

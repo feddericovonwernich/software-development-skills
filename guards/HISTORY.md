@@ -220,6 +220,13 @@ Each entry gives:
 - **Incident:** before #82, `handoffs/`, `review/`, `recovery/` and `integrations/` were lifecycle stages that each imported the others. The migration dissolved them into the aggregates, `cli/` and `runtime/`; this keeps a new stage package from starting the same tangle.
 - **Comply:** put the module in an aggregate (`delivery/<aggregate>/`, `planning/`), in `cli/` or in `runtime/`. A genuinely new package is a design change: add it to the architecture document and to `RANKS` in `guards/rules/code/boundaries.py` first.
 
+### pure-models
+- **Scope:** code
+- **Added:** #106, 2026-12-17
+- **Prevents:** an aggregate's `model.py` that reads or writes files, runs processes, asks the clock, or imports records, `runtime/` or `cli/`.
+- **Incident:** before #82 the factory's decisions were interleaved with the reads and writes around them in each command, so two commands answering the same question each re-derived it from their own reads and drifted (#71, #63). A model that only takes values in and returns decisions can be called by every command and characterized in `tests/decisions/` without fixtures.
+- **Comply:** read records through the aggregate's repository (`records.py`) and observations through `runtime/` in the command, then pass the values to the model. Return the decision; let the command write it.
+
 ## Retired
 
 None yet.
