@@ -23,7 +23,8 @@ from .._records import publish
 from ..core import Failure, component
 from ..delivery.schedule import parse_owner, require_owner_shape
 from ..delivery.ticket import (
-    delivery_state, effects_unknown, offers_wakes, ticket_claim, ticket_handoff_state, ticket_state,
+    delivery_next, delivery_state, effects_unknown, offers_wakes, read_brief, ticket_claim, ticket_handoff_state,
+    ticket_state,
 )
 from ..delivery.gate import read_round
 from .dispatch import _claim
@@ -193,7 +194,25 @@ def _delivery(opened, snapshot, coordinator, pending=(), *, ticket_attempt=None,
             worker = pending_workers[0]
             if worker['state'] == 'interrupted' and not os.path.lexists(worker['dispatch'] + '.continuity.retirement.json'):
                 worker['wake'] = _exit_binding(worker['dispatch'], worker['outcome'])
+    if state in ('idle', 'attention'):
+        data['next'] = _next(opened, workers, state)
     return dict(data, state=state)
+
+
+def _next(opened, workers, state):
+    """The next action of an idle delivery, or of one that needs attention: what objective inspect projects."""
+    worker = next((w for w in workers if w.get('action')), None) if state == 'attention' else None
+    if worker:
+        return dict(action=worker['action'], actor='coordinator', canBlock=False,
+                    reason=worker.get('reason') or f"Reconcile assignment {worker['dispatch']}", command=None)
+    from . import objective
+    from ._review_status import reviews
+    try:
+        brief, _ = read_brief(Path(opened['ticket_run']))
+        return delivery_next(objective.project(opened, brief), reviews(opened, brief))
+    except (Failure, OSError, ValueError, KeyError, TypeError) as exc:
+        return dict(action='inspect', actor='coordinator', canBlock=False, reason=str(exc),
+                    command=['objective', 'inspect', opened['record']])
 
 
 def _ticket(snapshot, scope, entry, *, review_approvals=None):

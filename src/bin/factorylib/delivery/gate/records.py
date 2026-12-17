@@ -4,8 +4,10 @@ For now each reader returns what its callers parsed before (a frontmatter mappin
 decoded JSON); typed records come with the GateRound aggregate.
 """
 import json
+import os
+from pathlib import Path
 
-from ...core import load_note
+from ...core import Failure, load_note
 
 
 def read_round(path, *, raw=None):
@@ -31,3 +33,29 @@ def parse_review_approval(raw):
 def parse_contextual_record(raw, *, object_pairs_hook):
     """An original of a contextual review series (host acknowledgment, launch claim or settlement), from its bytes."""
     return json.loads(raw, object_pairs_hook=object_pairs_hook)
+
+
+def disposition_path(outcome):
+    """Where the disposition of a rejecting verdict is kept: beside its original (ADR-017)."""
+    return Path(str(outcome) + '.disposition.json')
+
+
+def read_disposition(outcome):
+    """The recorded disposition of the verdict at outcome, or None. A record is immutable once written."""
+    path = disposition_path(outcome)
+    if not os.path.lexists(path):
+        return None
+    if path.is_symlink() or not path.is_file():
+        raise Failure('invalid_disposition', 'Unsafe disposition record')
+    try:
+        record = json.loads(path.read_bytes())
+    except (UnicodeError, ValueError) as exc:
+        raise Failure('invalid_disposition', 'Malformed disposition record') from exc
+    if not isinstance(record, dict) or not isinstance(record.get('disposition'), str):
+        raise Failure('invalid_disposition', 'Malformed disposition record')
+    return record
+
+
+def render_disposition(record):
+    """The bytes of a disposition record."""
+    return json.dumps(record, sort_keys=True, separators=(',', ':'), ensure_ascii=False)

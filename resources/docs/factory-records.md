@@ -152,11 +152,31 @@ No path grants authority over protected inputs. Each step depends on all earlier
 
 ### Pending reviews
 
-`objective inspect RECORD` lists under `reviews` one entry for each gate decision whose latest review round is not approved. Each entry carries the seats and their verdicts, the approval, the staged proof `preflight`, the review `prerequisite` with its `retry` state, the contextual `route` and `next = {action, actor, canBlock, reason, command}`. Act on `next`; its `command` is the CLI call, with placeholders for what you decide, such as the writer.
+`objective inspect RECORD` lists under `reviews` one entry for each gate decision whose latest review round is not approved. Each entry carries the seats and their verdicts, the approval, the staged proof `preflight`, the review `prerequisite` with its `retry` state, the `disposition` of a rejection, the contextual `route` and `next = {action, actor, canBlock, reason, command}`. Act on `next`; its `command` is the CLI call, with placeholders for what you decide, such as the writer. `continuity delivery RECORD` reports the same `next` when the delivery is idle. `block-ticket` refuses while a review's or an objective's next action does not permit blocking, and names each one.
 
 The review prerequisite is the one the reviewers are dispatched under. A producer's exhausted or halted budget does not hold the review, and the review's budget does not hold the producer. Use `retry inspect RECORD PREREQUISITE` to see what a budget governs.
 
 A reviewer's packet ends with the obligations of its gate: what the decision weighs now and what belongs to a later gate. The designated technical artifact is labelled by its role and digest. The same bytes retained by an earlier round are the same artifact.
+
+### Dispose of a rejecting verdict
+
+A rejecting verdict stands; you record what it is about, once, beside it:
+
+```bash
+factory --root WORKTREE review dispose ROUND --assignment ID --attempt N --disposition DISPOSITION --reason TEXT [--finding REF]... [--question PATH]
+```
+
+| Disposition | When | `next` |
+|---|---|---|
+| `disputed_timing`, `disputed_scope` | the finding belongs to another gate or scope, on unchanged inputs | `rereview` on the same binding; with the original A live, `open_round` with A and a fresh B |
+| `artifact_defect` | the artifact needs a real correction | `correct`: route the original findings to the author or fixer, then a new binding and both reviews |
+| `incomplete_binding` | the binding lacks retained inputs the decision needs | `rebind` in a new round; never copy or invent evidence |
+| `missing_publication` | an original was not published | `reconcile` |
+| `external_hold` | an authority or owner decision holds it; `--question` links the recorded question | `ask` or `hold`, for the owner; the ticket may be blocked with the decision |
+
+Without a disposition the rejection's `next` is `triage`, which does not permit blocking. A historical rejection without one shows the same, and closure and `gate check` never require one. Recording the same disposition again returns it; a different one is refused with `original_mismatch`.
+
+A dispute is answered once. When the same artifact and binding are rejected again after a dispute, `next` is `adjudicate`: the owner decides, and you block with that decision. `dispatch prepare`, `dispatch reserve` and `review resolve` refuse another reviewer for it with `dispute_bound`. A corrected artifact, with a new digest, is a new decision.
 
 ### Recover a contextual review
 

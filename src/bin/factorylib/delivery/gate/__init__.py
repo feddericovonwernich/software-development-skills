@@ -28,5 +28,10 @@ from .model import (
 from .records import (
     parse_binding_manifest, parse_contextual_record, parse_review_approval, parse_review_request, read_round,
 )
+from .records import disposition_path, read_disposition, render_disposition
 from .model import CAUSES, contextual_recommendation, impossible_contextual, ledger_facts
 from .model import SEAT_STATES, obligations_footer, review_obligations, review_status
+from .model import (
+    DISPOSITIONS, DISPUTED, DISPUTE_BOUND, REJECTING, change_requested, check_disposition, check_dispute_bound,
+    current_disposition, dispute_bound_reached, dispute_count, equivalence_key, rejection_route,
+)

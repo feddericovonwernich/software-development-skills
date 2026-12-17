@@ -434,28 +434,3 @@ def objective_decision(attempts, state, *, holds, current_children, current_part
 def close_objectives(objectives):
     """A closed ticket's objectives: nothing is left to do until a new round reopens it (ADR-008)."""
     return [dict(o, actions=[], canBlock=False) for o in objectives]
-
-
-def check_blockable(objectives, holds, reviews, decision=None):
-    """Refuse to block the ticket unless every objective and review recovery has reached a safe stop.
-
-    reviews() lists the review recovery actions; a block that rests on them or on an objective's
-    escalation must name the missing decision.
-    """
-    if effects_unknown(holds):
-        return  # ADR-005: a safe stop; the hold itself records why.
-    reviews = reviews()
-    if reviews:
-        for review in reviews:
-            if not review['canBlock']:
-                target = review.get('dispatch') or review['round']
-                raise Failure('review_recovery', f"Review {target}: {review['action']}: {review['reason']}")
-        if not isinstance(decision, str) or not decision.strip():
-            raise Failure('decision_required', 'Name the pending reviewer inactivity decision with --decision')
-        return
-    if any(o['canBlock'] for o in objectives):
-        if not isinstance(decision, str) or not decision.strip():
-            raise Failure('decision_required', 'Name the missing decision or condition for safe resumption with --decision')
-        return
-    if any(o['actions'] != ['review'] for o in objectives):
-        raise Failure('recovery_required', 'Worker stop is not ticket blockage; inspect objective actions and pursue safe recovery')

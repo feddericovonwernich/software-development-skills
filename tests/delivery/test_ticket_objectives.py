@@ -220,12 +220,28 @@ class ObjectiveTest(unittest.TestCase):
 
     def test_blockability(self):
         block = model.check_blockable
+
+        def review(can_block, rejected=('fresh-b',), **status):
+            step = dict(action='a', actor='coordinator', canBlock=can_block, reason='x', command=None)
+            return dict(gate='code', scope='ticket', round='r', rejected=list(rejected), next=step, **status)
+
         block([], [{'state': 'unknown'}], never)
-        refuses(self, 'review_recovery', block, [], [], lambda: [dict(canBlock=False, round='r', action='a', reason='x')])
-        refuses(self, 'decision_required', block, [], [], lambda: [dict(canBlock=True)])
-        block([], [], lambda: [dict(canBlock=True)], 'owner decides')
-        refuses(self, 'decision_required', block, [dict(canBlock=True, actions=['exhausted'])], [], lambda: [], ' ')
-        refuses(self, 'recovery_required', block, [dict(canBlock=False, actions=['repair'])], [], lambda: [])
+        refuses(self, 'review_recovery', block, [], [], lambda: [review(False)])
+        refuses(self, 'decision_required', block, [], [], lambda: [review(True)])
+        block([], [], lambda: [review(True)], 'owner decides')
+        # A review waiting for its seats is not a blocker; an untriaged rejection is, except for a closure report.
+        block([], [], lambda: [review(False, rejected=())])
+        block([], [], lambda: [review(False, disposition=None)], closure=True)
+        # The refusal names every row that does not permit blocking, with its action.
+        try:
+            block([dict(canBlock=False, actions=['repair'], prerequisite='p')], [], lambda: [review(False)], 'x')
+        except Exception as exc:
+            self.assertEqual((exc.code, [(r['kind'], r['action']) for r in exc.details['rows']]),
+                             ('review_recovery', [('review', 'a'), ('objective', 'repair')]))
+        else:
+            self.fail('Expected a refusal')
+        refuses(self, 'decision_required', block, [dict(canBlock=True, actions=['exhausted'], prerequisite='p')], [], lambda: [], ' ')
+        refuses(self, 'recovery_required', block, [dict(canBlock=False, actions=['repair'], prerequisite='p')], [], lambda: [])
         block([dict(canBlock=False, actions=['review'])], [], lambda: [])
         self.assertEqual(model.close_objectives([dict(actions=['review'], canBlock=True, gate='code')]),
                          [dict(actions=[], canBlock=False, gate='code')])

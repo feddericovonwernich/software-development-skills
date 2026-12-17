@@ -10,13 +10,14 @@ from .reports import (
     require_owner_attempt, require_owner_ticket, ticket_owner,
 )
 from .objectives import (
-    admit_recovery, check_blockable, check_continuation, check_plan_request, checkpoint_fields, close_objectives,
+    admit_recovery, check_continuation, check_plan_request, checkpoint_fields, close_objectives,
     current_children, decomposition_reserved, evidenced, exhaustion_demonstrated, implementation_objective,
     launched_history, milestone_plans, next_milestone, next_step, objective_decision, recheck_after,
     registered_plan, require_integration, require_same_prerequisite, require_unplanned, select_checkpoint, survives,
     validate_steps,
 )
 from .units import assignment_brief, dispatch_body
+from .blockage import bears_on_blockage, blockage_rows, check_blockable, delivery_next
 from .holds import (
     effects_unknown, hold_effects, hold_evidence_path, hold_resolution, project_holds, require_hold_authorization,
     require_new_hold, validate_hold_events,

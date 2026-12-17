@@ -44,6 +44,8 @@ from .model import (
     upgrade_held, upgrade_hold, upgrade_receipt, upgrade_reservation,
     # Assigned units
     assignment_brief, dispatch_body,
+    # Blockage
+    bears_on_blockage, blockage_rows, delivery_next,
 )
 from .records import (
     parse_archive_manifest, parse_closure_manifest, parse_coordination_event, parse_legacy_receipt,

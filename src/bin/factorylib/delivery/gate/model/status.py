@@ -5,6 +5,7 @@ approval (ADR-011), the staged proof preflight (ADR-018), the contextual route (
 of the prerequisite its reviewers are dispatched under. A command gathers them; every surface asks this.
 """
 from ...assignment import REVIEW_SEATS
+from .dispositions import rejection_route
 
 # What a reviewer decides now, and what belongs to a later decision, by gate.
 _NOW = {
@@ -106,8 +107,8 @@ def review_status(facts):
     facts: record, round (its path), number, gate, scope, mode, binding; seats, each required role's latest
     assignment with its state and accepted verdict; approval (approved, failure); preflight (ready,
     findings, or error); prerequisite, the review prerequisite of its reviewers, and retry, its budget;
-    route, the contextual recommendation for this round; rejection, the route of its current rejection
-    (ADR-017); effects_unknown. Returns the facts with next = {action, actor, canBlock, reason, command}.
+    route, the contextual recommendation for this round; rejection, rejection_route's answer for its
+    current rejection (ADR-017); effects_unknown. Returns the facts with next = {action, actor, canBlock, reason, command}.
     """
     record, link = facts['record'], facts['round']
     retry = facts.get('retry')
@@ -120,9 +121,9 @@ def review_status(facts):
         step = _next('reconcile', 'coordinator', f'The review prerequisite {prerequisite} has an ambiguous attempt.',
                      ['retry', 'inspect', record, prerequisite])
     elif _rejected(facts):
-        step = facts.get('rejection') or _next(
-            'triage', 'coordinator', 'Record the disposition of the rejecting verdict with review dispose.',
-            ['review', 'dispose', link])
+        # ADR-017: the route of the current rejection; without its facts, an untriaged one.
+        step = facts.get('rejection') or rejection_route(None, dict(record=record, round=link, roles=_rejected(facts),
+                                                                    disputes=0))
     elif facts['preflight'].get('ready') is None:
         error = facts['preflight'].get('error', {})
         step = _next('reconcile', 'coordinator', f"Cannot check the staged proof: {error.get('message', 'unknown')}",

@@ -136,6 +136,9 @@ def prepare(args):
         require_new_assignment(assignments, args.assignment, args.role, args.attempt)
         from ._review_recovery import admit_preparation
         admit_preparation(opened, brief, fields, args)  # ADR-019: refuse a contextual dispatch no route admits.
+        if args.role in _REVIEWERS:
+            from ._review_status import admit_review
+            admit_review(opened, brief, fields)  # ADR-017: a repeated dispute is adjudicated, not reviewed again.
         metadata = {key: fields[key] for key in ('record', 'run', 'ticket', 'gate', 'scope', 'round',
                                                   'decision', 'binding', 'mode')}
         metadata.update(role=args.role, writer=args.writer, assignment=args.assignment,
@@ -374,6 +377,9 @@ def inspect(args):
             else:
                 digest = item['sha256']
         reservation = {}
+        if args.reserve and role in _REVIEWERS:
+            from ._review_status import admit_review
+            admit_review(opened, brief, ledger)
         if args.reserve and role == 'contextual-a':
             from ._review_recovery import require_launch
             decision = require_launch(opened, str(path))

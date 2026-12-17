@@ -17,8 +17,8 @@ class ClosureDependencyTest(ClosureFixture):
         prepare = ('dispatch', 'prepare', code['path'], 'fresh-b', '--writer', 'reader', '--assignment', 'review',
                    '--prerequisite', 'read-code', '--attempt', '1', '--body', self.root / 'body.md')
         pending = self.factory(*prepare)
-        def retry(key, state):
-            self.factory('retry', 'record', self.record, key, '--assignment', 'author-1',
+        def retry(key, state, assignment='author-1'):
+            self.factory('retry', 'record', self.record, key, '--assignment', assignment,
                          '--attempt', '1', '--disposition', state)
         retry('test-matrix', 'unknown')
         self.gate(tests, 1)
@@ -32,14 +32,15 @@ class ClosureDependencyTest(ClosureFixture):
         retry('implement', 'unknown')
         self.factory(*reserve, status=1, violation='invalid_gate')
         retry('implement', 'resolved')
-        retry('unrelated', 'unknown')
+        # ADR-017: author-1 is dispatched under other prerequisites, so an unrelated record names its own attempt.
+        retry('unrelated', 'unknown', 'unrelated-1')
         self.factory(*reserve)
         self.factory('dispatch', 'settle', pending['dispatch'], '--authorized', '--reason', 'Reader exited')
         current = self.bound_review('code', 'ticket', 5, 'full', self.final[0], self.originals['code', 'ticket'])
         self.approve_round(current, self.final[1], reserve=True)
         code.update(path=str(current), binding=metadata(current)['binding'], manifest=metadata(current)['manifest'])
         self.gate(code, 1)
-        retry('unrelated', 'resolved')
+        retry('unrelated', 'resolved', 'unrelated-1')
         self.gate(code)
         self.check('full', [architecture, tests, code])
 

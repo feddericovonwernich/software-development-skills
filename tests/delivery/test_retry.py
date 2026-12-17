@@ -64,6 +64,7 @@ class FactoryRetryTest(unittest.TestCase):
         self.attempt(4, 'resolved', '--actual-model', 'local/smaller', status=1, violation='actual_model_mismatch')
         self.attempt(4, 'resolved', '--actual-model', UPGRADE, '--reason', 'Restored the immutable test')
         resumed = self.inspect()
+        self.assertEqual((resumed.pop('lanes'), resumed.pop('governs')), (['author'], [dict(gate='architecture', scope='ticket')]))
         self.assertEqual(resumed, project(self.delivery, 'compile'))
         self.assertEqual((resumed['historicalUpgrades'], resumed['totalStalls'], resumed['retainedModel']),
                          (1, 2, UPGRADE))

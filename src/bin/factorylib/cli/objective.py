@@ -257,9 +257,11 @@ def review_routes(opened, brief):
             yield link, dict(decision, dispatch=seat['dispatch'], canBlock=decision['action'] == 'request_decision')
 
 
-def require_blockable(opened, brief, decision=None):
+def require_blockable(opened, brief, decision=None, *, closure=False):
+    """May the ticket be blocked? A closure report never requires a rejection's disposition (ADR-017)."""
+    from ._review_status import reviews
     check_blockable(project(opened, brief), holds_at(Path(opened['delivery_root'])),
-                    lambda: list(review_actions(opened, brief)), decision)
+                    lambda: reviews(opened, brief), decision, closure=closure)
 
 
 def inspect(args):

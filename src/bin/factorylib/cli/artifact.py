@@ -146,7 +146,7 @@ def _publish_report(opened, relative, fields, body):
     check_report_fields(fields, index)
     if fields['status'] == 'BLOCKED':
         from .objective import require_blockable
-        require_blockable(opened, index, fields.get('decision'))
+        require_blockable(opened, index, fields.get('decision'), closure=True)
     current_report(opened, index, publishing=True)
     links = index.setdefault('reports', [])
     if fields.get('writer') != ticket_owner(index):

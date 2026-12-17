@@ -2,6 +2,7 @@
 import re
 
 from ...core import Failure
+from ..assignment import REVIEW_LANES
 
 STALL_LIMIT = 2
 DISPOSITIONS = ("stalled", "resolved", "upgraded", "retained", "unknown", "strategy")
@@ -152,6 +153,43 @@ def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, 
             fields.update(objective_history=True, verified_progress=True)
         return fields
     return None
+
+
+RESERVATIONS = ("upgraded", "retained", "strategy")
+
+
+def governed(registrations):
+    """What one prerequisite's budget governs: the lanes and the (gate, scope) decisions dispatched under it.
+
+    registrations are the round ledger entries registered under the prerequisite, with their gate and scope.
+    """
+    lanes = sorted({item["role"] for item in registrations})
+    decisions = []
+    for item in registrations:
+        decision = {"gate": item["gate"], "scope": item["scope"]}
+        if decision not in decisions:
+            decisions.append(decision)
+    return {"lanes": lanes, "governs": decisions}
+
+
+def check_registered(fields, registrations, dispatched):
+    """Refuse a new retry record for an attempt its prerequisite does not dispatch, or a reviewer's verdict as a stall.
+
+    registrations are the ledger entries with the record's assignment and attempt, under any prerequisite,
+    each with its role and whether its outcome was accepted; dispatched are the entries registered under
+    the record's prerequisite. An attempt dispatched under another prerequisite is refused. A settlement of a
+    prerequisite that dispatches attempts needs this one among them; a reservation precedes its dispatch.
+    A rejected review is not a producer stall (ADR-017): an accepted verdict is never stalled. New records
+    only: the ledger's history replays under its own rules (ADR-006).
+    """
+    mine = [item for item in registrations if item["prerequisite"] == fields["prerequisite"]]
+    if registrations and not mine:
+        raise Failure("retry_unregistered", "The attempt is dispatched under another prerequisite")
+    if not mine and dispatched and fields["disposition"] not in RESERVATIONS:
+        raise Failure("retry_unregistered", "Record retries only for an attempt dispatched under this prerequisite")
+    if fields["disposition"] == "stalled" and any(item["role"] in REVIEW_LANES and item["accepted"] for item in mine):
+        raise Failure("review_not_stall", "A rejected review is not a stall: record the disposition of its verdict "
+                                          "with review dispose")
 
 
 def check_record_request(attempt, disposition, reason, expected, authorizer, model, prior_model, policy,
