@@ -2,6 +2,8 @@
 
 The resolver observes the series (the original contextual host, its runtime and its settlement) and
 asks contextual_route; a dispatch for the seat is then checked against the route with admit_contextual.
+Before that, and at preparation, impossible_contextual refuses from the ledger alone a dispatch that no
+route could admit (ADR-019).
 """
 import hashlib
 import json
@@ -33,22 +35,83 @@ def contextual_route(previous, authority, runtime, instance):
     return dict(action='replace', writer='fresh', restart_reason='pane_lost', reason=f'Previous reviewer absent ({authority})')
 
 
+# Why a contextual dispatch cannot be admitted, and the action that would make one admissible (ADR-019).
+# A continuation of the live original needs a strictly later round and a distinct assignment (open_round);
+# a dispatch for a writer the route does not admit is settled and prepared again for the right one.
+CAUSES = ('round_order', 'assignment_reused', 'writer_mismatch', 'model_mismatch', 'host_invalidated')
+
+
+def _held(cause, required_action, reason):
+    return dict(cause=cause, required_action=required_action, reason=reason)
+
+
+def _continuation_fault(target, round_number, assignment):
+    """Why the original reviewer cannot continue in this dispatch, or None: its round, assignment or model."""
+    if target['round'] <= round_number:
+        return _held('round_order', 'open_round', f'A continuation of the original contextual reviewer needs a round '
+                     f'later than {round_number}: open the next round on the same binding with a distinct assignment, '
+                     'and fill both seats there')
+    if target['assignment'] == assignment:
+        return _held('assignment_reused', 'open_round', f'A continuation needs an assignment distinct from {assignment}')
+    if target.get('model'):
+        return _held('model_mismatch', 'continue', 'A continuation keeps the original reviewer and its model; settle '
+                     'this dispatch as never launched and continue without a retry model')
+    return None
+
+
+def ledger_facts(previous, *, names, round_number, assignment):
+    """What the contextual ledger alone says about the next assignment after `previous`, before any runtime.
+
+    previous describes the last assignment in the series (None before the first); names are its writers;
+    round_number and assignment identify it. continuable says whether any route could still continue it:
+    a retired or never-started reviewer can only be replaced.
+    """
+    if previous is None:
+        return None
+    return dict(predecessor=previous['predecessor_name'], names=sorted(names), round=round_number, assignment=assignment,
+                continuable='retirement_digest' not in previous and not previous.get('unstarted'))
+
+
+def impossible_contextual(facts, target):
+    """Why no route could ever admit this contextual dispatch, or None (ADR-019).
+
+    facts come from ledger_facts; target has the dispatch's writer, round, assignment and model. Decided from
+    the ledger alone, so `dispatch prepare` refuses only what every runtime observation would refuse: a used
+    writer that is not the original, the original when it can only be replaced, or a continuation of the
+    original in an earlier or equal round, by the same assignment, or on a retry model. A fresh writer is
+    never refused here: a replacement may admit it.
+    """
+    if facts is None or target['writer'] not in facts['names']:
+        return None
+    if target['writer'] != facts['predecessor'] or not facts['continuable']:
+        return _held('writer_mismatch', 'replace', f"Writer {target['writer']} already reviewed in this series and "
+                     'cannot continue it; prepare with a fresh contextual writer'
+                     + ('' if not facts['continuable'] else
+                        f" or, while {facts['predecessor']} is live, continue it in a later round"))
+    return _continuation_fault(target, facts['round'], facts['assignment'])
+
+
 def admit_contextual(route, target, previous, *, names, round_number, assignment, invalid):
-    """Hold a dispatch the route cannot accept: dict(action='hold', ...), or None when it may proceed.
+    """Hold a dispatch the route cannot accept: dict(action='hold', cause, required_action, reason), or None.
 
     round_number and assignment identify the previous contextual assignment; names are the writers
-    already used in the series.
+    already used in the series. Only an invalidated host is reconciled (reconcile_host); a dispatch in the
+    wrong round, assignment, writer or model is settled as never launched and prepared again.
     """
+    held = None
     if route['action'] == 'continue':
-        if invalid or target.get('model') or target['round'] <= round_number or target['assignment'] == assignment:
-            return dict(action='hold', reason='The live reviewer cannot receive this assignment; reconcile its host')
-        if target['writer'] != previous['predecessor_name']:
-            return dict(action='hold', required_action='continue', reason='Settle this dispatch as never launched '
-                        'and prepare another attempt with the original contextual writer')
+        if invalid:
+            held = _held('host_invalidated', 'reconcile_host', 'The original contextual host was invalidated; '
+                         'reconcile its host before it receives another assignment')
+        else:
+            held = _continuation_fault(target, round_number, assignment)
+        if not held and target['writer'] != previous['predecessor_name']:
+            held = _held('writer_mismatch', 'continue', 'Settle this dispatch as never launched '
+                         'and prepare another attempt with the original contextual writer')
     elif route.get('writer') == 'fresh' and target['writer'] in names:
-        return dict(action='hold', required_action='replace', reason='Settle this dispatch as never launched '
-                    'and prepare another attempt with a fresh contextual writer')
-    return None
+        held = _held('writer_mismatch', 'replace', 'Settle this dispatch as never launched '
+                     'and prepare another attempt with a fresh contextual writer')
+    return dict(action='hold', **held) if held else None
 
 
 # The routes on which a contextual reviewer may launch.
@@ -154,7 +217,8 @@ def series_decision(route, previous, refs, target, *, names, round_number, assig
     assignment identify it; refs are its session references and invalid whether its host was invalidated.
     """
     if target['dispatch'] is None:
-        return dict(route, predecessor=previous['predecessor_name'], previous_round=round_number, used_writers=sorted(names))
+        return dict(route, predecessor=previous['predecessor_name'], previous_round=round_number,
+                    previous_assignment=assignment, used_writers=sorted(names))
     held = admit_contextual(route, target, previous, names=names, round_number=round_number, assignment=assignment,
                             invalid=invalid) if route['action'] not in ('wait', 'hold') else None
     if held:
@@ -190,13 +254,22 @@ def check_launch(decision):
 
 
 def contextual_recommendation(link, fields, seat, route):
-    """The route review resolve will admit for a missing contextual verdict, as a recommendation (ADR-004)."""
+    """The route review resolve will admit for a missing contextual verdict, as a recommendation (ADR-004, ADR-019).
+
+    A live original reviewer that must reassess this round continues in the next round on the same binding,
+    with a distinct assignment and both seats (open_round); it is never retired for that.
+    """
     attempt = seat['attempt'] + 1 if seat else 1
     action = route['action']
     if action == 'continue' and fields['round'] <= route['previous_round']:
-        return dict(round=link, action='hold', canBlock=False, reason=(
-            'The original contextual reviewer is settled and live, and a continuation needs a later round. '
-            'Retire its execution to replace it on this round, or continue it in a later round.'))
+        number = route['previous_round'] + 1
+        return dict(round=link, action='open_round', canBlock=False, nextRound=number, binding=fields['binding'],
+                    writer=route['predecessor'], excludeAssignments=[route['previous_assignment']],
+                    seats=['contextual-a', 'fresh-b'], reason=(
+                        'The original contextual reviewer is settled and live, and a continuation needs a later round. '
+                        f"Create round {number} on the same binding, prepare contextual-a there with the original "
+                        f"writer {route['predecessor']} and an assignment other than {route['previous_assignment']}, "
+                        'and a fresh-b review. Do not retire the live reviewer.'))
     if action in ('start', 'replace', 'continue'):
         writer = route['predecessor'] if action == 'continue' else None
         who = (f'with the original contextual writer {writer}' if writer else

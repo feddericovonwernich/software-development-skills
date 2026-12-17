@@ -4,6 +4,8 @@
 
 Accepted
 
+Amended by ADR-019 (prepare refuses dispatches impossible under every route)
+
 ## Date
 
 2026-12-16

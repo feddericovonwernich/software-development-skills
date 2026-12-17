@@ -17,7 +17,8 @@ from .model import (
     check_launch_state, check_ledger_entry, check_settlement, check_writer_entry, check_writer_ledger, claimed,
     competing_writer, evidence_roles, lane_attempt, launch_identity, launch_view, needs_approved_inputs, needs_approved_tests,
     needs_inactive_writer, require_after_prerequisites, require_after_tests, require_assignable, require_attempt,
-    require_claimed_producer, require_complete_original, require_inactive_writer, require_never_launched,
+    never_launched_settlement, proves_never_launched, require_claimed_producer, require_complete_original,
+    require_inactive_writer, require_never_launched,
     require_new_assignment, require_on_route, require_registered_round, require_retirable, require_review_input,
     require_review_token,
     # Writer executions

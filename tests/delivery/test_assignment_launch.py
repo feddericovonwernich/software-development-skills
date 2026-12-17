@@ -94,6 +94,15 @@ class LaunchTest(ModelTest):
             with self.refused('launch_conflict', 'prior launch'):
                 model.require_never_launched(*changed)
 
+    def test_settlement_eligibility_asks_the_never_launched_rule(self):
+        observed = dict(claim=False, host=False, launch_state=None, outcome=False, receipt=False, settled=False,
+                        execution='legacy')
+        self.assertEqual(model.never_launched_settlement(observed), dict(eligible=True, observed=observed))
+        for key, value in (('claim', True), ('host', True), ('outcome', True), ('receipt', True), ('settled', True),
+                           ('launch_state', 'reserved'), ('execution', 'reserved')):
+            with self.subTest(key=key):
+                self.assertFalse(model.never_launched_settlement(dict(observed, **{key: value}))['eligible'])
+
     def test_retiring_an_unsupported_original_confirms_the_inactive_writer(self):
         self.assertFalse(model.needs_inactive_writer(True, True, None, False, None))
         self.assertFalse(model.needs_inactive_writer(False, False, SHA, False, None))

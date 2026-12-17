@@ -14,14 +14,14 @@ from .._layout import layout
 from ..delivery.gate import (
     check_contextual_dispatch, check_continuation, check_fresh_session, check_fresh_writer, check_launch,
     check_restart, check_restart_approval, check_retry_model, check_review_token, check_settlement, check_successor,
-    contextual_route, expected_reservation, fingerprint, first_route, owner_approved, parse_contextual_record,
-    series_decision, unstarted, valid_host,
+    contextual_route, expected_reservation, fingerprint, first_route, impossible_contextual,
+    ledger_facts, owner_approved, parse_contextual_record, series_decision, unstarted, valid_host,
 )
 from ..core import Failure
-from ..delivery.assignment import read_dispatch
+from ..delivery.assignment import never_launched_settlement, read_dispatch
 from ..delivery.ticket import read_brief
 from .hold import holds_at
-from .retry import dispatch_slot
+from .retry import dispatch_slot, project as retry_state
 from .round import locked
 
 
@@ -74,7 +74,7 @@ def observations(opened, view, history, *, approvals=None):
     groups = []
     try:
         entries = ((path, fields, item) for path, fields, item, _ in history)
-        _series(opened, history[-1][1], entries, groups=groups, approvals=approvals)
+        series_facts(opened, history[-1][1], entries, groups=groups, approvals=approvals)
         if not groups:
             return
         workers = {worker['dispatch']: worker for _, _, _, worker in history}
@@ -136,8 +136,14 @@ def _without_reservation(item, *, historical=False, offline=False):
     return (historical or offline and not host) and 'review_token' not in _original(claim)[0]
 
 
-def _series(opened, target, entries, *, active=False, groups=None, approvals=None):
-    """Walk the ledger, not paths supplied by a reservation. A missing link cannot start a new series."""
+def series_facts(opened, target, entries, *, active=False, groups=None, approvals=None):
+    """The series as the ledger and its retained originals record it, before any runtime observation.
+
+    Walk the ledger, not paths supplied by a reservation. A missing link cannot start a new series. Returns
+    None when the target starts the series (or when projecting groups), else the walk's state: the last
+    closed assignment (previous), its writers (names), accepted verdicts, the host and route of the
+    current session chain, its start and whether it was invalidated, and the last assignment's round and id.
+    """
     root = Path(opened['delivery_root'])
     series = fingerprint(target['run'], target['ticket'], target['gate'], target['scope'])
     directory = root / 'review-control' / series
@@ -150,7 +156,7 @@ def _series(opened, target, entries, *, active=False, groups=None, approvals=Non
         return  # No native series: retain the original historical launch observations.
     path = directory / 'start.json'
     initial = _original(path) if os.path.lexists(path) else None
-    previous = None
+    previous = host = host_digest = route = refs = start = ordinal = prior_key = None
     names, sessions, accepted = set(), set(), set()
     for link, fields, item in entries:
         dispatch = item['dispatch']
@@ -279,28 +285,54 @@ def _series(opened, target, entries, *, active=False, groups=None, approvals=Non
         prior_key = item['assignment'], item['attempt']
         prior_binding = fields['binding']
         path = following
-    if groups is not None:
-        return
-    if target['dispatch'] is None and previous is None:
-        return first_route()
+    if groups is not None or target['dispatch'] is None and previous is None:
+        return None
+    return dict(previous=previous, names=names, accepted=accepted, host=host, route=route, refs=refs, start=start,
+                invalid=start is not None and os.path.lexists(str(start) + '.invalidated'),
+                round=ordinal and ordinal[0], assignment=prior_key and prior_key[0])
+
+
+def _facts(facts):
+    """The ledger facts GateRound decides admissibility from (ADR-019)."""
+    if facts is None:
+        return None
+    return ledger_facts(facts['previous'], names=facts['names'], round_number=facts['round'],
+                        assignment=facts['assignment'])
+
+
+def _decide(opened, target, facts):
+    """The runtime part: observe the original host and decide the route for the target (or the next) dispatch."""
+    if facts is None:
+        return first_route() if target['dispatch'] is None else None
+    previous, host, refs, start = facts['previous'], facts['host'], facts['refs'], facts['start']
+    if previous is not None and target['dispatch'] is not None and not target.get('active'):
+        held = impossible_contextual(_facts(facts), target)
+        if held:
+            # No runtime observation could admit it: settle it instead of reconciling a host.
+            return dict(previous, action='hold', **held)
     if host is None:
         status, pane, refs, instance = 'unknown', None, None, None
     else:
-        status, pane = _runtime.locate(_runtime.snapshot(), route, refs, opened['worktree'])
+        status, pane = _runtime.locate(_runtime.snapshot(), facts['route'], refs, opened['worktree'])
         instance = _runtime.process(host['instance'])
-    invalid = os.path.lexists(str(start) + '.invalidated')
-    if active:
+    invalid = facts['invalid']
+    if target.get('active'):
         if (invalid or instance != 'live' or status not in (*_runtime.SETTLED, 'working')
                 or execution.state(target['dispatch']) != 'active'):
             raise Failure('review_held', 'Expected the original active contextual session')
-        return accepted
+        return facts['accepted']
     previous['pane'] = pane
     writer = previous['previous_dispatch']
     row = dict(dispatch=writer, execution_state=execution.state(writer), runtime=status, session=refs, instance=instance)
     authority = _reconcile._classifications(opened, [row], {})[writer]
     route = contextual_route(previous, authority, 'settled' if status in _runtime.SETTLED else status, instance)
-    return series_decision(route, previous, refs, target, names=names, round_number=ordinal[0],
-                           assignment=prior_key[0], invalid=invalid)
+    return series_decision(route, previous, refs, target, names=facts['names'], round_number=facts['round'],
+                           assignment=facts['assignment'], invalid=invalid)
+
+
+def _series(opened, target, entries, *, active=False, approvals=None):
+    facts = series_facts(opened, target, entries, active=active, approvals=approvals)
+    return _decide(opened, dict(target, active=active), facts)
 
 
 def next_route(opened, brief, fields):
@@ -358,11 +390,57 @@ def _resolve(opened, dispatch, check_approval):
     return decision
 
 
+def _settlement(opened, dispatch):
+    """Whether a held dispatch may be settled as never launched, and what was observed (ADR-019).
+
+    Observed from its originals, never from the runtime: a launch claim or host is ambiguous, so never eligible.
+    """
+    try:
+        _, paths, _ = launches._registered(SimpleNamespace(root=opened['worktree'], dispatch=dispatch))
+        ledger, _, _, _ = handoff._round(paths['round'], opened['worktree'])
+        item, = (row for row in ledger['assignments'] if row['dispatch'] == dispatch)
+        outcome = item['outcome']
+        observed = dict(claim=os.path.lexists(dispatch + '.launch.json'),
+                        host=os.path.lexists(dispatch + '.launch.host.json'), launch_state=item.get('launch_state'),
+                        outcome=os.path.lexists(outcome), receipt=os.path.lexists(outcome + '.receipt.json'),
+                        settled=os.path.lexists(dispatch + '.settled.md'), execution=execution.state(dispatch))
+    except (Failure, *_INVALID) as exc:
+        return dict(eligible=False, observed=dict(error=str(exc)))
+    return never_launched_settlement(observed)
+
+
 def resolve(opened, dispatch, *, check_approval=True):
     try:
-        return _resolve(opened, dispatch, check_approval)
+        decision = _resolve(opened, dispatch, check_approval)
     except (Failure, *_INVALID) as exc:
-        return dict(action='hold', reason=f'Reconcile the original contextual assignment before retrying: {exc}')
+        decision = dict(action='hold', reason=f'Reconcile the original contextual assignment before retrying: {exc}')
+    if decision['action'] == 'hold':
+        # Outside the token: settlement explains the dispatch, it does not change the route.
+        decision['settlement'] = _settlement(opened, dispatch)
+    return decision
+
+
+def admit_preparation(opened, brief, fields, args):
+    """Refuse at `dispatch prepare` a contextual dispatch that no route could admit (ADR-019).
+
+    The same ledger walk as review resolve, without the runtime: an unreconciled series, or a dispatch
+    GateRound finds impossible under every route. Other lanes, and a fresh writer, pass unchanged.
+    """
+    if args.role != 'contextual-a':
+        return
+    target = dict(run=opened['run'], ticket=opened['ticket'], gate=fields['gate'], scope=fields['scope'],
+                  round=fields['round'], attempt=float('inf'), dispatch=None)
+    try:
+        facts = series_facts(opened, target, _assignments(opened, brief, target))
+    except (Failure, *_INVALID) as exc:
+        raise Failure('review_held', f'Reconcile the contextual series before preparing: {exc}') from exc
+    if facts is None:
+        return
+    model = retry_state(Path(opened['delivery_root']), args.prerequisite)['retainedModel']
+    held = impossible_contextual(_facts(facts), dict(writer=args.writer, round=fields['round'],
+                                                     assignment=args.assignment, model=model))
+    if held:
+        raise Failure(held['cause'], f"{held['reason']} (required action: {held['required_action']})")
 
 
 def require_launch(opened, dispatch):

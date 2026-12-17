@@ -178,23 +178,26 @@ class ReviewTest(ReviewFixture):
         dispatch = prior['dispatch']
         with patch.dict(os.environ, SOFTWARE_FACTORY_EXECUTION_PROTOCOL='1'):
             launch = self.factory('dispatch', 'reserve', dispatch, '--digest', prior['sha256'])
-        self.current = self.factory('dispatch', 'prepare', review, 'contextual-a', '--assignment', 'retry',
-                                    '--writer', 'other', '--attempt', '2', '--body', self.root / 'body.md')
-        self.resolve('hold')
+        retry = ('dispatch', 'prepare', review, 'contextual-a', '--assignment', 'retry',
+                 '--writer', 'other', '--attempt', '2', '--body', self.root / 'body.md')
+        # ADR-019: the unreconciled reservation holds the series, so no other dispatch is prepared.
+        self.factory(*retry, status=1, violation='review_held')
         self.factory('execution', 'retire', dispatch, '--execution-id', launch['execution_id'], '--generation', '1',
                      '--authorized', '--writer-inactive', '--reason', 'Stopped before startup')
-        self.resolve('hold')
+        self.factory(*retry, status=1, violation='review_held')
         self.factory('dispatch', 'settle', dispatch, '--authorized', '--writer-inactive', '--reason', 'Never activated')
+        self.current = self.factory(*retry)
         self.resolve('start')
         self.assertFalse((self.delivery / 'review-control').exists())
 
-    def _retire_without_host(self, launch, attempt):
+    def _retire_without_host(self, launch, attempt, **expected):
         dispatch = launch['dispatch']
         self.factory('execution', 'retire', dispatch, '--execution-id', launch['execution_id'],
                      '--generation', str(launch['generation']), '--authorized', '--writer-inactive', '--reason', 'Stopped')
         self.factory('dispatch', 'settle', dispatch, '--authorized', '--writer-inactive', '--reason', 'No publication')
         self.current = self.factory('dispatch', 'prepare', self.review, 'contextual-a', '--assignment', f'retry-{attempt}',
-                                    '--writer', f'other-{attempt}', '--attempt', str(attempt), '--body', self.body)
+                                    '--writer', f'other-{attempt}', '--attempt', str(attempt), '--body', self.body,
+                                    **expected)
 
     def test_retired_hostless_start_and_replacement_keep_the_original_chain(self):
         self.predecessor(unstarted=True)
@@ -240,9 +243,9 @@ class ReviewTest(ReviewFixture):
         self.predecessor(unstarted=True)
         with patch.dict(os.environ, self.actor):
             self.factory('execution', 'activate', self.launch['dispatch'])
-        self._retire_without_host(self.launch, 2)
-        self.resolve('hold')
-        self.factory('dispatch', 'reserve', self.current['dispatch'], '--digest', self.current['sha256'], status=1)
+        # ADR-019: the series is held at preparation, so no replacement dispatch exists to reserve.
+        self._retire_without_host(self.launch, 2, status=1, violation='review_held')
+        self.assertNotIn('retry-2', [item['assignment'] for item in metadata(self.review)['assignments']])
 
     def test_unpublished_retirement_requires_distinct_closed_evidence(self):
         self.predecessor(live=True, finish=False)
