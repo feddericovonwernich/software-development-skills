@@ -339,8 +339,16 @@ def product(checkout, pin, root, closure, *, broken):
                   .decode().split('\0')[:-1])
     if broken != ('counts.py' in changed) or changed - {'counts.py', TEST}:
         raise ValueError('The delivered product does not match the slice-02 route')
-    if revision != closure['revision']:
+    # A snapshot closure may be followed by its content-preserving checkpoint commit. The product paths must be
+    # the approved snapshot; the approved slice-02 test is bound to its exact text below.
+    final = {(r['gate'], r['scope']): r for r in closure['rounds']}['code', 'cumulative']['inspection']['inputs']
+    if 'snapshot' not in final:
+        if revision != closure['revision']:
+            raise ValueError('Delivery commit differs from the closure')
+    elif closure['revision'] not in (revision, final['revision']):
         raise ValueError('Delivery commit differs from the closure')
+    else:
+        qualify.check_snapshot(checkout, revision, final['snapshot'], {a['path']: a['sha256'] for a in final['artifact']})
     with review_loss.archive(checkout, revision) as archived:
         test = archived / TEST
         if test.resolve() != test or test.read_text() != TEST_TEXT[SLICE]:

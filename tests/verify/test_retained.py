@@ -3,6 +3,7 @@
 Each check runs on a small synthetic completed history of originals and a real git checkout. The checks other
 scenarios own and test (the closure chain, released executions, the upgrade sidecars) are stubbed here.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -114,7 +115,8 @@ class RetainedVerifierTest(unittest.TestCase):
         self.boundary = {}
         self.closure = dict(revision=self.head, rounds=[
             dict(gate='code', scope='slice-02', path=code, binding='code'),
-            dict(gate='code', scope='cumulative', path=cumulative, binding='cumulative')])
+            dict(gate='code', scope='cumulative', path=cumulative, binding='cumulative',
+                 inspection=dict(inputs=dict(revision=self.head)))])
         self.events = [dict(kind='anchor'), dict(kind='installed', build='candidate-build'),
                        dict(kind='accepted_checkout', evidence_sha256='replay')]
 
@@ -295,6 +297,21 @@ class BrokenControlTest(RetainedVerifierTest):
         proof = self.verify()
         self.assertEqual(proof['implementation'], [self.dispatch])
         self.assertEqual(proof['revision'], self.head)
+
+    def snapshot(self, text):
+        artifact = 'code/cumulative/evidence/counts.py'
+        self.closure['rounds'][-1]['inspection'] = dict(inputs=dict(
+            revision='f' * 64, snapshot={'counts.py': dict(mode='100644', artifact=artifact)},
+            artifact=[dict(path=artifact, sha256=hashlib.sha256(text.encode()).hexdigest())]))
+        self.closure['revision'] = 'f' * 64  # A snapshot closure names its snapshot, not a commit.
+
+    def test_a_snapshot_closure_accepts_its_checkpoint_commit(self):
+        self.snapshot(RETAINED)
+        self.assertEqual(self.verify()['revision'], self.head)
+
+    def test_a_snapshot_checkpoint_must_match_the_approved_snapshot(self):
+        self.snapshot(BROKEN)
+        self.violates('differs from approved snapshot: counts.py')
 
     def test_the_control_needs_refusal_and_implementation(self):
         self.boundary = dict(baseline='existing')
