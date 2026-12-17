@@ -530,3 +530,622 @@ def binding_impact(previous, assignments, binding, drift):
                 affected.append({key: item.get(key) for key in
                                  ("assignment", "role", "attempt", "dispatch", "sha256", "outcome")})
     return changed, affected
+
+
+# Reviews: seats, independence, approval and the evidence a review may count (moved from cli/review.py).
+
+def technical_digest(inputs):
+    """The digest of a binding's designated technical artifact, or None."""
+    return next((a['sha256'] for a in inputs['artifact'] if a['path'] == inputs.get('technical_artifact')), None)
+
+
+def seats_approved(fields, verdict):
+    """Whether a round is approved: each seat of its mode has an accepted latest handoff whose verdict approves.
+
+    verdict(item) observes the verdict of an accepted handoff; it is asked only while the answer is open.
+    """
+    seats = latest_seats(fields['assignments'])
+    return seats.keys() == REVIEW_SEATS[fields['mode']] and all(
+        item.get('outcome_sha256') and verdict(item) == 'APPROVED'
+        for item in seats.values())
+
+
+def tests_correction(fields, inputs, reviews, production_evidence, fixer, history, renewals, provenance, *,
+                     approved, check_writer):
+    """The correction a changed test or final decision makes, or None; refused when tests changed without one.
+
+    A rejected matrix needs a real fix, but has no approval to supersede. approved(link, fields) says
+    whether an earlier round is approved; check_writer(fields, role, writer, history, correcting) refuses
+    a writer that may not hold the seat.
+    """
+    digest = technical_digest(inputs)
+    if not digest or not reviews:
+        return None
+    events = {ref['path']: event for event in renewals if event['test_correction'] for ref in event['decisions']}
+    pending = previous = None
+    for offset in reversed(range(len(reviews))):
+        _, link, prior, _, _ = reviews[offset]
+        if link in events:
+            pending = prior, events[link]
+            reviews = [review for review in reviews[offset + 1:] if review[0] >= events[link]['after_rounds']]
+            break
+    end, test_fixer = None, fixer
+    for offset, (index, link, prior, count, prior_fixer) in enumerate(reviews):
+        if pending:
+            # A failed replacement is not a new approval requiring another renewal.
+            old, event = pending
+            candidate = {**prior, **provenance, 'production_evidence': production_evidence[:count]}
+            try:
+                if not renewed(old, candidate, event):
+                    continue
+            except Failure as exc:
+                if exc.code != 'invalid_gate':
+                    raise
+                continue
+            if fields['gate'] == 'final':
+                previous = pending
+            pending = None
+        old_inputs = prior['inspection']['inputs']
+        old_digest = technical_digest(old_inputs)
+        if not old_digest:
+            # A legacy rejection can be rebound without changing the retained candidate.
+            following = reviews[offset + 1][2]['inspection']['inputs'] if offset + 1 < len(reviews) else inputs
+            if all(old_inputs.get(k) == following.get(k) for k in ('artifact', 'revision', 'baseline_revision')):
+                continue
+        if old_digest == digest:
+            if previous and end is None:
+                end, test_fixer = count, prior_fixer
+            continue
+        if old_digest and approved(link, prior):
+            raise Failure('invalid_gate', 'Record test correction before replacing approved tests')
+        previous = prior, {'after_rounds': index + 1, 'after_reports': 0, 'correction_scope': fields['scope']}
+        end, test_fixer = None, fixer
+    if pending and fields['gate'] == 'final':
+        previous = pending
+    if not previous:
+        return None
+    old, event = previous
+    candidate = {**fields, **provenance, 'inspection': {'inputs': inputs}, 'production_evidence': production_evidence[:end]}
+    if not renewed(old, candidate, event):
+        if pending:
+            return None  # An incomplete renewal still fails the gate.
+        raise Failure('invalid_gate', 'Changed tests require a new test fixer and fresh baseline proof')
+    if fields['gate'] == 'final':
+        writer, position = test_fixer
+        check_writer(fields, 'fixer', writer, history[:position], True)
+        return {'original': old, 'event': event, 'baseline_count': end}
+
+
+def associate(record, paths, when, first_seen, revisions, baselines):
+    """Record the revisions and baselines a report or outcome associates with its evidence.
+
+    Tracks every explicit association, independently of the earliest reference. paths maps the
+    posix_path of each observed evidence path to its digest.
+    """
+    if 'revision' not in record and not record.get('checks'):
+        return
+    checks = record.get('checks', [])
+    candidate = {entry['sha256'] for entry in record.get('evidence', [])}
+    baseline_only = set()
+    for check in checks if isinstance(checks, list) else ():
+        if not isinstance(check, dict) or not isinstance(check.get('evidence'), str):
+            continue
+        digest = paths.get(posix_path(check['evidence']))
+        if not digest:
+            continue
+        first_seen[digest] = min(first_seen[digest], when)
+        if check.get('name') == 'baseline':
+            baseline_only.add(digest)
+            if 'revision' in check:
+                baselines.setdefault(digest, []).append(check['revision'])
+        else:
+            if 'revision' in check:
+                revisions.setdefault(digest, []).append(check['revision'])
+            if 'revision' in record:
+                revisions.setdefault(digest, []).append(record['revision'])
+            candidate.discard(digest)
+    # The report revision covers otherwise unclassified attachments, not a
+    # separately named predecessor. A combined log can have both associations.
+    if 'revision' in record:
+        for digest in candidate - baseline_only:
+            revisions.setdefault(digest, []).append(record['revision'])
+
+
+def candidate_evidence(fields, inputs, reviews, production, first_seen, boundary, revisions, baselines):
+    """The bound evidence observed on the current candidate, and the part of it that counts as GREEN.
+
+    Replay may be independent; implementation GREEN also needs producer attribution.
+    """
+    owned = fields.get('checklist') or fields['scope'] == 'cumulative'
+    eligible = set()
+    for index, _, prior, count, _ in reviews:
+        before = prior['inspection']['inputs']
+        if before.get('revision') != inputs.get('revision'):
+            boundary = max(boundary, (index + 1, 0))
+            eligible.clear()
+            if not owned and count == len(production):
+                raise Failure('invalid_gate', 'Changed implementation requires fresh production')
+        elif count and not owned:
+            # Re-reviewing an unchanged candidate need not rerun its checks.
+            bound = {e['path']: e['sha256'] for e in before['evidence']}
+            eligible.update((e['path'], e['sha256']) for e in production[count - 1][2]
+                            if bound.get(e['path']) == e['sha256'])
+    if not owned:
+        eligible.update((e['path'], e['sha256']) for e in production[-1][2])
+    current, green = [], []
+    for entry in inputs['evidence']:
+        path, digest = entry['path'], entry['sha256']
+        if (first_seen[digest] >= boundary and (digest not in baselines or digest in revisions)
+                and all(revision == inputs.get('revision') for revision in revisions.get(digest, ()))):
+            current.append(path)
+            if owned or (path, digest) in eligible:
+                green.append(path)
+    return current, green
+
+
+def check_review_inputs(fields, brief, inputs):
+    """Refuse a review not linked to its brief, or a decision review without its designated technical artifact."""
+    if any(brief.get(key) != fields[key] for key in ('record', 'run', 'ticket')):
+        raise Failure('invalid_brief', 'Review is not linked to its ticket brief')
+    if fields['gate'] in ('architecture', 'tests', 'final') and not fields.get('checklist') and not technical_digest(inputs):
+        raise Failure('invalid_gate', 'Designate the architecture handoff, plan or test diff from first review')
+
+
+def executable(fields):
+    """Whether a review judges executable work, whose evidence must come from the current candidate."""
+    return fields['gate'] in ('final', 'code', 'tests') and fields['scope'] != 'plan'
+
+
+def code_boundaries(fields, prior, before, inputs, index, boundary, test_boundary, matrices):
+    """Where current code evidence may start after an earlier round, as (boundary, test_boundary).
+
+    A changed candidate restarts it; so does a changed test matrix for this scope, even at the same
+    commit. matrices holds the last technical digest seen per test scope and is updated.
+    """
+    if (prior['gate'] in ('code', 'final', 'tests') and prior['scope'] != 'plan'
+            and before.get('revision') != inputs.get('revision')):
+        boundary = index + 1
+    if (prior['gate'] == 'tests' and prior['scope'] != 'plan'
+            and fields['scope'] in (prior['scope'], 'cumulative')):
+        # A rejected code decision may not be in the renewal list.
+        # Changed assertions still invalidate GREEN at the same commit.
+        scope = prior['scope']
+        digest = technical_digest(before)
+        if scope in matrices and matrices[scope] != digest:
+            test_boundary = index + 1
+        matrices[scope] = digest
+    return boundary, test_boundary
+
+
+def check_producer_order(prior, fields, same):
+    """Refuse a producing round from another record, or one that does not precede its review."""
+    if prior['record'] != fields['record'] or (same and prior['round'] >= fields['round']):
+        raise Failure('invalid_round', 'Producer must precede its review in this run')
+
+
+def require_superseded(item, assignments):
+    """Refuse a producer handoff that was never accepted unless a later attempt of its role replaced it."""
+    if any(other.get('role') == item['role'] and other.get('attempt') > item.get('attempt')
+           for other in assignments):
+        return
+    raise Failure('unaccepted_handoff', 'Producer original was never accepted')
+
+
+def proven_evidence(outcome):
+    """The evidence of a production outcome that its execution proof covers."""
+    evidence = outcome['evidence']
+    proof = outcome.get('progress', {}).get('execution_proof')
+    if proof is not None:
+        evidence = [e for e in evidence if e['sha256'] in proof]
+    return evidence
+
+
+def check_producing_roles(fields, roles):
+    """Refuse a review without the producing round its gate needs: implementation, or verification-only checklist work."""
+    if fields.get('checklist'):
+        if fields['gate'] != 'final' or roles - {'verifier'}:
+            raise Failure('invalid_round', 'Verification-only review cannot substitute for implementation')
+    elif not roles.intersection({'author', 'fixer'}) and fields['scope'] != 'cumulative':
+        raise Failure('unaccepted_handoff', 'Review requires an accepted producing round')
+
+
+def check_production(fields, production, tests, predecessors):
+    """Refuse production that did not consume the current approvals before it.
+
+    predecessors() resolves the current predecessor approvals; it is asked only for test and documentation reviews.
+    """
+    if fields['gate'] in ('tests', 'documentation') and production != predecessors():
+        raise Failure('invalid_gate', 'Production must consume current predecessor approvals')
+    if fields['gate'] == 'code' and fields['scope'] != 'cumulative' and (not tests or production != tests):
+        raise Failure('invalid_gate', 'Implementation must consume the current test decision and both verdicts')
+
+
+def link_producers(inputs, originals, derive):
+    """Bind the accepted producing originals in brief order: derive them into a draft, or refuse a binding that differs."""
+    if derive:
+        inputs['producers'] = originals
+        if technical_digest(inputs) in {item['sha256'] for item in originals}:
+            raise Failure('invalid_manifest', 'Technical artifact cannot be a producer outcome')
+    elif inputs.get('producers', []) != originals:
+        raise Failure('unaccepted_handoff', 'Binding must link the accepted producing originals in brief order')
+
+
+def evidence_start(boundary, test_boundary, correction):
+    """Where the current candidate's evidence starts: after the last change of candidate, tests or correction."""
+    start = (max(boundary, test_boundary), 0)
+    if correction:
+        start = max(start, renewal_boundary(correction['event']))
+    return start
+
+
+def check_expected_binding(binding):
+    """Refuse a review check without an externally supplied SHA-256 binding."""
+    if not isinstance(binding, str) or not re.fullmatch(r'[0-9a-f]{64}', binding):
+        raise Failure('invalid_binding', 'An externally supplied SHA-256 binding is required')
+
+
+def check_current_binding(fields, binding):
+    """Refuse a round whose binding differs from the supplied one."""
+    if fields['binding'] != binding:
+        raise Failure('stale_binding', 'Round binding differs from the supplied artifact binding')
+
+
+def check_ledger(assignments, observe):
+    """Refuse a malformed round ledger or a duplicate assignment or role attempt.
+
+    observe(item) validates each assignment's launch originals, in ledger order.
+    """
+    names = set()
+    lanes = set()
+    for item in assignments:
+        if (not isinstance(item, dict) or not isinstance(item.get('assignment'), str) or
+                not isinstance(item.get('writer'), str) or not item['writer'].strip() or
+                item.get('role') not in LANES or
+                type(item.get('attempt')) is not int or item['attempt'] < 1):
+            raise Failure('invalid_round', 'Malformed assignment ledger')
+        observe(item)
+        lane = item['role'], item['attempt']
+        if item['assignment'] in names or lane in lanes:
+            raise Failure('invalid_round', 'Duplicate assignment or role attempt')
+        names.add(item['assignment'])
+        lanes.add(lane)
+
+
+def review_seats(latest, mode):
+    """The review seats of a mode, refused unless the round's latest reviewers fill exactly those."""
+    reviewers = REVIEW_SEATS[mode]
+    if REVIEWERS.intersection(latest) != reviewers:
+        raise Failure('review_seats', 'Review seats do not match the selected mode')
+    return reviewers
+
+
+def check_review_round(latest, reviewers, inspection):
+    """Refuse a review round with seats other than the reviewers', or without a retained binding manifest."""
+    if set(latest) != reviewers or inspection is None:
+        raise Failure('invalid_round', 'Use a distinct post-author review with a retained binding manifest')
+
+
+def check_review_evidence(inputs, plan):
+    """Refuse a review without retained requirements and artifact, or without evidence unless it reviews a plan."""
+    if not inputs['requirements'] or not inputs['artifact'] or (not inputs['evidence'] and not plan):
+        raise Failure('invalid_evidence', 'Review requires retained requirements, artifact and applicable evidence')
+
+
+def check_linked(link, links):
+    """Refuse a review the ticket brief does not list."""
+    if link not in links:
+        raise Failure('invalid_brief', 'Review is not linked to its ticket brief')
+
+
+def check_independence(latest, reviewers, authors):
+    """Refuse reviewers that share a writer, or that wrote, fixed or verified what they review."""
+    reviewer_writers = [latest[role]['writer'] for role in reviewers]
+    if len(set(reviewer_writers)) != len(reviewer_writers) or authors.intersection(reviewer_writers):
+        raise Failure('review_independence', 'Reviewers must be distinct and independent of authors, fixers and verifiers')
+
+
+def check_latest_handoff(role, item, reviewers, outcome, digest):
+    """Refuse a latest handoff that is not explicitly accepted, not complete, or a review that does not approve."""
+    if item.get('outcome_sha256') != digest:
+        raise Failure('unaccepted_handoff', 'Latest handoff must be explicitly accepted')
+    if outcome['status'] != 'COMPLETE' or (role in reviewers and outcome.get('verdict') != 'APPROVED'):
+        raise Failure('review_not_approved', 'Latest handoff does not approve advancing this gate')
+
+
+# The gate sequence, staged proof and renewals (moved from cli/gate.py).
+
+# The failures of a round's check that mean it is simply not approved.
+UNAPPROVED = ('review_not_approved', 'review_seats', 'missing_outcome')
+
+
+def _fail(message):
+    raise Failure('invalid_gate', message)
+
+
+def check_brief_pin(brief, opened):
+    """Refuse a ticket brief that differs from the delivery pin or lacks its round list."""
+    if (any(brief.get(key) != opened[key] for key in ('record', 'run', 'ticket')) or
+            not isinstance(brief.get('rounds'), list)):
+        _fail('Invalid pinned ticket brief')
+
+
+def superseded_decisions(brief):
+    """The renewal event that supersedes each frozen decision, by round link."""
+    return {ref['path']: event for event in brief['renewals'] for ref in event['decisions']}
+
+
+def check_retries_settled(states, violations):
+    """Refuse gate checks while a retry is held or the retry ledger is invalid."""
+    if any(state['held'] for state in states) or violations:
+        _fail('Unresolved or invalid retry ledger')
+
+
+def active_route(brief, latest):
+    """The brief's active delivery route, refused if missing or if it omits a gate or scope already opened."""
+    if not brief.get('routes'):
+        _fail('Missing active delivery route')
+    active = brief['routes'][-1]
+    if (('documentation', 'ticket') in latest and not active['docs_required'] or
+            any(scope != 'ticket' for _, scope in latest) and not active['staged'] or
+            any(gate not in ('inputs', 'final') for gate, _ in latest) and
+            (active['mode'] != 'full' or active['checklist'])):
+        _fail('Recorded route omits an opened requirement')
+    return active
+
+
+def check_proof(inputs, baseline, staged=False):
+    """Refuse a reviewed decision without successful setup and bound observations, or with an invalid baseline."""
+    proof = inputs.get('proof')
+    names = ('baseline_setup', 'baseline') if baseline else ('setup', 'behavior')
+    expected = {name + suffix for name in names for suffix in ('_status', '_evidence')}
+    if baseline:
+        expected.add('baseline')
+    evidence = {item['path'] for item in inputs['evidence']}
+    if (not isinstance(proof, dict) or set(proof) != expected or any(
+            proof[name + '_status'] != 'passed' or not isinstance(proof[name + '_evidence'], str)
+            or proof[name + '_evidence'] not in evidence for name in names)):
+        _fail('Require successful setup and bound observations for the reviewed decision')
+    if baseline and proof['baseline'] not in (('red', 'existing', 'not_applicable') if staged else ('red', 'existing')):
+        _fail('Invalid reviewed baseline classification')
+
+
+def matches_baseline(fields, digest, revision):
+    """Whether every revision associated with an evidence digest is the given baseline revision."""
+    # An explicit baseline check can share a log with candidate checks.
+    revisions = fields['baselines'].get(digest, fields['revisions'].get(digest, ()))
+    return all(value == revision for value in revisions)
+
+
+def renewed(old, replacement, event, checks=()):
+    """Whether a replacement decision renews a superseded approval: corrected inputs, new production and new evidence."""
+    gate, scope = old['gate'], old['scope']
+    if replacement['round'] <= old['round']:
+        return False
+    if gate == 'documentation' or scope == 'plan' and old['binding'] == replacement['binding']:
+        return True
+    prior = old['inspection']['inputs']
+    current = replacement['inspection']['inputs']
+    direct = gate in ('architecture', 'final') or (gate == 'tests' and scope == event['correction_scope'])
+    if direct:
+        original = technical_digest(prior)
+        changed = technical_digest(current)
+        if not changed or (not original and 'decisions' in event) or any(a['sha256'] == original for a in current['artifact']):
+            return False
+        if any(changed == a['sha256'] for group in ('artifact', 'requirements', 'evidence', 'producers')
+               for a in prior.get(group, [])):
+            return False
+        if gate in ('tests', 'final') and scope != 'plan':
+            baseline = 'revision' if scope.startswith('slice-') else 'baseline_revision'
+            if not current.get(baseline) or baseline in prior and current[baseline] != prior[baseline]:
+                return False
+    # A new producer record or a renamed log is not a new observation.
+    start = renewal_boundary(event)
+    predecessor = current.get('revision' if scope.startswith('slice-') else 'baseline_revision')
+    fresh = {e['path']: e['sha256'] for e in current['evidence']
+             if replacement['first_seen'][e['sha256']] >= start and
+             (gate not in ('tests', 'final') or matches_baseline(replacement, e['sha256'], predecessor))}
+    if scope != 'cumulative':
+        production = replacement['production_evidence']
+        if gate == 'final' and replacement.get('light_correction'):
+            production = production[:replacement['light_correction']['baseline_count']]
+        producers = [evidence for index, role, evidence in production
+                     if index >= event['after_rounds'] and (not direct or role == 'fixer')]
+        if not producers:
+            return False
+        if gate == 'architecture' or scope == 'plan':
+            return True
+        if gate != 'code':
+            fresh = {e['path'] for e in producers[-1] if fresh.get(e['path']) == e['sha256']}
+    if gate == 'code':
+        fresh = fresh.keys() & set(replacement['green'])
+    if gate in ('tests', 'final') or scope.startswith('slice-'):
+        baseline = gate != 'code'
+        check_proof(current, baseline, scope.startswith('slice-'))
+        names = ('baseline_setup', 'baseline') if baseline else ('setup', 'behavior')
+        if any(current['proof'][name + '_evidence'] not in fresh for name in names):
+            return False
+    if gate == 'final' and checks:
+        correction = replacement.get('light_correction')
+        return (correction is not None and
+                all(c['evidence'] == current['proof']['baseline_evidence'] for c in checks if c['name'] == 'baseline'))
+    return bool(fresh) and all(c['evidence'] in fresh for c in checks if c['name'] in ('setup', 'behavior'))
+
+
+def gate_sequence(latest, mode, target, staged=False, docs=False, plan=None):
+    """The (gate, scope) decisions a delivery path requires, in order.
+
+    On a staged path, plan(key) checks the reviewed plan round and returns it; its slices order the
+    test and code decisions.
+    """
+    if mode in ('light', 'checklist'):
+        return [('final', 'ticket')]
+    keys = [('architecture', 'ticket')]
+    if staged and target != keys[0]:
+        keys.append(('tests', 'plan'))
+        if keys[-1] not in latest:
+            _fail('Missing staged plan')
+        slices = plan(keys[-1])['inspection']['inputs'].get('slices')
+        if (not isinstance(slices, list) or not slices or
+                any(not isinstance(s, str) or not re.fullmatch(r'slice-[0-9]{2,6}', s) for s in slices) or
+                len(set(slices)) != len(slices)):
+            _fail('Reviewed plan needs ordered unique slice IDs')
+        if any(scope.startswith('slice-') and scope not in slices for _, scope in latest):
+            _fail('Reviewed plan omits an opened slice')
+        keys.extend((gate, scope) for scope in slices for gate in ('tests', 'code'))
+        keys.append(('code', 'cumulative'))
+    else:
+        keys.extend([('tests', 'ticket'), ('code', 'ticket')])
+    if docs:
+        keys.append(('documentation', 'ticket'))
+    return keys
+
+
+def renewal_start(renewals, key):
+    """The first round after the last renewal of a decision: approvals before it are superseded."""
+    return max((event['after_rounds'] for _, event in renewals.get(key, ())), default=0)
+
+
+def check_correctable(active, drift):
+    """Refuse a correction or drift renewal on a route without applicable implementation decisions."""
+    if active['checklist'] or (drift and active['mode'] != 'full'):
+        _fail('Correction and drift require applicable implementation decisions')
+
+
+def affected_keys(drift, ordered, mode, scope):
+    """The decisions a drift or correction renews, in order, and the corrected decision (None without a correction).
+
+    ordered is the active gate sequence when correcting tests, else None.
+    """
+    keys = [('architecture', 'ticket')] if drift else []
+    target = None
+    if ordered is not None:
+        target = ('tests' if mode == 'full' else 'final', scope)
+        if target not in ordered:
+            _fail('Specify --correction-scope with the affected reviewed plan, slice or ticket')
+        keys.extend(ordered[ordered.index(target):])
+    return keys, target
+
+
+def check_renewable(drift, correction, target, approved):
+    """Refuse a renewal whose drifted architecture or corrected decision has no approval to renew."""
+    if (drift and ('architecture', 'ticket') not in approved or correction and target not in approved):
+        _fail('No approved decision to renew; distinguish initial production from correction')
+
+
+def frozen_keys(mode):
+    """The decisions whose corrected approvals disappear when the route escalates from this mode."""
+    return {('final', 'ticket')} if mode == 'light' else {('tests', 'ticket'), ('code', 'ticket')}
+
+
+def check_correction_complete(index, event):
+    """Refuse a route change while a correction's replacement predates its renewal."""
+    if index < event['after_rounds']:
+        _fail('Complete the correction before changing routes')
+
+
+def held_prerequisites(states, violations, slot=None):
+    """The prerequisites whose pending retry holds dependent work, refused if the retry ledger is invalid.
+
+    The retry of slot itself holds only while its outcome is unknown; dispatch_slot separately requires
+    the exact non-ambiguous upgrade for this slot.
+    """
+    if any(v['code'] != 'retry_unknown' for v in violations):
+        _fail('Invalid retry ledger')
+    return {s['prerequisite'] for s in states if s['held'] and (s['unknown'] or s['prerequisite'] != slot)}
+
+
+def check_active_path(active, mode, review_mode):
+    """Refuse a review whose mode or checklist ownership is not the active route's."""
+    if active['mode'] != review_mode or active['checklist'] != (mode == 'checklist'):
+        _fail('Not the active delivery path')
+
+
+def sequence_prefix(keys, target):
+    """The decisions that precede a review in the active sequence, refused if it is not in the sequence."""
+    if target not in keys:
+        _fail('Review is outside the active delivery sequence')
+    return keys[:keys.index(target)]
+
+
+def check_predecessor_approvals(fields, previous):
+    """Refuse a review not bound to its predecessor's current accepted inputs."""
+    if fields['prerequisites'].get(previous['path']) != accepted_inputs(previous):
+        _fail('Review requires current predecessor approvals')
+
+
+def current_target(keys, latest, target, path, binding, *, producing=False):
+    """The decisions up to and including the target, refused unless it is the current round and binding of the path."""
+    if target not in keys or target not in latest or (not producing and (latest[target][1], latest[target][3]) != (path, binding)):
+        _fail('Not the current round and binding for this delivery path')
+    return keys[:keys.index(target) + 1]
+
+
+def verify_sequence(latest, renewals, keys, verified, mode, review_mode, *, review, commit):
+    """Verify each decision of a delivery path in order; return the verified rounds by (gate, scope).
+
+    review(link, binding) checks one round and returns it; commit(revision) resolves a revision to the
+    exact commit, or not. verified holds rounds already checked and is updated.
+    """
+    previous_index = -1
+    previous = None
+    predecessor = None
+    slice_writers = set()
+    for key in keys:
+        if key not in latest:
+            _fail(f'Missing predecessor {key}')
+        _, link, index, digest = latest[key]
+        if index <= previous_index:
+            _fail('Dependent review predates a current prerequisite')
+        previous_index = index
+        current = verified.get(key) or review(link, digest)
+        current['path'] = link
+        if previous and current['prerequisites'].get(previous['path']) != accepted_inputs(previous):
+            _fail('Dependent review was not bound to current accepted prerequisite verdicts')
+        previous = current
+        if any(not renewed(old, current, event) for old, event in renewals.get(key, ())):
+            _fail('Affected approval requires corrected inputs, post-renewal production and applicable new evidence')
+        if current['mode'] != review_mode or bool(current.get('checklist')) != (mode == 'checklist'):
+            _fail('Review path does not match delivery mode')
+        inputs = current['inspection']['inputs']
+        gate, scope = key
+        revision = inputs.get('revision')
+        if gate in ('code', 'final', 'documentation') and 'snapshot' not in inputs:
+            if not revision or len(revision) != 40 or commit(revision) != revision:
+                _fail('Delivery decisions require an exact commit or immutable snapshot')
+        if gate in ('final', 'code') and not current['green']:
+            _fail('Require setup and behavior evidence from the current candidate')
+        if gate == 'tests' and scope != 'plan':
+            staged = scope.startswith('slice-')
+            check_proof(inputs, True, staged)
+            baseline = revision if staged else inputs.get('baseline_revision')
+            proof = inputs['proof']
+            for entry in inputs['evidence']:
+                if (entry['path'] in (proof['baseline_setup_evidence'], proof['baseline_evidence'])
+                        and not matches_baseline(current, entry['sha256'], baseline)):
+                    _fail('Baseline evidence belongs to a different revision')
+            if predecessor:
+                if baseline != predecessor:
+                    _fail('Slice test baseline must follow the previous approved GREEN candidate')
+            elif not baseline or len(baseline) != 40 or commit(baseline) != baseline:
+                _fail('Expected the exact pre-change commit')
+        if gate == 'code':
+            scope_key = verified[('tests', 'plan')]['inspection']['inputs']['slices'][0] if scope == 'cumulative' else scope
+            tests = verified[('tests', scope_key)]['inspection']['inputs']
+            if inputs.get('baseline_revision') != tests['baseline_revision' if scope == 'ticket' else 'revision']:
+                _fail('Implementation must bind its approved test baseline')
+            if scope.startswith('slice-'):
+                check_proof(inputs, False)
+                if any(inputs['proof'][name] not in current['green'] for name in ('setup_evidence', 'behavior_evidence')):
+                    _fail('Slice GREEN must cite the current implementation observations')
+                predecessor = revision
+                slice_writers.update(current['producer_writers'])
+        if scope == 'cumulative':
+            if revision != predecessor or any(item['writer'] in slice_writers for item in current['assignments']):
+                _fail('Cumulative review must independently approve the last GREEN candidate')
+        verified[key] = current
+    return verified
+
+
+def path_mode(fields):
+    """The delivery path a round reviews: checklist, or its review mode."""
+    return 'checklist' if fields.get('checklist') else fields['mode']

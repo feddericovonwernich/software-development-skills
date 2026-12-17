@@ -17,8 +17,8 @@ from ..core import Failure, parse_frontmatter
 # Other commands ask the round rules they share through this module.
 from ..delivery.gate import (
     accepted_inputs, admit_round, check_brief_record, check_checklist_round, check_ordinal, check_planned_slice,
-    check_round_request, check_staged_scope, check_unregistered, historical_inputs, record_decision, renewal_boundary,
-    route_change, validate_history,
+    check_round_request, check_staged_scope, check_unregistered, historical_inputs, record_decision, route_change,
+    validate_history,
 )
 from ..delivery.ticket import read_brief
 
