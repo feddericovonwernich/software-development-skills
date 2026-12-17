@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { installExecutionGuard, reservedExecution } from './execution';
+import { ompHost } from '../omp/host';
 
 test('a transient ticket guard denial requires fresh authority, but a session switch or release is final', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'factory execution '));
@@ -25,7 +26,7 @@ test('a transient ticket guard denial requires fresh authority, but a session sw
     for (const end of ['session_switch', 'agent_end']) {
       const hooks = new Map<string, Function>();
       const host = { on: (event: string, fn: Function) => hooks.set(event, fn) };
-      installExecutionGuard(host as unknown as Parameters<typeof installExecutionGuard>[0], 'factory', 'ticket_orchestrator', () => dispatch);
+      installExecutionGuard(ompHost(host as never), 'factory', 'ticket_orchestrator', () => dispatch);
       const call = () => hooks.get('tool_call')!({ toolName: 'bash' }, ctx);
       await hooks.get('before_agent_start')!({}, ctx);
       expect(await call()).toBeUndefined();

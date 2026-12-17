@@ -4,9 +4,9 @@ import { context, isSpanContextValid, ROOT_CONTEXT, trace } from '@opentelemetry
 import type { Span } from '@opentelemetry/api';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { W3CTraceContextPropagator } from '@opentelemetry/core';
-import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import type { AccessAudit } from './access';
 import { installReviewWorker } from './continuation';
+import type { Host } from './host';
 import { components, roles } from './vocabulary';
 
 const propagator = new W3CTraceContextPropagator();
@@ -23,7 +23,7 @@ export function parentTrace(): string {
 }
 
 // Parent this launched session's span on the trace it was given. Returns the dispatch it currently serves.
-export function installLaunchedTrace(pi: ExtensionAPI, traceparent: string, component: string, dispatch: string | undefined,
+export function installLaunchedTrace(host: Host, traceparent: string, component: string, dispatch: string | undefined,
   assignment: Record<string, string | number>, audit: AccessAudit | undefined,
   deferSettlement: (dispatch: string, settle: () => void) => void): () => string | undefined {
   let activeDispatch: () => string | undefined = () => dispatch;
@@ -38,7 +38,7 @@ export function installLaunchedTrace(pi: ExtensionAPI, traceparent: string, comp
   const setParent = (span: Span) => {
     fallback = trace.setSpan(parent, span);
     if (installed) return;
-    // ponytail: process-wide fallback until OMP exposes remote root contexts.
+    // ponytail: process-wide fallback until the harness exposes remote root contexts.
     class RemoteParentManager extends AsyncLocalStorageContextManager {
       active() {
         const active = super.active();
@@ -55,7 +55,7 @@ export function installLaunchedTrace(pi: ExtensionAPI, traceparent: string, comp
     }, parent);
   const startRecord = process.env.SOFTWARE_FACTORY_REVIEW_START;
   if (startRecord) {
-    activeDispatch = installReviewWorker(pi, startRecord, (fields, manifest, manifestDigest) => {
+    activeDispatch = installReviewWorker(host, startRecord, (fields, manifest, manifestDigest) => {
       const span = startSpan(fields);
       setParent(span);
       context.with(fallback, () => audit?.(fields, manifest, manifestDigest));
@@ -68,7 +68,7 @@ export function installLaunchedTrace(pi: ExtensionAPI, traceparent: string, comp
       };
     }, deferSettlement);
   } else {
-    pi.on('before_agent_start', () => {
+    host.on('beforeAgentStart', () => {
       if (installed) return;
       workerSpan = startSpan(assignment);
       setParent(workerSpan);
@@ -76,7 +76,7 @@ export function installLaunchedTrace(pi: ExtensionAPI, traceparent: string, comp
         process.env.SOFTWARE_FACTORY_AUDIT_MANIFEST, process.env.SOFTWARE_FACTORY_AUDIT_SHA256));
     });
     if (component === components.worker && assignment.assignment_role === roles.reviewer) {
-      pi.on('agent_end', event => {
+      host.on('agentEnd', event => {
         if (!workerSpan || event.willContinue || event.awaitingAsyncWork) return;
         deferSettlement(dispatch ?? '', () => {
           if (!workerSpan) return;
@@ -88,7 +88,7 @@ export function installLaunchedTrace(pi: ExtensionAPI, traceparent: string, comp
         });
       });
     }
-    pi.on('session_shutdown', () => { workerSpan?.end(); workerSpan = undefined; });
+    host.on('sessionShutdown', () => { workerSpan?.end(); workerSpan = undefined; });
   }
   return activeDispatch;
 }

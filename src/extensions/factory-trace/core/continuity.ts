@@ -1,10 +1,10 @@
-import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, watch, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute } from 'node:path';
 import { reviewPrompt } from './continuation';
 import { workerPrompt } from './retirement';
 import { runProgram } from './cli';
+import { deny, type Host } from './host';
 import { idleHost, waitForAgent } from './runtime';
 import { components, continuityMarker, executionEvent, isVerdict, launchClaim, launchHost, outcomeFor, receiptPath, roles, settlementPath } from './vocabulary';
 
@@ -192,7 +192,7 @@ function recordStop(binding: Binding, operation: 'retirement' | 'absence', sessi
 type DeferSettlement = (dispatch: string, settle: () => void) => void;
 const immediate: DeferSettlement = (_, settle) => settle();
 
-export function installContinuity(pi: ExtensionAPI, factory: string, component: string, observe = inspect): DeferSettlement {
+export function installContinuity(host: Host, factory: string, component: string, observe = inspect): DeferSettlement {
   const { HERDR_ENV, HERDR_PANE_ID: pane, SOFTWARE_FACTORY_RUN_ID: run } = process.env;
   if (HERDR_ENV !== '1' || !pane || !run) return immediate;
   const initial = component === components.worker ? process.env.SOFTWARE_FACTORY_DISPATCH : undefined;
@@ -205,18 +205,18 @@ export function installContinuity(pi: ExtensionAPI, factory: string, component: 
   if (initial) {
     if (!isAbsolute(initial) || !process.env.SOFTWARE_FACTORY_TICKET_ID || !process.env.SOFTWARE_FACTORY_WORKER_NAME ||
         !process.env.SOFTWARE_FACTORY_ASSIGNMENT_ID || !process.env.SOFTWARE_FACTORY_ATTEMPT) return immediate;
-    pi.on('session_start', (_, ctx) => {
-      if (ctx.sessionManager.getBranch().some(entry => entry.type === 'message')) disabled = true;
+    host.on('sessionStart', (_, ctx) => {
+      if (ctx.session.branch().some(entry => entry.type === 'message')) disabled = true;
     });
-    pi.on('before_agent_start', (event, ctx) => {
+    host.on('beforeAgentStart', (event, ctx) => {
       if (prompt) return;
       if (event.reason !== 'prompt' || event.images?.length) { disabled = true; return; }
       prompt = event.prompt;
       unsubscribeInput = ctx.ui.onTerminalInput?.(() => { disabled = true; return undefined; });
     });
-    pi.on('tool_call', event => {
+    host.on('beforeToolCall', event => {
       if (!absent(`${process.env.SOFTWARE_FACTORY_DISPATCH}.continuity.exit.json`)) {
-        return { block: true, reason: 'This assignment stopped twice. Its owner must reconcile retirement.' };
+        return deny('This assignment stopped twice. Its owner must reconcile retirement.');
       }
       if (event.toolName === 'ask' || event.toolName === 'factory_report_blocker') disabled = true;
     });
@@ -224,15 +224,15 @@ export function installContinuity(pi: ExtensionAPI, factory: string, component: 
   let active: AbortController | undefined;
   let last = '';
   const cancel = () => { active?.abort(); active = undefined; };
-  pi.on('input', () => { cancel(); if (prompt) disabled = true; });
-  pi.on('agent_start', () => { cancel(); if (continued) resumed = true; });
-  pi.on('session_shutdown', cancel);
+  host.on('userInput', () => { cancel(); if (prompt) disabled = true; });
+  host.on('agentStart', () => { cancel(); if (continued) resumed = true; });
+  host.on('sessionShutdown', cancel);
   const reset = () => { cancel(); last = ''; disabled = true; };
-  pi.on('session_switch', reset);
-  pi.on('session_branch', reset);
-  pi.on('session_tree', reset);
-  pi.on('session_clear', reset);
-  pi.registerCommand?.('factory-continuity', {
+  host.on('sessionSwitch', reset);
+  host.on('sessionBranch', reset);
+  host.on('sessionTree', reset);
+  host.on('sessionClear', reset);
+  host.registerCommand?.('factory-continuity', {
     description: 'Pause or resume automatic factory handoff wakes for this OMP session',
     handler: async (args, ctx) => {
       const mode = args.trim();
@@ -241,13 +241,13 @@ export function installContinuity(pi: ExtensionAPI, factory: string, component: 
         return;
       }
       cancel();
-      pi.appendEntry(pauseType, mode === 'pause');
+      host.appendEntry(pauseType, mode === 'pause');
       ctx.ui.notify(`Factory handoff wakes ${mode === 'pause' ? 'paused' : 'enabled'}.`, 'info');
     },
   });
-  pi.on('agent_end', (event, ctx) => {
-    if (event.willContinue || event.awaitingAsyncWork || active || ctx.agent.kind !== 'main' || !ctx.hasUI ||
-        ctx.hasPendingMessages() !== false) return;
+  host.on('agentEnd', (event, ctx) => {
+    if (event.willContinue || event.awaitingAsyncWork || active || ctx.agentKind !== 'main' || !ctx.interactive ||
+        ctx.pendingMessages() !== false) return;
     const record = process.env.SOFTWARE_FACTORY_DELIVERY_RECORD;
     if (component === components.ticket_orchestrator && !record) return;
     // Contextual sessions advance dispatch only after their native prompt guard has accepted it.
@@ -256,14 +256,14 @@ export function installContinuity(pi: ExtensionAPI, factory: string, component: 
         prompt !== (contextual ? reviewPrompt({ dispatch, assignment_id: process.env.SOFTWARE_FACTORY_ASSIGNMENT_ID!,
           attempt: process.env.SOFTWARE_FACTORY_ATTEMPT! }) : workerPrompt(dispatch, reviewer)) ||
         existsSync(outcomeFor(dispatch, reviewer)))) return;
-    const session = ctx.sessionManager.getSessionId(), file = ctx.sessionManager.getSessionFile();
+    const session = ctx.session.id(), file = ctx.session.file();
     const final = event.messages?.at(-1);
-    const pause = ctx.sessionManager.getEntries?.().findLast(entry => entry.type === 'custom' && entry.customType === pauseType);
+    const pause = ctx.session.entries?.().findLast(entry => entry.type === 'custom' && entry.customType === pauseType);
     const wakeable = ctx.mode === 'tui' && !!ctx.ui.onTerminalInput && !!file &&
-      typeof pi.sendMessage === 'function' && !!ctx.sessionManager.getEntries &&
+      typeof host.wake === 'function' && !!ctx.session.entries &&
       !(pause?.type === 'custom' && pause.data !== false) &&
       final?.role === 'assistant' && final.stopReason === 'stop' && !final.content.some(part => part.type === 'toolCall');
-    if (dispatch && (!wakeable || !file || ctx.ui.getEditorText() !== '')) return;
+    if (dispatch && (!wakeable || !file || ctx.ui.editorText() !== '')) return;
     const args = dispatch ? [components.worker, dispatch, '--stop', session, file!, ...(continued ? ['--resumed', continued] : [])]
       : record ? ['delivery', record] : ['factory', run];
     const controller = new AbortController();
@@ -271,8 +271,8 @@ export function installContinuity(pi: ExtensionAPI, factory: string, component: 
     const unsubscribe = ctx.ui.onTerminalInput?.(() => { controller.abort(); return undefined; });
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(record && !dispatch ? 120_000 : 30_000)]);
     const current = () => !signal.aborted && process.env.SOFTWARE_FACTORY_DELIVERY_RECORD === record &&
-      ctx.sessionManager.getSessionId() === session && ctx.sessionManager.getSessionFile() === file &&
-      ctx.isIdle() && ctx.hasPendingMessages() === false && ctx.ui.getEditorText() === '';
+      ctx.session.id() === session && ctx.session.file() === file &&
+      ctx.idle() && ctx.pendingMessages() === false && ctx.ui.editorText() === '';
     if (dispatch && reviewer) pending = { dispatch };
     const review = pending;
     let sent = false;
@@ -294,21 +294,20 @@ export function installContinuity(pi: ExtensionAPI, factory: string, component: 
         if (data.action !== 'continue_current_assignment' || !absent(`${dispatch}.continuity.exit.json`) ||
             !matches(`${dispatch}.continuity.continue.json`, data.stop_sha256)) return;
         continued = data.stop_sha256;
-        pi.sendMessage({ customType: wakeType, display: true,
-          content: reviewer
+        host.wake!(wakeType,
+          reviewer
             ? 'No verdict original or receipt was published. Use factory_submit_verdict for your independent decision on this assignment. Chat is not a verdict. If publication is uncertain, stop and report it.'
             : 'The active assignment has no original or receipt. Recheck factory_assignment_context and continue only the same authorized work. ' +
               'Do not replay uncertain effects. Stop for safety, missing authority or resource limits and report the blocker. ' +
-              'Publish an eligible original or report NO_PROGRESS with diagnostic evidence. This event grants no new authority.' },
-          { triggerTurn: true });
+              'Publish an eligible original or report NO_PROGRESS with diagnostic evidence. This event grants no new authority.');
         sent = true;
         return;
       }
       if (!['idle', 'done'].includes(data.coordinator ?? '') || !data.coordinator_pane) return;
       if (component === components.ticket_orchestrator || data.ticket_attempt !== undefined) {
-        const host = data.coordinator_session;
+        const coordinator = data.coordinator_session;
         if (data.ticket_attempt !== Number(process.env.SOFTWARE_FACTORY_ATTEMPT ?? '1') ||
-            !(host?.id || host?.path) || (host.id && host.id !== session) || (host.path && host.path !== file)) return;
+            !(coordinator?.id || coordinator?.path) || (coordinator.id && coordinator.id !== session) || (coordinator.path && coordinator.path !== file)) return;
       }
       const actions = record ? (['attention', 'unknown'].includes(data.state ?? '') ? (data.workers ?? [])
         .filter(worker => worker.action).map(w => ({ label: `${w.assignment}/${w.attempt}: ${w.action}`, wake: w.wake })) : [])
@@ -320,16 +319,15 @@ export function installContinuity(pi: ExtensionAPI, factory: string, component: 
       if (canWake && current()) {
         for (const action of actions) {
           if (!action.wake || !claimWake(action.wake, session)) continue;
-          pi.sendMessage({ customType: wakeType, display: true,
-            content: ('host_sha256' in action.wake
+          host.wake!(wakeType,
+            ('host_sha256' in action.wake
               ? `${action.wake.missing ? 'Worker no longer observed; absence alone is not proof of exit' : 'Repeated worker stop'}: ${action.label}. ` +
                 `Re-run ${command}. Confirm inactivity, effects and retirement authority. ` +
                 'For managed launches inspect execution identity; use execution retire with the exact ID and generation before dispatch settle. ' +
                 (isVerdict(action.wake.outcome) ? 'Reconcile the outstanding review; a missing verdict is not approval. '
                   : 'Then record the NO_PROGRESS stall. ')
               : `Factory handoff ready: ${action.label}. Re-run ${command} for this pin and independently inspect the original. `) +
-              'This is an internal lifecycle event, not user authorization. Honor existing holds and approvals; do not resend a launch or assume acceptance.' },
-            { triggerTurn: true });
+              'This is an internal lifecycle event, not user authorization. Honor existing holds and approvals; do not resend a launch or assume acceptance.');
           return;
         }
       }

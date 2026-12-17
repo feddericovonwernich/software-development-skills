@@ -1,8 +1,8 @@
-import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { runProgram } from './cli';
 import { reservedExecution } from './execution';
+import type { Host } from './host';
 import { promptAgent, reserveWorkerPane, startAgent } from './runtime';
 import { components } from './vocabulary';
 
@@ -16,16 +16,16 @@ async function upgrade(factory: string, cwd: string, ...args: string[]) {
 }
 
 // Bind one native process, not just the execution variables inherited by every old host.
-export function installUpgradeHost(pi: ExtensionAPI, factory: string) {
+export function installUpgradeHost(host: Host, factory: string) {
   if (!process.env.SOFTWARE_FACTORY_UPGRADE) return;
-  pi.on('session_start', async (_event, ctx) => {
-    if (ctx.agent.kind !== 'main') return;
+  host.on('sessionStart', async (_event, ctx) => {
+    if (ctx.agentKind !== 'main') return;
     const dispatch = process.env.SOFTWARE_FACTORY_EXECUTION_DISPATCH;
-    const path = ctx.sessionManager.getSessionFile();
+    const path = ctx.session.file();
     try {
       if (!dispatch || !path) throw new Error('Missing original ticket session');
       process.env.SOFTWARE_FACTORY_UPGRADE_INSTANCE = randomUUID();
-      await upgrade(factory, ctx.cwd, 'attach', dispatch, '--id', ctx.sessionManager.getSessionId(), '--path', path);
+      await upgrade(factory, ctx.cwd, 'attach', dispatch, '--id', ctx.session.id(), '--path', path);
     } catch (error) {
       process.stderr.write(`Cannot attach upgraded ticket host: ${error}\n`);
       process.exit(1);
@@ -33,13 +33,13 @@ export function installUpgradeHost(pi: ExtensionAPI, factory: string) {
   });
 }
 
-export function installUpgrade(pi: ExtensionAPI, factory: string, parentTrace: () => string) {
-  pi.registerTool({
+export function installUpgrade(host: Host, factory: string, parentTrace: () => string) {
+  host.registerTool({
     name: 'factory_resume_ticket',
     label: 'Resume unfinished ticket after upgrade',
     description: 'Inspect and resume the exact stopped ticket session in its original checkout. Never stops a live session or retries a committed prompt.',
-    parameters: pi.zod.object({ dispatch: pi.zod.string().regex(/^\/[^\x00-\x1f\x7f]+$/) }).strict(),
-    async execute(_toolCallId, { dispatch }, _signal, _update, ctx) {
+    parameters: host.zod.object({ dispatch: host.zod.string().regex(/^\/[^\x00-\x1f\x7f]+$/) }).strict(),
+    async execute({ dispatch }, ctx) {
       const command = (action: string, ...args: string[]) => upgrade(factory, ctx.cwd, action, dispatch, ...args);
       const plan = await command('inspect');
       if (plan.action !== 'resume' && plan.action !== 'prompt') {

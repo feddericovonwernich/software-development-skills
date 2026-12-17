@@ -9,6 +9,7 @@ import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@open
 import { installReviewWorker, prepareReview, reviewDecision, reviewPrompt } from './continuation';
 import type { Reservation, ReviewDecision, ReviewParams } from './continuation';
 import factory from '../index';
+import { ompHost } from '../omp/host';
 
 const saved = { ...process.env };
 let cwd: string;
@@ -309,7 +310,7 @@ test.each([true, false])('settlement deferred across publication continuation re
   const ctx = { cwd, isIdle: () => true, sessionManager: { getBranch: () => journal, getSessionId: () => session, getSessionFile: () => undefined } };
   const prompt = reviewPrompt(first.assignment);
   let finish: () => void;
-  const active = installReviewWorker({ on: (event: string, cb: Function) => hooks.set(event, cb) } as unknown as Parameters<typeof factory>[0],
+  const active = installReviewWorker(ompHost({ on: (event: string, cb: Function) => hooks.set(event, cb) } as unknown as Parameters<typeof factory>[0]),
     first.path, () => () => {}, (path, settle) => { expect(path).toBe(dispatch); finish = settle; });
   hooks.get('session_start')!({}, ctx);
   hooks.get('input')!({ source: 'interactive', text: prompt }, ctx);

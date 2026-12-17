@@ -1,8 +1,8 @@
-import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import { lstatSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { deny, type Host } from './host';
 import { emit } from './records';
 import { components } from './vocabulary';
 
@@ -68,8 +68,8 @@ function denied(raw: string, cwd: string, component: string): boolean {
   return actual !== lexical && protectedPath(actual, cwd, component);
 }
 
-export function installWriteGuard(pi: ExtensionAPI, component: string) {
-  pi.on('tool_call', (event, ctx) => {
+export function installWriteGuard(host: Host, component: string) {
+  host.on('beforeToolCall', (event, ctx) => {
     const paths = destinations(event.toolName, event.input);
     if (!paths) return;
     try {
@@ -80,6 +80,6 @@ export function installWriteGuard(pi: ExtensionAPI, component: string) {
     const remedy = component === components.worker
       ? 'Use factory_assignment_context, factory_capture_evidence and your assigned submission tool (factory_submit_outcome, factory_report_blocker or factory_submit_verdict).'
       : 'Use the installed factory CLI for scheduling, runs and reports; use assignment submit-ticket or block-ticket for the ticket handoff.';
-    return { block: true, reason: `Protected factory state or unresolved write target. ${remedy} Keep drafts outside managed paths; do not bypass the guard with a shell.` };
+    return deny(`Protected factory state or unresolved write target. ${remedy} Keep drafts outside managed paths; do not bypass the guard with a shell.`);
   });
 }

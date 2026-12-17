@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
-import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
+import { handled, type Host as NativeHost } from './host';
 import { digest, fingerprint, id, ordinal } from './records';
 import { executionEvent, launchHost, receiptPath, reviewHostPath, reviewSettlementPath, settlementPath } from './vocabulary';
 
@@ -258,7 +258,7 @@ export async function prepareReview(cwd: string, params: ReviewParams, decision:
   return { path, assignment: a, digest: hash(reserve(path, a)) };
 }
 
-export function installReviewWorker(pi: ExtensionAPI, startPath: string,
+export function installReviewWorker(native: NativeHost, startPath: string,
   start: (attributes: Attributes, manifest?: string, digest?: string) => Finish,
   deferSettlement: (dispatch: string, settle: () => void) => void) {
   const initial = readReservation(dirname(startPath), startPath);
@@ -286,40 +286,40 @@ export function installReviewWorker(pi: ExtensionAPI, startPath: string,
     try { writeFileSync(`${startPath}.invalidated`, '', { mode: 0o600 }); }
     finally { finish?.(); finish = undefined; pending = undefined; }
   };
-  pi.on('session_switch', invalidate);
-  pi.on('session_branch', invalidate);
-  pi.on('session_clear', invalidate);
-  pi.on('session_tree', invalidate);
-  pi.on('session_shutdown', invalidate);
-  pi.on('session_start', (_event, ctx) => {
-    const manager = ctx.sessionManager;
-    if (invalidated || manager.getSessionId() !== session || manager.getBranch().some(entry => entry.type === 'message')) {
+  native.on('sessionSwitch', invalidate);
+  native.on('sessionBranch', invalidate);
+  native.on('sessionClear', invalidate);
+  native.on('sessionTree', invalidate);
+  native.on('sessionShutdown', invalidate);
+  native.on('sessionStart', (_event, ctx) => {
+    const manager = ctx.session;
+    if (invalidated || manager.id() !== session || manager.branch().some(entry => entry.type === 'message')) {
       throw new Error('Contextual guard requires the exact new, empty OMP session');
     }
     root = runRoot(ctx.cwd, a.run);
     if (join(root, 'review-control', a.series, startPath.split('/').at(-1)!) !== startPath) throw new Error('Invalid contextual review start path');
-    const ready: Host = { pane, name, workspace, session, sessionFile: manager.getSessionFile(),
+    const ready: Host = { pane, name, workspace, session, sessionFile: manager.file(),
       instance: processInstance(), reservationDigest: initial.digest };
     reserve(hostPath(startPath), ready);
     host = ready;
   });
-  pi.on('input', (event, ctx) => {
+  native.on('userInput', (event, ctx) => {
     if (!event.text.startsWith(marker)) { invalidate(); return; }
     try {
-      const manager = ctx.sessionManager;
+      const manager = ctx.session;
       const p = last?.reservation.assignment;
       const path = p ? nextPath(dir, p.assignment_id, p.attempt) : startPath;
       const current = readReservation(dir, path);
       const a = current.assignment;
-      if (!host || invalidated || pending || finish || !ctx.isIdle() || a.host_start !== startPath || a.name !== host.name ||
+      if (!host || invalidated || pending || finish || !ctx.idle() || a.host_start !== startPath || a.name !== host.name ||
           (!last && (current.digest !== initial.digest || !absent(nextPath(dir, a.assignment_id, a.attempt))))) {
         throw new Error('reviewer is not ready, not settled, or has been replaced');
       }
       if (event.source !== 'interactive' || event.images?.length || event.text !== reviewPrompt(a)) throw new Error('unexpected prompt');
-      const branch = manager.getBranch();
-      const lastUser = branch.findLast(entry => entry.type === 'message' && entry.message.role === 'user');
-      // OMP can append maintenance entries after agent_end; the preceding user entry must still be current.
-      if (manager.getSessionId() !== host.session || (last ? lastUser?.id !== last.turn : branch.some(entry => entry.type === 'message'))) {
+      const branch = manager.branch();
+      const lastUser = branch.findLast(entry => entry.type === 'message' && entry.message!.role === 'user');
+      // The harness can append maintenance entries after agent_end; the preceding user entry must still be current.
+      if (manager.id() !== host.session || (last ? lastUser?.id !== last.turn : branch.some(entry => entry.type === 'message'))) {
         throw new Error('session or preceding dispatch changed');
       }
       checkInputs(root, a);
@@ -334,10 +334,10 @@ export function installReviewWorker(pi: ExtensionAPI, startPath: string,
     } catch (error) {
       const reason = error instanceof Error && !(error as NodeJS.ErrnoException).code ? error.message : 'reservation unavailable';
       ctx.ui.notify(`Contextual review prompt not accepted (${reason}); inspect the recorded attempt.`, 'error');
-      return { handled: true };
+      return handled;
     }
   });
-  pi.on('before_agent_start', (event, ctx) => {
+  native.on('beforeAgentStart', (event, ctx) => {
     if (!pending || finish || event.reason !== 'prompt' || event.prompt !== reviewPrompt(pending.assignment)) return;
     const a = pending.assignment;
     if (pin) {
@@ -354,22 +354,22 @@ export function installReviewWorker(pi: ExtensionAPI, startPath: string,
         delete process.env.SOFTWARE_FACTORY_AUDIT_SHA256;
       }
     }
-    finish = start({ ...reviewAttributes(a), host_session_id: ctx.sessionManager.getSessionId(),
+    finish = start({ ...reviewAttributes(a), host_session_id: ctx.session.id(),
       session_start_mode: last ? 'resumed' : a.restart_reason ? 'restarted' : 'new' }, a.audit_manifest, a.audit_digest);
   });
-  pi.on('agent_end', (event, ctx) => {
+  native.on('agentEnd', (event, ctx) => {
     if (!host || !pending || !finish || event.willContinue || event.awaitingAsyncWork) return;
     const a = pending.assignment;
-    const manager = ctx.sessionManager;
+    const manager = ctx.session;
     deferSettlement(a.dispatch, () => {
       if (!host || !pending || !finish || pending.assignment !== a) return;
       let dispatchTurn: string | undefined;
       try {
         // The persisted user entry identifies the dispatch across internal continuation turns.
-        const matches = manager.getBranch().filter(entry => entry.type === 'message' && entry.message.role === 'user' &&
-          (typeof entry.message.content === 'string' ? entry.message.content : entry.message.content.map(c => c.type === 'text' ? c.text : '').join('')) === reviewPrompt(a));
+        const matches = manager.branch().filter(entry => entry.type === 'message' && entry.message!.role === 'user' &&
+          (typeof entry.message!.content === 'string' ? entry.message!.content : entry.message!.content.map(c => c.type === 'text' ? c.text : '').join('')) === reviewPrompt(a));
         const turn = matches.length === 1 ? matches[0]!.id : undefined;
-        if (!turn || manager.getSessionId() !== host.session) { invalidate(); return; }
+        if (!turn || manager.id() !== host.session) { invalidate(); return; }
         const verdictDigest = absent(a.verdict) ? undefined : sha(fileIn(root, a.verdict));
         reserve(settledPath(dir, a.assignment_id, a.attempt), { ...host, assignment: a, turn, verdictDigest,
           hostDigest: hash(JSON.stringify(host)), reservationDigest: pending.digest } satisfies Receipt);

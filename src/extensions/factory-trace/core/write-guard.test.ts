@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { installWriteGuard } from './write-guard';
+import { ompHost } from '../omp/host';
 
 const state = '.sdlc/orchestrations/run';
 const env = {
@@ -28,7 +29,7 @@ afterEach(() => {
 
 function policy(component = 'worker') {
   let check: (event: unknown, context: unknown) => { block: boolean; reason: string } | undefined;
-  installWriteGuard({ on: (name: string, fn: typeof check) => { if (name === 'tool_call') check = fn; } } as never, component);
+  installWriteGuard(ompHost({ on: (name: string, fn: typeof check) => { if (name === 'tool_call') check = fn; } } as never), component);
   return (input: Record<string, unknown>, toolName = 'write') => check({ toolName, input }, { cwd });
 }
 

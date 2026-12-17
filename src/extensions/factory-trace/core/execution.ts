@@ -1,7 +1,7 @@
-import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { runProgram } from './cli';
+import { deny, type Host } from './host';
 import { components, launchClaim, launchHost } from './vocabulary';
 
 function record(path: string) {
@@ -35,7 +35,7 @@ export async function executionCommand(factory: string, cwd: string, action: 'ac
 }
 
 // Guard every tool, including shells. A published result does not end an agent's turn.
-export function installExecutionGuard(pi: ExtensionAPI, factory: string, component: string, activeDispatch: () => string | undefined) {
+export function installExecutionGuard(host: Host, factory: string, component: string, activeDispatch: () => string | undefined) {
   const worker = component === components.worker;
   if (!worker && component !== components.ticket_orchestrator) return;
   const initial = process.env.SOFTWARE_FACTORY_EXECUTION_DISPATCH;
@@ -46,28 +46,28 @@ export function installExecutionGuard(pi: ExtensionAPI, factory: string, compone
   let current: Execution | undefined;
   let state: 'running' | 'held' | 'released' = 'running';
   const hold = () => { state = 'held'; };
-  pi.on('session_switch', hold);
-  pi.on('session_branch', hold);
-  pi.on('session_tree', hold);
-  pi.on('session_clear', hold);
-  pi.on('session_shutdown', hold);
-  pi.on('before_agent_start', (_event, ctx) => {
-    if (ctx.agent.kind !== 'main' || state === 'held') return;
+  host.on('sessionSwitch', hold);
+  host.on('sessionBranch', hold);
+  host.on('sessionTree', hold);
+  host.on('sessionClear', hold);
+  host.on('sessionShutdown', hold);
+  host.on('beforeAgentStart', (_event, ctx) => {
+    if (ctx.agentKind !== 'main' || state === 'held') return;
     const path = dispatch();
     if (!path || current?.env.SOFTWARE_FACTORY_EXECUTION_DISPATCH === path) return;
     const next = current && contextual && state === 'released';
     hold();
     if (!next && (current || path !== initial)) return;
     const binding = reservedExecution(path);
-    const host = record(launchHost(path));
-    if ((!host.id && !host.path) || (host.id && host.id !== ctx.sessionManager.getSessionId()) ||
-        (host.path && host.path !== ctx.sessionManager.getSessionFile())) return;
-    // Only the verified review continuation can advance an existing OMP session.
+    const launched = record(launchHost(path));
+    if ((!launched.id && !launched.path) || (launched.id && launched.id !== ctx.session.id()) ||
+        (launched.path && launched.path !== ctx.session.file())) return;
+    // Only the verified review continuation can advance an existing native session.
     if (next) Object.assign(process.env, binding.env);
     current = binding;
     state = 'running';
   });
-  pi.on('tool_call', async (_event, ctx) => {
+  host.on('beforeToolCall', async (_event, ctx) => {
     const binding = current;
     if (state === 'running' && binding && binding.env.SOFTWARE_FACTORY_EXECUTION_DISPATCH === dispatch()) {
       try {
@@ -78,11 +78,11 @@ export function installExecutionGuard(pi: ExtensionAPI, factory: string, compone
         // guard may admit another; session changes and release remain fenced.
       }
     }
-    return { block: true, reason: 'Execution is not active for this assignment. Stop and reconcile the original launch.' };
+    return deny('Execution is not active for this assignment. Stop and reconcile the original launch.');
   });
-  pi.on('agent_end', async (event, ctx) => {
-    if (state !== 'running' || !current || ctx.agent.kind !== 'main' || event.willContinue || event.awaitingAsyncWork ||
-        ctx.hasPendingMessages() !== false || !existsSync(current.outcome)) return;
+  host.on('agentEnd', async (event, ctx) => {
+    if (state !== 'running' || !current || ctx.agentKind !== 'main' || event.willContinue || event.awaitingAsyncWork ||
+        ctx.pendingMessages() !== false || !existsSync(current.outcome)) return;
     const last = event.messages.at(-1);
     if (last?.role !== 'assistant' || last.stopReason !== 'stop' || last.content.some(part => part.type === 'toolCall')) return;
     // Fence locally before awaiting the CLI, even if its release response is lost.

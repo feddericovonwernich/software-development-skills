@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { trace } from '@opentelemetry/api';
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 import { installAccessAudit, type AccessAudit } from './access';
+import { ompHost } from '../omp/host';
 
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 const fresh = { review_mode: 'fresh', assignment_id: 'review-b' };
@@ -26,9 +27,9 @@ beforeEach(() => {
   writeFileSync(file, 'current');
   process.env.SOFTWARE_FACTORY_DISPATCH = join(root, 'dispatch');
   process.env.SOFTWARE_FACTORY_REVIEW_MODE = 'fresh';
-  audit = installAccessAudit({ on(name: string, handler: typeof guard) {
+  audit = installAccessAudit(ompHost({ on(name: string, handler: typeof guard) {
     if (name === 'tool_call') guard = handler;
-  } } as never);
+  } } as never));
 });
 
 afterEach(() => {

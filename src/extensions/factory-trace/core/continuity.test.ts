@@ -10,6 +10,7 @@ import { installContinuity, recordLaunchHost } from './continuity';
 import { reviewPrompt } from './continuation';
 import { workerPrompt } from './retirement';
 import extension from '../index';
+import { ompHost } from '../omp/host';
 
 const env = { ...process.env };
 afterEach(() => {
@@ -61,7 +62,7 @@ test('settled coordinator waits on structured child state and then only notifies
       : { ticket: 'demo', attempt: 1, state: 'handoff_ready', action: 'inspect_ticket_handoff' }] };
     return { exited: Promise.resolve(0), stdout: JSON.stringify({ ok: true, data }) };
   }) as typeof Bun.spawn);
-  installContinuity(w.pi, '/factory', w.component);
+  installContinuity(ompHost(w.pi), '/factory', w.component);
   w.end({ willContinue: true });
   w.end({ awaitingAsyncWork: true });
   expect(calls).toEqual([]);
@@ -92,7 +93,7 @@ test('stale ticket session, pending user input and uncertain states never wake t
     workers: [{ assignment: 'author-1', attempt: 1, state: 'interrupted', action: 'reconcile_publication' }] };
   let pending = Promise.withResolvers<typeof data>();
   let signal: AbortSignal | undefined;
-  installContinuity(w.pi, '/factory', w.component, async (_factory, _cwd, args, _pane, abort) => {
+  installContinuity(ompHost(w.pi), '/factory', w.component, async (_factory, _cwd, args, _pane, abort) => {
     expect(args).toEqual(['delivery', '/pin']);
     signal = abort;
     return pending.promise;
@@ -139,7 +140,7 @@ test('an immutable ready receipt triggers one same-session turn, even across res
     const report = async () => ({ coordinator: 'idle', coordinator_pane: 'w8:p6',
       tickets: [{ ticket: 'DEMO-1', attempt: 1, action: 'inspect_ticket_handoff', state: 'handoff_ready', wake }] });
     const w = coordinator();
-    installContinuity(w.pi, '/factory', w.component, report);
+    installContinuity(ompHost(w.pi), '/factory', w.component, report);
 
     live.agent_session.value = 'replacement';
     w.end();
@@ -155,7 +156,7 @@ test('an immutable ready receipt triggers one same-session turn, even across res
     await w.commands['factory-continuity']('pause', w.ctx);
     const resumed = coordinator();
     resumed.entries.push(...w.entries);
-    installContinuity(resumed.pi, '/factory', resumed.component, report);
+    installContinuity(ompHost(resumed.pi), '/factory', resumed.component, report);
     resumed.end();
     await setImmediate();
     expect(resumed.messages).toEqual([]);
@@ -187,7 +188,7 @@ test('an immutable ready receipt triggers one same-session turn, even across res
 
     const restarted = coordinator();
     restarted.state.session = live.agent_session.value = 'factory-restarted';
-    installContinuity(restarted.pi, '/factory', restarted.component, report);
+    installContinuity(ompHost(restarted.pi), '/factory', restarted.component, report);
     restarted.end();
     await setImmediate();
     expect(restarted.messages).toEqual([]);
@@ -219,7 +220,7 @@ test('only the launched ticket pane and session can claim a ready worker on the 
       const agent = { pane_id: pane, workspace_id: 'w1', agent_status: 'idle',
         agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: session } };
       spyOn(Bun, 'spawn').mockImplementation((() => located(agent)) as typeof Bun.spawn);
-      installContinuity(w.pi, '/factory', w.component, report);
+      installContinuity(ompHost(w.pi), '/factory', w.component, report);
       w.end();
       await setImmediate();
       expect(w.messages).toHaveLength(expected);
@@ -261,7 +262,7 @@ test.each(['implementation', 'contextual', 'fresh', 'independent'])(
         process.env.SOFTWARE_FACTORY_REVIEW_START = join(dir, 'start.json');
         process.env.SOFTWARE_FACTORY_DISPATCH = join(dir, 'prior.md');
       }
-      const defer = installContinuity(w.pi, '/factory', w.component, async (_factory, _cwd, args) => {
+      const defer = installContinuity(ompHost(w.pi), '/factory', w.component, async (_factory, _cwd, args) => {
         requests.push(args);
         return { ...report, stop_sha256: report.action === 'reconcile_continuation' ? undefined : hash(first) };
       });
@@ -363,7 +364,7 @@ test('an idle owner observes the second worker exit after first seeing an interr
             { state: 'interrupted', action: 'reconcile_retirement', wake }][Math.min(3, reads)] }] };
       return { exited: Promise.resolve(0), stdout: JSON.stringify({ ok: true, data }) };
     }) as typeof Bun.spawn);
-    installContinuity(owner.pi, '/factory', owner.component);
+    installContinuity(ompHost(owner.pi), '/factory', owner.component);
     owner.end();
     await firstStop.promise;
     await setImmediate();
@@ -401,7 +402,7 @@ test.each(['ticket', 'worker'])('a late %s release refreshes continuity before n
       (reads === 1 ? inspected : refreshed).resolve();
       return { exited: Promise.resolve(0), stdout: JSON.stringify({ ok: true, data }) };
     }) as typeof Bun.spawn);
-    installContinuity(w.pi, '/factory', w.component);
+    installContinuity(ompHost(w.pi), '/factory', w.component);
     w.end();
     await inspected.promise;
     await setImmediate();

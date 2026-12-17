@@ -10,6 +10,7 @@ import factory from '../index';
 import { installExecutionGuard } from './execution';
 import { retryUpgradeModel } from '../../../../resources/factory-models.json';
 import { z } from 'zod';
+import { ompHost } from '../omp/host';
 
 const saved = { ...process.env };
 const bin = fileURLToPath(new URL('../../../bin/', import.meta.url));
@@ -170,7 +171,7 @@ test('herdr_spawn checks structured identity and round before reserving a worker
     expect(await fire('tool_call', shell)).toMatchObject({ block: true });
     // A fresh extension instance must consult the ledger, not just its local end-of-turn flag.
     hooks.clear();
-    installExecutionGuard(worker, cli, 'worker', () => dispatch);
+    installExecutionGuard(ompHost(worker), cli, 'worker', () => dispatch);
     await fire('before_agent_start', {});
     expect(await fire('tool_call', shell)).toMatchObject({ block: true });
   } finally {

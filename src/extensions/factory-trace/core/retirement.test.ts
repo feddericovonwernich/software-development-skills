@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { installRetirement, workerPrompt } from './retirement';
 import { agentName } from './records';
+import { ompHost } from '../omp/host';
 
 const env = { ...process.env }, argv = process.argv;
 let dir: string;
@@ -55,7 +56,7 @@ function worker(options: { mode?: string; component?: string; resumed?: boolean;
     return { exited: Promise.resolve(state.code), stderr: '', stdout: JSON.stringify({ ok: true,
       data: { pane: agent.pane_id, status: agent.agent_status, agent } }) };
   }) as typeof Bun.spawn);
-  const submitted = installRetirement(pi, dispatch);
+  const submitted = installRetirement(ompHost(pi), dispatch);
   hooks.session_start({}, ctx);
   hooks.before_agent_start({ reason: 'prompt', prompt: options.wrongPrompt ? 'other work' :
     workerPrompt(dispatch, !!options.mode) }, ctx);

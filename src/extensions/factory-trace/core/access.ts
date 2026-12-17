@@ -1,7 +1,7 @@
-import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { isAbsolute } from 'node:path';
+import { deny, type Host } from './host';
 import { digest, emit, fingerprint, id } from './records';
 
 const freshKinds = ['dispatch', 'requirements', 'current_artifact', 'current_evidence', 'lifecycle_policy'];
@@ -37,13 +37,13 @@ export type AccessAudit = {
   readSource(path: string): string;
 };
 
-export function installAccessAudit(pi: ExtensionAPI): AccessAudit {
+export function installAccessAudit(host: Host): AccessAudit {
   let audit: { scope: Record<string, string | number>; manifest?: AuditManifest } | undefined;
   let restricted = !!process.env.SOFTWARE_FACTORY_DISPATCH && process.env.SOFTWARE_FACTORY_REVIEW_MODE === 'fresh';
-  // OMP reopens the path after this check. This hook cannot isolate inherited context or concurrent filesystem changes.
-  pi.on('tool_call', event => {
+  // The harness reopens the path after this check. This hook cannot isolate inherited context or concurrent filesystem changes.
+  host.on('beforeToolCall', event => {
     if (!restricted) return;
-    if (!audit) return { block: true, reason: 'No active fresh review. Request a new dispatch.' };
+    if (!audit) return deny('No active fresh review. Request a new dispatch.');
     const { scope, manifest } = audit;
     const { toolName, input } = event;
     if (toolName === 'factory_assignment_context' || toolName === 'factory_review_source' || toolName === 'todo' ||
@@ -61,7 +61,7 @@ export function installAccessAudit(pi: ExtensionAPI): AccessAudit {
         if (source?.allowed) {
           reason = 'The granted file is unavailable, aliased or changed. Request a refreshed packet.';
           try {
-            // OMP may prefer a literal file whose name includes the selector.
+            // The read tool may prefer a literal file whose name includes the selector.
             const range = requested.replace(/:raw$/, '');
             if (requested !== path && (lstatSync(requested, { throwIfNoEntry: false }) ||
                 (range !== path && range !== requested && lstatSync(range, { throwIfNoEntry: false })))) {
@@ -76,9 +76,9 @@ export function installAccessAudit(pi: ExtensionAPI): AccessAudit {
       source_kind: source?.source_kind ?? 'unknown', ...(source ? { source_ref: source.source_ref } : {}),
       policy_decision: 'deny', result: 'denied',
     });
-    return { block: true, reason: `Fresh review: ${reason} If required inputs are missing, submit BLOCKED via factory_submit_verdict.` };
+    return deny(`Fresh review: ${reason} If required inputs are missing, submit BLOCKED via factory_submit_verdict.`);
   });
-  pi.on('tool_result', event => {
+  host.on('afterToolResult', event => {
     if (!audit) return;
     const { scope, manifest } = audit;
     if (event.toolName !== 'read') return;
@@ -88,7 +88,7 @@ export function installAccessAudit(pi: ExtensionAPI): AccessAudit {
     // Never reattribute an absolute symlink name to the target seen after a read.
     const source = resolved && !details?.isDirectory && isAbsolute(resolved) && canonical(resolved) === resolved
       ? manifest?.sources.get(createHash('sha256').update(resolved).digest('hex')) : undefined;
-    // OMP's raw range reader can return bytes without displayContent. Bounds notices
+    // The read tool's raw range reader can return bytes without displayContent. Bounds notices
     // can also arrive as the body; don't count those as disclosed file text.
     const rawText = details?.raw && event.content?.some(part => part.type === 'text' && part.text.length > 0 &&
       !/^(?:(?:\[Range [\d-]+ is beyond end of file \(\d+ lines total\); skipped\]\n?)+|Line \d+ is beyond end of file \(\d+ lines total\)\. (?:The file is empty\.|Use .+ to read from the start, or .+ to read the last line\.))$/.test(part.text));

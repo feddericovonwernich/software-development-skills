@@ -1,12 +1,12 @@
 // Launching a traced ticket orchestrator: herdr_ticket_spawn pins a round-first delivery worktree, or prepares a
 // replacement in the original worktree, workspace and pane, then starts and prompts the orchestrator.
-import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import { FACTORY } from './cli';
 import { id, ordinal } from './records';
 import { randomUUID } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import { recordLaunchHost } from './continuity';
 import { executionCommand, reservedExecution } from './execution';
+import type { Host } from './host';
 import { createDelivery, promptAgent, splitDelivery, startAgent } from './runtime';
 import { components, launchClaim } from './vocabulary';
 import { assignmentEnv, checkModel, detail, layout, modelArg, modelId, observeLaunch, prompt, quote, reviewPath, skill,
@@ -16,28 +16,29 @@ import { parentTrace } from './tracing';
 const factory = FACTORY;
 const preparingReplacement = new Set<string>();
 
-export function installTicketSpawn(pi: ExtensionAPI) {
-  pi.registerTool({
+export function installTicketSpawn(host: Host) {
+  const z = host.zod;
+  host.registerTool({
     name: 'herdr_ticket_spawn',
     label: 'Start traced ticket orchestrator',
     description: 'Pin a round-first delivery worktree before launching. A replacement requires the original worktree, its workspace and pane, and a new attempt.',
-    parameters: pi.zod.object({
-      name: pi.zod.string().regex(/^[a-z][a-z0-9_-]{0,31}$/).optional(),
-      ticket: pi.zod.string().min(1),
-      repository: pi.zod.string().min(1).optional(),
-      branch: pi.zod.string().min(1).optional(),
-      base: pi.zod.string().min(1).optional(),
-      dispatch: pi.zod.string().regex(reviewPath).optional(),
-      factory_run: pi.zod.string().regex(reviewPath),
-      model: pi.zod.string().regex(modelId).optional(),
-      workspace: pi.zod.string().min(1).optional(),
-      pane: pi.zod.string().min(1).optional(),
-      worktree: pi.zod.string().min(1).optional(),
-      attempt: pi.zod.string().regex(ordinal).optional(),
-      workflow_mode: pi.zod.string().regex(/^(light|full)$/).optional(),
-      workflow_version: pi.zod.string().regex(id).optional(),
+    parameters: z.object({
+      name: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/).optional(),
+      ticket: z.string().min(1),
+      repository: z.string().min(1).optional(),
+      branch: z.string().min(1).optional(),
+      base: z.string().min(1).optional(),
+      dispatch: z.string().regex(reviewPath).optional(),
+      factory_run: z.string().regex(reviewPath),
+      model: z.string().regex(modelId).optional(),
+      workspace: z.string().min(1).optional(),
+      pane: z.string().min(1).optional(),
+      worktree: z.string().min(1).optional(),
+      attempt: z.string().regex(ordinal).optional(),
+      workflow_mode: z.string().regex(/^(light|full)$/).optional(),
+      workflow_version: z.string().regex(id).optional(),
     }),
-    async execute(_toolCallId, request, _signal, _update, ctx) {
+    async execute(request, ctx) {
       const identifiers = [request.workspace, request.pane, request.worktree];
       if (identifiers.some(value => value !== undefined) && identifiers.some(value => !value)) throw new Error('Retry requires workspace, pane and worktree together');
       const attempt = request.attempt ?? '1';

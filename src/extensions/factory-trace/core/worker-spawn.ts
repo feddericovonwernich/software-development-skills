@@ -1,6 +1,5 @@
 // Launching a traced worker for an attempt in the pinned delivery: herdr_spawn, and herdr_review_continue for
 // the contextual reviewer. Checks the dispatch against the CLI's inspection and reserves the attempt first.
-import type { ExtensionAPI, ExtensionContext } from '@oh-my-pi/pi-coding-agent';
 import { factory as factoryCli, FACTORY } from './cli';
 import { digest, emitWorkflowRecord, fingerprint, id, ordinal } from './records';
 import { randomUUID } from 'node:crypto';
@@ -10,6 +9,7 @@ import type { Reservation, ReviewParams } from './continuation';
 import { workerPrompt } from './retirement';
 import { recordLaunchHost } from './continuity';
 import { executionCommand, reservedExecution, type Execution } from './execution';
+import type { Host, ToolContext } from './host';
 import { closeUnsubmitted, idleHost, locate, promptAgent, promptLegacy, reserveWorkerPane, startAgent } from './runtime';
 import { components, expectedReviewModes, laneFor, launchClaim, roles } from './vocabulary';
 import { assignmentEnv, assignmentFields, checkModel, detail, launchEnv, layout, modelArg, modelId, observeLaunch, prompt, quote,
@@ -88,13 +88,14 @@ async function checkRoundDispatch(cwd: string, params: {
 const reviewMode = /^(contextual|fresh|independent)$/;
 
 // Registers herdr_review_continue, then herdr_spawn.
-export function installWorkerSpawn(pi: ExtensionAPI) {
-  pi.registerTool({
+export function installWorkerSpawn(host: Host) {
+  const z = host.zod;
+  host.registerTool({
     name: 'herdr_review_continue',
     label: 'Start, continue or replace contextual reviewer',
     description: 'Provide only the new contextual Reviewer A dispatch. The factory resolves the reviewer, checks authority and launches the permitted action. Never repeat an ambiguous submission.',
-    parameters: pi.zod.object({ dispatch: pi.zod.string().regex(reviewPath) }).strict(),
-    async execute(_toolCallId, { dispatch }, _signal, _update, ctx) {
+    parameters: z.object({ dispatch: z.string().regex(reviewPath) }).strict(),
+    async execute({ dispatch }, ctx) {
       if (!process.env.SOFTWARE_FACTORY_DELIVERY_RECORD) throw new Error('A verified delivery pin is required');
       const inspected = await inspectDispatch(ctx.cwd, dispatch);
       if (inspected.assignment_role !== roles.reviewer || inspected.review_mode !== 'contextual') {
@@ -104,28 +105,28 @@ export function installWorkerSpawn(pi: ExtensionAPI) {
     },
   });
 
-  const workerParameters = pi.zod.object({
-    name: pi.zod.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),
-    dispatch: pi.zod.string().min(1),
-    round_record: pi.zod.string().regex(reviewPath).optional(),
-    model: pi.zod.string().regex(modelId).optional(),
-    role: pi.zod.string().regex(/^(planning|implementation|review)$/).optional(),
-    assignment_id: pi.zod.string().regex(id).optional(),
-    gate: pi.zod.string().regex(id).optional(),
-    round: pi.zod.string().regex(ordinal).optional(),
-    assignment_role: pi.zod.string().regex(/^(author|reviewer|fixer|planner|verifier)$/).optional(),
-    attempt: pi.zod.string().regex(ordinal).optional(),
-    review_mode: pi.zod.string().regex(reviewMode).optional(),
-    review_pair_id: pi.zod.string().regex(digest).optional(),
-    audit_manifest: pi.zod.string().optional(),
-    review_binding_id: pi.zod.string().regex(digest).optional(),
-    round_scope: pi.zod.string().regex(/^(plan|slice-[0-9]{2,6})$/).optional(),
-    workflow_mode: pi.zod.string().regex(/^(light|full)$/).optional(),
-    workflow_version: pi.zod.string().regex(id).optional(),
+  const workerParameters = z.object({
+    name: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),
+    dispatch: z.string().min(1),
+    round_record: z.string().regex(reviewPath).optional(),
+    model: z.string().regex(modelId).optional(),
+    role: z.string().regex(/^(planning|implementation|review)$/).optional(),
+    assignment_id: z.string().regex(id).optional(),
+    gate: z.string().regex(id).optional(),
+    round: z.string().regex(ordinal).optional(),
+    assignment_role: z.string().regex(/^(author|reviewer|fixer|planner|verifier)$/).optional(),
+    attempt: z.string().regex(ordinal).optional(),
+    review_mode: z.string().regex(reviewMode).optional(),
+    review_pair_id: z.string().regex(digest).optional(),
+    audit_manifest: z.string().optional(),
+    review_binding_id: z.string().regex(digest).optional(),
+    round_scope: z.string().regex(/^(plan|slice-[0-9]{2,6})$/).optional(),
+    workflow_mode: z.string().regex(/^(light|full)$/).optional(),
+    workflow_version: z.string().regex(id).optional(),
   }).strict();
 
   async function launchWorker(params: typeof workerParameters._output & { review_scope?: string; verdict?: string },
-    ctx: ExtensionContext, contextual?: Record<string, string>) {
+    ctx: ToolContext, contextual?: Record<string, string>) {
     const { dispatch } = params;
     if (!params.round_record && await hasStructuredPrefix(dispatch)) throw new Error('Structured dispatch requires round_record and verified inspection');
     let dispatchDigest: string | undefined;
@@ -204,9 +205,9 @@ export function installWorkerSpawn(pi: ExtensionAPI) {
       if (params.audit_manifest) env.push('--env', `SOFTWARE_FACTORY_AUDIT_MANIFEST=${params.audit_manifest}`);
       if (auditDigest) env.push('--env', `SOFTWARE_FACTORY_AUDIT_SHA256=${auditDigest}`);
       let workspace = process.env.HERDR_WORKSPACE_ID!;
-      if (ctx.sessionManager && process.env.HERDR_PANE_ID) {
+      if (ctx.session && process.env.HERDR_PANE_ID) {
         const { agent } = await locate(ctx.cwd, process.env.HERDR_PANE_ID,
-          ctx.sessionManager.getSessionId(), ctx.sessionManager.getSessionFile());
+          ctx.session.id(), ctx.session.file());
         if (!agent) throw new Error('Cannot uniquely resolve the launching coordinator in this checkout');
         workspace = agent.workspace_id;
       }
@@ -257,11 +258,11 @@ export function installWorkerSpawn(pi: ExtensionAPI) {
     });
   }
 
-  pi.registerTool({
+  host.registerTool({
     name: 'herdr_spawn',
     label: 'Start traced Herdr worker',
     description: 'Start a traced worker for an attempt in the pinned ticket delivery worktree. For contextual Reviewer A use herdr_review_continue with just the dispatch.',
     parameters: workerParameters,
-    execute(_toolCallId, params, _signal, _update, ctx) { return launchWorker(params, ctx); },
+    execute(params, ctx) { return launchWorker(params, ctx); },
   });
 }

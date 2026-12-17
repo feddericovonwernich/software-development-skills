@@ -1,6 +1,6 @@
-import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import type { Host } from './host';
 import { idleHost, waitForAgent } from './runtime';
 import { components, laneFor, launchClaim, outcomeFor, receiptPath, roles, settlementPath, writerLanes } from './vocabulary';
 
@@ -19,7 +19,7 @@ export function workerPrompt(dispatch: string, reviewer: boolean) {
 }
 
 // Only the successful native complete/block/verdict operation may call the returned function.
-export function installRetirement(pi: ExtensionAPI, dispatch: string) {
+export function installRetirement(host: Host, dispatch: string) {
   const { HERDR_PANE_ID: pane, HERDR_WORKSPACE_ID: workspace, SOFTWARE_FACTORY_WORKER_NAME: name,
     SOFTWARE_FACTORY_ASSIGNMENT_ID: assignment, SOFTWARE_FACTORY_ASSIGNMENT_ROLE: role,
     SOFTWARE_FACTORY_REVIEW_MODE: mode } = process.env;
@@ -38,42 +38,42 @@ export function installRetirement(pi: ExtensionAPI, dispatch: string) {
   let original: { receipt: Buffer; digest: string } | undefined;
   let prompted = false, ending = false;
   const disable = () => { disabled = true; };
-  pi.on('session_switch', disable);
-  pi.on('session_branch', disable);
-  pi.on('session_tree', disable);
-  pi.on('session_clear', disable);
-  pi.on('session_shutdown', disable);
-  pi.on('session_start', (_, ctx) => {
+  host.on('sessionSwitch', disable);
+  host.on('sessionBranch', disable);
+  host.on('sessionTree', disable);
+  host.on('sessionClear', disable);
+  host.on('sessionShutdown', disable);
+  host.on('sessionStart', (_, ctx) => {
     if (disabled) return;
     try {
-      const manager = ctx.sessionManager;
-      if (file || ctx.agent.kind !== 'main' || !ctx.hasUI || manager.getSessionId() !== session ||
-          manager.getBranch().some(entry => entry.type === 'message') || !absent(outcome) || !absent(receipt)) return disable();
+      const manager = ctx.session;
+      if (file || ctx.agentKind !== 'main' || !ctx.interactive || manager.id() !== session ||
+          manager.branch().some(entry => entry.type === 'message') || !absent(outcome) || !absent(receipt)) return disable();
       launch = read(claim);
       const owner = JSON.parse(launch.toString());
       if (owner.dispatch !== dispatch || owner.outcome !== outcome || owner.name !== name || owner.assignment !== assignment ||
           owner.state === 'unknown' || owner.status === 'unknown') return disable();
       dispatchHash = sha(read(dispatch));
-      file = manager.getSessionFile();
+      file = manager.file();
       if (!file) disable();
     } catch { disable(); }
   });
-  pi.on('before_agent_start', (event, ctx) => {
+  host.on('beforeAgentStart', (event, ctx) => {
     if (disabled) return;
     if (!file || prompted || event.reason !== 'prompt' || event.images?.length ||
         event.prompt !== workerPrompt(dispatch, reviewer)) return disable();
     // Observe only; never consume or send terminal input.
-    ctx.ui.onTerminalInput(() => { disable(); return undefined; });
+    ctx.ui.onTerminalInput!(() => { disable(); return undefined; });
     prompted = true;
   });
-  pi.on('input', () => { if (prompted) disable(); });
-  pi.on('agent_start', () => { if (ending) disable(); });
-  pi.on('agent_end', (event, ctx) => {
+  host.on('userInput', () => { if (prompted) disable(); });
+  host.on('agentStart', () => { if (ending) disable(); });
+  host.on('agentEnd', (event, ctx) => {
     if (disabled || ending || event.willContinue || event.awaitingAsyncWork) return;
     ending = true;
     const last = event.messages.at(-1);
     if (!original || !pane || last?.role !== 'assistant' || last.stopReason !== 'stop' ||
-        last.content.some(part => part.type === 'toolCall') || ctx.hasPendingMessages() !== false) return disable();
+        last.content.some(part => part.type === 'toolCall') || ctx.pendingMessages() !== false) return disable();
     const saved = original;
     // Let the Herdr extension receive this same event and publish its debounced idle state.
     void (async () => {
@@ -82,9 +82,9 @@ export function installRetirement(pi: ExtensionAPI, dispatch: string) {
       if (disabled || !session || !file) return;
       const agent = await idleHost(ctx.cwd, pane, session, file, signal);
       if (disabled || agent.focused !== false || agent.agent_status !== 'done') return;
-      const manager = ctx.sessionManager;
-      if (manager.getSessionId() !== session || manager.getSessionFile() !== file ||
-          !ctx.isIdle() || ctx.hasPendingMessages() !== false || ctx.ui.getEditorText() !== '' ||
+      const manager = ctx.session;
+      if (manager.id() !== session || manager.file() !== file ||
+          !ctx.idle() || ctx.pendingMessages() !== false || ctx.ui.editorText() !== '' ||
           !absent(settlementPath(dispatch)) || !launch.equals(read(claim)) || sha(read(dispatch)) !== dispatchHash ||
           !saved.receipt.equals(read(receipt)) || sha(read(outcome)) !== saved.digest) return;
       ctx.shutdown();

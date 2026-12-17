@@ -9,6 +9,7 @@ import factory from '../index';
 import { FACTORY } from './cli';
 import { installWorkerTools } from './worker-tools';
 import { prepareReview, reviewPrompt, type Reservation } from './continuation';
+import { ompHost } from '../omp/host';
 
 const saved = { ...process.env };
 const cwd = process.cwd();
@@ -137,8 +138,7 @@ test.skipIf(!vf124)('vf124 the native tools run the bound check and submit throu
   process.env.SOFTWARE_FACTORY_DISPATCH = vf124;
   type Tool = { name: string; parameters: z.ZodType; execute: (...args: unknown[]) => Promise<{ content: { text: string }[] }> };
   const tools = new Map<string, Tool>();
-  installWorkerTools({ zod: z, registerTool: (tool: Tool) => tools.set(tool.name, tool) } as unknown as
-    Parameters<typeof installWorkerTools>[0], FACTORY, 'author', () => vf124);
+  installWorkerTools(ompHost({ zod: z, registerTool: (tool: Tool) => tools.set(tool.name, tool) } as never), FACTORY, 'author', () => vf124);
   async function call(name: string, input = {}) {
     const tool = tools.get(`factory_${name}`)!;
     const result = await tool.execute('id', tool.parameters.parse(input), undefined, undefined,
