@@ -18,7 +18,7 @@ The skills use the ticket workflow documents under `obsidian-vault/tickets-syste
 
 Use Python 3.11+ (`python3`) and Git. The installer uses the standard library, but the `factory` CLI also needs PyYAML in the same Python environment. Install your distribution's `python3-yaml` package or run `python3 -m pip install PyYAML` in a virtual environment and keep it active when starting the factory. The installer and updater do not install Python dependencies.
 
-For the full Linux launcher, also provide Bash, GitHub CLI (`gh`) authenticated with access to this repository for updates, Docker with Compose and a running daemon, Herdr, OMP with a configured model, Bun, OpenSSL, curl, jq, flock, base64 and GNU `stat`.
+For the full Linux launcher, also provide Bash, GitHub CLI (`gh`) authenticated with access to this repository for updates, Docker with Compose and a running daemon, Herdr, Bun, OpenSSL, curl, jq, flock, base64 and GNU `stat`, plus the agent harness of each seat: OMP with a configured model, [Claude Code](#claude-code-lanes), or both. Startup requires `omp` or `claude` only when a seat in the model map runs on it.
 
 Clone this repository once, then install into an existing project repository:
 
@@ -42,9 +42,58 @@ Updates come from this repository's `main` branch using the authenticated GitHub
 
 New factory artifacts record the verified upstream commit separately from a digest of the actual installed runtime. `./.software-factory/bin/install-software-factory build-id --with-source` prints both. Updates fetch a GitHub archive pinned to a full commit and record that revision in the manifest. Local installs have a bundle digest but an `unknown` upstream revision: local Git refs do not prove what GitHub served. Run a normal update with the new updater to record verified source metadata. Generated dependency/cache directories, project contents, and private runtime state are not part of the runtime digest. Start a fresh session after changing the installation; originals keep their provenance. See the [artifact provenance contract](resources/skills/software-development/sdlc-orchestrator/references/artifact-provenance.md).
 
-Factory startup models are versioned in [`resources/factory-models.json`](resources/factory-models.json) and installed at `.software-factory/bin/factory-models.json`. The factory orchestrator uses `openai-codex/gpt-6.2-sol`; ticket orchestrators and all architecture seats (authors, revisions and both reviewers) use `openai-codex/gpt-6.1-terra`; other SDLC workers use `openai-codex/gpt-6-luna`. Architecture routing uses the workflow gate, not the pane role. Omit `model` on first ticket launches and structured worker launches. The factory rejects conflicting selections before reservation and applies an authorized worker upgrade from the retry record automatically. Startup fails rather than accepting a different model when the requested one is unavailable. A seat may run on Claude Code instead of OMP: write it as `{"harness": "claude", "model": "claude-haiku-5-5"}` with an exact Claude Code model id (aliases such as `haiku` are refused); a plain string is an OMP model. Every lane starts through `.software-factory/bin/software-factory-lane`, which picks the seat's launcher, and startup requires `claude` only when a seat uses it. A Claude Code lane loads only the project's settings and skills and the factory's tools, never asks for permissions, and needs the project trusted in Claude Code once ([ADR-030](.agent/skills/domain-model/adr/ADR-030-each-seat-names-its-harness-and-every-lane-starts-through-one-entry-point.md)).
+Factory startup models are versioned in [`resources/factory-models.json`](resources/factory-models.json) and installed at `.software-factory/bin/factory-models.json`. The factory orchestrator uses `openai-codex/gpt-6.2-sol`; ticket orchestrators and all architecture seats (authors, revisions and both reviewers) use `openai-codex/gpt-6.1-terra`; other SDLC workers use `openai-codex/gpt-6-luna`. Architecture routing uses the workflow gate, not the pane role. Omit `model` on first ticket launches and structured worker launches. The factory rejects conflicting selections before reservation and applies an authorized worker upgrade from the retry record automatically. Startup fails rather than accepting a different model when the requested one is unavailable.
 
-`retryUpgradeModel` limits new worker escalations. Repairing a dependency or replacing a worker does not reset the objective’s retry budget or lower the retained model. Use [objective inspection](resources/docs/factory-records.md#execution-objectives) to distinguish unfinished work from a ticket blocker. In the coordinator TUI, `/factory-continuity pause` and `/factory-continuity resume` control automatic handoff wakes for that session. A wake requests inspection; it does not accept work or authorize a launch.
+`retryUpgradeModel` limits new worker escalations. Repairing a dependency or replacing a worker does not reset the objective’s retry budget or lower the retained model. Use [objective inspection](resources/docs/factory-records.md#execution-objectives) to distinguish unfinished work from a ticket blocker. On OMP, `/factory-continuity pause` and `/factory-continuity resume` in the coordinator TUI control automatic handoff wakes for that session; Claude Code lanes have no such command. A wake requests inspection; it does not accept work or authorize a launch.
+
+### Choose the harness of each seat
+
+Each seat of the model map (`factoryOrchestrator`, `ticketOrchestrator`, `architecture`, `worker`) runs on OMP or on Claude Code, and one run may mix them. A seat is either:
+
+- a string, an OMP `provider/model`, as above; or
+- an object `{"harness": "omp" | "claude", "model": "<id>"}`. A Claude Code model is an exact id such as `claude-opus-5-5`. Aliases such as `opus` or `haiku` are refused: Claude Code reports the resolved id to the factory, and the startup check compares it with the seat.
+
+For example, to run the workers on Claude Code and keep both orchestrators and the architecture seats on OMP, edit `.software-factory/bin/factory-models.json`:
+
+```json
+{
+  "factoryOrchestrator": "openai-codex/gpt-6.2-sol",
+  "ticketOrchestrator": "openai-codex/gpt-6.1-terra",
+  "architecture": "openai-codex/gpt-6.1-terra",
+  "worker": {"harness": "claude", "model": "claude-haiku-5-5"},
+  "retryUpgradeModel": "claude-opus-5-5"
+}
+```
+
+`retryUpgradeModel` stays one model id, run on the upgraded worker's harness. An id that harness cannot run (here, an OMP model for a Claude Code worker, or a Claude Code model for an architecture worker on OMP) is refused at launch, a safe stop. `./.software-factory/bin/factory runtime harnesses` lists the harnesses the map uses and fails on an invalid seat; `factory runtime lane COMPONENT [--gate G]` shows the seat, harness and model a lane would start with. Every lane starts through `.software-factory/bin/software-factory-lane`, which asks the CLI and runs `software-factory-omp` or `software-factory-claude`. A session keeps the harness it was launched on: if its seat has since moved to another harness, resuming or continuing it is refused. The harness is chosen per seat only; a policy for choosing it per review seat (for example, a fresh reviewer on another harness than its author) is not defined yet ([ADR-030](.agent/skills/domain-model/adr/ADR-030-each-seat-names-its-harness-and-every-lane-starts-through-one-entry-point.md)).
+
+### Claude Code lanes
+
+Before the first run with a Claude Code seat:
+
+1. Install Claude Code so that `claude` is on `PATH`. The factory was verified with Claude Code 2.1.352 and checks no version range. The hook, MCP and flag shapes it relies on are observed behaviour of that version; a release that changes them makes lanes refuse work rather than run unguarded.
+2. Log in once with `claude` (`/login`). Lanes use that login.
+3. Trust the project once: run `claude` in the project directory and accept the workspace trust dialog. An unattended lane cannot answer that dialog. Ticket worktrees are linked worktrees of the project and inherit the trust. Trust a separate implementation repository the same way. The factory never writes `~/.claude.json`.
+4. Install or update the factory as above. The installer links the factory skills into the project's `.claude/skills/`; lanes in ticket worktrees load them through `--add-dir` of the project.
+
+Nothing in your own Claude Code configuration is changed or required. A lane starts with `--setting-sources project`, only the factory's MCP server (`--strict-mcp-config`), Claude in Chrome and the built-in tool plugin off, and auto memory off, so your skills, MCP servers, connectors, plugins, memory and settings never reach it. The project's own `.claude/settings.json` does load, as `.omp/` does on OMP. Herdr's Claude Code integration is not needed: the launcher names the session. Claude Code lane telemetry: see ADR-031 (EP-054).
+
+### What differs per harness
+
+The workflow, the CLI and the native tools are the same on both harnesses. The native tools and hooks are one harness-neutral core ([ADR-028](.agent/skills/domain-model/adr/ADR-028-native-tools-and-hooks-are-a-harness-neutral-core.md)); on Claude Code the lane's MCP server holds it and the hooks forward to it ([ADR-029](.agent/skills/domain-model/adr/ADR-029-claude-code-lanes-run-the-core-in-their-mcp-server.md)).
+
+| | OMP | Claude Code |
+|---|---|---|
+| Session identity | Herdr's `agent_session` (`herdr:omp`), corroborated by the `omp` process's `--session-id` | The launcher's `--session-id`, confirmed by the lane's `SessionStart` receipt and the `claude` process in the pane ([ADR-027](.agent/skills/domain-model/adr/ADR-027-native-sessions-run-behind-a-harness-port.md)) |
+| Owner approvals | The `ask` tool with the CLI's form | `AskUserQuestion`, with the form verbatim as its one question and the form's labels as its options |
+| Continuity wake | The session starts the next turn itself; terminal input cancels a pending wake, and `/factory-continuity` pauses it | Orchestrators: the factory prompts the idle Herdr pane with the same message. Workers: disarmed, and never retired automatically |
+| Fresh reviewer | `read`, `todo` and the three review tools; no shell commands | `Read`, `TodoWrite`, and a lane host that registers only the three review tools |
+| Isolation | Your OMP configuration plus the factory's overlays | `--setting-sources project`, `--strict-mcp-config`, `--no-chrome`, built-in tool plugin and auto memory off, tool search off |
+| Permissions | Unchanged from your OMP configuration | `--permission-mode dontAsk` with an allow list of the mapped built-ins and the factory's tools; never `bypassPermissions` |
+| Session switch, branch, tree, clear | Each event narrows the lane at once | Clear and resume arrive as `SessionEnd`; branch and tree have no hook. Every handler only narrows, and the next identity check refuses a changed session |
+| Resume | `--resume` through the same launcher, which adds its options on every launch | Claude Code restores no flag on `--resume`, so the launcher passes every flag again |
+
+Limits of the Claude Code lanes, decided in [ADR-029](.agent/skills/domain-model/adr/ADR-029-claude-code-lanes-run-the-core-in-their-mcp-server.md#consequences) and [ADR-030](.agent/skills/domain-model/adr/ADR-030-each-seat-names-its-harness-and-every-lane-starts-through-one-entry-point.md#consequences): a startup-model mismatch or a lost lane host makes the lane refuse every tool call and prompt, but the pane stays open until closed; a `claude -p` launch fails the startup check; `TodoWrite` is not offered by 2.1.352; the lane's files stay in `$XDG_RUNTIME_DIR/software-factory-lanes` after the session; a new built-in plugin that brings tools would reach lanes until it is turned off.
 
 To give an exhausted implementation another full round, ask the factory coordinator to [renew its retry budget](resources/docs/factory-records.md#renew-an-exhausted-objective). Review the proposed recovery plan and confirm in the native prompt. The reset keeps completed work, model capability, prior attempts and approval boundaries.
 
@@ -105,7 +154,7 @@ awk -F= '$1 == "LANGFUSE_INIT_USER_PASSWORD" { print substr($0, index($0, "=") +
 
 Keep the state directory and both environment files private: existing database volumes depend on their credentials. If startup reports a missing command, install it and retry; if Langfuse cannot start, check Docker and whether port 3037 is already in use. An incomplete or unsafe state directory is not automatically replaced because it may contain credentials needed by existing data.
 
-The factory captures full prompt, system instruction, model response and tool input/output content through OMP's native OTLP exporter. This can include source code, secrets and personal data; restrict local machine access and protect backups. OMP and Langfuse may impose payload or content-type limits. Each factory launch generates a `SOFTWARE_FACTORY_RUN_ID` shared by its orchestrators and workers; Langfuse records it in observation metadata as `resourceAttributes.langfuse.trace.metadata.factory_run_id`. Ticket processes also carry `resourceAttributes.langfuse.trace.metadata.ticket_id`. Each ticket orchestrator and worker has a named lifetime span under its dispatch span, with its turns beneath it. Workers replace their process-global OpenTelemetry context manager to preserve that parent; later turns can outlive the dispatch span. The lifetime span ends on clean session shutdown and may not be exported after a crash or forced pane close. Restart existing factory sessions to enable these changes.
+The factory captures full prompt, system instruction, model response and tool input/output content through OMP's native OTLP exporter on OMP lanes; for Claude Code lane telemetry, see ADR-031 (EP-054). This can include source code, secrets and personal data; restrict local machine access and protect backups. OMP and Langfuse may impose payload or content-type limits. Each factory launch generates a `SOFTWARE_FACTORY_RUN_ID` shared by its orchestrators and workers; Langfuse records it in observation metadata as `resourceAttributes.langfuse.trace.metadata.factory_run_id`. Ticket processes also carry `resourceAttributes.langfuse.trace.metadata.ticket_id`. Each ticket orchestrator and worker has a named lifetime span under its dispatch span, with its turns beneath it. Workers replace their process-global OpenTelemetry context manager to preserve that parent; later turns can outlive the dispatch span. The lifetime span ends on clean session shutdown and may not be exported after a crash or forced pane close. Restart existing factory sessions to enable these changes.
 
 Factory telemetry v1 adds structured assignment, review-pair and context-audit records. See the [workflow and read-only query contract](resources/skills/software-development/sdlc-orchestrator/references/telemetry.md). Context audit coverage is partial for direct local file-tool results; absence of a flagged read does not verify isolation.
 
