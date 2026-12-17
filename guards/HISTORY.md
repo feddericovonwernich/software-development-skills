@@ -61,6 +61,7 @@ Each entry gives:
 - **Prevents:** tests that start real `bin/factory` processes without a declared reason.
 - **Incident:** the suite took about 38 minutes serially, most of it starting a Python process for every CLI call. #66 ran the CLI inside the test process; new tests kept the old habit.
 - **Comply:** call `factory_process.run`, or `factory_process.routed(module)` for a helper module. Where the process itself is the subject, declare `@process_policy.real_processes(reason)` with `entry-point`, `concurrency`, `crash-injection` or `equivalence`.
+- **Amended:** #130 (EP-055 review), 2026-12-17: `claude` joins the external tools. A test that runs an installed Claude Code starts a real, billed model session under the user's account, so it must declare `@external_tools('claude', reason=...)` like `omp`.
 
 ### no-installed-tools
 - **Scope:** runtime

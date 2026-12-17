@@ -23,7 +23,7 @@ import tempfile
 from .._rule import Rule
 
 CLI_BUDGET = 200
-EXTERNAL_TOOLS = ('herdr', 'omp', 'docker', 'gh', 'curl')
+EXTERNAL_TOOLS = ('herdr', 'omp', 'claude', 'docker', 'gh', 'curl')
 REASONS = {
     'entry-point': 'the test checks the executable itself: argv, exit status or installation',
     'concurrency': 'the test races separate processes against a lock or a publication',

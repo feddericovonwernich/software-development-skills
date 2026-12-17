@@ -21,6 +21,8 @@ class ProcessPolicyTest(unittest.TestCase):
             process_policy.external_tools('herdr', reason=' ')
         with self.assertRaises(ValueError):
             process_policy.external_tools('ssh', reason='not a known tool')
+        self.assertEqual(process_policy.external_tools('claude', reason='a live lane check')(lambda: None).__process_policy__,
+                         {'external_tools': frozenset({'claude'})})
         with self.assertRaises(ValueError):
             process_policy.cli_budget(process_policy.CLI_BUDGET, reason='not above the default')
 
