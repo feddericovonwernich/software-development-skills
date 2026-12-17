@@ -153,6 +153,8 @@ export function claudeLane(options: LaneOptions) {
         return shown(notes, block(wakes.join('\n\n')));
       }
       case 'SessionEnd': {
+        // A session the host already ended (see close) ends once.
+        if (ended) return {};
         idle = true;
         ended = true;
         await run(endings[String(input.reason)] ?? 'sessionShutdown', {}, ctx, notes);
@@ -185,5 +187,14 @@ export function claudeLane(options: LaneOptions) {
     },
   };
 
-  return { host, tools, handle, toolContext };
+  // The host is going away: Claude Code closed its input or is ending its process, and may do so before the
+  // session's SessionEnd hook reaches it. A session it saw start and not end is ended as SessionEnd would, so the
+  // core closes what it holds open, its spans among them, while the host still runs.
+  async function close() {
+    if (started && !ended && current) {
+      await handle('SessionEnd', { session_id: current.id, transcript_path: current.file, cwd: current.cwd, reason: 'other' });
+    }
+  }
+
+  return { host, tools, handle, toolContext, close };
 }

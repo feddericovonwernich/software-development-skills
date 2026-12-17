@@ -18,9 +18,15 @@ CLAUDE_MAP = {'factoryOrchestrator': {'harness': 'claude', 'model': 'claude-opus
               'worker': {'harness': 'claude', 'model': 'claude-haiku-5-5'},
               'retryUpgradeModel': 'openai-codex/gpt-6.2-sol'}
 # What the stubs print: their arguments and the lane environment they were given.
+# The factory's telemetry configuration as `factory telemetry` setup writes it (the credentials are a placeholder).
+TELEMETRY = ('export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:3037/api/public/otel/v1/traces\n'
+             'export OTEL_EXPORTER_OTLP_TRACES_HEADERS=Authorization=Basic%20c2VjcmV0,x-langfuse-ingestion-version=4\n'
+             'export OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf\n'
+             'export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=full\n'
+             'export OTEL_LOGS_EXPORTER=none\nexport OTEL_METRICS_EXPORTER=none\n')
 ECHO = ('#!/usr/bin/env python3\nimport json, os, sys\n'
         'print(json.dumps([{name!r}, sys.argv[1:], {{k: v for k, v in os.environ.items() '
-        "if k.startswith(('SOFTWARE_FACTORY_', 'OTEL_', 'ENABLE_TOOL_SEARCH', 'CLAUDE_CODE_'))}}]))\n")
+        "if k.startswith(('SOFTWARE_FACTORY_', 'OTEL_', 'ENABLE_TOOL_SEARCH', 'CLAUDE_CODE_', 'TRACE'))}}]))\n")
 
 
 class LauncherTest(unittest.TestCase):
@@ -42,7 +48,11 @@ class LauncherTest(unittest.TestCase):
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(('SOFTWARE_FACTORY_', 'OTEL_', 'CLAUDE_CODE_'))}
         self.env.update(HOME=str(self.tmp), XDG_STATE_HOME=str(self.tmp / 'state'), XDG_RUNTIME_DIR=str(self.runtime),
                         PATH=f"{stubs}:{os.environ['PATH']}", SOFTWARE_FACTORY_RUN_ID='a' * 32,
-                        OTEL_EXPORTER_OTLP_TRACES_ENDPOINT='inherited-must-not-leak')
+                        OTEL_EXPORTER_OTLP_ENDPOINT='inherited-must-not-leak', TRACEPARENT='inherited-must-not-leak')
+        self.telemetry = self.tmp / 'state/software-factory/telemetry.env'
+        self.telemetry.parent.mkdir(parents=True)
+        self.telemetry.write_text(TELEMETRY)
+        self.telemetry.chmod(0o600)
 
     def models(self, models):
         (self.tmp / 'checkout/resources/factory-models.json').write_text(json.dumps(models))
@@ -106,18 +116,52 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(env['SOFTWARE_FACTORY_OWNER_SESSION_ID'], session)
         self.assertEqual(env['ENABLE_TOOL_SEARCH'], 'false')
         self.assertEqual(env['SOFTWARE_FACTORY_EXECUTION_PROTOCOL'], '1')
-        # Trace export stays off (EP-054 maps Claude Code's spans); the resource attributes are OMP's.
-        self.assertNotIn('OTEL_EXPORTER_OTLP_TRACES_ENDPOINT', env)
-        self.assertEqual((env['OTEL_SDK_DISABLED'], env['OTEL_TRACES_EXPORTER'], env['CLAUDE_CODE_ENABLE_TELEMETRY']),
-                         ('true', 'none', '0'))
+        # The resource attributes are OMP's; the lane host gets them under the factory's name (ADR-031).
         self.assertEqual(env['OTEL_RESOURCE_ATTRIBUTES'], 'langfuse.trace.metadata.factory_run_id=' + 'a' * 32 +
                          ',software_factory.schema_version=1,software_factory.component=factory_orchestrator'
                          ',software_factory.factory_build=unknown,software_factory.source_revision=unknown')
+        self.assertEqual(env['SOFTWARE_FACTORY_TRACE_RESOURCE'], env['OTEL_RESOURCE_ATTRIBUTES'])
         settings, server = self.files(argv)
         self.assertEqual(sorted(settings['hooks']), ['PostToolUse', 'PreToolUse', 'SessionEnd', 'SessionStart', 'Stop',
                                                      'UserPromptSubmit'])
         self.assertEqual(server['args'][-2:], ['--wake', 'pane'])
         self.assertEqual(oct(lanes.stat().st_mode & 0o777), '0o700')
+
+    def test_claude_code_exports_its_spans_with_the_factory_s_validated_telemetry_configuration(self):
+        _, env = self.claude(SOFTWARE_FACTORY_COMPONENT='worker', SOFTWARE_FACTORY_GATE='code',
+                             SOFTWARE_FACTORY_ASSIGNMENT_ID='a-1', SOFTWARE_FACTORY_ATTEMPT='2',
+                             SOFTWARE_FACTORY_TRACEPARENT='00-' + '1' * 32 + '-' + '2' * 16 + '-01')
+        self.assertEqual({key: value for key, value in env.items() if key.startswith(('OTEL_', 'CLAUDE_CODE_', 'TRACE'))}, {
+            'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT': 'http://localhost:3037/api/public/otel/v1/traces',
+            'OTEL_EXPORTER_OTLP_TRACES_HEADERS': 'Authorization=Basic%20c2VjcmV0,x-langfuse-ingestion-version=4',
+            'OTEL_EXPORTER_OTLP_TRACES_PROTOCOL': 'http/protobuf',
+            'OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT': 'full',
+            'OTEL_LOGS_EXPORTER': 'none', 'OTEL_METRICS_EXPORTER': 'none',
+            'OTEL_SDK_DISABLED': 'false', 'OTEL_TRACES_EXPORTER': 'otlp', 'OTEL_TRACES_SAMPLER': 'always_on',
+            'CLAUDE_CODE_ENABLE_TELEMETRY': '1', 'CLAUDE_CODE_ENHANCED_TELEMETRY_BETA': '1',
+            'OTEL_LOG_USER_PROMPTS': '1', 'OTEL_LOG_TOOL_DETAILS': '1',
+            'OTEL_RESOURCE_ATTRIBUTES': 'langfuse.trace.metadata.factory_run_id=' + 'a' * 32 +
+            ',software_factory.schema_version=1,software_factory.component=worker,software_factory.assignment_id=a-1'
+            ',software_factory.attempt=2,software_factory.factory_build=unknown,software_factory.source_revision=unknown'})
+        # Interactive Claude Code ignores TRACEPARENT; an inherited one is dropped, and the lane's own stays the factory's.
+        self.assertEqual(env['SOFTWARE_FACTORY_TRACEPARENT'], '00-' + '1' * 32 + '-' + '2' * 16 + '-01')
+
+    def test_a_missing_or_invalid_telemetry_configuration_fails_closed_without_secrets(self):
+        valid = TELEMETRY
+        for content, mode in ((valid, 0o644), (valid.replace('3037', '3038'), 0o600),
+                              (valid.replace('=full', '=none'), 0o600), (valid.replace('Basic%20c2VjcmV0,', ''), 0o600),
+                              (valid.replace(',x-langfuse-ingestion-version=4', ''), 0o600),
+                              (valid.replace('OTEL_METRICS_EXPORTER=none', 'OTEL_METRICS_EXPORTER=otlp'), 0o600), (None, 0)):
+            with self.subTest(content=content, mode=mode):
+                if content is None:
+                    self.telemetry.unlink()
+                else:
+                    self.telemetry.write_text(content)
+                    self.telemetry.chmod(mode)
+                done = self.launch('software-factory-claude')
+                self.assertNotEqual(done.returncode, 0)
+                self.assertEqual(done.stderr, 'software-factory-claude: telemetry configuration unavailable or invalid\n')
+                self.assertEqual(done.stdout, '')
 
     def test_a_ticket_orchestrator_and_a_writer_keep_the_session_the_spawn_tool_named(self):
         for component, gate, model in (('ticket_orchestrator', '', 'claude-sonnet-5-5'), ('worker', 'code', 'claude-haiku-5-5')):
