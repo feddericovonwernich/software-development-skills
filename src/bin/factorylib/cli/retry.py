@@ -8,7 +8,10 @@ from pathlib import Path
 from .._layout import layout, validation_pass
 from .._records import publish, render
 from ..core import Failure, component, configured_models
-from ..delivery.retry import DISPOSITIONS as _DISPOSITIONS, MODEL_ID as _MODEL_ID, budget, read_retry_record
+from ..delivery.retry import (
+    DISPOSITIONS as _DISPOSITIONS, admit_dispatch, budget, check_ledger_path, check_ledger_record,
+    check_record_request, next_record, read_retry_record,
+)
 from .round import locked
 
 
@@ -44,15 +47,9 @@ def _root(record, worktree):
 def _records(directory, prerequisite):
     records = []
     for sequence, path in enumerate(sorted(directory.iterdir()), 1):
-        if path.name != f"record-{sequence:06}.md" or path.is_symlink() or not path.is_file():
-            raise Failure("retry_invalid", "Retry ledger has an invalid path or sequence")
+        check_ledger_path(path.name, sequence, not path.is_symlink() and path.is_file())
         fields, _ = read_retry_record(path)
-        if (fields.get("prerequisite") != prerequisite or fields.get("sequence") != sequence):
-            raise Failure("retry_invalid", "Retry ledger sequence or prerequisite is inconsistent")
-        if (fields.get("disposition") not in (*_DISPOSITIONS, "prepared", "reset") or
-                not isinstance(fields.get("assignment"), str) or type(fields.get("attempt")) is not int or
-                fields["attempt"] < 1):
-            raise Failure("retry_invalid", "Retry ledger contains an invalid record")
+        check_ledger_record(fields, prerequisite, sequence)
         if fields["disposition"] == "reset":
             from ._reset import verify_event
             verify_event(directory, fields, records)
@@ -71,28 +68,10 @@ def dispatch_slot(root, prerequisite, assignment, attempt, dispatch, *, preparin
     with _lock(directory, create=preparing):
         records = _records(directory, prerequisite)
         state = _state(records)
-        pending = state["pending"]
-        verified_progress = False
-        if pending:
-            if (state["unknown"] or (pending["assignment"], pending["attempt"]) != (assignment, attempt)
-                    or pending.get("dispatch", dispatch) != dispatch):
-                raise Failure("retry_held", "A different or ambiguous retry attempt is pending")
-            if "dispatch" not in pending:
-                if not preparing:
-                    raise Failure("retry_held", "Retry not prepared for this dispatch")
-        elif any((r["assignment"], r["attempt"]) == (assignment, attempt) for r in records):
-            raise Failure("retry_halted", "Attempt already recorded")
-        elif state["haltEquivalent"]:
-            if not (preparing and progress is True):
-                raise Failure("retry_halted", "Prerequisite halted; reserve another strategy or verify progress")
-            verified_progress = True
-        if verified_progress or (pending and "dispatch" not in pending):
-            sequence = len(records) + 1
-            fields = dict(sequence=sequence, prerequisite=prerequisite, assignment=assignment,
-                          attempt=attempt, disposition="prepared", dispatch=dispatch)
-            if verified_progress:
-                fields.update(objective_history=True, verified_progress=True)
-            publish(directory / f"record-{sequence:06}.md", render(fields, "# Retry dispatch\n"))
+        fields = admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch,
+                                preparing=preparing, progress=progress)
+        if fields:
+            publish(directory / f"record-{fields['sequence']:06}.md", render(fields, "# Retry dispatch\n"))
         yield state["retainedModel"]
 
 
@@ -124,39 +103,19 @@ def _upgrade_model():
 
 def record(args):
     prerequisite, assignment = component(args.prerequisite), component(args.assignment)
-    if args.attempt < 1:
-        raise Failure("invalid_attempt", "Attempt must be positive")
     disposition = args.disposition
     reason = (args.reason or "").strip()
     expected = (args.expected or "").strip()
-    if disposition in ("upgraded", "retained"):
-        if not (reason and expected and all(value and value.strip() for value in
-                                           (args.authorizer, args.model, args.prior_model, args.policy))):
-            raise Failure("upgrade_fields_required", "Record authorizer, policy, prior and intended models, reason and expected result")
-        if not _MODEL_ID.fullmatch(args.model):
-            raise Failure("invalid_model", "Reserve an exact provider/model")
-        if args.model != _upgrade_model() or (args.model == args.prior_model.strip()) != (disposition == "retained"):
-            raise Failure("upgrade_not_allowed", "Use the configured upgrade target; retain only at the model ceiling")
+    check_record_request(args.attempt, disposition, reason, expected, args.authorizer, args.model,
+                         args.prior_model, args.policy, _upgrade_model)
     root = _root(args.record, args.root)
     directory = root / "retries" / prerequisite
     with locked(root), _lock(directory, create=True):
         records = _records(directory, prerequisite)
-        fields = {
-            "sequence": len(records) + 1, "prerequisite": prerequisite,
-            "assignment": assignment, "attempt": args.attempt, "disposition": disposition, "objective_history": True,
-        }
-        if disposition in ("upgraded", "retained"):
-            prior = _state(records)
-            if prior["round"] > 1 and prior["retainedModel"] != args.prior_model.strip():
-                raise Failure("upgrade_not_allowed", "Use the model retained from the previous round")
-            fields.update(authorizer=args.authorizer.strip(), model=args.model,
-                          prior_model=args.prior_model.strip(), policy=args.policy.strip())
-        if reason:
-            fields["reason"] = reason
-        if expected:
-            fields["expected"] = expected
-        if args.actual_model and args.actual_model.strip():
-            fields["actual_model"] = args.actual_model.strip()
+        fields = next_record(records, prerequisite, assignment, args.attempt, disposition, reason=reason,
+                             expected=expected, authorizer=args.authorizer, model=args.model,
+                             prior_model=args.prior_model, policy=args.policy, actual_model=args.actual_model,
+                             configured_model=_upgrade_model)
         from .objective import check_settlement
         check_settlement(layout('open', args.record, '--worktree', args.root), fields, records)
         records.append(fields)

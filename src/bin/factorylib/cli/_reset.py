@@ -4,7 +4,6 @@ import hashlib
 from html import escape
 import json
 from pathlib import Path
-import re
 import secrets
 from types import SimpleNamespace
 
@@ -16,7 +15,11 @@ from .._records import render
 from .artifact import _read_body
 from ..core import Failure, component
 from ..delivery.assignment import read_dispatch
-from ..delivery.retry import parse_retry_request
+from ..delivery.retry import (
+    applied_reset, check_request_digest, check_request_key, check_reset_event, check_reset_fresh,
+    check_reset_handoff, check_reset_scope, parse_retry_request, reset_event, reset_pin,
+    reset_subject, reset_target, reset_text,
+)
 from ..delivery.ticket import read_brief
 from .round import locked
 from .schedule import _ownership
@@ -45,31 +48,19 @@ def _form(data, key):
 
 
 def _request(directory, key):
-    if not isinstance(key, str) or not re.fullmatch('[a-f0-9]{64}', key):
-        raise Failure('reset_invalid', 'Use the digest returned by reset-request')
+    check_request_key(key)
     raw = _durable._read(directory / 'retry-requests' / f'{key}.json', private=True)
-    if _digest(raw) != key:
-        raise Failure('reset_invalid', 'Retry request changed')
+    check_request_digest(_digest(raw), key)
     return parse_retry_request(raw)
-
-
-def _binding(data):
-    return {key: data[key] for key in ('prerequisite', 'assignment', 'attempt', 'round', 'blocked_outcome_sha256')}
 
 
 def verify_event(directory, event, records):
     data = _request(directory.parents[1], event.get('request'))
-    approval = event.get('approval')
-    if (data['ledger'] != _digest(_encode(records)) or data['delivery_root'] != str(directory.parents[1])
-            or any(event.get(k) != v for k, v in _binding(data).items())
-            or not isinstance(approval, dict) or approval.get('session') != data['session']
-            or not approval.get('call') or not re.fullmatch('[a-f0-9]{64}', str(approval.get('result')))):
-        raise Failure('retry_invalid', 'Reset does not match its request and prior ledger')
+    check_reset_event(event, data, _digest(_encode(records)), str(directory.parents[1]))
 
 
 def _state(opened, owner, entry, key, snapshot):
-    if entry.get('handoff', {}).get('outcome_status') != 'BLOCKED':
-        raise Failure('reset_held', 'Accept and reconcile the current blocked handoff first')
+    check_reset_handoff(entry)
     planning = Path(opened['planning_root'])
     scope = SimpleNamespace(root=planning, run=opened['run'], ticket=opened['ticket'],
                             factory_run=opened['factory_run'], attempt=entry['attempt'], worktree=opened['worktree'])
@@ -80,10 +71,7 @@ def _state(opened, owner, entry, key, snapshot):
     except (Failure, OSError) as exc:
         raise Failure('reset_held', str(exc)) from exc
     brief, _ = read_brief(Path(opened['ticket_run']))
-    matches = [o for o in objective.project(opened, brief) if o['prerequisite'] == key]
-    if len(matches) != 1 or not matches[0].get('resetAvailable'):
-        raise Failure('reset_held', 'Only a single demonstrated exhausted implementation objective may be renewed')
-    target = matches[0]
+    target = reset_target(objective.project(opened, brief), key)
     state = target['retry']
     last = target['attempts'][-1]
     dispatch, _ = read_dispatch(Path(last['dispatch']))
@@ -92,35 +80,28 @@ def _state(opened, owner, entry, key, snapshot):
     events = [_digest(_durable._read(path)) for path in sorted(holds.glob('event-*.md'))]
     return dict(run=opened['run'], ticket=opened['ticket'], ticket_attempt=entry['attempt'],
                 blocked_outcome_sha256=handoff['outcome_sha256'], pin=_digest(_encode(entry)),
-                delivery_root=opened['delivery_root'], prerequisite=key, step=last.get('step', target['gate']),
-                assignment=last['assignment'], attempt=last['attempt'], round=state['round'] + 1,
-                stalls=state['totalStalls'], ledger=_digest(_encode(state['records'])), holds=_digest(_encode(events)),
+                delivery_root=opened['delivery_root'], **reset_subject(key, target),
+                ledger=_digest(_encode(state['records'])), holds=_digest(_encode(events)),
                 product=_digest(_encode(dispatch['progress_baseline'])), session=str(_approval.session(snapshot, owner, planning)))
 
 
 def _text(path):
-    text = _read_body(path).strip()
-    if not text or len(text) > 600 or any(not char.isprintable() and char != '\n' for char in text):
-        raise Failure('reset_invalid', 'Provide a short plain-text reason and recovery plan (1–600 characters each)')
-    return text
+    return reset_text(_read_body(path))
 
 
 def reset(args):
     key = component(args.prerequisite)
     with _ownership(args.root) as (owner, _, _):
         opened = layout('open', str(args.record))
-        if opened['factory_run'] != owner['factory_run'] or opened['planning_root'] != str(args.root):
-            raise Failure('reset_held', 'Use the current scheduled delivery in its planning checkout')
+        check_reset_scope(opened, owner, str(args.root))
         root = Path(opened['delivery_root'])
         with locked(Path(opened['record']).parent), locked(root):
             if args.request:
-                for event in retry.project(root, key)['records']:
-                    if event.get('disposition') == 'reset' and event['request'] == args.request:
-                        return event
+                event = applied_reset(retry.project(root, key)['records'], args.request)
+                if event is not None:
+                    return event
             history = journal._open(Path(owner['factory_run']), owner)[2].get(opened['ticket'])
-            if not history:
-                raise Failure('reset_held', 'No current journal pin')
-            state = _state(opened, owner, history[-1], key, _runtime.snapshot())
+            state = _state(opened, owner, reset_pin(history), key, _runtime.snapshot())
             if not args.request:
                 folder = _durable._private(root / 'retry-requests', True)
                 state.update(reason=_text(args.reason), plan=_text(args.recovery_plan), nonce=secrets.token_hex(16),
@@ -130,15 +111,13 @@ def reset(args):
                 _durable._publish(folder / f'{request}.json', raw)
                 return dict(request=request, form=_form(state, request))
             request = _request(root, args.request)
-            if any(request.get(k) != v for k, v in state.items()):
-                raise Failure('reset_stale', 'Execution state changed; reconcile before requesting a new decision')
+            check_reset_fresh(request, state)
             approval = _approval.verify(Path(state['session']), _form(request, args.request), request['offset'],
                                         field='retry_reset', label=_APPROVE)
             directory = root / 'retries' / key
             with retry._lock(directory, create=True):
                 records = retry._records(directory, key)
-                event = dict(_binding(state), disposition='reset', sequence=len(records) + 1,
-                             objective_history=True, request=args.request, approval=approval)
+                event = reset_event(state, len(records) + 1, args.request, approval)
                 verify_event(directory, event, records)
                 retry._state([*records, event])
                 _durable._publish(directory / f'record-{event["sequence"]:06}.md',
