@@ -366,3 +366,21 @@ class ClaudeMetricsTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class WorkerSessionTest(unittest.TestCase):
+    """VF-084 found live: a Claude Code worker pane names no Herdr session, so eligibility must not read one."""
+
+    def test_omp_needs_the_same_herdr_session(self):
+        agent = {'agent': 'omp', 'agent_session': {'kind': 'path', 'value': '/s'}}
+        self.assertTrue(executions.same_session(dict(agent), agent, harness.OMP))
+        self.assertFalse(executions.same_session({'agent': 'omp', 'agent_session': {'kind': 'path', 'value': '/t'}},
+                                                 agent, harness.OMP))
+        self.assertFalse(executions.same_session({'agent': 'omp'}, {'agent': 'omp'}, harness.OMP))
+
+    def test_claude_needs_a_claude_pane_without_a_herdr_session(self):
+        agent = {'agent': 'claude'}
+        self.assertTrue(executions.same_session({'agent': 'claude'}, agent, harness.CLAUDE))
+        self.assertFalse(executions.same_session({'agent': 'omp'}, agent, harness.CLAUDE))
+        self.assertFalse(executions.same_session({'agent': 'claude', 'agent_session': {'kind': 'id', 'value': 'x'}},
+                                                 agent, harness.CLAUDE))
