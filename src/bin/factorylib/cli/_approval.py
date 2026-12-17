@@ -1,11 +1,10 @@
 """Verify an exact native decision in the scheduling owner’s original session."""
-import hashlib
 import os
 from pathlib import Path
-import re
 
 from . import _runtime
 from ..core import Failure
+from ..delivery.ticket import check_session_header, owner_approval
 from ..runtime import session_entries, session_header
 
 
@@ -22,40 +21,9 @@ def session(snapshot, owner, planning):
         header = session_header(path, limit=-1)
     except (ValueError, AttributeError) as exc:
         raise Failure('reset_held', 'Cannot verify owner session header') from exc
-    if (not isinstance(header, dict) or header.get('type') != 'session' or header.get('cwd') != str(planning)
-            or not header.get('id') or kind == 'id' and header['id'] != name):
-        raise Failure('reset_held', 'Owner session identity changed')
+    check_session_header(header, str(planning), kind, name)
     return path
 
 
 def verify(path, form, offset, *, field, label):
-    # Trust only the native ask call and its matching result in Herdr's owner session.
-    # A tool argument, chat message, copied response or environment flag is not a decision.
-    call = approval = None
-    for raw, entry in session_entries(path, offset):
-        try:
-            message = entry.get('message', {})  # None: the line is not JSON
-        except AttributeError as exc:
-            raise Failure('reset_held', 'Reconcile incomplete coordinator session') from exc
-        if message.get('role') == 'assistant':
-            for part in message.get('content', []):
-                if (part.get('type') == 'toolCall' and part.get('name') == 'ask'
-                        and part.get('arguments', {}).get('html') == form):
-                    if call:
-                        raise Failure('reset_held', 'Multiple approval submissions; request a fresh decision')
-                    call = part.get('id')
-        if not call or message.get('role') != 'toolResult' or message.get('toolCallId') != call:
-            continue
-        if approval:
-            raise Failure('reset_held', 'Conflicting approval results; request a fresh decision')
-        answers = (message.get('details') or {}).get('answers') or []
-        if (message.get('toolName') != 'ask' or message.get('isError') is not False or len(answers) != 1
-                or answers[0].get('name') != field or answers[0].get('answer') != label
-                or not any(part.get('type') == 'text' and re.fullmatch(
-                    r'User answers:\s*\{\s*"' + field + r'"\s*:\s*"approve"\s*\}\s*', part.get('text', ''))
-                           for part in message.get('content', []))):
-            raise Failure('reset_denied', 'No affirmative owner decision; keep blocked')
-        approval = dict(session=str(path), call=call, result=hashlib.sha256(raw.rstrip(b'\n')).hexdigest())
-    if approval is None:
-        raise Failure('approval_required', 'Use the exact returned form in the scheduling owner’s native ask tool')
-    return approval
+    return owner_approval(session_entries(path, offset), form, field=field, label=label, session=str(path))

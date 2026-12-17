@@ -11,13 +11,13 @@ from . import schedule
 from ._durable import _publish, history, store
 from .._records import producer
 from ..core import Failure, component, result
-from ..delivery.ticket import parse_archive_manifest, parse_pin, parse_recovery_event, read_ticket_dispatch, read_ticket_outcome
+from ..delivery.ticket import (
+    RECOVERY_STEPS as _STEPS, holds_extend, parse_archive_manifest, parse_pin, parse_recovery_event,
+    read_ticket_dispatch, read_ticket_outcome, recovery_event_valid, recovery_step, require_bound_adoption,
+    require_initial_successor, require_new_run, require_orphan_pin, require_ready_successor, require_resolved_holds,
+    require_same_retry, require_successor, successor_eligible,
+)
 from .round import locked
-
-
-_STEPS = {'hold': 'held', 'refresh': 'held', 'preserve': 'preserved', 'retire': 'retired',
-          'adopt': 'adopted', 'reauthorize': 'adopted'}
-_NEXT = {None: 'held', 'held': 'preserved', 'preserved': 'retired', 'retired': 'adopted', 'adopted': 'held'}
 
 
 def _read(directory, sources=None):
@@ -35,19 +35,7 @@ def _read(directory, sources=None):
         digest = hashlib.sha256(raw).hexdigest()
         try:
             event = parse_recovery_event(raw)
-            stage = event['state']
-            refresh = event.get('refresh_of')
-            renewed = event.get('reauthorizes')
-            if (path.name != f'{n:06}-{digest}.json' or event['previous'] != previous
-                    or event['source']['ticket'] != directory.name
-                    or refresh and (stage != 'held' or refresh != previous or state['state'] == 'adopted'
-                                    or event['source']['run'] != state['source']['run'])
-                    or renewed and (stage != 'adopted' or renewed != previous or state['state'] != 'adopted'
-                                    or event['successor'] != state['successor'])
-                    or not refresh and not renewed and stage != _NEXT[state and state['state']]
-                    or not refresh and stage == 'held' and state and event['source']['run'] != state['successor']
-                    or stage != 'held' and event['source'] != state['source']
-                    or stage in ('retired', 'adopted') and event['snapshot'] != state['snapshot']):
+            if not recovery_event_valid(event, state, previous, path.name, digest, n, directory.name):
                 raise ValueError
         except (ValueError, TypeError, KeyError):
             raise Failure('invalid_recovery', 'Recovery history is corrupt or out of sequence') from None
@@ -70,17 +58,15 @@ def current(root, ticket):
 
 
 def eligible(state, root, run):
-    return (state['state'] == 'adopted' and state['successor'] == run
-            and state['planning_root'] == str(root))
+    return successor_eligible(state, str(root), run)
 
 
 def require_access(root, ticket, run, worktree=None, *, standalone=False):
     state = current(root, ticket)
     if not state:
         return None
-    if (standalone or not eligible(state, root, run)
-            or worktree and Path(worktree).resolve() == Path(state['source']['worktree'])):
-        raise Failure('recovery_hold', 'Only the authorized successor may deliver in a new worktree')
+    require_successor(state, str(root), run, standalone=standalone,
+                      reuses_worktree=lambda: worktree and Path(worktree).resolve() == Path(state['source']['worktree']))
     return state
 
 
@@ -93,12 +79,6 @@ def _in_use(worktree):
         except (FileNotFoundError, PermissionError, ProcessLookupError):
             continue
     return False
-
-
-def _authorize(args):
-    if not args.authorized_by.strip() or not args.reason.strip():
-        raise Failure('authorization_required', 'Identify the authorizer and the basis for this decision')
-    return dict(authorized_by=args.authorized_by, reason=args.reason)
 
 
 def planning_branch(root):
@@ -119,8 +99,7 @@ def _planning_pin(root, ticket):
         raise Failure('invalid_ticket', 'Identify the canonical successor planning ticket first')
     slug = Path(planning['path']).parent.parent.name
     facts = schedule._planning(root, {'id': ticket}, slug)
-    if facts['status'] != 'Ready' or not facts['confirmed'] or not facts['planning_verified']:
-        raise Failure('invalid_recovery', 'Successor needs a committed Ready ticket and confirmed intake')
+    require_ready_successor(facts)
     planning['project'] = Path(planning['path']).parents[1] / 'project.md'
     pins = {key: hashlib.sha256(Path(planning[key]).read_bytes()).hexdigest() for key in ('source', 'path', 'project')}
     return dict(pins, branch=planning_branch(root))
@@ -132,8 +111,7 @@ def check_start(root, ticket, run, worktree, index):
         from .._layout import layout
         path = Path(layout('factory', run, ticket, index)['dispatch'])
         fields, _ = read_ticket_dispatch(path)
-        if (fields.get('run'), fields.get('ticket'), fields.get('attempt')) != (run, ticket, 1):
-            raise Failure('invalid_recovery', 'Missing initial successor assignment')
+        require_initial_successor(fields, run, ticket)
         check_dispatch(root, fields, launch=True, worktree=worktree)
     return state
 
@@ -154,11 +132,7 @@ def _extends_holds(state, live, hashes):
         prior = [files[name]['sha256'] for name in sorted(files) if name.startswith('evidence/holds/event-')]
         if not prior:
             return False
-    if hashes[:len(prior)] != prior:
-        return False
-    effects = {item.get('attempt'): item.get('effects') for item in live}
-    return all(old.get('attempt') and effects.get(old['attempt']) == old.get('effects')
-               for old in source['holds'])
+    return holds_extend(prior, live, hashes, source['holds'])
 
 
 def surviving_holds(state):
@@ -178,8 +152,7 @@ def surviving_holds(state):
 def _verify_orphan(root, state):
     source = state['source']
     _preserve.verify(source, Path(state['archive']), state['snapshot'])
-    if any(item['state'] != 'resolved' for item in source['holds']):
-        raise Failure('recovery_hold', 'Unresolved external effects cannot be cleared by retirement')
+    require_resolved_holds(source)
     if _in_use(source['worktree']):
         raise Failure('recovery_hold', 'A process still occupies the orphan worktree')
     # Pre-archive installations can have no history. A present archive must agree.
@@ -195,10 +168,7 @@ def _verify_orphan(root, state):
         for item in event['files']:
             path = Path(item['path'])
             if path == record:
-                pin = parse_pin(Path(item['saved']).read_bytes())
-                if (pin.get('delivery_root') != str(delivery) or pin.get('run') != source['run']
-                        or pin.get('ticket') != source['ticket']):
-                    raise Failure('invalid_recovery', 'Archived delivery locator conflicts with this worktree')
+                require_orphan_pin(parse_pin(Path(item['saved']).read_bytes()), str(delivery), source)
                 pin_seen = True
             elif path.parent == delivery / 'holds':
                 if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != item['sha256']:
@@ -212,8 +182,7 @@ def _verify_orphan(root, state):
 
 def check_dispatch(root, fields, *, launch=False, worktree=None):
     state = require_access(root, fields['ticket'], fields['run'], worktree)
-    if fields.get('recovery') != (state and state.get('adoption', state['digest'])):
-        raise Failure('invalid_recovery', 'Dispatch must bind the original adoption decision')
+    require_bound_adoption(fields, state)
     if state:
         from .assignment import _repository
         if _repository(fields['repository']) != state['source']['git_common_dir']:
@@ -227,35 +196,17 @@ def check_dispatch(root, fields, *, launch=False, worktree=None):
 def _apply(args, directory, state, brief):
     target = _STEPS[args.action]
     run = brief.parent.parent.name
-    if run == args.run:
-        raise Failure('invalid_recovery', 'Do not reuse the orphan run ID')
+    require_new_run(run, args.run)
     if args.action in ('hold', 'refresh', 'preserve'):
         source = _preserve.inspect_source(args.root, args.worktree, args.run, args.ticket)
     else:
         source = state and state['source']
-    if not source or source['run'] != args.run:
-        raise Failure('invalid_recovery', 'Expected this ticket’s current orphan run')
-    retry = state and state['state'] == target
-    fields = dict(state=target, source=source)
-    if args.action == 'refresh':
-        fields.update(_authorize(args), refresh_of=args.previous)
-        retry = retry and state.get('refresh_of') == args.previous
-        if not retry and (not state or state['digest'] != args.previous or state['state'] == 'adopted'
-                          or any(source[k] != state['source'][k] for k in ('run', 'record', 'worktree'))
-                          or not _extends_holds(state, source['holds'], source.get('hold_events', []))):
-            raise Failure('invalid_recovery', 'Refresh must retain the current orphan identity and effect history')
-    elif args.action == 'reauthorize':
-        if state['state'] != 'adopted' or not eligible(state, args.root, run):
-            raise Failure('invalid_recovery', 'Only the same successor can renew planning authority')
-        retry = state.get('reauthorizes') == args.previous
-        if not retry and state['digest'] != args.previous:
-            raise Failure('invalid_recovery', 'Renew the current planning decision only')
-        fields.update(reauthorizes=args.previous, adoption=state.get('adoption', state['digest']))
-    elif target == 'held' and not retry:
-        if state and (state['state'] != 'adopted' or state['successor'] != args.run):
-            raise Failure('recovery_hold', 'Resolve the previously recorded orphan first')
-    elif (not state or state['source'] != source or not retry and _NEXT[state['state']] != target):
-        raise Failure('invalid_recovery', 'Unexpected recovery step or changed source; inspect the retained state')
+    fields, retry = recovery_step(
+        args.action, state, source, orphan=args.run, successor=run, root=str(args.root),
+        previous=getattr(args, 'previous', None), authorized_by=getattr(args, 'authorized_by', None),
+        reason=getattr(args, 'reason', None), snapshot=getattr(args, 'snapshot', None),
+        writers_inactive=getattr(args, 'writers_inactive', False), effects_cleared=getattr(args, 'effects_cleared', False),
+        extends=lambda: _extends_holds(state, source['holds'], source.get('hold_events', [])))
     if target == 'preserved':
         name = args.run if not state.get('refresh_of') else f"{args.run}-{state['digest']}"
         path = Path(state['archive']) if retry else directory.parent.parent / 'snapshots' / args.ticket / name
@@ -264,15 +215,6 @@ def _apply(args, directory, state, brief):
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         fields.update(archive=str(path), snapshot=_preserve.preserve(source, path))
     if target in ('retired', 'adopted'):
-        if args.snapshot != state['snapshot']:
-            raise Failure('invalid_recovery', 'Decision must name the exact preserved snapshot')
-        fields.update(_authorize(args), archive=state['archive'], snapshot=args.snapshot)
-        if target == 'retired':
-            if not args.writers_inactive or not args.effects_cleared:
-                raise Failure('authorization_required', 'Confirm writer inactivity and independently reconciled effects')
-            fields.update(writers_inactive=True, effects_cleared=True)
-        else:
-            fields.update(successor=run, planning_root=str(args.root))
         if not retry:
             _verify_orphan(args.root, state)
             if target == 'adopted':
@@ -282,8 +224,7 @@ def _apply(args, directory, state, brief):
                     raise Failure('launch_conflict', 'No recovery decision may override a reserved launch')
                 fields['planning'] = _planning_pin(args.root, args.ticket)
     if retry:
-        if any(state.get(k) != value for k, value in fields.items()):
-            raise Failure('invalid_recovery', 'Conflicting retry of a recorded decision')
+        require_same_retry(state, fields)
         return state
     fields.update(previous=state['digest'] if state else None, coordinator=run,
                   pane=os.environ['HERDR_PANE_ID'], time=datetime.now(timezone.utc).isoformat(), **producer())

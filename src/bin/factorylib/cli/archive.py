@@ -3,13 +3,12 @@
 import os
 
 from ._durable import history
-from ..core import Failure, result
+from ..core import result
+from ..delivery.ticket import require_coordinator
 
 
 def inspect(args):
-    if (os.environ.get('SOFTWARE_FACTORY_COMPONENT') not in (None, '', 'factory_orchestrator')
-            or os.environ.get('SOFTWARE_FACTORY_WORKER_NAME') or os.environ.get('SOFTWARE_FACTORY_DELIVERY_RECORD')):
-        raise Failure('dispatch_identity', 'Only the coordinator or workspace owner may inspect coordination history')
+    require_coordinator(os.environ)
     return result(history(args.root, args.run), judgment_required=(
         'Historical bytes only. Verify authority, actual writers and effects independently; never use as a live pin.',))
 

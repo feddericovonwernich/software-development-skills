@@ -12,7 +12,10 @@ from ._reset import _digest, _encode
 from ..core import Failure, component
 from ..delivery.assignment import read_dispatch
 from ..delivery.retry import read_retry_record
-from ..delivery.ticket import parse_legacy_receipt, parse_legacy_request, read_brief
+from ..delivery.ticket import (
+    legacy_writers, parse_legacy_receipt, parse_legacy_request, read_brief, require_historical_closure,
+    require_scheduled_delivery, require_unchanged_request,
+)
 from .round import locked
 from .schedule import _ownership
 
@@ -49,8 +52,7 @@ def _original(dispatch):
                       ('outcome', outcome), ('receipt', outcome + '.receipt.json')]:
         if os.path.lexists(name):
             result[key] = _digest(_durable._read(Path(name)))
-    if 'settlement' not in result and ('outcome' not in result or 'orchestrator' not in fields and 'receipt' not in result):
-        raise Failure('legacy_invalid', 'No historical settlement or verified publication')
+    require_historical_closure(result, fields)
     return result
 
 
@@ -122,9 +124,7 @@ def _snapshot(opened, entry, owner):
     view = _runtime.snapshot()
     _reconcile.validate(opened, entry)
     decision = _reconcile.project(opened, entry, view)
-    if decision['action'] != 'request_legacy':
-        raise Failure('legacy_held', 'Only verified historical inactivity gaps can be attested')
-    inventory = {d: _original(d) for d, state in decision['writers'].items() if state == 'legacy_unknown'}
+    inventory = {d: _original(d) for d in legacy_writers(decision)}
     return dict(run=opened['run'], ticket=opened['ticket'], record=opened['record'], attempt=entry['attempt'],
                 root=opened['delivery_root'], pin=_digest(_encode(entry)), inventory=inventory, writers=decision['writers'],
                 blocked=entry['handoff']['outcome_sha256'], **_evidence(opened),
@@ -136,8 +136,7 @@ def decide(args):
         record = (Path(owner['factory_run']).parent / component(args.ticket) / 'delivery.json'
                   if args.operation == 'legacy-form' else args.record)
         opened = layout('open', str(record))
-        if opened['factory_run'] != owner['factory_run'] or opened['planning_root'] != str(args.root):
-            raise Failure('legacy_invalid', 'Use the scheduled delivery and planning owner')
+        require_scheduled_delivery(opened, owner, str(args.root))
         root = Path(opened['delivery_root'])
         with locked(Path(opened['record']).parent), locked(root):
             entry = _reconcile.current(opened)
@@ -158,8 +157,7 @@ def decide(args):
                 key = _digest(raw)
                 _durable._publish(folder / f'{key}.json', raw)
                 return dict(request=key, form=_form(state, key), inventory=str(folder / f'{key}.json'))
-            if any(request.get(k) != v for k, v in state.items()):
-                raise Failure('legacy_stale', 'Historical inventory or delivery changed; request a new decision')
+            require_unchanged_request(request, state)
             if args.operation == 'legacy-form':
                 return dict(form=_form(request, args.request))
             receipt = dict(request=args.request, approval=_decision(request, args.request))

@@ -4,16 +4,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import stat
 
 from ..core import Failure, component
-from ..delivery.ticket import parse_coordination_event
+from ..delivery.ticket import (
+    COORDINATION_SCHEMA as _SCHEMA, check_coordination_event, check_coordination_names, parse_coordination_event,
+)
 from ..runtime import git
 from .round import locked
-
-
-_SCHEMA = 'factory-coordination-v1'
 
 
 def _private(path, create):
@@ -90,11 +88,7 @@ def _publish(path, raw):
 
 
 def _events(directory):
-    names = sorted(name for name in os.listdir(directory) if name != 'objects')
-    for number, name in enumerate(names, 1):
-        if not name.startswith(f'{number:08}-') or not re.fullmatch(r'[0-9]{8}-[a-f0-9]{64}\.json', name):
-            raise Failure('invalid_archive', 'Unknown or interrupted coordination history')
-    return names
+    return check_coordination_names(sorted(name for name in os.listdir(directory) if name != 'objects'))
 
 
 def _event(directory, name):
@@ -105,14 +99,7 @@ def _event(directory, name):
         event = parse_coordination_event(raw)
     except (ValueError, RecursionError):
         raise Failure('invalid_archive', 'Invalid coordination history') from None
-    if (not isinstance(event, dict) or event.get('schema') != _SCHEMA or event.get('run') != directory.name
-            or not isinstance(event.get('action'), str) or not isinstance(event.get('planning_root'), str)
-            or not Path(event['planning_root']).is_absolute() or not isinstance(event.get('files'), list)
-            or any(not isinstance(item, dict) or not isinstance(item.get('path'), str)
-                   or not Path(item['path']).is_absolute() or not isinstance(item.get('sha256'), str)
-                   or not re.fullmatch('[0-9a-f]{64}', item['sha256']) for item in event['files'])):
-        raise Failure('invalid_archive', 'Unknown or malformed coordination event')
-    return event
+    return check_coordination_event(event, directory.name)
 
 
 def history(root, run):
