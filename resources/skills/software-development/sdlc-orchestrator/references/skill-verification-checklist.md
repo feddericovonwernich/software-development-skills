@@ -98,6 +98,7 @@ Use disposable projects. Retain installed build identity, independent observatio
 - [ ] VF-100–102: allow one bounded publication reminder; reconcile a repeated stop and distinguish recovery from a real scheduling decision.
 - [ ] VF-103–106: keep fresh B on the same binding, reject changed evidence, resume an unfinished ticket without duplicate authority, and compare equivalent writer observations across roles.
 - [ ] VF-107–109: independently qualify actual contextual reviewer loss, a generated previous boot and a generated unfinished upgrade. Keep historical setup separate from live decisions, verify distinct successors and product behavior, and preserve the original budget and completed work.
+- [ ] VF-117: prepare a storage recheck under an integration-worded coordinator body; require one leading assigned unit with the storage scope, `integration: false` and `integrate` next, and no integration credit after it completes.
 
 ## Traced routing pilot
 

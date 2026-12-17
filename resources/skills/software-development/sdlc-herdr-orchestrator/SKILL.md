@@ -35,7 +35,7 @@ For a new or resumed brief, use `factory --root WORKTREE run brief RECORD --body
 
 Use the returned `pane` for initial waits and reads only. After a move require a unique match for the bound session and checkout, never a name or reused pane. Native startup activates the execution; native completion releases it after publication and a clean end, not on idle. Follow [writer reconciliation](../../../docs/factory-records.md#reconcile-writer-authority) before retiring an interrupted execution or replacing a writer.
 
-For authored text such as an architecture proposal or staged test plan, request `factory_submit_outcome` with `evidence_content`. No draft write is needed. If drafts or test sources are needed, authorize the `scratch_dir` returned by `dispatch prepare` and `factory_assignment_context`, not the protected round evidence directory.
+For authored text such as an architecture proposal or staged test plan, request `factory_submit_outcome` with `evidence_content`. No draft write is needed. If drafts or test sources are needed, authorize the `scratch_dir` returned by `dispatch prepare` and `factory_assignment_context`, not the protected round evidence directory. For a checkpoint, the `assignment` that `dispatch prepare` returns is the unit the worker is given; check it before launch and never redirect the worker through the notes.
 
 Complete shared risk/capability preflight, including attribution, isolated fresh context and separate commit/push/PR authorizations. Record agent kinds, run identity and pane ownership. Use the [telemetry contract](../sdlc-orchestrator/references/telemetry.md); missing trace propagation or readiness leaves the affected gate open. Do not assume a pane or idle agent proves submission or approval.
 
