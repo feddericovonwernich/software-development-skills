@@ -28,7 +28,7 @@ The launcher checks for updates on startup. When an update is available in an in
 ./.software-factory/bin/install-software-factory update
 ```
 
-Updates come from this repository's `main` branch using the authenticated GitHub CLI (`gh auth login`). Locally modified installed files or links and collisions stop the update rather than being overwritten; project notes and tickets are not update assets. Resolve reported conflicts before trying again.
+Updates come from this repository's `main` branch using the authenticated GitHub CLI (`gh auth login`). Locally modified installed files or links and collisions stop the update rather than being overwritten. That includes a [customized model map](harnesses.md#choose-the-harness-of-each-seat); project notes and tickets are not update assets. Resolve reported conflicts before trying again.
 
 Finish any active runs using the installation before running `update` or accepting the launcher update prompt, then start a fresh factory session. An installation from an older release may need extra steps: see [upgrading older installations](upgrading-old-installs.md).
 

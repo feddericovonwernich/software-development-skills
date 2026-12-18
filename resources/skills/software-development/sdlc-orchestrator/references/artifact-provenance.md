@@ -1,6 +1,6 @@
 # Factory artifact provenance
 
-For commands here, invoke the checked-out `bin/factory` or the project's installed `.software-factory/bin/factory` directly, not via `PATH`. Put global `--root WORKTREE` before the domain.
+For commands here, invoke the checked-out `src/bin/factory` or the project's installed `.software-factory/bin/factory` directly, not via `PATH`. Put global `--root WORKTREE` before the domain.
 
 When authoring a new factory artifact, read `SOFTWARE_FACTORY_BUILD` and `SOFTWARE_FACTORY_SOURCE_REVISION` from **your own factory session**. The wrapper computes the `sha256:<64 lowercase hex digits>` bundle identity from installed bytes and supplies the full upstream commit when the bundle matches the installer's verified source. Record `unknown` independently for either unavailable value. Never copy a producer identity from someone else's dispatch or infer it from the application revision, latest upstream version, or a release tag.
 

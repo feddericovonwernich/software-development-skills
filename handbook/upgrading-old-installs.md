@@ -19,7 +19,7 @@ If the factory was installed before native OMP skill links were added, run `upda
 
 ## Updaters that install only the guides they know
 
-An updater installs only the guides its own release lists. Updaters older than the runtime guides install none, and updaters from before the guides were split by role (#163) install only `factory-records.md` and `factory-closure.md`. The new updater installs the rest on the next `update`, which the launcher also offers at startup. Run it before using the factory.
+An updater installs only the guides its own release lists. Updaters older than the runtime guides install none, and updaters from before the guides were split by role (#163) install only `factory-records.md` and `factory-closure.md`. The new updater installs the rest on the next `update`. Until then the launcher refuses to start, names the missing guides and tells you to run `./.software-factory/bin/install-software-factory update` again: the first update re-executes the launcher without another update check.
 
 ## Vaults with customized policies (demo-first workflow)
 

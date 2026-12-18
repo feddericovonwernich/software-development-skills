@@ -4,7 +4,7 @@ Portable skills for requirements intake, project setup, architecture documentati
 
 ## Quick start
 
-Install Python 3.11+ with PyYAML, Git, Herdr, Docker and the agent harness of each seat (OMP, Claude Code or both). Then install into an existing project repository and start it:
+Install the [prerequisites](handbook/install-and-update.md#prerequisites) (among them Python 3.11+ with PyYAML, Git, Herdr, Docker with Compose, Bun, jq, and OMP, Claude Code or both), then install into an existing project repository and start it:
 
 ```sh
 git clone https://github.com/feddericovonwernich/software-development-skills.git

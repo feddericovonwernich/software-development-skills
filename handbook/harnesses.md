@@ -15,7 +15,9 @@ Each seat of the model map (`factoryOrchestrator`, `ticketOrchestrator`, `archit
 - a string, an OMP `provider/model`; or
 - an object `{"harness": "omp" | "claude", "model": "<id>"}`. A Claude Code model is an exact id such as `claude-opus-5-5`. Aliases such as `opus` or `haiku` are refused: Claude Code reports the resolved id to the factory, and the startup check compares it with the seat.
 
-For example, to run the workers on Claude Code and keep both orchestrators and the architecture seats on OMP, edit `.software-factory/bin/factory-models.json`:
+The installed map is a managed file. An edit is a local modification, and every update stops with "Installed asset has been modified" until the file matches the release again. So keep your own map in a copy outside `.software-factory/`. Before an update, restore the release's map: it is `resources/factory-models.json` at the revision that `install-software-factory build-id --with-source` prints. After the update, compare your copy with the new defaults and apply it again.
+
+For example, to run the workers on Claude Code and keep both orchestrators and the architecture seats on OMP, write this map to `.software-factory/bin/factory-models.json`:
 
 ```json
 {
@@ -36,7 +38,7 @@ Before the first run with a Claude Code seat:
 1. Install Claude Code so that `claude` is on `PATH`. The factory was verified with Claude Code 2.1.352 and checks no version range. The hook, MCP and flag shapes it relies on are observed behaviour of that version; a release that changes them makes lanes refuse work rather than run unguarded.
 2. Log in once with `claude` (`/login`). Lanes use that login.
 3. Trust the project once: run `claude` in the project directory and accept the workspace trust dialog. An unattended lane cannot answer that dialog. Ticket worktrees are linked worktrees of the project and inherit the trust. Trust a separate implementation repository the same way. The factory never writes `~/.claude.json`.
-4. Install or update the factory as above. The installer links the factory skills into the project's `.claude/skills/`; lanes in ticket worktrees load them through `--add-dir` of the project.
+4. [Install or update](install-and-update.md) the factory. The installer links the factory skills into the project's `.claude/skills/`; lanes in ticket worktrees load them through `--add-dir` of the project.
 
 Nothing in your own Claude Code configuration is changed or required. A lane starts with `--setting-sources project`, only the factory's MCP server (`--strict-mcp-config`), Claude in Chrome and the built-in tool plugin off, and auto memory off, so your skills, MCP servers, connectors, plugins, memory and settings never reach it. The project's own `.claude/settings.json` does load, as `.omp/` does on OMP. Herdr's Claude Code integration is not needed: the launcher names the session. Its telemetry is described in [operations](operations.md#telemetry).
 

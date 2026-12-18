@@ -15,7 +15,7 @@ Use for discovery, intake, decomposition or readiness work. Do not use when appr
 
 ## Factory CLI
 
-In examples, `factory` means `.software-factory/bin/factory` from the project root or `<factory-source>/bin/factory` from source. Invoke that path directly; do not assume it is on `PATH`. Put `--root ROOT` before the domain. Commands return JSON with `ok`, `violations`, `judgment_required`, and `data`; exit codes are 0 (no violations), 1 (failure/violations), and 2 (usage). Structural success is not confirmation or semantic approval.
+In examples, `factory` means `.software-factory/bin/factory` from the project root or `<factory-source>/src/bin/factory` from source. Invoke that path directly; do not assume it is on `PATH`. Put `--root ROOT` before the domain. Commands return JSON with `ok`, `violations`, `judgment_required`, and `data`; exit codes are 0 (no violations), 1 (failure/violations), and 2 (usage). Structural success is not confirmation or semantic approval.
 
 ## Mandatory context
 

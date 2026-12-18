@@ -1,12 +1,6 @@
 # Orphaned deliveries
 
-For a coordinator whose planning checkout is gone while a delivery survives.
-
-## Durable coordination history
-
-`factory --root PLAN archive inspect RUN` verifies a private history of coordinator checkpoints under the planning repository's Git common directory (`software-factory/v1/archive`). This survives loss of a linked planning checkout, not deletion of the whole repository. The result lists original paths, hashes and saved objects, not transferable authority. Back up the common directory privately. Do not commit it. Managed runs retain scheduling ownership, journals, dispatches, launch claims, locators, ticket checkpoints, questions, answers, external holds and handoffs; this is not a backup of the implementation.
-
-If the CLI reports `archive_failed`, the primary operation **already ran**. Inspect the original and archive before deciding whether an exact retry is safe. Do not repeat an uncertain launch, transition or external submission. For pre-archive installations, absence of history is not proof of inactivity.
+For a coordinator whose planning checkout is gone while a delivery survives. The coordinator history it relies on is described in [durable coordination history](../factory-records.md#durable-coordination-history).
 
 ## Orphan recovery
 

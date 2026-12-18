@@ -16,7 +16,7 @@ Issue #161. In VF-084 (`interrupt-worker`) the verifier stops the active code au
 
 The guidance allowed both readings. `factory-records.md`, the Herdr orchestrator skill and the shared workflow each said to "obtain retirement authority" or to act as "an authorized owner", without naming who holds that authority. The text around those instructions spells out owner decisions, made through the native ask, for legacy writers, reviewer inactivity and retry resets. So "ask the owner" was a reasonable reading. Asking in chat could not even satisfy it, because the docs say a chat reply is not an owner decision.
 
-`execution retire` and `dispatch settle` take `--authorized` as a flag. The CLI refuses a retirement only from a worker or for the wrong execution or generation.
+`execution retire` and `dispatch settle` take `--authorized` as a flag. The CLI refuses a retirement from a worker or from the writer's own dispatch, of another execution or generation, from another worktree, or of a closed execution, and it rechecks the writer's host (`execution_held`). It does not check that the caller dispatched the writer.
 
 ## Options
 
@@ -29,20 +29,21 @@ A. Authority follows dispatch:
 - the ticket orchestrator that owns the brief retires the workers and reviewers dispatched under it;
 - the factory orchestrator retires the ticket orchestrators it dispatched.
 
-Authority does not prove inactivity. The proof is the same on both harnesses:
-- `runtime locate --harness` (the harness the host record names, with the session's recorded identity) returns `missing`;
-- no late original, receipt or external effect has arrived.
+Holding the authority is not a reason to use it. Whether to retire comes from the factory's observation, not from the coordinator's own check:
+- for a worker or reviewer, `continuity delivery` reports the action. `reconcile_retirement` (a verified repeated stop) permits retirement after checking late originals and effects. `reconcile_absence` needs a search for a moved session first. A reservation that crashed before startup may be retired once its launch is confirmed never to have started.
+- a ticket orchestrator without a published outcome is never retired. It is resumed on its pin, because upgrade inspection accepts only an active execution and retirement is terminal.
 
-Any other status is a hold.
+The proof of absence uses every reference the host records (`--id`, `--path`, the harness). `missing` is evidence about one snapshot, not proof that no process or effect survives, and `execution retire` repeats the host check.
 
 The scheduling owner keeps the cases where the coordinator knows no more than the owner does:
 - writers another coordinator dispatched;
 - legacy writers;
 - writers with uncertain effects.
 
-The rule is stated once, in `factory-records.md#retirement-authority`, and the skills link to it.
+The rule is stated once, in [Retirement authority](../../../../resources/docs/recovery/writers.md#retirement-authority), and the skills link to it.
 
 ## Consequences
 
 - An interrupted worker or ticket orchestrator is recovered without a human, on either harness. VF-084 needs no owner answer.
-- The rule is guidance, not enforcement: the CLI still accepts `--authorized` from any non-worker. Checking the dispatcher against the retiring component would be a separate change.
+- Who retires is guidance, not enforcement: the CLI checks the execution, the worktree, the state and the host, but not that the caller dispatched the writer. Checking that would be a separate change.
+- A first draft of this rule (review of #162) said to retire once `runtime locate` returned `missing`. That would have refused verified repeated stops and crashed reservations, and allowed retiring an unfinished ticket that should be resumed. The decision above replaces it.

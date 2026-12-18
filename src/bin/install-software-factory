@@ -225,6 +225,12 @@ def entries(files):
     }
 
 
+def missing_guides(root):
+    """The guides this release ships that the installation lacks. An updater from an older release installs only the
+    guides it knows; the next update, by this release's updater, installs the rest."""
+    return sorted(guide for guide in GUIDES if not (root / ".software-factory" / guide).is_file())
+
+
 def factory_identity(root):
     try:
         installed = load_manifest(root)
@@ -388,6 +394,7 @@ def apply(root, files, previous, revision):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("check-guides", help="Fail when a guide this release ships is missing from the installation")
     identity = commands.add_parser("build-id", help="Print the installed runtime bundle identity")
     identity.add_argument("--with-source", action="store_true", help="Also print its verified upstream commit")
     install = commands.add_parser("install")
@@ -399,6 +406,12 @@ def main():
     group.add_argument("--startup", action="store_true")
     update.add_argument("--source")
     args = parser.parse_args()
+    if args.command == "check-guides":
+        missing = missing_guides(Path(__file__).absolute().parent.parent.parent)
+        if missing:
+            print("Missing factory guides: " + ", ".join(missing), file=sys.stderr)
+            return 1
+        return 0
     if args.command == "build-id":
         build, revision = factory_identity(Path(__file__).absolute().parent.parent.parent)
         print(f"{build} {revision}" if args.with_source else build)

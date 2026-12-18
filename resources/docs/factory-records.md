@@ -1,6 +1,6 @@
 # Factory records
 
-The contracts every factory role shares: the record format, the CLI, owner decisions and publication. The [guide index](README.md) says which guide to read for a task.
+The contracts every factory role shares: the record format, the CLI, owner decisions, the coordination history and publication. The [guide index](README.md) says which guide to read for a task.
 
 New machine-readable handoffs are Markdown with YAML mapping frontmatter between `---` delimiters and a human-readable body. Fields are case-sensitive. The shared codec uses PyYAML.
 
@@ -31,6 +31,12 @@ Some recoveries need the human owner's decision on a form the CLI returns as `da
 - **Claude Code:** `AskUserQuestion` with exactly one question: `data.form` verbatim, never shortened or reformatted. Its options are the form's choices, each labelled exactly as the form labels it (for example `Keep blocked` and the approving label). Ask nothing else in that call.
 
 Only the approving label, chosen in that answer, counts. A chat reply, an edited or split form, denial or cancellation is not approval. Never answer for the owner.
+
+## Durable coordination history
+
+`factory --root PLAN archive inspect RUN` verifies a private history of coordinator checkpoints under the planning repository's Git common directory (`software-factory/v1/archive`). This survives loss of a linked planning checkout, not deletion of the whole repository. The result lists original paths, hashes and saved objects, not transferable authority. Back up the common directory privately. Do not commit it. Managed runs retain scheduling ownership, journals, dispatches, launch claims, locators, ticket checkpoints, questions, answers, external holds and handoffs; this is not a backup of the implementation.
+
+If the CLI reports `archive_failed`, the primary operation **already ran**. Inspect the original and archive before deciding whether an exact retry is safe. Do not repeat an uncertain launch, transition or external submission. For pre-archive installations, absence of history is not proof of inactivity.
 
 ## Publication integrity
 

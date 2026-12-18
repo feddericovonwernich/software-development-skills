@@ -147,21 +147,12 @@ def agent_skills_discoverable(context):
                     yield link, 1, (f'{folder}/ links only to skills in .agent/skills/; this one is stale or points '
                                     'elsewhere: remove it, or move its skill to .agent/skills/')
 
-LINK = re.compile(r'\]\(([^)\s]+)\)')
+# An inline link or image destination, optionally in angle brackets and followed by a title.
+LINK = re.compile(r'\]\(\s*<?([^)\s>]+)>?(?:\s+(?:"[^"]*"|\'[^\']*\'|\([^)]*\)))?\s*\)')
+FENCE = re.compile(r' {0,3}(`{3,}|~{3,})(.*)$')
+CODE_SPAN = re.compile(r'(`+)(?!`).+?(?<!`)\1(?!`)')
 # Dot-folders that hold documentation; the rest hold tool state and local evidence.
 DOCUMENTED_DOT_FOLDERS = {'.agent', '.github'}
-
-
-def relative_links_resolve(context):
-    """Every relative Markdown link in the repository's documentation points at a file or folder that exists."""
-    for path in _documents(context):
-        for number, line in enumerate(path.read_text(errors='replace').splitlines(), 1):
-            for match in LINK.finditer(line):
-                target = match.group(1).split('#', 1)[0]
-                if target and not re.match(r'[a-z][a-z0-9+.-]*:', target) and not target.startswith('/') \
-                        and not os.path.lexists(path.parent / target):
-                    yield path, number, (f'links to {target}, which does not exist: a move left it behind. Point it '
-                                         'at the new location, relative to this file')
 
 
 def _documents(context):
@@ -173,20 +164,73 @@ def _documents(context):
         yield path
 
 
+def _prose(path):
+    """(line number, line) for each line of Markdown outside YAML frontmatter and fenced code blocks.
+
+    A fence opens with three or more backticks or tildes, indented at most three spaces, and closes on a line of
+    at least as many of the same character and nothing else.
+    """
+    lines = path.read_text(errors='replace').splitlines()
+    start = 0
+    if lines and lines[0].strip() == '---':
+        start = next((n + 1 for n in range(1, len(lines)) if lines[n].strip() in ('---', '...')), 0)
+    fence = None
+    for number, line in enumerate(lines[start:], start + 1):
+        opened = FENCE.match(line)
+        if fence:
+            if opened and opened.group(1)[0] == fence[0] and len(opened.group(1)) >= len(fence) \
+                    and not opened.group(2).strip():
+                fence = None
+        elif opened and not (opened.group(1)[0] == '`' and '`' in opened.group(2)):
+            fence = opened.group(1)
+        else:
+            yield number, line
+
+
+def _links(path):
+    """(line number, destination) for each inline link outside code."""
+    for number, line in _prose(path):
+        for match in LINK.finditer(CODE_SPAN.sub('', line)):
+            yield number, match.group(1)
+
+
+def relative_links_resolve(context):
+    """Every relative Markdown link in the repository's documentation points at a file or folder that exists."""
+    for path in _documents(context):
+        for number, link in _links(path):
+            target = link.split('#', 1)[0]
+            if target and not re.match(r'[a-z][a-z0-9+.-]*:', target) and not target.startswith('/') \
+                    and not os.path.lexists(path.parent / target):
+                yield path, number, (f'links to {target}, which does not exist: a move left it behind. Point it '
+                                     'at the new location, relative to this file')
+
+
+def _rendered(text):
+    """A heading's visible text: code spans keep their content; links, images, emphasis and HTML keep only text."""
+    text = re.sub(r'!?\[([^\]]*)\]\([^)]*\)', r'\1', text)
+    text = re.sub(r'(`+)(.+?)\1', r'\2', text)
+    text = re.sub(r'<[^>]+>', '', text)
+    text = text.replace('*', '')
+    return re.sub(r'(?<![^\W_])_+|_+(?![^\W_])', '', text)
+
+
 def anchors(path):
-    """The fragment ids GitHub gives a Markdown file's headings, outside code fences."""
-    found, fence = set(), False
-    for line in path.read_text(errors='replace').splitlines():
-        if line.startswith('```'):
-            fence = not fence
-        heading = not fence and re.match(r'#{1,6} (.+)', line)
-        if heading:
-            slug = re.sub(r'[^\w\- ]', '', heading.group(1).strip().lower()).replace(' ', '-')
-            name, n = slug, 0
-            while name in found:
-                n += 1
-                name = f'{slug}-{n}'
-            found.add(name)
+    """The fragment ids GitHub gives a Markdown file's headings: ATX and setext, outside code and frontmatter."""
+    found, previous = set(), None
+    for _, line in _prose(path):
+        atx = re.match(r' {0,3}#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$', line)
+        setext = previous and re.match(r' {0,3}(=+|-+)[ \t]*$', line)
+        text = atx.group(1) or '' if atx else previous if setext else None
+        previous = None if atx or setext or not line.strip() or line.lstrip().startswith(('|', '>', '-', '*', '+')) \
+            else line.strip()
+        if text is None:
+            continue
+        slug = re.sub(r'[^\w\- ]', '', _rendered(text).strip().lower()).replace(' ', '-')
+        name, n = slug, 0
+        while name in found:
+            n += 1
+            name = f'{slug}-{n}'
+        found.add(name)
     return found
 
 
@@ -194,25 +238,25 @@ def link_anchors_resolve(context):
     """Every relative Markdown link to a section names a heading that the linked file still has."""
     cache = {}
     for path in _documents(context):
-        for number, line in enumerate(path.read_text(errors='replace').splitlines(), 1):
-            for match in LINK.finditer(line):
-                target, _, fragment = match.group(1).partition('#')
-                if not fragment or re.match(r'[a-z][a-z0-9+.-]*:', target) or target.startswith('/'):
-                    continue
-                linked = (path.parent / target).resolve() if target else path
-                if linked.suffix != '.md' or not linked.is_file():
-                    continue
-                if linked not in cache:
-                    cache[linked] = anchors(linked)
-                if fragment not in cache[linked]:
-                    yield path, number, (f'links to section #{fragment} of {target or "this file"}, which has no such '
-                                         'heading: a move or rename left it behind. Point it at the section\'s '
-                                         'current file and heading')
+        for number, link in _links(path):
+            target, _, fragment = link.partition('#')
+            if not fragment or re.match(r'[a-z][a-z0-9+.-]*:', target) or target.startswith('/'):
+                continue
+            linked = (path.parent / target).resolve() if target else path
+            if linked.suffix != '.md' or not linked.is_file():
+                continue
+            if linked not in cache:
+                cache[linked] = anchors(linked)
+            if fragment not in cache[linked]:
+                yield path, number, (f'links to section #{fragment} of {target or "this file"}, which has no such '
+                                     'heading: a move or rename left it behind. Point it at the section\'s '
+                                     'current file and heading')
 
 
 # Documentation read only by people and agents working on this repository, where a program is run
 # from its source path or named by its installed one.
-REPOSITORY_DOCS = ('AGENTS.md', 'README.md', 'handbook/*.md', '.agent/**/*.md', 'src/**/README.md', 'tests/README.md')
+REPOSITORY_DOCS = ('AGENTS.md', 'README.md', 'handbook/*.md', '.agent/**/*.md', 'src/**/README.md', 'tests/README.md',
+                   'resources/**/*.md')
 PATH_PREFIXES = ('src/', '.software-factory/')
 
 

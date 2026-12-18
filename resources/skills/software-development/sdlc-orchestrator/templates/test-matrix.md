@@ -12,7 +12,7 @@ For a staged test outcome: `<slice ID; exact pre-slice production commit or immu
 
 ## Execution evidence
 
-Identify the retained test diff separately from logs. Supply the exact pre-change production revision and setup and baseline references for the [review binding](../../../../docs/factory-closure.md), including on the initial whole-ticket run.
+Identify the retained test diff separately from logs. Supply the exact pre-change production revision and setup and baseline references for the [review binding](../../../../docs/ticket/gates.md#bind-and-advance), including on the initial whole-ticket run.
 
 Loaded inputs: `<observed production and test identities, built entry point and relevant runtime/dependencies or fixtures; none + reason if not run>`.
 

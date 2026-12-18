@@ -175,15 +175,27 @@ class RepositoryRulesTest(unittest.TestCase):
 
     def test_link_anchors_resolve(self):
         (self.root / 'resources/docs/factory-records.md').write_text(
-            '# Factory records\n\n## Owner decisions, through the `ask`\n\n```sh\n# Not a heading\n```\n\n## CLI\n## CLI\n')
+            '---\nname: records\n---\n# Factory records\n\n## Owner decisions, through the `ask`\n\n'
+            '```sh\n# Not a heading\n```\n\n~~~\n# Ghost\n~~~\n\n````md\n```\n# Inner\n```\n````\n\n'
+            '## CLI\n## CLI\n## [Run](guide.md) ##\n## _Lanes_ and snake_case\n\nSetext title\n---\n')
         (self.root / 'AGENTS.md').write_text(
             'See [ask](resources/docs/factory-records.md#owner-decisions-through-the-ask), [again](resources/docs/'
-            'factory-records.md#cli-1) and [here](#map).\n'
-            '[fenced](resources/docs/factory-records.md#not-a-heading) [moved](resources/docs/factory-records.md#gone)'
-            ' [web](https://x.dev/a.md#b) [folder](resources/docs#x)\n## Map\n')
+            'factory-records.md#cli-1), [run](resources/docs/factory-records.md#run "Run it"), [lanes](resources/docs/'
+            'factory-records.md#lanes-and-snake_case), [setext](resources/docs/factory-records.md#setext-title) and'
+            ' [here](#map).\n'
+            '[fenced](resources/docs/factory-records.md#not-a-heading) [ghost](resources/docs/factory-records.md#ghost)'
+            ' [inner](resources/docs/factory-records.md#inner) [titled](resources/docs/factory-records.md#gone "Gone")'
+            ' [web](https://x.dev/a.md#b) [folder](resources/docs#x)\n'
+            'An example: `[old](#removed)`.\n```md\n[old](#removed)\n```\n## Map\n')
         found = [(Path(path).relative_to(self.root).as_posix(), line)
                  for path, line, _ in repository.link_anchors_resolve(self.context)]
-        self.assertEqual(found, [('AGENTS.md', 2), ('AGENTS.md', 2)])
+        self.assertEqual(found, [('AGENTS.md', 2)] * 4)
+
+    def test_links_in_code_are_examples(self):
+        (self.root / 'AGENTS.md').write_text('Write `[x](gone.md)`.\n~~~\n[y](gone.md)\n~~~\n[z](gone.md "t")\n')
+        found = [(Path(path).relative_to(self.root).as_posix(), line)
+                 for path, line, _ in repository.relative_links_resolve(self.context)]
+        self.assertEqual(found, [('AGENTS.md', 5)])
 
     def test_programs_by_current_path(self):
         shutil.copy2(rules.ROOT / 'src/bin/factory-verify', self.root / 'src/bin/factory-verify')
@@ -195,7 +207,8 @@ class RepositoryRulesTest(unittest.TestCase):
         (self.root / 'resources/skills/software-development/b.md').write_text('`bin/factory` in an installation\n')
         found = [(Path(path).relative_to(self.root).as_posix(), line)
                  for path, line, _ in repository.programs_by_current_path(self.context)]
-        self.assertEqual(found, [('.agent/skills/a/SKILL.md', 1), ('AGENTS.md', 2), ('AGENTS.md', 2)])
+        self.assertEqual(found, [('.agent/skills/a/SKILL.md', 1), ('AGENTS.md', 2), ('AGENTS.md', 2),
+                                 ('resources/skills/software-development/b.md', 1)])
 
     def test_bin_holds_programs(self):
         (self.root / 'src/bin/omp-fresh.yml').write_text('')

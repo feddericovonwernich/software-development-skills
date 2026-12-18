@@ -11,7 +11,7 @@ Maintain `DEVELOPMENT-LOG.md` as a concise living project bitácora, not a dupli
 
 ## Factory CLI
 
-`factory` means `.software-factory/bin/factory` from the project root, or `<factory-source>/bin/factory` from a source checkout. Put `--root ROOT` before the domain. Responses are JSON `{ok, violations, judgment_required, data}`; exit codes are 0 (no violations), 1 (validation/runtime failure), and 2 (usage error). `factory git inspect` reports repository state; it does not edit the log or replace narrative judgment.
+`factory` means `.software-factory/bin/factory` from the project root, or `<factory-source>/src/bin/factory` from a source checkout. Put `--root ROOT` before the domain. Responses are JSON `{ok, violations, judgment_required, data}`; exit codes are 0 (no violations), 1 (validation/runtime failure), and 2 (usage error). `factory git inspect` reports repository state; it does not edit the log or replace narrative judgment.
 
 ```sh
 factory --root "$PWD" git inspect
