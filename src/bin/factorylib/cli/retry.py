@@ -10,7 +10,7 @@ from .._records import publish, render
 from ..core import Failure, component
 from ..delivery.retry import (
     DISPOSITIONS as _DISPOSITIONS, admit_dispatch, budget, check_ledger_path, check_ledger_record,
-    check_record_request, check_registered, governed, next_record, read_retry_record,
+    check_record_request, check_registered, governed, next_record, read_retry_record, seat_model,
 )
 from . import _lanes
 from .round import locked
@@ -59,21 +59,30 @@ def _records(directory, prerequisite):
 
 
 def _state(records):
-    return budget(records, _upgrade_model)
+    # Replay never fails on the map: an upgrade target it no longer names only withholds that choice (ADR-034).
+    return budget(records, _lanes.projected_upgrade)
+
+
+def reserved_model(state, seat):
+    """The model a dispatch of `seat` runs under a budget, or None for its configured model (ADR-034)."""
+    return seat_model(state, seat, _lanes.runs_on)
 
 
 @contextmanager
-def dispatch_slot(root, prerequisite, assignment, attempt, dispatch, *, preparing=True, progress=False):
-    """Admit verified progress only at prepare; bind it for subsequent inspection/reservation."""
+def dispatch_slot(root, prerequisite, assignment, attempt, dispatch, seat, *, preparing=True, progress=False):
+    """Admit verified progress only at prepare; bind it for subsequent inspection/reservation.
+
+    Yields the model a dispatch of `seat` must run, or None for its configured one: a reservation binds its seat.
+    """
     directory = root / "retries" / component(prerequisite)
     with _lock(directory, create=preparing):
         records = _records(directory, prerequisite)
         state = _state(records)
         fields = admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch,
-                                preparing=preparing, progress=progress)
+                                preparing=preparing, progress=progress, seat=seat)
         if fields:
             publish(directory / f"record-{fields['sequence']:06}.md", render(fields, "# Retry dispatch\n"))
-        yield state["retainedModel"]
+        yield reserved_model(state, seat)
 
 
 def project(root, prerequisite):
@@ -119,18 +128,15 @@ def inspect(args):
     return {**state, **governed(registrations(opened, prerequisite=state["prerequisite"]))}
 
 
-def _upgrade_model(prior):
-    # An upgrade is an exact model id for the harness of the lane it upgrades (ADR-030, ADR-034).
-    return _lanes.upgrade_model(prior)
-
-
 def record(args):
     prerequisite, assignment = component(args.prerequisite), component(args.assignment)
     disposition = args.disposition
     reason = (args.reason or "").strip()
     expected = (args.expected or "").strip()
+    # An upgrade is the exact upgrade target of the reserved seat's harness (ADR-030, ADR-034).
+    configured = _lanes.seat_upgrade(args.seat) if args.seat else _lanes.projected_upgrade
     check_record_request(args.attempt, disposition, reason, expected, args.authorizer, args.model,
-                         args.prior_model, args.policy, _upgrade_model)
+                         args.prior_model, args.policy, args.seat, configured)
     root = _root(args.record, args.root)
     directory = root / "retries" / prerequisite
     with locked(root), _lock(directory, create=True):
@@ -138,7 +144,7 @@ def record(args):
         fields = next_record(records, prerequisite, assignment, args.attempt, disposition, reason=reason,
                              expected=expected, authorizer=args.authorizer, model=args.model,
                              prior_model=args.prior_model, policy=args.policy, actual_model=args.actual_model,
-                             configured_model=_upgrade_model)
+                             configured_model=_lanes.projected_upgrade, seat=args.seat, runs_on=_lanes.runs_on)
         opened = layout('open', args.record, '--worktree', args.root)
         from .objective import check_settlement
         check_settlement(opened, fields, records)
@@ -167,6 +173,8 @@ def register(parser):
     action.add_argument("--model")
     action.add_argument("--expected")
     action.add_argument("--prior-model")
+    action.add_argument("--seat", choices=_lanes.SEATS,
+                        help="For an upgrade or retention: the seat of the lane it reserves (dispatch inspect reports it)")
     action.add_argument("--actual-model")
     action.add_argument("--reason")
     action.add_argument("--policy")

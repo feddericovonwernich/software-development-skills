@@ -179,9 +179,10 @@ def install(run, m):
     override = m.get('models_override')
     if hasattr(scenario, 'install'):
         # A historical build runs with its own map; the --models map replaces the candidate's when it is installed.
-        installed = scenario.install(run, m)
+        # The scenario returns the event's fields, so nothing is published as installed before the map is checked.
+        fields = scenario.install(run, m)
         _check_map(project, override)
-        return installed
+        return event(run, 'installed', **fields)
     git(project, 'init', '-q', '-b', 'main')
     if scenario.FILES:
         for name, text in scenario.FILES.items():

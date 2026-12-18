@@ -16,7 +16,7 @@ import tempfile
 from unittest.mock import patch
 from uuid import uuid4
 
-from verification import delivery
+from verification import delivery, harness
 from verification.fixtures import legacy_fixture
 from verification.fixtures.review_fixture import native_reservation, retain_original, synthetic_session
 
@@ -330,7 +330,7 @@ class _Seed:
                                                    cwd=tree, text=True, timeout=10))
             return [log]
 
-        upgraded = self.models['retryUpgradeModel']
+        upgraded = harness.upgrade_for(self.models)
         # Two stalls, the upgrade and the strategy: the fixer's last attempt produces the corrected test.
         for n in range(1, 5):
             name = f'matrix-fix-{n}'

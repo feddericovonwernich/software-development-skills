@@ -9,7 +9,7 @@ import sys
 import tempfile
 from functools import partial
 
-from verification import delivery
+from verification import delivery, harness
 from verification.scenarios import orphan
 
 # Before persistent objectives, repair reset the consecutive stall allowance. Replay
@@ -218,7 +218,7 @@ def _workers(project, checkout, env, record, ledger, scratch, complex_case):
 
     env.update(SOFTWARE_FACTORY_BUILD=upgrade(project, PRECURSOR), SOFTWARE_FACTORY_SOURCE_REVISION=PRECURSOR)
     model = json.loads((project / '.software-factory/bin/factory-models.json').read_bytes())
-    upgraded = model['retryUpgradeModel']
+    upgraded = harness.upgrade_for(model)
     actual = ('--actual-model', upgraded)
     retry('upgraded', '--model', upgraded, '--prior-model', model['worker'], '--authorizer', 'orchestrator',
           '--reason', 'Repeated failures for iterators', '--expected', 'Correct generator totals',

@@ -67,7 +67,7 @@ def install(run, manifest):
     if build == pin['build'] or _boundary(pin, unfinished) != pin['boundary']:
         raise ValueError('Upgrade did not preserve the historical boundary')
     delivery.factory(checkout, 'run', 'resume-check', pin['record'])
-    return event(run, 'installed', build=build, baseline=pin['baseline'])
+    return dict(build=build, baseline=pin['baseline'])
 
 
 def _pin(run, manifest, history):

@@ -63,6 +63,13 @@ def seat(value):
     return name, model
 
 
+def upgrade_for(models, name='worker'):
+    """The upgrade target of a lane of seat `name` in a model map: its one model id, or the entry for the seat's
+    harness when it names one per harness (ADR-034)."""
+    value = models[UPGRADE]
+    return value if isinstance(value, str) else value[seat(models[name])[0]]
+
+
 def lanes(models):
     """{seat: (harness, model)} of a model map. One upgrade model id runs on the worker seat's harness; an upgrade
     object `{harness: model}` gives one entry per harness, as `retryUpgradeModel.<harness>` (ADR-034)."""
@@ -76,11 +83,22 @@ def lanes(models):
         result.update({f'{UPGRADE}.{name}': seat({'harness': name, 'model': model}) for name, model in upgrade.items()})
     elif UPGRADE in models:
         result[UPGRADE] = seat({'harness': result['worker'][0], 'model': upgrade})
+    if UPGRADE in models:
+        # As the candidate's startup check: every harness a seat runs on needs an upgrade target (ADR-034).
+        covered = {lane[0] for name, lane in result.items() if name.startswith(UPGRADE)}
+        missing = sorted({lane[0] for name, lane in result.items() if not name.startswith(UPGRADE)} - covered)
+        if missing:
+            raise ValueError(f'{UPGRADE} names no upgrade target for {", ".join(missing)}, which some seat runs on')
     return result
 
 
 def harnesses(models):
     return {name for name, _ in lanes(models).values()}
+
+
+def seat_harnesses(models):
+    """The harnesses some seat of a model map starts a lane on; an upgrade target alone starts none."""
+    return {lane[0] for name, lane in lanes(models).items() if not name.startswith(UPGRADE)}
 
 
 def refuse_omp_only(scenario, models):

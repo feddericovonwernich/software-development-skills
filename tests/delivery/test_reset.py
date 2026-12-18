@@ -40,7 +40,7 @@ class ResetTest(ResetFixture):
         self.stall(5)
         self.stall(6)
         self.record_retry(7, 'upgraded', '--model', UPGRADE, *UPGRADE_REASON, status=1, violation='upgrade_not_allowed')
-        self.record_retry(7, 'retained', '--model', UPGRADE, '--prior-model', UPGRADE,
+        self.record_retry(7, 'retained', '--model', UPGRADE, '--prior-model', UPGRADE, '--seat', 'worker',
                           '--authorizer', 'owner', '--policy', 'ceiling', *STRATEGY)
         self.stall(7)
         self.record_retry(8, 'strategy', *STRATEGY)

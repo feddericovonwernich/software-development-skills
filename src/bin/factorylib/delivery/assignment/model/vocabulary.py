@@ -46,6 +46,11 @@ def model_seat(gate, review_mode=None):
     return REVIEW_MODEL_SEATS.get(review_mode, 'worker')
 
 
+def lane_seat(gate, role):
+    """The seat of a dispatch prepared for `role` (a lane of a round) in `gate`."""
+    return model_seat(gate, REVIEW_MODES.get(role))
+
+
 # The factory-models.json seats of the orchestrators; a worker's seat follows its gate.
 ORCHESTRATOR_SEATS = {'factory_orchestrator': 'factoryOrchestrator', 'ticket_orchestrator': 'ticketOrchestrator'}
 

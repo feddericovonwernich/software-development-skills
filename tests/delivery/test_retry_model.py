@@ -2,6 +2,7 @@
 import sys
 import unittest
 
+from support import ROOT
 from support.cli import FACTORY
 
 sys.path.insert(0, str(FACTORY.parent))
@@ -10,7 +11,7 @@ from factorylib.delivery.retry import (
     admit_dispatch, applied_reset, budget, check_ledger_path, check_ledger_record, check_record_request,
     check_request_digest, check_request_key, check_reset_event, check_reset_fresh, check_reset_handoff,
     check_reset_scope, next_record, reset_binding, reset_event, reset_pin, reset_subject, reset_target,
-    reset_text,
+    reset_text, seat_model,
 )
 
 MODEL = 'anthropic/claude-opus-5-5'
@@ -61,9 +62,10 @@ class LedgerTest(Refusal, unittest.TestCase):
 
 
 class DispatchTest(Refusal, unittest.TestCase):
-    def admit(self, records, assignment='fixer-3', attempt=3, dispatch='d.md', preparing=True, progress=False):
+    def admit(self, records, assignment='fixer-3', attempt=3, dispatch='d.md', preparing=True, progress=False,
+              seat='worker'):
         return admit_dispatch('ac1', records, budget(records, configured), assignment, attempt, dispatch,
-                              preparing=preparing, progress=progress)
+                              preparing=preparing, progress=progress, seat=seat)
 
     def test_a_fresh_attempt_takes_the_slot_without_a_record(self):
         self.assertIsNone(self.admit([item('stalled', 1)]))
@@ -76,12 +78,13 @@ class DispatchTest(Refusal, unittest.TestCase):
         self.refused('retry_halted', self.admit, halted(), progress=True, preparing=False)
         self.assertEqual(self.admit(halted(), progress=True), dict(
             sequence=3, prerequisite='ac1', assignment='fixer-3', attempt=3, disposition='prepared',
-            dispatch='d.md', objective_history=True, verified_progress=True))
+            dispatch='d.md', seat='worker', objective_history=True, verified_progress=True))
 
     def test_a_reservation_is_bound_to_its_dispatch_at_prepare(self):
         records = [*halted(), item('strategy', 3, reason='r', expected='e')]
         self.assertEqual(self.admit(records), dict(
-            sequence=4, prerequisite='ac1', assignment='fixer-3', attempt=3, disposition='prepared', dispatch='d.md'))
+            sequence=4, prerequisite='ac1', assignment='fixer-3', attempt=3, disposition='prepared', dispatch='d.md',
+            seat='worker'))
         self.refused('retry_held', self.admit, records, preparing=False)
         self.refused('retry_held', self.admit, records, 'fixer-4', 4)
         prepared = [*records, dict(item('prepared', 3), dispatch='d.md')]
@@ -91,11 +94,21 @@ class DispatchTest(Refusal, unittest.TestCase):
     def test_an_ambiguous_attempt_holds_the_slot(self):
         self.refused('retry_held', self.admit, [item('unknown', 3)])
 
+    def test_a_reservation_is_prepared_only_for_the_seat_it_reserved(self):
+        # ADR-034: an upgrade reserved for one seat's lane cannot be spent by another seat's dispatch.
+        records = [*halted(), item('upgraded', 3, model=MODEL, prior_model='a/b', seat='reviewerB')]
+        failure = self.refused('retry_held', self.admit, records)
+        self.assertIn('reviewerB', str(failure))
+        self.assertEqual(self.admit(records, seat='reviewerB')['disposition'], 'prepared')
+        # A reservation from before seats were bound is prepared for any seat, as it was.
+        self.assertEqual(self.admit([*halted(), item('upgraded', 3, model=MODEL)])['disposition'], 'prepared')
+
 
 class RecordRequestTest(Refusal, unittest.TestCase):
     def check(self, disposition='upgraded', model=MODEL, prior='anthropic/claude-sonnet-5', attempt=1,
-              reason='r', configured_model=configured):
-        check_record_request(attempt, disposition, reason, 'e', 'owner', model, prior, 'policy', configured_model)
+              reason='r', configured_model=configured, seat='worker'):
+        check_record_request(attempt, disposition, reason, 'e', 'owner', model, prior, 'policy', seat,
+                             configured_model)
 
     def test_attempt_must_be_positive(self):
         self.refused('invalid_attempt', self.check, attempt=0)
@@ -118,6 +131,28 @@ class RecordRequestTest(Refusal, unittest.TestCase):
         self.refused('invalid_model', self.check, model='claude opus', prior='claude-sonnet-5-5',
                      configured_model=unexpected)
 
+    def test_an_upgrade_names_its_seat_and_the_exact_prior_model(self):
+        self.refused('upgrade_fields_required', self.check, seat=None, configured_model=unexpected)
+        self.refused('upgrade_fields_required', self.check, seat=' ', configured_model=unexpected)
+        self.refused('invalid_model', self.check, prior='sonnet', configured_model=unexpected)
+
+    def test_a_lane_already_at_its_upgrade_target_retains_it(self):
+        # The architect and Architecture Reviewer A start at their harness's upgrade target (ADR-034).
+        failure = self.refused('upgrade_not_allowed', self.check, prior=MODEL)
+        self.assertIn('reserve it as retained', str(failure))
+        self.check('retained', prior=MODEL)
+        self.check('retained', model='claude-opus-5-5', prior='claude-opus-5-5')
+
+    def test_the_lane_decides_the_target_not_the_prior_model_s_spelling(self):
+        def lane(prior):
+            # A Claude Code lane: an OMP-shaped prior (its startup pin, `anthropic/...`) is not a model it ran.
+            if not prior.startswith('claude-'):
+                raise Failure('upgrade_not_allowed', 'reviewerA runs on claude')
+            return 'claude-opus-5-5'
+        self.refused('upgrade_not_allowed', self.check, model='claude-opus-5-5', prior='anthropic/claude-sonnet-5-5',
+                     configured_model=lane)
+        self.check(model='claude-opus-5-5', prior='claude-sonnet-5-5', configured_model=lane)
+
 
 class ModelIdTest(unittest.TestCase):
     def test_an_exact_model_id_is_either_harness_s(self):
@@ -129,6 +164,14 @@ class ModelIdTest(unittest.TestCase):
             self.assertTrue(MODEL_ID.fullmatch(model))
         for model in ('opus', 'claude opus', 'Claude-opus-5-5', 'gpt-6.2-sol'):
             self.assertFalse(MODEL_ID.fullmatch(model))
+
+    def test_the_launch_tools_accept_the_ids_the_ledger_reserves(self):
+        # A reserved upgrade the ledger accepts must launch (ADR-034): the extension's modelId is the same pattern.
+        import re
+        from factorylib.delivery.retry import MODEL_ID
+        source = (ROOT / 'src/extensions/factory-trace/core/launch.ts').read_text()
+        pattern, = re.findall(r'^export const modelId = /\^\(\?:(.*)\)\$/;$', source, re.M)
+        self.assertEqual(pattern.replace('\\/', '/'), MODEL_ID.pattern)
 
 
 class NextRecordTest(Refusal, unittest.TestCase):
@@ -145,14 +188,15 @@ class NextRecordTest(Refusal, unittest.TestCase):
             ('disposition', 'resolved'), ('objective_history', True), ('reason', 'fixed'), ('actual_model', MODEL)])
         self.assertNotIn('actual_model', self.record([], 'stalled', actual_model=' '))
 
-    def upgrade(self, records, prior):
+    def upgrade(self, records, prior, seat='worker'):
         return self.record(records, 'upgraded', reason='r', expected='e', authorizer=' owner ', model=MODEL,
-                           prior_model=prior, policy=' p ', configured_model=configured)
+                           prior_model=prior, policy=' p ', configured_model=configured, seat=seat,
+                           runs_on=lambda seat, model: True)
 
-    def test_an_upgrade_binds_its_authority(self):
+    def test_an_upgrade_binds_its_authority_and_seat(self):
         fields = self.upgrade(halted(), ' anthropic/claude-sonnet-5 ')
-        self.assertEqual({k: fields[k] for k in ('authorizer', 'model', 'prior_model', 'policy')}, dict(
-            authorizer='owner', model=MODEL, prior_model='anthropic/claude-sonnet-5', policy='p'))
+        self.assertEqual({k: fields[k] for k in ('authorizer', 'model', 'seat', 'prior_model', 'policy')}, dict(
+            authorizer='owner', model=MODEL, seat='worker', prior_model='anthropic/claude-sonnet-5', policy='p'))
 
     def test_a_later_round_continues_the_retained_model(self):
         reset = dict(disposition='reset', round=2, objective_history=True)
@@ -161,6 +205,37 @@ class NextRecordTest(Refusal, unittest.TestCase):
                    item('prepared', 4, dispatch='d'), item('stalled', 4, actual_model=MODEL), reset]
         self.refused('upgrade_not_allowed', self.upgrade, records, 'anthropic/claude-sonnet-5')
         self.assertEqual(self.upgrade(records, MODEL)['prior_model'], MODEL)
+        # A model retained for one seat binds only that seat's lane in later rounds (ADR-034).
+        records[2] = item('upgraded', 3, model=MODEL, seat='reviewerB', prior_model='a/b')
+        self.refused('upgrade_not_allowed', self.upgrade, records, 'anthropic/claude-sonnet-5', seat='reviewerB')
+        self.assertEqual(self.upgrade(records, 'anthropic/claude-sonnet-5')['seat'], 'worker')
+
+
+class SeatModelTest(Refusal, unittest.TestCase):
+    def reserve(self, disposition, model, prior, seat=None, round_records=()):
+        fields = dict(model=model, prior_model=prior, **({'seat': seat} if seat else {}))
+        return budget([*round_records, *halted(), item(disposition, 3, **fields)], configured)
+
+    def test_a_reserved_model_reaches_only_its_own_seat(self):
+        state = self.reserve('upgraded', MODEL, 'a/b', 'reviewerB')
+        self.assertEqual(state['retainedSeat'], 'reviewerB')
+        self.assertEqual(seat_model(state, 'reviewerB', unexpected), MODEL)
+        self.assertIsNone(seat_model(state, 'reviewerA', unexpected))
+        self.assertIsNone(seat_model(budget(halted(), configured), 'worker', unexpected))
+
+    def test_an_unbound_reservation_reaches_the_seats_whose_harness_runs_it(self):
+        state = self.reserve('upgraded', MODEL, 'a/b')
+        self.assertIsNone(state['retainedSeat'])
+        runs_on = lambda seat, model: seat != 'reviewerA'
+        self.assertEqual(seat_model(state, 'worker', runs_on), MODEL)
+        self.assertIsNone(seat_model(state, 'reviewerA', runs_on))
+
+    def test_a_lane_at_its_upgrade_target_retains_it_in_its_first_round(self):
+        state = self.reserve('retained', MODEL, MODEL, 'architecture')
+        self.assertEqual((state['upgradesUsed'], state['retainedModel'], state['held']), (1, MODEL, True))
+        self.refused('upgrade_not_allowed', self.reserve, 'retained', MODEL, 'a/b', 'architecture')
+        # A record from before seats were bound retains only after a reset, as it did.
+        self.refused('upgrade_not_allowed', self.reserve, 'retained', MODEL, MODEL)
 
 
 class ResetRequestTest(Refusal, unittest.TestCase):

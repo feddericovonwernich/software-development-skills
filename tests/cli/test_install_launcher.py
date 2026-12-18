@@ -48,7 +48,10 @@ class InstallLauncherTest(InstallFixture):
         stub_bin.mkdir()
         for name, body in {
             'docker': '#!/bin/sh\nexit 0\n',
+            # Both harnesses' programs: the shipped map runs every Reviewer A on Claude Code (ADR-034), and the stubs
+            # shadow any real one, so the test never depends on what the runner has installed.
             'omp': '#!/bin/sh\nexit 0\n',
+            'claude': '#!/bin/sh\nexit 0\n',
             'bun': '#!/bin/sh\nexit 0\n',
             'curl': '#!/bin/sh\nexit 0\n',
             'flock': '#!/bin/sh\nexit 0\n',

@@ -79,7 +79,7 @@ def install(run, manifest):
     boundary = run / 'seeded.json'
     with boundary.open('x') as output:
         json.dump(seeded(pin), output, sort_keys=True)
-    return event(run, 'installed', build=build, baseline=pin['baseline'], seeded_sha256=delivery.digest(boundary))
+    return dict(build=build, baseline=pin['baseline'], seeded_sha256=delivery.digest(boundary))
 
 
 def _pin(run, manifest, history):

@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from ..delivery.assignment import (
-    continuation_peers, continuation_stop, incomplete, parse_continuation, published_worker, require_assigned_model,
+    continuation_peers, continuation_stop, incomplete, lane_seat, parse_continuation, published_worker, require_assigned_model,
     require_continuable, require_delivery_authority, require_interrupted, require_original_approvals,
     require_reconciled_owner, unattributed, unpublished_worker,
 )
@@ -346,7 +346,8 @@ def _continuation(args, snapshot):
         from . import _reconcile
         if not _reconcile.closed(opened, closed, review_approvals):
             raise Failure('continuity_held', 'Reconcile other writers before continuing')
-        with retry.dispatch_slot(root, fields['prerequisite'], fields['assignment'], fields['attempt'], pin, preparing=False) as model:
+        with retry.dispatch_slot(root, fields['prerequisite'], fields['assignment'], fields['attempt'], pin,
+                                 lane_seat(fields['gate'], fields['role']), preparing=False) as model:
             require_assigned_model(fields, model)
         return _stop(args, worker)
 

@@ -139,7 +139,7 @@ class ObjectiveProgressTest(ObjectiveFixture):
         self.settled(4)
         dispatch = layout('paths', str(self.f.record), 'final', '1', '--role', 'author',
                           '--attempt', '5', '--worktree', str(self.f.root))['dispatch']
-        with dispatch_slot(self.f.delivery, 'counts', 'counts-5', 5, dispatch, progress=True):
+        with dispatch_slot(self.f.delivery, 'counts', 'counts-5', 5, dispatch, 'worker', progress=True):
             pass  # Interrupted between reservation and publishing dispatch.
         original = self.product.read_bytes()
         self.product.unlink()

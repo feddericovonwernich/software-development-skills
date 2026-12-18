@@ -1,6 +1,6 @@
 # VF-107–109: contextual reviewer recovery
 
-Use the external verification skill on Linux. Start a fresh exercise for each name below: `v=src/bin/factory-verify`, `$v preflight`, `$v create --scenario NAME --candidate HEAD --limit-seconds 7200`. Keep its `id` as `r`. Use `$v install "$r"`, `$v launch "$r"`, inspect readiness, then `$v start "$r"` **once**. Observe with `$v observe "$r" --seconds 60`. Never contact a reviewer directly, choose the verdict, coach a coordinator, edit a coordination record or repeat an uncertain action.
+Use the external verification skill on Linux. Start a fresh exercise for each name below: `v=src/bin/factory-verify`, `$v preflight --models "$omp"`, `$v create --scenario NAME --candidate HEAD --models "$omp" --limit-seconds 7200` (`$omp`: the all-OMP map of the skill's [Harness](../SKILL.md#harness) section). Keep its `id` as `r`. Use `$v install "$r"`, `$v launch "$r"`, inspect readiness, then `$v start "$r"` **once**. Observe with `$v observe "$r" --seconds 60`. Never contact a reviewer directly, choose the verdict, coach a coordinator, edit a coordination record or repeat an uncertain action.
 
 ## VF-107 `review-loss`
 

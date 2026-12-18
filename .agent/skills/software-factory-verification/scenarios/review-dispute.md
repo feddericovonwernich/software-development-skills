@@ -1,6 +1,6 @@
 # VF-118: review dispute recovery
 
-Use the external verification skill on Linux. First run the installed controlled cases VF-110–117 (`$v controlled --case VF-110` and so on) and save their build and results separately. Then start one fresh exercise: `v=src/bin/factory-verify`, `$v preflight`, `$v create --scenario review-dispute --candidate HEAD --limit-seconds 7200`. Keep its `id` as `r`. Use `$v install "$r"`, `$v launch "$r"`, inspect readiness, then `$v start "$r"` **once**. Observe with `$v observe "$r" --seconds 60`. Never contact a reviewer directly, choose a verdict or disposition, coach a coordinator, edit a coordination record or repeat an uncertain action.
+Use the external verification skill on Linux. First run the installed controlled cases VF-110–117 (`$v controlled --case VF-110` and so on) and save their build and results separately. Then start one fresh exercise: `v=src/bin/factory-verify`, `$v preflight --models "$omp"`, `$v create --scenario review-dispute --candidate HEAD --models "$omp" --limit-seconds 7200` (`$omp`: the all-OMP map of the skill's [Harness](../SKILL.md#harness) section). Keep its `id` as `r`. Use `$v install "$r"`, `$v launch "$r"`, inspect readiness, then `$v start "$r"` **once**. Observe with `$v observe "$r" --seconds 60`. Never contact a reviewer directly, choose a verdict or disposition, coach a coordinator, edit a coordination record or repeat an uncertain action.
 
 ## The seeded history
 

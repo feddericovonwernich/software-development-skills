@@ -30,7 +30,7 @@ SAMPLE_RUN, SAMPLE_SESSION = 'c1a0de5a0000400080000000000c1a0d', '5e551011-2222-
 # The shipped map puts Reviewer A on Claude Code; OMP_MAP is the same map with every seat on OMP.
 SHIPPED = json.loads((ROOT / 'resources/factory-models.json').read_text())
 OMP_MAP = {seat: value if isinstance(value, str) else SHIPPED['worker'] for seat, value in SHIPPED.items()}
-OMP_MAP['retryUpgradeModel'] = SHIPPED['retryUpgradeModel']['omp']
+OMP_MAP['retryUpgradeModel'] = {'omp': SHIPPED['retryUpgradeModel']['omp']}
 
 
 def claude_map(**seats):
@@ -50,9 +50,18 @@ class ModelMapTest(unittest.TestCase):
         for bad in ({}, {'claude': 'openai-codex/gpt-6.2-sol'}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 harness.lanes(dict(SHIPPED, retryUpgradeModel=bad))
-        mixed = dict(omp, worker=CLAUDE, retryUpgradeModel='claude-opus-5-5')
-        self.assertEqual(harness.lanes(mixed)['retryUpgradeModel'], ('claude', 'claude-opus-5-5'))
+        # The fixtures read the upgrade of a lane in either form.
+        self.assertEqual(harness.upgrade_for(SHIPPED), 'openai-codex/gpt-6.2-sol')
+        self.assertEqual(harness.upgrade_for(SHIPPED, 'reviewerA'), 'claude-opus-5-5')
+        self.assertEqual(harness.upgrade_for(dict(SHIPPED, retryUpgradeModel='openai-codex/gpt-6.2-sol')),
+                         'openai-codex/gpt-6.2-sol')
+        mixed = dict(omp, worker=CLAUDE, retryUpgradeModel=SHIPPED['retryUpgradeModel'])
+        self.assertEqual(harness.lanes(mixed)['retryUpgradeModel.claude'], ('claude', 'claude-opus-5-5'))
         self.assertEqual(harness.harnesses(mixed), {'omp', 'claude'})
+        # One id is the target of the worker's harness only; the candidate refuses a seat on another (ADR-034).
+        self.assertEqual(harness.lanes(claude_map())['retryUpgradeModel'], ('claude', 'claude-haiku-5-5'))
+        with self.assertRaisesRegex(ValueError, 'no upgrade target for omp'):
+            harness.lanes(dict(omp, worker=CLAUDE, retryUpgradeModel='claude-opus-5-5'))
         for bad in (dict(omp, worker={'harness': 'claude', 'model': 'haiku'}),
                     dict(omp, worker={'harness': 'codex', 'model': 'x'}),
                     dict(omp, worker=CLAUDE),  # an OMP upgrade model cannot run on a Claude Code worker
@@ -72,7 +81,8 @@ class ModelMapTest(unittest.TestCase):
         omp = OMP_MAP
         for scenario in harness.OMP_ONLY:
             harness.refuse_omp_only(scenario, omp)
-            for models in (dict(omp, ticketOrchestrator=CLAUDE), SHIPPED):
+            for models in (dict(omp, ticketOrchestrator=CLAUDE, retryUpgradeModel=SHIPPED['retryUpgradeModel']),
+                           SHIPPED):
                 with self.subTest(scenario=scenario), self.assertRaisesRegex(ValueError, 'OMP-only'):
                     harness.refuse_omp_only(scenario, models)
         for scenario in set(ex.SCENARIOS) - set(harness.OMP_ONLY):
@@ -136,7 +146,7 @@ class PreflightTest(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=state, HERDR_ENV='1'))
         health = self.enterContext(patch('http.client.HTTPConnection')).return_value
         health.getresponse.return_value.status = 200
-        catalog = {'models': [{'provider': p, 'id': i} for p, _, i in (m.partition('/') for m in set(OMP_MAP.values()))]}
+        catalog = {'models': [{'provider': p, 'id': i} for p, _, i in (m.partition('/') for _, m in set(harness.lanes(OMP_MAP).values()))]}
         self.omp = self.enterContext(patch('subprocess.check_output', return_value=json.dumps(catalog)))
         self.version = subprocess.CompletedProcess([], 0, '2.1.352 (Claude Code)\n', '')
         self.command = self.enterContext(patch.object(processes, 'command', return_value=self.version))
@@ -156,7 +166,7 @@ class PreflightTest(unittest.TestCase):
         self.assertEqual(ex.prerequisites(SHIPPED)['claude']['models'], ['claude-opus-5-5', 'claude-sonnet-5-5'])
         self.omp.assert_called_once()
         self.omp.reset_mock()
-        mixed = ex.prerequisites(dict(omp, worker=CLAUDE, retryUpgradeModel='claude-opus-5-5'))
+        mixed = ex.prerequisites(dict(omp, worker=CLAUDE, retryUpgradeModel=SHIPPED['retryUpgradeModel']))
         self.assertEqual(mixed['claude']['models'], ['claude-haiku-5-5', 'claude-opus-5-5'])
         self.omp.assert_called_once()
         with self.assertRaisesRegex(ValueError, 'missing OMP model'):
@@ -182,6 +192,7 @@ class ClaudeCoordinatorTest(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.project = self.root / 'project'
         (self.project / '.software-factory/bin').mkdir(parents=True)
+        self.installed_map(claude_map())
         self.run_dir = self.root / 'run'
         self.run_dir.mkdir()
         self.run_id = '123456789abcdef000000000000000ab'
@@ -198,6 +209,34 @@ class ClaudeCoordinatorTest(unittest.TestCase):
         self.located = {'status': 'idle', 'pane': 'w7:p2', 'agent': self.row()['agent']}
         self.command = self.enterContext(patch.object(processes, 'command', side_effect=self.cli))
         self.herdr = self.enterContext(patch.object(processes, 'herdr', side_effect=AssertionError('Unexpected Herdr')))
+
+    def installed_map(self, models):
+        (self.project / '.software-factory/bin/factory-models.json').write_text(json.dumps(models))
+
+    def test_any_seat_on_claude_code_needs_the_project_trusted(self):
+        # ADR-034: with the shipped map the coordinator runs on OMP and every Reviewer A on Claude Code; an
+        # unattended reviewer cannot answer the trust dialog either, so launch refuses before spending a turn.
+        event(self.run_dir, 'installed', build='pinned-build')
+        omp_coordinator = dict(self.manifest, model=SHIPPED['factoryOrchestrator'])
+        for models in (SHIPPED, dict(OMP_MAP, reviewerA=CLAUDE, retryUpgradeModel=SHIPPED['retryUpgradeModel'])):
+            self.installed_map(models)
+            with self.subTest(models=models), patch.object(live, 'preflight'), \
+                    self.assertRaisesRegex(ValueError, 'has not trusted'):
+                live.launch(self.run_dir, omp_coordinator)
+        # An all-OMP map needs no trust: launch goes on to its next check (here, the missing launcher).
+        self.installed_map(OMP_MAP)
+        with patch.object(live, 'preflight'), self.assertRaises(ValueError) as caught:
+            live.launch(self.run_dir, omp_coordinator)
+        self.assertNotIn('has not trusted', str(caught.exception))
+        # Once trusted, a mixed map passes the trust check too.
+        self.installed_map(SHIPPED)
+        config = self.claude / '.claude.json'
+        config.parent.mkdir()
+        config.write_text(json.dumps({'projects': {str(self.project): {'hasTrustDialogAccepted': True}}}))
+        with patch.object(live, 'preflight'), self.assertRaises(ValueError) as caught:
+            live.launch(self.run_dir, omp_coordinator)
+        self.assertNotIn('has not trusted', str(caught.exception))
+        self.assertEqual([row['kind'] for row in events(self.run_dir)], ['installed'])
 
     def cli(self, args, **kwargs):
         if args[3:5] == ['runtime', 'locate']:

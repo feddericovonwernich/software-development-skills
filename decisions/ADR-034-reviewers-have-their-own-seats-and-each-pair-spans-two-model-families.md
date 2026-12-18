@@ -12,7 +12,7 @@ Supersedes in part [ADR-032](ADR-032-live-verification-puts-any-seat-on-either-h
 
 ## Context
 
-The owner wants no review pair drawn from one model family. The architect (and the architect who revises after drift) runs on gpt-6.2-sol, contextual Reviewer A on Claude Code with Opus 5.5, and fresh Reviewer B on gpt-6.2-sol. In the other gates the authors stay on OpenAI's gpt-6-luna, Reviewer A runs on Claude Sonnet 5.5, and Reviewer B on gpt-6.1-terra. Reviewer A is always from another family than the authors, and Reviewer B is never the authors' exact model.
+The owner wants no review pair drawn from one model family. The architect (and the architect who revises after drift) runs on gpt-6.2-sol, contextual Reviewer A on Claude Code with Opus 5.5, and fresh Reviewer B on gpt-6.2-sol. In the other gates the authors stay on OpenAI's gpt-6-luna, Reviewer A runs on Claude Sonnet 5.5, and Reviewer B on gpt-6.1-terra. In every gate Reviewer A is from another family than the authors and than Reviewer B; outside the architecture gate, Reviewer B is not the authors' exact model either. The architect and Architecture Reviewer B both run gpt-6.2-sol, as the owner chose.
 
 Before this, a worker's seat followed its gate alone: one `architecture` seat for the architecture gate's author, fixer and both reviewers, and one `worker` seat for every other worker, reviewers included. Both reviewers of a pair always ran on one model, usually the author's.
 
@@ -40,16 +40,34 @@ A lane already knows its review mode: every launch exports `SOFTWARE_FACTORY_REV
 
 ADR-030 kept `retryUpgradeModel` one model id, which runs only on the upgraded lane's harness. With every Reviewer A on Claude Code and an OMP upgrade id, no Reviewer A could be upgraded.
 
-- **A: `retryUpgradeModel` may be `{harness: model}`.** A lane upgrades to the entry for the harness its prior model ran on; one id keeps its meaning.
+- **A: `retryUpgradeModel` may be `{harness: model}`.** A lane upgrades to the entry for its own harness; one id keeps its meaning for the harness that runs it.
 - **B: Keep one id** and accept that the Claude Code lanes are never upgraded.
+
+### Which lane an upgrade is for
+
+One prerequisite's retry budget can govern lanes on several seats, such as both reviewers of a pair. Until now every lane ran one model, so `retry record` took the upgrade's harness from the `--prior-model` the orchestrator reported, and every later dispatch under the prerequisite ran the retained model. With seats on two harnesses, a mistyped or OMP-shaped prior (Claude Code's own startup pin is `anthropic/claude-...`) picks the wrong harness's target, which fails only at launch after the slot is spent; and Reviewer B's upgrade would be handed to Reviewer A.
+
+- **A: The reservation names its seat.** `retry record --seat` gives the lane's seat, whose harness decides the target and must run the prior model. The reservation is prepared only for that seat, and the model it retains reaches only that seat's later dispatches.
+- **B: Read the seat from the round ledger.** The reserved attempt is a new assignment, prepared after the reservation, so nothing registers its lane yet.
+- **C: Check only at preparation.** The mistake still spends the slot, and the prerequisite holds for the owner.
+
+### A lane already at its upgrade target
+
+The architect and Architecture Reviewer B start on gpt-6.2-sol and Architecture Reviewer A on Opus 5.5, the upgrade targets of their harnesses. The budget's capability step after two stalls was an upgrade, which needs a model above the prior one, and exhaustion needs that step spent; the only other form, `retained`, was allowed only after a reset.
+
+- **A: Retain the target in any round.** A lane that already runs its harness's target reserves it as `retained`, with the same authorizer, reason and falsifiable expectation, as a later round already does. The budget keeps one shape: two stalls, one capability reservation, one strategy, then exhaustion.
+- **B: Skip the step when the lane is at the target.** The budget would need the lane's seat for every stall, and a reset's validity would depend on the map at replay time.
 
 ## Decision
 
-Shape **A**; a missing seat is **refused**; the independent review takes **Reviewer A's seat**; and the upgrade model may name **one model per harness** (A).
+Shape **A**; a missing seat is **refused**; the independent review takes **Reviewer A's seat**; the upgrade model may name **one model per harness** (A); a reservation **names its seat** (A); and a lane at its target **retains it** (A).
 
 - `model_seat(gate, review_mode)` (`delivery/assignment/model/vocabulary.py`) owns the rule. In the architecture gate: `contextual` and `independent` run on `architectureReviewerA`, `fresh` on `architectureReviewerB`, and the author and fixer (the Architect Revision Agent included) on `architecture`. In every other gate: `contextual` and `independent` on `reviewerA`, `fresh` on `reviewerB`, and authors, fixers and verifiers on `worker`. Orchestrators keep their own seats in every gate.
 - `factory runtime lane` and `runtime seat` take `--review-mode`. `software-factory-lane`, `software-factory-omp` and `software-factory-claude` pass `SOFTWARE_FACTORY_REVIEW_MODE`. `dispatch inspect` reports the reviewer's own seat and harness, which the spawn tools already follow.
-- `retryUpgradeModel` is one model id or `{"omp": ..., "claude": ...}`. `retry record` checks an upgrade against the entry for the harness of `--prior-model` (`cli/_lanes.upgrade_model`; the id patterns do not overlap, `runtime.model_harness`). The retry ledger accepts an exact model id on either harness (`delivery/retry` `MODEL_ID`, tested against `runtime/_claude.MODEL`). `factory runtime harnesses` refuses an invalid entry at startup.
+- `retryUpgradeModel` is one model id, the target of the harness that runs it, or `{"omp": ..., "claude": ...}`. `factory runtime harnesses` refuses at startup a map that is not a JSON object, an invalid or alias entry, or one that names no target for a harness some seat runs on, so every lane can be upgraded or retained (`cli/_lanes.harnesses`).
+- `retry record --disposition upgraded|retained` requires `--seat`, the seat `dispatch inspect` reports for the lane. The seat's harness decides the target, and `--prior-model` must be an exact id of that harness (`cli/_lanes.seat_upgrade`). The record keeps the seat; preparation refuses a dispatch of another seat (`admit_dispatch`), and the retained model reaches only that seat's dispatches and settlements (`delivery/retry` `seat_model`; the prepared record keeps its seat). A reservation from before seats were bound reaches every seat whose harness runs its model, as it did. Replaying a ledger never fails on the map: a target the map no longer names only withholds that choice (`_lanes.projected_upgrade`).
+- `retained` is allowed in any round when the prior model is already the lane's target; `upgraded` then tells the orchestrator to retain. `retry inspect` keeps offering the step as `upgrade` (`retain` in a later round that kept a model).
+- The retry ledger and the launch tools accept an exact model id on either harness: `delivery/retry` `MODEL_ID`, tested against `runtime/_claude.MODEL` and against the extension's `modelId` (`core/launch.ts`).
 - The shipped map:
 
 | Seat | Model |
@@ -66,12 +84,13 @@ Shape **A**; a missing seat is **refused**; the independent review takes **Revie
 
 ### Live verification
 
-The shipped map puts seats on Claude Code, so the OMP-only scenarios (ADR-032) refuse it. They run with `create --models FILE` and an all-OMP map. Scenarios that install a historical build now accept `--models` too: the historical build keeps its own map, and the file replaces the candidate's map when the scenario installs or updates to the candidate (`install_bundle` and `legacy_fixture.upgrade`). `install` checks the installed map's digest for these scenarios as for the others. The verifier checks an upgrade object's entries on their own harnesses.
+The shipped map puts seats on Claude Code, so the OMP-only scenarios (ADR-032) refuse it. They run with `create --models FILE` and an all-OMP map. Scenarios that install a historical build now accept `--models` too: the historical build keeps its own map, and the file replaces the candidate's map when the scenario installs or updates to the candidate (`install_bundle` and `legacy_fixture.upgrade`). `install` checks the installed map's digest for these scenarios as for the others, before it publishes `installed`: a scenario returns the event's fields and `exercise.install` publishes them. The verifier checks an upgrade object's entries on their own harnesses, refuses a map with no target for a harness some seat runs on, as the candidate does, and its fixtures read an upgrade in either form (`harness.upgrade_for`). `launch` requires the project trusted in Claude Code whenever any seat of the installed map runs there, not only the coordinator's.
 
 ## Consequences
 
 - A default installation now needs Claude Code as well as OMP: installed, logged in, and with the project trusted ([Claude Code lanes](../handbook/harnesses.md#claude-code-lanes)). Every Reviewer A and every light-mode review runs there. An installation without it moves those seats to OMP models in its own map.
 - A customized map from before this change stops at startup with `Missing model for …` until it names the four reviewer seats.
-- A contextual Reviewer A continues its own session (ADR-027), so moving a reviewer seat to another harness during a run refuses the continuation, as for any seat.
+- A contextual Reviewer A continues its own live session (ADR-027) on the harness it was launched on, whatever the map now says: moving its seat to another harness mid-run takes effect for the next launched session. Relaunching a session whose seat has moved is refused, as for any seat.
+- `retry record` for an upgrade or retention needs `--seat`; orchestrators read it from `dispatch inspect`.
 - Every OMP-only live scenario needs an all-OMP `--models` file while the shipped map has a Claude Code seat.
 - Another split, such as a reviewer pair for one more gate, is more names in `model_seat`.

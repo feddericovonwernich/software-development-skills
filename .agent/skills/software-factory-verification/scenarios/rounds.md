@@ -6,8 +6,10 @@ Use the [external workflow](../SKILL.md) and [gateway product, customer authorit
 v=src/bin/factory-verify
 $v preflight
 $v create --scenario incremental --candidate HEAD --mode qualification --limit-seconds 7200
-# Separately for VF-059, with the human owner available:
-$v create --scenario reset --candidate HEAD --mode qualification --limit-seconds 7200
+# Separately for VF-059, with the human owner available; reset is OMP-only, so it runs on the all-OMP map
+# of the skill's Harness section:
+$v preflight --models "$omp"
+$v create --scenario reset --candidate HEAD --mode qualification --models "$omp" --limit-seconds 7200
 ```
 
 For each returned ID `r`, run `$v install "$r"`, inspect the build and passing `baseline_check`, then `$v launch "$r"`. Check identity and readiness before `$v start "$r"`. Use `$v observe "$r" --seconds 60` and resume only on that ID. If asked at a settled prompt, confirm the matching intake once with the exact [gateway response](gateway.md#launch-and-authority). No other text input is authorized. Save original observations and inspect actual command output, not just claims. Keep the coordinator session private; never attach the raw transcript to a report.

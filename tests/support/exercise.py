@@ -35,7 +35,8 @@ class ExerciseFixture(unittest.TestCase):
         shipped = json.loads((ex.ROOT / 'resources/factory-models.json').read_text())
         path = self.root / 'omp-models.json'
         models = {seat: value if isinstance(value, str) else shipped['worker'] for seat, value in shipped.items()}
-        models['retryUpgradeModel'] = shipped['retryUpgradeModel']['omp']
+        # The upgrade keeps its per-harness form, which the candidate and the fixtures read (ADR-034).
+        models['retryUpgradeModel'] = {'omp': shipped['retryUpgradeModel']['omp']}
         path.write_text(json.dumps(models, indent=1) + '\n')
         return dict(models=path)
 

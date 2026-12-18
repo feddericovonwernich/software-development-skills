@@ -19,12 +19,14 @@ export const quote = (value: string) => {
   return `'${value.replaceAll("'", "'\\''")}'`;
 };
 export const modelArg = (model?: string) => model === undefined ? '' : ` ${quote(`--model=${model}`)}`;
-export const modelId = /^[\w.-]+\/[^\s\x00-\x1f\x7f]+$/;
+// An exact model id on either harness: OMP's `provider/model` or a Claude Code id. The same pattern as the retry
+// ledger's MODEL_ID (delivery/retry/model.py, ADR-034): a reserved upgrade on either harness launches.
+export const modelId = /^(?:[a-zA-Z0-9_.-]+\/[^\s\x00-\x1f\x7f\ufeff]+|claude-[a-z0-9]+(?:[-.][a-z0-9]+)*)$/;
 export const reviewPath = /^\/[^\x00-\x1f\x7f]+$/;
 export const assignmentFields = ['assignment_id', 'gate', 'round', 'assignment_role', 'attempt', 'review_mode', 'review_pair_id', 'workflow_version', 'workflow_mode'] as const;
 
 export async function checkModel(requested: string | undefined, seat: string, reserved?: string) {
-  if (reserved !== undefined && !modelId.test(reserved)) throw new Error('Invalid reserved provider/model');
+  if (reserved !== undefined && !modelId.test(reserved)) throw new Error('Invalid reserved model id');
   if (requested === undefined) return;
   // A seat is a provider/model string or, naming its harness, an object with its model (ADR-030).
   const configured = (await Bun.file(models).json())[seat];

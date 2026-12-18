@@ -38,7 +38,7 @@ def install(run, manifest):
     if delivery.digest(pin['round']) != pin['round_sha256']:
         raise ValueError('Upgrade changed the original round')
     delivery.factory(checkout, 'run', 'resume-check', pin['record'])
-    return event(run, 'installed', build=build, baseline=pin['baseline'])
+    return dict(build=build, baseline=pin['baseline'])
 
 
 def originals(pin):

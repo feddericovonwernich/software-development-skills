@@ -6,7 +6,10 @@ import unittest
 from unittest.mock import patch
 
 from support import rounds
-from support.retry import STRATEGY, UPGRADE, UPGRADE_REASON
+from support.retry import STRATEGY, UPGRADE, upgrade_reason
+
+# The author of the architecture gate runs on the `architecture` seat (ADR-034).
+UPGRADE_REASON = upgrade_reason('architecture')
 
 
 with patch.object(sys, 'path', [str(rounds.FACTORY.parent), *sys.path]):
@@ -94,7 +97,7 @@ class FactoryRetryTest(unittest.TestCase):
         self.prepare(8, status=1)
         dispatch = layout('paths', str(self.record), 'architecture', '1', '--role', 'author',
                           '--attempt', '8', '--worktree', str(self.root))['dispatch']
-        with dispatch_slot(self.delivery, 'compile', 'worker-8', 8, dispatch, progress=True) as model:
+        with dispatch_slot(self.delivery, 'compile', 'worker-8', 8, dispatch, 'architecture', progress=True) as model:
             self.assertEqual(model, UPGRADE)
         resumed = self.prepare(8)
         self.assertEqual(self.factory('dispatch', 'inspect', dispatch)['model'], UPGRADE)
@@ -112,7 +115,7 @@ class FactoryRetryTest(unittest.TestCase):
         self.attempt(1, 'stalled')
         self.attempt(2, 'stalled')
         self.attempt(3, 'unknown')
-        slot = (self.delivery, 'compile', 'worker-4', 4, 'verified-dispatch')
+        slot = (self.delivery, 'compile', 'worker-4', 4, 'verified-dispatch', 'architecture')
         with self.assertRaisesRegex(Failure, 'ambiguous'), dispatch_slot(*slot, progress=True):
             self.fail('An unknown attempt must hold verified progress')
         self.attempt(3, 'stalled', status=1, violation='retry_halted')
@@ -121,7 +124,7 @@ class FactoryRetryTest(unittest.TestCase):
             self.fail('Inspection cannot create the progress reservation')
         with dispatch_slot(*slot, progress=True) as model:
             self.assertIsNone(model)
-        with self.assertRaisesRegex(Failure, 'different'), dispatch_slot(*slot[:-1], 'other', preparing=False):
+        with self.assertRaisesRegex(Failure, 'different'), dispatch_slot(*slot[:-2], 'other', 'architecture', preparing=False):
             self.fail('Inspection must use the prepared dispatch')
         with dispatch_slot(*slot, preparing=False) as model:
             self.assertIsNone(model)

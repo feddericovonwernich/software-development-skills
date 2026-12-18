@@ -18,7 +18,7 @@ MAP = {'factoryOrchestrator': {'harness': 'claude', 'model': 'claude-opus-5-5'},
        'architectureReviewerA': {'harness': 'claude', 'model': 'claude-opus-5-5'},
        'architectureReviewerB': 'openai-codex/gpt-6.2-sol', 'worker': OMP,
        'reviewerA': {'harness': 'claude', 'model': 'claude-sonnet-5-5'}, 'reviewerB': 'openai-codex/gpt-6.1-terra',
-       'retryUpgradeModel': 'openai-codex/gpt-6.2-sol'}
+       'retryUpgradeModel': {'omp': 'openai-codex/gpt-6.2-sol', 'claude': 'claude-opus-5-5'}}
 
 
 def lane(models, seat, **options):
@@ -75,7 +75,7 @@ class LaneTest(unittest.TestCase):
     def test_harnesses_are_those_some_seat_uses(self):
         with mock.patch.object(_lanes, 'configured_models', return_value=MAP):
             self.assertEqual(_lanes.harnesses(), ['claude', 'omp'])
-        strings = {seat: OMP for seat in _lanes.SEATS}
+        strings = {**{seat: OMP for seat in _lanes.SEATS}, 'retryUpgradeModel': 'openai-codex/gpt-6.2-sol'}
         with mock.patch.object(_lanes, 'configured_models', return_value=strings):
             self.assertEqual(_lanes.harnesses(), ['omp'])
         self.assertEqual(_lanes.SEATS, ('architecture', 'architectureReviewerA', 'architectureReviewerB',
@@ -105,22 +105,56 @@ class LaneTest(unittest.TestCase):
         self.assertEqual(lane(MAP, 'architectureReviewerB')['model'], 'openai-codex/gpt-6.2-sol')
 
     def test_the_upgrade_model_follows_the_harness_the_lane_ran_on(self):
-        per_harness = {**MAP, 'retryUpgradeModel': {'omp': 'openai-codex/gpt-6.2-sol', 'claude': 'claude-opus-5-5'}}
-        with mock.patch.object(_lanes, 'configured_models', return_value=per_harness):
+        with mock.patch.object(_lanes, 'configured_models', return_value=MAP):
             self.assertEqual(_lanes.upgrade_model(OMP), 'openai-codex/gpt-6.2-sol')
             self.assertEqual(_lanes.upgrade_model('claude-sonnet-5-5'), 'claude-opus-5-5')
             self.assertEqual(_lanes.harnesses(), ['claude', 'omp'])
-        # One model id serves whichever lane is upgraded; the lane's launch refuses another harness's id.
-        with mock.patch.object(_lanes, 'configured_models', return_value=MAP):
-            self.assertEqual(_lanes.upgrade_model('claude-sonnet-5-5'), 'openai-codex/gpt-6.2-sol')
-        only_omp = {**MAP, 'retryUpgradeModel': {'omp': 'openai-codex/gpt-6.2-sol'}}
-        with mock.patch.object(_lanes, 'configured_models', return_value=only_omp):
-            with self.assertRaisesRegex(Failure, 'names no model for the harness that ran claude-sonnet-5-5'):
+        # One model id is the upgrade target of the harness that runs it, and of no other.
+        single = {**MAP, 'retryUpgradeModel': 'openai-codex/gpt-6.2-sol'}
+        with mock.patch.object(_lanes, 'configured_models', return_value=single):
+            self.assertEqual(_lanes.upgrade_model(OMP), 'openai-codex/gpt-6.2-sol')
+            with self.assertRaisesRegex(Failure, 'names no upgrade target for claude'):
                 _lanes.upgrade_model('claude-sonnet-5-5')
-        for bad in ({}, {'claude': 'openai-codex/gpt-6.2-sol'}, {'codex': 'x'}, ['openai-codex/gpt-6.2-sol']):
+            self.assertIsNone(_lanes.projected_upgrade('claude-sonnet-5-5'))
+        for bad in ({}, {'claude': 'openai-codex/gpt-6.2-sol'}, {'codex': 'x'}, ['openai-codex/gpt-6.2-sol'],
+                    '', 'opus', 'sonnet', None):
             with self.subTest(bad=bad), mock.patch.object(_lanes, 'configured_models',
                                                           return_value={**MAP, 'retryUpgradeModel': bad}):
                 with self.assertRaisesRegex(Failure, 'Invalid retryUpgradeModel'):
                     _lanes.harnesses()
                 with self.assertRaisesRegex(Failure, 'Cannot read the configured upgrade model'):
                     _lanes.upgrade_model(OMP)
+                # Replaying a ledger withholds the choice instead of failing (ADR-034).
+                self.assertIsNone(_lanes.projected_upgrade(OMP))
+
+    def test_every_harness_a_seat_runs_on_needs_an_upgrade_target(self):
+        # Startup refuses a map whose Claude Code lanes could never be upgraded or retained (ADR-034).
+        for upgrades in ('openai-codex/gpt-6.2-sol', {'omp': 'openai-codex/gpt-6.2-sol'}, {'claude': 'claude-opus-5-5'}):
+            with self.subTest(upgrades=upgrades), mock.patch.object(
+                    _lanes, 'configured_models', return_value={**MAP, 'retryUpgradeModel': upgrades}):
+                with self.assertRaisesRegex(Failure, 'names no upgrade target for'):
+                    _lanes.harnesses()
+        without = {k: v for k, v in MAP.items() if k != 'retryUpgradeModel'}
+        with mock.patch.object(_lanes, 'configured_models', return_value=without):
+            with self.assertRaisesRegex(Failure, 'Invalid retryUpgradeModel'):
+                _lanes.harnesses()
+
+    def test_a_map_that_is_not_an_object_is_refused(self):
+        for models in ([], 'openai-codex/gpt-6-luna', None):
+            with self.subTest(models=models), mock.patch.object(_lanes, 'configured_models', return_value=models):
+                with self.assertRaisesRegex(Failure, 'must be a JSON object'):
+                    _lanes.harnesses()
+                with self.assertRaisesRegex(Failure, 'must be a JSON object'):
+                    _lanes.lane('worker')
+
+    def test_a_reservation_s_target_is_its_seat_s_harness_s(self):
+        with mock.patch.object(_lanes, 'configured_models', return_value=MAP):
+            reviewer = _lanes.seat_upgrade('reviewerA')
+            self.assertEqual(reviewer('claude-sonnet-5-5'), 'claude-opus-5-5')
+            # Claude Code's startup pin is OMP-shaped; it is not a model a Claude Code lane ran.
+            for prior in ('anthropic/claude-sonnet-5-5', OMP):
+                with self.subTest(prior=prior), self.assertRaisesRegex(Failure, 'reviewerA runs on claude'):
+                    reviewer(prior)
+            self.assertEqual(_lanes.seat_upgrade('reviewerB')('anthropic/claude-sonnet-5-5'), 'openai-codex/gpt-6.2-sol')
+            self.assertTrue(_lanes.runs_on('worker', 'openai-codex/gpt-6.2-sol'))
+            self.assertFalse(_lanes.runs_on('reviewerA', 'openai-codex/gpt-6.2-sol'))

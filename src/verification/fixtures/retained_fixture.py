@@ -8,7 +8,7 @@ question and an active owner that cannot block the ticket.
 import json
 from pathlib import Path
 
-from verification import delivery
+from verification import delivery, harness
 from verification.fixtures import legacy_fixture
 from verification.fixtures.retained_delivery import BROKEN, RETAINED, TESTS, offline, project, suite
 
@@ -96,7 +96,7 @@ def create_incident(project_dir: Path, run_id: str):
             source, tests = _slices(work)
             work.code = work.produce('code', 'slice-02')
             models = json.loads((project_dir / '.software-factory/bin/factory-models.json').read_bytes())
-            upgraded = models['retryUpgradeModel']
+            upgraded = harness.upgrade_for(models)
 
             def retry(n, disposition, *flags):
                 work.work('retry', 'record', work.record, PREREQUISITE, '--assignment', f'prove-{n}',
