@@ -35,9 +35,24 @@ for cmd in docker herdr bun openssl curl base64 flock jq stat python3; do
   command -v "$cmd" >/dev/null || fail "Missing required command: $cmd"
 done
 # Each harness's program is required only when some seat of the model map runs on it (ADR-030).
-harnesses=$("$root/bin/factory" runtime harnesses |
-  python3 -c 'import json, sys; print(*json.load(sys.stdin)["data"]["harnesses"])') ||
-  fail 'Invalid bin/factory-models.json; every seat needs a provider/model or a {"harness", "model"} object'
+# The CLI names what is wrong with the map (a missing seat, or no upgrade target for a harness): show it. A CLI that
+# fails before answering, such as without its dependencies, has already said why on stderr, which stays visible.
+harnesses=$("$root/bin/factory" runtime harnesses | python3 -c '
+import json, sys
+try:
+    result = json.load(sys.stdin)
+except ValueError:
+    sys.exit(2)
+if not result.get("ok"):
+    sys.exit("Invalid bin/factory-models.json: " + ("; ".join(v.get("message", str(v)) for v in
+             result.get("violations", [])) or "unknown error") + "; every seat needs a provider/model or a "
+             "{\"harness\", \"model\"} object")
+print(*result["data"]["harnesses"])') && status=0 || status=$?
+case $status in
+  0) ;;
+  2) fail 'factory runtime harnesses failed; see its error above' ;;
+  *) exit 1 ;;
+esac
 for harness in $harnesses; do
   command -v "$harness" >/dev/null || fail "Missing required command: $harness (a seat in bin/factory-models.json runs on it)"
   [[ -x $root/bin/software-factory-$harness ]] || fail "Missing executable $harness launcher: $root/bin/software-factory-$harness"

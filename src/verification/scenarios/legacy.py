@@ -9,6 +9,7 @@ import tempfile
 
 from verification import acceptance, delivery, processes, qualify
 from verification.core import event
+from verification.harness import override_models
 from verification.fixtures import legacy_fixture
 from verification.scenarios import executions, incremental, ledger
 
@@ -30,14 +31,14 @@ def install(run, manifest):
     event(run, 'predecessor', evidence=path.name, sha256=delivery.digest(path), build=pin['build'],
           revision=pin['precursor'], initial_revision=pin['initial_revision'])
     accept(run, checkout, baseline=True)
-    build = legacy_fixture.upgrade(project, manifest['candidate'])
+    build = legacy_fixture.upgrade(project, manifest['candidate'], override_models(manifest))
     if build == pin['build']:
         raise ValueError('Candidate did not upgrade the installed runtime')
     originals(pin)
     if delivery.digest(pin['round']) != pin['round_sha256']:
         raise ValueError('Upgrade changed the original round')
     delivery.factory(checkout, 'run', 'resume-check', pin['record'])
-    return event(run, 'installed', build=build, baseline=pin['baseline'])
+    return dict(build=build, baseline=pin['baseline'])
 
 
 def originals(pin):

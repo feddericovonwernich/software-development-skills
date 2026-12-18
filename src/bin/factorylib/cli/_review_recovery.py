@@ -18,10 +18,10 @@ from ..delivery.gate import (
     ledger_facts, owner_approved, parse_contextual_record, series_decision, unstarted, valid_host,
 )
 from ..core import Failure
-from ..delivery.assignment import never_launched_settlement, read_dispatch
+from ..delivery.assignment import lane_seat, never_launched_settlement, read_dispatch
 from ..delivery.ticket import read_brief
 from .hold import holds_at
-from .retry import dispatch_slot, project as retry_state
+from .retry import dispatch_slot, project as retry_state, reserved_model
 from .round import locked
 
 
@@ -383,7 +383,8 @@ def _resolve(opened, dispatch, check_approval):
     if (launches._claim(item) or launches.launch_status(item) not in ('unclaimed', 'not_started')
             or os.path.lexists(item['outcome']) or os.path.lexists(dispatch + '.launch.host.json')):
         raise Failure('review_held', 'Reconcile the existing launch or publication; do not submit again')
-    with dispatch_slot(root, target['prerequisite'], target['assignment'], target['attempt'], dispatch, preparing=False) as model:
+    with dispatch_slot(root, target['prerequisite'], target['assignment'], target['attempt'], dispatch,
+                       lane_seat(target['gate'], target['role']), preparing=False) as model:
         check_retry_model(model, target)
     packet = launches._review_packet(paths, root)
     decision = _series(opened, target, _assignments(opened, brief, target))
@@ -451,7 +452,9 @@ def admit_preparation(opened, brief, fields, args):
         raise Failure('review_held', f'Reconcile the contextual series before preparing: {exc}') from exc
     if facts is None:
         return
-    model = retry_state(Path(opened['delivery_root']), args.prerequisite)['retainedModel']
+    # The model this dispatch would run: a retry model reaches only the seat it was reserved for (ADR-034).
+    model = reserved_model(retry_state(Path(opened['delivery_root']), args.prerequisite),
+                           lane_seat(fields['gate'], args.role))
     held = impossible_contextual(_facts(facts), dict(writer=args.writer, round=fields['round'],
                                                      assignment=args.assignment, model=model))
     if held:

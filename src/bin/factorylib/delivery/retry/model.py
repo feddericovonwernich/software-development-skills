@@ -6,20 +6,27 @@ from ..assignment import REVIEW_LANES
 
 STALL_LIMIT = 2
 DISPOSITIONS = ("stalled", "resolved", "upgraded", "retained", "unknown", "strategy")
-MODEL_ID = re.compile(r'[a-zA-Z0-9_.-]+/[^\s\x00-\x1f\x7f\ufeff]+')
+# An exact model id: OMP's `provider/model`, or a Claude Code id (runtime/_claude.MODEL; ADR-034).
+MODEL_ID = re.compile(r'[a-zA-Z0-9_.-]+/[^\s\x00-\x1f\x7f\ufeff]+|claude-[a-z0-9]+(?:[-.][a-z0-9]+)*')
 
 
 def budget(records, configured_model):
     """The retry budget of one prerequisite after replaying its ledger: counts, held attempt and next actions.
 
     Raises a Failure when a record is not allowed by the records before it. Records from releases before
-    objective history replay under their own rules (ADR-006). configured_model returns the model a
-    retained retry must still match; it is called only when that choice is offered.
+    objective history replay under their own rules (ADR-006). configured_model(model) returns the upgrade target
+    for the harness `model` runs on, or None when the map names none; it is called only to offer a choice.
+
+    A capability reservation binds the seat it was reserved for (ADR-034): `retainedSeat` is that seat, None for
+    a reservation from before seats were bound. A lane that already runs its upgrade target retains it, in any
+    round: `retry record` checks that target when it records the reservation; replay checks only the record.
     """
     stalls = total_stalls = round_stalls = incident_upgrades = historical_upgrades = strategies = 0
     upgrades = historical_strategies = 0
     current = 1
-    retained = pending = reservation = None
+    retained = retained_seat = pending = reservation = None
+    # The seat and model the pending attempt's preparation bound, when that preparation records them (ADR-034).
+    prepared = None
     legacy = True
     settled = set()
     for item in records:
@@ -40,11 +47,12 @@ def budget(records, configured_model):
         if disposition in ("upgraded", "retained"):
             if pending or not halted or (incident_upgrades if legacy else upgrades):
                 raise Failure("upgrade_not_allowed", "Only one capability reservation is allowed per round after two stalls")
-            if disposition == "retained" and (current == 1 or not retained or item.get("model") != retained):
-                raise Failure("upgrade_not_allowed", "Only retain the verified model after an approved reset")
-            retained = item.get("model")
+            if disposition == "retained" and not _retains(item, current, retained, retained_seat):
+                raise Failure("upgrade_not_allowed", "Only retain the verified model after an approved reset, "
+                                                     "or the upgrade target the lane already runs")
+            retained, retained_seat = item.get("model"), item.get("seat")
             if not isinstance(retained, str) or not MODEL_ID.fullmatch(retained):
-                raise Failure("invalid_model", "Upgrade history must bind an exact provider/model")
+                raise Failure("invalid_model", "Upgrade history must bind an exact model id")
             incident_upgrades += 1
             upgrades += 1
             historical_upgrades += disposition == "upgraded"
@@ -61,18 +69,31 @@ def budget(records, configured_model):
             if item.get("verified_progress") is True and not pending and halted and item.get("dispatch"):
                 pending = reservation = item
             elif pending and pending["disposition"] in ("upgraded", "retained", "strategy") and item.get("dispatch"):
-                pending = {**pending, **item}
+                # A preparation that records its seat binds the reserved seat and, for a capability reservation,
+                # the reserved model, as admit_dispatch checked (ADR-034); older preparations replay as they did.
+                if "seat" in item and (pending.get("seat", item["seat"]) != item["seat"] or (
+                        pending["disposition"] != "strategy" and item.get("model") != pending.get("model"))):
+                    raise Failure("retry_invalid", "A preparation must bind the reserved seat and model")
+                pending = reservation = {**pending, **item}
             else:
                 raise Failure("retry_duplicate", "Retry was not reserved or is already dispatched")
+            if "seat" in item:
+                prepared = {"seat": item["seat"], "model": item.get("model")}
         elif disposition == "unknown":
             if pending and pending["disposition"] == "unknown":
                 raise Failure("retry_duplicate", "Ambiguity already recorded")
             pending = {**(pending or {}), **item}
         else:
-            if not legacy and reservation and retained:
+            # A settlement reports the model its preparation bound (ADR-034); one prepared before preparations
+            # recorded it reports the retained model.
+            if prepared is not None:
+                required = prepared["model"]
+            else:
+                required = retained if reservation and reservation.get("seat") in (None, retained_seat) else None
+            if not legacy and reservation and required:
                 if not item.get("actual_model"):
                     raise Failure("upgrade_fields_required", "Record the verified actual model on settlement")
-                if item["actual_model"] != retained:
+                if item["actual_model"] != required:
                     raise Failure("actual_model_mismatch", "Settlement requires the verified model bound to this retry")
             if disposition == "stalled":
                 if halted and not (pending if legacy else reservation):
@@ -83,7 +104,7 @@ def budget(records, configured_model):
             else:
                 stalls = incident_upgrades = 0
             settled.add(key)
-            pending = reservation = None
+            pending = reservation = prepared = None
 
     unknown = bool(pending and pending["disposition"] == "unknown")
     halted = round_stalls >= STALL_LIMIT
@@ -99,14 +120,54 @@ def budget(records, configured_model):
         if not strategies:
             actions += ["narrow", "replace"]
         if not upgrades:
-            actions.append("retain" if current > 1 and retained == configured_model() else "upgrade")
+            actions.append("retain" if current > 1 and retained == configured_model(retained) else "upgrade")
     else:
         actions = ["repair", "narrow", "continue", "replace", "ask"]
     return {"round": current, "roundStalls": round_stalls, "historicalStrategies": historical_strategies,
             "consecutiveStalls": stalls, "upgradesUsed": upgrades, "unknown": unknown,
             "haltEquivalent": halted, "held": bool(pending), "pending": pending,
             "historicalUpgrades": historical_upgrades, "totalStalls": total_stalls, "strategiesUsed": strategies,
-            "retainedModel": retained, "actions": actions, "exhausted": exhausted}
+            "retainedModel": retained, "retainedSeat": retained_seat, "preparedBinding": prepared,
+            "actions": actions, "exhausted": exhausted}
+
+
+def _retains(item, current, retained, retained_seat):
+    """Whether a `retained` record keeps a model it may: the model retained from an earlier round for its seat, or
+    the model its lane ran, which `retry record` verified when it recorded it (after a reservation without a seat,
+    whether that model reached the seat depended on its harness then). A record without a seat (before ADR-034)
+    retains only after a reset."""
+    seat = item.get("seat")
+    if seat is None:
+        return current > 1 and bool(retained) and item.get("model") == retained
+    if current > 1 and retained and retained_seat == seat:
+        return item.get("model") == retained
+    return item.get("model") == item.get("prior_model")
+
+
+def seat_model(state, seat, runs_on):
+    """The model a dispatch of `seat` runs under this budget, or None for the seat's configured model.
+
+    A capability reservation binds its seat (ADR-034), so its model never reaches another seat's lane. One recorded
+    before seats were bound reaches every seat whose harness runs it: runs_on(seat, model) says whether it does.
+    While an attempt is prepared, its seat runs the model the preparation bound.
+    """
+    binding = state.get("preparedBinding")
+    if binding is not None and binding["seat"] == seat:
+        # The prepared attempt keeps the model its preparation bound, whatever the map says now: an interrupted
+        # preparation resumes with it, and the launch checks it against the seat's lane.
+        return binding["model"]
+    pending = state.get("pending") or {}
+    if binding is None and "dispatch" in pending and "seat" not in pending:
+        # A preparation from before preparations recorded their seat settles on the retained model, so its dispatch
+        # keeps it on any seat, and the launch refuses a lane that cannot run it rather than dropping it.
+        return state["retainedModel"]
+    model = state["retainedModel"]
+    if not model:
+        return None
+    bound = state.get("retainedSeat")
+    if bound is not None:
+        return model if bound == seat else None
+    return model if runs_on(seat, model) else None
 
 
 def check_ledger_path(name, sequence, regular):
@@ -125,11 +186,14 @@ def check_ledger_record(fields, prerequisite, sequence):
         raise Failure("retry_invalid", "Retry ledger contains an invalid record")
 
 
-def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, *, preparing, progress):
+def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, *, preparing, progress, seat,
+                   model=None):
     """Whether this dispatch may take the attempt's retry slot, and the prepared record to append (None if none).
 
     state is the budget of records. Verified progress is admitted only while preparing a halted
-    prerequisite; a reserved retry is bound to its dispatch at preparation.
+    prerequisite; a reserved retry is bound to its dispatch at preparation, which must run the seat it reserved and
+    the model it reserved. model is the model this dispatch of seat runs under the budget (seat_model), None for its
+    configured one; the prepared record keeps both, and its settlement reports that model (ADR-034).
     """
     pending = state["pending"]
     verified_progress = False
@@ -137,6 +201,13 @@ def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, 
         if (state["unknown"] or (pending["assignment"], pending["attempt"]) != (assignment, attempt)
                 or pending.get("dispatch", dispatch) != dispatch):
             raise Failure("retry_held", "A different or ambiguous retry attempt is pending")
+        if pending.get("seat", seat) != seat:
+            raise Failure("retry_held", f"The reserved retry is for seat {pending['seat']}, not {seat}; prepare it "
+                                        "for the lane it was reserved for")
+        if (preparing and "dispatch" not in pending and pending["disposition"] in ("upgraded", "retained")
+                and model != pending.get("model")):
+            raise Failure("retry_held", f"Seat {seat} does not run the reserved model {pending.get('model')}; prepare "
+                                        "it for a lane whose harness runs that model")
         if "dispatch" not in pending:
             if not preparing:
                 raise Failure("retry_held", "Retry not prepared for this dispatch")
@@ -148,7 +219,9 @@ def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, 
         verified_progress = True
     if verified_progress or (pending and "dispatch" not in pending):
         fields = dict(sequence=len(records) + 1, prerequisite=prerequisite, assignment=assignment,
-                      attempt=attempt, disposition="prepared", dispatch=dispatch)
+                      attempt=attempt, disposition="prepared", dispatch=dispatch, seat=seat)
+        if model:
+            fields["model"] = model
         if verified_progress:
             fields.update(objective_history=True, verified_progress=True)
         return fields
@@ -192,28 +265,35 @@ def check_registered(fields, registrations, dispatched):
                                           "with review dispose")
 
 
-def check_record_request(attempt, disposition, reason, expected, authorizer, model, prior_model, policy,
+def check_record_request(attempt, disposition, reason, expected, authorizer, model, prior_model, policy, seat,
                          configured_model):
     """Whether `retry record` may record this disposition, before its ledger is read.
 
-    reason and expected are already stripped. configured_model returns the configured upgrade target;
-    it is called only for an upgrade or retention whose fields are complete.
+    reason and expected are already stripped. configured_model(prior_model) returns the configured upgrade target
+    of the reserved seat's lane, which ran prior_model; it is called only for an upgrade or retention whose fields
+    are complete, and raises a Failure when the prior model cannot have run on that lane.
     """
     if attempt < 1:
         raise Failure("invalid_attempt", "Attempt must be positive")
     if disposition in ("upgraded", "retained"):
         if not (reason and expected and all(value and value.strip() for value in
-                                           (authorizer, model, prior_model, policy))):
-            raise Failure("upgrade_fields_required", "Record authorizer, policy, prior and intended models, reason and expected result")
-        if not MODEL_ID.fullmatch(model):
-            raise Failure("invalid_model", "Reserve an exact provider/model")
-        if model != configured_model() or (model == prior_model.strip()) != (disposition == "retained"):
-            raise Failure("upgrade_not_allowed", "Use the configured upgrade target; retain only at the model ceiling")
+                                           (authorizer, model, prior_model, policy, seat))):
+            raise Failure("upgrade_fields_required", "Record authorizer, policy, seat, prior and intended models, "
+                                                     "reason and expected result")
+        if not MODEL_ID.fullmatch(model) or not MODEL_ID.fullmatch(prior_model.strip()):
+            raise Failure("invalid_model", "Name the prior and reserved models by their exact ids")
+        target = configured_model(prior_model.strip())
+        if model != target:
+            raise Failure("upgrade_not_allowed", f"Use the configured upgrade target of this lane, {target}")
+        if (model == prior_model.strip()) != (disposition == "retained"):
+            raise Failure("upgrade_not_allowed", "The lane already runs its upgrade target: reserve it as retained"
+                          if disposition == "upgraded" else "Retain only the upgrade target the lane already runs")
 
 
 def next_record(records, prerequisite, assignment, attempt, disposition, *, reason, expected, authorizer, model,
-                prior_model, policy, actual_model, configured_model):
-    """The retry record `retry record` appends to records; an upgrade must continue the previous round's model.
+                prior_model, policy, actual_model, configured_model, seat=None, runs_on=None):
+    """The retry record `retry record` appends to records; an upgrade must continue the model its seat retained
+    from the previous round.
 
     reason and expected are already stripped; the request passed check_record_request.
     """
@@ -223,9 +303,10 @@ def next_record(records, prerequisite, assignment, attempt, disposition, *, reas
     }
     if disposition in ("upgraded", "retained"):
         prior = budget(records, configured_model)
-        if prior["round"] > 1 and prior["retainedModel"] != prior_model.strip():
+        kept = seat_model(prior, seat, runs_on)
+        if prior["round"] > 1 and kept and kept != prior_model.strip():
             raise Failure("upgrade_not_allowed", "Use the model retained from the previous round")
-        fields.update(authorizer=authorizer.strip(), model=model,
+        fields.update(authorizer=authorizer.strip(), model=model, seat=seat,
                       prior_model=prior_model.strip(), policy=policy.strip())
     if reason:
         fields["reason"] = reason

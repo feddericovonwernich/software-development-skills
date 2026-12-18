@@ -88,7 +88,7 @@ export function idleAgent(calls: string[][], pane: string) {
 }
 
 export function layoutProcess(args: string[], options?: { env?: typeof process.env }) {
-  if (args[4] === 'runtime') {
+  if (args[4] === 'runtime' && args[5] !== 'lane') {
     const pane = args[6];
     const agent = { cwd: args[3], pane_id: pane, workspace_id: 'w7', agent_status: 'idle',
       agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: args[8] } };

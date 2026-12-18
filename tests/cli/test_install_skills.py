@@ -224,7 +224,8 @@ class InstallSkillTest(InstallFixture):
                          (self.src('bin/factory-models.json')).read_bytes())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         args = json.loads(result.stdout)
-        self.assertIn('--model=openai-codex/gpt-6.2-sol', args)
+        orchestrator = json.loads(self.src('bin/factory-models.json').read_text())['factoryOrchestrator']
+        self.assertIn('--model=' + orchestrator, args)
         config_args = [arg.partition('=')[2] for arg in args if arg.startswith('--config=')]
         config_args.extend(args[i + 1] for i, arg in enumerate(args[:-1]) if arg == '--config')
         skill_configs = []

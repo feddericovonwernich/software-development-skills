@@ -60,6 +60,23 @@ class ReviewTest(ReviewFixture):
         self.reserve(before, status=1)
         self.reserve(decision)
 
+    def test_a_retry_model_for_the_contextual_seat_holds_a_continuation(self):
+        # A continuation keeps the live original reviewer and its model (ADR-019). A capability reservation for
+        # Reviewer A's seat would give the continuation a model: preparation refuses it before recording anything.
+        # A retry model reserved for another seat does not reach it (ADR-034).
+        self.predecessor(live=True)
+        for n in (1, 2):
+            self.factory('retry', 'record', self.record, 'review', '--assignment', f'prior-{n}', '--attempt', str(n),
+                         '--disposition', 'stalled')
+        opus = 'claude-opus-5-5'
+        self.factory('retry', 'record', self.record, 'review', '--assignment', 'review-again', '--attempt', '3',
+                     '--disposition', 'retained', '--model', opus, '--prior-model', opus,
+                     '--seat', 'architectureReviewerA', '--authorizer', 'owner', '--policy', 'approved',
+                     '--reason', 'Two stalls', '--expected', 'A verdict')
+        ledger = sorted((self.delivery / 'retries/review').iterdir())
+        self.successor('context', '--prerequisite', 'review', attempt='3', status=1, violation='model_mismatch')
+        self.assertEqual(sorted((self.delivery / 'retries/review').iterdir()), ledger)
+
     def test_vf092(self):
         self.predecessor(live=True)
         self.successor(writer='context')

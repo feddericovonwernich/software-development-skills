@@ -37,3 +37,4 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-031](ADR-031-claude-code-lanes-trace-through-claude-code-s-spans-and-their-lane-host.md): Claude Code lanes trace through Claude Code's own spans and their lane host
 - [ADR-032](ADR-032-live-verification-puts-any-seat-on-either-harness.md): Live verification puts any seat on either harness
 - [ADR-033](ADR-033-the-dispatching-coordinator-retires-its-own-writers.md): The dispatching coordinator retires its own writers
+- [ADR-034](ADR-034-reviewers-have-their-own-seats-and-each-pair-spans-two-model-families.md): Reviewers have their own seats, and each pair spans two model families

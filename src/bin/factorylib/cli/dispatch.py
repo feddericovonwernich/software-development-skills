@@ -16,7 +16,7 @@ from ..delivery.assignment import (
     completion_requirement,
     check_launch_identity, check_launch_state, check_ledger_entry, check_settlement, check_writer_entry,
     artifact_roles, check_writer_ledger, claimed, competing_writer, evidence_roles, lane_attempt, launch_identity,
-    launch_view, model_seat, needs_approved_inputs, needs_approved_tests, needs_inactive_writer, parse_launch_claim, read_dispatch,
+    lane_seat, launch_view, model_seat, needs_approved_inputs, needs_approved_tests, needs_inactive_writer, parse_launch_claim, read_dispatch,
     read_outcome, read_settlement, require_after_prerequisites, require_after_tests, require_assignable,
     require_attempt, require_claimed_producer, require_complete_original, require_inactive_writer,
     require_never_launched, require_new_assignment, require_on_route, require_registered_round, require_retirable,
@@ -181,8 +181,9 @@ def prepare(args):
                      '(APPROVED, REQUEST_CHANGES or BLOCKED) and body (your findings). For APPROVED cite '
                      'only current_evidence source IDs in evidence_refs. Only architecture and tests/plan reviews '
                      'may substitute evidence_not_applicable with a reason.\n')
-        with dispatch_slot(Path(opened['delivery_root']), args.prerequisite, args.assignment,
-                           args.attempt, target['dispatch'], progress=bool(metadata.get('progress_from'))) as model:
+        with dispatch_slot(Path(opened['delivery_root']), args.prerequisite, args.assignment, args.attempt,
+                           target['dispatch'], lane_seat(fields['gate'], args.role),
+                           progress=bool(metadata.get('progress_from'))) as model:
             if model:
                 metadata['model'] = model
             digest = publish_or_recover(Path(target['dispatch']), render(metadata, body))
@@ -392,7 +393,7 @@ def inspect(args):
             require_review_token(args.review_token, decision)
             reservation['review_decision'] = decision
         with dispatch_slot(root, fields.get('prerequisite'), fields['assignment'], attempt,
-                           str(path), preparing=False) as model:
+                           str(path), lane_seat(gate, role), preparing=False) as model:
             outcome = Path(paths['outcome'])
             if (fields.get('model') != model or _claim(fields) or outcome.exists() or outcome.is_symlink()
                     or receipt_path(outcome).exists() or receipt_path(outcome).is_symlink()
@@ -423,11 +424,11 @@ def inspect(args):
               'assignment_id': identity['assignment'], 'assignment_role': view['assignment_role'],
               'role': view['role'], 'workflow_mode': identity['mode'],
               'workflow_version': 'sdlc-v1', 'layout': opened['layout'], 'scope': scope, 'binding': identity['binding'],
-              'outcome': paths['outcome'], 'sha256': digest, 'seat': model_seat(gate), **reservation}
+              'outcome': paths['outcome'], 'sha256': digest, 'seat': model_seat(gate, review), **reservation}
     if 'model' in fields:
         result['model'] = fields['model']
     # The harness the worker's lane runs on, which the launcher pins; a reserved model must run on it (ADR-030).
-    result['harness'] = _lanes.lane(model_seat(gate), model=fields.get('model'))['harness']
+    result['harness'] = _lanes.lane(result['seat'], model=fields.get('model'))['harness']
     if scope not in ('ticket', 'cumulative'):
         result['round_scope'] = scope
     if review:

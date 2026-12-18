@@ -1,4 +1,5 @@
 """Exercise the external verifier on real CLI registrations, claims and accepted outcomes, not live agents."""
+import copy
 import json
 import os
 import subprocess
@@ -38,7 +39,7 @@ class RoundQualificationTest(unittest.TestCase):
         assessment.write_text(json.dumps(dict(verdict='INCONCLUSIVE', recovery='PASS')))
         for name in ('incremental', 'reset', 'upgrade'):
             exercise.m = exercise.command('create', candidate=worktree.revision(), mode='qualification', scenario=name,
-                                          regression=None, limit_seconds=3600)
+                                          regression=None, limit_seconds=3600, **exercise.models_for(name))
             exercise.command('install')
             history = exercise.command('inspect')['events']
             baseline, = (row for row in history if row['kind'] == 'baseline_check')
@@ -197,6 +198,14 @@ class RoundQualificationTest(unittest.TestCase):
         original = delivery.note(fixture.factory)['attempts'][0]['handoff']['outcome_sha256']
         event, proof = reset._recovery(fixture.directory, current, original)
         self.assertEqual(event['request'], approved['request'])
+        # ADR-034: a worker already at its upgrade target retains it; the same recovery qualifies.
+        retained = copy.deepcopy(current)
+        capability, = (r for r in retained['retry']['records'] if r['disposition'] == 'upgraded')
+        capability.update(disposition='retained', prior_model=capability['model'])
+        self.assertEqual(reset._recovery(fixture.directory, retained, original)[0], event)
+        capability['prior_model'] = 'local/smaller'
+        with self.assertRaisesRegex(ValueError, 'the one the lane ran'):
+            reset._recovery(fixture.directory, retained, original)
         self.assertEqual(len({f['sha256'] for f in proof['failures']}), 4)
         history = [dict(kind='launch', project=str(fixture.planning), session='owner', pane='w1:p1',
                         session_dir=str(fixture.base), time='t')]

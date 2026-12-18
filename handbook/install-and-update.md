@@ -4,7 +4,7 @@
 
 Use Python 3.11+ (`python3`) and Git. The installer uses the standard library, but the `factory` CLI also needs PyYAML in the same Python environment. Install your distribution's `python3-yaml` package or run `python3 -m pip install PyYAML` in a virtual environment and keep it active when starting the factory. The installer and updater do not install Python dependencies.
 
-For the full Linux launcher, also provide Bash, GitHub CLI (`gh`) authenticated with access to this repository for updates, Docker with Compose and a running daemon, Herdr, Bun, OpenSSL, curl, jq, flock, base64 and GNU `stat`, plus the agent harness of each seat: OMP with a configured model, [Claude Code](harnesses.md#claude-code-lanes), or both. Startup requires `omp` or `claude` only when a seat in the model map runs on it.
+For the full Linux launcher, also provide Bash, GitHub CLI (`gh`) authenticated with access to this repository for updates, Docker with Compose and a running daemon, Herdr, Bun, OpenSSL, curl, jq, flock, base64 and GNU `stat`, plus the agent harness of each seat: OMP with a configured model, [Claude Code](harnesses.md#claude-code-lanes), or both. Startup requires `omp` or `claude` only when a seat in the model map runs on it. The shipped map needs both: every Reviewer A, and the single reviewer of light mode, runs on Claude Code; every other seat on OMP ([harnesses and models](harnesses.md#the-model-map)).
 
 ## Install
 

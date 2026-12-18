@@ -193,8 +193,11 @@ def launch(run, manifest, *, restart=False):
     preflight(manifest['model'])
     name, model = seat(manifest)
     claude = name == harness.CLAUDE
-    if claude and not harness.trusted(project):
-        raise ValueError(f'Claude Code has not trusted {project}, and an unattended coordinator cannot answer its '
+    # Any seat on Claude Code needs the trust, not just the coordinator's: the shipped map puts every Reviewer A
+    # there (ADR-034), and an unattended reviewer cannot answer the dialog either.
+    installed_map = json.loads((project / '.software-factory/bin/factory-models.json').read_bytes())
+    if harness.CLAUDE in harness.seat_harnesses(installed_map) and not harness.trusted(project):
+        raise ValueError(f'Claude Code has not trusted {project}, and an unattended lane cannot answer its '
                          'trust dialog. The verifier never accepts it for you: run `claude` there once, trust the '
                          'folder and exit, then launch')
     root = project / '.software-factory'

@@ -111,8 +111,9 @@ def suite(directory, name):
     return result.returncode, f'python3 -B junit.py {name} report.xml\nexit={result.returncode}\n{text}'
 
 
-def project(project_dir: Path, run_id: str, revision: str):
-    """A fresh disposable repository with `revision` installed, planned and committed; return its context."""
+def project(project_dir: Path, run_id: str, revision: str, models=None):
+    """A fresh disposable repository with `revision` installed (with `models`, the bytes of a --models map, in
+    place of its model map), planned and committed; return its context."""
     from verification.exercise import git, install_bundle
     if (project_dir.resolve() != project_dir or any(project_dir.iterdir())
             or not re.fullmatch(r'[A-Za-z0-9_-]{1,96}', run_id)):
@@ -120,7 +121,7 @@ def project(project_dir: Path, run_id: str, revision: str):
     git(project_dir, 'init', '-q', '-b', 'main')
     git(project_dir, 'config', 'user.name', 'Demo owner')
     git(project_dir, 'config', 'user.email', 'demo@example.invalid')
-    install_bundle(project_dir, revision)
+    install_bundle(project_dir, revision, models)
     build = legacy_fixture.verified_build(project_dir, revision)
     (project_dir / '.gitignore').write_text('/.sdlc/\n/.software-factory/\n/.omp/\n/.claude/\n__pycache__/\nreport.xml\n')
     for name, text in {'counts.py': BASE, 'junit.py': JUNIT}.items():

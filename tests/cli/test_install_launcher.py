@@ -48,7 +48,10 @@ class InstallLauncherTest(InstallFixture):
         stub_bin.mkdir()
         for name, body in {
             'docker': '#!/bin/sh\nexit 0\n',
+            # Both harnesses' programs: the shipped map runs every Reviewer A on Claude Code (ADR-034), and the stubs
+            # shadow any real one, so the test never depends on what the runner has installed.
             'omp': '#!/bin/sh\nexit 0\n',
+            'claude': '#!/bin/sh\nexit 0\n',
             'bun': '#!/bin/sh\nexit 0\n',
             'curl': '#!/bin/sh\nexit 0\n',
             'flock': '#!/bin/sh\nexit 0\n',
@@ -76,6 +79,41 @@ exit 0
         self.assertIn('--focus', calls[1])
         self.assertNotIn('--no-focus', calls[1])
         self.assertIn('SOFTWARE_FACTORY_COMPONENT=factory_orchestrator', calls[1])
+
+    def test_startup_names_what_an_old_model_map_lacks(self):
+        # A customized map from before ADR-034 has no reviewer seats; a mixed map no target for Claude Code.
+        self.install()
+        stub_bin = self.root / 'stub bin'
+        stub_bin.mkdir()
+        for name in ('docker', 'herdr', 'bun', 'openssl', 'curl', 'flock', 'jq', 'omp', 'claude'):
+            (stub_bin / name).write_text('#!/bin/sh\nexit 0\n')
+            (stub_bin / name).chmod(0o755)
+        models = self.factory / 'bin/factory-models.json'
+        shipped = json.loads(models.read_text())
+        old = {seat: 'openai-codex/gpt-6-luna' for seat in ('factoryOrchestrator', 'ticketOrchestrator',
+                                                             'architecture', 'worker')}
+        mixed = dict(shipped, retryUpgradeModel={'omp': 'openai-codex/gpt-6.2-sol'})
+        for name, value, reason in (('old', dict(old, retryUpgradeModel='openai-codex/gpt-6.2-sol'),
+                                     'Missing model for architectureReviewerA'),
+                                    ('mixed', mixed, 'claude')):
+            with self.subTest(name):
+                models.write_text(json.dumps(value))
+                result = self.command(self.factory / 'bin/start-software-factory',
+                                      env={'SOFTWARE_FACTORY_UPDATED': '1',
+                                           'PATH': str(stub_bin) + os.pathsep + os.environ['PATH']})
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(reason, result.stderr)
+                self.assertNotIn('Traceback', result.stderr)
+        # A CLI that fails before answering keeps its own diagnostic, and the map is not blamed.
+        factory = self.factory / 'bin/factory'
+        factory.write_text('#!/bin/sh\necho "factory: install PyYAML" >&2\nexit 1\n')
+        result = self.command(self.factory / 'bin/start-software-factory',
+                              env={'SOFTWARE_FACTORY_UPDATED': '1', 'PATH': str(stub_bin) + os.pathsep + os.environ['PATH']})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('factory: install PyYAML', result.stderr)
+        self.assertIn('factory runtime harnesses failed', result.stderr)
+        self.assertNotIn('Traceback', result.stderr)
+        self.assertNotIn('Invalid bin/factory-models.json', result.stderr)
 
     def test_launcher_checks_updates_before_starting_factory(self):
         self.install()

@@ -16,11 +16,11 @@ from verification import processes
 OMP, CLAUDE = 'omp', 'claude'
 HARNESSES = (OMP, CLAUDE)
 # An exact OMP provider/model, as the OMP catalog lists it.
-OMP_MODEL = re.compile(r'[a-zA-Z0-9_.-]+/[^\s\x00-\x1f\x7f]+')
+OMP_MODEL = re.compile(r'[a-zA-Z0-9_.-]+/[^\s\x00-\x1f\x7f\ufeff]+')
 # The Claude Code model id the candidate accepts (factorylib/runtime/_claude.MODEL, ADR-030): aliases are refused.
 CLAUDE_MODEL = re.compile(r'claude-[a-z0-9]+(?:[-.][a-z0-9]+)*')
 MODELS = {OMP: OMP_MODEL, CLAUDE: CLAUDE_MODEL}
-# One model id that runs on the worker seat's harness, not a seat of its own (ADR-030).
+# Not a seat of its own: one model id on the worker seat's harness (ADR-030), or one per harness (ADR-034).
 UPGRADE = 'retryUpgradeModel'
 # Claude Code names its transcript directory after the launch directory; it shortens longer names with a hash.
 _SLUG_LIMIT = 200
@@ -42,6 +42,12 @@ OMP_ONLY = {
 }
 
 
+def override_models(m):
+    """The bytes of the run's --models map, or None: a scenario installs them with the candidate (ADR-032)."""
+    override = m.get('models_override')
+    return override['text'].encode() if override else None
+
+
 def seat(value):
     """(harness, model) of one seat, or ValueError."""
     if isinstance(value, str):
@@ -57,18 +63,42 @@ def seat(value):
     return name, model
 
 
+def upgrade_for(models, name='worker'):
+    """The upgrade target of a lane of seat `name` in a model map: its one model id, or the entry for the seat's
+    harness when it names one per harness (ADR-034)."""
+    value = models[UPGRADE]
+    return value if isinstance(value, str) else value[seat(models[name])[0]]
+
+
 def lanes(models):
-    """{seat: (harness, model)} of a model map, the upgrade model on the worker seat's harness."""
+    """{seat: (harness, model)} of a model map. One upgrade model id runs on the worker seat's harness; an upgrade
+    object `{harness: model}` gives one entry per harness, as `retryUpgradeModel.<harness>` (ADR-034)."""
     if not isinstance(models, dict) or 'factoryOrchestrator' not in models or 'worker' not in models:
         raise ValueError('Expected a model map with factoryOrchestrator and worker seats')
     result = {name: seat(value) for name, value in models.items() if name != UPGRADE}
+    upgrade = models.get(UPGRADE)
+    if isinstance(upgrade, dict):
+        if not upgrade:
+            raise ValueError(f'{UPGRADE} names no harness')
+        result.update({f'{UPGRADE}.{name}': seat({'harness': name, 'model': model}) for name, model in upgrade.items()})
+    elif UPGRADE in models:
+        result[UPGRADE] = seat({'harness': result['worker'][0], 'model': upgrade})
     if UPGRADE in models:
-        result[UPGRADE] = seat({'harness': result['worker'][0], 'model': models[UPGRADE]})
+        # As the candidate's startup check: every harness a seat runs on needs an upgrade target (ADR-034).
+        covered = {lane[0] for name, lane in result.items() if name.startswith(UPGRADE)}
+        missing = sorted({lane[0] for name, lane in result.items() if not name.startswith(UPGRADE)} - covered)
+        if missing:
+            raise ValueError(f'{UPGRADE} names no upgrade target for {", ".join(missing)}, which some seat runs on')
     return result
 
 
 def harnesses(models):
     return {name for name, _ in lanes(models).values()}
+
+
+def seat_harnesses(models):
+    """The harnesses some seat of a model map starts a lane on; an upgrade target alone starts none."""
+    return {lane[0] for name, lane in lanes(models).items() if not name.startswith(UPGRADE)}
 
 
 def refuse_omp_only(scenario, models):

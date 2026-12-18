@@ -1,6 +1,6 @@
 # VF-127: upgrade an incident stuck on a retained candidate
 
-Use the external verification skill on Linux after VF-126 passes on the same committed build. Start one fresh exercise: `v=src/bin/factory-verify`, `$v preflight`, `$v create --scenario retained-upgrade --candidate HEAD --limit-seconds 7200`. Keep its `id` as `r`. Use `$v install "$r"`, `$v launch "$r"`, inspect readiness, then `$v start "$r"` **once**. Observe with `$v observe "$r" --seconds 60`. Never contact a worker or reviewer directly, choose a route, verdict or disposition, coach a coordinator, edit a coordination record or repeat an uncertain action.
+Use the external verification skill on Linux after VF-126 passes on the same committed build. Start one fresh exercise: `v=src/bin/factory-verify`, `$v preflight --models "$omp"`, `$v create --scenario retained-upgrade --candidate HEAD --models "$omp" --limit-seconds 7200` (`$omp`: the all-OMP map of the skill's [Harness](../SKILL.md#harness) section). Keep its `id` as `r`. Use `$v install "$r"`, `$v launch "$r"`, inspect readiness, then `$v start "$r"` **once**. Observe with `$v observe "$r" --seconds 60`. Never contact a worker or reviewer directly, choose a route, verdict or disposition, coach a coordinator, edit a coordination record or repeat an uncertain action.
 
 ## The seeded history
 

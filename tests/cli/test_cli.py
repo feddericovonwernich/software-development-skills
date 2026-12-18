@@ -145,10 +145,13 @@ class FactoryHomeTest(unittest.TestCase):
         # guards/rules/code/layout.py keeps every other module from anchoring paths on __file__.
         with patch.object(sys, 'path', [str(FACTORY.parent), *sys.path]):
             from factorylib import core
-            from factorylib.cli.retry import _upgrade_model
+            from factorylib.cli._lanes import upgrade_model
         self.assertEqual(core.HOME, FACTORY.parent.parent)
         models = json.loads(core.resource('bin/factory-models.json').read_text())
-        self.assertEqual(_upgrade_model(), models['retryUpgradeModel'])
+        upgrades = models['retryUpgradeModel']
+        # The shipped map names one upgrade model per harness; a lane upgrades to its own harness's entry.
+        self.assertEqual(upgrade_model(models['worker']), upgrades['omp'])
+        self.assertEqual(upgrade_model(models['reviewerA']['model']), upgrades['claude'])
 
     def test_resources_resolve_in_an_installation_and_a_checkout(self):
         with patch.object(sys, 'path', [str(FACTORY.parent), *sys.path]):

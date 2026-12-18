@@ -215,7 +215,12 @@ def main(args):
     if args.action == 'create':
         return ex.create(args)
     if args.action == 'preflight':
-        models = json.loads((getattr(args, 'models', None) or ex.ROOT / 'resources/factory-models.json').read_text())
+        shipped = json.loads((ex.ROOT / 'resources/factory-models.json').read_text())
+        models = shipped
+        if getattr(args, 'models', None):
+            # The checks `create --models` makes against the current candidate, before anything is launched.
+            models = json.loads(args.models.read_text())
+            ex.check_override(models, shipped)
         return {**live.preflight(models['factoryOrchestrator']), **ex.prerequisites(models)}
     if not re.fullmatch('[0-9a-f]{32}', args.run):
         raise ValueError('expected verification ID')

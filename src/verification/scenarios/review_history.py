@@ -7,6 +7,7 @@ import sys
 
 from verification import delivery, live, processes, qualify
 from verification.core import event
+from verification.harness import override_models
 from verification.fixtures import legacy_fixture, review_fixture
 from verification.scenarios import executions, interruption, legacy, rejection, review_loss
 
@@ -61,12 +62,12 @@ def install(run, manifest):
     event(run, 'predecessor', evidence=path.name, sha256=delivery.digest(path), build=pin['build'], revision=pin['precursor'])
     # The delivery can have uncommitted checkpoint work. Probe only the original Git baseline here.
     legacy.accept(run, checkout, baseline=True)
-    build = legacy_fixture.upgrade(project, manifest['candidate'])
+    build = legacy_fixture.upgrade(project, manifest['candidate'], override_models(manifest))
     legacy.originals(pin)
     if build == pin['build'] or _boundary(pin, unfinished) != pin['boundary']:
         raise ValueError('Upgrade did not preserve the historical boundary')
     delivery.factory(checkout, 'run', 'resume-check', pin['record'])
-    return event(run, 'installed', build=build, baseline=pin['baseline'])
+    return dict(build=build, baseline=pin['baseline'])
 
 
 def _pin(run, manifest, history):

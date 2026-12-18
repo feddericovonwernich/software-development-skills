@@ -9,7 +9,7 @@ import { executionCommand, reservedExecution } from './execution';
 import type { Host } from './host';
 import { createDelivery, nonDefault, promptAgent, splitDelivery, startAgent } from './runtime';
 import { components, launchClaim } from './vocabulary';
-import { assignmentEnv, checkModel, detail, harnessEnv, layout, modelArg, modelId, observeLaunch, prompt, quote, reviewPath, skill,
+import { assignmentEnv, checkTicketModel, detail, harnessEnv, layout, modelArg, modelId, observeLaunch, prompt, quote, reviewPath, skill,
   ticketCommand, wrapper, type LayoutNavigation } from './launch';
 import { parentTrace } from './tracing';
 
@@ -42,7 +42,9 @@ export function installTicketSpawn(host: Host) {
       const identifiers = [request.workspace, request.pane, request.worktree];
       if (identifiers.some(value => value !== undefined) && identifiers.some(value => !value)) throw new Error('Retry requires workspace, pane and worktree together');
       const attempt = request.attempt ?? '1';
-      if (attempt === '1') await checkModel(request.model, 'ticketOrchestrator');
+      // A replacement the factory upgrades may run the upgrade target of the seat's harness; anything else is refused
+      // before any claim, split or handover (ADR-034).
+      await checkTicketModel(request.model, attempt);
       return observeLaunch({ 'ticket.id': request.ticket, attempt: Number(attempt) }, async prompting => {
         const traceparent = parentTrace();
         const run = process.env.SOFTWARE_FACTORY_RUN_ID!;
@@ -136,7 +138,8 @@ export function installTicketSpawn(host: Host) {
             `Other planning writes only: authorized assigned ticket updates, question create and own assignment feedback file. ` +
             `Do not edit factory records or other tickets. Checkout access: ${JSON.stringify(delivery.access)}`;
           // The ticket orchestrator's harness, as the CLI resolves it for its seat, pinned for its launcher (ADR-030).
-          const { harness } = await ticketCommand(worktree, 'runtime', 'lane', components.ticket_orchestrator);
+          const { harness } = await ticketCommand(worktree, 'runtime', 'lane', components.ticket_orchestrator,
+            ...(params.model ? ['--model', params.model] : []));
           env.push(harnessEnv(harness));
           const lane = nonDefault(harness as string | undefined);
           const session = randomUUID();

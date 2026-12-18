@@ -15,7 +15,7 @@ afterEach(() => {
   removeScratch();
 });
 
-test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'wrong-repository', 'wrong-branch', 'split-failure', 'branch-drift', 'handover-drift', 'valid'])('retry verifies its existing workspace: %s', async (scenario) => {
+test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'wrong-repository', 'wrong-branch', 'split-failure', 'branch-drift', 'handover-drift', 'wrong-model', 'valid'])('retry verifies its existing workspace: %s', async (scenario) => {
   process.env.HERDR_ENV = '1';
   process.env.SOFTWARE_FACTORY_RUN_ID = 'a'.repeat(32);
   delete process.env.SOFTWARE_FACTORY_TRACEPARENT;
@@ -62,6 +62,8 @@ test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'wrong-repository', '
   };
   cli('init', process.env.SOFTWARE_FACTORY_RUN_ID!, fixture.ticket, '--record', fixture.record, '--owner', 'ticket_a');
   if (scenario === 'wrong-repository') params.repository = fixture.planning;
+  // A model the ticket seat's harness does not run: refused before the replacement claims or takes the ticket.
+  if (scenario === 'wrong-model') params.model = 'claude-opus-5-5';
   if (scenario === 'wrong-branch') Bun.spawnSync(['git', '-C', fixture.worktree, 'branch', '-m', 'unexpected']);
   writeTicketDispatch(fixture, 'ticket_b', { attempt: 2, outcome: join(dirname(fixture.record), 'outcome-02.md'),
     repository: params.repository });
@@ -75,6 +77,11 @@ test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'wrong-repository', '
     await context.with(trace.setSpan(context.active(), span), run);
     expect(cli('resume-check', fixture.record).owner).toBe('ticket_b');
     expect(calls.filter(call => call[2] === 'prompt')).toHaveLength(1);
+  } else if (scenario === 'wrong-model') {
+    await expect(context.with(trace.setSpan(context.active(), span), run)).rejects.toThrow('factory routing');
+    expect(existsSync(`${fixture.dispatch}.launch.json`)).toBe(false);
+    expect(cli('resume-check', fixture.record).owner).toBe('ticket_a');
+    expect(calls).toHaveLength(0);
   } else if (scenario !== 'valid') {
     await expect(context.with(trace.setSpan(context.active(), span), run)).rejects.toThrow();
     expect(calls.some(call => call[1] === 'pane' && (call[2] === 'split' || call[2] === 'run'))).toBe(false);

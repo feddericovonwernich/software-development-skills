@@ -157,6 +157,19 @@ export function installWorkerSpawn(host: Host) {
         auditDigest = inspected.audit_sha256;
       }
       params = { ...params, ...Object.fromEntries(keys.filter(key => inspected[key] !== undefined).map(key => [key, inspected[key]])) };
+    } else {
+      // The review mode chooses a reviewer's seat and harness: no other role may name one (ADR-034).
+      const reviewer = (params.assignment_role ?? (params.role === 'review' ? roles.reviewer : undefined)) === roles.reviewer;
+      if (params.review_mode !== undefined && !reviewer) {
+        throw new Error('Only a reviewer assignment names a review mode');
+      }
+    }
+    if (!params.round_record && params.model !== undefined) {
+      // An unstructured attempt has no retry reservation to verify: it runs its seat's configured model, checked
+      // before the attempt is claimed (ADR-034).
+      const lane = await ticketCommand(ctx.cwd, 'runtime', 'lane', components.worker, '--gate', params.gate ?? '',
+        '--review-mode', params.review_mode ?? '');
+      if (params.model !== lane.model) throw new Error('Model conflicts with factory routing. Omit model; the factory selects the configured seat or reserved upgrade.');
     }
     const traceparent = parentTrace();
     const expected = await checkRoundDispatch(ctx.cwd, params);

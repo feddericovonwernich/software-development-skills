@@ -6,7 +6,7 @@ from .vocabulary import (
     BLOCK_DISPOSITIONS, COMPLETE_DISPOSITION, COMPONENTS, DISPOSITIONS, FACTORY_ORCHESTRATOR, HANDOFFS,
     HANDOFF_DISPOSITION, IMPEDIMENT_CATEGORIES, IMPEDIMENT_FIELDS, LANES, ORCHESTRATOR_SEATS, OUTCOME_DISPOSITIONS,
     PLANNER, PLANNER_LANE, REVIEWER, REVIEW_LANES, REVIEW_MODES, REVIEW_SEATS, SAFE_STOPS, TICKET_ORCHESTRATOR, WORKER,
-    WRITER_LANES, model_seat, process_seat,
+    WRITER_LANES, lane_seat, model_seat, process_seat,
 )
 from .progress import (
     approved_input_refs, approved_verdict, approved_verdicts, disposition_of, impediment_of, implementation, incomplete,

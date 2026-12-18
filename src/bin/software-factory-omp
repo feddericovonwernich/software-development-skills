@@ -127,9 +127,10 @@ model_error() {
     printf 'software-factory-omp: %s\n' "$1" >&2
     exit 1
 }
-# The CLI owns the seat and its lane: it routes by workflow gate rather than the Herdr tab role, and reads the
+# The CLI owns the seat and its lane: it routes by workflow gate and review mode rather than the Herdr tab role, and reads the
 # seat's harness and model from bin/factory-models.json (ADR-030).
-lane=$("$root/bin/factory" runtime lane "$component" --gate "${SOFTWARE_FACTORY_GATE:-}") ||
+lane=$("$root/bin/factory" runtime lane "$component" --gate "${SOFTWARE_FACTORY_GATE:-}" \
+    --review-mode "${SOFTWARE_FACTORY_REVIEW_MODE:-}") ||
     model_error "$(jq -r '.violations[0].message // empty' <<< "$lane" 2>/dev/null) (cannot resolve the model seat for $component)"
 seat=$(jq -er '.data.seat | strings' <<< "$lane") || model_error "Cannot resolve the model seat for $component"
 [ "$(jq -r '.data.harness' <<< "$lane")" = omp ] ||

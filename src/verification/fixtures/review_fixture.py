@@ -12,7 +12,7 @@ import tempfile
 from unittest.mock import patch
 from uuid import uuid4
 
-from verification import delivery
+from verification import delivery, harness
 from verification.fixtures import legacy_fixture
 
 
@@ -357,7 +357,7 @@ def _replay(project, tree, pin, env, cli, owner, fixture, authority, unfinished)
     if unfinished:
         code = produce('code')
         models = json.loads((project / '.software-factory/bin/factory-models.json').read_bytes())
-        upgraded = models['retryUpgradeModel']
+        upgraded = harness.upgrade_for(models)
 
         def retry(n, disposition, *flags):
             work('retry', 'record', record, 'counts', '--assignment', f'count-{n}', '--attempt', str(n),

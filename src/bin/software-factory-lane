@@ -9,7 +9,7 @@ fail() {
 }
 bin="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 component=${SOFTWARE_FACTORY_COMPONENT:-factory_orchestrator}
-query=(runtime lane "$component" --gate "${SOFTWARE_FACTORY_GATE:-}")
+query=(runtime lane "$component" --gate "${SOFTWARE_FACTORY_GATE:-}" --review-mode "${SOFTWARE_FACTORY_REVIEW_MODE:-}")
 [[ -z ${SOFTWARE_FACTORY_HARNESS:-} ]] || query+=(--harness "$SOFTWARE_FACTORY_HARNESS")
 # An explicit model (a reserved upgrade) must run on the lane's harness; prompt arguments after -- are not options.
 args=("$@")

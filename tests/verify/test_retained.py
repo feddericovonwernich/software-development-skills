@@ -405,7 +405,7 @@ class RegistrationTest(unittest.TestCase):
         exercise.setUp()
         for name, version in (('retained', 'VF-126:1'), ('retained-broken', 'VF-126:1'), ('retained-upgrade', 'VF-127:1')):
             manifest = exercise.command('create', candidate=worktree.revision(), mode='qualification', scenario=name,
-                                        regression=None, limit_seconds=7200)
+                                        regression=None, limit_seconds=7200, **exercise.models_for(name))
             self.assertEqual(manifest['version'], version)
             self.assertEqual(list(Path(manifest['project']).iterdir()), [])
 

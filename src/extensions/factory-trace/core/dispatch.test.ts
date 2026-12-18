@@ -8,7 +8,10 @@ import { context, trace } from '@opentelemetry/api';
 import { TracerProvider } from '@opentelemetry/sdk-trace';
 import factory from '../index';
 import { installExecutionGuard } from './execution';
-import { retryUpgradeModel } from '../../../../resources/factory-models.json';
+import { architectureReviewerA, architectureReviewerB, retryUpgradeModel as upgrades } from '../../../../resources/factory-models.json';
+
+// The upgrade target of an OMP lane: the shipped map names one per harness (ADR-034).
+const retryUpgradeModel = upgrades.omp;
 import { z } from 'zod';
 import { ompHost } from '../omp/host';
 
@@ -73,8 +76,10 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   spyOn(Bun, 'spawn').mockImplementation(((args: string[], options: Bun.SpawnOptions) => {
     if (args[4] === 'runtime') {
       const pane = args[6];
+      // Herdr names an OMP session; a Claude Code lane (every Reviewer A in the shipped map) shows only its agent.
+      const claude = args[args.indexOf('--harness') + 1] === 'claude' && args.includes('--harness');
       const agent = { cwd, pane_id: pane, workspace_id: 'w7', agent_status: 'idle',
-        agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: session } };
+        ...(claude ? { agent: 'claude' } : { agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: session } }) };
       return { stdout: JSON.stringify({ ok: true, data: { pane, status: 'idle', agent } }), stderr: '', exited: Promise.resolve(0) };
     }
     if (args[0] === cli || (args[0] === 'python3' && [cli, layout].includes(args[1]))) return spawn(args, options);
@@ -192,9 +197,10 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   for (const n of ['1', '2']) {
     data('retry', 'record', record, 'review', '--assignment', `prior-${n}`, '--attempt', n, '--disposition', 'stalled');
   }
-  data('retry', 'record', record, 'review', '--assignment', 'code-b', '--attempt', '1', '--disposition', 'upgraded',
-    '--model', retryUpgradeModel, '--prior-model', 'local/small', '--authorizer', 'owner', '--policy', 'approved',
-    '--reason', 'Two inconclusive reviews', '--expected', 'Identify the missing criterion');
+  // Architecture Reviewer B already runs its harness's upgrade target, so it retains it (ADR-034).
+  data('retry', 'record', record, 'review', '--assignment', 'code-b', '--attempt', '1', '--disposition', 'retained',
+    '--model', retryUpgradeModel, '--prior-model', architectureReviewerB, '--seat', 'architectureReviewerB', '--authorizer',
+    'owner', '--policy', 'approved', '--reason', 'Two inconclusive reviews', '--expected', 'Identify the missing criterion');
   const reviewer = data('dispatch', 'prepare', review.round, 'fresh-b', '--assignment', 'code-b',
     '--attempt', '1', '--writer', 'reviewer-b', '--body', instructions, '--prerequisite', 'review');
   const seat = { round_record: review.round, name: 'reviewer-b', dispatch: reviewer.dispatch };
@@ -214,6 +220,13 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   expect(messages[1]).toContain('factory_submit_verdict');
   expect(existsSync(`${reviewer.dispatch}.launch.json`)).toBe(true);
 
+  // Architecture Reviewer A already runs its harness's upgrade target, on Claude Code: it retains it (ADR-034).
+  for (const n of ['1', '2']) {
+    data('retry', 'record', record, 'review-a', '--assignment', `prior-a-${n}`, '--attempt', n, '--disposition', 'stalled');
+  }
+  data('retry', 'record', record, 'review-a', '--assignment', 'code-a', '--attempt', '1', '--disposition', 'retained',
+    '--model', upgrades.claude, '--prior-model', architectureReviewerA.model, '--seat', 'architectureReviewerA',
+    '--authorizer', 'owner', '--policy', 'approved', '--reason', 'Two inconclusive reviews', '--expected', 'Name the gap');
   const contextual = data('dispatch', 'prepare', review.round, 'contextual-a', '--assignment', 'code-a',
     '--attempt', '1', '--writer', 'reviewer-a', '--body', instructions, '--prerequisite', 'review-a');
   const resume = tools.get('herdr_review_continue')!;
@@ -224,9 +237,12 @@ test('herdr_spawn checks structured identity and round before reserving a worker
     expect(() => resume.parameters.parse({ ...intent, [key]: 'forged' })).toThrow();
     expect(() => tool.parameters.parse({ ...intent, name: 'reviewer-a', [key]: 'forged' })).toThrow();
   }
+  expect(data('dispatch', 'inspect', contextual.dispatch)).toMatchObject({ harness: 'claude', model: upgrades.claude });
   const launch = context.with(trace.setSpan(context.active(), span), () =>
     resume.execute('call', resume.parameters.parse(intent), undefined, undefined, { cwd }));
   await expect(launch).rejects.toThrow('guard did not acknowledge');
+  // The reserved Claude Code model launches on its harness, with no model from the caller.
+  expect(external.filter(args => args[2] === 'run').at(-1)![4]).toContain(`--model=${upgrades.claude}`);
   const start = external.flat().find(arg => arg.startsWith('SOFTWARE_FACTORY_REVIEW_START='))!.split('=')[1];
   expect(external.at(-1)).toEqual(['herdr', 'pane', 'close', 'w7:p2']);
   expect(existsSync(`${start}.not-submitted.json`)).toBe(true);

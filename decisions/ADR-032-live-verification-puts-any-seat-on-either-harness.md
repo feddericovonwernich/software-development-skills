@@ -4,6 +4,8 @@
 
 Accepted. It lifts the verifier limit ADR-031 recorded (a coordinator only on OMP) and narrows ADR-030's workspace-trust observation to a directory within the trusted Git root.
 
+Amended by ADR-034 (scenarios that install a historical build accept `--models` for the candidate's map)
+
 ## Date
 
 2026-12-17

@@ -13,6 +13,19 @@ from verification.core import event
 
 
 class ExerciseTest(ExerciseFixture):
+    def test_a_historical_install_is_published_only_after_its_map_is_checked(self):
+        # ADR-034: a scenario that installs its own build returns the event's fields; launch trusts `installed`.
+        class Historical:
+            @staticmethod
+            def install(run, m):
+                return dict(build='historical', baseline='base')
+        with patch.dict(ex.SCENARIOS, {self.m['scenario']: Historical}), \
+                patch.object(ex, '_check_map', side_effect=ValueError('installed model map differs')):
+            with self.assertRaisesRegex(ValueError, 'differs'):
+                self.command('install')
+        self.assertEqual([row['kind'] for row in ex.events(self.run) if row['kind'].startswith('install')],
+                         ['install_intent'])
+
     def test_install_resume_accept_and_cleanup(self):
         installed = self.command('install')
         self.assertEqual(self.command('resume')['worktrees'], [str(self.project)])
@@ -88,7 +101,7 @@ class ExerciseTest(ExerciseFixture):
         with self.assertRaisesRegex(ValueError, 'VF-005'):
             self.command('interrupt', checkout=self.project, seconds=1)
         self.m = self.command('create', candidate=worktree.revision(), mode='qualification', scenario='interruption',
-                              regression=None, limit_seconds=3600)
+                              regression=None, limit_seconds=3600, **self.models_for('interruption'))
         self.command('install')
         run = ex.RUNS / self.m['id']
         baseline, = [e for e in self.command('inspect')['events'] if e['kind'] == 'baseline_check']

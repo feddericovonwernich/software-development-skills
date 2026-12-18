@@ -307,7 +307,8 @@ class RegistrationTest(unittest.TestCase):
         self.addCleanup(exercise.doCleanups)
         exercise.setUp()
         manifest = exercise.m = exercise.command('create', candidate=worktree.revision(), mode='qualification',
-                                                 scenario='review-dispute', regression=None, limit_seconds=7200)
+                                                 scenario='review-dispute', regression=None, limit_seconds=7200,
+                                                 **exercise.models_for('review-dispute'))
         self.assertEqual(manifest['version'], 'VF-118:1')
         self.assertTrue(Path(manifest['project']).name.startswith(f"counts-{manifest['id']}-"))
         self.assertEqual(list(Path(manifest['project']).iterdir()), [])

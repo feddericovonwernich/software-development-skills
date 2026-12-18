@@ -59,6 +59,11 @@ class LiveVerificationTests(unittest.TestCase):
             path.parent.mkdir(parents=True)
             path.touch()
         wrapper.chmod(0o700)
+        # An all-OMP installed map: no seat needs Claude Code's trust (ADR-034).
+        seats = ('factoryOrchestrator', 'ticketOrchestrator', 'architecture', 'architectureReviewerA',
+                 'architectureReviewerB', 'worker', 'reviewerA', 'reviewerB')
+        (root / 'bin/factory-models.json').write_text(json.dumps(
+            {**dict.fromkeys(seats, 'provider/model'), 'retryUpgradeModel': {'omp': 'provider/larger'}}))
         event(self.run_dir, 'installed', build='pinned-build')
         commands = []
 

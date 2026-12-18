@@ -158,9 +158,12 @@ def _recovery(objective):
                 break
             cursor += 1
             disposition = record['disposition']
-            if disposition == 'upgraded':
+            # A capability reservation upgrades the lane or, at its target already, retains it (ADR-034).
+            if disposition in ('upgraded', 'retained'):
+                if disposition == 'retained' and record.get('prior_model') != record['model']:
+                    raise ValueError('A retained model must be the one the lane ran')
                 model = record['model']
-            if disposition in ('upgraded', 'strategy'):
+            if disposition in ('upgraded', 'retained', 'strategy'):
                 intent = disposition
             elif disposition == 'prepared':
                 if record['dispatch'] != attempt['dispatch']:

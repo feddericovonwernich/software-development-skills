@@ -82,12 +82,16 @@ def _models(args, revision):
         models = json.loads(raw)
     except ValueError as exc:
         raise ValueError('--models must be a JSON model map') from exc
+    check_override(models, candidate)
+    return models, {'models_override': {'text': raw.decode(), 'sha256': hashlib.sha256(raw).hexdigest()}}
+
+
+def check_override(models, candidate):
+    """Refuse a `--models` map that does not name exactly the candidate map's seats, its upgrade target included, or
+    whose lanes the candidate's startup would refuse (ADR-032, ADR-034)."""
     if not isinstance(models, dict) or set(models) != set(candidate):
         raise ValueError('--models must name exactly the seats of the candidate\'s map: ' + ', '.join(sorted(candidate)))
     harness.lanes(models)
-    if hasattr(SCENARIOS[args.scenario], 'install'):
-        raise ValueError(f'{args.scenario} installs its own historical build; --models is not supported')
-    return models, {'models_override': {'text': raw.decode(), 'sha256': hashlib.sha256(raw).hexdigest()}}
 
 
 def create(args):
@@ -166,25 +170,33 @@ def install_bundle(project, revision, models=None):
         subprocess.run([installer, 'install', project, '--source', tmp], check=True, stdout=subprocess.DEVNULL)
 
 
+def _check_map(project, override):
+    installed_map = project / '.software-factory/bin/factory-models.json'
+    if override and hashlib.sha256(installed_map.read_bytes()).hexdigest() != override['sha256']:
+        raise ValueError('installed model map differs from the pinned --models map')
+
+
 def install(run, m):
     project = Path(m['project'])
     if project.is_symlink() or any(project.iterdir()):
         raise ValueError('expected an empty disposable project')
     event(run, 'install_intent')
     scenario = SCENARIOS[m['scenario']]
+    override = m.get('models_override')
     if hasattr(scenario, 'install'):
-        return scenario.install(run, m)
+        # A historical build runs with its own map; the --models map replaces the candidate's when it is installed.
+        # The scenario returns the event's fields, so nothing is published as installed before the map is checked.
+        fields = scenario.install(run, m)
+        _check_map(project, override)
+        return event(run, 'installed', **fields)
     git(project, 'init', '-q', '-b', 'main')
     if scenario.FILES:
         for name, text in scenario.FILES.items():
             (project / name).write_text(text, encoding='utf-8')
         git(project, 'add', *scenario.FILES)
         git(project, 'commit', '-qm', f'Add {scenario.SCRIPT} and unit tests')
-    override = m.get('models_override')
-    install_bundle(project, m['candidate'], override['text'].encode() if override else None)
-    installed_map = project / '.software-factory/bin/factory-models.json'
-    if override and hashlib.sha256(installed_map.read_bytes()).hexdigest() != override['sha256']:
-        raise ValueError('installed model map differs from the pinned --models map')
+    install_bundle(project, m['candidate'], harness.override_models(m))
+    _check_map(project, override)
     (project / '.gitignore').write_text('/.sdlc/\n/.software-factory/\n/.omp/\n/.claude/\n__pycache__/\n')
     git(project, 'add', '.gitignore', 'obsidian-vault')
     git(project, 'commit', '-qm', 'Install planning policies')

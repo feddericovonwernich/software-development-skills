@@ -8,6 +8,7 @@ import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@open
 import factory from '../index';
 import { agentName } from './records';
 import { acquireSchedule, idleAgent, layoutProcess, removeScratch, setupLayout, writeTicketDispatch } from './launch-fixture.test';
+import { reviewerB, ticketOrchestrator, worker } from '../../../../resources/factory-models.json';
 
 test('concurrent projects can use the same writer without sharing a live Herdr name', () => {
   const writer = 'a'.repeat(32);
@@ -22,16 +23,16 @@ afterEach(() => {
 });
 
 test.each([
-  ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, undefined],
-  ['herdr_ticket_spawn', true, 'openai-codex/gpt-6.1-terra', undefined, undefined],
-  ['herdr_spawn', false, 'openai-codex/gpt-6-luna', undefined, undefined],
-  ['herdr_spawn', false, 'openai-codex/gpt-6-luna', 'review', undefined],
-  ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, { field: 'orchestrator', value: 'other-worker' }],
-  ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, { field: 'assignment', value: 'a'.repeat(97) }],
-  ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, { field: 'run', value: 'b'.repeat(32) }],
-  ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, { field: 'ticket', value: 'PAY-2' }],
-  ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, { field: 'attempt', value: 2 }],
-  ['herdr_ticket_spawn', false, 'openai-codex/gpt-6.1-terra', undefined, { field: 'repository', value: 'other' }],
+  ['herdr_ticket_spawn', false, ticketOrchestrator, undefined, undefined],
+  ['herdr_ticket_spawn', true, ticketOrchestrator, undefined, undefined],
+  ['herdr_spawn', false, worker, undefined, undefined],
+  ['herdr_spawn', false, reviewerB, 'review', undefined],
+  ['herdr_ticket_spawn', false, ticketOrchestrator, undefined, { field: 'orchestrator', value: 'other-worker' }],
+  ['herdr_ticket_spawn', false, ticketOrchestrator, undefined, { field: 'assignment', value: 'a'.repeat(97) }],
+  ['herdr_ticket_spawn', false, ticketOrchestrator, undefined, { field: 'run', value: 'b'.repeat(32) }],
+  ['herdr_ticket_spawn', false, ticketOrchestrator, undefined, { field: 'ticket', value: 'PAY-2' }],
+  ['herdr_ticket_spawn', false, ticketOrchestrator, undefined, { field: 'attempt', value: 2 }],
+  ['herdr_ticket_spawn', false, ticketOrchestrator, undefined, { field: 'repository', value: 'other' }],
 ] as const)('%s launch (prompt failure: %s, dispatch mismatch: %s)', async (name, failPrompt, model, role, mismatch) => {
   process.env.HERDR_ENV = '1';
   process.env.SOFTWARE_FACTORY_RUN_ID = 'a'.repeat(32);
