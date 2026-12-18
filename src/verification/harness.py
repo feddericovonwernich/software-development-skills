@@ -16,7 +16,7 @@ from verification import processes
 OMP, CLAUDE = 'omp', 'claude'
 HARNESSES = (OMP, CLAUDE)
 # An exact OMP provider/model, as the OMP catalog lists it.
-OMP_MODEL = re.compile(r'[a-zA-Z0-9_.-]+/[^\s\x00-\x1f\x7f]+')
+OMP_MODEL = re.compile(r'[a-zA-Z0-9_.-]+/[^\s\x00-\x1f\x7f\ufeff]+')
 # The Claude Code model id the candidate accepts (factorylib/runtime/_claude.MODEL, ADR-030): aliases are refused.
 CLAUDE_MODEL = re.compile(r'claude-[a-z0-9]+(?:[-.][a-z0-9]+)*')
 MODELS = {OMP: OMP_MODEL, CLAUDE: CLAUDE_MODEL}

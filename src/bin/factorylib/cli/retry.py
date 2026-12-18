@@ -78,11 +78,16 @@ def dispatch_slot(root, prerequisite, assignment, attempt, dispatch, seat, *, pr
     with _lock(directory, create=preparing):
         records = _records(directory, prerequisite)
         state = _state(records)
+        model = reserved_model(state, seat)
+        if model:
+            # The seat may have moved to another harness since the reservation: refuse before anything is published
+            # or claimed (ADR-034).
+            _lanes.lane(seat, model=model)
         fields = admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch,
-                                preparing=preparing, progress=progress, seat=seat)
+                                preparing=preparing, progress=progress, seat=seat, model=model)
         if fields:
             publish(directory / f"record-{fields['sequence']:06}.md", render(fields, "# Retry dispatch\n"))
-        yield reserved_model(state, seat)
+        yield model
 
 
 def project(root, prerequisite):
@@ -128,6 +133,15 @@ def inspect(args):
     return {**state, **governed(registrations(opened, prerequisite=state["prerequisite"]))}
 
 
+def _check_prior(records, seat, prior):
+    """The prior model of an upgrade or retention is the model the seat's lane runs under this budget: the model it
+    retained, or the seat's own (ADR-034). The orchestrator names it; it cannot choose it."""
+    current = reserved_model(_state(records), seat) or _lanes.lane(seat)["model"]
+    if prior != current:
+        raise Failure("upgrade_not_allowed", f"A lane of {seat} runs {current} under this budget; name it as "
+                                             "--prior-model")
+
+
 def record(args):
     prerequisite, assignment = component(args.prerequisite), component(args.assignment)
     disposition = args.disposition
@@ -141,6 +155,8 @@ def record(args):
     directory = root / "retries" / prerequisite
     with locked(root), _lock(directory, create=True):
         records = _records(directory, prerequisite)
+        if disposition in ("upgraded", "retained"):
+            _check_prior(records, args.seat, args.prior_model.strip())
         fields = next_record(records, prerequisite, assignment, args.attempt, disposition, reason=reason,
                              expected=expected, authorizer=args.authorizer, model=args.model,
                              prior_model=args.prior_model, policy=args.policy, actual_model=args.actual_model,
@@ -173,7 +189,7 @@ def register(parser):
     action.add_argument("--model")
     action.add_argument("--expected")
     action.add_argument("--prior-model")
-    action.add_argument("--seat", choices=_lanes.SEATS,
+    action.add_argument("--seat", choices=_lanes.WORKER_SEATS,
                         help="For an upgrade or retention: the seat of the lane it reserves (dispatch inspect reports it)")
     action.add_argument("--actual-model")
     action.add_argument("--reason")

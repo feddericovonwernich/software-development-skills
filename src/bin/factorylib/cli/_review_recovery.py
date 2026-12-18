@@ -337,9 +337,15 @@ def _decide(opened, target, facts):
                            assignment=facts['assignment'], invalid=invalid)
 
 
+def _own_model(target):
+    """The model the contextual seat of target's gate runs without a retry model: a continuation keeps it."""
+    from . import _lanes
+    return _lanes.lane(lane_seat(target['gate'], 'contextual-a'))['model']
+
+
 def _series(opened, target, entries, *, active=False, approvals=None):
     facts = series_facts(opened, target, entries, active=active, approvals=approvals)
-    return _decide(opened, dict(target, active=active), facts)
+    return _decide(opened, dict(target, active=active, own_model=_own_model(target)), facts)
 
 
 def next_route(opened, brief, fields):
@@ -455,7 +461,8 @@ def admit_preparation(opened, brief, fields, args):
     model = reserved_model(retry_state(Path(opened['delivery_root']), args.prerequisite),
                            lane_seat(fields['gate'], args.role))
     held = impossible_contextual(_facts(facts), dict(writer=args.writer, round=fields['round'],
-                                                     assignment=args.assignment, model=model))
+                                                     assignment=args.assignment, model=model,
+                                                     own_model=_own_model(fields)))
     if held:
         raise Failure(held['cause'], f"{held['reason']} (required action: {held['required_action']})")
 

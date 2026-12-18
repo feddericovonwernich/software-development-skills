@@ -82,10 +82,16 @@ def _models(args, revision):
         models = json.loads(raw)
     except ValueError as exc:
         raise ValueError('--models must be a JSON model map') from exc
+    check_override(models, candidate)
+    return models, {'models_override': {'text': raw.decode(), 'sha256': hashlib.sha256(raw).hexdigest()}}
+
+
+def check_override(models, candidate):
+    """Refuse a `--models` map that does not name exactly the candidate map's seats, its upgrade target included, or
+    whose lanes the candidate's startup would refuse (ADR-032, ADR-034)."""
     if not isinstance(models, dict) or set(models) != set(candidate):
         raise ValueError('--models must name exactly the seats of the candidate\'s map: ' + ', '.join(sorted(candidate)))
     harness.lanes(models)
-    return models, {'models_override': {'text': raw.decode(), 'sha256': hashlib.sha256(raw).hexdigest()}}
 
 
 def create(args):

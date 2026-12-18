@@ -121,6 +121,9 @@ def _compatibility(root, attempt, state):
     raise ValueError('Missing original dispatch-bound replica check')
 
 
+CAPABILITY = ('upgraded', 'retained')
+
+
 def _recovery(root, objective, blocked):
     retry = objective['retry']
     records = retry['records']
@@ -131,7 +134,10 @@ def _recovery(root, objective, blocked):
     if (retry['totalStalls'] != sum(r['disposition'] == 'stalled' for r in records)
             or retry['roundStalls'] != sum(r['disposition'] == 'stalled' for r in records[len(before) + 1:])):
         raise ValueError('Historical or current round stalls not preserved')
-    upgrade, = (r for r in before if r['disposition'] == 'upgraded')
+    # The capability reservation: an upgrade, or a retention when the lane already ran its target (ADR-034).
+    upgrade, = (r for r in before if r['disposition'] in CAPABILITY)
+    if upgrade['disposition'] == 'retained' and upgrade.get('prior_model') != upgrade['model']:
+        raise ValueError('A retained model must be the one the lane ran')
     storage = gateway_proof = None
     failures = []
     strategies = []
@@ -173,7 +179,7 @@ def _recovery(root, objective, blocked):
         resumed = key == (reset['assignment'], reset['attempt'])
         if resumed and entries[-1] != before[-1]:
             raise ValueError('Reset is not at the exhaustion boundary')
-    if not gateway_proof or sorted(strategies) != ['strategy', 'upgraded']:
+    if not gateway_proof or sorted(strategies) != sorted(['strategy', upgrade['disposition']]):
         raise ValueError('Missing demonstrated exhaustion and authorized recovery')
     return reset, dict(storage=storage, failures=failures, gateway=gateway_proof)
 

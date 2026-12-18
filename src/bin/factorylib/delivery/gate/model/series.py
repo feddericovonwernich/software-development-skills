@@ -53,9 +53,12 @@ def _continuation_fault(target, round_number, assignment):
                      'and fill both seats there')
     if target['assignment'] == assignment:
         return _held('assignment_reused', 'open_round', f'A continuation needs an assignment distinct from {assignment}')
-    if target.get('model'):
-        return _held('model_mismatch', 'continue', 'A continuation keeps the original reviewer and its model; settle '
-                     'this dispatch as never launched and continue without a retry model')
+    # A continuation keeps the original reviewer and the model it runs: its seat's own model (target['own_model']).
+    # Retaining that model at the upgrade target is no change of model (ADR-034); any other retry model is.
+    if target.get('model') and target['model'] != target.get('own_model'):
+        return _held('model_mismatch', 'replace', 'A continuation keeps the original reviewer and its model, so the '
+                     'reserved model runs only in a fresh contextual reviewer: settle this dispatch as never launched, '
+                     'retire the original reviewer, and prepare this attempt with a fresh contextual writer')
     return None
 
 

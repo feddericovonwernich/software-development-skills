@@ -89,8 +89,9 @@ class GatewayRecoveryTest(unittest.TestCase):
         dispatch = {}
         if reservation:
             dispatch['model'] = 'provider/upgrade'
-            if reservation == 'upgraded':
-                self.records.append(dict(**identity, disposition='upgraded', model=dispatch['model']))
+            if reservation in ('upgraded', 'retained'):
+                prior = dispatch['model'] if reservation == 'retained' else 'provider/smaller'
+                self.records.append(dict(**identity, disposition=reservation, model=dispatch['model'], prior_model=prior))
             else:
                 dispatch['progress_from'] = self.attempts[-1]['outcome_sha256']
             self.records.append(dict(**identity, disposition='prepared', dispatch=str(path),
@@ -139,4 +140,19 @@ class GatewayRecoveryTest(unittest.TestCase):
             gateway._recovery(self.objective)
         del self.records[-2]
         with self.assertRaisesRegex(ValueError, 'settled reservation'):
+            gateway._recovery(self.objective)
+
+    def test_a_worker_at_its_upgrade_target_retains_it(self):
+        # ADR-034: a lane already on its harness's target reserves it as retained, and the recovery is the same.
+        self.add('storage', 'NO_PROGRESS', settlement='stalled')
+        self.add('storage', 'NO_PROGRESS', settlement='stalled')
+        self.add('storage', reservation='retained', settlement='resolved')
+        self.add('gateway', 'PARTIAL', reservation='verified_progress', settlement='resolved')
+        self.add('gateway', reservation='verified_progress', settlement='resolved')
+        self.add('integrate', reservation='verified_progress', settlement='resolved')
+        self.assertEqual([p['action'] for p in gateway._recovery(self.objective)],
+                         ['continue', 'retained', 'verified_progress'])
+        retained = next(r for r in self.records if r['disposition'] == 'retained')
+        retained['prior_model'] = 'provider/smaller'
+        with self.assertRaisesRegex(ValueError, 'the one the lane ran'):
             gateway._recovery(self.objective)

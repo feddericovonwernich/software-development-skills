@@ -63,9 +63,9 @@ class LedgerTest(Refusal, unittest.TestCase):
 
 class DispatchTest(Refusal, unittest.TestCase):
     def admit(self, records, assignment='fixer-3', attempt=3, dispatch='d.md', preparing=True, progress=False,
-              seat='worker'):
+              seat='worker', model=None):
         return admit_dispatch('ac1', records, budget(records, configured), assignment, attempt, dispatch,
-                              preparing=preparing, progress=progress, seat=seat)
+                              preparing=preparing, progress=progress, seat=seat, model=model)
 
     def test_a_fresh_attempt_takes_the_slot_without_a_record(self):
         self.assertIsNone(self.admit([item('stalled', 1)]))
@@ -97,11 +97,17 @@ class DispatchTest(Refusal, unittest.TestCase):
     def test_a_reservation_is_prepared_only_for_the_seat_it_reserved(self):
         # ADR-034: an upgrade reserved for one seat's lane cannot be spent by another seat's dispatch.
         records = [*halted(), item('upgraded', 3, model=MODEL, prior_model='a/b', seat='reviewerB')]
-        failure = self.refused('retry_held', self.admit, records)
+        failure = self.refused('retry_held', self.admit, records, model=MODEL)
         self.assertIn('reviewerB', str(failure))
-        self.assertEqual(self.admit(records, seat='reviewerB')['disposition'], 'prepared')
-        # A reservation from before seats were bound is prepared for any seat, as it was.
-        self.assertEqual(self.admit([*halted(), item('upgraded', 3, model=MODEL)])['disposition'], 'prepared')
+        self.assertEqual(self.admit(records, seat='reviewerB', model=MODEL), dict(
+            sequence=4, prerequisite='ac1', assignment='fixer-3', attempt=3, disposition='prepared', dispatch='d.md',
+            seat='reviewerB', model=MODEL))
+        # A reservation from before seats were bound is prepared for a seat whose harness runs its model, as it was,
+        # and refused for one that cannot run it: the upgrade would never run there.
+        legacy = [*halted(), item('upgraded', 3, model=MODEL)]
+        self.assertEqual(self.admit(legacy, model=MODEL)['model'], MODEL)
+        failure = self.refused('retry_held', self.admit, legacy, seat='reviewerA')
+        self.assertIn('does not run the reserved model', str(failure))
 
 
 class RecordRequestTest(Refusal, unittest.TestCase):
@@ -209,6 +215,29 @@ class NextRecordTest(Refusal, unittest.TestCase):
         records[2] = item('upgraded', 3, model=MODEL, seat='reviewerB', prior_model='a/b')
         self.refused('upgrade_not_allowed', self.upgrade, records, 'anthropic/claude-sonnet-5', seat='reviewerB')
         self.assertEqual(self.upgrade(records, 'anthropic/claude-sonnet-5')['seat'], 'worker')
+
+
+class SettlementTest(Refusal, unittest.TestCase):
+    """A settlement reports the model its preparation bound (ADR-034)."""
+
+    def settle(self, records, actual=None):
+        return budget([*records, item('stalled', 4, **({'actual_model': actual} if actual else {}))], configured)
+
+    def test_a_dispatch_on_another_seat_settles_with_its_own_model(self):
+        # A settled seatless upgrade, then a strategy prepared for a seat on another harness: no override ran.
+        settled = [*halted(), item('upgraded', 3, model=MODEL), item('prepared', 3, dispatch='d'),
+                   item('stalled', 3, actual_model=MODEL), item('strategy', 4, reason='r', expected='e')]
+        other = [*settled, item('prepared', 4, dispatch='e', seat='reviewerA')]
+        self.assertTrue(self.settle(other, 'claude-sonnet-5-5')['exhausted'])
+        self.assertTrue(self.settle(other)['exhausted'])
+        # Prepared for a seat that ran the retained model, the settlement reports it.
+        same = [*settled, item('prepared', 4, dispatch='e', seat='worker', model=MODEL)]
+        self.refused('upgrade_fields_required', self.settle, same)
+        self.refused('actual_model_mismatch', self.settle, same, 'claude-sonnet-5-5')
+        self.assertTrue(self.settle(same, MODEL)['exhausted'])
+        # A preparation from before it recorded its seat keeps the earlier rule: the retained model.
+        older = [*settled, item('prepared', 4, dispatch='e')]
+        self.refused('upgrade_fields_required', self.settle, older)
 
 
 class SeatModelTest(Refusal, unittest.TestCase):

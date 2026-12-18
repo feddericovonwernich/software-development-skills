@@ -10,7 +10,7 @@ import subprocess
 
 NAME = 'omp'
 # An exact OMP model: provider/model, as the launcher passes it with --model.
-MODEL = re.compile(r'[a-zA-Z0-9_.-]+/[^\s\x00-\x1f\x7f]+')
+MODEL = re.compile(r'[a-zA-Z0-9_.-]+/[^\s\x00-\x1f\x7f\ufeff]+')
 # OMP's ask tool answers with this text; the factory trusts it only beside the structured answers.
 _ANSWER = re.compile(r'User answers:\s*\{\s*"([^"]*)"\s*:\s*"approve"\s*\}\s*')
 

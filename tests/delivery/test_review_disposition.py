@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 from support.handoff import HandoffFixture, metadata
-from support.retry import STRATEGY, UPGRADE, upgrade_reason
+from support.retry import STRATEGY, UPGRADE, capability, seat_model, upgrade_reason
 
 FIX, REVIEW = 'ac1-fix', 'ac1-review'
 # The seats of the architecture gate's lanes that these tests upgrade (ADR-034).
@@ -59,7 +59,8 @@ class _Reviews(HandoffFixture):
         for number in range(start, 5):
             model = ('--actual-model', UPGRADE) if number >= 3 else ()
             if number == 3:
-                self.retry(prerequisite, f'{prefix}-3', 3, 'upgraded', '--model', UPGRADE, *upgrade_reason(SEATS[role]))
+                disposition, target = capability(SEATS[role])
+                self.retry(prerequisite, f'{prefix}-3', 3, disposition, '--model', target, *upgrade_reason(SEATS[role]))
             if number == 4:
                 self.retry(prerequisite, f'{prefix}-4', 4, 'strategy', *STRATEGY)
             self.spend(round_file, role, prerequisite, prefix, number)
@@ -69,10 +70,10 @@ class _Reviews(HandoffFixture):
 class SeatBoundUpgradeTest(_Reviews):
     """ADR-034: one prerequisite can govern lanes on different seats; an upgrade binds the seat it was reserved for."""
 
-    def prepare(self, round_file, role, prefix, number):
+    def prepare(self, round_file, role, prefix, number, **expected):
         return self.factory('dispatch', 'prepare', round_file, role, '--assignment', f'{prefix}-{number}',
                             '--attempt', str(number), '--writer', f'{prefix}-writer', '--body', self.body,
-                            '--prerequisite', REVIEW)
+                            '--prerequisite', REVIEW, **expected)
 
     def test_an_upgrade_reaches_only_the_seat_it_was_reserved_for(self):
         self.open_review()
@@ -80,14 +81,23 @@ class SeatBoundUpgradeTest(_Reviews):
             self.spend(self.review, 'fresh-b', REVIEW, 'reader', number)
             self.retry(REVIEW, f'reader-{number}', number, 'stalled')
         before = self.ledger()
-        # The target is the reserved seat's harness's, and the prior model must be one that harness runs.
-        upgrade = ('--model', UPGRADE, *upgrade_reason('architectureReviewerB')[:-2])
-        self.retry(REVIEW, 'reader-3', 3, 'upgraded', *upgrade, '--seat', 'architectureReviewerA',
+        # Architecture Reviewer B already runs its harness's upgrade target: it retains it (ADR-034).
+        disposition, target = capability('architectureReviewerB')
+        self.assertEqual((disposition, target), ('retained', UPGRADE))
+        reserve = ('--model', target, *upgrade_reason('architectureReviewerB'))
+        # The seat's harness decides the target and its lane's model is the prior: another seat's harness, an
+        # invented prior or an upgrade where the lane is at its target are refused.
+        self.retry(REVIEW, 'reader-3', 3, 'retained', *reserve, '--seat', 'architectureReviewerA',
                    status=1, violation='upgrade_not_allowed')
-        self.retry(REVIEW, 'reader-3', 3, 'upgraded', '--model', 'claude-opus-5-5', *upgrade[2:], '--seat',
-                   'architectureReviewerA', status=1, violation='upgrade_not_allowed')
+        self.retry(REVIEW, 'reader-3', 3, 'upgraded', *reserve, status=1, violation='upgrade_not_allowed')
+        invented = [*reserve]
+        invented[invented.index('--prior-model') + 1] = 'openai-codex/gpt-6.1-terra'
+        self.retry(REVIEW, 'reader-3', 3, 'upgraded', *invented, status=1, violation='upgrade_not_allowed')
+        # Only a seat a round's dispatch runs on can be reserved.
+        for seat in ('ticketOrchestrator', 'factoryOrchestrator'):
+            self.retry(REVIEW, 'reader-3', 3, 'retained', *reserve, '--seat', seat, status=2)
         self.assertEqual(self.ledger(), before)
-        self.retry(REVIEW, 'reader-3', 3, 'upgraded', *upgrade, '--seat', 'architectureReviewerB')
+        self.retry(REVIEW, 'reader-3', 3, 'retained', *reserve)
         # Another seat's dispatch cannot spend the reservation.
         self.factory('dispatch', 'prepare', self.review, 'contextual-a', '--assignment', 'reader-3', '--attempt', '3',
                      '--writer', 'critic', '--body', self.body, '--prerequisite', REVIEW,
@@ -101,8 +111,7 @@ class SeatBoundUpgradeTest(_Reviews):
         self.retry(REVIEW, 'reader-3', 3, 'stalled', '--actual-model', UPGRADE)
         state = self.factory('retry', 'inspect', self.record, REVIEW)
         self.assertEqual((state['retainedModel'], state['retainedSeat']), (UPGRADE, 'architectureReviewerB'))
-        # Reviewer A under the same prerequisite runs its own seat (on Claude Code), and settles without the
-        # upgrade's model.
+        # Reviewer A under the same prerequisite runs its own seat (on Claude Code), and settles with its own model.
         self.retry(REVIEW, 'mender-4', 4, 'strategy', *STRATEGY)
         other = self.prepare(self.review, 'contextual-a', 'mender', 4)
         inspected = self.factory('dispatch', 'inspect', other['dispatch'])
@@ -110,7 +119,8 @@ class SeatBoundUpgradeTest(_Reviews):
         self.assertNotIn('model', inspected)
         self.factory('dispatch', 'settle', other['dispatch'], '--authorized', '--never-launched',
                      '--reason', 'Not launched')
-        self.retry(REVIEW, 'mender-4', 4, 'stalled')
+        # Its preparation bound no retry model, so the upgrade's model is not demanded.
+        self.retry(REVIEW, 'mender-4', 4, 'stalled', '--actual-model', seat_model('architectureReviewerA'))
         self.assertTrue(self.factory('retry', 'inspect', self.record, REVIEW)['exhausted'])
 
 

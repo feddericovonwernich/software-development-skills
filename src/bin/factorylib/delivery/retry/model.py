@@ -25,6 +25,8 @@ def budget(records, configured_model):
     upgrades = historical_strategies = 0
     current = 1
     retained = retained_seat = pending = reservation = None
+    # The model the pending reservation's preparation bound, as a 1-tuple, when that preparation records it (ADR-034).
+    prepared_model = None
     legacy = True
     settled = set()
     for item in records:
@@ -70,17 +72,23 @@ def budget(records, configured_model):
                 pending = reservation = {**pending, **item}
             else:
                 raise Failure("retry_duplicate", "Retry was not reserved or is already dispatched")
+            if "seat" in item:
+                prepared_model = (item.get("model"),)
         elif disposition == "unknown":
             if pending and pending["disposition"] == "unknown":
                 raise Failure("retry_duplicate", "Ambiguity already recorded")
             pending = {**(pending or {}), **item}
         else:
-            # The retained model binds the settlement of a reservation on its own seat's lane (ADR-034).
-            bound = retained_seat is None or reservation and reservation.get("seat") in (None, retained_seat)
-            if not legacy and reservation and retained and bound:
+            # A settlement reports the model its preparation bound (ADR-034); one prepared before preparations
+            # recorded it reports the retained model.
+            if prepared_model is not None:
+                required = prepared_model[0]
+            else:
+                required = retained if reservation and reservation.get("seat") in (None, retained_seat) else None
+            if not legacy and reservation and required:
                 if not item.get("actual_model"):
                     raise Failure("upgrade_fields_required", "Record the verified actual model on settlement")
-                if item["actual_model"] != retained:
+                if item["actual_model"] != required:
                     raise Failure("actual_model_mismatch", "Settlement requires the verified model bound to this retry")
             if disposition == "stalled":
                 if halted and not (pending if legacy else reservation):
@@ -91,7 +99,7 @@ def budget(records, configured_model):
             else:
                 stalls = incident_upgrades = 0
             settled.add(key)
-            pending = reservation = None
+            pending = reservation = prepared_model = None
 
     unknown = bool(pending and pending["disposition"] == "unknown")
     halted = round_stalls >= STALL_LIMIT
@@ -159,11 +167,14 @@ def check_ledger_record(fields, prerequisite, sequence):
         raise Failure("retry_invalid", "Retry ledger contains an invalid record")
 
 
-def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, *, preparing, progress, seat):
+def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, *, preparing, progress, seat,
+                   model=None):
     """Whether this dispatch may take the attempt's retry slot, and the prepared record to append (None if none).
 
     state is the budget of records. Verified progress is admitted only while preparing a halted
-    prerequisite; a reserved retry is bound to its dispatch at preparation, which must run the seat it reserved.
+    prerequisite; a reserved retry is bound to its dispatch at preparation, which must run the seat it reserved and
+    the model it reserved. model is the model this dispatch of seat runs under the budget (seat_model), None for its
+    configured one; the prepared record keeps both, and its settlement reports that model (ADR-034).
     """
     pending = state["pending"]
     verified_progress = False
@@ -174,6 +185,10 @@ def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, 
         if pending.get("seat", seat) != seat:
             raise Failure("retry_held", f"The reserved retry is for seat {pending['seat']}, not {seat}; prepare it "
                                         "for the lane it was reserved for")
+        if (preparing and "dispatch" not in pending and pending["disposition"] in ("upgraded", "retained")
+                and model != pending.get("model")):
+            raise Failure("retry_held", f"Seat {seat} does not run the reserved model {pending.get('model')}; prepare "
+                                        "it for a lane whose harness runs that model")
         if "dispatch" not in pending:
             if not preparing:
                 raise Failure("retry_held", "Retry not prepared for this dispatch")
@@ -186,6 +201,8 @@ def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, 
     if verified_progress or (pending and "dispatch" not in pending):
         fields = dict(sequence=len(records) + 1, prerequisite=prerequisite, assignment=assignment,
                       attempt=attempt, disposition="prepared", dispatch=dispatch, seat=seat)
+        if model:
+            fields["model"] = model
         if verified_progress:
             fields.update(objective_history=True, verified_progress=True)
         return fields

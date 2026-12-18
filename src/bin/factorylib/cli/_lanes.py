@@ -5,12 +5,15 @@ A seat in `bin/factory-models.json` is an OMP `provider/model` string, as before
 """
 from .. import runtime
 from ..core import Failure, configured_models
-from ..delivery.assignment import COMPONENTS, REVIEW_MODES, process_seat
+from ..delivery.assignment import COMPONENTS, REVIEW_MODES, model_seat, process_seat
 
 UPGRADE = 'retryUpgradeModel'
 # Every seat a factory process starts with: the orchestrators', and the workers' by gate and review mode.
 SEATS = tuple(sorted({process_seat(component, gate, review) for component in COMPONENTS
                       for gate in ('architecture', '') for review in (None, *REVIEW_MODES.values())}))
+# The seats a dispatch of a round runs on: those a retry reservation can name (ADR-034).
+WORKER_SEATS = tuple(sorted({model_seat(gate, review) for gate in ('architecture', '')
+                             for review in (None, *REVIEW_MODES.values())}))
 
 
 def _seat(models, seat):

@@ -8,13 +8,15 @@ from unittest.mock import patch
 from support import rounds
 from support.retry import STRATEGY, UPGRADE, upgrade_reason
 
-# The author of the architecture gate runs on the `architecture` seat (ADR-034).
+# The author of the architecture gate runs on the `architecture` seat, already at its harness's upgrade target in the
+# shipped map: its capability reservation retains that model (ADR-034).
 UPGRADE_REASON = upgrade_reason('architecture')
 
 
 with patch.object(sys, 'path', [str(rounds.FACTORY.parent), *sys.path]):
     from factorylib._layout import layout
     from factorylib.core import Failure
+    from factorylib.cli import _lanes
     from factorylib.cli.retry import dispatch_slot, project
 
 
@@ -53,10 +55,28 @@ class FactoryRetryTest(unittest.TestCase):
         for invalid in ('reasoner-a', 'local/\ufeffreasoner', 'local/unapproved'):
             self.attempt(4, 'upgraded', '--model', invalid, *UPGRADE_REASON, status=1)
             self.assertEqual(self.inspect(), stopped)
-        self.attempt(4, 'upgraded', '--model', UPGRADE, *UPGRADE_REASON)
+        self.attempt(4, 'upgraded', '--model', UPGRADE, *UPGRADE_REASON, status=1, violation='upgrade_not_allowed')
+        # The prior model is the one the seat's lane runs; the orchestrator cannot pick another (ADR-034).
+        self.attempt(4, 'retained', '--model', 'openai-codex/gpt-6.1-terra', *UPGRADE_REASON[:5],
+                     'openai-codex/gpt-6.1-terra', *UPGRADE_REASON[6:], status=1, violation='upgrade_not_allowed')
+        self.assertEqual(self.inspect(), stopped)
+        self.attempt(4, 'retained', '--model', UPGRADE, *UPGRADE_REASON)
         upgraded = self.inspect()
         self.attempt(5, 'stalled', prerequisite='documentation')
         self.assertEqual(self.inspect(), upgraded)
+        dispatch = layout('paths', str(self.record), 'architecture', '1', '--role', 'author',
+                          '--attempt', '4', '--worktree', str(self.root))['dispatch']
+        # The seat moved to a harness that cannot run the reserved model: refused before a record is published,
+        # when preparing and when reserving the launch (ADR-034).
+        moved = {**_lanes.configured_models(), 'architecture': {'harness': 'claude', 'model': 'claude-sonnet-5-5'}}
+        for preparing in (True, False):
+            with self.subTest(preparing=preparing), patch.object(_lanes, 'configured_models', return_value=moved):
+                with self.assertRaises(Failure) as refused:
+                    with dispatch_slot(self.delivery, 'compile', 'worker-4', 4, dispatch, 'architecture',
+                                       preparing=preparing):
+                        self.fail('A moved seat was admitted')
+                self.assertEqual(refused.exception.code, 'runtime_identity')
+                self.assertEqual(self.inspect(), upgraded)
         prepared = self.prepare(4)
         self.assertEqual(self.factory('dispatch', 'inspect', prepared['dispatch'])['model'], UPGRADE)
         self.attempt(4, 'unknown')
@@ -69,7 +89,7 @@ class FactoryRetryTest(unittest.TestCase):
         resumed = self.inspect()
         self.assertEqual((resumed.pop('lanes'), resumed.pop('governs')), (['author'], [dict(gate='architecture', scope='ticket')]))
         self.assertEqual(resumed, project(self.delivery, 'compile'))
-        self.assertEqual((resumed['historicalUpgrades'], resumed['totalStalls'], resumed['retainedModel']),
+        self.assertEqual((resumed['upgradesUsed'], resumed['totalStalls'], resumed['retainedModel']),
                          (1, 2, UPGRADE))
         self.assertFalse(resumed['held'])
         self.assertTrue(resumed['haltEquivalent'])
@@ -91,7 +111,7 @@ class FactoryRetryTest(unittest.TestCase):
         self.attempt(7, 'stalled', '--actual-model', UPGRADE)
         exhausted = self.inspect()
         self.assertTrue(exhausted['exhausted'])
-        self.assertEqual((exhausted['totalStalls'], exhausted['historicalUpgrades']), (3, 1))
+        self.assertEqual((exhausted['totalStalls'], exhausted['upgradesUsed']), (3, 1))
         self.assertEqual(exhausted['actions'], ['ask', 'exhausted'])
         self.attempt(8, 'strategy', *STRATEGY, status=1, violation='strategy_not_allowed')
         self.prepare(8, status=1)
@@ -107,7 +127,7 @@ class FactoryRetryTest(unittest.TestCase):
         after_progress = self.inspect()
         self.assertTrue(after_progress['exhausted'])
         self.assertEqual(after_progress['records'][:len(exhausted['records'])], exhausted['records'])
-        self.assertEqual((after_progress['totalStalls'], after_progress['historicalUpgrades'],
+        self.assertEqual((after_progress['totalStalls'], after_progress['upgradesUsed'],
                           after_progress['strategiesUsed']), (3, 1, 1))
         self.prepare(9, status=1)
 

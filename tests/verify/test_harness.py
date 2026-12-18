@@ -1,9 +1,11 @@
 """Live verification on either harness (ADR-032): model maps, preflight, a Claude Code coordinator's identity,
 transcript and metrics, on synthetic receipts, Herdr rows and the recorded EP-054 Langfuse sample."""
+import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
+import runpy
 import shlex
 import subprocess
 import sys
@@ -47,7 +49,8 @@ class ModelMapTest(unittest.TestCase):
         self.assertEqual(harness.harnesses(SHIPPED), {'omp', 'claude'})
         # An upgrade object names one model per harness, each checked on its own harness (ADR-034).
         self.assertEqual(harness.lanes(SHIPPED)['retryUpgradeModel.claude'], ('claude', 'claude-opus-5-5'))
-        for bad in ({}, {'claude': 'openai-codex/gpt-6.2-sol'}):
+        for bad in ({}, {'claude': 'openai-codex/gpt-6.2-sol'}, 'local/\ufeffsol', {'omp': 'local/\ufeffsol',
+                                                                                    'claude': 'claude-opus-5-5'}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 harness.lanes(dict(SHIPPED, retryUpgradeModel=bad))
         # The fixtures read the upgrade of a lane in either form.
@@ -174,6 +177,23 @@ class PreflightTest(unittest.TestCase):
         self.command.return_value = subprocess.CompletedProcess([], 1, '', 'boom')
         with self.assertRaisesRegex(ValueError, 'version'):
             ex.prerequisites(claude_map())
+
+    def test_a_models_map_is_checked_against_the_candidate_before_anything_launches(self):
+        # As `create --models`: the map names exactly the candidate's seats, its upgrade target included (ADR-034).
+        main = runpy.run_path(str(ROOT / 'src/bin/factory-verify'))['main']
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'models.json'
+        without = {k: v for k, v in OMP_MAP.items() if k != 'retryUpgradeModel'}
+        for value, message in ((without, 'exactly the seats'), (dict(OMP_MAP, retryUpgradeModel={}), 'names no harness'),
+                               (dict(OMP_MAP, retryUpgradeModel={'claude': 'claude-opus-5-5'}),
+                                'names no upgrade target for omp')):
+            path.write_text(json.dumps(value))
+            with self.subTest(message=message), patch.object(live, 'preflight') as launched, \
+                    self.assertRaisesRegex(ValueError, message):
+                main(argparse.Namespace(action='preflight', models=path))
+            launched.assert_not_called()
+        path.write_text(json.dumps(OMP_MAP))
+        with patch.object(live, 'preflight', return_value={}):
+            self.assertEqual(main(argparse.Namespace(action='preflight', models=path))['models'], OMP_MAP)
 
     def test_a_claude_coordinator_needs_no_omp(self):
         with patch.object(processes, 'herdr', return_value={}) as herdr:

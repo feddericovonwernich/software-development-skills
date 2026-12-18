@@ -117,7 +117,7 @@ class LaneTest(unittest.TestCase):
                 _lanes.upgrade_model('claude-sonnet-5-5')
             self.assertIsNone(_lanes.projected_upgrade('claude-sonnet-5-5'))
         for bad in ({}, {'claude': 'openai-codex/gpt-6.2-sol'}, {'codex': 'x'}, ['openai-codex/gpt-6.2-sol'],
-                    '', 'opus', 'sonnet', None):
+                    '', 'opus', 'sonnet', None, 'local/\ufeffsol', {'omp': 'local/\ufeffsol', 'claude': 'claude-opus-5-5'}):
             with self.subTest(bad=bad), mock.patch.object(_lanes, 'configured_models',
                                                           return_value={**MAP, 'retryUpgradeModel': bad}):
                 with self.assertRaisesRegex(Failure, 'Invalid retryUpgradeModel'):

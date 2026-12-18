@@ -8,7 +8,7 @@ import { context, trace } from '@opentelemetry/api';
 import { TracerProvider } from '@opentelemetry/sdk-trace';
 import factory from '../index';
 import { installExecutionGuard } from './execution';
-import { architectureReviewerA, retryUpgradeModel as upgrades } from '../../../../resources/factory-models.json';
+import { architectureReviewerA, architectureReviewerB, retryUpgradeModel as upgrades } from '../../../../resources/factory-models.json';
 
 // The upgrade target of an OMP lane: the shipped map names one per harness (ADR-034).
 const retryUpgradeModel = upgrades.omp;
@@ -197,8 +197,9 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   for (const n of ['1', '2']) {
     data('retry', 'record', record, 'review', '--assignment', `prior-${n}`, '--attempt', n, '--disposition', 'stalled');
   }
-  data('retry', 'record', record, 'review', '--assignment', 'code-b', '--attempt', '1', '--disposition', 'upgraded',
-    '--model', retryUpgradeModel, '--prior-model', 'local/small', '--seat', 'architectureReviewerB', '--authorizer',
+  // Architecture Reviewer B already runs its harness's upgrade target, so it retains it (ADR-034).
+  data('retry', 'record', record, 'review', '--assignment', 'code-b', '--attempt', '1', '--disposition', 'retained',
+    '--model', retryUpgradeModel, '--prior-model', architectureReviewerB, '--seat', 'architectureReviewerB', '--authorizer',
     'owner', '--policy', 'approved', '--reason', 'Two inconclusive reviews', '--expected', 'Identify the missing criterion');
   const reviewer = data('dispatch', 'prepare', review.round, 'fresh-b', '--assignment', 'code-b',
     '--attempt', '1', '--writer', 'reviewer-b', '--body', instructions, '--prerequisite', 'review');
