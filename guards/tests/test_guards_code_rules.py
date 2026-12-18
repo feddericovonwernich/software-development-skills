@@ -159,10 +159,12 @@ class RepositoryRulesTest(unittest.TestCase):
         (self.root / '.agent/skills/a').mkdir()
         (self.root / '.agent/skills/a/SKILL.md').write_text('v=bin/factory-verify\n')
         (self.root / 'resources/skills/software-development/b.md').write_text('`bin/factory` in an installation\n')
+        (self.root / 'decisions').mkdir()
+        (self.root / 'decisions/ADR-001-example.md').write_text('Run `src/bin/factory`.\nNot `bin/factory`.\n')
         found = [(Path(path).relative_to(self.root).as_posix(), line)
                  for path, line, _ in repository.programs_by_current_path(self.context)]
         self.assertEqual(found, [('.agent/skills/a/SKILL.md', 1), ('AGENTS.md', 2), ('AGENTS.md', 2),
-                                 ('resources/skills/software-development/b.md', 1)])
+                                 ('decisions/ADR-001-example.md', 2), ('resources/skills/software-development/b.md', 1)])
 
     def test_bin_holds_programs(self):
         (self.root / 'src/bin/omp-fresh.yml').write_text('')

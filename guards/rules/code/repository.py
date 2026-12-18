@@ -324,8 +324,8 @@ def programs_by_current_path(context):
 
 
 RULES = (
-    Rule('source-layout', 'code', 'top-level folders besides src/, resources/, tests/ and guards/; unshipped '
-         'files in resources/; repository-only skills among shipped ones', source_layout),
+    Rule('source-layout', 'code', 'top-level entries not in TOP_LEVEL; unshipped files in resources/; '
+         'repository-only skills among shipped ones', source_layout),
     Rule('resources-through-resolver', 'code', 'shipped resources reached from the runtime root',
          resources_through_resolver),
     Rule('agent-skills-discoverable', 'code', 'repository skills without an OMP or Claude Code link, and stale or '
