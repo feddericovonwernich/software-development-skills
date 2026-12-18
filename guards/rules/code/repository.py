@@ -150,7 +150,9 @@ def agent_skills_discoverable(context):
 # An inline link or image destination, optionally in angle brackets and followed by a title.
 LINK = re.compile(r'\]\(\s*<?([^)\s>]+)>?(?:\s+(?:"[^"]*"|\'[^\']*\'|\([^)]*\)))?\s*\)')
 FENCE = re.compile(r' {0,3}(`{3,}|~{3,})(.*)$')
-BLOCK_START = re.compile(r' {0,3}(?:#{1,6}(?:\s|$)|[-*+][ \t]|\d+[.)][ \t]|>)')
+HEADING_LINE = re.compile(r' {0,3}#{1,6}(?:\s|$)')
+BLOCK_START = re.compile(r' {0,3}(?:#{1,6}(?:\s|$)|[-*+][ \t]|\d+[.)][ \t])')
+QUOTE = re.compile(r' {0,3}>')
 CODE_SPAN = re.compile(r'(`+)(?!`)(?:.|\n)+?(?<!`)\1(?!`)')
 # Dot-folders that hold documentation; the rest hold tool state and local evidence.
 DOCUMENTED_DOT_FOLDERS = {'.agent', '.github'}
@@ -212,13 +214,20 @@ def _links(path):
         for match in LINK.finditer(text):
             yield paragraph[0][0] + text.count('\n', 0, match.start()), match.group(1)
 
+    quoted = False
     for number, line in _prose(path):
-        # A code span crosses lines only within one paragraph: a blank line, a heading or a list item ends it.
-        if paragraph and (not line.strip() or BLOCK_START.match(line)):
+        # A code span crosses lines only within one paragraph: a blank line, a heading, a list item or the
+        # start of a quote ends it, and a heading is a block of its own.
+        quote = bool(QUOTE.match(line))
+        if paragraph and (not line.strip() or BLOCK_START.match(line) or quote and not quoted):
             yield from flush()
             paragraph = []
+        quoted = quote
         if line.strip():
             paragraph.append((number, line))
+        if HEADING_LINE.match(line):
+            yield from flush()
+            paragraph = []
     if paragraph:
         yield from flush()
 

@@ -59,7 +59,8 @@ class MarkdownLinkRulesTest(unittest.TestCase):
             ' [real](resources/docs/worker.md#real-setext)\n'
             '[stripped](resources/docs/worker.md#qué-documentar-en-docs) [phantom](resources/docs/worker.md#a-paragraph)\n\n'
             '[linked](resources/docs/worker.md#run-it) [leaked](resources/docs/worker.md#runguidemd-it)\n\n'
-            '- one `open\n- [items](#gone) apart\n- two` close\n')
+            '- one `open\n- [items](#gone) apart\n- two` close\n\n'
+            '## A `heading\n[after](#gone) it`\n\n> A quote `with\n> [example](#gone)` inside\n')
         found = [(Path(path).relative_to(self.root).as_posix(), line)
                  for path, line, _ in repository.link_anchors_resolve(self.context)]
-        self.assertEqual(found, [('AGENTS.md', 7), ('AGENTS.md', 13), ('AGENTS.md', 13), ('AGENTS.md', 15), ('AGENTS.md', 18)])
+        self.assertEqual(found, [('AGENTS.md', 7), ('AGENTS.md', 13), ('AGENTS.md', 13), ('AGENTS.md', 15), ('AGENTS.md', 18), ('AGENTS.md', 22)])

@@ -30,7 +30,8 @@ A. Authority follows dispatch:
 - the factory orchestrator retires the ticket orchestrators it dispatched.
 
 Holding the authority is not a reason to use it. Whether to retire is not re-derived by the coordinator. The factory already classifies a writer: the continuity action says what its observation allows, and the execution state says whether authority is still open. The guide maps each pair of reports to one step, and anything outside that map is held and reported. In particular:
-- A published outcome is accepted, never settled as rejected. Its execution is retired first only while it is still open and its writer is proven gone; an unfinished terminal decision is replayed, never replaced.
+- The map decides only whether to close an execution. A published original is then judged as any other: satisfactory work is accepted, and incomplete author work can still be rejected before acceptance. An execution is retired only while it is still open and its writer is proven gone. An unfinished terminal decision is held, and replayed only by the coordinator that holds its exact inputs.
+- A claim whose wake or continuation is not observed is held, never reprompted.
 - `reconcile_publication` asks for investigation. An idle host is recorded before its prompt is sent, so a Claude Code stop counts as final only after the transcript confirms the turn ended with nothing pending, published or changed.
 - A ticket orchestrator without a published outcome is never retired. It is resumed on its pin, because upgrade inspection accepts only an active execution and retirement is terminal.
 

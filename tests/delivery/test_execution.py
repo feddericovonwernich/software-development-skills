@@ -254,7 +254,26 @@ class ExecutionTest(ExecutionFixture):
         self.cli(*retire, status=1, violation='execution_held')
         StructuredHerdr.observe(self)
         self.cli(*retire)
+        # A coordinator that stops here and starts again finds the retired, unsettled claim.
+        worker, = self.cli('continuity', 'delivery', self.record)['workers']
+        self.assertEqual((worker['action'], worker['publication'], worker['execution_state']),
+                         ('reconcile_publication', 'partial', 'retired'))
         self.cli(*settle, '--digest', '0' * 64, status=1)
         settled = self.cli(*settle, '--digest', digest(receipt))
         self.assertTrue(Path(settled['settlement']).exists())
         self.assertTrue(receipt.exists())
+
+    def test_a_reservation_that_never_activated_is_retired_before_its_claim_is_settled(self):
+        # Recovery guide, retirement authority: a `reserved` execution without a launch host.
+        from support.continuity import StructuredHerdr
+        self.worker(activate=False)
+        launch = self.cli(*self.reserve)
+        StructuredHerdr.install_snapshot(self)
+        StructuredHerdr.observe(self)
+        self.assertEqual(self.cli('execution', 'inspect', self.dispatch)['state'], 'reserved')
+        settle = ('dispatch', 'settle', self.dispatch, '--authorized', '--writer-inactive', '--reason', 'Never activated')
+        self.cli(*settle, status=1, violation='execution_held')
+        self.cli(*settle, '--never-launched', status=1)
+        self.cli('execution', 'retire', self.dispatch, '--execution-id', launch['execution_id'], '--generation', '1',
+                 '--authorized', '--writer-inactive', '--reason', 'Stopped before startup')
+        self.assertTrue(Path(self.cli(*settle)['settlement']).exists())
