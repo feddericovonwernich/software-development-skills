@@ -8,7 +8,7 @@ import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@open
 import factory from '../index';
 import { agentName } from './records';
 import { acquireSchedule, idleAgent, layoutProcess, removeScratch, setupLayout, writeTicketDispatch } from './launch-fixture.test';
-import { ticketOrchestrator, worker } from '../../../../resources/factory-models.json';
+import { reviewerB, ticketOrchestrator, worker } from '../../../../resources/factory-models.json';
 
 test('concurrent projects can use the same writer without sharing a live Herdr name', () => {
   const writer = 'a'.repeat(32);
@@ -26,7 +26,7 @@ test.each([
   ['herdr_ticket_spawn', false, ticketOrchestrator, undefined, undefined],
   ['herdr_ticket_spawn', true, ticketOrchestrator, undefined, undefined],
   ['herdr_spawn', false, worker, undefined, undefined],
-  ['herdr_spawn', false, worker, 'review', undefined],
+  ['herdr_spawn', false, reviewerB, 'review', undefined],
   ['herdr_ticket_spawn', false, ticketOrchestrator, undefined, { field: 'orchestrator', value: 'other-worker' }],
   ['herdr_ticket_spawn', false, ticketOrchestrator, undefined, { field: 'assignment', value: 'a'.repeat(97) }],
   ['herdr_ticket_spawn', false, ticketOrchestrator, undefined, { field: 'run', value: 'b'.repeat(32) }],

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { checkModel, modelId } from './launch';
+import { checkModel, checkTicketModel, modelId } from './launch';
 import { reviewerA, retryUpgradeModel } from '../../../../resources/factory-models.json';
 
 // ADR-034: a reserved upgrade may be a Claude Code id; the launch accepts it and refuses only a conflicting request.
@@ -11,4 +11,21 @@ test('a reserved model on either harness launches, and a conflicting request is 
   await checkModel(reviewerA.model, 'reviewerA');
   await expect(checkModel(reviewerA.model, 'reviewerA', retryUpgradeModel.claude)).rejects.toThrow('factory routing');
   await expect(checkModel(undefined, 'reviewerA', 'opus')).rejects.toThrow('Invalid reserved model id');
+});
+
+// ADR-034: only a replacement the factory upgrades may run the upgrade target of the ticket seat's harness.
+test('a ticket orchestrator runs its seat model, or its harness upgrade target on a replacement', async () => {
+  const below = { ticketOrchestrator: 'openai-codex/gpt-6-luna',
+    retryUpgradeModel: { omp: 'openai-codex/gpt-6.2-sol', claude: 'claude-opus-5-5' } };
+  await checkTicketModel(undefined, '1', below);
+  await checkTicketModel('openai-codex/gpt-6-luna', '1', below);
+  await expect(checkTicketModel('openai-codex/gpt-6.2-sol', '1', below)).rejects.toThrow('factory routing');
+  await checkTicketModel('openai-codex/gpt-6.2-sol', '2', below);
+  for (const model of ['claude-opus-5-5', 'openai-codex/gpt-6.3-astra']) {
+    await expect(checkTicketModel(model, '2', below)).rejects.toThrow('factory routing');
+  }
+  // One upgrade id is the target only of the harness that runs it.
+  const claude = { ticketOrchestrator: { harness: 'claude', model: 'claude-sonnet-5-5' }, retryUpgradeModel: 'openai-codex/gpt-6.2-sol' };
+  await expect(checkTicketModel('openai-codex/gpt-6.2-sol', '2', claude)).rejects.toThrow('factory routing');
+  await checkTicketModel('claude-opus-5-5', '2', { ...claude, retryUpgradeModel: { claude: 'claude-opus-5-5' } });
 });

@@ -48,14 +48,15 @@ def lane(seat, *, harness=None, model=None):
     if harness is not None and harness not in runtime.HARNESSES:
         raise Failure('runtime_identity', f'Unknown agent harness: {harness}')
     name = harness or configured
+    if name != configured:
+        # With or without an explicit model: a seat moved to another harness never relaunches on the old one.
+        raise Failure('runtime_identity', f'{seat} runs on {configured} in bin/factory-models.json, not on {name}; '
+                                          f'a session recorded on {name} resumes only while its seat runs there')
     if model is not None:
         try:
             runtime.seat_lane({'harness': name, 'model': model})
         except ValueError as exc:
             raise Failure('runtime_identity', f'Model {model} cannot run on {name} for {seat}') from exc
-    elif name != configured:
-        raise Failure('runtime_identity', f'{seat} runs on {configured} in bin/factory-models.json, not on {name}; '
-                                          f'a session recorded on {name} resumes only while its seat runs there')
     return dict(seat=seat, harness=name, model=model or mapped)
 
 

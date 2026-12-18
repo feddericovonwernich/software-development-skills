@@ -34,6 +34,23 @@ export async function checkModel(requested: string | undefined, seat: string, re
   if (requested !== expected) throw new Error('Model conflicts with factory routing. Omit model; the factory selects the configured seat or reserved upgrade.');
 }
 
+// A ticket orchestrator's model: its seat's model or, only for a replacement attempt the factory upgrades, the upgrade
+// target of the harness its seat runs on (retryUpgradeModel, ADR-034). Checked before any claim, split or handover.
+export async function checkTicketModel(requested: string | undefined, attempt: string, installed?: Record<string, any>) {
+  if (requested === undefined) return;
+  const map = installed ?? await Bun.file(models).json();
+  const seat = map.ticketOrchestrator;
+  const configured = typeof seat === 'string' ? seat : seat?.model;
+  const harness = typeof seat === 'string' ? 'omp' : seat?.harness;
+  const upgrades = map.retryUpgradeModel;
+  const target = typeof upgrades === 'string'
+    ? ((upgrades.startsWith('claude-') ? 'claude' : 'omp') === harness ? upgrades : undefined)
+    : upgrades?.[harness];
+  if (requested === configured || (attempt !== '1' && requested === target)) return;
+  throw new Error('Model conflicts with factory routing. Omit model, or for an upgraded replacement name the upgrade ' +
+    'target of the ticket orchestrator\'s harness.');
+}
+
 export function prompt(dispatch: string): string {
   return `Read and follow the dispatch file ${dispatch}. Reply only with its assigned outcome path and status.`;
 }

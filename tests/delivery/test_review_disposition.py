@@ -98,11 +98,17 @@ class SeatBoundUpgradeTest(_Reviews):
             self.retry(REVIEW, 'reader-3', 3, 'retained', *reserve, '--seat', seat, status=2)
         self.assertEqual(self.ledger(), before)
         self.retry(REVIEW, 'reader-3', 3, 'retained', *reserve)
+        # The status directs the reserved seat's exact dispatch, not the missing contextual seat.
+        self.assertEqual(self.status()['next']['command'][:10], [
+            'dispatch', 'prepare', str(self.review), 'fresh-b', '--prerequisite', REVIEW, '--assignment', 'reader-3',
+            '--attempt', '3'])
         # Another seat's dispatch cannot spend the reservation.
         self.factory('dispatch', 'prepare', self.review, 'contextual-a', '--assignment', 'reader-3', '--attempt', '3',
                      '--writer', 'critic', '--body', self.body, '--prerequisite', REVIEW,
                      status=1, violation='retry_held')
         reviewer = self.prepare(self.review, 'fresh-b', 'reader', 3)
+        self.assertEqual((self.status()['next']['action'], self.status()['next']['command']),
+                         ('launch', ['dispatch', 'inspect', reviewer['dispatch']]))
         self.assertEqual(self.factory('dispatch', 'inspect', reviewer['dispatch'])['model'], UPGRADE)
         self.factory('dispatch', 'reserve', reviewer['dispatch'], '--digest', reviewer['sha256'])
         self.factory('dispatch', 'settle', reviewer['dispatch'], '--authorized', '--writer-inactive',

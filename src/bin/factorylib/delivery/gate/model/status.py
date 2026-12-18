@@ -4,7 +4,7 @@ GateRound owns the answer. The facts come from its round ledger, the seats' acce
 approval (ADR-011), the staged proof preflight (ADR-018), the contextual route (ADR-019) and the retry budget
 of the prerequisite its reviewers are dispatched under. A command gathers them; every surface asks this.
 """
-from ...assignment import REVIEW_SEATS
+from ...assignment import REVIEW_SEATS, lane_seat
 from .dispositions import rejection_route
 
 # What a reviewer decides now, and what belongs to a later decision, by gate.
@@ -79,6 +79,34 @@ def _missing(facts):
             if facts['seats'].get(role, {}).get('state', 'absent') in ('absent', 'settled')]
 
 
+def _reserved(facts):
+    """The step a pending retry reservation needs first, or None (ADR-034).
+
+    A reservation binds its seat: prepare that seat's missing role with the reserved assignment and attempt, then
+    launch its prepared dispatch, before any other seat, whose dispatch the budget would hold.
+    """
+    retry = facts.get('retry') or {}
+    pending = retry.get('pending')
+    if not pending or retry.get('unknown') or not pending.get('seat'):
+        return None
+    roles = [role for role in sorted(REVIEW_SEATS[facts['mode']]) if lane_seat(facts['gate'], role) == pending['seat']]
+    if 'dispatch' not in pending:
+        role = next((role for role in _missing(facts) if role in roles), None)
+        if role is None:
+            return None
+        return _next('prepare', 'coordinator', f"Prepare {role} on this round: the reserved retry is for its seat "
+                     f"{pending['seat']}.", ['dispatch', 'prepare', facts['round'], role,
+                                             '--prerequisite', facts['prerequisite'], '--assignment',
+                                             pending['assignment'], '--attempt', str(pending['attempt']),
+                                             '--writer', 'WRITER', '--body', 'BODY'])
+    for role in roles:
+        seat = facts['seats'].get(role, {})
+        if seat.get('dispatch') == pending['dispatch'] and seat.get('state') == 'prepared':
+            return _next('launch', 'coordinator', f'Launch the prepared {role} dispatch the reserved retry is bound to.',
+                         ['dispatch', 'inspect', pending['dispatch']])
+    return None
+
+
 def _rejected(facts):
     return [role for role, seat in sorted(facts['seats'].items())
             if seat.get('state') == 'accepted' and seat.get('verdict') in ('REQUEST_CHANGES', 'BLOCKED')]
@@ -135,6 +163,8 @@ def review_status(facts):
                      f'The staged proof is incomplete ({fields}); no review can approve this binding.',
                      ['round', 'create', record, facts['gate'], str(facts['number'] + 1), '--scope', facts['scope']]
                      if finding['remedy'] == 'rebind' else None)
+    elif _reserved(facts):
+        step = _reserved(facts)
     elif facts.get('route'):
         route = facts['route']
         actor = 'owner' if route['action'] == 'request_decision' else 'coordinator'

@@ -265,6 +265,10 @@ def series_facts(opened, target, entries, *, active=False, groups=None, approval
             raise Failure('review_held', 'Missing original contextual binding')
         previous = dict(restart_from=str(path), preceding_reservation_digest=reservation,
                         predecessor_name=item['writer'], previous_dispatch=dispatch, host_start=str(start))
+        # The retry model the reviewer was launched or continued with: a continuation keeps it (ADR-034).
+        launch_model = read_dispatch(Path(dispatch), raw=_read(Path(dispatch)))[0].get('model')
+        if launch_model:
+            previous['launch_model'] = launch_model
         if host is None:
             previous['unstarted'] = True
         else:
@@ -337,15 +341,9 @@ def _decide(opened, target, facts):
                            assignment=facts['assignment'], invalid=invalid)
 
 
-def _own_model(target):
-    """The model the contextual seat of target's gate runs without a retry model: a continuation keeps it."""
-    from . import _lanes
-    return _lanes.lane(lane_seat(target['gate'], 'contextual-a'))['model']
-
-
 def _series(opened, target, entries, *, active=False, approvals=None):
     facts = series_facts(opened, target, entries, active=active, approvals=approvals)
-    return _decide(opened, dict(target, active=active, own_model=_own_model(target)), facts)
+    return _decide(opened, dict(target, active=active), facts)
 
 
 def next_route(opened, brief, fields):
@@ -461,8 +459,7 @@ def admit_preparation(opened, brief, fields, args):
     model = reserved_model(retry_state(Path(opened['delivery_root']), args.prerequisite),
                            lane_seat(fields['gate'], args.role))
     held = impossible_contextual(_facts(facts), dict(writer=args.writer, round=fields['round'],
-                                                     assignment=args.assignment, model=model,
-                                                     own_model=_own_model(fields)))
+                                                     assignment=args.assignment, model=model))
     if held:
         raise Failure(held['cause'], f"{held['reason']} (required action: {held['required_action']})")
 

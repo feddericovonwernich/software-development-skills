@@ -69,7 +69,8 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
         return original
 
     def predecessor(self, *, managed=True, live=False, finish=True, prior_boot=False, journal=False,
-                    other_namespace=False, reused=False, attest_producer=False, offline=False, unstarted=False):
+                    other_namespace=False, reused=False, attest_producer=False, offline=False, unstarted=False,
+                    retained=None):
         if journal:
             self._journal()
         else:
@@ -84,8 +85,19 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
             self._handover()
         if offline:
             self.publish(self.review, 'contextual-a', self.evidence, writer='offline', reserve=True, verdict='REQUEST_CHANGES')
+        options = ()
+        if retained:
+            # Launch the original on a retry model: two stalls, then Reviewer A's seat retains `retained` (ADR-034).
+            for n in (1, 2):
+                self.factory('retry', 'record', self.record, 'review', '--assignment', f'prior-{n}', '--attempt', str(n),
+                             '--disposition', 'stalled')
+            self.factory('retry', 'record', self.record, 'review', '--assignment', 'review-first', '--attempt', '1',
+                         '--disposition', 'retained', '--model', retained, '--prior-model', retained,
+                         '--seat', 'architectureReviewerA', '--authorizer', 'owner', '--policy', 'approved',
+                         '--reason', 'Two stalls', '--expected', 'A verdict')
+            options = ('--prerequisite', 'review')
         prior = self.factory('dispatch', 'prepare', self.review, 'contextual-a', '--assignment', 'review-first',
-                             '--writer', 'context', '--attempt', '2' if offline else '1', '--body', self.body)
+                             '--writer', 'context', '--attempt', '2' if offline else '1', '--body', self.body, *options)
         dispatch = prior['dispatch']
         first = self.factory('review', 'resolve', dispatch)
         self.assertEqual(first['action'], 'start', first)
@@ -153,7 +165,16 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
         self.factory('handoff', 'accept', self.review, launch['assignment_id'], launch['attempt'],
                      '--writer', launch['name'], '--digest', verdict['sha256'])
 
-    def successor(self, writer='successor'):
+    def successor(self, writer='successor', *options, attempt='1', **expected):
+        if not hasattr(self, 'new_review'):
+            self._successor_round()
+        prepared = self.factory('dispatch', 'prepare', self.new_review, 'contextual-a', '--assignment', 'review-again',
+                                '--writer', writer, '--attempt', attempt, '--body', self.body, *options, **expected)
+        if not expected:
+            self.current = prepared
+        return prepared
+
+    def _successor_round(self):
         inputs = json.loads(Path(metadata(self.review)['manifest']).read_bytes())
         originals = [self.delivery / item['path'] for item in inputs.pop('producers')]
         source = self.root / 'corrected.md'
@@ -162,9 +183,6 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
         captured = self.factory('evidence', 'capture', self.record, source, dest)
         inputs.update(technical_artifact=captured['path'], artifact=[{k: captured[k] for k in ('path', 'sha256')}])
         self.new_review = self.bound_review('architecture', 'ticket', 4, 'full', inputs, originals)
-        self.current = self.factory('dispatch', 'prepare', self.new_review, 'contextual-a', '--assignment', 'review-again',
-                                    '--writer', writer, '--attempt', '1', '--body', self.body)
-        return self.current
 
     def resolve(self, action):
         decision = self.factory('review', 'resolve', self.current['dispatch'])

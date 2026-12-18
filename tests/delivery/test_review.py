@@ -60,6 +60,42 @@ class ReviewTest(ReviewFixture):
         self.reserve(before, status=1)
         self.reserve(decision)
 
+    def test_a_live_reviewer_continues_only_on_its_launch_model(self):
+        # ADR-034: a capability reservation for Reviewer A's seat would change the live original's model. Preparing
+        # refuses it before anything is recorded; withdrawing it returns the slot, and the original continues.
+        self.predecessor(live=True)
+        retry = lambda n, disposition, *fields, **expected: self.factory(
+            'retry', 'record', self.record, 'review', '--assignment', 'review-again', '--attempt', str(n),
+            '--disposition', disposition, *fields, **expected)
+        for n in (1, 2):
+            self.factory('retry', 'record', self.record, 'review', '--assignment', f'prior-{n}', '--attempt', str(n),
+                         '--disposition', 'stalled')
+        opus = 'claude-opus-5-5'
+        retry(3, 'retained', '--model', opus, '--prior-model', opus, '--seat', 'architectureReviewerA',
+              '--authorizer', 'owner', '--policy', 'approved', '--reason', 'Two stalls', '--expected', 'A verdict')
+        ledger = sorted((self.delivery / 'retries/review').iterdir())
+        self.successor('context', '--prerequisite', 'review', attempt='3', status=1, violation='model_mismatch')
+        self.assertEqual(sorted((self.delivery / 'retries/review').iterdir()), ledger)
+        retry(3, 'withdrawn', '--reason', 'The live original continues on its own model')
+        state = self.factory('retry', 'inspect', self.record, 'review')
+        self.assertEqual((state['upgradesUsed'], state['retainedModel'], state['held']), (0, None, False))
+        retry(4, 'strategy', '--reason', 'Narrow the review to AC1', '--expected', 'A verdict on AC1')
+        self.successor('context', '--prerequisite', 'review', attempt='4')
+        self.resolve('continue')
+
+    def test_a_reviewer_launched_on_a_retry_model_continues_on_it(self):
+        opus = 'claude-opus-5-5'
+        self.predecessor(live=True, retained=opus)
+        self.assertEqual(self.launch['model'], opus)
+        self.factory('retry', 'record', self.record, 'review', '--assignment', 'review-first', '--attempt', '1',
+                     '--disposition', 'resolved', '--actual-model', opus, '--reason', 'Verdict accepted')
+        self.factory('retry', 'record', self.record, 'review', '--assignment', 'review-again', '--attempt', '1',
+                     '--disposition', 'strategy', '--reason', 'Re-review the correction', '--expected', 'A verdict')
+        # The seat keeps its retained model, which is the one the original runs: the original continues on it.
+        self.successor('context', '--prerequisite', 'review')
+        self.assertEqual(self.factory('dispatch', 'inspect', self.current['dispatch'])['model'], opus)
+        self.resolve('continue')
+
     def test_vf092(self):
         self.predecessor(live=True)
         self.successor(writer='context')

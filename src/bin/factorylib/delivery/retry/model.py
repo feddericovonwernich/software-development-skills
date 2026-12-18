@@ -5,7 +5,7 @@ from ...core import Failure
 from ..assignment import REVIEW_LANES
 
 STALL_LIMIT = 2
-DISPOSITIONS = ("stalled", "resolved", "upgraded", "retained", "unknown", "strategy")
+DISPOSITIONS = ("stalled", "resolved", "upgraded", "retained", "unknown", "strategy", "withdrawn")
 # An exact model id: OMP's `provider/model`, or a Claude Code id (runtime/_claude.MODEL; ADR-034).
 MODEL_ID = re.compile(r'[a-zA-Z0-9_.-]+/[^\s\x00-\x1f\x7f\ufeff]+|claude-[a-z0-9]+(?:[-.][a-z0-9]+)*')
 
@@ -25,8 +25,9 @@ def budget(records, configured_model):
     upgrades = historical_strategies = 0
     current = 1
     retained = retained_seat = pending = reservation = None
-    # The model the pending reservation's preparation bound, as a 1-tuple, when that preparation records it (ADR-034).
-    prepared_model = None
+    before = None, None  # retained and retained_seat before the pending capability reservation
+    # The seat and model the pending attempt's preparation bound, when that preparation records them (ADR-034).
+    prepared = None
     legacy = True
     settled = set()
     for item in records:
@@ -50,6 +51,7 @@ def budget(records, configured_model):
             if disposition == "retained" and not _retains(item, current, retained, retained_seat):
                 raise Failure("upgrade_not_allowed", "Only retain the verified model after an approved reset, "
                                                      "or the upgrade target the lane already runs")
+            before = retained, retained_seat
             retained, retained_seat = item.get("model"), item.get("seat")
             if not isinstance(retained, str) or not MODEL_ID.fullmatch(retained):
                 raise Failure("invalid_model", "Upgrade history must bind an exact model id")
@@ -57,6 +59,17 @@ def budget(records, configured_model):
             upgrades += 1
             historical_upgrades += disposition == "upgraded"
             pending = reservation = item
+        elif disposition == "withdrawn":
+            # A capability reservation no dispatch has taken gives its slot back (ADR-034), for one the lane that
+            # must run next can use: a live contextual reviewer continues only on the model it was launched with.
+            if not (pending and pending["disposition"] in ("upgraded", "retained") and "dispatch" not in pending):
+                raise Failure("retry_duplicate", "Only a capability reservation no dispatch has taken can be withdrawn")
+            incident_upgrades -= 1
+            upgrades -= 1
+            historical_upgrades -= pending["disposition"] == "upgraded"
+            retained, retained_seat = before
+            settled.add(key)
+            pending = reservation = prepared = None
         elif disposition == "strategy":
             if not all(isinstance(item.get(key), str) and item[key].strip() for key in ("reason", "expected")):
                 raise Failure("strategy_fields_required", "Record the materially different action and its expected result")
@@ -73,7 +86,7 @@ def budget(records, configured_model):
             else:
                 raise Failure("retry_duplicate", "Retry was not reserved or is already dispatched")
             if "seat" in item:
-                prepared_model = (item.get("model"),)
+                prepared = {"seat": item["seat"], "model": item.get("model")}
         elif disposition == "unknown":
             if pending and pending["disposition"] == "unknown":
                 raise Failure("retry_duplicate", "Ambiguity already recorded")
@@ -81,8 +94,8 @@ def budget(records, configured_model):
         else:
             # A settlement reports the model its preparation bound (ADR-034); one prepared before preparations
             # recorded it reports the retained model.
-            if prepared_model is not None:
-                required = prepared_model[0]
+            if prepared is not None:
+                required = prepared["model"]
             else:
                 required = retained if reservation and reservation.get("seat") in (None, retained_seat) else None
             if not legacy and reservation and required:
@@ -99,7 +112,7 @@ def budget(records, configured_model):
             else:
                 stalls = incident_upgrades = 0
             settled.add(key)
-            pending = reservation = prepared_model = None
+            pending = reservation = prepared = None
 
     unknown = bool(pending and pending["disposition"] == "unknown")
     halted = round_stalls >= STALL_LIMIT
@@ -122,16 +135,19 @@ def budget(records, configured_model):
             "consecutiveStalls": stalls, "upgradesUsed": upgrades, "unknown": unknown,
             "haltEquivalent": halted, "held": bool(pending), "pending": pending,
             "historicalUpgrades": historical_upgrades, "totalStalls": total_stalls, "strategiesUsed": strategies,
-            "retainedModel": retained, "retainedSeat": retained_seat, "actions": actions, "exhausted": exhausted}
+            "retainedModel": retained, "retainedSeat": retained_seat, "preparedBinding": prepared,
+            "actions": actions, "exhausted": exhausted}
 
 
 def _retains(item, current, retained, retained_seat):
     """Whether a `retained` record keeps a model it may: the model retained from an earlier round for its seat, or
-    the model its lane already ran. A record without a seat (before ADR-034) retains only after a reset."""
+    the model its lane ran, which `retry record` verified when it recorded it (after a reservation without a seat,
+    whether that model reached the seat depended on its harness then). A record without a seat (before ADR-034)
+    retains only after a reset."""
     seat = item.get("seat")
     if seat is None:
         return current > 1 and bool(retained) and item.get("model") == retained
-    if current > 1 and retained and retained_seat in (None, seat):
+    if current > 1 and retained and retained_seat == seat:
         return item.get("model") == retained
     return item.get("model") == item.get("prior_model")
 
@@ -141,7 +157,13 @@ def seat_model(state, seat, runs_on):
 
     A capability reservation binds its seat (ADR-034), so its model never reaches another seat's lane. One recorded
     before seats were bound reaches every seat whose harness runs it: runs_on(seat, model) says whether it does.
+    While an attempt is prepared, its seat runs the model the preparation bound.
     """
+    binding = state.get("preparedBinding")
+    if binding is not None and binding["seat"] == seat:
+        # The prepared attempt keeps the model its preparation bound, whatever the map says now: an interrupted
+        # preparation resumes with it, and the launch checks it against the seat's lane.
+        return binding["model"]
     model = state["retainedModel"]
     if not model:
         return None
@@ -239,7 +261,7 @@ def check_registered(fields, registrations, dispatched):
     mine = [item for item in registrations if item["prerequisite"] == fields["prerequisite"]]
     if registrations and not mine:
         raise Failure("retry_unregistered", "The attempt is dispatched under another prerequisite")
-    if not mine and dispatched and fields["disposition"] not in RESERVATIONS:
+    if not mine and dispatched and fields["disposition"] not in (*RESERVATIONS, "withdrawn"):
         raise Failure("retry_unregistered", "Record retries only for an attempt dispatched under this prerequisite")
     if fields["disposition"] == "stalled" and any(item["role"] in REVIEW_LANES and item["accepted"] for item in mine):
         raise Failure("review_not_stall", "A rejected review is not a stall: record the disposition of its verdict "
@@ -256,6 +278,8 @@ def check_record_request(attempt, disposition, reason, expected, authorizer, mod
     """
     if attempt < 1:
         raise Failure("invalid_attempt", "Attempt must be positive")
+    if disposition == "withdrawn" and not reason:
+        raise Failure("strategy_fields_required", "Record why the reservation is withdrawn")
     if disposition in ("upgraded", "retained"):
         if not (reason and expected and all(value and value.strip() for value in
                                            (authorizer, model, prior_model, policy, seat))):

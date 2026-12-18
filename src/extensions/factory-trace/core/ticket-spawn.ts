@@ -9,7 +9,7 @@ import { executionCommand, reservedExecution } from './execution';
 import type { Host } from './host';
 import { createDelivery, nonDefault, promptAgent, splitDelivery, startAgent } from './runtime';
 import { components, launchClaim } from './vocabulary';
-import { assignmentEnv, checkModel, detail, harnessEnv, layout, modelArg, modelId, observeLaunch, prompt, quote, reviewPath, skill,
+import { assignmentEnv, checkTicketModel, detail, harnessEnv, layout, modelArg, modelId, observeLaunch, prompt, quote, reviewPath, skill,
   ticketCommand, wrapper, type LayoutNavigation } from './launch';
 import { parentTrace } from './tracing';
 
@@ -42,9 +42,9 @@ export function installTicketSpawn(host: Host) {
       const identifiers = [request.workspace, request.pane, request.worktree];
       if (identifiers.some(value => value !== undefined) && identifiers.some(value => !value)) throw new Error('Retry requires workspace, pane and worktree together');
       const attempt = request.attempt ?? '1';
-      // No retry reserves a model for the ticket orchestrator: a replacement runs its seat's model too, checked
+      // A replacement the factory upgrades may run the upgrade target of the seat's harness; anything else is refused
       // before any claim, split or handover (ADR-034).
-      await checkModel(request.model, 'ticketOrchestrator');
+      await checkTicketModel(request.model, attempt);
       return observeLaunch({ 'ticket.id': request.ticket, attempt: Number(attempt) }, async prompting => {
         const traceparent = parentTrace();
         const run = process.env.SOFTWARE_FACTORY_RUN_ID!;

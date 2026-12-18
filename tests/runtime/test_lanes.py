@@ -60,6 +60,9 @@ class LaneTest(unittest.TestCase):
         self.assertIn('runs on claude in bin/factory-models.json, not on omp',
                       self.refused(MAP, 'factoryOrchestrator', harness='omp'))
         self.assertIn('Unknown agent harness', self.refused(MAP, 'worker', harness='codex'))
+        # A moved seat never resumes on its old harness, even with an explicit model of that harness (ADR-034).
+        self.assertIn('resumes only while its seat runs there',
+                      self.refused(MAP, 'factoryOrchestrator', harness='omp', model='openai-codex/gpt-6.2-sol'))
 
     def test_an_explicit_model_must_run_on_the_lane_s_harness(self):
         upgrade = 'openai-codex/gpt-6.2-sol'

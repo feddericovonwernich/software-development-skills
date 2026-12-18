@@ -41,7 +41,7 @@ Refuse at prepare what no route admits. GateRound owns the rule in `delivery/gat
   - `writer_mismatch` (`replace`): a used writer that is not the original, or the original when it can only be replaced.
   - `round_order` (`open_round`): the original writer in a round no later than its last.
   - `assignment_reused` (`open_round`): the original writer with its last assignment id.
-  - `model_mismatch` (`continue`): the original writer on a retry model.
+  - `model_mismatch` (`withdraw` since ADR-034): the original writer on another retry model than the one it was launched with.
 
   A fresh writer is never refused here, because a replacement may admit it.
 - `admit_contextual` holds with the same causes and a `required_action`. `host_invalidated` (`reconcile_host`) is the only cause that asks to reconcile a host.
