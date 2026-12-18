@@ -150,6 +150,7 @@ def agent_skills_discoverable(context):
 # An inline link or image destination, optionally in angle brackets and followed by a title.
 LINK = re.compile(r'\]\(\s*<?([^)\s>]+)>?(?:\s+(?:"[^"]*"|\'[^\']*\'|\([^)]*\)))?\s*\)')
 FENCE = re.compile(r' {0,3}(`{3,}|~{3,})(.*)$')
+BLOCK_START = re.compile(r' {0,3}(?:#{1,6}(?:\s|$)|[-*+][ \t]|\d+[.)][ \t]|>)')
 CODE_SPAN = re.compile(r'(`+)(?!`)(?:.|\n)+?(?<!`)\1(?!`)')
 # Dot-folders that hold documentation; the rest hold tool state and local evidence.
 DOCUMENTED_DOT_FOLDERS = {'.agent', '.github'}
@@ -212,11 +213,12 @@ def _links(path):
             yield paragraph[0][0] + text.count('\n', 0, match.start()), match.group(1)
 
     for number, line in _prose(path):
-        if line.strip():
-            paragraph.append((number, line))
-        elif paragraph:
+        # A code span crosses lines only within one paragraph: a blank line, a heading or a list item ends it.
+        if paragraph and (not line.strip() or BLOCK_START.match(line)):
             yield from flush()
             paragraph = []
+        if line.strip():
+            paragraph.append((number, line))
     if paragraph:
         yield from flush()
 
@@ -233,18 +235,18 @@ def relative_links_resolve(context):
 
 
 def _rendered(text):
-    """A heading's visible text: code spans keep their content literally; outside them links and images keep
-    their text, and emphasis and HTML are dropped."""
-    def markup(part):
-        part = re.sub(r'!?\[([^\]]*)\]\([^)]*\)', r'\1', part)
-        part = re.sub(r'<[^>]+>', '', part)
-        part = part.replace('*', '')
-        return re.sub(r'(?<![^\W_])_+|_+(?![^\W_])', '', part)
-    out, last = [], 0
-    for match in re.finditer(r'(`+)(.+?)\1', text):
-        out += [markup(text[last:match.start()]), match.group(2)]
-        last = match.end()
-    return ''.join(out + [markup(text[last:])])
+    """A heading's visible text: code spans keep their content literally, also inside a link's text;
+    outside them links and images keep their text, and emphasis and HTML are dropped."""
+    spans = []
+
+    def hold(match):
+        spans.append(match.group(2))
+        return f'\0{len(spans) - 1}\0'
+    text = re.sub(r'(`+)(.+?)\1', hold, text)
+    text = re.sub(r'!?\[([^\]]*)\]\([^)]*\)', r'\1', text)
+    text = re.sub(r'<[^>]+>', '', text).replace('*', '')
+    text = re.sub(r'(?<![^\W_])_+|_+(?![^\W_])', '', text)
+    return re.sub(r'\0(\d+)\0', lambda m: spans[int(m.group(1))], text)
 
 
 def anchors(path):

@@ -26,7 +26,7 @@ class ExecutionFixture(unittest.TestCase):
         self.addCleanup(f.doCleanups)
         f.initial_gate = 'final'
         f.setUp()
-        self.cli, self.root, self.round = f.factory, f.root, f.round
+        self.cli, self.root, self.round, self.record = f.factory, f.root, f.round, f.record
         self.body = f.delivery / 'instructions.md'
         self.body.write_text('Report the missing implementation input.\n')
         prepared = self.cli('dispatch', 'prepare', self.round, 'author', '--assignment', 'counts',

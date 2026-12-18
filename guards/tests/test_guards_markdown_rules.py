@@ -52,12 +52,14 @@ class MarkdownLinkRulesTest(unittest.TestCase):
     def test_markdown_blocks_and_literal_code(self):
         (self.root / 'resources/docs/worker.md').write_text(
             '# Qué documentar en `docs/<project>/`\n\n## `__init__` and __bold__\n\nA paragraph\n```\ncode\n```\n---\n\n'
-            'Real setext\n===\n')
+            'Real setext\n===\n\n## [`Run`](guide.md) it\n')
         (self.root / 'AGENTS.md').write_text(
             'Text\n\n    [indented](#gone)\n\n- item\n\n    [listed](#gone)\n\nA span `that crosses\n[a line](#gone)` ends.\n\n'
             '[code](resources/docs/worker.md#qué-documentar-en-docsproject) [init](resources/docs/worker.md#__init__-and-bold)'
             ' [real](resources/docs/worker.md#real-setext)\n'
-            '[stripped](resources/docs/worker.md#qué-documentar-en-docs) [phantom](resources/docs/worker.md#a-paragraph)\n')
+            '[stripped](resources/docs/worker.md#qué-documentar-en-docs) [phantom](resources/docs/worker.md#a-paragraph)\n\n'
+            '[linked](resources/docs/worker.md#run-it) [leaked](resources/docs/worker.md#runguidemd-it)\n\n'
+            '- one `open\n- [items](#gone) apart\n- two` close\n')
         found = [(Path(path).relative_to(self.root).as_posix(), line)
                  for path, line, _ in repository.link_anchors_resolve(self.context)]
-        self.assertEqual(found, [('AGENTS.md', 7), ('AGENTS.md', 13), ('AGENTS.md', 13)])
+        self.assertEqual(found, [('AGENTS.md', 7), ('AGENTS.md', 13), ('AGENTS.md', 13), ('AGENTS.md', 15), ('AGENTS.md', 18)])

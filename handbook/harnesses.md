@@ -15,7 +15,7 @@ Each seat of the model map (`factoryOrchestrator`, `ticketOrchestrator`, `archit
 - a string, an OMP `provider/model`; or
 - an object `{"harness": "omp" | "claude", "model": "<id>"}`. A Claude Code model is an exact id such as `claude-opus-5-5`. Aliases such as `opus` or `haiku` are refused: Claude Code reports the resolved id to the factory, and the startup check compares it with the seat.
 
-The installed map is a managed file. An edit is a local modification, and an update that applies changes stops with "Installed asset has been modified" until the file matches the release again. Neither `update --check` nor a declined startup update looks at it. So, before you customize the map:
+The installed map is a managed file. An edit is a local modification. While the installation is current, `update` and `update --check` verify the installed files and stop with "Installed asset has been modified or removed". When an update is available, `--check` only reports it, and applying it stops at the same error until the file matches the release again. The check at startup never verifies the files. So, before you customize the map:
 
 1. Save the installed file as it is, for example `cp -p .software-factory/bin/factory-models.json ../factory-models.release.json`. Keep your own map in a second copy.
 2. Before each update, put the saved release copy back (with `cp -p`): the updater checks its exact bytes and mode.
