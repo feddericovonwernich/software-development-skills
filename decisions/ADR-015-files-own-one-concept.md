@@ -22,7 +22,7 @@ The model only helps if the next change finds the existing owner of a rule. Agen
 
 - **Leave sizes to review.**
   - Pros: no rule to maintain, and no arbitrary number.
-  - Cons: the oversized files were made under review, by agents following the model. Nothing deterministic stops the next one, and this repository's practice is to encode what review keeps missing ([deterministic-guards](../../deterministic-guards/SKILL.md)).
+  - Cons: the oversized files were made under review, by agents following the model. Nothing deterministic stops the next one, and this repository's practice is to encode what review keeps missing ([deterministic-guards](../.agent/skills/deterministic-guards/SKILL.md)).
 - **A function count or a complexity metric instead of lines.**
   - Pros: closer to what makes a file hard to own.
   - Cons: harder to explain and to game-proof. Function count rewards merging functions. Lines are what an agent pays for in context, and they track the problem here: the long files are exactly the ones that mix concepts.

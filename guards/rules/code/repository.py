@@ -18,6 +18,7 @@ TOP_LEVEL = {
     'CLAUDE.md': 'imports AGENTS.md for Claude Code, which reads only CLAUDE.md',
     'handbook': 'documentation for people installing, operating and checking the factory; never installed. Not '
                 'docs/: installers refuse a source with both docs/ and resources/docs/',
+    'decisions': 'the architecture decision records, for anyone changing the factory; never installed',
 }
 # Code in src/ that installations never receive, with the reason.
 UNSHIPPED_CODE = {'verification': 'the external verifier drives installed factories from a development checkout'}
@@ -299,7 +300,8 @@ def link_anchors_resolve(context):
 
 # The repository's Markdown, where a program is run from its source path (`src/bin/`) or named by its
 # installed one (`.software-factory/bin/`): repository docs and the shipped skills and guides alike.
-REPOSITORY_DOCS = ('AGENTS.md', 'README.md', 'handbook/*.md', '.agent/**/*.md', 'src/**/README.md', 'tests/README.md',
+REPOSITORY_DOCS = ('AGENTS.md', 'README.md', 'handbook/*.md', 'decisions/*.md', '.agent/**/*.md',
+                   'src/**/README.md', 'tests/README.md',
                    'resources/**/*.md')
 PATH_PREFIXES = ('src/', '.software-factory/')
 

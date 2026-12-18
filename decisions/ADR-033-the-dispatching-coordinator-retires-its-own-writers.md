@@ -42,10 +42,10 @@ The scheduling owner keeps the cases where the coordinator knows no more than th
 - legacy writers;
 - writers with uncertain effects.
 
-The rule is stated once, in [Retirement authority](../../../../resources/docs/recovery/writers.md#retirement-authority), and the skills link to it.
+The rule is stated once, in [Retirement authority](../resources/docs/recovery/writers.md#retirement-authority), and the skills link to it.
 
 ## Consequences
 
-- An interrupted worker or ticket orchestrator is recovered without an owner decision, on either harness, and VF-084 needs no owner answer. An upgrade can still need the operator to stop an exact session ([after an upgrade](../../../../resources/docs/recovery/upgrades.md)).
+- An interrupted worker or ticket orchestrator is recovered without an owner decision, on either harness, and VF-084 needs no owner answer. An upgrade can still need the operator to stop an exact session ([after an upgrade](../resources/docs/recovery/upgrades.md)).
 - Who retires is guidance, not enforcement: the CLI checks the execution, the worktree, the state and the host, but not that the caller dispatched the writer. Checking that would be a separate change.
 - A first draft of this rule (review of #162) said to retire once `runtime locate` returned `missing`. That would have refused verified repeated stops and crashed reservations, and allowed retiring an unfinished ticket that should be resumed. The decision above replaces it.
