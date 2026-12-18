@@ -168,6 +168,14 @@ test.each(['missing', 'mismatched', 'matched', 'ambiguous-create'])('standalone 
       await expect(execute('herdr_spawn', { ...fresh, model })).rejects.toThrow('factory routing');
       expect(calls.slice(prior).some(call => call[1] === 'pane' || call[1] === 'agent')).toBe(false);
     }
+    // Only a reviewer names a review mode, which picks a reviewer's seat and harness: an author naming one is
+    // refused with or without a model, before anything is claimed.
+    for (const model of [undefined, 'claude-sonnet-5-5']) {
+      const prior = calls.length;
+      await expect(execute('herdr_spawn', { ...fresh, assignment_role: 'author', role: 'implementation',
+        review_mode: 'independent', ...(model ? { model } : {}) })).rejects.toThrow('Only a reviewer');
+      expect(calls.slice(prior).some(call => call[1] === 'pane' || call[1] === 'agent')).toBe(false);
+    }
     const before = calls.length;
     await execute('herdr_spawn', fresh);
     const freshCalls = calls.slice(before);

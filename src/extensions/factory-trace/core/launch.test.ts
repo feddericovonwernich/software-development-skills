@@ -28,4 +28,8 @@ test('a ticket orchestrator runs its seat model, or its harness upgrade target o
   const claude = { ticketOrchestrator: { harness: 'claude', model: 'claude-sonnet-5-5' }, retryUpgradeModel: 'openai-codex/gpt-6.2-sol' };
   await expect(checkTicketModel('openai-codex/gpt-6.2-sol', '2', claude)).rejects.toThrow('factory routing');
   await checkTicketModel('claude-opus-5-5', '2', { ...claude, retryUpgradeModel: { claude: 'claude-opus-5-5' } });
+  // An OMP provider may start with `claude-`: its provider/model id is still OMP's target.
+  const proxy = { ticketOrchestrator: 'openai-codex/gpt-6-luna', retryUpgradeModel: 'claude-proxy/sol' };
+  await checkTicketModel('claude-proxy/sol', '2', proxy);
+  await expect(checkTicketModel('claude-proxy/sol', '1', proxy)).rejects.toThrow('factory routing');
 });

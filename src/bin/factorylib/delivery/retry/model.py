@@ -82,6 +82,11 @@ def budget(records, configured_model):
             if item.get("verified_progress") is True and not pending and halted and item.get("dispatch"):
                 pending = reservation = item
             elif pending and pending["disposition"] in ("upgraded", "retained", "strategy") and item.get("dispatch"):
+                # A preparation that records its seat binds the reserved seat and, for a capability reservation,
+                # the reserved model, as admit_dispatch checked (ADR-034); older preparations replay as they did.
+                if "seat" in item and (pending.get("seat", item["seat"]) != item["seat"] or (
+                        pending["disposition"] != "strategy" and item.get("model") != pending.get("model"))):
+                    raise Failure("retry_invalid", "A preparation must bind the reserved seat and model")
                 pending = reservation = {**pending, **item}
             else:
                 raise Failure("retry_duplicate", "Retry was not reserved or is already dispatched")

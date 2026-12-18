@@ -82,14 +82,18 @@ def _missing(facts):
 def _reserved(facts):
     """The step a pending retry reservation needs first, or None (ADR-034).
 
-    A reservation binds its seat: prepare that seat's missing role with the reserved assignment and attempt, then
-    launch its prepared dispatch, before any other seat, whose dispatch the budget would hold.
+    A reservation binds its seat. It selects the dispatch, never authorizes it: when it is for the contextual
+    seat, the resolver's route decides. For another seat, prepare that seat's missing role with the reserved
+    assignment and attempt, then follow its dispatch through launch, verdict and acceptance to the retry's
+    settlement, before any other seat, whose dispatch the budget would hold.
     """
     retry = facts.get('retry') or {}
     pending = retry.get('pending')
     if not pending or retry.get('unknown') or not pending.get('seat'):
         return None
     roles = [role for role in sorted(REVIEW_SEATS[facts['mode']]) if lane_seat(facts['gate'], role) == pending['seat']]
+    if not roles or (facts.get('route') and 'contextual-a' in roles):
+        return None
     if 'dispatch' not in pending:
         role = next((role for role in _missing(facts) if role in roles), None)
         if role is None:
@@ -99,12 +103,23 @@ def _reserved(facts):
                                              '--prerequisite', facts['prerequisite'], '--assignment',
                                              pending['assignment'], '--attempt', str(pending['attempt']),
                                              '--writer', 'WRITER', '--body', 'BODY'])
-    for role in roles:
-        seat = facts['seats'].get(role, {})
-        if seat.get('dispatch') == pending['dispatch'] and seat.get('state') == 'prepared':
-            return _next('launch', 'coordinator', f'Launch the prepared {role} dispatch the reserved retry is bound to.',
-                         ['dispatch', 'inspect', pending['dispatch']])
-    return None
+    role = next((role for role in roles if facts['seats'].get(role, {}).get('dispatch') == pending['dispatch']), None)
+    if role is None:
+        return None
+    seat = facts['seats'][role]
+    if seat['state'] == 'prepared':
+        return _next('launch', 'coordinator', f'Launch the prepared {role} dispatch the reserved retry is bound to.',
+                     ['dispatch', 'inspect', pending['dispatch']])
+    if seat['state'] == 'active':
+        return _next('await', 'reviewer', f'Wait for the {role} verdict of the reserved retry.')
+    if seat['state'] == 'submitted':
+        return _next('accept', 'coordinator', f'Verify and accept the submitted {role} verdict.',
+                     ['handoff', 'accept', facts['round'], seat['assignment'], str(seat['attempt'])])
+    # Accepted or settled: the retry stays pending until its settlement is recorded.
+    return _next('settle_retry', 'coordinator', f'Record the settlement of the reserved {role} retry before another '
+                 'reviewer dispatch.', ['retry', 'record', facts['record'], facts['prerequisite'], '--assignment',
+                                       pending['assignment'], '--attempt', str(pending['attempt']),
+                                       '--disposition', 'DISPOSITION'])
 
 
 def _rejected(facts):

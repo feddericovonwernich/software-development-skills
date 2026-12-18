@@ -59,10 +59,11 @@ def _continuation_fault(target, round_number, assignment, model):
     # A continuation keeps the live reviewer and the model it was launched with, as the ledger records it: the retry
     # model of the dispatch it continues, or none. The map's model now is no evidence of either (ADR-034).
     if (target.get('model') or None) != (model or None):
-        return _held('model_mismatch', 'withdraw', f"A continuation runs the model its original reviewer was launched "
-                     f"with ({model or 'its seat model, with no retry model'}), not {target.get('model') or 'none'}. "
-                     'Withdraw the capability reservation that supplies another model (retry record --disposition '
-                     'withdrawn) before preparing, and reserve one the continuation can use, or ask the owner')
+        # Preparation gives a continuation its launch model (ADR-034), so only a dispatch prepared otherwise, such as
+        # before that rule, gets here: it is settled and prepared again, when it takes that model.
+        return _held('model_mismatch', 'continue', f"A continuation runs the model its original reviewer was launched "
+                     f"with ({model or 'none'}), not {target.get('model') or 'none'}: settle this dispatch as never "
+                     'launched and prepare the continuation again')
     return None
 
 
@@ -112,7 +113,9 @@ def admit_contextual(route, target, previous, *, names, round_number, assignment
             held = _held('host_invalidated', 'reconcile_host', 'The original contextual host was invalidated; '
                          'reconcile its host before it receives another assignment')
         else:
-            held = _continuation_fault(target, round_number, assignment, previous.get('launch_model'))
+            original = target['writer'] == previous['predecessor_name']
+            held = _continuation_fault(target, round_number, assignment,
+                                       previous.get('launch_model') if original else target.get('model'))
         if not held and target['writer'] != previous['predecessor_name']:
             held = _held('writer_mismatch', 'continue', 'Settle this dispatch as never launched '
                          'and prepare another attempt with the original contextual writer')

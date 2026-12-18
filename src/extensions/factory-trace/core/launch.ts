@@ -22,6 +22,7 @@ export const modelArg = (model?: string) => model === undefined ? '' : ` ${quote
 // An exact model id on either harness: OMP's `provider/model` or a Claude Code id. The same pattern as the retry
 // ledger's MODEL_ID (delivery/retry/model.py, ADR-034): a reserved upgrade on either harness launches.
 export const modelId = /^(?:[a-zA-Z0-9_.-]+\/[^\s\x00-\x1f\x7f\ufeff]+|claude-[a-z0-9]+(?:[-.][a-z0-9]+)*)$/;
+const claudeId = /^claude-[a-z0-9]+(?:[-.][a-z0-9]+)*$/;
 export const reviewPath = /^\/[^\x00-\x1f\x7f]+$/;
 export const assignmentFields = ['assignment_id', 'gate', 'round', 'assignment_role', 'attempt', 'review_mode', 'review_pair_id', 'workflow_version', 'workflow_mode'] as const;
 
@@ -43,8 +44,9 @@ export async function checkTicketModel(requested: string | undefined, attempt: s
   const configured = typeof seat === 'string' ? seat : seat?.model;
   const harness = typeof seat === 'string' ? 'omp' : seat?.harness;
   const upgrades = map.retryUpgradeModel;
+  // One id is the target of the harness that runs it: a Claude Code id, or OMP's provider/model (runtime.model_harness).
   const target = typeof upgrades === 'string'
-    ? ((upgrades.startsWith('claude-') ? 'claude' : 'omp') === harness ? upgrades : undefined)
+    ? ((claudeId.test(upgrades) ? 'claude' : 'omp') === harness ? upgrades : undefined)
     : upgrades?.[harness];
   if (requested === configured || (attempt !== '1' && requested === target)) return;
   throw new Error('Model conflicts with factory routing. Omit model, or for an upgraded replacement name the upgrade ' +

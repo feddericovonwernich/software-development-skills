@@ -92,11 +92,13 @@ class ContextualSeriesTest(FailureCase):
         self.assertEqual(held(go, writer='w2'), ('writer_mismatch', 'continue'))
         # A continuation keeps the model its original was launched with, as the ledger records it (ADR-034): a
         # reviewer launched on an upgrade continues on it, and nothing else changes its model.
-        self.assertEqual(held(go, model='m'), ('model_mismatch', 'withdraw'))
+        self.assertEqual(held(go, model='m'), ('model_mismatch', 'continue'))
         previous['launch_model'] = 'm'
         self.assertIsNone(held(go, model='m'))
-        self.assertEqual(held(go), ('model_mismatch', 'withdraw'))
-        self.assertEqual(held(go, model='other'), ('model_mismatch', 'withdraw'))
+        self.assertEqual(held(go), ('model_mismatch', 'continue'))
+        self.assertEqual(held(go, model='other'), ('model_mismatch', 'continue'))
+        # A fresh writer under a continuation route is held for its writer, whatever its model.
+        self.assertEqual(held(go, writer='w2', model='other'), ('writer_mismatch', 'continue'))
         del previous['launch_model']
         fresh = dict(action='replace', writer='fresh', reason='gone')
         self.assertEqual(held(fresh), ('writer_mismatch', 'replace'))

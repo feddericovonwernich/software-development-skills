@@ -206,6 +206,13 @@ class RoundQualificationTest(unittest.TestCase):
         capability['prior_model'] = 'local/smaller'
         with self.assertRaisesRegex(ValueError, 'the one the lane ran'):
             reset._recovery(fixture.directory, retained, original)
+        # A reservation withdrawn before any dispatch took it is not the capability the recovery spent.
+        withdrawn = copy.deepcopy(current)
+        records = withdrawn['retry']['records']
+        first = next(i for i, r in enumerate(records) if r['disposition'] == 'upgraded')
+        spare = dict(records[first], assignment='spare', attempt=99)
+        records[first:first] = [spare, dict(spare, disposition='withdrawn', reason='r')]
+        self.assertEqual(reset._recovery(fixture.directory, withdrawn, original)[0], event)
         self.assertEqual(len({f['sha256'] for f in proof['failures']}), 4)
         history = [dict(kind='launch', project=str(fixture.planning), session='owner', pane='w1:p1',
                         session_dir=str(fixture.base), time='t')]

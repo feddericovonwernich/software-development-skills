@@ -75,6 +75,8 @@ class ReviewTest(ReviewFixture):
               '--authorizer', 'owner', '--policy', 'approved', '--reason', 'Two stalls', '--expected', 'A verdict')
         ledger = sorted((self.delivery / 'retries/review').iterdir())
         self.successor('context', '--prerequisite', 'review', attempt='3', status=1, violation='model_mismatch')
+        # Nor can a fresh writer take it while the original must continue: nothing binds the slot.
+        self.successor('critic', '--prerequisite', 'review', attempt='3', status=1, violation='model_mismatch')
         self.assertEqual(sorted((self.delivery / 'retries/review').iterdir()), ledger)
         retry(3, 'withdrawn', '--reason', 'The live original continues on its own model')
         state = self.factory('retry', 'inspect', self.record, 'review')
@@ -93,6 +95,17 @@ class ReviewTest(ReviewFixture):
                      '--disposition', 'strategy', '--reason', 'Re-review the correction', '--expected', 'A verdict')
         # The seat keeps its retained model, which is the one the original runs: the original continues on it.
         self.successor('context', '--prerequisite', 'review')
+        self.assertEqual(self.factory('dispatch', 'inspect', self.current['dispatch'])['model'], opus)
+        self.resolve('continue')
+
+    def test_a_continuation_keeps_its_launch_model_under_another_prerequisite(self):
+        # The original runs the retry model it was launched with under P; a continuation under Q, whose budget
+        # gives no override, still runs it, and its launch and submission agree (ADR-034).
+        opus = 'claude-opus-5-5'
+        self.predecessor(live=True, retained=opus)
+        self.factory('retry', 'record', self.record, 'review', '--assignment', 'review-first', '--attempt', '1',
+                     '--disposition', 'resolved', '--actual-model', opus, '--reason', 'Verdict accepted')
+        self.successor('context', '--prerequisite', 'review-q')
         self.assertEqual(self.factory('dispatch', 'inspect', self.current['dispatch'])['model'], opus)
         self.resolve('continue')
 

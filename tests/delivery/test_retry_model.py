@@ -316,9 +316,21 @@ class SeatModelTest(Refusal, unittest.TestCase):
                            item('prepared', 3, dispatch='d', seat='worker', model=MODEL)], configured)
         self.assertEqual(prepared['preparedBinding'], dict(seat='worker', model=MODEL))
         self.assertEqual(seat_model(prepared, 'worker', lambda seat, model: False), MODEL)
-        unbound = budget([*halted(), item('upgraded', 3, model=MODEL), item('prepared', 3, dispatch='d', seat='worker')],
-                         configured)
+        unbound = budget([*halted(), item('strategy', 3, reason='r', expected='e'),
+                          item('prepared', 3, dispatch='d', seat='worker')], configured)
         self.assertIsNone(seat_model(unbound, 'worker', lambda seat, model: True))
+
+    def test_replay_refuses_a_preparation_that_changes_the_reserved_seat_or_model(self):
+        reserved = [*halted(), item('upgraded', 3, model=MODEL, seat='worker', prior_model='a/b')]
+        for prepared in (dict(seat='worker'), dict(seat='worker', model='a/other'), dict(seat='reviewerB', model=MODEL)):
+            with self.subTest(prepared=prepared):
+                self.refused('retry_invalid', budget, [*reserved, item('prepared', 3, dispatch='d', **prepared)],
+                             configured)
+        budget([*reserved, item('prepared', 3, dispatch='d', seat='worker', model=MODEL)], configured)
+        # A strategy binds no model; preparations from before seats were recorded replay as they did.
+        budget([*halted(), item('strategy', 3, reason='r', expected='e'), item('prepared', 3, dispatch='d', seat='worker')],
+               configured)
+        budget([*halted(), item('upgraded', 3, model=MODEL), item('prepared', 3, dispatch='d')], configured)
 
     def test_a_lane_at_its_upgrade_target_retains_it_in_its_first_round(self):
         state = self.reserve('retained', MODEL, MODEL, 'architecture')
