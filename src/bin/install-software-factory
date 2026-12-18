@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -23,7 +24,15 @@ RUNTIME = {"bin", "deploy", "docs", "extensions", "skills"}
 # Each harness discovers the project's skills in its own directory: OMP lanes in .omp/skills, Claude Code lanes
 # in .claude/skills (ADR-030). The installer links every factory skill into both.
 SKILL_LINKS = (".omp", ".claude")
-GUIDES = {"docs/factory-closure.md", "docs/factory-records.md"}
+# The guides installed under .software-factory/docs/. Installed updaters require every guide listed here in
+# the source they update from, so a guide is never renamed or removed: factory-records.md and
+# factory-closure.md keep their names for updaters older than the split (#163).
+GUIDES = {
+    "docs/README.md", "docs/claude-lane-files.md", "docs/factory-closure.md", "docs/factory-records.md",
+    "docs/factory/scheduling.md", "docs/factory/tickets.md", "docs/process-feedback.md", "docs/recovery/budget.md",
+    "docs/recovery/orphans.md", "docs/recovery/upgrades.md", "docs/recovery/writers.md", "docs/ticket/gates.md",
+    "docs/ticket/objectives.md", "docs/ticket/reviews.md", "docs/ticket/rounds.md", "docs/worker.md",
+}
 POLICIES = {
     "obsidian-vault/docs/PROJECT-DOCS-GUIDE.md",
     "obsidian-vault/tickets-system/OBSIDIAN-USAGE.md",
@@ -205,6 +214,33 @@ def entries(files):
     }
 
 
+def guide_problems(root):
+    """(problem, guide) for each guide of this release the installation lacks: `not_installed` (an older updater
+    knew fewer guides, #163; the next update adds it), `damaged` (managed but gone, a link or changed: restore it)
+    or `collision` (an unmanaged file in its place: an update refuses to overwrite it)."""
+    installed = load_manifest(root)["files"]
+    problems = []
+    for guide in sorted(GUIDES):
+        name = ".software-factory/" + guide
+        path = root / name
+        if name not in installed:
+            if os.path.lexists(path):
+                problems.append(("collision", guide))
+            else:
+                problems.append(("not_installed", guide))
+        elif (path.is_symlink() or not path.is_file()
+              or digest(path.read_bytes()) != installed[name].get("sha256")):
+            problems.append(("damaged", guide))
+    return problems
+
+
+GUIDE_ADVICE = {
+    "not_installed": "not installed yet; run {update} again to install them",
+    "damaged": "deleted or changed; restore them from the installed release before updating",
+    "collision": "unmanaged files sit where they go; move them aside, then run {update}",
+}
+
+
 def factory_identity(root):
     try:
         installed = load_manifest(root)
@@ -368,6 +404,7 @@ def apply(root, files, previous, revision):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("check-guides", help="Fail when a guide this release ships is missing from the installation")
     identity = commands.add_parser("build-id", help="Print the installed runtime bundle identity")
     identity.add_argument("--with-source", action="store_true", help="Also print its verified upstream commit")
     install = commands.add_parser("install")
@@ -379,6 +416,15 @@ def main():
     group.add_argument("--startup", action="store_true")
     update.add_argument("--source")
     args = parser.parse_args()
+    if args.command == "check-guides":
+        problems = guide_problems(Path(__file__).absolute().parent.parent.parent)
+        update = shlex.quote(str(Path(__file__).absolute())) + " update"
+        for kind in GUIDE_ADVICE:
+            guides = [guide for problem, guide in problems if problem == kind]
+            if guides:
+                print("Factory guides " + GUIDE_ADVICE[kind].format(update=update) + ": " + ", ".join(guides),
+                      file=sys.stderr)
+        return 1 if problems else 0
     if args.command == "build-id":
         build, revision = factory_identity(Path(__file__).absolute().parent.parent.parent)
         print(f"{build} {revision}" if args.with_source else build)

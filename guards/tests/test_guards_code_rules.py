@@ -9,6 +9,7 @@ import unittest.mock
 
 from guards import rules
 from guards.rules.code import boundaries, layout, locks, registrations, repository, size, verifier, vocabulary
+from guards.tests.repository_fixture import breaches, repository_copy
 
 SOURCE = rules.ROOT / 'src/bin/factorylib'
 
@@ -95,21 +96,10 @@ class CodeRulesTest(unittest.TestCase):
 
 class RepositoryRulesTest(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.context = rules.Context(root=self.root)
-        (self.root / 'src/bin/factorylib').mkdir(parents=True)
-        for name in ('src/bin/factory', 'src/bin/install-software-factory'):
-            shutil.copy2(rules.ROOT / name, self.root / name)
-        for name in ('src/extensions/factory-trace', 'src/verification', 'resources/skills/software-development',
-                     'resources/deploy', 'resources/obsidian-vault', 'resources/docs', 'tests', 'guards', '.agent/skills'):
-            (self.root / name).mkdir(parents=True)
-        for name in ('resources/factory-models.json', 'README.md', 'AGENTS.md'):
-            (self.root / name).write_text('{}')
-        for guide in ('factory-closure.md', 'factory-records.md'):
-            (self.root / 'resources/docs' / guide).write_text('# Guide\n')
+        repository_copy(self)
 
     def breaches(self, rule):
-        return [Path(path).relative_to(self.root).as_posix() for path, _, _ in rule(self.context)]
+        return breaches(self, rule)
 
     def test_the_repository_follows_every_repository_rule(self):
         for rule in repository.RULES:
@@ -153,20 +143,13 @@ class RepositoryRulesTest(unittest.TestCase):
         (self.root / '.omp/skills/linked').symlink_to('../../.agent/skills/linked')
         (self.root / '.omp/skills/empty').symlink_to('../../.agent/skills/empty')
         (self.root / '.omp/skills/moved').symlink_to('../../resources/skills/moved')
+        (self.root / '.claude/skills').mkdir(parents=True)
+        for name in ('linked', 'unlinked', 'empty'):
+            (self.root / '.claude/skills' / name).symlink_to(f'../../.agent/skills/{name}')
         self.assertEqual(self.breaches(repository.agent_skills_discoverable),
                          ['.agent/skills/empty', '.omp/skills/unlinked', '.omp/skills/moved'])
-
-    def test_relative_links_resolve(self):
-        (self.root / 'AGENTS.md').write_text('See [guide](resources/docs/factory-closure.md#checks), [web](https://x.dev)'
-                                             ' and [anchor](#top).\nThen [old](skills/factory-maintenance/a/SKILL.md).\n')
-        (self.root / '.agent/skills/a').mkdir()
-        (self.root / '.agent/skills/a/SKILL.md').write_text('[up](../../../resources/skills/software-development)'
-                                                            ' [gone](../../software-development/x.md)\n')
-        (self.root / '.sdlc').mkdir()
-        (self.root / '.sdlc/evidence.md').write_text('[local](missing.md)\n')
-        found = [(Path(path).relative_to(self.root).as_posix(), line)
-                 for path, line, _ in repository.relative_links_resolve(self.context)]
-        self.assertEqual(found, [('.agent/skills/a/SKILL.md', 1), ('AGENTS.md', 2)])
+        (self.root / '.claude/skills/linked').unlink()
+        self.assertIn('.claude/skills/linked', self.breaches(repository.agent_skills_discoverable))
 
     def test_programs_by_current_path(self):
         shutil.copy2(rules.ROOT / 'src/bin/factory-verify', self.root / 'src/bin/factory-verify')
@@ -178,7 +161,8 @@ class RepositoryRulesTest(unittest.TestCase):
         (self.root / 'resources/skills/software-development/b.md').write_text('`bin/factory` in an installation\n')
         found = [(Path(path).relative_to(self.root).as_posix(), line)
                  for path, line, _ in repository.programs_by_current_path(self.context)]
-        self.assertEqual(found, [('.agent/skills/a/SKILL.md', 1), ('AGENTS.md', 2), ('AGENTS.md', 2)])
+        self.assertEqual(found, [('.agent/skills/a/SKILL.md', 1), ('AGENTS.md', 2), ('AGENTS.md', 2),
+                                 ('resources/skills/software-development/b.md', 1)])
 
     def test_bin_holds_programs(self):
         (self.root / 'src/bin/omp-fresh.yml').write_text('')

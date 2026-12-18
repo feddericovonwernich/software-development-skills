@@ -15,7 +15,7 @@ class InstallAssetTest(InstallFixture):
                    for path in self.src('bin/factorylib').rglob('*.py'))
         for path in (Path('bin/start-software-factory'), Path('bin/factory'),
                      Path('bin/factory-run-layout'), *modules,
-                     Path('docs/factory-closure.md'), Path('docs/factory-records.md'),
+                     *(Path('docs') / guide.relative_to(self.src('docs')) for guide in self.src('docs').rglob('*.md')),
                      Path('deploy/langfuse/compose.yml'), Path('deploy/omp/telemetry.yml'), Path('deploy/omp/fresh.yml'),
                      Path('extensions/factory-trace/index.ts'), SKILL):
             with self.subTest(path=path):

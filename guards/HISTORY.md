@@ -164,6 +164,7 @@ Each entry gives:
 - **Prevents:** a skill in `.agent/skills/` without a `SKILL.md` or without its `.omp/skills/<name>` link, and links in `.omp/skills/` that are stale or point outside `.agent/skills/`.
 - **Incident:** moving the maintenance skills out of `skills/factory-maintenance/` in #79 left `.omp/skills/software-factory-verification` dangling. OMP agents in this repository would have lost the verification skill silently; only a test that copies the repository noticed. The other two maintenance skills were never linked at all.
 - **Comply:** put skills for agents working on this repository in `.agent/skills/<name>/` and link each with `ln -s ../../.agent/skills/<name> .omp/skills/<name>`.
+- **Extended:** #162, 2026-12-18: the same link is required in `.claude/skills/`. Until then, Claude Code sessions in this repository found none of these skills and never loaded AGENTS.md (#163); link each with `ln -s ../../.agent/skills/<name> .claude/skills/<name>`.
 
 ### relative-links-resolve
 - **Scope:** code
@@ -175,9 +176,10 @@ Each entry gives:
 ### programs-by-current-path
 - **Scope:** code
 - **Added:** #80, 2026-12-16
-- **Prevents:** naming a factory program by its old `bin/<program>` path in documentation read only by people and agents working on this repository (`AGENTS.md`, `README.md`, `.agent/`). The program must be named `src/bin/<program>` (run from this checkout) or `.software-factory/bin/<program>` (an installation). Shipped skills, which describe installations, are not checked.
+- **Prevents:** naming a factory program by its old `bin/<program>` path in the repository's Markdown: `AGENTS.md`, `README.md`, the handbook, `.agent/`, the code and test READMEs, and the shipped skills and guides in `resources/`. The program must be named `src/bin/<program>` (run from this checkout) or `.software-factory/bin/<program>` (an installation).
 - **Incident:** after #79 moved the programs to `src/bin/`, the verification skill still told agents to run `bin/factory-verify controlled`. That path no longer exists, and `relative-links-resolve` cannot see it because it is a command, not a link.
 - **Comply:** write `src/bin/<program>` for commands run from this checkout and `.software-factory/bin/<program>` for installations.
+- **Extended:** #162, 2026-12-18: also the handbook and the shipped skills and guides in `resources/`. Eleven shipped skills still told agents to run `<factory-source>/bin/factory`, which fails from a checkout root since #79, and the run-layout reference resolved the helper by a path that only exists in an installation.
 
 ### aggregate-privacy
 - **Scope:** code
@@ -243,6 +245,13 @@ Each entry gives:
 - **Prevents:** a Python, TypeScript or `src/bin` script file in `src/`, `tests/` or `guards/` over 500 lines.
 - **Incident:** #119. The migration (#82) put each aggregate's decisions in one `model.py`, up to 1,991 lines and 179 functions, and some test files reached 1,871 lines with 85 tests in one class. Agents read files whole and search instead of reading; in a file that size they missed an owner and wrote a second copy, and parallel branches all conflicted on the same files. The median file is about 130 lines ([ADR-015](../.agent/skills/domain-model/adr/ADR-015-files-own-one-concept.md)).
 - **Comply:** split the file by the concepts it holds, into modules named for them; an aggregate's model becomes a `model/` package. Never split by line count (`part1.py`) or into `utils`. Strict since #126: #121–#125 split every file that was over the limit, and the baseline that held them meanwhile is gone.
+
+### link-anchors-resolve
+- **Scope:** code
+- **Added:** #162, 2026-12-18
+- **Prevents:** a relative Markdown link to a section (`file.md#heading`, or `#heading` within a file) whose target file has no heading with that GitHub fragment id. `relative-links-resolve` checks only that the file exists.
+- **Incident:** #163 split the two installed guides into sixteen by role. About 35 links in the skills and the README named sections of `factory-records.md` that moved to other files. The file still existed, so `relative-links-resolve` passed, and an agent following one would land at the top of the wrong guide.
+- **Comply:** point the link at the file that now holds the section, relative to the linking file, and use the heading's GitHub id: lowercase, punctuation other than `-` and `_` removed, spaces replaced by `-`, and `-1`, `-2` added for repeated headings.
 
 ## Retired
 

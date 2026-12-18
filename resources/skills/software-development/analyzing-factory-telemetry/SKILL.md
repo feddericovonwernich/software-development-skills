@@ -9,7 +9,7 @@ Use telemetry to explain behavior, not change it. It cannot authorize restarts, 
 
 ## Factory CLI
 
-`factory` means `.software-factory/bin/factory` from the project root, or `<factory-source>/bin/factory` from source. Put `--root ROOT` before the domain. Output is JSON `{ok, violations, judgment_required, data}`; exits: 0 no violations, 1 validation/runtime failure, 2 usage error. A clean result does not advance a gate.
+`factory` means `.software-factory/bin/factory` from the project root, or `<factory-source>/src/bin/factory` from source. Put `--root ROOT` before the domain. Output is JSON `{ok, violations, judgment_required, data}`; exits: 0 no violations, 1 validation/runtime failure, 2 usage error. A clean result does not advance a gate.
 
 ```sh
 factory --root "$PWD" telemetry summary --run "$RUN_ID"

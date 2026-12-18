@@ -5,7 +5,7 @@ description: Model factory code as bounded contexts and aggregates that own thei
 
 # Domain model
 
-Read the [architecture](references/architecture.md) before changing factory code. Its [ADRs](adr/README.md) record the decisions taken along the way; when you choose between options a reviewer could reasonably weigh differently, such as which of two disagreeing answers wins, add one. It names the contexts, the aggregates, what each owns and the migration in progress.
+Read the [architecture](references/architecture.md) before changing factory code. Its [ADRs](adr/README.md) record the decisions taken along the way; when you choose between options a reviewer could reasonably weigh differently, such as which of two disagreeing answers wins, add one. It names the contexts, the aggregates, what each owns and the migration in progress. Where the code itself sits is mapped in [factorylib](references/factorylib.md) and [factory-trace](references/factory-trace.md).
 
 The factory's bugs come mostly from one shape: a workflow decision computed in several places that drift apart. #71 (progress) and #63 (review routing) are both that. The cure is ownership, and the mindset is: **find the owner, put the rule there, and ask it everywhere else.**
 

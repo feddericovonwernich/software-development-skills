@@ -15,12 +15,17 @@ TOP_LEVEL = {
     'guards': 'deterministic rules, their runner, tests and history',
     'README.md': 'installation and use',
     'AGENTS.md': 'the guide for agents working in this repository',
+    'CLAUDE.md': 'imports AGENTS.md for Claude Code, which reads only CLAUDE.md',
+    'handbook': 'documentation for people installing, operating and checking the factory; never installed. Not '
+                'docs/: installers refuse a source with both docs/ and resources/docs/',
 }
 # Code in src/ that installations never receive, with the reason.
 UNSHIPPED_CODE = {'verification': 'the external verifier drives installed factories from a development checkout'}
 # Skill collections in resources/skills/, all installed. Skills only for agents working on this
 # repository live in .agent/skills/.
 SHIPPED_SKILLS = {'software-development'}
+# Where each harness discovers the skills of a session started in this repository.
+AGENT_SKILL_LINKS = {'OMP': '.omp/skills', 'Claude Code': '.claude/skills'}
 
 
 def _literals(installer, *names):
@@ -122,46 +127,180 @@ def docs_are_installed_guides(context):
 
 
 def agent_skills_discoverable(context):
-    """Every skill in .agent/skills/ has a SKILL.md and an OMP link in .omp/skills/; every link resolves to one."""
-    skills, links = context.root / '.agent/skills', context.root / '.omp/skills'
+    """Every skill in .agent/skills/ has a SKILL.md and a link in each harness's skills folder; every link resolves
+    to one."""
+    skills = context.root / '.agent/skills'
     names = {path.name for path in skills.iterdir() if path.is_dir()} if skills.is_dir() else set()
     for name in sorted(names):
-        link = links / name
         if not (skills / name / 'SKILL.md').is_file():
             yield skills / name, 1, 'a skill folder in .agent/skills/ needs a SKILL.md'
-        if not link.is_symlink() or os.readlink(link) != f'../../.agent/skills/{name}':
-            yield link, 1, (f'agents working on this repository discover .agent/skills/{name} through OMP: link it '
-                            f'with `ln -s ../../.agent/skills/{name} .omp/skills/{name}`')
-    if links.is_dir():
-        for link in sorted(links.iterdir()):
-            if link.name not in names:
-                yield link, 1, ('.omp/skills/ links only to skills in .agent/skills/; this one is stale or points '
-                                'elsewhere: remove it, or move its skill to .agent/skills/')
+    for harness, folder in AGENT_SKILL_LINKS.items():
+        links = context.root / folder
+        for name in sorted(names):
+            link = links / name
+            if not link.is_symlink() or os.readlink(link) != f'../../.agent/skills/{name}':
+                yield link, 1, (f'agents working on this repository discover .agent/skills/{name} through {harness}: '
+                                f'link it with `ln -s ../../.agent/skills/{name} {folder}/{name}`')
+        if links.is_dir():
+            for link in sorted(links.iterdir()):
+                if link.name not in names:
+                    yield link, 1, (f'{folder}/ links only to skills in .agent/skills/; this one is stale or points '
+                                    'elsewhere: remove it, or move its skill to .agent/skills/')
 
-
-LINK = re.compile(r'\]\(([^)\s]+)\)')
+# An inline link or image destination, optionally in angle brackets and followed by a title.
+LINK = re.compile(r'\]\(\s*<?([^)\s>]+)>?(?:\s+(?:"[^"]*"|\'[^\']*\'|\([^)]*\)))?\s*\)')
+FENCE = re.compile(r' {0,3}(`{3,}|~{3,})(.*)$')
+HEADING_LINE = re.compile(r' {0,3}#{1,6}(?:\s|$)')
+BLOCK_START = re.compile(r' {0,3}(?:#{1,6}(?:\s|$)|[-*+][ \t]|\d+[.)][ \t])')
+QUOTE = re.compile(r' {0,3}>')
+CODE_SPAN = re.compile(r'(`+)(?!`)(?:.|\n)+?(?<!`)\1(?!`)')
 # Dot-folders that hold documentation; the rest hold tool state and local evidence.
 DOCUMENTED_DOT_FOLDERS = {'.agent', '.github'}
 
 
-def relative_links_resolve(context):
-    """Every relative Markdown link in the repository's documentation points at a file or folder that exists."""
+def _documents(context):
+    """The repository's Markdown documentation, without dependencies, tool state or local evidence."""
     for path in sorted(context.root.rglob('*.md')):
         parts = path.relative_to(context.root).parts
         if 'node_modules' in parts or any(p.startswith('.') and p not in DOCUMENTED_DOT_FOLDERS for p in parts[:-1]):
             continue
-        for number, line in enumerate(path.read_text(errors='replace').splitlines(), 1):
-            for match in LINK.finditer(line):
-                target = match.group(1).split('#', 1)[0]
-                if target and not re.match(r'[a-z][a-z0-9+.-]*:', target) and not target.startswith('/') \
-                        and not os.path.lexists(path.parent / target):
-                    yield path, number, (f'links to {target}, which does not exist: a move left it behind. Point it '
-                                         'at the new location, relative to this file')
+        yield path
 
 
-# Documentation read only by people and agents working on this repository, where a program is run
-# from its source path or named by its installed one.
-REPOSITORY_DOCS = ('AGENTS.md', 'README.md', '.agent/**/*.md')
+def _prose(path):
+    """(line number, line) for each line of Markdown outside YAML frontmatter and code blocks.
+
+    A fence opens with three or more backticks or tildes, indented at most three spaces, and closes on a line of
+    at least as many of the same character and nothing else. An indented code block is four spaces in, after a
+    blank line and outside a list. Skipped code is reported as one blank line, so blocks stay apart.
+    """
+    lines = path.read_text(errors='replace').splitlines()
+    start = 0
+    if lines and lines[0].strip() == '---':
+        start = next((n + 1 for n in range(1, len(lines)) if lines[n].strip() in ('---', '...')), 0)
+    fence, blank, listed = None, True, False
+    for number, line in enumerate(lines[start:], start + 1):
+        opened = FENCE.match(line)
+        if fence:
+            if opened and opened.group(1)[0] == fence[0] and len(opened.group(1)) >= len(fence) \
+                    and not opened.group(2).strip():
+                fence = None
+                yield number, ''
+                blank = True
+            continue
+        if opened and not (opened.group(1)[0] == '`' and '`' in opened.group(2)):
+            fence = opened.group(1)
+            continue
+        if not line.strip():
+            blank = True
+            yield number, line
+            continue
+        if blank and not listed and re.match(r'(?: {4}|\t)', line):
+            yield number, ''
+            continue
+        if not line[:1].isspace():
+            listed = bool(re.match(r'(?:[-*+]|\d+[.)])[ \t]', line))
+        blank = False
+        yield number, line
+
+
+def _links(path):
+    """(line number, destination) for each inline link outside code, with code spans that cross lines."""
+    paragraph = []
+
+    def flush():
+        text = '\n'.join(line for _, line in paragraph)
+        text = CODE_SPAN.sub(lambda m: re.sub(r'[^\n]', ' ', m.group(0)), text)
+        for match in LINK.finditer(text):
+            yield paragraph[0][0] + text.count('\n', 0, match.start()), match.group(1)
+
+    quoted = False
+    for number, line in _prose(path):
+        # A code span crosses lines only within one paragraph: a blank line, a heading, a list item or the
+        # start of a quote ends it, and a heading is a block of its own.
+        quote = bool(QUOTE.match(line))
+        if paragraph and (not line.strip() or BLOCK_START.match(line) or quote and not quoted):
+            yield from flush()
+            paragraph = []
+        quoted = quote
+        if line.strip():
+            paragraph.append((number, line))
+        if HEADING_LINE.match(line):
+            yield from flush()
+            paragraph = []
+    if paragraph:
+        yield from flush()
+
+
+def relative_links_resolve(context):
+    """Every relative Markdown link in the repository's documentation points at a file or folder that exists."""
+    for path in _documents(context):
+        for number, link in _links(path):
+            target = link.split('#', 1)[0]
+            if target and not re.match(r'[a-z][a-z0-9+.-]*:', target) and not target.startswith('/') \
+                    and not os.path.lexists(path.parent / target):
+                yield path, number, (f'links to {target}, which does not exist: a move left it behind. Point it '
+                                     'at the new location, relative to this file')
+
+
+def _rendered(text):
+    """A heading's visible text: code spans keep their content literally, also inside a link's text;
+    outside them links and images keep their text, and emphasis and HTML are dropped."""
+    spans = []
+
+    def hold(match):
+        spans.append(match.group(2))
+        return f'\0{len(spans) - 1}\0'
+    text = re.sub(r'(`+)(.+?)\1', hold, text)
+    text = re.sub(r'!?\[([^\]]*)\]\([^)]*\)', r'\1', text)
+    text = re.sub(r'<[^>]+>', '', text).replace('*', '')
+    text = re.sub(r'(?<![^\W_])_+|_+(?![^\W_])', '', text)
+    return re.sub(r'\0(\d+)\0', lambda m: spans[int(m.group(1))], text)
+
+
+def anchors(path):
+    """The fragment ids GitHub gives a Markdown file's headings: ATX and setext, outside code and frontmatter."""
+    found, previous = set(), None
+    for _, line in _prose(path):
+        atx = re.match(r' {0,3}#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$', line)
+        setext = previous and re.match(r' {0,3}(=+|-+)[ \t]*$', line)
+        text = atx.group(1) or '' if atx else previous if setext else None
+        previous = None if atx or setext or not line.strip() or line.lstrip().startswith(('|', '>', '-', '*', '+')) \
+            else line.strip()
+        if text is None:
+            continue
+        slug = re.sub(r'[^\w\- ]', '', _rendered(text).strip().lower()).replace(' ', '-')
+        name, n = slug, 0
+        while name in found:
+            n += 1
+            name = f'{slug}-{n}'
+        found.add(name)
+    return found
+
+
+def link_anchors_resolve(context):
+    """Every relative Markdown link to a section names a heading that the linked file still has."""
+    cache = {}
+    for path in _documents(context):
+        for number, link in _links(path):
+            target, _, fragment = link.partition('#')
+            if not fragment or re.match(r'[a-z][a-z0-9+.-]*:', target) or target.startswith('/'):
+                continue
+            linked = (path.parent / target).resolve() if target else path
+            if linked.suffix != '.md' or not linked.is_file():
+                continue
+            if linked not in cache:
+                cache[linked] = anchors(linked)
+            if fragment not in cache[linked]:
+                yield path, number, (f'links to section #{fragment} of {target or "this file"}, which has no such '
+                                     'heading: a move or rename left it behind. Point it at the section\'s '
+                                     'current file and heading')
+
+
+# The repository's Markdown, where a program is run from its source path (`src/bin/`) or named by its
+# installed one (`.software-factory/bin/`): repository docs and the shipped skills and guides alike.
+REPOSITORY_DOCS = ('AGENTS.md', 'README.md', 'handbook/*.md', '.agent/**/*.md', 'src/**/README.md', 'tests/README.md',
+                   'resources/**/*.md')
 PATH_PREFIXES = ('src/', '.software-factory/')
 
 
@@ -187,10 +326,12 @@ RULES = (
          'files in resources/; repository-only skills among shipped ones', source_layout),
     Rule('resources-through-resolver', 'code', 'shipped resources reached from the runtime root',
          resources_through_resolver),
-    Rule('agent-skills-discoverable', 'code', 'repository skills without an OMP link, and stale or foreign links '
-         'in .omp/skills/', agent_skills_discoverable),
+    Rule('agent-skills-discoverable', 'code', 'repository skills without an OMP or Claude Code link, and stale or '
+         'foreign links in .omp/skills/ or .claude/skills/', agent_skills_discoverable),
     Rule('relative-links-resolve', 'code', 'relative Markdown links to files or folders that do not exist',
          relative_links_resolve),
+    Rule('link-anchors-resolve', 'code', 'relative Markdown links to a section heading that the linked file does '
+         'not have', link_anchors_resolve),
     Rule('programs-by-current-path', 'code', 'factory programs named by their old bin/ path in repository '
          'documentation', programs_by_current_path),
     Rule('bin-holds-programs', 'code', 'configuration and other non-executable files in src/bin/', bin_holds_programs),

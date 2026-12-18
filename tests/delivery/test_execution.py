@@ -199,3 +199,84 @@ class ExecutionTest(ExecutionFixture):
         self.cli('dispatch', 'settle', self.dispatch, '--authorized', '--writer-inactive',
                  '--reason', 'Do not adopt late bytes', '--digest', digest(self.outcome), status=1)
         self.assertEqual(self.outcome.read_bytes(), late)
+
+    def test_an_outcome_published_before_release_is_accepted_after_retiring_its_vanished_writer(self):
+        # Recovery guide, retirement authority: `await_release` on an active execution waits for a live
+        # writer; once the writer is gone only its execution is retired and the unchanged original accepted.
+        from support.continuity import StructuredHerdr, agent
+        self.worker()
+        StructuredHerdr.install_snapshot(self)
+        bind(self.dispatch, 'w1:p2', 'count-session')
+        writer = agent('w1:p2', 'count-session', 'counter', 'idle', self.root)
+        StructuredHerdr.observe(self, writer)
+        with patch.dict(os.environ, self.actor):
+            published = self.cli(*self.submit)
+        original = self.outcome.read_bytes()
+        worker, = self.cli('continuity', 'delivery', self.record)['workers']
+        self.assertEqual((worker['action'], worker['execution_state']), ('await_release', 'active'))
+        accept = ('handoff', 'accept', self.round, 'counts', '1', '--writer', 'counter', '--digest', published['sha256'])
+        self.cli(*accept, status=1, violation='execution_held')
+        retire = ('execution', 'retire', self.dispatch, '--execution-id', self.launch['execution_id'],
+                  '--generation', '1', '--authorized', '--writer-inactive', '--reason', 'Writer gone after publication')
+        StructuredHerdr.observe(self, dict(writer, agent_status='working'))
+        self.cli(*retire, status=1, violation='execution_held')
+        StructuredHerdr.observe(self)
+        self.assertEqual(self.cli(*retire)['state'], 'retired')
+        worker, = self.cli('continuity', 'delivery', self.record)['workers']
+        self.assertEqual(worker['action'], 'validate_handoff')
+        self.assertEqual(self.cli(*accept)['outcome_sha256'], published['sha256'])
+        row, = self.cli('assignment', 'reconcile', self.round)['assignments']
+        self.assertTrue(row['accepted'])
+        self.assertIn(f"outcome_sha256: {published['sha256']}", Path(self.round).read_text())
+        self.assertEqual(self.outcome.read_bytes(), original)
+        self.cli('dispatch', 'settle', self.dispatch, '--authorized', '--writer-inactive', '--digest',
+                 published['sha256'], '--reason', 'Valid original', status=1)
+
+    def test_a_receipt_without_its_outcome_is_settled_by_digest_after_retiring_its_vanished_writer(self):
+        # Recovery guide, retirement authority: `reconcile_publication` with publication `partial`.
+        from support.continuity import StructuredHerdr, agent
+        self.worker()
+        StructuredHerdr.install_snapshot(self)
+        bind(self.dispatch, 'w1:p2', 'count-session')
+        writer = agent('w1:p2', 'count-session', 'counter', 'idle', self.root)
+        StructuredHerdr.observe(self, writer)
+        with patch.dict(os.environ, self.actor):
+            self.cli(*self.submit)
+        receipt = Path(str(self.outcome) + '.receipt.json')
+        self.outcome.unlink()  # The writer died between its receipt and its outcome.
+        worker, = self.cli('continuity', 'delivery', self.record)['workers']
+        self.assertEqual((worker['action'], worker['publication']), ('reconcile_publication', 'partial'))
+        settle = ('dispatch', 'settle', self.dispatch, '--authorized', '--writer-inactive', '--reason', 'Writer gone')
+        self.cli(*settle, '--digest', digest(receipt), status=1, violation='execution_held')
+        retire = ('execution', 'retire', self.dispatch, '--execution-id', self.launch['execution_id'],
+                  '--generation', '1', '--authorized', '--writer-inactive', '--reason', 'Writer gone before its outcome')
+        StructuredHerdr.observe(self, dict(writer, agent_status='working'))
+        self.cli(*retire, status=1, violation='execution_held')
+        StructuredHerdr.observe(self)
+        self.cli(*retire)
+        # A coordinator that stops here and starts again finds the retired, unsettled claim.
+        worker, = self.cli('continuity', 'delivery', self.record)['workers']
+        self.assertEqual((worker['action'], worker['publication'], worker['execution_state']),
+                         ('reconcile_publication', 'partial', 'retired'))
+        self.cli(*settle, '--digest', '0' * 64, status=1)
+        settled = self.cli(*settle, '--digest', digest(receipt))
+        self.assertTrue(Path(settled['settlement']).exists())
+        self.assertTrue(receipt.exists())
+
+    def test_a_reservation_that_never_activated_is_retired_before_its_claim_is_settled(self):
+        # Recovery guide, retirement authority: a `reserved` execution without a launch host.
+        from support.continuity import StructuredHerdr
+        self.worker(activate=False)
+        launch = self.cli(*self.reserve)
+        StructuredHerdr.install_snapshot(self)
+        StructuredHerdr.observe(self)
+        self.assertEqual(self.cli('execution', 'inspect', self.dispatch)['state'], 'reserved')
+        settle = ('dispatch', 'settle', self.dispatch, '--authorized', '--writer-inactive', '--reason', 'Never activated')
+        self.cli(*settle, status=1, violation='execution_held')
+        self.cli('execution', 'retire', self.dispatch, '--execution-id', launch['execution_id'], '--generation', '1',
+                 '--authorized', '--writer-inactive', '--reason', 'Stopped before startup')
+        # A coordinator that stops here and starts again finds the retired, unsettled claim with no host.
+        worker, = self.cli('continuity', 'delivery', self.record)['workers']
+        self.assertEqual((worker['action'], worker['publication'], worker['execution_state']), (None, 'missing', 'retired'))
+        self.cli('dispatch', 'settle', self.dispatch, '--authorized', '--never-launched', '--reason', 'Claimed', status=1)
+        self.assertTrue(Path(self.cli(*settle)['settlement']).exists())

@@ -1,0 +1,3 @@
+# Claude Code lane files
+
+A lane on Claude Code keeps its files in a private directory (mode 0700) named by its launcher, each named after the session the launch starts with `--session-id ID`. `runtime claude-lane DIRECTORY --session-id ID` writes `ID.settings.json` (the factory's hooks, for `--settings`) and `ID.mcp.json` (the lane host, for `--mcp-config`). The lane host serves its hooks on `ID.sock` and, at every session start, writes the session receipt `ID.session.json`: `{"harness": "claude", "source", "session_id", "transcript_path", "cwd"}`, as Claude Code reported them. After `/clear` the receipt names the new session, which no longer matches the launch; the lane then refuses to continue the bound work.

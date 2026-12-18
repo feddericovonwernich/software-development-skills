@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """The installed launcher: workspace focus, telemetry and update checks at startup."""
+import hashlib
+import json
 import os
 import pty
+import re
+import shlex
 import subprocess
 import unittest
 
@@ -77,7 +81,7 @@ exit 0
         self.install()
         marker = self.root / 'update-checked'
         updater = self.factory / 'bin/install-software-factory'
-        updater.write_text('#!/bin/sh\nprintf "%s" "$*" > "$UPDATE_MARKER"\n')
+        updater.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$UPDATE_MARKER"\n')
         updater.chmod(0o755)
         stub_bin = self.root / 'stub bin'
         stub_bin.mkdir()
@@ -89,7 +93,64 @@ exit 0
             env={'PATH': str(stub_bin) + os.pathsep + os.environ['PATH'], 'UPDATE_MARKER': str(marker)},
         )
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(marker.read_text(), 'update --startup')
+        self.assertEqual(marker.read_text().splitlines(), ['update --startup', 'check-guides'])
+
+    def test_an_older_updater_leaves_guides_for_the_next_update(self):
+        # An updater from before the guides were split (#163) knows only two guide names.
+        self.install()
+        old = ('docs/factory-closure.md', 'docs/factory-records.md')
+        updater = self.factory / 'bin/install-software-factory'
+        text = re.sub(r'GUIDES = \{.*?\n\}', 'GUIDES = {%s}' % ', '.join(f'"{g}"' for g in old),
+                      updater.read_text(), count=1, flags=re.S)
+        updater.write_text(text)
+        manifest = self.factory / '.install-manifest.json'
+        installed = json.loads(manifest.read_text())
+        installed['files']['.software-factory/bin/install-software-factory']['sha256'] = \
+            hashlib.sha256(text.encode()).hexdigest()
+        for guide in list((self.factory / 'docs').rglob('*.md')):
+            name = guide.relative_to(self.factory).as_posix()
+            if name not in old:
+                del installed['files']['.software-factory/' + name]
+                guide.unlink()
+        manifest.write_text(json.dumps(installed))
+
+        result = self.update()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(updater.read_bytes(), self.src('bin/install-software-factory').read_bytes())
+        check = self.command(updater, 'check-guides')
+        self.assertEqual(check.returncode, 1)
+        self.assertIn('not installed yet; run ' + shlex.quote(str(updater)) + ' update again', check.stderr)
+        self.assertIn('docs/README.md', check.stderr)
+        start = self.command(self.factory / 'bin/start-software-factory', env={'SOFTWARE_FACTORY_UPDATED': '1'})
+        self.assertEqual(start.returncode, 1)
+        self.assertIn('lacks guides its skills link to', start.stderr)
+
+        result = self.update()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.command(updater, 'check-guides').returncode, 0)
+        for guide in self.src('docs').rglob('*.md'):
+            self.assertEqual((self.factory / 'docs' / guide.relative_to(self.src('docs'))).read_bytes(),
+                             guide.read_bytes())
+
+    def test_a_deleted_guide_or_a_foreign_file_needs_more_than_an_update(self):
+        self.install()
+        updater = self.factory / 'bin/install-software-factory'
+        self.assertEqual(self.command(updater, 'check-guides').returncode, 0)
+        (self.factory / 'docs/worker.md').unlink()
+        check = self.command(updater, 'check-guides')
+        self.assertEqual(check.returncode, 1)
+        self.assertIn('deleted or changed; restore them from the installed release before updating: docs/worker.md',
+                      check.stderr)
+        self.assertNotEqual(self.update().returncode, 0)
+
+        manifest = self.factory / '.install-manifest.json'
+        installed = json.loads(manifest.read_text())
+        del installed['files']['.software-factory/docs/worker.md']
+        manifest.write_text(json.dumps(installed))
+        (self.factory / 'docs/worker.md').write_text('a local note\n')
+        check = self.command(updater, 'check-guides')
+        self.assertIn('unmanaged files sit where they go; move them aside', check.stderr)
+        self.assertNotIn('not installed yet', check.stderr)
 
     def test_interactive_startup_requires_consent_to_update(self):
         self.install()

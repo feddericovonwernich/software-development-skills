@@ -2,7 +2,7 @@
 
 The factory uses `round-first-v1`. The planning checkout owns the factory index and handoffs; the delivery checkout owns original worker dispatches, results and evidence. Both physical roots are local and Git-ignored. Never substitute the current checkout for the recorded one.
 
-Resolve the checked-out or installed helper `../../../bin/factory-run-layout` relative to this skill's `SKILL.md` (or `python3` followed by that absolute path). The commands below use `layout` to mean that helper. Paths passed to it are canonical absolute paths; it checks Git ignore rules, not just names. Its JSON is local navigation data, not an approval record.
+Resolve the helper by absolute path: `.software-factory/bin/factory-run-layout` in an installation, `src/bin/factory-run-layout` in a source checkout (or `python3` followed by that path). The commands below use `layout` to mean that helper. Paths passed to it are canonical absolute paths; it checks Git ignore rules, not just names. Its JSON is local navigation data, not an approval record.
 
 ## Checkout access
 
