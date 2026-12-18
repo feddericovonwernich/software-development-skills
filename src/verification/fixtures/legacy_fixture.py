@@ -39,8 +39,9 @@ def verified_build(project, revision=None):
     return actual
 
 
-def upgrade(project, revision):
-    """Apply an archived commit through the installed updater without replacing the project."""
+def upgrade(project, revision, models=None):
+    """Apply an archived commit through the installed updater without replacing the project; `models` (the bytes
+    of a --models map) replaces the revision's model map, as `install_bundle` does."""
     from verification.exercise import BRIDGE, extract_source, moved_layout
     if not re.fullmatch('[0-9a-f]{40}', revision):
         raise ValueError('Expected an immutable upgrade revision')
@@ -53,6 +54,8 @@ def upgrade(project, revision):
     for step in steps:
         with tempfile.TemporaryDirectory() as tmp:
             extract_source(step, tmp)
+            if models is not None and step == revision:
+                (Path(tmp) / ('resources' if moved_layout(step) else 'bin') / 'factory-models.json').write_bytes(models)
             subprocess.run([installer, 'update', '--source', tmp], check=True, stdout=subprocess.DEVNULL)
     return verified_build(project, revision)
 

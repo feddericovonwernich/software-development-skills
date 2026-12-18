@@ -6,15 +6,17 @@ from ..assignment import REVIEW_LANES
 
 STALL_LIMIT = 2
 DISPOSITIONS = ("stalled", "resolved", "upgraded", "retained", "unknown", "strategy")
-MODEL_ID = re.compile(r'[a-zA-Z0-9_.-]+/[^\s\x00-\x1f\x7f\ufeff]+')
+# An exact model id: OMP's `provider/model`, or a Claude Code id (runtime/_claude.MODEL; ADR-034).
+MODEL_ID = re.compile(r'[a-zA-Z0-9_.-]+/[^\s\x00-\x1f\x7f\ufeff]+|claude-[a-z0-9]+(?:[-.][a-z0-9]+)*')
 
 
 def budget(records, configured_model):
     """The retry budget of one prerequisite after replaying its ledger: counts, held attempt and next actions.
 
     Raises a Failure when a record is not allowed by the records before it. Records from releases before
-    objective history replay under their own rules (ADR-006). configured_model returns the model a
-    retained retry must still match; it is called only when that choice is offered.
+    objective history replay under their own rules (ADR-006). configured_model(model) returns the upgrade target
+    for the harness `model` runs on, which a retained retry must still match; it is called only when that choice
+    is offered.
     """
     stalls = total_stalls = round_stalls = incident_upgrades = historical_upgrades = strategies = 0
     upgrades = historical_strategies = 0
@@ -44,7 +46,7 @@ def budget(records, configured_model):
                 raise Failure("upgrade_not_allowed", "Only retain the verified model after an approved reset")
             retained = item.get("model")
             if not isinstance(retained, str) or not MODEL_ID.fullmatch(retained):
-                raise Failure("invalid_model", "Upgrade history must bind an exact provider/model")
+                raise Failure("invalid_model", "Upgrade history must bind an exact model id")
             incident_upgrades += 1
             upgrades += 1
             historical_upgrades += disposition == "upgraded"
@@ -99,7 +101,7 @@ def budget(records, configured_model):
         if not strategies:
             actions += ["narrow", "replace"]
         if not upgrades:
-            actions.append("retain" if current > 1 and retained == configured_model() else "upgrade")
+            actions.append("retain" if current > 1 and retained == configured_model(retained) else "upgrade")
     else:
         actions = ["repair", "narrow", "continue", "replace", "ask"]
     return {"round": current, "roundStalls": round_stalls, "historicalStrategies": historical_strategies,
@@ -196,8 +198,8 @@ def check_record_request(attempt, disposition, reason, expected, authorizer, mod
                          configured_model):
     """Whether `retry record` may record this disposition, before its ledger is read.
 
-    reason and expected are already stripped. configured_model returns the configured upgrade target;
-    it is called only for an upgrade or retention whose fields are complete.
+    reason and expected are already stripped. configured_model(prior_model) returns the configured upgrade target
+    for the harness the prior model ran on; it is called only for an upgrade or retention whose fields are complete.
     """
     if attempt < 1:
         raise Failure("invalid_attempt", "Attempt must be positive")
@@ -206,8 +208,8 @@ def check_record_request(attempt, disposition, reason, expected, authorizer, mod
                                            (authorizer, model, prior_model, policy))):
             raise Failure("upgrade_fields_required", "Record authorizer, policy, prior and intended models, reason and expected result")
         if not MODEL_ID.fullmatch(model):
-            raise Failure("invalid_model", "Reserve an exact provider/model")
-        if model != configured_model() or (model == prior_model.strip()) != (disposition == "retained"):
+            raise Failure("invalid_model", "Reserve an exact model id")
+        if model != configured_model(prior_model.strip()) or (model == prior_model.strip()) != (disposition == "retained"):
             raise Failure("upgrade_not_allowed", "Use the configured upgrade target; retain only at the model ceiling")
 
 

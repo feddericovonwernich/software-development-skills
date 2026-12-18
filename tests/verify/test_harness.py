@@ -27,15 +27,29 @@ SAMPLE = ROOT / 'src/extensions/factory-trace/claude/observations.json'
 SAMPLE_RUN, SAMPLE_SESSION = 'c1a0de5a0000400080000000000c1a0d', '5e551011-2222-4333-8444-555555555555'
 
 
+# The shipped map puts Reviewer A on Claude Code; OMP_MAP is the same map with every seat on OMP.
+SHIPPED = json.loads((ROOT / 'resources/factory-models.json').read_text())
+OMP_MAP = {seat: value if isinstance(value, str) else SHIPPED['worker'] for seat, value in SHIPPED.items()}
+OMP_MAP['retryUpgradeModel'] = SHIPPED['retryUpgradeModel']['omp']
+
+
 def claude_map(**seats):
-    return {'factoryOrchestrator': CLAUDE, 'ticketOrchestrator': CLAUDE, 'architecture': CLAUDE, 'worker': CLAUDE,
+    return {'factoryOrchestrator': CLAUDE, 'ticketOrchestrator': CLAUDE, 'architecture': CLAUDE,
+            'architectureReviewerA': CLAUDE, 'architectureReviewerB': CLAUDE, 'worker': CLAUDE,
+            'reviewerA': CLAUDE, 'reviewerB': CLAUDE,
             'retryUpgradeModel': 'claude-haiku-5-5', **seats}
 
 
 class ModelMapTest(unittest.TestCase):
     def test_seats_name_their_harness_and_the_upgrade_runs_on_the_workers(self):
-        omp = json.loads((ROOT / 'resources/factory-models.json').read_text())
+        omp = OMP_MAP
         self.assertEqual(harness.harnesses(omp), {'omp'})
+        self.assertEqual(harness.harnesses(SHIPPED), {'omp', 'claude'})
+        # An upgrade object names one model per harness, each checked on its own harness (ADR-034).
+        self.assertEqual(harness.lanes(SHIPPED)['retryUpgradeModel.claude'], ('claude', 'claude-opus-5-5'))
+        for bad in ({}, {'claude': 'openai-codex/gpt-6.2-sol'}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                harness.lanes(dict(SHIPPED, retryUpgradeModel=bad))
         mixed = dict(omp, worker=CLAUDE, retryUpgradeModel='claude-opus-5-5')
         self.assertEqual(harness.lanes(mixed)['retryUpgradeModel'], ('claude', 'claude-opus-5-5'))
         self.assertEqual(harness.harnesses(mixed), {'omp', 'claude'})
@@ -55,11 +69,12 @@ class ModelMapTest(unittest.TestCase):
                 self.assertEqual(harness.transcript(Path(project), '0' * 8 + '-0000-4000-8000-' + '0' * 12), expected)
 
     def test_omp_only_scenarios_refuse_another_harness(self):
-        omp = json.loads((ROOT / 'resources/factory-models.json').read_text())
+        omp = OMP_MAP
         for scenario in harness.OMP_ONLY:
             harness.refuse_omp_only(scenario, omp)
-            with self.subTest(scenario=scenario), self.assertRaisesRegex(ValueError, 'OMP-only'):
-                harness.refuse_omp_only(scenario, dict(omp, ticketOrchestrator=CLAUDE))
+            for models in (dict(omp, ticketOrchestrator=CLAUDE), SHIPPED):
+                with self.subTest(scenario=scenario), self.assertRaisesRegex(ValueError, 'OMP-only'):
+                    harness.refuse_omp_only(scenario, models)
         for scenario in set(ex.SCENARIOS) - set(harness.OMP_ONLY):
             harness.refuse_omp_only(scenario, claude_map())
 
@@ -107,9 +122,8 @@ class CreateWithModelsTest(ExerciseFixture):
                 self.create(models=self.models(value))
         with self.assertRaisesRegex(ValueError, 'OMP-only'):
             self.create('reset', models=self.models(claude_map()))
-        omp = json.loads((ROOT / 'resources/factory-models.json').read_text())
-        with self.assertRaisesRegex(ValueError, 'its own historical build'):
-            self.create('retained', models=self.models(omp))
+        # A scenario that installs a historical build takes the map too: it replaces the candidate's map.
+        self.assertEqual(self.create('retained', models=self.models(OMP_MAP))['models'], OMP_MAP)
 
 
 class PreflightTest(unittest.TestCase):
@@ -122,14 +136,14 @@ class PreflightTest(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=state, HERDR_ENV='1'))
         health = self.enterContext(patch('http.client.HTTPConnection')).return_value
         health.getresponse.return_value.status = 200
-        catalog = {'models': [{'provider': 'openai-codex', 'id': i} for i in ('gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna')]}
+        catalog = {'models': [{'provider': p, 'id': i} for p, _, i in (m.partition('/') for m in set(OMP_MAP.values()))]}
         self.omp = self.enterContext(patch('subprocess.check_output', return_value=json.dumps(catalog)))
         self.version = subprocess.CompletedProcess([], 0, '2.1.352 (Claude Code)\n', '')
         self.command = self.enterContext(patch.object(processes, 'command', return_value=self.version))
         self.enterContext(patch('shutil.which', return_value='/bin/tool'))
 
     def test_each_harness_is_checked_by_its_own_means(self):
-        omp = json.loads((ROOT / 'resources/factory-models.json').read_text())
+        omp = OMP_MAP
         self.assertEqual(ex.prerequisites(omp), {'models': omp, 'telemetry_health': 'reachable'})
         self.assertEqual(self.omp.call_args.args[0][:3], ['omp', 'models', 'ls'])
         self.command.assert_not_called()
@@ -138,6 +152,10 @@ class PreflightTest(unittest.TestCase):
         self.omp.assert_not_called()
         self.assertEqual(result['claude'], {'version': '2.1.352 (Claude Code)', 'models': ['claude-haiku-5-5']})
         self.assertEqual(self.command.call_args.args[0], ['claude', '--version'])
+        self.omp.reset_mock()
+        self.assertEqual(ex.prerequisites(SHIPPED)['claude']['models'], ['claude-opus-5-5', 'claude-sonnet-5-5'])
+        self.omp.assert_called_once()
+        self.omp.reset_mock()
         mixed = ex.prerequisites(dict(omp, worker=CLAUDE, retryUpgradeModel='claude-opus-5-5'))
         self.assertEqual(mixed['claude']['models'], ['claude-haiku-5-5', 'claude-opus-5-5'])
         self.omp.assert_called_once()

@@ -31,15 +31,25 @@ FACTORY_ORCHESTRATOR, TICKET_ORCHESTRATOR, WORKER = 'factory_orchestrator', 'tic
 COMPONENTS = (FACTORY_ORCHESTRATOR, TICKET_ORCHESTRATOR, WORKER)
 
 
-def model_seat(gate):
-    """The factory-models.json seat whose model a dispatch of this gate runs, unless an upgrade is reserved."""
-    return 'architecture' if gate == 'architecture' else 'worker'
+# The reviewers' own seats (ADR-034), by review mode: Reviewer A's seat also serves the single independent review
+# of light mode. The architecture gate has its own pair; authors and fixers run on `architecture` or `worker`.
+REVIEW_MODEL_SEATS = {'contextual': 'reviewerA', 'fresh': 'reviewerB', 'independent': 'reviewerA'}
+ARCHITECTURE_REVIEW_SEATS = {'contextual': 'architectureReviewerA', 'fresh': 'architectureReviewerB',
+                             'independent': 'architectureReviewerA'}
+
+
+def model_seat(gate, review_mode=None):
+    """The factory-models.json seat whose model a dispatch of this gate and review mode runs, unless an upgrade
+    is reserved."""
+    if gate == 'architecture':
+        return ARCHITECTURE_REVIEW_SEATS.get(review_mode, 'architecture')
+    return REVIEW_MODEL_SEATS.get(review_mode, 'worker')
 
 
 # The factory-models.json seats of the orchestrators; a worker's seat follows its gate.
 ORCHESTRATOR_SEATS = {'factory_orchestrator': 'factoryOrchestrator', 'ticket_orchestrator': 'ticketOrchestrator'}
 
 
-def process_seat(component, gate):
+def process_seat(component, gate, review_mode=None):
     """The factory-models.json seat a factory process starts with."""
-    return ORCHESTRATOR_SEATS.get(component) or model_seat(gate)
+    return ORCHESTRATOR_SEATS.get(component) or model_seat(gate, review_mode)

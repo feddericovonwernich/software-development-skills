@@ -17,11 +17,12 @@ MODEL = 'anthropic/claude-opus-5-5'
 KEY = 'a' * 64
 
 
-def configured():
-    return MODEL
+def configured(prior):
+    """The configured upgrade target for the harness `prior` ran on; a Claude Code lane upgrades to Opus."""
+    return 'claude-opus-5-5' if prior.startswith('claude-') else MODEL
 
 
-def unexpected():
+def unexpected(prior=None):
     raise AssertionError('the configured model is not needed')
 
 
@@ -111,6 +112,23 @@ class RecordRequestTest(Refusal, unittest.TestCase):
         self.refused('upgrade_not_allowed', self.check, model='other/model')
         self.refused('upgrade_not_allowed', self.check, prior=MODEL)
         self.refused('upgrade_not_allowed', self.check, 'retained')
+        # A Claude Code lane upgrades to its own harness's target (ADR-034); an OMP target is not it.
+        self.check(model='claude-opus-5-5', prior='claude-sonnet-5-5')
+        self.refused('upgrade_not_allowed', self.check, model=MODEL, prior='claude-sonnet-5-5')
+        self.refused('invalid_model', self.check, model='claude opus', prior='claude-sonnet-5-5',
+                     configured_model=unexpected)
+
+
+class ModelIdTest(unittest.TestCase):
+    def test_an_exact_model_id_is_either_harness_s(self):
+        from factorylib.delivery.retry import MODEL_ID
+        from factorylib.runtime import _claude
+        # The retry ledger accepts the Claude Code ids the lane launcher accepts, and nothing looser.
+        self.assertTrue(MODEL_ID.pattern.endswith('|' + _claude.MODEL.pattern))
+        for model in ('openai-codex/gpt-6.2-sol', 'claude-opus-5-5'):
+            self.assertTrue(MODEL_ID.fullmatch(model))
+        for model in ('opus', 'claude opus', 'Claude-opus-5-5', 'gpt-6.2-sol'):
+            self.assertFalse(MODEL_ID.fullmatch(model))
 
 
 class NextRecordTest(Refusal, unittest.TestCase):

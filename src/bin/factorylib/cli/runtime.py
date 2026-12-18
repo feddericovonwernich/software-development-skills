@@ -7,7 +7,7 @@ import shutil
 from . import _lanes, _runtime
 from .. import runtime
 from ..core import HOME, Failure
-from ..delivery.assignment import COMPONENTS, process_seat
+from ..delivery.assignment import COMPONENTS, REVIEW_MODES, process_seat
 
 _SESSION = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
 
@@ -26,14 +26,15 @@ def seat(args):
     """The model seat a factory process starts with (the launcher reads its model from factory-models.json)."""
     if args.component not in COMPONENTS:
         raise Failure('runtime_identity', 'Expected a factory process component')
-    return dict(seat=process_seat(args.component, args.gate))
+    return dict(seat=process_seat(args.component, args.gate, args.review_mode or None))
 
 
 def lane(args):
     """The lane a factory process starts: its seat, the harness it runs on and its exact model (ADR-030)."""
     if args.component not in COMPONENTS:
         raise Failure('runtime_identity', 'Expected a factory process component')
-    return _lanes.lane(process_seat(args.component, args.gate), harness=args.harness, model=args.model)
+    return _lanes.lane(process_seat(args.component, args.gate, args.review_mode or None),
+                       harness=args.harness, model=args.model)
 
 
 def harnesses(args):
@@ -82,10 +83,13 @@ def register(parser):
     action = actions.add_parser('seat')
     action.add_argument('component')
     action.add_argument('--gate', default='')
+    action.add_argument('--review-mode', default='', choices=('', *REVIEW_MODES.values()))
     action.set_defaults(handler=seat)
     action = actions.add_parser('lane')
     action.add_argument('component')
     action.add_argument('--gate', default='')
+    action.add_argument('--review-mode', default='', choices=('', *REVIEW_MODES.values()),
+                        help="a reviewer's mode, which picks an architecture reviewer's own seat")
     action.add_argument('--harness', help='the harness a launch recorded, which a resumed session keeps')
     action.add_argument('--model', help='an explicit model for the lane, such as a reserved upgrade')
     action.set_defaults(handler=lane)

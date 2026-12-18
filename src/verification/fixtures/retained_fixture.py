@@ -51,12 +51,12 @@ def _pin(work, build, revision, source, tests, **fields):
                 dispatch=work.dispatch, prerequisite=PREREQUISITE, **fields)
 
 
-def create(project_dir: Path, run_id: str, revision: str, *, broken=False, then=None):
+def create(project_dir: Path, run_id: str, revision: str, *, broken=False, then=None, models=None):
     """VF-126: the candidate's own history up to approved tests/slice-02, handed back BLOCKED for a new owner.
 
     `then(work, pin)` lets a deterministic test continue the same offline delivery while its stand-ins exist.
     """
-    build = project(project_dir, run_id, revision)
+    build = project(project_dir, run_id, revision, models)
     with offline(project_dir, run_id, build, revision) as work:
         try:
             source, tests = _slices(work, broken)

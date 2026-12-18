@@ -15,7 +15,11 @@ SESSION = '11111111-2222-4333-8444-555555555555'
 CLAUDE_MAP = {'factoryOrchestrator': {'harness': 'claude', 'model': 'claude-opus-5-5'},
               'ticketOrchestrator': {'harness': 'claude', 'model': 'claude-sonnet-5-5'},
               'architecture': 'openai-codex/gpt-6.1-terra',
+              'architectureReviewerA': {'harness': 'claude', 'model': 'claude-opus-5-5'},
+              'architectureReviewerB': 'openai-codex/gpt-6.2-sol',
               'worker': {'harness': 'claude', 'model': 'claude-haiku-5-5'},
+              'reviewerA': 'openai-codex/gpt-6.1-terra',
+              'reviewerB': {'harness': 'claude', 'model': 'claude-haiku-5-5'},
               'retryUpgradeModel': 'openai-codex/gpt-6.2-sol'}
 # What the stubs print: their arguments and the lane environment they were given.
 # The factory's telemetry configuration as `factory telemetry` setup writes it (the credentials are a placeholder).
@@ -82,11 +86,17 @@ class LauncherTest(unittest.TestCase):
         for harness in ('omp', 'claude'):
             self.stub(self.src / f'bin/software-factory-{harness}', harness)
         self.models({**CLAUDE_MAP, 'worker': 'openai-codex/gpt-6-luna'})
-        for component, gate, harness in (('factory_orchestrator', '', 'claude'), ('ticket_orchestrator', '', 'claude'),
-                                         ('worker', 'code', 'omp'), ('worker', 'architecture', 'omp')):
-            with self.subTest(component=component, gate=gate):
+        for component, gate, review, harness in (
+                ('factory_orchestrator', '', '', 'claude'), ('ticket_orchestrator', '', '', 'claude'),
+                ('worker', 'code', 'contextual', 'omp'), ('worker', 'architecture', '', 'omp'),
+                # Reviewers have their own seats: here architecture Reviewer A and Reviewer B of the other gates
+                # are on Claude Code, their partners on OMP.
+                ('worker', 'architecture', 'contextual', 'claude'), ('worker', 'architecture', 'fresh', 'omp'),
+                ('worker', 'code', 'fresh', 'claude'), ('worker', 'tests', 'independent', 'omp')):
+            with self.subTest(component=component, gate=gate, review=review):
                 done = self.launch('software-factory-lane', '--session-id=x', '--', 'message',
-                                   SOFTWARE_FACTORY_COMPONENT=component, SOFTWARE_FACTORY_GATE=gate)
+                                   SOFTWARE_FACTORY_COMPONENT=component, SOFTWARE_FACTORY_GATE=gate,
+                                   SOFTWARE_FACTORY_REVIEW_MODE=review)
                 self.assertEqual(done.returncode, 0, done.stderr)
                 name, argv, environment = json.loads(done.stdout)
                 self.assertEqual((name, argv), (harness, ['--session-id=x', '--', 'message']))
@@ -166,6 +176,18 @@ class LauncherTest(unittest.TestCase):
                 self.assertEqual(done.stderr, 'software-factory-claude: telemetry configuration unavailable or invalid\n')
                 self.assertEqual(done.stdout, '')
 
+    def test_architecture_reviewer_a_starts_on_its_own_seat(self):
+        argv, env = self.claude(f'--session-id={SESSION}', SOFTWARE_FACTORY_COMPONENT='worker',
+                                SOFTWARE_FACTORY_GATE='architecture', SOFTWARE_FACTORY_REVIEW_MODE='contextual',
+                                SOFTWARE_FACTORY_DISPATCH='/run/dispatch.md')
+        self.assertEqual(argv[:2], ['--model', 'claude-opus-5-5'])
+        self.assertEqual(env['SOFTWARE_FACTORY_STARTUP_MODEL'], 'anthropic/claude-opus-5-5')
+        # The architect itself runs on the architecture seat, which this map puts on OMP.
+        done = self.launch('software-factory-claude', SOFTWARE_FACTORY_COMPONENT='worker',
+                           SOFTWARE_FACTORY_GATE='architecture')
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('architecture runs on omp in bin/factory-models.json, not on claude', done.stderr)
+
     def test_a_ticket_orchestrator_and_a_writer_keep_the_session_the_spawn_tool_named(self):
         for component, gate, model in (('ticket_orchestrator', '', 'claude-sonnet-5-5'), ('worker', 'code', 'claude-haiku-5-5')):
             with self.subTest(component=component):
@@ -186,8 +208,8 @@ class LauncherTest(unittest.TestCase):
         self.assertFalse([arg for arg in argv if 'disallowed' in arg.lower()])
         self.assertEqual(self.files(argv)[1]['args'][-4:], [
             '--wake', 'pane', '--tools', 'factory_assignment_context,factory_review_source,factory_submit_verdict'])
-        # A contextual reviewer is not restricted.
-        argv, _ = self.claude(f'--session-id={SESSION}', SOFTWARE_FACTORY_COMPONENT='worker', SOFTWARE_FACTORY_GATE='code',
+        # A contextual reviewer is not restricted (this map puts architecture Reviewer A on Claude Code).
+        argv, _ = self.claude(f'--session-id={SESSION}', SOFTWARE_FACTORY_COMPONENT='worker', SOFTWARE_FACTORY_GATE='architecture',
                               SOFTWARE_FACTORY_REVIEW_MODE='contextual', SOFTWARE_FACTORY_DISPATCH='/run/dispatch.md')
         self.assertNotIn('--tools=Read,TodoWrite', argv)
 

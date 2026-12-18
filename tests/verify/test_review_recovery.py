@@ -30,7 +30,7 @@ class ReviewRecoveryTest(unittest.TestCase):
         assessment.write_text(json.dumps(dict(verdict='INCONCLUSIVE', recovery='PASS')))
         for scenario in ('review-loss', 'review-boot', 'review-upgrade'):
             exercise.m = exercise.command('create', candidate=worktree.revision(), mode='qualification', scenario=scenario,
-                                          regression=None, limit_seconds=3600)
+                                          regression=None, limit_seconds=3600, **exercise.models_for(scenario))
             with self.subTest(scenario=scenario), self.assertRaisesRegex(ValueError, 'missing launch'):
                 exercise.command('report', assessment=assessment)
 

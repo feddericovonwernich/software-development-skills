@@ -18,6 +18,7 @@ from uuid import uuid4
 
 from verification import acceptance, delivery, live, processes, qualify
 from verification.core import event
+from verification.harness import override_models
 from verification.fixtures import legacy_fixture, retained_fixture
 from verification.fixtures.retained_delivery import BASE, SCOPE, TEST_TEXT, TESTS
 from verification.scenarios import executions, incremental, ledger, legacy, rejection, review_history
@@ -111,7 +112,7 @@ def install(run, manifest):
         pin = retained_fixture.create_incident(project, manifest['id'])
     else:
         pin = retained_fixture.create(project, manifest['id'], manifest['candidate'],
-                                      broken=scenario == 'retained-broken')
+                                      broken=scenario == 'retained-broken', models=override_models(manifest))
     checkout = Path(pin['checkout'])
     path = run / 'predecessor.json'
     with path.open('x') as output:
@@ -119,7 +120,7 @@ def install(run, manifest):
     event(run, 'predecessor', evidence=path.name, sha256=delivery.digest(path), build=pin['build'],
           revision=pin['revision'])
     accept(run, checkout, baseline=True, broken=scenario == 'retained-broken')
-    build = legacy_fixture.upgrade(project, manifest['candidate']) if upgraded else pin['build']
+    build = legacy_fixture.upgrade(project, manifest['candidate'], override_models(manifest)) if upgraded else pin['build']
     if upgraded and build == pin['build']:
         raise ValueError('Candidate did not upgrade the installed runtime')
     legacy_fixture.verified_build(project, manifest['candidate'])

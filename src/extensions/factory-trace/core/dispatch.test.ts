@@ -8,7 +8,10 @@ import { context, trace } from '@opentelemetry/api';
 import { TracerProvider } from '@opentelemetry/sdk-trace';
 import factory from '../index';
 import { installExecutionGuard } from './execution';
-import { retryUpgradeModel } from '../../../../resources/factory-models.json';
+import { retryUpgradeModel as upgrades } from '../../../../resources/factory-models.json';
+
+// The upgrade target of an OMP lane: the shipped map names one per harness (ADR-034).
+const retryUpgradeModel = upgrades.omp;
 import { z } from 'zod';
 import { ompHost } from '../omp/host';
 
@@ -73,8 +76,10 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   spyOn(Bun, 'spawn').mockImplementation(((args: string[], options: Bun.SpawnOptions) => {
     if (args[4] === 'runtime') {
       const pane = args[6];
+      // Herdr names an OMP session; a Claude Code lane (every Reviewer A in the shipped map) shows only its agent.
+      const claude = args[args.indexOf('--harness') + 1] === 'claude' && args.includes('--harness');
       const agent = { cwd, pane_id: pane, workspace_id: 'w7', agent_status: 'idle',
-        agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: session } };
+        ...(claude ? { agent: 'claude' } : { agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: session } }) };
       return { stdout: JSON.stringify({ ok: true, data: { pane, status: 'idle', agent } }), stderr: '', exited: Promise.resolve(0) };
     }
     if (args[0] === cli || (args[0] === 'python3' && [cli, layout].includes(args[1]))) return spawn(args, options);

@@ -97,7 +97,7 @@ class FactoryDispatchTest(HandoffFixture):
             'name': 'reviewer-a', 'assignment_id': 'code-review-a', 'gate': 'architecture',
             'round': '3', 'attempt': '2', 'dispatch': prepared['dispatch'],
             'assignment_role': 'reviewer', 'role': 'review', 'workflow_mode': 'full',
-            'review_mode': 'contextual', 'review_scope': 'ticket', 'seat': 'architecture',
+            'review_mode': 'contextual', 'review_scope': 'ticket', 'seat': 'architectureReviewerA', 'harness': 'claude',
             'workflow_version': 'sdlc-v1', 'layout': 'round-first-v1',
             'review_binding_id': metadata(self.round)['binding'],
             'verdict': prepared['outcome'],

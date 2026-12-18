@@ -4,6 +4,8 @@
 
 Accepted
 
+Amended by ADR-034 (reviewers have their own seats, and `retryUpgradeModel` may name one model per harness)
+
 ## Date
 
 2026-12-17

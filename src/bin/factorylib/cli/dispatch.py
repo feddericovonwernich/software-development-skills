@@ -423,11 +423,11 @@ def inspect(args):
               'assignment_id': identity['assignment'], 'assignment_role': view['assignment_role'],
               'role': view['role'], 'workflow_mode': identity['mode'],
               'workflow_version': 'sdlc-v1', 'layout': opened['layout'], 'scope': scope, 'binding': identity['binding'],
-              'outcome': paths['outcome'], 'sha256': digest, 'seat': model_seat(gate), **reservation}
+              'outcome': paths['outcome'], 'sha256': digest, 'seat': model_seat(gate, review), **reservation}
     if 'model' in fields:
         result['model'] = fields['model']
     # The harness the worker's lane runs on, which the launcher pins; a reserved model must run on it (ADR-030).
-    result['harness'] = _lanes.lane(model_seat(gate), model=fields.get('model'))['harness']
+    result['harness'] = _lanes.lane(result['seat'], model=fields.get('model'))['harness']
     if scope not in ('ticket', 'cumulative'):
         result['round_scope'] = scope
     if review:

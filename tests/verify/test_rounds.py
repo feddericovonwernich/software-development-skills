@@ -38,7 +38,7 @@ class RoundQualificationTest(unittest.TestCase):
         assessment.write_text(json.dumps(dict(verdict='INCONCLUSIVE', recovery='PASS')))
         for name in ('incremental', 'reset', 'upgrade'):
             exercise.m = exercise.command('create', candidate=worktree.revision(), mode='qualification', scenario=name,
-                                          regression=None, limit_seconds=3600)
+                                          regression=None, limit_seconds=3600, **exercise.models_for(name))
             exercise.command('install')
             history = exercise.command('inspect')['events']
             baseline, = (row for row in history if row['kind'] == 'baseline_check')

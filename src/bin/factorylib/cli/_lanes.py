@@ -5,10 +5,12 @@ A seat in `bin/factory-models.json` is an OMP `provider/model` string, as before
 """
 from .. import runtime
 from ..core import Failure, configured_models
-from ..delivery.assignment import COMPONENTS, process_seat
+from ..delivery.assignment import COMPONENTS, REVIEW_MODES, process_seat
 
-# Every seat a factory process starts with: the orchestrators' and the workers' by gate.
-SEATS = tuple(sorted({process_seat(component, gate) for component in COMPONENTS for gate in ('architecture', '')}))
+UPGRADE = 'retryUpgradeModel'
+# Every seat a factory process starts with: the orchestrators', and the workers' by gate and review mode.
+SEATS = tuple(sorted({process_seat(component, gate, review) for component in COMPONENTS
+                      for gate in ('architecture', '') for review in (None, *REVIEW_MODES.values())}))
 
 
 def _seat(models, seat):
@@ -46,10 +48,41 @@ def lane(seat, *, harness=None, model=None):
     return dict(seat=seat, harness=name, model=model or mapped)
 
 
+def _upgrades(value):
+    """retryUpgradeModel as `{harness: model}`, or None for one model id (ADR-030); ValueError when invalid."""
+    if isinstance(value, str):
+        return None
+    if not isinstance(value, dict) or not value:
+        raise ValueError('expected one model id or {harness: model}')
+    for name, model in value.items():
+        runtime.seat_lane({'harness': name, 'model': model})
+    return dict(value)
+
+
 def harnesses():
-    """The harnesses some seat of the model map runs on; every seat must be valid."""
+    """The harnesses some seat of the model map runs on; every seat, and an upgrade entry per harness, must be valid."""
     try:
         models = configured_models()
     except (OSError, ValueError) as exc:
         raise Failure('runtime_identity', 'Cannot read bin/factory-models.json') from exc
+    try:
+        _upgrades(models.get(UPGRADE, ''))
+    except ValueError as exc:
+        raise Failure('runtime_identity', f'Invalid {UPGRADE} in bin/factory-models.json: {exc}') from exc
     return sorted({_seat(models, seat)[0] for seat in SEATS})
+
+
+def upgrade_model(prior):
+    """The upgrade target of a lane that ran `prior`: retryUpgradeModel when it is one model id, which runs only on
+    the lane's own harness; when it is `{harness: model}`, the entry for the harness `prior` runs on (ADR-034)."""
+    try:
+        value = configured_models()[UPGRADE]
+        upgrades = _upgrades(value)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise Failure('upgrade_not_allowed', 'Cannot read the configured upgrade model') from exc
+    if upgrades is None:
+        return value
+    name = runtime.model_harness(prior)
+    if name not in upgrades:
+        raise Failure('upgrade_not_allowed', f'{UPGRADE} names no model for the harness that ran {prior}')
+    return upgrades[name]

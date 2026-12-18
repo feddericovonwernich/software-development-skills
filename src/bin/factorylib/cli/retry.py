@@ -7,11 +7,12 @@ from pathlib import Path
 
 from .._layout import layout, validation_pass
 from .._records import publish, render
-from ..core import Failure, component, configured_models
+from ..core import Failure, component
 from ..delivery.retry import (
     DISPOSITIONS as _DISPOSITIONS, admit_dispatch, budget, check_ledger_path, check_ledger_record,
     check_record_request, check_registered, governed, next_record, read_retry_record,
 )
+from . import _lanes
 from .round import locked
 
 
@@ -118,15 +119,9 @@ def inspect(args):
     return {**state, **governed(registrations(opened, prerequisite=state["prerequisite"]))}
 
 
-def _upgrade_model():
-    try:
-        model = configured_models()["retryUpgradeModel"]
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise Failure("upgrade_not_allowed", "Cannot read the configured upgrade model") from exc
-    # An upgrade is an exact model id; the worker's lane runs it only on the harness it names (ADR-030).
-    if not isinstance(model, str):
-        raise Failure("upgrade_not_allowed", "The configured upgrade model must be one model id")
-    return model
+def _upgrade_model(prior):
+    # An upgrade is an exact model id for the harness of the lane it upgrades (ADR-030, ADR-034).
+    return _lanes.upgrade_model(prior)
 
 
 def record(args):

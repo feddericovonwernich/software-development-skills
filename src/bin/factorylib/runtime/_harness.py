@@ -47,6 +47,13 @@ def seat_lane(seat):
     return name, model
 
 
+def model_harness(model):
+    """The harness whose exact model ids include `model`, or None. The id patterns do not overlap: an OMP id is
+    `provider/model`, and a Claude Code id never has a slash."""
+    names = [name for name, adapter in ADAPTERS.items() if isinstance(model, str) and adapter.MODEL.fullmatch(model)]
+    return names[0] if len(names) == 1 else None
+
+
 def harness(refs):
     """The harness of a session's references, or None for one the factory does not know."""
     name = (refs or {}).get('harness', DEFAULT)

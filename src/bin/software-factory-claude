@@ -131,7 +131,8 @@ fi
 [[ $session =~ $uuid ]] || fail 'Expected a session UUID'
 
 # The CLI owns the seat, its harness and its model; a session resumed here stays on Claude Code.
-query=(runtime lane "$component" --gate "${SOFTWARE_FACTORY_GATE:-}" --harness claude)
+query=(runtime lane "$component" --gate "${SOFTWARE_FACTORY_GATE:-}" --review-mode "${SOFTWARE_FACTORY_REVIEW_MODE:-}"
+       --harness claude)
 [[ -z $model ]] || query+=(--model "$model")
 lane=$("$root/bin/factory" "${query[@]}") ||
     fail "$(jq -r '.violations[0].message // empty' <<< "$lane" 2>/dev/null) (cannot resolve the lane of $component)"

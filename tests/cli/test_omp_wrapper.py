@@ -9,6 +9,7 @@ import unittest
 from support import ROOT
 
 WRAPPER = ROOT / 'src/bin/software-factory-omp'
+MODELS = json.loads((ROOT / 'resources/factory-models.json').read_text())
 VALID = """\
 OTEL_EXPORTER_OTLP_TRACES_ENDPOINT='http://localhost:3037/api/public/otel/v1/traces'
 OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Basic%20c2VjcmV0,x-langfuse-ingestion-version=4'
@@ -86,7 +87,7 @@ class WrapperTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         args, env = json.loads(result.stdout)
         self.assertEqual(args[:3], ['--config=other.yml', '--name', 'two words'])
-        self.assertEqual(args[3], '--model=openai-codex/gpt-6.2-sol')
+        self.assertEqual(args[3], '--model=' + MODELS['factoryOrchestrator'])
         self.assertEqual(args[4], '-e')
         self.assertTrue(args[5].endswith('/extensions/factory-trace/index.ts'))
         self.assertTrue(args[6].startswith('--config='))
@@ -117,7 +118,8 @@ class WrapperTest(unittest.TestCase):
         args, _ = json.loads(self.run_wrapper().stdout)
         self.assertEqual(args[-1], '--tools=read,todo,factory_assignment_context,factory_review_source,factory_submit_verdict')
         self.assertIn('commands: false', Path(args[-2].removeprefix('--config=')).read_text())
-        self.env['SOFTWARE_FACTORY_REVIEW_MODE'] = 'contextual'
+        # The shipped map has every Reviewer A on Claude Code; a writer on OMP keeps every tool.
+        self.env['SOFTWARE_FACTORY_REVIEW_MODE'] = ''
         self.assertNotIn(args[-1], json.loads(self.run_wrapper().stdout)[0])
 
     def test_wrapper_rejects_different_pinned_parent_build(self):
@@ -131,18 +133,29 @@ class WrapperTest(unittest.TestCase):
 
     def test_model_routes_by_component_and_gate(self):
         self.configure(VALID)
-        for component, gate, model in (
-            ('ticket_orchestrator', 'architecture', 'gpt-6.1-terra'),
-            ('worker', 'architecture', 'gpt-6.1-terra'),
-            ('worker', 'code', 'gpt-6-luna'),
-            ('worker', '', 'gpt-6-luna'),
+        # An orchestrator keeps its own seat in every gate; workers follow the gate.
+        for component, gate, review, seat in (
+            ('ticket_orchestrator', 'architecture', 'contextual', 'ticketOrchestrator'),
+            ('worker', 'architecture', '', 'architecture'),
+            ('worker', 'architecture', 'fresh', 'architectureReviewerB'),
+            ('worker', 'code', '', 'worker'),
+            ('worker', 'code', 'fresh', 'reviewerB'),
+            ('worker', '', '', 'worker'),
         ):
-            with self.subTest(component=component, gate=gate):
-                self.env.update(SOFTWARE_FACTORY_COMPONENT=component, SOFTWARE_FACTORY_GATE=gate)
+            with self.subTest(component=component, gate=gate, review=review):
+                self.env.update(SOFTWARE_FACTORY_COMPONENT=component, SOFTWARE_FACTORY_GATE=gate,
+                                SOFTWARE_FACTORY_REVIEW_MODE=review)
                 result = self.run_wrapper()
                 self.assertEqual(result.returncode, 0, result.stderr)
                 args, _ = json.loads(result.stdout)
-                self.assertIn(f'--model=openai-codex/{model}', args)
+                self.assertIn('--model=' + MODELS[seat], args)
+        # The shipped map puts every Reviewer A on Claude Code; this OMP launcher refuses to start one.
+        for gate, seat in (('architecture', 'architectureReviewerA'), ('code', 'reviewerA')):
+            self.env.update(SOFTWARE_FACTORY_COMPONENT='worker', SOFTWARE_FACTORY_GATE=gate,
+                            SOFTWARE_FACTORY_REVIEW_MODE='contextual')
+            result = self.run_wrapper()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(f'{seat} runs on another harness than OMP', result.stderr)
 
     def test_explicit_model_overrides_gate_and_ignores_prompt_arguments(self):
         self.configure(VALID)

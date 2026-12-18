@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from verification import delivery, live, processes, qualify
 from verification.core import event
+from verification.harness import override_models
 from verification.fixtures import dispute_fixture, legacy_fixture
 from verification.scenarios import executions, incremental, interruption, ledger, legacy, rejection, review_loss
 
@@ -71,7 +72,7 @@ def install(run, manifest):
         json.dump(pin, output, sort_keys=True)
     event(run, 'predecessor', evidence=path.name, sha256=delivery.digest(path), build=pin['build'], revision=pin['precursor'])
     legacy.accept(run, checkout, baseline=True)
-    build = legacy_fixture.upgrade(project, manifest['candidate'])
+    build = legacy_fixture.upgrade(project, manifest['candidate'], override_models(manifest))
     legacy.originals(pin)
     if build == pin['build']:
         raise ValueError('Candidate did not upgrade the installed runtime')

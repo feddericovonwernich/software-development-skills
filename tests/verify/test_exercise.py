@@ -88,7 +88,7 @@ class ExerciseTest(ExerciseFixture):
         with self.assertRaisesRegex(ValueError, 'VF-005'):
             self.command('interrupt', checkout=self.project, seconds=1)
         self.m = self.command('create', candidate=worktree.revision(), mode='qualification', scenario='interruption',
-                              regression=None, limit_seconds=3600)
+                              regression=None, limit_seconds=3600, **self.models_for('interruption'))
         self.command('install')
         run = ex.RUNS / self.m['id']
         baseline, = [e for e in self.command('inspect')['events'] if e['kind'] == 'baseline_check']
