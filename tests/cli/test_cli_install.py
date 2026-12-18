@@ -90,10 +90,9 @@ class FactoryCliInstallTest(unittest.TestCase):
             # Simulate a previous updater that did not yet ship runtime guides.
             manifest = installed.parent / '.install-manifest.json'
             previous = json.loads(manifest.read_text())
-            for guide in (installed.parent / 'docs').iterdir():
+            for guide in (installed.parent / 'docs').rglob('*.md'):
                 del previous['files'][guide.relative_to(target).as_posix()]
-                guide.unlink()
-            (installed.parent / 'docs').rmdir()
+            shutil.rmtree(installed.parent / 'docs')
             manifest.write_text(json.dumps(previous))
             self.assertTrue(command(installed / 'install-software-factory', 'build-id').startswith('sha256:'))
 
@@ -108,9 +107,9 @@ class FactoryCliInstallTest(unittest.TestCase):
             command(installed / 'install-software-factory', 'update', '--source', source)
             self.assertEqual((installed / 'factory').read_bytes(), updated.read_bytes())
             check_installation()
-            for guide in ('factory-closure.md', 'factory-records.md'):
-                self.assertEqual((installed.parent / 'docs' / guide).read_bytes(),
-                                 (source / 'resources/docs' / guide).read_bytes())
+            for guide in (source / 'resources/docs').rglob('*.md'):
+                self.assertEqual((installed.parent / 'docs' / guide.relative_to(source / 'resources/docs')).read_bytes(),
+                                 guide.read_bytes())
             self.assertEqual(created.read_bytes(), edited)
             garden = json.loads(command(cli, 'project', 'inspect', 'garden', cwd=target))['data']
             self.assertEqual(garden['projectKey'], 'GDN')

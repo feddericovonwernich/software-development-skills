@@ -1,0 +1,62 @@
+# Ticket handoffs
+
+For the factory orchestrator and the ticket owner: ownership of a ticket attempt, its completion and blocked handoffs, and replacement. Examples write `$F` for the factory CLI: `.software-factory/bin/factory` in an installation, `src/bin/factory` in a source checkout ([CLI](../factory-records.md#cli)).
+
+## Ticket ownership
+
+For structured factory assignments initialize the pinned brief with `run init RUN TICKET --record RECORD --owner ID` using the assigned orchestrator. `assignment inspect-ticket` is read-only. After confirming the old writer cannot act, `herdr_ticket_spawn` reserves the replacement and transfers an existing brief before starting the agent. If interrupted, reconcile the claim, workspace, prior reports and `run resume-check RECORD` first. For a missing transfer only, use `factory --root DELIVERY run handover RECORD --attempt N --owner ID --dispatch-sha256 SHA` with the latest replacement and independently retained dispatch digest. Never resend a claim. The transfer checks the original repository, branch, base and locator and records the report boundary. `owner` in resume output is active; the brief retains the original owner and ordered `ownership` dispatch digests. Never edit old reports or assign a ticket orchestrator to any worker or reviewer lane.
+
+## Reconcile a ticket handoff
+
+For factory ticket handoff use `assignment reconcile-ticket FACTORY_RUN RUN TICKET --attempt N --dispatch-sha256 SHA --outcome-sha256 SHA` against the planning root. Supply independently retained factory-index digests, not hashes inferred from current files. Omit the outcome digest only while awaiting an original. Require `status: COMPLETE` or `BLOCKED` and matching identity. A matched outcome is not a gate decision.
+
+The Done transition pins the verified report digest on the ticket and retains the factory closure manifest. After Done, the dispatched ticket owner runs `factory --root WORKTREE assignment submit-ticket RECORD --body FILE` with a Markdown summary without frontmatter. The CLI rechecks that same closure and report before publishing the assigned planning outcome. Retry only the same summary after an interrupted publication; reconcile any conflicting original.
+
+## Blocked ticket handoff
+
+The current factory-assigned ticket owner names the blocker, impact, missing proof and next decision in the body. Use the pinned checkout and current attempt:
+
+```sh
+"$F" --root "$WORKTREE" assignment block-ticket "$RECORD" --attempt "$ATTEMPT" \
+  --body blocker.md --evidence captures.json
+```
+
+`--evidence` takes the same captured-record array; omission means `[]`. The command publishes and links the immutable BLOCKED verification report in delivery **before** publishing the assigned BLOCKED outcome in planning. It does not transition the ticket, clear holds or authorize replacement. A failed report must not be bypassed with a manual outcome.
+
+The two writes are not a transaction. On error or interruption inspect the brief, report, claim and exact outcome before retrying. If only the report step succeeded, resume with the same owner, attempt, body and evidence; preserve the original. Reconcile an existing outcome instead of overwriting it. Stop on conflicts or uncertain ownership. Verify both originals and retain the outcome digest independently before scheduling.
+
+## Blocked replacement
+
+A published `BLOCKED` handoff can precede the start checkpoint. Leave that ticket `Ready`; use the same replacement commands below, never a second fresh launch. The CLI requires the unchanged ticket recorded by `block-ticket` and no delivery rounds beyond preflight inputs. After start, keep the planning ticket `Blocked`. Neither path authorizes work until the old writer is inactive, the blocker is resolved and preflight and authorization are renewed.
+
+Refresh the scheduling snapshot. With the managed journal, save `journal reconcile` as in the [coordinator journal](scheduling.md#coordinator-journal) and run `schedule check MANIFEST --ticket ID --resume-journal ID` against the planning checkout. Repeat `--resume-journal` for each selected Blocked ticket. This reads the latest accepted attempt and applies the same blocked checks without copying digests.
+
+For a prior unmanaged index, save the following `assignment reconcile-ticket` result in ignored factory scratch and check the entire selection against the planning checkout:
+
+```sh
+"$F" --root "$PLANNING" assignment reconcile-ticket "$FACTORY_RUN" "$RUN" "$ID" \
+  --attempt "$ATTEMPT" --dispatch-sha256 "$DISPATCH_SHA" --outcome-sha256 "$OUTCOME_SHA" \
+  > "$RECONCILIATION"
+"$F" --root "$PLANNING" schedule check "$MANIFEST" --ticket "$ID" \
+  --resume-blocked "$RECORD" "$ATTEMPT" "$DISPATCH_SHA" "$OUTCOME_SHA"
+```
+
+Repeat `--resume-blocked` once per selected Blocked ticket. Use its canonical factory `delivery.json`, current owner attempt and independently retained dispatch and outcome SHA-256 values. The check verifies the pin, repository and branch, current ownership, original launch claim, matched BLOCKED outcome, blocked report, run reconciliation and planning `ticket validate --resume`. It does not reserve capacity, prove inactivity, resolve a blocker or authorize a replacement.
+
+After success and independent authorization, use the scheduling owner's pane and a Markdown instructions body **without frontmatter**. Do not draft or write the dispatch.
+
+```sh
+"$F" --root "$PLANNING" assignment prepare-replacement "$ID" \
+  --reconciliation "$RECONCILIATION" --manifest "$MANIFEST" --orchestrator "$NEW_OWNER" --body "$BODY"
+```
+
+The command repeats the selected ticket's scheduling and blocked checks against the saved reconciliation and linked `block-ticket` report. It preserves the factory writer, pin, repository, branch and base, and publishes the next assignment with the verified predecessor outcome digest. Retain the returned dispatch digest before launch. Publication neither claims the launch nor transfers ownership. After interruption retry identical inputs only while unclaimed; a conflicting original, claim, outcome or drift requires reconciliation. Inspection and handover recheck the predecessor. Only resume In Progress after the Blocked Gate and preflight pass; never relabel Ready.
+
+**Prior-answer exception only:** Instead of `prepare-replacement`, select the exact authorized prior question/answer sequence that still applies, not simply the newest answer. For a Blocked replacement include `resume_outcome_sha256` from the retained index (and `pi_authorized: true` only for separately authorized PI work). Do not copy question or answer digests into the draft. Publish the complete replacement Markdown draft **once** via:
+
+```sh
+"$F" --root "$PLANNING" question bind-answer "$RECORD" "$SEQUENCE" --dispatch-draft replacement.md
+"$F" --root "$PLANNING" assignment inspect-ticket "$FACTORY_RUN" "$RUN" "$ID" --attempt "$NEXT"
+```
+
+Binding verifies the selected originals and generates the `answer_binding` object in dispatch frontmatter. Inspection rechecks that binding; it does not judge applicability, reserve a launch or transfer ownership. Stop on mismatch and obtain any missing decision. For this exception verify the inspection digest against the saved binding result and use the successful `assignment inspect-ticket` JSON as `journal pin` input before reservation and handover.

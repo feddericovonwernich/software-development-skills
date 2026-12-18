@@ -23,7 +23,27 @@ RUNTIME = {"bin", "deploy", "docs", "extensions", "skills"}
 # Each harness discovers the project's skills in its own directory: OMP lanes in .omp/skills, Claude Code lanes
 # in .claude/skills (ADR-030). The installer links every factory skill into both.
 SKILL_LINKS = (".omp", ".claude")
-GUIDES = {"docs/factory-closure.md", "docs/factory-records.md"}
+# The guides installed under .software-factory/docs/. Installed updaters require every guide listed here in
+# the source they update from, so a guide is never renamed or removed: factory-records.md and
+# factory-closure.md keep their names for updaters older than the split (#163).
+GUIDES = {
+    "docs/README.md",
+    "docs/claude-lane-files.md",
+    "docs/factory-closure.md",
+    "docs/factory-records.md",
+    "docs/factory/scheduling.md",
+    "docs/factory/tickets.md",
+    "docs/process-feedback.md",
+    "docs/recovery/budget.md",
+    "docs/recovery/orphans.md",
+    "docs/recovery/upgrades.md",
+    "docs/recovery/writers.md",
+    "docs/ticket/gates.md",
+    "docs/ticket/objectives.md",
+    "docs/ticket/reviews.md",
+    "docs/ticket/rounds.md",
+    "docs/worker.md",
+}
 POLICIES = {
     "obsidian-vault/docs/PROJECT-DOCS-GUIDE.md",
     "obsidian-vault/tickets-system/OBSIDIAN-USAGE.md",

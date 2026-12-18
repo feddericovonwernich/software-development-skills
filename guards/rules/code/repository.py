@@ -15,12 +15,17 @@ TOP_LEVEL = {
     'guards': 'deterministic rules, their runner, tests and history',
     'README.md': 'installation and use',
     'AGENTS.md': 'the guide for agents working in this repository',
+    'CLAUDE.md': 'imports AGENTS.md for Claude Code, which reads only CLAUDE.md',
+    'handbook': 'documentation for people installing, operating and checking the factory; never installed. Not '
+                'docs/: installers refuse a source with both docs/ and resources/docs/',
 }
 # Code in src/ that installations never receive, with the reason.
 UNSHIPPED_CODE = {'verification': 'the external verifier drives installed factories from a development checkout'}
 # Skill collections in resources/skills/, all installed. Skills only for agents working on this
 # repository live in .agent/skills/.
 SHIPPED_SKILLS = {'software-development'}
+# Where each harness discovers the skills of a session started in this repository.
+AGENT_SKILL_LINKS = {'OMP': '.omp/skills', 'Claude Code': '.claude/skills'}
 
 
 def _literals(installer, *names):
@@ -122,22 +127,25 @@ def docs_are_installed_guides(context):
 
 
 def agent_skills_discoverable(context):
-    """Every skill in .agent/skills/ has a SKILL.md and an OMP link in .omp/skills/; every link resolves to one."""
-    skills, links = context.root / '.agent/skills', context.root / '.omp/skills'
+    """Every skill in .agent/skills/ has a SKILL.md and a link in each harness's skills folder; every link resolves
+    to one."""
+    skills = context.root / '.agent/skills'
     names = {path.name for path in skills.iterdir() if path.is_dir()} if skills.is_dir() else set()
     for name in sorted(names):
-        link = links / name
         if not (skills / name / 'SKILL.md').is_file():
             yield skills / name, 1, 'a skill folder in .agent/skills/ needs a SKILL.md'
-        if not link.is_symlink() or os.readlink(link) != f'../../.agent/skills/{name}':
-            yield link, 1, (f'agents working on this repository discover .agent/skills/{name} through OMP: link it '
-                            f'with `ln -s ../../.agent/skills/{name} .omp/skills/{name}`')
-    if links.is_dir():
-        for link in sorted(links.iterdir()):
-            if link.name not in names:
-                yield link, 1, ('.omp/skills/ links only to skills in .agent/skills/; this one is stale or points '
-                                'elsewhere: remove it, or move its skill to .agent/skills/')
-
+    for harness, folder in AGENT_SKILL_LINKS.items():
+        links = context.root / folder
+        for name in sorted(names):
+            link = links / name
+            if not link.is_symlink() or os.readlink(link) != f'../../.agent/skills/{name}':
+                yield link, 1, (f'agents working on this repository discover .agent/skills/{name} through {harness}: '
+                                f'link it with `ln -s ../../.agent/skills/{name} {folder}/{name}`')
+        if links.is_dir():
+            for link in sorted(links.iterdir()):
+                if link.name not in names:
+                    yield link, 1, (f'{folder}/ links only to skills in .agent/skills/; this one is stale or points '
+                                    'elsewhere: remove it, or move its skill to .agent/skills/')
 
 LINK = re.compile(r'\]\(([^)\s]+)\)')
 # Dot-folders that hold documentation; the rest hold tool state and local evidence.
@@ -146,10 +154,7 @@ DOCUMENTED_DOT_FOLDERS = {'.agent', '.github'}
 
 def relative_links_resolve(context):
     """Every relative Markdown link in the repository's documentation points at a file or folder that exists."""
-    for path in sorted(context.root.rglob('*.md')):
-        parts = path.relative_to(context.root).parts
-        if 'node_modules' in parts or any(p.startswith('.') and p not in DOCUMENTED_DOT_FOLDERS for p in parts[:-1]):
-            continue
+    for path in _documents(context):
         for number, line in enumerate(path.read_text(errors='replace').splitlines(), 1):
             for match in LINK.finditer(line):
                 target = match.group(1).split('#', 1)[0]
@@ -159,9 +164,55 @@ def relative_links_resolve(context):
                                          'at the new location, relative to this file')
 
 
+def _documents(context):
+    """The repository's Markdown documentation, without dependencies, tool state or local evidence."""
+    for path in sorted(context.root.rglob('*.md')):
+        parts = path.relative_to(context.root).parts
+        if 'node_modules' in parts or any(p.startswith('.') and p not in DOCUMENTED_DOT_FOLDERS for p in parts[:-1]):
+            continue
+        yield path
+
+
+def anchors(path):
+    """The fragment ids GitHub gives a Markdown file's headings, outside code fences."""
+    found, fence = set(), False
+    for line in path.read_text(errors='replace').splitlines():
+        if line.startswith('```'):
+            fence = not fence
+        heading = not fence and re.match(r'#{1,6} (.+)', line)
+        if heading:
+            slug = re.sub(r'[^\w\- ]', '', heading.group(1).strip().lower()).replace(' ', '-')
+            name, n = slug, 0
+            while name in found:
+                n += 1
+                name = f'{slug}-{n}'
+            found.add(name)
+    return found
+
+
+def link_anchors_resolve(context):
+    """Every relative Markdown link to a section names a heading that the linked file still has."""
+    cache = {}
+    for path in _documents(context):
+        for number, line in enumerate(path.read_text(errors='replace').splitlines(), 1):
+            for match in LINK.finditer(line):
+                target, _, fragment = match.group(1).partition('#')
+                if not fragment or re.match(r'[a-z][a-z0-9+.-]*:', target) or target.startswith('/'):
+                    continue
+                linked = (path.parent / target).resolve() if target else path
+                if linked.suffix != '.md' or not linked.is_file():
+                    continue
+                if linked not in cache:
+                    cache[linked] = anchors(linked)
+                if fragment not in cache[linked]:
+                    yield path, number, (f'links to section #{fragment} of {target or "this file"}, which has no such '
+                                         'heading: a move or rename left it behind. Point it at the section\'s '
+                                         'current file and heading')
+
+
 # Documentation read only by people and agents working on this repository, where a program is run
 # from its source path or named by its installed one.
-REPOSITORY_DOCS = ('AGENTS.md', 'README.md', '.agent/**/*.md')
+REPOSITORY_DOCS = ('AGENTS.md', 'README.md', 'handbook/*.md', '.agent/**/*.md', 'src/**/README.md', 'tests/README.md')
 PATH_PREFIXES = ('src/', '.software-factory/')
 
 
@@ -187,10 +238,12 @@ RULES = (
          'files in resources/; repository-only skills among shipped ones', source_layout),
     Rule('resources-through-resolver', 'code', 'shipped resources reached from the runtime root',
          resources_through_resolver),
-    Rule('agent-skills-discoverable', 'code', 'repository skills without an OMP link, and stale or foreign links '
-         'in .omp/skills/', agent_skills_discoverable),
+    Rule('agent-skills-discoverable', 'code', 'repository skills without an OMP or Claude Code link, and stale or '
+         'foreign links in .omp/skills/ or .claude/skills/', agent_skills_discoverable),
     Rule('relative-links-resolve', 'code', 'relative Markdown links to files or folders that do not exist',
          relative_links_resolve),
+    Rule('link-anchors-resolve', 'code', 'relative Markdown links to a section heading that the linked file does '
+         'not have', link_anchors_resolve),
     Rule('programs-by-current-path', 'code', 'factory programs named by their old bin/ path in repository '
          'documentation', programs_by_current_path),
     Rule('bin-holds-programs', 'code', 'configuration and other non-executable files in src/bin/', bin_holds_programs),

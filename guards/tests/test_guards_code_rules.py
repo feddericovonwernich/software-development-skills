@@ -153,8 +153,13 @@ class RepositoryRulesTest(unittest.TestCase):
         (self.root / '.omp/skills/linked').symlink_to('../../.agent/skills/linked')
         (self.root / '.omp/skills/empty').symlink_to('../../.agent/skills/empty')
         (self.root / '.omp/skills/moved').symlink_to('../../resources/skills/moved')
+        (self.root / '.claude/skills').mkdir(parents=True)
+        for name in ('linked', 'unlinked', 'empty'):
+            (self.root / '.claude/skills' / name).symlink_to(f'../../.agent/skills/{name}')
         self.assertEqual(self.breaches(repository.agent_skills_discoverable),
                          ['.agent/skills/empty', '.omp/skills/unlinked', '.omp/skills/moved'])
+        (self.root / '.claude/skills/linked').unlink()
+        self.assertIn('.claude/skills/linked', self.breaches(repository.agent_skills_discoverable))
 
     def test_relative_links_resolve(self):
         (self.root / 'AGENTS.md').write_text('See [guide](resources/docs/factory-closure.md#checks), [web](https://x.dev)'
@@ -167,6 +172,18 @@ class RepositoryRulesTest(unittest.TestCase):
         found = [(Path(path).relative_to(self.root).as_posix(), line)
                  for path, line, _ in repository.relative_links_resolve(self.context)]
         self.assertEqual(found, [('.agent/skills/a/SKILL.md', 1), ('AGENTS.md', 2)])
+
+    def test_link_anchors_resolve(self):
+        (self.root / 'resources/docs/factory-records.md').write_text(
+            '# Factory records\n\n## Owner decisions, through the `ask`\n\n```sh\n# Not a heading\n```\n\n## CLI\n## CLI\n')
+        (self.root / 'AGENTS.md').write_text(
+            'See [ask](resources/docs/factory-records.md#owner-decisions-through-the-ask), [again](resources/docs/'
+            'factory-records.md#cli-1) and [here](#map).\n'
+            '[fenced](resources/docs/factory-records.md#not-a-heading) [moved](resources/docs/factory-records.md#gone)'
+            ' [web](https://x.dev/a.md#b) [folder](resources/docs#x)\n## Map\n')
+        found = [(Path(path).relative_to(self.root).as_posix(), line)
+                 for path, line, _ in repository.link_anchors_resolve(self.context)]
+        self.assertEqual(found, [('AGENTS.md', 2), ('AGENTS.md', 2)])
 
     def test_programs_by_current_path(self):
         shutil.copy2(rules.ROOT / 'src/bin/factory-verify', self.root / 'src/bin/factory-verify')
