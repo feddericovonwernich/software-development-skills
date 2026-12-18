@@ -264,7 +264,7 @@ For a managed ticket or worker, use the original dispatch and pinned delivery ch
 - `hold`: wait for active writers. Investigate missing managed hosts without a terminal record, unavailable observations, duplicate sessions, unknown or unclaimed work and conflicting originals. Preserve evidence; never infer inactivity from silence, idle, publication or acceptance.
 - `request_legacy`: only for closed historical work with absent hosts and verified accepted originals or explicit retirements. Follow the owner procedure below. Never use it for a missing current writer.
 
-Native launch runs `execution activate DISPATCH`; `execution guard DISPATCH` checks the assigned actor, and native completion runs `execution release DISPATCH` after publication and a clean end. These are **not operator recovery commands**. Never copy launch credentials, force release or continue a stale generation. For an interrupted writer, independently verify it stopped and cannot publish, check late originals and effects, and obtain retirement authority. Only then use the exact identity from `inspect`:
+Native launch runs `execution activate DISPATCH`; `execution guard DISPATCH` checks the assigned actor, and native completion runs `execution release DISPATCH` after publication and a clean end. These are **not operator recovery commands**. Never copy launch credentials, force release or continue a stale generation. For an interrupted writer, independently verify it stopped and cannot publish, check late originals and effects, and confirm you hold [retirement authority](#retirement-authority). Only then use the exact identity from `inspect`:
 
 ```sh
 "$F" --root "$WORKTREE" execution retire "$DISPATCH" --execution-id "$ID" --generation "$N" --authorized --writer-inactive --reason "$EVIDENCE"
@@ -282,6 +282,14 @@ For `request_legacy` on the accepted `BLOCKED` handoff, the scheduling owner alo
 ```
 
 Follow the [native ask](#owner-decisions-through-the-native-ask) rules. Stop on denial, cancellation or missing approval. A chat reply is not a native decision. If the inventory changes, reconcile afresh; never reuse stale approval. Apply records the decision for that snapshot without rewriting originals, clearing uncertain effects, granting work authority or restoring attempts. Run `execution reconcile` again. If exhausted, obtain a **separate** reset decision below.
+
+#### Retirement authority
+
+**The coordinator that dispatched a writer holds the authority to retire it.** The ticket orchestrator that owns the brief retires the workers and reviewers dispatched under it. The factory orchestrator retires the ticket orchestrators it dispatched. This needs no owner decision: once the writer is proven inactive, retire it and settle its dispatch yourself. Do not ask the owner for permission in chat. That isn't required, and a chat reply is not a decision.
+
+Authority does not prove inactivity. Prove it on the harness the host record names, by the session's recorded identity: the launch's `--session-id` on Claude Code, Herdr's `agent_session` on OMP. `factory --root ROOT runtime locate PANE --id SESSION --harness HARNESS` must return `missing`, meaning that no live session has that identity and its pane is gone or back at a shell. Also check that no late original, receipt or external effect arrived. An absent pane alone proves nothing, because the session may have moved. Any other `locate` status (`unknown`, `working`, `blocked`, idle) is a `hold`, and so are a late original and an uncertain effect.
+
+Your authority does not reach a writer another coordinator dispatched, a legacy writer, or one with uncertain effects. Refer those to the scheduling owner, through the owner procedures above where one applies.
 
 ### Renew an exhausted objective
 
@@ -305,7 +313,7 @@ A lane on Claude Code keeps its files in a private directory (mode 0700) named b
 
 The CLI retains a sibling `.receipt.json` before publishing each worker outcome or verdict. Handoff checks compare assignment, producer, operation, dispatch digest, original digest and evidence. After interruption the assigned writer can retry the same dispatch and identical submission. Never amend an original, adopt an unreceipted file or regenerate historical receipts. Finish existing runs on their original installed version.
 
-For unsupported or partial publication, hold dependent work. Inspect the actual writer and original, rule out any remaining ability to publish, and obtain retirement authority. Use `dispatch settle DISPATCH --authorized --writer-inactive --digest SHA --reason TEXT` with the verified outcome SHA-256, or the receipt SHA-256 when no outcome exists. Retain the rejected bytes and settlement. A valid or accepted handoff cannot be discarded this way.
+For unsupported or partial publication, hold dependent work. Inspect the actual writer and original, rule out any remaining ability to publish, and confirm you hold [retirement authority](#retirement-authority). Use `dispatch settle DISPATCH --authorized --writer-inactive --digest SHA --reason TEXT` with the verified outcome SHA-256, or the receipt SHA-256 when no outcome exists. Retain the rejected bytes and settlement. A valid or accepted handoff cannot be discarded this way.
 
 On either harness, the factory's write guard blocks direct file-tool mutations of `.software-factory/` and managed `.sdlc/orchestrations/` records. On Claude Code it also denies any tool the factory does not map (`unmapped_tool`). Use the CLI, not shell workarounds. Keep temporary inputs outside managed paths or in the current run's `scratch/<assignment-id>/` (component name if no assignment). Optional feedback belongs only in the authorized assignment file. The planning coordinator can maintain its index and create new ticket dispatches; the assigned ticket owner can create its completion handoff. Use `assignment block-ticket` for a blocked ticket. These controls prevent mistakes, not arbitrary shell or subprocess writes. Receipts are consistency checks, not signatures or proof against an unrestricted same-user writer.
 
