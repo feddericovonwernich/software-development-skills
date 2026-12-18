@@ -24,20 +24,21 @@ Read this file first, then only what your task needs from the table below.
 | Changing the workflow or a factory skill | the [shared workflow](resources/skills/software-development/sdlc-orchestrator/workflow.md), the single source of truth for ticket delivery and review gates |
 | Changing what installed lanes read about records and recovery | the [factory guides](resources/docs/README.md). They hold only guides that lanes follow; plans, audits and analyses go in the PR or issue |
 | Changing the CLI's modules | the [factorylib map](.agent/skills/domain-model/references/factorylib.md) |
-| Changing native tools, hooks or a harness registration | the [factory-trace map](.agent/skills/domain-model/references/factory-trace.md) and ADR-027 to ADR-031 in the [decision records](.agent/skills/domain-model/adr/README.md) |
+| Changing native tools, hooks or a harness registration | the [factory-trace map](.agent/skills/domain-model/references/factory-trace.md) and ADR-027 to ADR-031 in the [decision records](decisions/README.md) |
 | Changing the external verifier | [src/verification/README.md](src/verification/README.md) |
 | Changing installation, updates, startup or the model map | [install and update](handbook/install-and-update.md), [harnesses and models](handbook/harnesses.md) and the programs in `src/bin/` |
 | Changing process feedback or `PI` proposals | the [shared workflow](resources/skills/software-development/sdlc-orchestrator/workflow.md) and [operating the factory](handbook/operations.md#process-feedback): friction is recorded only when observed, and a `PI` proposal waits for a human to elect it |
-| Making a decision a reviewer could reasonably have made differently | write an ADR in [.agent/skills/domain-model/adr/](.agent/skills/domain-model/adr/README.md) |
+| Making a decision a reviewer could reasonably have made differently | write an ADR in [decisions/](decisions/README.md) |
 
 ## Where things live
 
 | Home | Holds |
 |---|---|
-| `src/` | Code. `src/bin/` holds only programs and `factorylib/`: `factory` (the JSON CLI), `install-software-factory`, `start-software-factory`, `software-factory-lane` (the one entry every lane starts through, [ADR-030](.agent/skills/domain-model/adr/ADR-030-each-seat-names-its-harness-and-every-lane-starts-through-one-entry-point.md)), the `software-factory-omp` and `software-factory-claude` launchers, and `factory-verify` (never installed). `src/extensions/factory-trace/` holds the native tools and hooks; `src/verification/` the external verifier. |
+| `src/` | Code. `src/bin/` holds only programs and `factorylib/`: `factory` (the JSON CLI), `install-software-factory`, `start-software-factory`, `software-factory-lane` (the one entry every lane starts through, [ADR-030](decisions/ADR-030-each-seat-names-its-harness-and-every-lane-starts-through-one-entry-point.md)), the `software-factory-omp` and `software-factory-claude` launchers, and `factory-verify` (never installed). `src/extensions/factory-trace/` holds the native tools and hooks; `src/verification/` the external verifier. |
 | `resources/` | What installations receive besides code: `skills/software-development/` (the shipped skills), `docs/` (the factory guides), `deploy/` (Langfuse and OMP configuration), `obsidian-vault/` (ticket policies and templates) and `factory-models.json`. |
 | `.agent/skills/` | Skills for agents working on this repository, never installed. Linked from `.omp/skills/` and `.claude/skills/` so both harnesses discover them. |
 | `handbook/` | Documentation for people installing and operating the factory, never installed. (Not `docs/`: installers treat a top-level `docs/` as the pre-`resources/` layout and refuse the source.) |
+| `decisions/` | The architecture decision records (ADRs): why the factory is built the way it is, for anyone changing it. Never installed. |
 | `tests/`, `guards/` | The factory's tests, and the deterministic rules with their runner and [history](guards/HISTORY.md). |
 
 Installations keep one flat layout: `src/bin/` installs as `.software-factory/bin/`, `resources/skills/` as `.software-factory/skills/`, `resources/docs/` as `.software-factory/docs/`, `resources/obsidian-vault/` as the project's `obsidian-vault/`, and so on (`SOURCES` in `src/bin/install-software-factory`). The installer also links the shipped skills into the project's `.omp/skills/` and `.claude/skills/`.

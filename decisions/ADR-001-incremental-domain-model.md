@@ -10,7 +10,7 @@ Accepted
 
 ## Context
 
-factorylib was organized by CLI command. Each command reopened the raw record files and derived the workflow state itself, so the same decision was computed at several stages, in the native tools and in the skills, and the copies drifted (#71, #63; #62 unified one decision without giving it a home, and it drifted again). Every package imported every other. #82 adopts the design in [architecture.md](../references/architecture.md): aggregates own their records and decisions, and every other surface asks them.
+factorylib was organized by CLI command. Each command reopened the raw record files and derived the workflow state itself, so the same decision was computed at several stages, in the native tools and in the skills, and the copies drifted (#71, #63; #62 unified one decision without giving it a home, and it drifted again). Every package imported every other. #82 adopts the design in [architecture.md](../.agent/skills/domain-model/references/architecture.md): aggregates own their records and decisions, and every other surface asks them.
 
 The factory is in use. Installations update from `main`, and running deliveries keep their records across updates.
 
