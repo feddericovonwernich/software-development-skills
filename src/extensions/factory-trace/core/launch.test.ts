@@ -32,4 +32,7 @@ test('a ticket orchestrator runs its seat model, or its harness upgrade target o
   const proxy = { ticketOrchestrator: 'openai-codex/gpt-6-luna', retryUpgradeModel: 'claude-proxy/sol' };
   await checkTicketModel('claude-proxy/sol', '2', proxy);
   await expect(checkTicketModel('claude-proxy/sol', '1', proxy)).rejects.toThrow('factory routing');
+  // An object entry under the wrong harness's key is no target, before any claim or handover.
+  const misplaced = { ticketOrchestrator: 'openai-codex/gpt-6-luna', retryUpgradeModel: { omp: 'claude-opus-5-5' } };
+  await expect(checkTicketModel('claude-opus-5-5', '2', misplaced)).rejects.toThrow('factory routing');
 });

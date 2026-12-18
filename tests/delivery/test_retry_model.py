@@ -292,6 +292,16 @@ class SeatModelTest(Refusal, unittest.TestCase):
                           item('prepared', 3, dispatch='d', seat='worker')], configured)
         self.assertIsNone(seat_model(unbound, 'worker', lambda seat, model: True))
 
+    def test_an_interrupted_legacy_preparation_keeps_the_retained_model_on_any_seat(self):
+        # Prepared before preparations recorded their seat, it settles on the retained model, so it keeps it even
+        # on a seat whose harness cannot run it; the launch then refuses that lane instead of dropping the model.
+        legacy = budget([*halted(), item('upgraded', 3, model=MODEL), item('prepared', 3, dispatch='d')], configured)
+        self.assertIsNone(legacy['preparedBinding'])
+        for runs in (True, False):
+            self.assertEqual(seat_model(legacy, 'worker', lambda seat, model: runs), MODEL)
+        # Unprepared, the same reservation reaches only seats whose harness runs it.
+        self.assertIsNone(seat_model(self.reserve('upgraded', MODEL, 'a/b'), 'worker', lambda seat, model: False))
+
     def test_replay_refuses_a_preparation_that_changes_the_reserved_seat_or_model(self):
         reserved = [*halted(), item('upgraded', 3, model=MODEL, seat='worker', prior_model='a/b')]
         for prepared in (dict(seat='worker'), dict(seat='worker', model='a/other'), dict(seat='reviewerB', model=MODEL)):

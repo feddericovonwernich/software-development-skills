@@ -44,10 +44,11 @@ export async function checkTicketModel(requested: string | undefined, attempt: s
   const configured = typeof seat === 'string' ? seat : seat?.model;
   const harness = typeof seat === 'string' ? 'omp' : seat?.harness;
   const upgrades = map.retryUpgradeModel;
-  // One id is the target of the harness that runs it: a Claude Code id, or OMP's provider/model (runtime.model_harness).
-  const target = typeof upgrades === 'string'
-    ? ((claudeId.test(upgrades) ? 'claude' : 'omp') === harness ? upgrades : undefined)
-    : upgrades?.[harness];
+  // Each id is the target of the harness that runs it: a Claude Code id, or OMP's provider/model
+  // (runtime.model_harness), also under its harness's key in the object form.
+  const candidate = typeof upgrades === 'string' ? upgrades : upgrades?.[harness];
+  const target = typeof candidate === 'string' && (claudeId.test(candidate) ? 'claude' : 'omp') === harness
+    ? candidate : undefined;
   if (requested === configured || (attempt !== '1' && requested === target)) return;
   throw new Error('Model conflicts with factory routing. Omit model, or for an upgraded replacement name the upgrade ' +
     'target of the ticket orchestrator\'s harness.');

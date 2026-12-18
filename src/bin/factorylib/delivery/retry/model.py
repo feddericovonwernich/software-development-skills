@@ -156,6 +156,11 @@ def seat_model(state, seat, runs_on):
         # The prepared attempt keeps the model its preparation bound, whatever the map says now: an interrupted
         # preparation resumes with it, and the launch checks it against the seat's lane.
         return binding["model"]
+    pending = state.get("pending") or {}
+    if binding is None and "dispatch" in pending and "seat" not in pending:
+        # A preparation from before preparations recorded their seat settles on the retained model, so its dispatch
+        # keeps it on any seat, and the launch refuses a lane that cannot run it rather than dropping it.
+        return state["retainedModel"]
     model = state["retainedModel"]
     if not model:
         return None
