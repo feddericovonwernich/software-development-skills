@@ -104,6 +104,16 @@ exit 0
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn(reason, result.stderr)
                 self.assertNotIn('Traceback', result.stderr)
+        # A CLI that fails before answering keeps its own diagnostic, and the map is not blamed.
+        factory = self.factory / 'bin/factory'
+        factory.write_text('#!/bin/sh\necho "factory: install PyYAML" >&2\nexit 1\n')
+        result = self.command(self.factory / 'bin/start-software-factory',
+                              env={'SOFTWARE_FACTORY_UPDATED': '1', 'PATH': str(stub_bin) + os.pathsep + os.environ['PATH']})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('factory: install PyYAML', result.stderr)
+        self.assertIn('factory runtime harnesses failed', result.stderr)
+        self.assertNotIn('Traceback', result.stderr)
+        self.assertNotIn('Invalid bin/factory-models.json', result.stderr)
 
     def test_launcher_checks_updates_before_starting_factory(self):
         self.install()
