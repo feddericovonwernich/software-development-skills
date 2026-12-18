@@ -298,14 +298,10 @@ def exhaustion_demonstrated(records, attempts):
         records = records[start:]
     originals = {(a['assignment'], a['attempt']): a for a in attempts if a['disposition'] != 'PENDING'}
     prepared = {(r['assignment'], r['attempt']): r['dispatch'] for r in records if r['disposition'] == 'prepared'}
-    # A withdrawn reservation gave its slot back before any dispatch took it (ADR-034).
-    withdrawn = {(r['assignment'], r['attempt']) for r in records if r['disposition'] == 'withdrawn'}
     for record in records:
         kind = record['disposition']
         if kind in ('stalled', 'upgraded', 'retained', 'strategy'):
             key = record['assignment'], record['attempt']
-            if key in withdrawn:
-                continue
             original = originals.get(key)
             if not original or (kind == 'stalled' and original['disposition'] == 'COMPLETE'):
                 return False

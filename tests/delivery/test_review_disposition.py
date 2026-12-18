@@ -98,31 +98,17 @@ class SeatBoundUpgradeTest(_Reviews):
             self.retry(REVIEW, 'reader-3', 3, 'retained', *reserve, '--seat', seat, status=2)
         self.assertEqual(self.ledger(), before)
         self.retry(REVIEW, 'reader-3', 3, 'retained', *reserve)
-        # The status directs the reserved seat's exact dispatch, not the missing contextual seat.
-        self.assertEqual(self.status()['next']['command'][:10], [
-            'dispatch', 'prepare', str(self.review), 'fresh-b', '--prerequisite', REVIEW, '--assignment', 'reader-3',
-            '--attempt', '3'])
         # Another seat's dispatch cannot spend the reservation.
         self.factory('dispatch', 'prepare', self.review, 'contextual-a', '--assignment', 'reader-3', '--attempt', '3',
                      '--writer', 'critic', '--body', self.body, '--prerequisite', REVIEW,
                      status=1, violation='retry_held')
         reviewer = self.prepare(self.review, 'fresh-b', 'reader', 3)
-        self.assertEqual((self.status()['next']['action'], self.status()['next']['command']),
-                         ('launch', ['dispatch', 'inspect', reviewer['dispatch']]))
         self.assertEqual(self.factory('dispatch', 'inspect', reviewer['dispatch'])['model'], UPGRADE)
         self.factory('dispatch', 'reserve', reviewer['dispatch'], '--digest', reviewer['sha256'])
-        # Claimed, the reserved dispatch is still the one to follow, not the missing contextual seat.
-        self.assertEqual(self.status()['next']['action'], 'await')
         self.factory('dispatch', 'settle', reviewer['dispatch'], '--authorized', '--writer-inactive',
                      '--reason', 'Exited without publishing')
-        step = self.status()['next']
-        self.assertEqual((step['action'], step['command'][:7]),
-                         ('settle_retry', ['retry', 'record', str(self.record), REVIEW, '--assignment', 'reader-3',
-                                           '--attempt']))
         self.retry(REVIEW, 'reader-3', 3, 'stalled', status=1, violation='upgrade_fields_required')
         self.retry(REVIEW, 'reader-3', 3, 'stalled', '--actual-model', UPGRADE)
-        # Settled, the retry no longer selects a seat: the halted budget asks for its next reservation.
-        self.assertEqual(self.status()['next']['action'], 'retry')
         state = self.factory('retry', 'inspect', self.record, REVIEW)
         self.assertEqual((state['retainedModel'], state['retainedSeat']), (UPGRADE, 'architectureReviewerB'))
         # Reviewer A under the same prerequisite runs its own seat (on Claude Code), and settles with its own model.

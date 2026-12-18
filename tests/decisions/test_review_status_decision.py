@@ -104,28 +104,3 @@ class ReviewStatusModelTest(unittest.TestCase):
         self.assertEqual(review_status(self.facts())['next']['action'], 'prepare')
         held = review_status(self.facts(effects_unknown=True))['next']
         self.assertEqual((held['action'], held['canBlock']), ('hold', True))
-
-
-class ReservedSeatStatusTest(unittest.TestCase):
-    """ADR-034: a pending reservation selects its seat's dispatch, but never overrides the contextual resolver."""
-
-    def facts(self, seats, pending, route=None):
-        retry = dict(round=1, roundStalls=2, haltEquivalent=True, exhausted=False, held=True, unknown=False,
-                     actions=['continue', 'hold'], pending=pending)
-        return dict(record='/r/record.md', round='/r/round.md', number=3, gate='architecture', scope='ticket',
-                    mode='full', binding='b' * 64, seats=seats, approval={'approved': False},
-                    preflight={'ready': True, 'findings': []}, prerequisite='review', retry=retry, route=route)
-
-    def test_the_contextual_route_decides_a_reservation_for_its_own_seat(self):
-        pending = dict(assignment='a-3', attempt=3, seat='architectureReviewerA', dispatch='/r/a.md')
-        seats = {'contextual-a': dict(state='prepared', dispatch='/r/a.md', assignment='a-3', attempt=3)}
-        route = dict(action='request_decision', reason='Confirm inactivity', canBlock=True, dispatch='/r/a.md')
-        step = review_status(self.facts(seats, pending, route))['next']
-        self.assertEqual((step['action'], step['actor'], step['canBlock']), ('request_decision', 'owner', True))
-        # Without a route, the prepared reserved dispatch is launched.
-        self.assertEqual(review_status(self.facts(seats, pending))['next']['action'], 'launch')
-
-    def test_a_reservation_for_another_seat_comes_first(self):
-        pending = dict(assignment='b-3', attempt=3, seat='architectureReviewerB')
-        step = review_status(self.facts({}, pending))['next']
-        self.assertEqual((step['action'], step['command'][3]), ('prepare', 'fresh-b'))

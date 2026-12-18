@@ -156,24 +156,3 @@ class GatewayRecoveryTest(unittest.TestCase):
         retained['prior_model'] = 'provider/smaller'
         with self.assertRaisesRegex(ValueError, 'the one the lane ran'):
             gateway._recovery(self.objective)
-
-    def test_a_reservation_withdrawn_before_any_dispatch_spends_nothing(self):
-        self.add('storage', 'NO_PROGRESS', settlement='stalled')
-        self.add('storage', 'NO_PROGRESS', settlement='stalled')
-        # Reserved, withdrawn before preparation, then reserved again under the attempt that ran (ADR-034).
-        withdrawn = dict(assignment='author-0', attempt=99)
-        self.records += [dict(withdrawn, disposition='upgraded', model='provider/upgrade', prior_model='provider/smaller'),
-                         dict(withdrawn, disposition='withdrawn', reason='The live reviewer continues')]
-        self.add('storage', reservation='upgraded', settlement='resolved')
-        self.add('gateway', 'PARTIAL', reservation='verified_progress', settlement='resolved')
-        self.add('gateway', reservation='verified_progress', settlement='resolved')
-        self.add('integrate', reservation='verified_progress', settlement='resolved')
-        self.assertEqual([p['action'] for p in gateway._recovery(self.objective)],
-                         ['continue', 'upgraded', 'verified_progress'])
-        # Only an unprepared capability reservation is withdrawn.
-        for records in ([dict(withdrawn, disposition='withdrawn')],
-                        [dict(withdrawn, disposition='strategy'), dict(withdrawn, disposition='withdrawn')],
-                        [dict(withdrawn, disposition='upgraded'), dict(withdrawn, disposition='prepared'),
-                         dict(withdrawn, disposition='withdrawn')]):
-            with self.subTest(records=records), self.assertRaisesRegex(ValueError, 'withdrawal must follow'):
-                gateway.spent(records)

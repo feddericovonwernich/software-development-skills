@@ -5,7 +5,7 @@ from ...core import Failure
 from ..assignment import REVIEW_LANES
 
 STALL_LIMIT = 2
-DISPOSITIONS = ("stalled", "resolved", "upgraded", "retained", "unknown", "strategy", "withdrawn")
+DISPOSITIONS = ("stalled", "resolved", "upgraded", "retained", "unknown", "strategy")
 # An exact model id: OMP's `provider/model`, or a Claude Code id (runtime/_claude.MODEL; ADR-034).
 MODEL_ID = re.compile(r'[a-zA-Z0-9_.-]+/[^\s\x00-\x1f\x7f\ufeff]+|claude-[a-z0-9]+(?:[-.][a-z0-9]+)*')
 
@@ -25,7 +25,6 @@ def budget(records, configured_model):
     upgrades = historical_strategies = 0
     current = 1
     retained = retained_seat = pending = reservation = None
-    before = None, None  # retained and retained_seat before the pending capability reservation
     # The seat and model the pending attempt's preparation bound, when that preparation records them (ADR-034).
     prepared = None
     legacy = True
@@ -51,7 +50,6 @@ def budget(records, configured_model):
             if disposition == "retained" and not _retains(item, current, retained, retained_seat):
                 raise Failure("upgrade_not_allowed", "Only retain the verified model after an approved reset, "
                                                      "or the upgrade target the lane already runs")
-            before = retained, retained_seat
             retained, retained_seat = item.get("model"), item.get("seat")
             if not isinstance(retained, str) or not MODEL_ID.fullmatch(retained):
                 raise Failure("invalid_model", "Upgrade history must bind an exact model id")
@@ -59,17 +57,6 @@ def budget(records, configured_model):
             upgrades += 1
             historical_upgrades += disposition == "upgraded"
             pending = reservation = item
-        elif disposition == "withdrawn":
-            # A capability reservation no dispatch has taken gives its slot back (ADR-034), for one the lane that
-            # must run next can use: a live contextual reviewer continues only on the model it was launched with.
-            if not (pending and pending["disposition"] in ("upgraded", "retained") and "dispatch" not in pending):
-                raise Failure("retry_duplicate", "Only a capability reservation no dispatch has taken can be withdrawn")
-            incident_upgrades -= 1
-            upgrades -= 1
-            historical_upgrades -= pending["disposition"] == "upgraded"
-            retained, retained_seat = before
-            settled.add(key)
-            pending = reservation = prepared = None
         elif disposition == "strategy":
             if not all(isinstance(item.get(key), str) and item[key].strip() for key in ("reason", "expected")):
                 raise Failure("strategy_fields_required", "Record the materially different action and its expected result")
@@ -266,7 +253,7 @@ def check_registered(fields, registrations, dispatched):
     mine = [item for item in registrations if item["prerequisite"] == fields["prerequisite"]]
     if registrations and not mine:
         raise Failure("retry_unregistered", "The attempt is dispatched under another prerequisite")
-    if not mine and dispatched and fields["disposition"] not in (*RESERVATIONS, "withdrawn"):
+    if not mine and dispatched and fields["disposition"] not in RESERVATIONS:
         raise Failure("retry_unregistered", "Record retries only for an attempt dispatched under this prerequisite")
     if fields["disposition"] == "stalled" and any(item["role"] in REVIEW_LANES and item["accepted"] for item in mine):
         raise Failure("review_not_stall", "A rejected review is not a stall: record the disposition of its verdict "
@@ -283,8 +270,6 @@ def check_record_request(attempt, disposition, reason, expected, authorizer, mod
     """
     if attempt < 1:
         raise Failure("invalid_attempt", "Attempt must be positive")
-    if disposition == "withdrawn" and not reason:
-        raise Failure("strategy_fields_required", "Record why the reservation is withdrawn")
     if disposition in ("upgraded", "retained"):
         if not (reason and expected and all(value and value.strip() for value in
                                            (authorizer, model, prior_model, policy, seat))):

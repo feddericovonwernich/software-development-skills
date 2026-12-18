@@ -58,12 +58,7 @@ def _retry(root, prerequisite):
     if not prerequisite:
         return None
     state = retry.project(root, prerequisite)
-    result = {key: state[key] for key in _RETRY}
-    # The pending attempt and the seat it is bound to, so the status can direct its exact dispatch (ADR-034).
-    pending = state['pending']
-    result['pending'] = pending and {key: pending[key] for key in ('assignment', 'attempt', 'seat', 'dispatch')
-                                     if key in pending}
-    return result
+    return {key: state[key] for key in _RETRY}
 
 
 def _preflight(opened, link):
