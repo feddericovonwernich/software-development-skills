@@ -273,7 +273,10 @@ class ExecutionTest(ExecutionFixture):
         self.assertEqual(self.cli('execution', 'inspect', self.dispatch)['state'], 'reserved')
         settle = ('dispatch', 'settle', self.dispatch, '--authorized', '--writer-inactive', '--reason', 'Never activated')
         self.cli(*settle, status=1, violation='execution_held')
-        self.cli(*settle, '--never-launched', status=1)
         self.cli('execution', 'retire', self.dispatch, '--execution-id', launch['execution_id'], '--generation', '1',
                  '--authorized', '--writer-inactive', '--reason', 'Stopped before startup')
+        # A coordinator that stops here and starts again finds the retired, unsettled claim with no host.
+        worker, = self.cli('continuity', 'delivery', self.record)['workers']
+        self.assertEqual((worker['action'], worker['publication'], worker['execution_state']), (None, 'missing', 'retired'))
+        self.cli('dispatch', 'settle', self.dispatch, '--authorized', '--never-launched', '--reason', 'Claimed', status=1)
         self.assertTrue(Path(self.cli(*settle)['settlement']).exists())
