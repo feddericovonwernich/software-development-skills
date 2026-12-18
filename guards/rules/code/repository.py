@@ -150,7 +150,7 @@ def agent_skills_discoverable(context):
 # An inline link or image destination, optionally in angle brackets and followed by a title.
 LINK = re.compile(r'\]\(\s*<?([^)\s>]+)>?(?:\s+(?:"[^"]*"|\'[^\']*\'|\([^)]*\)))?\s*\)')
 FENCE = re.compile(r' {0,3}(`{3,}|~{3,})(.*)$')
-CODE_SPAN = re.compile(r'(`+)(?!`).+?(?<!`)\1(?!`)')
+CODE_SPAN = re.compile(r'(`+)(?!`)(?:.|\n)+?(?<!`)\1(?!`)')
 # Dot-folders that hold documentation; the rest hold tool state and local evidence.
 DOCUMENTED_DOT_FOLDERS = {'.agent', '.github'}
 
@@ -165,33 +165,60 @@ def _documents(context):
 
 
 def _prose(path):
-    """(line number, line) for each line of Markdown outside YAML frontmatter and fenced code blocks.
+    """(line number, line) for each line of Markdown outside YAML frontmatter and code blocks.
 
     A fence opens with three or more backticks or tildes, indented at most three spaces, and closes on a line of
-    at least as many of the same character and nothing else.
+    at least as many of the same character and nothing else. An indented code block is four spaces in, after a
+    blank line and outside a list. Skipped code is reported as one blank line, so blocks stay apart.
     """
     lines = path.read_text(errors='replace').splitlines()
     start = 0
     if lines and lines[0].strip() == '---':
         start = next((n + 1 for n in range(1, len(lines)) if lines[n].strip() in ('---', '...')), 0)
-    fence = None
+    fence, blank, listed = None, True, False
     for number, line in enumerate(lines[start:], start + 1):
         opened = FENCE.match(line)
         if fence:
             if opened and opened.group(1)[0] == fence[0] and len(opened.group(1)) >= len(fence) \
                     and not opened.group(2).strip():
                 fence = None
-        elif opened and not (opened.group(1)[0] == '`' and '`' in opened.group(2)):
+                yield number, ''
+                blank = True
+            continue
+        if opened and not (opened.group(1)[0] == '`' and '`' in opened.group(2)):
             fence = opened.group(1)
-        else:
+            continue
+        if not line.strip():
+            blank = True
             yield number, line
+            continue
+        if blank and not listed and re.match(r'(?: {4}|\t)', line):
+            yield number, ''
+            continue
+        if not line[:1].isspace():
+            listed = bool(re.match(r'(?:[-*+]|\d+[.)])[ \t]', line))
+        blank = False
+        yield number, line
 
 
 def _links(path):
-    """(line number, destination) for each inline link outside code."""
+    """(line number, destination) for each inline link outside code, with code spans that cross lines."""
+    paragraph = []
+
+    def flush():
+        text = '\n'.join(line for _, line in paragraph)
+        text = CODE_SPAN.sub(lambda m: re.sub(r'[^\n]', ' ', m.group(0)), text)
+        for match in LINK.finditer(text):
+            yield paragraph[0][0] + text.count('\n', 0, match.start()), match.group(1)
+
     for number, line in _prose(path):
-        for match in LINK.finditer(CODE_SPAN.sub('', line)):
-            yield number, match.group(1)
+        if line.strip():
+            paragraph.append((number, line))
+        elif paragraph:
+            yield from flush()
+            paragraph = []
+    if paragraph:
+        yield from flush()
 
 
 def relative_links_resolve(context):
@@ -206,12 +233,18 @@ def relative_links_resolve(context):
 
 
 def _rendered(text):
-    """A heading's visible text: code spans keep their content; links, images, emphasis and HTML keep only text."""
-    text = re.sub(r'!?\[([^\]]*)\]\([^)]*\)', r'\1', text)
-    text = re.sub(r'(`+)(.+?)\1', r'\2', text)
-    text = re.sub(r'<[^>]+>', '', text)
-    text = text.replace('*', '')
-    return re.sub(r'(?<![^\W_])_+|_+(?![^\W_])', '', text)
+    """A heading's visible text: code spans keep their content literally; outside them links and images keep
+    their text, and emphasis and HTML are dropped."""
+    def markup(part):
+        part = re.sub(r'!?\[([^\]]*)\]\([^)]*\)', r'\1', part)
+        part = re.sub(r'<[^>]+>', '', part)
+        part = part.replace('*', '')
+        return re.sub(r'(?<![^\W_])_+|_+(?![^\W_])', '', part)
+    out, last = [], 0
+    for match in re.finditer(r'(`+)(.+?)\1', text):
+        out += [markup(text[last:match.start()]), match.group(2)]
+        last = match.end()
+    return ''.join(out + [markup(text[last:])])
 
 
 def anchors(path):
@@ -253,8 +286,8 @@ def link_anchors_resolve(context):
                                      'current file and heading')
 
 
-# Documentation read only by people and agents working on this repository, where a program is run
-# from its source path or named by its installed one.
+# The repository's Markdown, where a program is run from its source path (`src/bin/`) or named by its
+# installed one (`.software-factory/bin/`): repository docs and the shipped skills and guides alike.
 REPOSITORY_DOCS = ('AGENTS.md', 'README.md', 'handbook/*.md', '.agent/**/*.md', 'src/**/README.md', 'tests/README.md',
                    'resources/**/*.md')
 PATH_PREFIXES = ('src/', '.software-factory/')

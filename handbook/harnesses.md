@@ -15,7 +15,13 @@ Each seat of the model map (`factoryOrchestrator`, `ticketOrchestrator`, `archit
 - a string, an OMP `provider/model`; or
 - an object `{"harness": "omp" | "claude", "model": "<id>"}`. A Claude Code model is an exact id such as `claude-opus-5-5`. Aliases such as `opus` or `haiku` are refused: Claude Code reports the resolved id to the factory, and the startup check compares it with the seat.
 
-The installed map is a managed file. An edit is a local modification, and every update stops with "Installed asset has been modified" until the file matches the release again. So keep your own map in a copy outside `.software-factory/`. Before an update, restore the release's map: it is `resources/factory-models.json` at the revision that `install-software-factory build-id --with-source` prints. After the update, compare your copy with the new defaults and apply it again.
+The installed map is a managed file. An edit is a local modification, and an update that applies changes stops with "Installed asset has been modified" until the file matches the release again. Neither `update --check` nor a declined startup update looks at it. So, before you customize the map:
+
+1. Save the installed file as it is, for example `cp -p .software-factory/bin/factory-models.json ../factory-models.release.json`. Keep your own map in a second copy.
+2. Before each update, put the saved release copy back (with `cp -p`): the updater checks its exact bytes and mode.
+3. After the update, save the new release copy the same way, compare your map with its defaults, and apply your map again.
+
+If the map was edited without saving the original, take the file from the release you installed. `.software-factory/.install-manifest.json` records its SHA-256, and `source_revision` names the upstream commit when the installation came from an update (`resources/factory-models.json` at that commit). An installation made from a local checkout records no revision; use that checkout's file and check its digest against the manifest.
 
 For example, to run the workers on Claude Code and keep both orchestrators and the architecture seats on OMP, write this map to `.software-factory/bin/factory-models.json`:
 

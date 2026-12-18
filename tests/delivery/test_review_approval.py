@@ -142,6 +142,28 @@ class ReviewTransitionTest(ReviewFixture):
             self.factory(*stop, '--resumed', claim['stop_sha256'], status=1, violation='approval_required')
             self.assertFalse(Path(launch['dispatch'] + '.continuity.exit.json').exists())
 
+    def test_a_verdict_published_before_release_is_accepted_once_its_vanished_host_is_retired(self):
+        # Recovery guide, retirement authority: a published outcome waits for release; a working writer is
+        # never retired; when its host is gone only the open execution is retired, then the original is accepted.
+        launch, live, _, assignment, path, host = self.approved_restart()
+        with patch.dict(os.environ, execution.authority(launch), SOFTWARE_FACTORY_COMPONENT='worker'):
+            verdict = self.factory('artifact', 'verdict', launch['dispatch'], '--verdict', 'REQUEST_CHANGES',
+                                   '--body', self.body, '--evidence-ref', self.evidence['path'])
+        receipt = dict(host, assignment=assignment, turn='another-turn', hostDigest=digest(Path(str(path) + '.host.json')),
+                       verdictDigest=verdict['sha256'])
+        (path.parent / 'review-again.1.settled.json').write_bytes(_native(receipt))
+        accept = ('handoff', 'accept', self.new_review, 'review-again', '1', '--writer', launch['name'],
+                  '--digest', verdict['sha256'])
+        retire = ('execution', 'retire', launch['dispatch'], '--execution-id', launch['execution_id'],
+                  '--generation', '1', '--authorized', '--writer-inactive', '--reason', 'Host gone after publication')
+        self.factory(*accept, status=1, violation='execution_held')
+        self.observe(*self.coordinators, self.producer, dict(live, agent_status='working'))
+        self.factory(*retire, status=1, violation='execution_held')
+        self.observe(*self.coordinators, self.producer)
+        self.factory(*retire)
+        self.factory(*accept)
+        self.assertEqual(metadata(Path(verdict['outcome']))['verdict'], 'REQUEST_CHANGES')
+
     def test_restart_approval_covers_peer_continuation_not_ticket_transfer(self):
         launch, live, _, assignment, path, host = self.approved_restart()
         prepared = self.factory('dispatch', 'prepare', self.new_review, 'fresh-b', '--assignment', 'other',

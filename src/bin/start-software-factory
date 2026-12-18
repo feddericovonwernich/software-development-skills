@@ -22,8 +22,7 @@ fi
 unset SOFTWARE_FACTORY_UPDATED
 # An updater from an older release installs only the guides it knows (#163); lanes must not start without the rest.
 if [[ -f $root/.install-manifest.json ]] && ! "$root/bin/install-software-factory" check-guides; then
-  printf 'software-factory: this installation lacks guides its skills link to; run %s update, then start again\n' \
-    "$root/bin/install-software-factory" >&2
+  printf 'software-factory: this installation lacks guides its skills link to; fix the guides above, then start again\n' >&2
   exit 1
 fi
 workdir=$PWD

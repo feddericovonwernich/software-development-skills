@@ -5,6 +5,7 @@ import json
 import os
 import pty
 import re
+import shlex
 import subprocess
 import unittest
 
@@ -118,6 +119,7 @@ exit 0
         self.assertEqual(updater.read_bytes(), self.src('bin/install-software-factory').read_bytes())
         check = self.command(updater, 'check-guides')
         self.assertEqual(check.returncode, 1)
+        self.assertIn('not installed yet; run ' + shlex.quote(str(updater)) + ' update again', check.stderr)
         self.assertIn('docs/README.md', check.stderr)
         start = self.command(self.factory / 'bin/start-software-factory', env={'SOFTWARE_FACTORY_UPDATED': '1'})
         self.assertEqual(start.returncode, 1)
@@ -129,6 +131,26 @@ exit 0
         for guide in self.src('docs').rglob('*.md'):
             self.assertEqual((self.factory / 'docs' / guide.relative_to(self.src('docs'))).read_bytes(),
                              guide.read_bytes())
+
+    def test_a_deleted_guide_or_a_foreign_file_needs_more_than_an_update(self):
+        self.install()
+        updater = self.factory / 'bin/install-software-factory'
+        self.assertEqual(self.command(updater, 'check-guides').returncode, 0)
+        (self.factory / 'docs/worker.md').unlink()
+        check = self.command(updater, 'check-guides')
+        self.assertEqual(check.returncode, 1)
+        self.assertIn('deleted or changed; restore them from the installed release before updating: docs/worker.md',
+                      check.stderr)
+        self.assertNotEqual(self.update().returncode, 0)
+
+        manifest = self.factory / '.install-manifest.json'
+        installed = json.loads(manifest.read_text())
+        del installed['files']['.software-factory/docs/worker.md']
+        manifest.write_text(json.dumps(installed))
+        (self.factory / 'docs/worker.md').write_text('a local note\n')
+        check = self.command(updater, 'check-guides')
+        self.assertIn('unmanaged files sit where they go; move them aside', check.stderr)
+        self.assertNotIn('not installed yet', check.stderr)
 
     def test_interactive_startup_requires_consent_to_update(self):
         self.install()

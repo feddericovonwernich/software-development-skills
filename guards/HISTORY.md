@@ -176,7 +176,7 @@ Each entry gives:
 ### programs-by-current-path
 - **Scope:** code
 - **Added:** #80, 2026-12-16
-- **Prevents:** naming a factory program by its old `bin/<program>` path in documentation read only by people and agents working on this repository (`AGENTS.md`, `README.md`, `.agent/`). The program must be named `src/bin/<program>` (run from this checkout) or `.software-factory/bin/<program>` (an installation). Shipped skills, which describe installations, are not checked.
+- **Prevents:** naming a factory program by its old `bin/<program>` path in the repository's Markdown: `AGENTS.md`, `README.md`, the handbook, `.agent/`, the code and test READMEs, and the shipped skills and guides in `resources/`. The program must be named `src/bin/<program>` (run from this checkout) or `.software-factory/bin/<program>` (an installation).
 - **Incident:** after #79 moved the programs to `src/bin/`, the verification skill still told agents to run `bin/factory-verify controlled`. That path no longer exists, and `relative-links-resolve` cannot see it because it is a command, not a link.
 - **Comply:** write `src/bin/<program>` for commands run from this checkout and `.software-factory/bin/<program>` for installations.
 - **Extended:** #162, 2026-12-18: also the handbook and the shipped skills and guides in `resources/`. Eleven shipped skills still told agents to run `<factory-source>/bin/factory`, which fails from a checkout root since #79, and the run-layout reference resolved the helper by a path that only exists in an installation.

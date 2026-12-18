@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -27,22 +28,10 @@ SKILL_LINKS = (".omp", ".claude")
 # the source they update from, so a guide is never renamed or removed: factory-records.md and
 # factory-closure.md keep their names for updaters older than the split (#163).
 GUIDES = {
-    "docs/README.md",
-    "docs/claude-lane-files.md",
-    "docs/factory-closure.md",
-    "docs/factory-records.md",
-    "docs/factory/scheduling.md",
-    "docs/factory/tickets.md",
-    "docs/process-feedback.md",
-    "docs/recovery/budget.md",
-    "docs/recovery/orphans.md",
-    "docs/recovery/upgrades.md",
-    "docs/recovery/writers.md",
-    "docs/ticket/gates.md",
-    "docs/ticket/objectives.md",
-    "docs/ticket/reviews.md",
-    "docs/ticket/rounds.md",
-    "docs/worker.md",
+    "docs/README.md", "docs/claude-lane-files.md", "docs/factory-closure.md", "docs/factory-records.md",
+    "docs/factory/scheduling.md", "docs/factory/tickets.md", "docs/process-feedback.md", "docs/recovery/budget.md",
+    "docs/recovery/orphans.md", "docs/recovery/upgrades.md", "docs/recovery/writers.md", "docs/ticket/gates.md",
+    "docs/ticket/objectives.md", "docs/ticket/reviews.md", "docs/ticket/rounds.md", "docs/worker.md",
 }
 POLICIES = {
     "obsidian-vault/docs/PROJECT-DOCS-GUIDE.md",
@@ -225,10 +214,31 @@ def entries(files):
     }
 
 
-def missing_guides(root):
-    """The guides this release ships that the installation lacks. An updater from an older release installs only the
-    guides it knows; the next update, by this release's updater, installs the rest."""
-    return sorted(guide for guide in GUIDES if not (root / ".software-factory" / guide).is_file())
+def guide_problems(root):
+    """(problem, guide) for each guide of this release the installation lacks: `not_installed` (an older updater
+    knew fewer guides, #163; the next update adds it), `damaged` (managed but gone, a link or changed: restore it)
+    or `collision` (an unmanaged file in its place: an update refuses to overwrite it)."""
+    installed = load_manifest(root)["files"]
+    problems = []
+    for guide in sorted(GUIDES):
+        name = ".software-factory/" + guide
+        path = root / name
+        if name not in installed:
+            if os.path.lexists(path):
+                problems.append(("collision", guide))
+            else:
+                problems.append(("not_installed", guide))
+        elif (path.is_symlink() or not path.is_file()
+              or digest(path.read_bytes()) != installed[name].get("sha256")):
+            problems.append(("damaged", guide))
+    return problems
+
+
+GUIDE_ADVICE = {
+    "not_installed": "not installed yet; run {update} again to install them",
+    "damaged": "deleted or changed; restore them from the installed release before updating",
+    "collision": "unmanaged files sit where they go; move them aside, then run {update}",
+}
 
 
 def factory_identity(root):
@@ -407,11 +417,14 @@ def main():
     update.add_argument("--source")
     args = parser.parse_args()
     if args.command == "check-guides":
-        missing = missing_guides(Path(__file__).absolute().parent.parent.parent)
-        if missing:
-            print("Missing factory guides: " + ", ".join(missing), file=sys.stderr)
-            return 1
-        return 0
+        problems = guide_problems(Path(__file__).absolute().parent.parent.parent)
+        update = shlex.quote(str(Path(__file__).absolute())) + " update"
+        for kind in GUIDE_ADVICE:
+            guides = [guide for problem, guide in problems if problem == kind]
+            if guides:
+                print("Factory guides " + GUIDE_ADVICE[kind].format(update=update) + ": " + ", ".join(guides),
+                      file=sys.stderr)
+        return 1 if problems else 0
     if args.command == "build-id":
         build, revision = factory_identity(Path(__file__).absolute().parent.parent.parent)
         print(f"{build} {revision}" if args.with_source else build)

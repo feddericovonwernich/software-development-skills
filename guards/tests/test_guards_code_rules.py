@@ -9,6 +9,7 @@ import unittest.mock
 
 from guards import rules
 from guards.rules.code import boundaries, layout, locks, registrations, repository, size, verifier, vocabulary
+from guards.tests.repository_fixture import breaches, repository_copy
 
 SOURCE = rules.ROOT / 'src/bin/factorylib'
 
@@ -95,21 +96,10 @@ class CodeRulesTest(unittest.TestCase):
 
 class RepositoryRulesTest(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.context = rules.Context(root=self.root)
-        (self.root / 'src/bin/factorylib').mkdir(parents=True)
-        for name in ('src/bin/factory', 'src/bin/install-software-factory'):
-            shutil.copy2(rules.ROOT / name, self.root / name)
-        for name in ('src/extensions/factory-trace', 'src/verification', 'resources/skills/software-development',
-                     'resources/deploy', 'resources/obsidian-vault', 'resources/docs', 'tests', 'guards', '.agent/skills'):
-            (self.root / name).mkdir(parents=True)
-        for name in ('resources/factory-models.json', 'README.md', 'AGENTS.md'):
-            (self.root / name).write_text('{}')
-        for guide in ('factory-closure.md', 'factory-records.md'):
-            (self.root / 'resources/docs' / guide).write_text('# Guide\n')
+        repository_copy(self)
 
     def breaches(self, rule):
-        return [Path(path).relative_to(self.root).as_posix() for path, _, _ in rule(self.context)]
+        return breaches(self, rule)
 
     def test_the_repository_follows_every_repository_rule(self):
         for rule in repository.RULES:
@@ -160,42 +150,6 @@ class RepositoryRulesTest(unittest.TestCase):
                          ['.agent/skills/empty', '.omp/skills/unlinked', '.omp/skills/moved'])
         (self.root / '.claude/skills/linked').unlink()
         self.assertIn('.claude/skills/linked', self.breaches(repository.agent_skills_discoverable))
-
-    def test_relative_links_resolve(self):
-        (self.root / 'AGENTS.md').write_text('See [guide](resources/docs/factory-closure.md#checks), [web](https://x.dev)'
-                                             ' and [anchor](#top).\nThen [old](skills/factory-maintenance/a/SKILL.md).\n')
-        (self.root / '.agent/skills/a').mkdir()
-        (self.root / '.agent/skills/a/SKILL.md').write_text('[up](../../../resources/skills/software-development)'
-                                                            ' [gone](../../software-development/x.md)\n')
-        (self.root / '.sdlc').mkdir()
-        (self.root / '.sdlc/evidence.md').write_text('[local](missing.md)\n')
-        found = [(Path(path).relative_to(self.root).as_posix(), line)
-                 for path, line, _ in repository.relative_links_resolve(self.context)]
-        self.assertEqual(found, [('.agent/skills/a/SKILL.md', 1), ('AGENTS.md', 2)])
-
-    def test_link_anchors_resolve(self):
-        (self.root / 'resources/docs/factory-records.md').write_text(
-            '---\nname: records\n---\n# Factory records\n\n## Owner decisions, through the `ask`\n\n'
-            '```sh\n# Not a heading\n```\n\n~~~\n# Ghost\n~~~\n\n````md\n```\n# Inner\n```\n````\n\n'
-            '## CLI\n## CLI\n## [Run](guide.md) ##\n## _Lanes_ and snake_case\n\nSetext title\n---\n')
-        (self.root / 'AGENTS.md').write_text(
-            'See [ask](resources/docs/factory-records.md#owner-decisions-through-the-ask), [again](resources/docs/'
-            'factory-records.md#cli-1), [run](resources/docs/factory-records.md#run "Run it"), [lanes](resources/docs/'
-            'factory-records.md#lanes-and-snake_case), [setext](resources/docs/factory-records.md#setext-title) and'
-            ' [here](#map).\n'
-            '[fenced](resources/docs/factory-records.md#not-a-heading) [ghost](resources/docs/factory-records.md#ghost)'
-            ' [inner](resources/docs/factory-records.md#inner) [titled](resources/docs/factory-records.md#gone "Gone")'
-            ' [web](https://x.dev/a.md#b) [folder](resources/docs#x)\n'
-            'An example: `[old](#removed)`.\n```md\n[old](#removed)\n```\n## Map\n')
-        found = [(Path(path).relative_to(self.root).as_posix(), line)
-                 for path, line, _ in repository.link_anchors_resolve(self.context)]
-        self.assertEqual(found, [('AGENTS.md', 2)] * 4)
-
-    def test_links_in_code_are_examples(self):
-        (self.root / 'AGENTS.md').write_text('Write `[x](gone.md)`.\n~~~\n[y](gone.md)\n~~~\n[z](gone.md "t")\n')
-        found = [(Path(path).relative_to(self.root).as_posix(), line)
-                 for path, line, _ in repository.relative_links_resolve(self.context)]
-        self.assertEqual(found, [('AGENTS.md', 5)])
 
     def test_programs_by_current_path(self):
         shutil.copy2(rules.ROOT / 'src/bin/factory-verify', self.root / 'src/bin/factory-verify')

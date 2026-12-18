@@ -22,7 +22,7 @@ Read this file first, then only what your task needs from the table below.
 | Planning, running, resuming or diagnosing a live verification (also after compaction or session replacement) | [software-factory-verification](.agent/skills/software-factory-verification/SKILL.md); work from this checkout, not the customer repository |
 | Writing or changing tests, or a guard rule | [tests/README.md](tests/README.md) and [deterministic-guards](.agent/skills/deterministic-guards/SKILL.md) |
 | Changing the workflow or a factory skill | the [shared workflow](resources/skills/software-development/sdlc-orchestrator/workflow.md), the single source of truth for ticket delivery and review gates |
-| Changing what installed lanes read about records and recovery | the [factory guides](resources/docs/README.md) |
+| Changing what installed lanes read about records and recovery | the [factory guides](resources/docs/README.md). They hold only guides that lanes follow; plans, audits and analyses go in the PR or issue |
 | Changing the CLI's modules | the [factorylib map](.agent/skills/domain-model/references/factorylib.md) |
 | Changing native tools, hooks or a harness registration | the [factory-trace map](.agent/skills/domain-model/references/factory-trace.md) and ADR-027 to ADR-031 in the [decision records](.agent/skills/domain-model/adr/README.md) |
 | Changing the external verifier | [src/verification/README.md](src/verification/README.md) |
