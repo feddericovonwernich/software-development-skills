@@ -98,6 +98,26 @@ class ReservableSeatsTest(unittest.TestCase):
                 check_registered(dict(stall, disposition=disposition), older, older, interrupted=True)
         with self.assertRaises(Failure):
             check_registered(stall, [dict(prerequisite='p', role='contextual-a', accepted=False)], [])
+    def test_a_strategy_names_an_assignment_the_continuation_can_take(self):
+        # Astra rounds 13 and 14: before the rule, A ran review-first on P, then two never-launched continuations on
+        # Q. The series' predecessor, under any prerequisite, decides; a never-launched assignment does not.
+        rows = [dict(gate='code', scope='ticket', role='contextual-a', prerequisite=key, assignment=name, attempt=n)
+                for key, name, n in (('p', 'review-first', 1), ('q', 'review-1', 1), ('q', 'review-2', 2))]
+        asked = []
+
+        def predecessor(gate, scope):
+            asked.append((gate, scope))
+            return 'review-first'
+        with self.assertRaises(Failure) as caught:
+            retry.check_continuing_assignment('review-first', 'q', rows, predecessor)
+        self.assertEqual((caught.exception.code, asked), ('assignment_reused', [('code', 'ticket')]))
+        retry.check_continuing_assignment('review-1', 'q', rows, predecessor)
+        retry.check_continuing_assignment('review-3', 'q', rows, predecessor)
+        # A prerequisite that governs no contextual lane never asks.
+        retry.check_continuing_assignment('review-first', 'p', rows, lambda *_: self.fail('asked'))
+        # A fresh original (no continuation) admits any new assignment.
+        retry.check_continuing_assignment('review-first', 'q', rows, lambda *_: None)
+
 
 if __name__ == '__main__':
     unittest.main()

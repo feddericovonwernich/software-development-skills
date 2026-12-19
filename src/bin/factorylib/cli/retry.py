@@ -173,12 +173,13 @@ def lane_reservable(ask, gate, scope, role):
         raise
 
 
-def check_continuing_assignment(assignment, prerequisite, rows, ask):
-    """Refuse a strategy that names an assignment a continuing contextual original already ran under this
-    prerequisite: its continuation needs a distinct assignment (series._continuation_fault), so the attempt could
-    never launch. lane_reservable False is a continuing original; while its series is held (None), refuse too."""
-    for row in governed_rows(prerequisite, rows):
-        if row["assignment"] == assignment and lane_reservable(ask, row["gate"], row["scope"], row["role"]) is not True:
+def check_continuing_assignment(assignment, prerequisite, rows, predecessor):
+    """Refuse a reservation naming the assignment a continuation of a contextual lane this prerequisite governs must
+    differ from (series._continuation_fault): the attempt could never launch while the original continues.
+    predecessor(gate, scope) is that assignment from the series, under any prerequisite, or None."""
+    for gate, scope in sorted({(row["gate"], row["scope"]) for row in governed_rows(prerequisite, rows)
+                               if row["role"] == "contextual-a"}):
+        if predecessor(gate, scope) == assignment:
             raise Failure("assignment_reused", f"The original contextual reviewer continues: a continuation needs an "
                                                f"assignment distinct from {assignment}")
 
@@ -262,6 +263,19 @@ def _original_continues(opened):
     return ask
 
 
+def _predecessor(opened):
+    """continuing_assignment for opened's series, reading the ticket brief once."""
+    from ._review_continuation import continuing_assignment
+    from ..delivery.ticket import read_brief
+    brief = []
+
+    def ask(gate, scope):
+        if not brief:
+            brief.append(read_brief(Path(opened["ticket_run"]))[0])
+        return continuing_assignment(opened, brief[0], gate, scope)
+    return ask
+
+
 def record(args):
     prerequisite, assignment = component(args.prerequisite), component(args.assignment)
     disposition = args.disposition
@@ -290,7 +304,7 @@ def record(args):
             check_reserved_seat(args.seat, prerequisite, registrations(opened), lane_seat, reachable(opened))
         elif disposition in RESERVATIONS:
             check_governs(prerequisite, registrations(opened))
-            check_continuing_assignment(assignment, prerequisite, registrations(opened), _original_continues(opened))
+            check_continuing_assignment(assignment, prerequisite, registrations(opened), _predecessor(opened))
         from .objective import check_settlement
         check_settlement(opened, fields, records)
         rows = registrations(opened)

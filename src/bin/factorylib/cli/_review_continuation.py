@@ -44,6 +44,23 @@ def original_continues(opened, brief, gate, scope):
     return route['action'] in ('continue', 'wait')
 
 
+def continuing_assignment(opened, brief, gate, scope):
+    """The assignment a continuation of the (gate, scope) series' original must differ from while the original
+    continues, from the same series facts as preparation (any prerequisite, never-launched dispatches skipped), or
+    None when it does not continue. A held series raises review_held (ADR-035)."""
+    from ._review_recovery import _decide, series_facts
+    target = dict(run=opened['run'], ticket=opened['ticket'], gate=gate, scope=scope, round=float('inf'),
+                  attempt=float('inf'), dispatch=None)
+    try:
+        facts = series_facts(opened, target, _assignments(opened, brief, target))
+        route = _decide(opened, dict(target, active=False), facts)
+    except (Failure, *_INVALID) as exc:
+        raise Failure('review_held', f'Reconcile the contextual series before reserving: {exc}') from exc
+    if route['action'] == 'hold':
+        raise Failure('review_held', f"Reconcile the contextual series before reserving: {route['reason']}")
+    return facts['assignment'] if facts and route['action'] in ('continue', 'wait') else None
+
+
 def admit_preparation(opened, brief, fields, args):
     """Refuse at `dispatch prepare` a contextual dispatch that no route could admit (ADR-019).
 
