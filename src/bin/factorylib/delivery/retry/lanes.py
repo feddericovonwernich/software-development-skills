@@ -27,7 +27,7 @@ def governed_rows(prerequisite, rows):
             and (row["role"] not in REVIEW_LANES or latest[_lane(row)]["prerequisite"] == prerequisite)]
 
 
-def check_review_budget(lane, prerequisite, rows, seat_of, *, reserved_seat=None):
+def check_review_budget(lane, prerequisite, rows, seat_of, *, reserved_seat=None, pending=None):
     """Each review lane has its own retry budget (ADR-035): one reviewer role of one gate decision.
 
     lane is the (gate, scope, role) being prepared under prerequisite; rows are the delivery's registrations, in
@@ -38,13 +38,18 @@ def check_review_budget(lane, prerequisite, rows, seat_of, *, reserved_seat=None
     Cutover: a reservation recorded before ADR-035 for a seat none of the prerequisite's lanes runs now (it has had
     some; a lane that left it no longer runs there) is prepared where it was reserved (reserved_seat, the pending capability reservation's seat, prepared or not); a
     prerequisite that already governs the lane keeps it, as one shared before ADR-035 does; and it keeps the
-    producers of a gate and scope it already governs, so their objective keeps its repair roles.
+    producers of a gate and scope it already governs, so their objective keeps its repair roles. pending(prerequisite)
+    says whether a budget holds a pending attempt: the cutover does not move a lane off a budget that holds one.
     """
     lane, role = tuple(lane), lane[2]
     seat = seat_of(lane[0], role)
     under = {_lane(row) for row in rows if row.get("prerequisite") == prerequisite}
     governing = {_lane(row) for row in governed_rows(prerequisite, rows)}
     if under and reserved_seat == seat and seat not in {seat_of(other[0], other[2]) for other in governing}:
+        latest = current_lanes(rows).get(lane)
+        if latest and latest["prerequisite"] != prerequisite and pending and pending(latest["prerequisite"]):
+            raise Failure("retry_held", f"Settle the pending attempt of {latest['prerequisite']} before the reservation "
+                                        f"recorded on {prerequisite} moves the lane back there (ADR-035)")
         return
     if role in REVIEW_LANES:
         latest = current_lanes(rows).get(lane)

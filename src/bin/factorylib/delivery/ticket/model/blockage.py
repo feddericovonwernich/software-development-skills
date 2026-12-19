@@ -8,11 +8,13 @@ def bears_on_blockage(review, *, closure=False):
     decision, an exhausted review budget or an attempt held from an earlier round (ADR-035).
 
     A review that only waits for its seats is ordinary progress, as before ADR-017. A closure report never
-    requires a disposition, so there an untriaged rejection does not decide it.
+    requires a disposition, so there an ordinary untriaged rejection does not decide it; a dispute bound or a held
+    attempt still does.
     """
-    if closure and review.get('rejected') and review.get('disposition') is None and not review.get('route'):
-        return False
     stale = any(((budget or {}).get('retry') or {}).get('staleAttempt') for budget in (review.get('budgets') or {}).values())
+    if closure and review.get('rejected') and review.get('disposition') is None and not review.get('route') \
+            and not review.get('disputeBound') and not stale:
+        return False
     return bool(review.get('route') or review.get('rejected') or review.get('disputeBound') or stale
                 or review['next']['action'] == 'exhausted')
 

@@ -116,9 +116,10 @@ def _budget(candidate, facts):
     if retry.get('staleAttempt'):
         stale = retry['staleAttempt']
         return _next('reconcile', 'coordinator', f"The review prerequisite {prerequisite} of {role} holds attempt "
-                     f"{stale['attempt']} of {stale['assignment']}, prepared in an earlier round: reconcile that round, "
-                     "settle the dispatch where it is eligible (dispatch settle), then record the attempt's outcome "
-                     "(retry record) before another dispatch of the lane.",
+                     f"{stale['attempt']} of {stale['assignment']}, prepared in an earlier round: reconcile that round "
+                     "and settle the dispatch where it is eligible (dispatch settle); a preparation the round never "
+                     "registered never launched. Then record the attempt's outcome (retry record) before another "
+                     "dispatch of the lane.",
                      ['assignment', 'reconcile', stale['round']] if stale['round'] else ['retry', 'inspect', facts['record'],
                                                                                          prerequisite])
     if retry['haltEquivalent'] and not retry['held'] and 'reservable' in retry and retry['reservable'] is None:

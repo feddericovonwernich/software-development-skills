@@ -10,8 +10,8 @@ from .._records import publish, render
 from ..core import Failure, component
 from ..delivery.retry import (
     DISPOSITIONS as _DISPOSITIONS, RESERVATIONS, admit_dispatch, budget, check_ledger_path, check_ledger_record,
-    check_governs, check_record_request, check_registered, check_reserved_seat, governed, governed_rows, next_record,
-    read_retry_record, seat_model,
+    check_governs, check_record_request, check_registered, check_reserved_seat, governed, governed_rows,
+    interrupted_preparation, next_record, read_retry_record, seat_model,
 )
 from ..delivery.assignment import lane_seat
 from . import _lanes
@@ -97,19 +97,20 @@ def dispatch_slot(root, prerequisite, assignment, attempt, dispatch, seat, *, pr
 
 
 def check_registered_preparations(root, round_file, assignments):
-    """Refuse to supersede round_file while a retry preparation bound to it is unregistered (ADR-035): once a newer
-    round opens, neither round could register, settle or replay it. Replay the preparation first."""
+    """Refuse to supersede round_file while a retry preparation bound to it is unregistered (ADR-035): replay the
+    preparation, or retire it (retry record --disposition stalled; it never launched), first. A registration of
+    the same identity under another prerequisite is another dispatch: only the bound dispatch path counts."""
     directory = Path(round_file).parent
-    registered = {(item.get('assignment'), item.get('attempt')) for item in assignments}
+    registered = {item.get('dispatch') for item in assignments}
     ledgers = Path(root) / "retries"
     for ledger in sorted(ledgers.iterdir()) if ledgers.is_dir() else ():
         pending = project(root, ledger.name)["pending"] or {}
         dispatch = pending.get("dispatch")
-        if dispatch and Path(dispatch).is_relative_to(directory) and \
-                (pending.get("assignment"), pending.get("attempt")) not in registered:
+        if dispatch and Path(dispatch).is_relative_to(directory) and dispatch not in registered:
             raise Failure("retry_unregistered", f"Retry {ledger.name} prepared {pending.get('assignment')} attempt "
                                                 f"{pending.get('attempt')} on {round_file} without registering it: "
-                                                "replay that dispatch prepare before opening a newer round")
+                                                "replay that dispatch prepare, or retire the attempt with retry record "
+                                                "--disposition stalled (it never launched), before opening a newer round")
 
 
 def project(root, prerequisite):
@@ -147,7 +148,8 @@ def registrations(opened, *, prerequisite=None, assignment=None):
             rows.append(dict(gate=fields["gate"], scope=fields["scope"], round=fields["round"], mode=fields.get("mode"),
                              role=item["role"],
                              assignment=item["assignment"], attempt=item["attempt"],
-                             prerequisite=item.get("prerequisite"), accepted=bool(item.get("outcome_sha256"))))
+                             prerequisite=item.get("prerequisite"), dispatch=item.get("dispatch"),
+                             accepted=bool(item.get("outcome_sha256"))))
     return rows
 
 
@@ -270,10 +272,12 @@ def record(args):
             check_governs(prerequisite, registrations(opened))
         from .objective import check_settlement
         check_settlement(opened, fields, records)
+        interrupted = interrupted_preparation(_state(records)["pending"], fields,
+                                              {row["dispatch"] for row in registrations(opened)})
         records.append(fields)
         state = _state(records)
         check_registered(fields, registrations(opened, assignment=(assignment, args.attempt)),
-                         registrations(opened, prerequisite=prerequisite))
+                         registrations(opened, prerequisite=prerequisite), interrupted=interrupted)
         destination = directory / f"record-{len(records):06}.md"
         publish(destination, render(fields, "# Retry record\n"))
     return {"path": str(destination), "prerequisite": prerequisite, **state}

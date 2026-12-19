@@ -60,6 +60,34 @@ class ReservableSeatsTest(unittest.TestCase):
             result = retry.inspect(args)
         self.assertEqual((result['superseded'], result['lanes'], result['actions']), (True, [], ['repair', 'ask']))
 
+    def test_only_the_bound_dispatch_registers_an_interrupted_preparation(self):
+        # Astra round 10: a peer's registration of the same identity is another dispatch.
+        pending = dict(assignment='reader-3', attempt=3, dispatch='/d/round-03/review-b/attempt-03/dispatch.md')
+        peer = dict(assignment='reader-3', attempt=3, dispatch='/d/round-03/review-a/attempt-03/dispatch.md')
+        with patch.object(retry, 'project', return_value=dict(pending=pending)), \
+                patch.object(retry.Path, 'iterdir', return_value=[retry.Path('/d/retries/b')]), \
+                patch.object(retry.Path, 'is_dir', return_value=True):
+            with self.assertRaises(Failure) as caught:
+                retry.check_registered_preparations('/d', '/d/round-03/round.md', [peer])
+            self.assertEqual(caught.exception.code, 'retry_unregistered')
+            retry.check_registered_preparations('/d', '/d/round-03/round.md', [peer, pending])
+            retry.check_registered_preparations('/d', '/d/round-04/round.md', [])
+
+    def test_an_interrupted_preparation_is_retired_as_a_stall(self):
+        from factorylib.delivery.retry import check_registered, interrupted_preparation
+        pending = dict(assignment='b', attempt=3, dispatch='/b')
+        stall = dict(assignment='b', attempt=3, prerequisite='q', disposition='stalled')
+        peer = [dict(prerequisite='p', role='contextual-a', accepted=False)]
+        self.assertTrue(interrupted_preparation(pending, stall, {'/a'}))
+        self.assertFalse(interrupted_preparation(pending, stall, {'/b'}))
+        self.assertFalse(interrupted_preparation(pending, dict(stall, attempt=4), {'/a'}))
+        self.assertFalse(interrupted_preparation(dict(pending, dispatch=None), stall, {'/a'}))
+        check_registered(stall, peer, [], interrupted=True)
+        with self.assertRaises(Failure):
+            check_registered(stall, peer, [])
+        with self.assertRaises(Failure):
+            check_registered(dict(stall, disposition='resolved'), peer, [], interrupted=True)
+
 
 if __name__ == '__main__':
     unittest.main()

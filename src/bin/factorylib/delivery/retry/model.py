@@ -265,7 +265,16 @@ def governed(registrations):
     return {"lanes": lanes, "governs": decisions}
 
 
-def check_registered(fields, registrations, dispatched):
+def interrupted_preparation(pending, fields, dispatches):
+    """Whether fields settle the pending attempt of an interrupted preparation (ADR-035): its ledger bound a dispatch
+    that no round registered, so it never launched. dispatches: every registered dispatch path of the delivery.
+    Callers hold the delivery lock, which a preparation holds until it registers."""
+    pending = pending or {}
+    return bool(pending.get("dispatch")) and pending["dispatch"] not in dispatches and \
+        (pending.get("assignment"), pending.get("attempt")) == (fields["assignment"], fields["attempt"])
+
+
+def check_registered(fields, registrations, dispatched, *, interrupted=False):
     """Refuse a new retry record for an attempt its prerequisite does not dispatch, or a reviewer's verdict as a stall.
 
     registrations are the ledger entries with the record's assignment and attempt, under any prerequisite,
@@ -273,8 +282,11 @@ def check_registered(fields, registrations, dispatched):
     the record's prerequisite. An attempt dispatched under another prerequisite is refused. A settlement of a
     prerequisite that dispatches attempts needs this one among them; a reservation precedes its dispatch.
     A rejected review is not a producer stall (ADR-017): an accepted verdict is never stalled. New records
-    only: the ledger's history replays under its own rules (ADR-006).
+    only: the ledger's history replays under its own rules (ADR-006). An interrupted preparation (interrupted) never
+    launched: it is retired as a stall, whatever its identity's registrations under other prerequisites.
     """
+    if interrupted and fields["disposition"] == "stalled":
+        return
     mine = [item for item in registrations if item["prerequisite"] == fields["prerequisite"]]
     if registrations and not mine:
         raise Failure("retry_unregistered", "The attempt is dispatched under another prerequisite")

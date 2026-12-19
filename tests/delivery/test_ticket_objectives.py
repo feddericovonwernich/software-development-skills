@@ -239,6 +239,10 @@ class ObjectiveTest(unittest.TestCase):
                 closure=True)
         stale = dict(budgets={'fresh-b': dict(prerequisite='b', retry=dict(staleAttempt=dict(dispatch='d')))})
         refuses(self, 'review_recovery', block, [], [], lambda: [review(False, rejected=(), **stale)], 'owner decides')
+        # The closure exception covers an ordinary untriaged rejection only, not one under the bound or a hold.
+        refuses(self, 'decision_required', block, [], [], lambda: [review(True, disposition=None, disputeBound=True)],
+                closure=True)
+        refuses(self, 'review_recovery', block, [], [], lambda: [review(False, disposition=None, **stale)], closure=True)
         # The refusal names every row that does not permit blocking, with its action.
         try:
             block([dict(canBlock=False, actions=['repair'], prerequisite='p')], [], lambda: [review(False)], 'x')

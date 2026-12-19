@@ -342,15 +342,27 @@ class FindingDispositionTest(_Reviews):
         self.assertNotEqual(status()['action'], 'reconcile')
 
     def test_a_round_with_an_interrupted_preparation_is_not_superseded(self):
-        # Astra rounds 8 and 9: the retry ledger records B's preparation, and the round never registers it. A newer
-        # round would leave it neither registrable, replayable nor settleable: replay it first.
+        # Astra rounds 8 to 10: the retry ledger records B's preparation at its canonical dispatch, and the round never
+        # registers it. A newer round waits until it is replayed or retired; it never launched, so the budget may
+        # retire it even once a replay is refused (a peer's dispute bound, a reused identity).
+        from factorylib._layout import _helper
         from factorylib.cli.retry import dispatch_slot
         self._halt_b()
-        dispatch = self.review.parent / 'interrupted' / 'dispatch.md'
+        dispatch = self.review.parent / _helper['LANES']['fresh-b'] / 'attempt-03' / 'dispatch.md'
         with dispatch_slot(self.delivery, REVIEW_B, 'reader-3', 3, str(dispatch), SEATS['fresh-b']):
             pass
         self.publish(self.review, 'contextual-a', self.evidence, prerequisite=REVIEW)
-        self.bound_review('architecture', 'ticket', 4, 'full', *self._corrected(), violation='retry_unregistered')
+        inputs = self._corrected()
+        self.bound_review('architecture', 'ticket', 4, 'full', *inputs, violation='retry_unregistered')
+        # Only the stall retires it, and only that attempt.
+        self.retry(REVIEW_B, 'reader-3', 3, 'resolved', status=1, violation='retry_unregistered')
+        self.retry(REVIEW_B, 'reader-4', 4, 'stalled', status=1)
+        self.retry(REVIEW_B, 'reader-3', 3, 'stalled')
+        fixed = self.bound_review('architecture', 'ticket', 4, 'full', *inputs)
+        self.publish(fixed, 'contextual-a', self.evidence, attempt=2, prerequisite=REVIEW)
+        step, = [item['next'] for item in self.factory('objective', 'inspect', self.record)['reviews']
+                 if item['round'] == str(fixed)]
+        self.assertNotEqual(step['action'], 'reconcile')
 
     def _judged_repeat(self, first):
         # A1 disputed, A2 rejects again and is judged a defect; B1 still awaits its judgment. Admission and status
