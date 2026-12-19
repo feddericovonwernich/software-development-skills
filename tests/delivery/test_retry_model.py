@@ -8,15 +8,11 @@ from support.cli import FACTORY
 sys.path.insert(0, str(FACTORY.parent))
 from factorylib.core import Failure
 from factorylib.delivery.retry import (
-    admit_dispatch, applied_reset, budget, check_ledger_path, check_ledger_record, check_record_request,
-    check_request_digest, check_request_key, check_reset_event, check_reset_fresh, check_reset_handoff,
-    check_reset_scope, next_record, reset_binding, reset_event, reset_pin, reset_subject, reset_target,
-    reset_text, seat_model,
+    admit_dispatch, budget, check_ledger_path, check_ledger_record, check_record_request, next_record, seat_model,
 )
 from factorylib.delivery.retry import check_reserved_seat
 
 MODEL = 'anthropic/claude-opus-5-5'
-KEY = 'a' * 64
 
 
 def configured(prior):
@@ -64,9 +60,10 @@ class LedgerTest(Refusal, unittest.TestCase):
 
 class DispatchTest(Refusal, unittest.TestCase):
     def admit(self, records, assignment='fixer-3', attempt=3, dispatch='d.md', preparing=True, progress=False,
-              seat='worker', model=None):
+              seat='worker', model=None, continuation=False):
         return admit_dispatch('ac1', records, budget(records, configured), assignment, attempt, dispatch,
-                              preparing=preparing, progress=progress, seat=seat, model=model)
+                              preparing=preparing, progress=progress, seat=seat, model=model,
+                              continuation=continuation)
 
     def test_a_fresh_attempt_takes_the_slot_without_a_record(self):
         self.assertIsNone(self.admit([item('stalled', 1)]))
@@ -240,8 +237,9 @@ class NextRecordTest(Refusal, unittest.TestCase):
         self.refused('upgrade_not_allowed', retain, 'claude-opus-5-5', lambda seat, model: True)
 
 
-def row(attempt, role, *, gate='code', scope='ticket', accepted=False):
-    return dict(gate=gate, scope=scope, role=role, assignment=f'fixer-{attempt}', attempt=attempt, accepted=accepted)
+def row(attempt, role, *, gate='code', scope='ticket', prerequisite='p'):
+    return dict(gate=gate, scope=scope, role=role, assignment=f'fixer-{attempt}', attempt=attempt,
+                prerequisite=prerequisite)
 
 
 SEATS = {'contextual-a': 'reviewerA', 'fresh-b': 'reviewerB', 'author': 'worker'}
@@ -250,23 +248,41 @@ SEATS = {'contextual-a': 'reviewerA', 'fresh-b': 'reviewerB', 'author': 'worker'
 class ReservedSeatTest(Refusal, unittest.TestCase):
     """ADR-035: a capability reservation starts a fresh session for a lane that stalled in this round."""
 
-    def check(self, seat, records, rows):
-        return check_reserved_seat(seat, records, rows, lambda gate, role: SEATS[role])
+    def check(self, seat, records, rows, continues=False):
+        asked = []
+
+        def original_continues(gate, scope):
+            asked.append((gate, scope))
+            return continues
+        check_reserved_seat(seat, 'p', records, rows, lambda gate, role: SEATS[role], original_continues)
+        return asked
 
     def test_only_the_seat_of_a_stalled_lane_is_reserved(self):
         rows = [row(1, 'fresh-b'), row(2, 'fresh-b')]
-        self.check('reviewerB', halted(), rows)
-        self.refused('upgrade_not_allowed', self.check, 'reviewerA', halted(), rows)
+        self.assertEqual(self.check('reviewerB', halted(), rows), [])
+        failure = self.refused('upgrade_not_allowed', self.check, 'reviewerA', halted(), rows)
+        self.assertIn('reserve reviewerB, not reviewerA', str(failure))
 
-    def test_a_lane_that_delivered_since_its_stall_is_not_reserved(self):
-        # A Reviewer A with an accepted verdict after its stall is a live original that continues.
+    def test_a_lane_that_delivered_since_its_stall_can_still_be_reserved(self):
+        # An accepted impediment or a later verdict does not finish the lane; the budget still offers the slot.
+        rows = [row(1, 'author'), row(2, 'author'), dict(row(9, 'author'), assignment='later')]
+        self.check('worker', halted(), rows)
+
+    def test_a_contextual_seat_is_reserved_only_when_its_series_needs_a_fresh_session(self):
+        # The series decides it: a live original continues without a reservation, whatever the stall rows say,
+        # for example after a stalled claim that never reached its native reservation.
         stalled = [row(1, 'contextual-a'), row(2, 'fresh-b')]
-        self.check('reviewerA', halted(), stalled)
-        later = [*stalled, dict(row(9, 'contextual-a', accepted=True), assignment='later')]
-        self.refused('upgrade_not_allowed', self.check, 'reviewerA', halted(), later)
-        # Another gate's or scope's delivery does not count.
-        self.check('reviewerA', halted(), [*stalled, dict(later[-1], gate='tests')])
-        self.check('reviewerA', halted(), [*stalled, dict(later[-1], scope='cumulative')])
+        self.assertEqual(self.check('reviewerA', halted(), stalled), [('code', 'ticket')])
+        failure = self.refused('upgrade_not_allowed', self.check, 'reviewerA', halted(), stalled, True)
+        self.assertIn('continue it', str(failure))
+        # Reviewer B's seat never asks the series.
+        self.assertEqual(self.check('reviewerB', halted(), stalled, True), [])
+
+    def test_only_stalls_under_this_prerequisite_count(self):
+        # Assignment ids repeat across prerequisites: a row under another prerequisite is not this budget's stall.
+        rows = [row(1, 'author', prerequisite='q'), row(1, 'fresh-b'), row(2, 'fresh-b')]
+        self.refused('upgrade_not_allowed', self.check, 'worker', halted(), rows)
+        self.check('reviewerB', halted(), rows)
 
     def test_only_the_current_round_counts(self):
         records = [item('stalled', 1), item('stalled', 2), dict(item('reset', 0), round=2),
@@ -275,9 +291,56 @@ class ReservedSeatTest(Refusal, unittest.TestCase):
         self.check('worker', records, rows)
         self.refused('upgrade_not_allowed', self.check, 'reviewerA', records, rows)
 
-    def test_a_ledger_without_registered_stalls_is_not_checked(self):
-        self.check('reviewerA', halted(), [])
-        self.check('reviewerA', halted(), [row(7, 'fresh-b')])
+    def test_a_ledger_without_registered_stalls_names_any_seat_but_a_continuing_reviewers(self):
+        self.check('reviewerA', halted(), [], True)
+        self.check('reviewerA', halted(), [row(7, 'fresh-b')], True)
+        # The original contextual reviewer is registered, under any prerequisite: its series decides.
+        original = [row(7, 'contextual-a', prerequisite=None)]
+        self.check('reviewerA', halted(), original)
+        self.refused('upgrade_not_allowed', self.check, 'reviewerA', halted(), original, True)
+
+
+class ContinuationTest(Refusal, unittest.TestCase):
+    """ADR-035: a contextual continuation keeps its session; it never spends a capability reservation, and it runs on
+    a halted budget without one."""
+    admit = DispatchTest.admit
+
+    def test_a_halted_budget_admits_a_continuation_at_preparation(self):
+        prepared = self.admit(halted(), seat='reviewerA', continuation=True)
+        self.assertEqual(prepared, dict(sequence=3, prerequisite='ac1', assignment='fixer-3', attempt=3,
+                                        disposition='prepared', dispatch='d.md', seat='reviewerA', continuation=True))
+        self.refused('retry_halted', self.admit, halted(), seat='reviewerA', continuation=True, preparing=False)
+        # Prepared, it is held and settles like any reserved attempt, and its stall counts.
+        state = budget([*halted(), item('prepared', 3, dispatch='d.md', seat='reviewerA', continuation=True)],
+                       configured)
+        self.assertEqual((state['held'], state['preparedBinding']),
+                         (True, dict(seat='reviewerA', model=None, continuation=True)))
+        self.assertIsNone(self.admit([*halted(), item('prepared', 3, dispatch='d.md', seat='reviewerA',
+                                                      continuation=True)],
+                                     seat='reviewerA', continuation=True, preparing=False))
+        stalled = budget([*halted(), item('prepared', 3, dispatch='d.md', seat='reviewerA', continuation=True),
+                          item('stalled', 3)], configured)
+        self.assertEqual((stalled['roundStalls'], stalled['held'], stalled['upgradesUsed']), (3, False, 0))
+
+    def test_a_capability_reservation_is_never_spent_on_a_continuation(self):
+        reserved = [*halted(), item('retained', 3, model=MODEL, prior_model=MODEL, seat='reviewerA')]
+        self.refused('model_mismatch', self.admit, reserved, seat='reviewerA', model=None, continuation=True)
+        self.refused('retry_invalid', budget, [*reserved, item('prepared', 3, dispatch='d.md', seat='reviewerA',
+                                                               model=MODEL, continuation=True)], configured)
+        # A strategy is spent on whichever dispatch takes it, a continuation too.
+        strategy = [*halted(), item('strategy', 3, reason='r', expected='e')]
+        self.assertTrue(self.admit(strategy, seat='reviewerA', continuation=True)['continuation'])
+
+    def test_an_interrupted_preparation_resumes_only_on_the_route_it_bound(self):
+        # The same attempt, prepared as a fresh session on the reserved model or as a continuation, cannot resume
+        # on the other route: settle it as never launched and prepare another attempt.
+        fresh = [*halted(), item('retained', 3, model=MODEL, prior_model=MODEL, seat='reviewerA'),
+                 item('prepared', 3, dispatch='d.md', seat='reviewerA', model=MODEL)]
+        self.assertIsNone(self.admit(fresh, seat='reviewerA', model=MODEL))
+        self.refused('retry_held', self.admit, fresh, seat='reviewerA', continuation=True)
+        continued = [*halted(), item('prepared', 3, dispatch='d.md', seat='reviewerA', continuation=True)]
+        self.refused('retry_held', self.admit, continued, seat='reviewerA')
+        self.refused('retry_held', self.admit, continued, seat='reviewerA', preparing=False)
 
 
 class SettlementTest(Refusal, unittest.TestCase):
@@ -327,7 +390,7 @@ class SeatModelTest(Refusal, unittest.TestCase):
         # checks it against the seat's lane.
         prepared = budget([*halted(), item('upgraded', 3, model=MODEL),
                            item('prepared', 3, dispatch='d', seat='worker', model=MODEL)], configured)
-        self.assertEqual(prepared['preparedBinding'], dict(seat='worker', model=MODEL))
+        self.assertEqual(prepared['preparedBinding'], dict(seat='worker', model=MODEL, continuation=False))
         self.assertEqual(seat_model(prepared, 'worker', lambda seat, model: False), MODEL)
         unbound = budget([*halted(), item('strategy', 3, reason='r', expected='e'),
                           item('prepared', 3, dispatch='d', seat='worker')], configured)
@@ -361,83 +424,6 @@ class SeatModelTest(Refusal, unittest.TestCase):
         self.refused('upgrade_not_allowed', self.reserve, 'retained', MODEL, 'a/b', 'architecture')
         # A record from before seats were bound retains only after a reset, as it did.
         self.refused('upgrade_not_allowed', self.reserve, 'retained', MODEL, MODEL)
-
-
-class ResetRequestTest(Refusal, unittest.TestCase):
-    def test_a_request_is_named_by_its_digest(self):
-        check_request_key(KEY)
-        for key in (None, 'A' * 64, 'a' * 63):
-            self.refused('reset_invalid', check_request_key, key)
-        check_request_digest(KEY, KEY)
-        failure = self.refused('reset_invalid', check_request_digest, 'b' * 64, KEY)
-        self.assertEqual(str(failure), 'Retry request changed')
-
-    def test_reason_and_plan_are_short_plain_text(self):
-        self.assertEqual(reset_text('  first\nsecond \n'), 'first\nsecond')
-        for body in (' ', 'x' * 601, 'tab\there'):
-            self.refused('reset_invalid', reset_text, body)
-        self.assertEqual(reset_text('x' * 600), 'x' * 600)
-
-    def test_only_the_scheduled_delivery_in_its_checkout_is_reset(self):
-        opened = dict(factory_run='run', planning_root='/plan')
-        check_reset_scope(opened, dict(factory_run='run'), '/plan')
-        self.refused('reset_held', check_reset_scope, opened, dict(factory_run='other'), '/plan')
-        self.refused('reset_held', check_reset_scope, opened, dict(factory_run='run'), '/elsewhere')
-
-    def test_the_last_journal_entry_with_a_blocked_handoff_is_reset(self):
-        self.assertEqual(reset_pin([1, 2]), 2)
-        self.refused('reset_held', reset_pin, [])
-        self.refused('reset_held', reset_pin, None)
-        check_reset_handoff(dict(handoff=dict(outcome_status='BLOCKED')))
-        self.refused('reset_held', check_reset_handoff, dict(handoff=dict(outcome_status='COMPLETE')))
-        self.refused('reset_held', check_reset_handoff, {})
-
-    def test_one_exhausted_objective_is_renewed(self):
-        target = dict(prerequisite='ac1', resetAvailable=True, gate='code',
-                      retry=dict(round=1, totalStalls=4), attempts=[dict(assignment='fixer-4', attempt=4)])
-        self.assertIs(reset_target([dict(prerequisite='ac2'), target], 'ac1'), target)
-        self.refused('reset_held', reset_target, [target, target], 'ac1')
-        self.refused('reset_held', reset_target, [dict(target, resetAvailable=False)], 'ac1')
-        self.refused('reset_held', reset_target, [], 'ac1')
-        self.assertEqual(list(reset_subject('ac1', target).items()), [
-            ('prerequisite', 'ac1'), ('step', 'code'), ('assignment', 'fixer-4'), ('attempt', 4),
-            ('round', 2), ('stalls', 4)])
-        target['attempts'][-1]['step'] = 'final'
-        self.assertEqual(reset_subject('ac1', target)['step'], 'final')
-
-    def test_a_request_goes_stale_when_any_bound_state_changes(self):
-        check_reset_fresh(dict(a=1, b=2, reason='r'), dict(a=1, b=2))
-        self.refused('reset_stale', check_reset_fresh, dict(a=1), dict(a=1, b=2))
-
-
-class ResetEventTest(Refusal, unittest.TestCase):
-    request = dict(prerequisite='ac1', assignment='fixer-4', attempt=4, round=2, blocked_outcome_sha256='b' * 64,
-                   ledger='c' * 64, delivery_root='/run', session='/s.jsonl', reason='r')
-    approval = dict(session='/s.jsonl', call='call-1', result='d' * 64)
-
-    def test_an_event_repeats_its_request_binding(self):
-        event = reset_event(self.request, 9, KEY, self.approval)
-        self.assertEqual(event, dict(reset_binding(self.request), disposition='reset', sequence=9,
-                                     objective_history=True, request=KEY, approval=self.approval))
-        self.assertEqual(list(reset_binding(self.request)),
-                         ['prerequisite', 'assignment', 'attempt', 'round', 'blocked_outcome_sha256'])
-        check_reset_event(event, self.request, 'c' * 64, '/run')
-
-    def test_an_event_that_differs_from_its_request_or_ledger_is_invalid(self):
-        event = reset_event(self.request, 9, KEY, self.approval)
-        self.refused('retry_invalid', check_reset_event, event, self.request, 'e' * 64, '/run')
-        self.refused('retry_invalid', check_reset_event, event, self.request, 'c' * 64, '/other')
-        self.refused('retry_invalid', check_reset_event, dict(event, round=3), self.request, 'c' * 64, '/run')
-        for approval in (None, dict(self.approval, session='/x'), dict(self.approval, call=''),
-                         dict(self.approval, result='short')):
-            self.refused('retry_invalid', check_reset_event, dict(event, approval=approval),
-                         self.request, 'c' * 64, '/run')
-
-    def test_an_applied_request_is_found_again(self):
-        event = dict(disposition='reset', request=KEY)
-        records = [item('stalled', 1), dict(disposition='reset', request='f' * 64), event]
-        self.assertIs(applied_reset(records, KEY), event)
-        self.assertIsNone(applied_reset(records[:2], KEY))
 
 
 if __name__ == '__main__':

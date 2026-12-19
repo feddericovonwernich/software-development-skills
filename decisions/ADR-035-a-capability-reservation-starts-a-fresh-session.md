@@ -21,29 +21,33 @@ A contextual Reviewer A is different from every other lane. Its next assignment 
 
 During the review of #170, a series of fixes let a continuation carry the model it was launched with, withdraw a reservation, and follow the reservation in the review status. Each round of review found new interactions between them (#171).
 
-Two facts make a smaller rule enough:
+Reviewers A and B share their gate's review prerequisite, and so its budget. When B stalls twice and spends the round's strategy, the round stays halted with only a capability slot left. A live Reviewer A, whose last verdict was accepted, cannot take that slot without losing its session, yet it must review the next round (#172, both reviewers).
 
-- A contextual reviewer continues only after an accepted verdict. The ledger walk holds the series until the original's last assignment is accepted or retired (`_review_recovery.series_facts`), and a retired original is replaced, never continued (`contextual_route`).
-- A rejected review is not a stall (ADR-017), so a stalled Reviewer A attempt has no accepted verdict. Its original is retired, and the route replaces it with a fresh writer.
+The review series already knows whether Reviewer A continues: GateRound's ledger facts name the original's writer and whether its last closed assignment can be continued (accepted, not retired). A stalled attempt that reached its native reservation is retired, and the route replaces it (`contextual_route`). A claim retired before that reservation is skipped by the series, so the original still continues.
 
 Options considered:
 
-- **A: Bind a continuation to its launch model.** The ledger records the model each session was started with, and a reservation that would change it is withdrawn. This is the work above; it needs the model carried through preparation, launch, submission and resume, a new disposition, and status that follows the reservation.
-- **B: A capability reservation always starts a fresh session.** A continuation never takes a retry model, and a reservation names only a lane that stalled.
+- **A: Bind a continuation to its launch model.** The ledger records the model each session was started with, and a reservation that would change it is withdrawn. This is the work above; it needs the model carried through preparation, launch, submission and resume, a new disposition, and status that follows the reservation. It does not solve the strategy-first case.
+- **B: A capability reservation starts a fresh session, and a continuation needs no reservation.** A continuation never takes a retry model; on a halted budget it runs without a reservation, because the attempt that stalled was not its own. A reservation for a contextual reviewer's seat is accepted only when its series needs a fresh session.
+- **C: Stop for the owner when no lane can spend the remaining slot.** Keeps the budget strict, but adds a blockage the workflow has no transition for, and a healthy reviewer waits for a person.
+- **D: Give each reviewer seat its own prerequisite.** B's stalls would never halt A, but every gate's prerequisites, the guides and the verifier's scenarios assume one review budget.
 
 ## Decision
 
 **B.**
 
-- A continuation keeps its live session and the model that session runs, so it takes no retry model, whatever the budget retains for its seat. A dispatch continues a session exactly when its writer already wrote a started assignment of its series, because a writer is fresh only once (`check_fresh_writer`). The ledger decides it the same way at preparation, inspection and reservation, review submission and resume after an interruption (`cli/_review_recovery.continues`, `dispatch_slot(continuation=...)`).
-- A capability reservation cannot be spent on a continuation. Preparing one for the reserved attempt is refused with `model_mismatch` before anything is recorded (`cli/retry._check_continuation`).
-- `retry record --disposition upgraded|retained` names the seat of an attempt that stalled in the budget's current round, whose lane has not delivered an accepted outcome since in that gate and scope (`delivery/retry` `check_reserved_seat`). For Reviewer A's seat this means its original stalled and was retired, so a fresh writer takes the reserved model. A ledger with no registered stall, such as one from an unstructured run, is not checked, as `check_registered` already allows.
-- A continuation dispatch prepared with a model, by a release before this one, is held at resolution by the series (ADR-019: `model_mismatch`, `continue`).
+- The review series decides whether a contextual dispatch continues: its writer is the original's, and the original's last closed assignment can be continued (`cli/_review_continuation.continues`, from GateRound's `ledger_facts`). The same answer is used at preparation, inspection and reservation, review submission, and resume after an interruption.
+- A continuation keeps its live session and the model it runs, so it never takes a retry model, whatever the budget retains for its seat.
+- On a halted budget a continuation is admitted at preparation without a reservation. Its preparation is recorded with `continuation: true` and no model, holds the budget like a reserved attempt, and settles the same way; a stall of it counts.
+- A preparation binds its route. An interrupted preparation resumes only on the route it bound, as a continuation or as a fresh session; the other route is held (`retry_held`) until the attempt is settled as never launched and another is prepared. Replay refuses a continuation bound to a capability reservation.
+- A capability reservation cannot be spent on a continuation (`model_mismatch`, nothing recorded).
+- `retry record --disposition upgraded|retained` names the seat of an attempt that stalled under the prerequisite in the budget's current round. For a contextual reviewer's seat it asks the series, and refuses while the original continues (`upgrade_not_allowed`). On a ledger with no registered stall, any seat may be named, but a contextual reviewer's seat still asks its series (`delivery/retry` `check_reserved_seat`).
 - No `withdrawn` disposition is added: a reservation that would be stranded is refused when it is recorded.
 
 ## Consequences
 
-- A reservation for a seat that did not stall is refused with the seats that did, before anything is recorded. Orchestrators already reserve the stalled lane's seat (`dispatch inspect` reports it).
-- A reviewer started on a retained or upgraded model continues on it, and its continuation names no model, so its settlement does not report one.
+- When B spends the round's strategy and A must review, A continues; the capability slot stays for a lane that needs a fresh session, and the budget still reaches exhaustion and an owner reset through the stalls it records.
+- A continuation could, in principle, be prepared on a halted budget after each never-launched settlement. Each one is a separate attempt that settles in the ledger, and a stall of it counts toward the round; it does not reopen the strategy or capability slots.
+- A reservation for a seat that did not stall is refused, listing the seats that did. A lane that delivered after its stall can still be reserved: an accepted impediment or verdict does not finish it.
+- A reviewer started on a retained or upgraded model continues on it, and its continuation names no model.
 - `objective inspect` still does not know which seat a pending reservation is bound to (ADR-034, second known limit).
-- After a reset, a continuation's slot is decided by the same ledger rule. The tests reach that path only through `dispatch_slot` and preparation; the CLI calls at inspection, submission and resume share the rule but are not each exercised after a reset.

@@ -68,17 +68,23 @@ def budget(records, configured_model):
         elif disposition == "prepared":
             if item.get("verified_progress") is True and not pending and halted and item.get("dispatch"):
                 pending = reservation = item
+            elif item.get("continuation") is True and not pending and halted and item.get("dispatch"):
+                # A live contextual reviewer continues on a halted budget without a reservation (ADR-035).
+                pending = reservation = item
             elif pending and pending["disposition"] in ("upgraded", "retained", "strategy") and item.get("dispatch"):
                 # A preparation that records its seat binds the reserved seat and, for a capability reservation,
                 # the reserved model, as admit_dispatch checked (ADR-034); older preparations replay as they did.
                 if "seat" in item and (pending.get("seat", item["seat"]) != item["seat"] or (
                         pending["disposition"] != "strategy" and item.get("model") != pending.get("model"))):
                     raise Failure("retry_invalid", "A preparation must bind the reserved seat and model")
+                if item.get("continuation") and pending["disposition"] != "strategy":
+                    raise Failure("retry_invalid", "A capability reservation starts a fresh session (ADR-035)")
                 pending = reservation = {**pending, **item}
             else:
                 raise Failure("retry_duplicate", "Retry was not reserved or is already dispatched")
             if "seat" in item:
-                prepared = {"seat": item["seat"], "model": item.get("model")}
+                prepared = {"seat": item["seat"], "model": item.get("model"),
+                            "continuation": item.get("continuation") is True}
         elif disposition == "unknown":
             if pending and pending["disposition"] == "unknown":
                 raise Failure("retry_duplicate", "Ambiguity already recorded")
@@ -187,16 +193,21 @@ def check_ledger_record(fields, prerequisite, sequence):
 
 
 def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, *, preparing, progress, seat,
-                   model=None):
+                   model=None, continuation=False):
     """Whether this dispatch may take the attempt's retry slot, and the prepared record to append (None if none).
 
     state is the budget of records. Verified progress is admitted only while preparing a halted
     prerequisite; a reserved retry is bound to its dispatch at preparation, which must run the seat it reserved and
     the model it reserved. model is the model this dispatch of seat runs under the budget (seat_model), None for its
     configured one; the prepared record keeps both, and its settlement reports that model (ADR-034).
+
+    A continuation of a live contextual reviewer (ADR-035) keeps its session and model: it never spends a capability
+    reservation, which starts a fresh session, and it runs on a halted budget without one, prepared as a
+    continuation so that it can be settled. A preparation binds whether it continues, and is resumed only as it was
+    bound.
     """
     pending = state["pending"]
-    verified_progress = False
+    verified_progress = exempt = False
     if pending:
         if (state["unknown"] or (pending["assignment"], pending["attempt"]) != (assignment, attempt)
                 or pending.get("dispatch", dispatch) != dispatch):
@@ -204,24 +215,38 @@ def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, 
         if pending.get("seat", seat) != seat:
             raise Failure("retry_held", f"The reserved retry is for seat {pending['seat']}, not {seat}; prepare it "
                                         "for the lane it was reserved for")
+        if continuation and "dispatch" not in pending and pending["disposition"] in ("upgraded", "retained"):
+            raise Failure("model_mismatch", "A capability reservation starts a fresh session; the live original "
+                                            "reviewer continues on its own model and needs no reservation. Spend it "
+                                            "on the lane that stalled, with a fresh writer (ADR-035)")
         if (preparing and "dispatch" not in pending and pending["disposition"] in ("upgraded", "retained")
                 and model != pending.get("model")):
             raise Failure("retry_held", f"Seat {seat} does not run the reserved model {pending.get('model')}; prepare "
                                         "it for a lane whose harness runs that model")
+        binding = state.get("preparedBinding")
+        if "dispatch" in pending and binding is not None and binding.get("continuation", False) != continuation:
+            raise Failure("retry_held", "This attempt was prepared as "
+                                        + ("a continuation" if binding.get("continuation") else "a fresh session")
+                                        + "; settle it as never launched and prepare another attempt")
         if "dispatch" not in pending:
             if not preparing:
                 raise Failure("retry_held", "Retry not prepared for this dispatch")
     elif any((r["assignment"], r["attempt"]) == (assignment, attempt) for r in records):
         raise Failure("retry_halted", "Attempt already recorded")
     elif state["haltEquivalent"]:
-        if not (preparing and progress is True):
+        if continuation and preparing:
+            exempt = True
+        elif not (preparing and progress is True):
             raise Failure("retry_halted", "Prerequisite halted; reserve another strategy or verify progress")
-        verified_progress = True
-    if verified_progress or (pending and "dispatch" not in pending):
+        else:
+            verified_progress = True
+    if verified_progress or exempt or (pending and "dispatch" not in pending):
         fields = dict(sequence=len(records) + 1, prerequisite=prerequisite, assignment=assignment,
                       attempt=attempt, disposition="prepared", dispatch=dispatch, seat=seat)
         if model:
             fields["model"] = model
+        if continuation:
+            fields["continuation"] = True
         if verified_progress:
             fields.update(objective_history=True, verified_progress=True)
         return fields
@@ -245,29 +270,29 @@ def governed(registrations):
     return {"lanes": lanes, "governs": decisions}
 
 
-def check_reserved_seat(seat, records, rows, seat_of):
+def check_reserved_seat(seat, prerequisite, records, rows, seat_of, original_continues):
     """Whether a capability reservation for `seat` starts a fresh session for a lane that stalled (ADR-035).
 
-    records is the prerequisite's ledger; rows are the delivery's round entries in ledger order, each with its gate,
-    scope, role, assignment, attempt and whether its outcome was accepted; seat_of(gate, role) is a lane's seat.
-    The seat must be the seat of an attempt stalled in the budget's current round, whose lane has not delivered an
-    accepted outcome since in that gate and scope: a live contextual reviewer continues only after an accepted
-    verdict, so its seat can be reserved only once it stalled and was retired. Without a registered stall (an
-    unstructured or historical ledger) there is nothing to check.
+    records is the prerequisite's ledger; rows are the delivery's round entries, each with its gate, scope, role,
+    prerequisite, assignment and attempt; seat_of(gate, role) is a lane's seat, and original_continues(gate, scope)
+    whether the original contextual reviewer of that series can continue, as GateRound's ledger facts decide. The
+    seat must be the seat of an attempt stalled under this prerequisite in the budget's current round. For a
+    contextual reviewer's seat, a series must need a fresh session: a live original continues without a retry
+    model and without a reservation. Without a registered stall (an unstructured or historical ledger) any seat may
+    be named, but a contextual reviewer's seat still asks its series.
     """
     start = max((i + 1 for i, r in enumerate(records) if r["disposition"] == "reset"), default=0)
     stalled = {(r["assignment"], r["attempt"]) for r in records[start:] if r["disposition"] == "stalled"}
-    found = [(i, row) for i, row in enumerate(rows) if (row["assignment"], row["attempt"]) in stalled]
-    if not found:
-        return
-    for i, row in found:
-        if seat_of(row["gate"], row["role"]) == seat and not any(
-                later["accepted"] and (later["gate"], later["scope"]) == (row["gate"], row["scope"])
-                and seat_of(later["gate"], later["role"]) == seat for later in rows[i + 1:]):
-            return
-    seats = sorted({seat_of(row["gate"], row["role"]) for _, row in found})
-    raise Failure("upgrade_not_allowed", f"A capability reservation starts a fresh session for a lane that stalled in "
-                                         f"this round: reserve one of {', '.join(seats)}, not {seat}")
+    found = [row for row in rows if row["prerequisite"] == prerequisite and (row["assignment"], row["attempt"]) in stalled]
+    seats = sorted({seat_of(row["gate"], row["role"]) for row in found})
+    if found and seat not in seats:
+        raise Failure("upgrade_not_allowed", f"A capability reservation is for a lane that stalled in this round: "
+                                             f"reserve {' or '.join(seats)}, not {seat}")
+    mine = [row for row in (found or rows) if seat_of(row["gate"], row["role"]) == seat]
+    series = {(row["gate"], row["scope"]) for row in mine if row["role"] == "contextual-a"}
+    if series and all(row["role"] == "contextual-a" for row in mine) and all(original_continues(*key) for key in series):
+        raise Failure("upgrade_not_allowed", "The original contextual reviewer continues its live session, which "
+                                             "takes no retry model and needs no reservation (ADR-035): continue it")
 
 
 def check_registered(fields, registrations, dispatched):
@@ -344,98 +369,6 @@ def next_record(records, prerequisite, assignment, attempt, disposition, *, reas
 
 # Resets: an owner-approved request renews an exhausted round.
 
-RESET_BINDING = ('prerequisite', 'assignment', 'attempt', 'round', 'blocked_outcome_sha256')
-
-
-def check_request_key(key):
-    """Whether key has the form of a reset request digest."""
-    if not isinstance(key, str) or not re.fullmatch('[a-f0-9]{64}', key):
-        raise Failure('reset_invalid', 'Use the digest returned by reset-request')
-
-
-def check_request_digest(digest, key):
-    """Whether a stored reset request still has the digest it is filed under."""
-    if digest != key:
-        raise Failure('reset_invalid', 'Retry request changed')
-
-
-def reset_binding(data):
-    """The fields of a reset request that its reset record must repeat."""
-    return {key: data[key] for key in RESET_BINDING}
-
-
-def check_reset_event(event, request, ledger, delivery_root):
-    """Whether a reset record matches its request, the digest of the ledger before it and its delivery root."""
-    approval = event.get('approval')
-    if (request['ledger'] != ledger or request['delivery_root'] != delivery_root
-            or any(event.get(k) != v for k, v in reset_binding(request).items())
-            or not isinstance(approval, dict) or approval.get('session') != request['session']
-            or not approval.get('call') or not re.fullmatch('[a-f0-9]{64}', str(approval.get('result')))):
-        raise Failure('retry_invalid', 'Reset does not match its request and prior ledger')
-
-
-def check_reset_scope(opened, owner, planning_root):
-    """Whether the opened delivery is the scheduled one, opened from its planning checkout."""
-    if opened['factory_run'] != owner['factory_run'] or opened['planning_root'] != planning_root:
-        raise Failure('reset_held', 'Use the current scheduled delivery in its planning checkout')
-
-
-def applied_reset(records, request):
-    """The reset record already applied for this request, or None."""
-    for event in records:
-        if event.get('disposition') == 'reset' and event['request'] == request:
-            return event
-    return None
-
-
-def reset_pin(history):
-    """The current journal entry of the ticket a reset renews."""
-    if not history:
-        raise Failure('reset_held', 'No current journal pin')
-    return history[-1]
-
-
-def check_reset_handoff(entry):
-    """Whether the pinned journal entry has accepted a blocked handoff, which a reset requires."""
-    if entry.get('handoff', {}).get('outcome_status') != 'BLOCKED':
-        raise Failure('reset_held', 'Accept and reconcile the current blocked handoff first')
-
-
-def reset_target(objectives, key):
-    """The one objective of prerequisite key that a reset may renew."""
-    matches = [o for o in objectives if o['prerequisite'] == key]
-    if len(matches) != 1 or not matches[0].get('resetAvailable'):
-        raise Failure('reset_held', 'Only a single demonstrated exhausted implementation objective may be renewed')
-    return matches[0]
-
-
-def reset_subject(key, target):
-    """What a reset of the target objective binds: its last attempt, the next round and the stalls so far."""
-    state = target['retry']
-    last = target['attempts'][-1]
-    return dict(prerequisite=key, step=last.get('step', target['gate']), assignment=last['assignment'],
-                attempt=last['attempt'], round=state['round'] + 1, stalls=state['totalStalls'])
-
-
-def reset_text(body):
-    """The reason or recovery plan of a reset request: short plain text."""
-    text = body.strip()
-    if not text or len(text) > 600 or any(not char.isprintable() and char != '\n' for char in text):
-        raise Failure('reset_invalid', 'Provide a short plain-text reason and recovery plan (1–600 characters each)')
-    return text
-
-
-def check_reset_fresh(request, state):
-    """Whether the execution state a reset request was made in is still the current one."""
-    if any(request.get(k) != v for k, v in state.items()):
-        raise Failure('reset_stale', 'Execution state changed; reconcile before requesting a new decision')
-
-
-def reset_event(state, sequence, request, approval):
-    """The reset record that applies an approved request at this ledger sequence."""
-    return dict(reset_binding(state), disposition='reset', sequence=sequence,
-                objective_history=True, request=request, approval=approval)
-# Moved from cli/objective.py
 def attempt_settlement(records, latest):
     """The ledger record that settles an objective's latest attempt, as its disposition requires, or None."""
     for r in reversed(records):

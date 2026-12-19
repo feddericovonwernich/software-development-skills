@@ -1,0 +1,69 @@
+"""Whether a contextual dispatch continues its live original reviewer, and what preparation admits (ADR-019,
+ADR-035). GateRound's ledger facts decide both; this module walks the series to ask it."""
+from pathlib import Path
+
+from ..core import Failure
+from ..delivery.assignment import lane_seat
+from ..delivery.gate import impossible_contextual
+from ._review_recovery import _INVALID, _assignments, _facts, series_facts
+from .retry import project as retry_state, reserved_model
+
+
+def _continues(ledger, writer):
+    return bool(ledger) and writer == ledger['predecessor'] and ledger['continuable']
+
+
+def continues(opened, brief, target, *, active=False):
+    """Whether a contextual dispatch continues the live original reviewer of its series (ADR-035).
+
+    The series decides it, as GateRound's ledger facts state it: its writer wrote the last closed assignment, and
+    that assignment can be continued (accepted, not retired). The same walk answers at preparation, inspection and
+    reservation, submission, and resume after an interruption (active). A continuation never takes a retry model,
+    and runs on a halted budget without a reservation.
+    """
+    try:
+        facts = series_facts(opened, target, _assignments(opened, brief, target), active=active)
+    except (Failure, *_INVALID) as exc:
+        raise Failure('review_held', f'Reconcile the contextual series: {exc}') from exc
+    return _continues(_facts(facts), target['writer'])
+
+
+def original_continues(opened, brief, gate, scope):
+    """Whether the original contextual reviewer of the (gate, scope) series can continue: its next assignment is a
+    continuation, never a fresh session (ADR-035). The ledger alone decides it, as at preparation."""
+    target = dict(run=opened['run'], ticket=opened['ticket'], gate=gate, scope=scope, round=float('inf'),
+                  attempt=float('inf'), dispatch=None)
+    try:
+        ledger = _facts(series_facts(opened, target, _assignments(opened, brief, target)))
+    except (Failure, *_INVALID) as exc:
+        raise Failure('review_held', f'Reconcile the contextual series before reserving: {exc}') from exc
+    return bool(ledger and ledger['continuable'])
+
+
+def admit_preparation(opened, brief, fields, args):
+    """Refuse at `dispatch prepare` a contextual dispatch that no route could admit (ADR-019).
+
+    The same ledger walk as review resolve, without the runtime: an unreconciled series, or a dispatch
+    GateRound finds impossible under every route. Other lanes, and a fresh writer, pass unchanged.
+    Returns whether the dispatch continues a session of its series (see continues).
+    """
+    if args.role != 'contextual-a':
+        return False
+    target = dict(run=opened['run'], ticket=opened['ticket'], gate=fields['gate'], scope=fields['scope'],
+                  round=fields['round'], attempt=float('inf'), dispatch=None, writer=args.writer)
+    try:
+        facts = series_facts(opened, target, _assignments(opened, brief, target))
+    except (Failure, *_INVALID) as exc:
+        raise Failure('review_held', f'Reconcile the contextual series before preparing: {exc}') from exc
+    if facts is None:
+        return False
+    continuing = _continues(_facts(facts), args.writer)
+    # The model this dispatch would run: a retry model reaches only the seat it was reserved for (ADR-034), and only
+    # a new session (ADR-035).
+    model = None if continuing else reserved_model(retry_state(Path(opened['delivery_root']), args.prerequisite),
+                                                   lane_seat(fields['gate'], args.role))
+    held = impossible_contextual(_facts(facts), dict(writer=args.writer, round=fields['round'],
+                                                     assignment=args.assignment, model=model))
+    if held:
+        raise Failure(held['cause'], f"{held['reason']} (required action: {held['required_action']})")
+    return continuing

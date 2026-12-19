@@ -134,7 +134,7 @@ def prepare(args):
         except (KeyError, TypeError) as exc:
             raise Failure('invalid_round', 'Round is missing required fields') from exc
         require_new_assignment(assignments, args.assignment, args.role, args.attempt)
-        from ._review_recovery import admit_preparation
+        from ._review_continuation import admit_preparation
         # ADR-019: refuse a contextual dispatch no route admits; ADR-035: a continuation takes no retry model.
         continuing = admit_preparation(opened, brief, fields, args)
         if args.role in _REVIEWERS:
@@ -395,7 +395,7 @@ def inspect(args):
             reservation['review_decision'] = decision
         continuing = False
         if role == 'contextual-a':
-            from ._review_recovery import continues
+            from ._review_continuation import continues
             continuing = continues(opened, brief, dict(fields, dispatch=str(path)))
         with dispatch_slot(root, fields.get('prerequisite'), fields['assignment'], attempt,
                            str(path), lane_seat(gate, role), preparing=False, continuation=continuing) as model:

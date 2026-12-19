@@ -348,8 +348,8 @@ def _continuation(args, snapshot):
             raise Failure('continuity_held', 'Reconcile other writers before continuing')
         continuing = False
         if fields['role'] == 'contextual-a':
-            from ._review_recovery import continues
-            continuing = continues(opened, brief, dict(fields, dispatch=pin))
+            from ._review_continuation import continues
+            continuing = continues(opened, brief, dict(fields, dispatch=pin), active=True)
         with retry.dispatch_slot(root, fields['prerequisite'], fields['assignment'], fields['attempt'], pin,
                                  lane_seat(fields['gate'], fields['role']), preparing=False,
                                  continuation=continuing) as model:
