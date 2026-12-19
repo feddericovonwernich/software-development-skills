@@ -265,19 +265,31 @@ def governed(registrations):
     return {"lanes": lanes, "governs": decisions}
 
 
-def check_budget_seat(gate, role, lanes, seat_of):
-    """Each review seat has its own retry budget (ADR-035): a prerequisite governs at most one reviewer's seat of a gate.
+def check_review_budget(lane, prerequisite, rows):
+    """Each review lane has its own retry budget (ADR-035): one reviewer role of one gate decision.
 
-    lanes are the (gate, role) pairs already dispatched under the prerequisite; (gate, role) is the dispatch being
-    prepared under it. One reviewer's stalls then never halt its peer in the same decision.
+    lane is the (gate, scope, role) being prepared under prerequisite; rows are the delivery's registrations, in
+    order, each with its gate, scope, role and prerequisite. A review lane keeps the prerequisite it was last
+    dispatched under, and joins none that governs another lane; no other lane joins one that governs a review lane.
+    One reviewer's stalls then never halt another, and a lane cannot leave its own halt by changing prerequisite.
+    A prerequisite that already governs the lane keeps it, as one shared before ADR-035 does.
     """
-    if role not in REVIEW_LANES:
-        return
-    seat = seat_of(gate, role)
-    reviewers = {seat_of(*lane) for lane in lanes if lane[1] in REVIEW_LANES and lane[0] == gate}
-    if reviewers - {seat}:
-        raise Failure("prerequisite_shared", f"Each review seat has its own retry budget (ADR-035): this prerequisite "
-                                             f"governs {', '.join(sorted(reviewers))}; dispatch {seat} under its own")
+    def key(row):
+        return row["gate"], row["scope"], row["role"]
+    under = {key(row) for row in rows if row.get("prerequisite") == prerequisite}
+    role = lane[2]
+    if role in REVIEW_LANES:
+        own = [row["prerequisite"] for row in rows if key(row) == tuple(lane) and row.get("prerequisite")]
+        if own and own[-1] != prerequisite:
+            raise Failure("prerequisite_switched", f"The {role} review of {lane[0]} {lane[1]} retries under its own "
+                                                   f"prerequisite {own[-1]} (ADR-035): dispatch it there")
+        others = under - {tuple(lane)}
+    else:
+        others = {other for other in under if other[2] in REVIEW_LANES}
+    if others and tuple(lane) not in under:
+        names = ', '.join(' '.join(other) for other in sorted(others))
+        raise Failure("prerequisite_shared", f"Each review lane has its own retry budget (ADR-035): this prerequisite "
+                                             f"governs {names}; dispatch {role} under its own")
 
 
 def governed_seats(prerequisite, rows, seat_of):

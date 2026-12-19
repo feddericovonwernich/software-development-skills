@@ -135,10 +135,9 @@ def prepare(args):
             raise Failure('invalid_round', 'Round is missing required fields') from exc
         require_new_assignment(assignments, args.assignment, args.role, args.attempt)
         from .retry import registrations
-        from ..delivery.retry import check_budget_seat
-        # ADR-035: each review seat has its own retry budget.
-        check_budget_seat(fields['gate'], args.role, [(row['gate'], row['role']) for row in
-                                                      registrations(opened, prerequisite=args.prerequisite)], lane_seat)
+        from ..delivery.retry import check_review_budget
+        # ADR-035: each review lane has its own retry budget.
+        check_review_budget((fields['gate'], fields['scope'], args.role), args.prerequisite, registrations(opened))
         from ._review_continuation import admit_preparation
         # ADR-019: refuse a contextual dispatch no route admits; ADR-035: a continuation takes no retry model.
         continuing = admit_preparation(opened, brief, fields, args)

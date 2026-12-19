@@ -101,8 +101,9 @@ class ReviewTest(ReviewFixture):
             self.factory('retry', 'record', self.record, 'review-b', '--assignment', f'b-{n}', '--attempt', str(n),
                          '--disposition', 'stalled')
         self.assertTrue(self._status()['budgets']['fresh-b']['retry']['haltEquivalent'])
-        # Sharing B's budget is refused; A's own admits its continuation.
-        self._continuation('review-again', 1, 'review-b', status=1, violation='prerequisite_shared')
+        # A cannot move to B's budget, nor to a new one; its own admits its continuation.
+        self._continuation('review-again', 1, 'review-b', status=1, violation='prerequisite_switched')
+        self._continuation('review-again', 1, 'review-2', status=1, violation='prerequisite_switched')
         self.current = self._continuation('review-again', 1)
         self.resolve('continue')
 
@@ -174,12 +175,15 @@ class ReviewTest(ReviewFixture):
         self.assertNotIn('model', inspected)
         self.resolve('continue')
 
-    def test_a_continuation_under_another_prerequisite_takes_no_retry_model(self):
+    def test_a_continuation_cannot_leave_its_lanes_budget(self):
+        # ADR-035: a review lane keeps its prerequisite, so a new one cannot shed a retained model or a halt.
         opus = 'claude-opus-5-5'
         self.predecessor(live=True, retained=opus)
         self.factory('retry', 'record', self.record, 'review', '--assignment', 'review-first', '--attempt', '1',
                      '--disposition', 'resolved', '--actual-model', opus, '--reason', 'Verdict accepted')
-        self.successor('context', '--prerequisite', 'review-q')
+        self._continuation('review-again', 1, 'review-q', status=1, violation='prerequisite_switched')
+        self._retry('review-again', 1, 'strategy', '--reason', 'Re-review in a new turn', '--expected', 'A verdict')
+        self.current = self._continuation('review-again', 1)
         self.assertNotIn('model', self.factory('dispatch', 'inspect', self.current['dispatch']))
         self.resolve('continue')
 

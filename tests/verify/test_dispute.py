@@ -296,9 +296,14 @@ class SeededBoundaryTest(unittest.TestCase):
 
     def test_only_the_incident_boundary_qualifies(self):
         self.assertEqual(self.seeded()['next'], 'triage')
+        both = self.review['budgets']
         for change in (dict(next=dict(action='rereview', canBlock=False)),
-                       dict(budgets={'contextual-a': self.budget(REVIEW, True)}),
-                       dict(preflight=dict(ready=True, findings=[])), dict(budgets={'contextual-a': self.budget(FIXER)})):
+                       dict(budgets={**both, 'contextual-a': self.budget(REVIEW, True)}),
+                       dict(budgets={**both, 'fresh-b': self.budget(f'{REVIEW}-b', True)}),
+                       dict(budgets={**both, 'fresh-b': self.budget(REVIEW)}),
+                       dict(budgets={'contextual-a': both['contextual-a']}),
+                       dict(preflight=dict(ready=True, findings=[])),
+                       dict(budgets={**both, 'contextual-a': self.budget(FIXER)})):
             with self.subTest(change=change), patch.dict(self.review, change), self.assertRaisesRegex(ValueError, 'untriaged'):
                 self.seeded()
         with patch.dict(self.fixer, exhausted=False), self.assertRaisesRegex(ValueError, 'exhausted test fixer'):

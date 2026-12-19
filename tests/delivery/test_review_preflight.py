@@ -172,7 +172,7 @@ class MetadataRebindTest(PreflightCase):
         self.publish(rebound, 'contextual-a', fresh)
         self.gate(entry, 1)
         b = self.factory('dispatch', 'prepare', rebound, 'fresh-b', '--assignment', 'fresh-b-1', '--attempt', '1',
-                         '--writer', 'worker-fresh-b', '--body', self.root / 'body.md', '--prerequisite', 'ac1-b')
+                         '--writer', 'worker-fresh-b', '--body', self.root / 'body.md')
         packet = json.loads(Path(b['dispatch'] + '.audit.json').read_text())
         self.assertFalse({s['source_ref'] for s in packet['sources']} & verdicts)
         self.assertEqual({s['source_kind'] for s in packet['sources']} - {'dispatch', 'lifecycle_policy'},

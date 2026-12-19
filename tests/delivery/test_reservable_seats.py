@@ -1,0 +1,45 @@
+"""Which seats a capability reservation may name now, asked of `cli/retry` (ADR-035)."""
+import sys
+import unittest
+from unittest.mock import patch
+
+from support.cli import FACTORY
+
+sys.path.insert(0, str(FACTORY.parent))
+from factorylib.cli import retry
+from factorylib.core import Failure
+
+A, B = ('code', 'slice-01', 'contextual-a'), ('code', 'slice-01', 'fresh-b')
+
+
+class ReservableSeatsTest(unittest.TestCase):
+    def seats(self, lanes, continues):
+        def ask(gate, scope):
+            if isinstance(continues, str):
+                raise Failure(continues, 'series')
+            return continues
+        rows = [dict(gate=gate, scope=scope, role=role) for gate, scope, role in lanes]
+        with patch.object(retry, 'registrations', return_value=rows), \
+                patch.object(retry, '_original_continues', return_value=ask):
+            return retry.reservable_seats({}, 'review')
+
+    def test_a_continuing_or_held_original_is_not_reservable(self):
+        self.assertEqual(self.seats([A], False), (['reviewerA'], []))
+        self.assertEqual(self.seats([A], True), ([], []))
+        # A held series is reported, not raised: the inspection and the review status still answer.
+        self.assertEqual(self.seats([A], 'review_held'), ([], ['reviewerA']))
+        self.assertEqual(self.seats([A, B], 'review_held'), (['reviewerB'], ['reviewerA']))
+        with self.assertRaises(Failure):
+            self.seats([A], 'retry_corrupt')
+
+    def test_one_eligibility_answer_for_inspection_and_status(self):
+        state = dict(actions=['repair', 'ask', 'upgrade'])
+        self.assertEqual(retry.eligible(state, False), ['repair', 'ask'])
+        self.assertEqual(retry.eligible(state, True), state['actions'])
+        self.assertEqual(retry.eligible(state, None), state['actions'])
+        self.assertIsNone(retry.lane_reservable(lambda *_: (_ for _ in ()).throw(Failure('review_held', 'x')), *A))
+        self.assertTrue(retry.lane_reservable(None, *B))
+
+
+if __name__ == '__main__':
+    unittest.main()

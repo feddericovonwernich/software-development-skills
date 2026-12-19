@@ -58,8 +58,7 @@ class HandoffFixture(unittest.TestCase):
                     product.write_bytes(before if before != candidate else b'No count yet\n')
                 else:
                     candidate = f'Definite AC1 count for {Path(round_file).parent.name}/{assignment} from {writer}\n'.encode()
-        # Each review seat has its own retry budget (ADR-035): Reviewer B's default is its own.
-        prerequisite = prerequisite or ('ac1-b' if role == 'fresh-b' else 'ac1')
+        prerequisite = prerequisite or rounds.default_prerequisite(round_file, role)
         prepared = self.factory('dispatch', 'prepare', round_file, role, '--assignment', assignment,
                                 '--attempt', str(attempt), '--writer', writer, '--body', body,
                                 '--prerequisite', prerequisite)

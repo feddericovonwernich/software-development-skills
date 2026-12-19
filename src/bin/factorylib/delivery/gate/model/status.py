@@ -113,7 +113,12 @@ def _budget(candidate, facts):
         return _next('exhausted', 'owner', f'The review prerequisite {prerequisite} of {role} is exhausted; '
                      'block with the specific owner decision.', ['retry', 'inspect', facts['record'], prerequisite],
                      can_block=True)
-    if retry['haltEquivalent'] and not retry['held'] and retry.get('reservable') is False:
+    if retry['haltEquivalent'] and not retry['held'] and 'reservable' in retry and retry['reservable'] is None:
+        return _next('reconcile', 'coordinator', f'The review prerequisite {prerequisite} of {role} is halted, and its '
+                     'contextual series is held: reconcile the series before another dispatch.',
+                     ['retry', 'inspect', facts['record'], prerequisite])
+    if (retry['haltEquivalent'] and not retry['held'] and retry.get('reservable') is False
+            and retry.get('strategiesUsed')):
         return _next('exhausted', 'owner', f'The review prerequisite {prerequisite} of {role} has spent its strategy, '
                      'and its capability slot cannot reach the continuing original reviewer; block with the specific '
                      'owner decision.', ['retry', 'inspect', facts['record'], prerequisite], can_block=True)

@@ -129,10 +129,15 @@ class ReviewStatusModelTest(unittest.TestCase):
         route = dict(round='round.md', action='prepare', canBlock=False, attempt=2, writer='context',
                      excludeWriters=[], reason='Verified the settled contextual session.')
         spent = dict(exhausted=False, haltEquivalent=True, held=False, unknown=False,
-                     actions=['repair', 'ask', 'upgrade'], reservable=False)
+                     actions=['repair', 'ask'], reservable=False, strategiesUsed=1)
         step = review_status(self.facts(spent, route=route))['next']
         self.assertEqual((step['action'], step['actor'], step['canBlock']), ('exhausted', 'owner', True))
         self.assertEqual(review_status(self.facts(dict(spent, reservable=True), route=route))['next']['action'], 'retry')
+        # Before the strategy is spent, the strategy is still the coordinator's step.
+        self.assertEqual(review_status(self.facts(dict(spent, strategiesUsed=0), route=route))['next']['action'], 'retry')
+        # A held series is reconciled before either.
+        held = review_status(self.facts(dict(spent, reservable=None), route=route))['next']
+        self.assertEqual((held['action'], held['canBlock']), ('reconcile', False))
         # A disputed verdict's new round with the original writer is A's dispatch too.
         seats = {'contextual-a': dict(state='accepted', verdict='REQUEST_CHANGES', assignment='a', attempt=1)}
         opening = dict(action='open_round', actor='coordinator', canBlock=False, reason='Disputed.',

@@ -21,6 +21,7 @@ from support import factory_process
 from support.cli import FACTORY
 from support.closure import ClosureFixture
 from support.handoff import digest, metadata
+from support.rounds import default_prerequisite
 
 TYPED = ('Actual check output:\\ntest_one_shot ... ok\\n\\n'
          '----------------------------------------------------------------------\\nRan 3 tests in 0.000s\\n\\nOK\\n')
@@ -100,9 +101,9 @@ class ProofEvidenceDecisionTest(ClosureFixture):
         self.assertEqual(metadata(path)['proof_rule'], 2)
         self.stamp(path, binding=binding, manifest=str(manifest), proof_rule=None)
         prepare = ('dispatch', 'prepare', path, 'fresh-b', '--writer', 'another', '--body', self.root / 'body.md',
-                   '--prerequisite', 'implement-slice-01-b')
+                   '--prerequisite', default_prerequisite(path, 'fresh-b'))
         pending = self.factory(*prepare, '--assignment', 'pending', '--attempt', '1')
-        self.approve_round(path, log, attempt=2, prerequisite='implement-slice-01')
+        self.approve_round(path, log, attempt=2)
         self.factory('review', 'check', path, '--binding', binding)
         self.factory('gate', 'check', path, '--binding', binding)
 

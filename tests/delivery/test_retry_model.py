@@ -10,7 +10,7 @@ from factorylib.core import Failure
 from factorylib.delivery.retry import (
     admit_dispatch, budget, check_ledger_path, check_ledger_record, check_record_request, next_record, seat_model,
 )
-from factorylib.delivery.retry import check_budget_seat, check_reserved_seat
+from factorylib.delivery.retry import check_reserved_seat, check_review_budget
 
 MODEL = 'anthropic/claude-opus-5-5'
 
@@ -249,22 +249,44 @@ SEATS = {('code', 'contextual-a'): 'reviewerA', ('tests', 'contextual-a'): 'revi
 seat_of = lambda gate, role: SEATS[gate, role]
 
 
-class BudgetSeatTest(Refusal, unittest.TestCase):
-    """ADR-035: each review seat has its own retry budget."""
+class ReviewBudgetTest(Refusal, unittest.TestCase):
+    """ADR-035: each review lane, one reviewer role of one gate decision, has its own retry budget."""
 
-    def test_a_review_prerequisite_governs_one_seat(self):
-        check_budget_seat('code', 'contextual-a', [], seat_of)
-        check_budget_seat('code', 'contextual-a', [('code', 'contextual-a'), ('tests', 'contextual-a')], seat_of)
-        # Another gate's reviewers are another decision's: sharing with them is not checked here.
-        check_budget_seat('code', 'fresh-b', [('architecture', 'contextual-a')], seat_of)
-        failure = self.refused('prerequisite_shared', check_budget_seat, 'code', 'fresh-b', [('code', 'contextual-a')],
-                               seat_of)
-        self.assertIn('reviewerA', str(failure))
-        self.refused('prerequisite_shared', check_budget_seat, 'code', 'contextual-a', [('code', 'fresh-b')], seat_of)
-        # A producer may share a budget with one reviewer, as before; only the two reviewers are kept apart.
-        check_budget_seat('code', 'author', [('code', 'fresh-b'), ('code', 'contextual-a')], seat_of)
-        check_budget_seat('code', 'fresh-b', [('code', 'author')], seat_of)
-        check_budget_seat('code', 'fixer', [('code', 'author')], seat_of)
+    @staticmethod
+    def rows(*lanes):
+        return [dict(gate=gate, scope=scope, role=role, prerequisite=prerequisite)
+                for gate, scope, role, prerequisite in lanes]
+
+    def test_a_review_prerequisite_governs_one_lane(self):
+        A, B = ('code', 'slice-01', 'contextual-a'), ('code', 'slice-01', 'fresh-b')
+        check_review_budget(A, 'a', [])
+        check_review_budget(A, 'a', self.rows((*A, 'a'), ('code', 'slice-01', 'author', 'compile')))
+        failure = self.refused('prerequisite_shared', check_review_budget, B, 'a', self.rows((*A, 'a')))
+        self.assertIn('code slice-01 contextual-a', str(failure))
+        # Not with another decision's reviewer, nor with a producer, in either order.
+        self.refused('prerequisite_shared', check_review_budget, A, 'a', self.rows(('tests', 'slice-01', 'contextual-a', 'a')))
+        self.refused('prerequisite_shared', check_review_budget, A, 'a', self.rows(('code', 'slice-01', 'author', 'a')))
+        self.refused('prerequisite_shared', check_review_budget, ('code', 'slice-01', 'fixer'), 'a', self.rows((*A, 'a')))
+        # Producers share among themselves as before.
+        check_review_budget(('code', 'slice-01', 'fixer'), 'c', self.rows(('code', 'slice-01', 'author', 'c')))
+
+    def test_a_review_lane_keeps_its_prerequisite(self):
+        A = ('code', 'slice-01', 'contextual-a')
+        # Changing the prerequisite would leave the lane's own halt (astra round 5).
+        failure = self.refused('prerequisite_switched', check_review_budget, A, 'a-2', self.rows((*A, 'a')))
+        self.assertIn('a', str(failure))
+        # A legacy lane that changed prerequisite keeps its latest.
+        check_review_budget(A, 'a-2', self.rows((*A, 'a'), (*A, 'a-2')))
+        self.refused('prerequisite_switched', check_review_budget, A, 'a', self.rows((*A, 'a'), (*A, 'a-2')))
+
+    def test_a_prerequisite_shared_before_the_rule_keeps_its_lanes(self):
+        A, B = ('code', 'slice-01', 'contextual-a'), ('code', 'slice-01', 'fresh-b')
+        shared = self.rows(('code', 'slice-01', 'author', 'p'), (*A, 'p'), (*B, 'p'))
+        for lane in (A, B, ('code', 'slice-01', 'author')):
+            check_review_budget(lane, 'p', shared)
+        # It takes no new lane.
+        self.refused('prerequisite_shared', check_review_budget, ('tests', 'slice-01', 'contextual-a'), 'p', shared)
+        self.refused('prerequisite_shared', check_review_budget, ('code', 'slice-01', 'fixer'), 'p', shared)
 
 
 class ReservedSeatTest(Refusal, unittest.TestCase):

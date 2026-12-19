@@ -18,6 +18,7 @@ from support import factory_process
 from support.cli import FACTORY
 from support.closure import ClosureFixture
 from support.handoff import digest, metadata
+from support.rounds import default_prerequisite
 
 
 class StagedProofDecisionTest(ClosureFixture):
@@ -80,7 +81,7 @@ class StagedProofDecisionTest(ClosureFixture):
         brief.write_text('---\n' + yaml.safe_dump({**fields, 'renewals': []}) + '---\n')
         path = self.bound_review('tests', 'ticket', 5, 'full', inputs, self.originals['tests', 'ticket'])
         prepare = ('dispatch', 'prepare', path, 'fresh-b', '--writer', 'another', '--body', self.root / 'body.md',
-                   '--prerequisite', 'ac1-b')
+                   '--prerequisite', default_prerequisite(path, 'fresh-b'))
         pending = self.factory(*prepare, '--assignment', 'pending', '--attempt', '1')
         self.approve_round(path, self.final[1], attempt=2)
         brief.write_text('---\n' + yaml.safe_dump({**metadata(brief), 'renewals': renewals}) + '---\n')

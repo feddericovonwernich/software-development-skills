@@ -135,20 +135,38 @@ def registrations(opened, *, prerequisite=None, assignment=None):
     return rows
 
 
+def lane_reservable(ask, gate, scope, role):
+    """Whether a capability reservation can reach this lane's next dispatch, which it starts as a fresh session
+    (ADR-035): not a contextual reviewer whose original continues. None while its series is held, until reconciled.
+    ask(gate, scope) is _original_continues(opened)."""
+    if role != "contextual-a":
+        return True
+    try:
+        return not ask(gate, scope)
+    except Failure as exc:
+        if exc.code == "review_held":
+            return None
+        raise
+
+
+def eligible(state, reservable):
+    """The budget's actions with the capability step only where it can be spent: one answer for retry inspect and the
+    review status (ADR-035). reservable: whether any lane it governs can take it, None while unknown."""
+    if reservable is not False:
+        return state["actions"]
+    return [action for action in state["actions"] if action not in ("upgrade", "retain")]
+
+
 def reservable_seats(opened, prerequisite):
-    """The seats a capability reservation under prerequisite may name now (check_reserved_seat, ADR-035)."""
-    rows = registrations(opened)
-    seats, series = governed_seats(prerequisite, rows, lane_seat)
-    ask, found = _original_continues(opened), []
-    for seat in sorted(seats | set(series)):
-        try:
-            check_reserved_seat(seat, prerequisite, rows, lane_seat, ask)
-        except Failure as exc:
-            if exc.code != "upgrade_not_allowed":
-                raise
-        else:
-            found.append(seat)
-    return found
+    """The seats a capability reservation under prerequisite may name now, as check_reserved_seat answers for each
+    lane it governs (ADR-035), and the seats only a held contextual series governs: neither reservable nor refused."""
+    ask, answers = _original_continues(opened), {}
+    lanes = {(row["gate"], row["scope"], row["role"]) for row in registrations(opened, prerequisite=prerequisite)}
+    for gate, scope, role in sorted(lanes):
+        answers.setdefault(lane_seat(gate, role), set()).add(lane_reservable(ask, gate, scope, role))
+    found = sorted(seat for seat, answer in answers.items() if True in answer)
+    held = sorted(seat for seat, answer in answers.items() if None in answer and True not in answer)
+    return found, held
 
 
 def inspect(args):
@@ -158,9 +176,10 @@ def inspect(args):
     opened = layout("open", str(Path(args.record).resolve()), "--worktree", str(args.root))
     result = {**state, **governed(registrations(opened, prerequisite=state["prerequisite"]))}
     if result["lanes"] and any(action in state["actions"] for action in ("upgrade", "retain")):
-        result["reservableSeats"] = reservable_seats(opened, state["prerequisite"])
-        if not result["reservableSeats"]:
-            result["actions"] = [action for action in state["actions"] if action not in ("upgrade", "retain")]
+        result["reservableSeats"], held = reservable_seats(opened, state["prerequisite"])
+        if held:
+            result["heldSeats"] = held
+        result["actions"] = eligible(state, bool(result["reservableSeats"]) or (None if held else False))
     return result
 
 

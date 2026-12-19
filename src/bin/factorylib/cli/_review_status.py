@@ -54,24 +54,28 @@ def _prerequisite(ledgers, roles=REVIEWERS):
     return None
 
 
-def _retry(opened, root, prerequisite):
+def _retry(opened, root, prerequisite, lane=None):
+    """The budget's state; for a review lane's own budget, with the capability step only where it can reach the lane's
+    next dispatch (ADR-035): reservable is False for a continuing original, None while its series is held."""
     from . import retry
     if not prerequisite:
         return None
     state = retry.project(root, prerequisite)
     facts = {key: state[key] for key in _RETRY}
-    if state['haltEquivalent'] and not state['held'] and state['strategiesUsed'] and not state['upgradesUsed']:
-        # Whether a lane this budget governs can take its capability slot; a continuing original cannot (ADR-035).
-        facts['reservable'] = bool(retry.reservable_seats(opened, prerequisite))
+    if lane and any(action in state['actions'] for action in ('upgrade', 'retain')):
+        facts['reservable'] = retry.lane_reservable(retry._original_continues(opened), *lane)
+        facts['actions'] = retry.eligible(state, facts['reservable'])
+        facts['strategiesUsed'] = state['strategiesUsed']
     return facts
 
 
-def _budgets(opened, root, ledgers, mode):
-    """Each required review seat's own budget (ADR-035): the prerequisite its latest reviewer was dispatched under."""
+def _budgets(opened, root, ledgers, fields):
+    """Each required review lane's own budget (ADR-035): the prerequisite its latest reviewer was dispatched under."""
     budgets = {}
-    for role in sorted(REVIEW_SEATS.get(mode, ())):
+    for role in sorted(REVIEW_SEATS.get(fields['mode'], ())):
         prerequisite = _prerequisite(ledgers, {role})
-        budgets[role] = dict(prerequisite=prerequisite, retry=_retry(opened, root, prerequisite))
+        budgets[role] = dict(prerequisite=prerequisite,
+                             retry=_retry(opened, root, prerequisite, (fields['gate'], fields['scope'], role)))
     return budgets
 
 
@@ -105,8 +109,11 @@ def rejections(opened, rounds):
                            key=key, disposition=record and record['disposition'], record=record)
 
 
-def _rejection(opened, brief, link, fields, rounds, seats, prerequisite):
-    """The route of the round's current rejection, from its disposition and the decision's history (ADR-017)."""
+def _rejection(opened, brief, link, fields, rounds, seats, prerequisites):
+    """The route of the round's current rejection, from its disposition and the decision's history (ADR-017).
+
+    prerequisites: each reviewer role's own prerequisite (ADR-035), which a rereview of that role is dispatched under.
+    """
     current = {(seat['assignment'], seat['attempt']) for seat in seats.values()
                if seat.get('verdict') in REJECTING and seat.get('state') == 'accepted'}
     if not current:
@@ -127,7 +134,8 @@ def _rejection(opened, brief, link, fields, rounds, seats, prerequisite):
         record=opened['record'], round=link, number=fields['round'], binding=fields['binding'],
         roles=sorted(item['role'] for item in mine), disputes=dispute_count(history[:first], mine[0]['key']),
         attempts={role: seat['attempt'] + 1 for role, seat in seats.items()}, live=live, question=question,
-        prerequisite=_prerequisite(rounds, {item['role'] for item in mine[:1]}) or prerequisite))
+        # The rereview dispatches the first rejecting role, under that role's own budget (ADR-035).
+        prerequisite=prerequisites.get(min(item['role'] for item in mine))))
     return disposition, route
 
 
@@ -145,16 +153,20 @@ def facts(opened, brief, link, fields, ledgers, route, unknown):
     """The facts GateRound decides one pending review from (ADR-016). ledgers: the decision's rounds, in order."""
     from .review import approval
     root = Path(opened['delivery_root'])
+    decision = approval(link, fields['binding'])
+    if decision['approved']:
+        return dict(approved=True)
     seats = {role: seat(link, item) for role, item in latest_seats(fields['assignments']).items() if role in REVIEWERS}
     prerequisite = _prerequisite(ledgers)
-    disposition, rejection = _rejection(opened, brief, link, fields, ledgers, seats, prerequisite)
-    decision = approval(link, fields['binding'])
+    budgets = _budgets(opened, root, ledgers, fields)
+    disposition, rejection = _rejection(opened, brief, link, fields, ledgers, seats,
+                                        {role: budget['prerequisite'] for role, budget in budgets.items()})
     return dict(record=opened['record'], round=link, number=fields['round'], gate=fields['gate'], scope=fields['scope'],
                 mode=fields['mode'], binding=fields['binding'], seats=seats,
                 approval=dict(approved=decision['approved'],
                               failure=decision['failure'] and _error(decision['failure'])),
                 approved=decision['approved'], preflight=_preflight(opened, link), prerequisite=prerequisite,
-                retry=_retry(opened, root, prerequisite), budgets=_budgets(opened, root, ledgers, fields['mode']),
+                retry=_retry(opened, root, prerequisite), budgets=budgets,
                 route=route, disposition=disposition, rejection=rejection,
                 effects_unknown=unknown)
 

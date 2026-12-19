@@ -14,4 +14,4 @@ from .reset import (
 )
 from .model import DISPOSITIONS, MODEL_ID, STALL_LIMIT, budget
 from .model import attempt_settlement, check_objective_settlement, partial_consumed  # Moved from cli/objective.py
-from .model import RESERVATIONS, check_registered, check_budget_seat, check_reserved_seat, governed, governed_seats
+from .model import RESERVATIONS, check_registered, check_review_budget, check_reserved_seat, governed, governed_seats

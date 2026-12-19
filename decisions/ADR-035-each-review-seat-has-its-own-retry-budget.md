@@ -4,7 +4,7 @@
 
 Accepted
 
-Amends [ADR-016](ADR-016-a-gate-decision-has-one-review-status.md): a full review has one budget per reviewer seat instead of one per decision. Amends [ADR-034](ADR-034-reviewers-have-their-own-seats-and-each-pair-spans-two-model-families.md): replaces its first known limit. Keeps [ADR-019](ADR-019-an-impossible-contextual-dispatch-is-refused-at-preparation.md)'s rule that a continuation carries no retry model, and applies it to a reviewer launched on one.
+Amends [ADR-016](ADR-016-a-gate-decision-has-one-review-status.md): each review lane has its own budget instead of one per decision. Amends [ADR-017](ADR-017-a-rejecting-verdict-has-one-recorded-disposition.md): a peer's dispute in the same round is concurrent, not earlier. Amends [ADR-034](ADR-034-reviewers-have-their-own-seats-and-each-pair-spans-two-model-families.md): replaces its first known limit. Keeps [ADR-019](ADR-019-an-impossible-contextual-dispatch-is-refused-at-preparation.md)'s rule that a continuation carries no retry model, and applies it to a reviewer launched on one.
 
 ## Date
 
@@ -31,20 +31,25 @@ Options considered:
 
 ## Decision
 
-**C, chosen by the owner.**
+**C, chosen by the owner, kept per review lane:** a review lane is one reviewer role of one gate decision (gate, scope, role). Separating only the two seats of a decision was not enough in review: a lane could change prerequisite to leave its own halt, and a prerequisite shared with another decision's lane offered a slot that lane could not spend.
 
-- A prerequisite governs at most one reviewer seat of a gate. `dispatch prepare` refuses a review lane whose seat differs from a reviewer seat already dispatched under the prerequisite in the same gate (`prerequisite_shared`, nothing created), naming both. Producers and reviewers keep their own budgets, as before; across gates the check does not apply.
-- `objective inspect` reports each required review seat's own budget (`budgets: {role: {prerequisite, retry}}`) and escalates a dispatching step only by the budget of the role it dispatches: the contextual route and a disputed verdict's new round dispatch A; a rereview or a `prepare` names its role. `prerequisite` and `retry` remain the latest reviewer's. A `prepare` command names that role's prerequisite.
+- `dispatch prepare` (`check_review_budget`) refuses, before anything is created:
+  - a review lane under a prerequisite that governs another lane, producer or reviewer, and a producer under one that governs a review lane (`prerequisite_shared`);
+  - a review lane under a prerequisite other than the one it was last dispatched under (`prerequisite_switched`).
+- A prerequisite that already governs the lane keeps it. A prerequisite shared by both reviewers before this rule keeps both of its lanes with their shared budget, takes no new lane, and its outstanding reservation is still prepared and settled there.
+- `objective inspect` reports each required review lane's own budget (`budgets: {role: {prerequisite, retry}}`) and escalates a dispatching step only by the budget of the role it dispatches. The contextual route and a disputed verdict's new round dispatch A; a rereview or a `prepare` names its role, and its command names that role's prerequisite. `prerequisite` and `retry` remain the latest reviewer's.
 - The review series decides whether a contextual dispatch continues (`cli/_review_continuation`), at preparation, inspection, reservation, submission and resume.
 - A continuation keeps its live session and the model it runs, so it never takes a retry model. A capability reservation cannot be spent on one (`model_mismatch`, nothing recorded).
 - Every preparation records its route (`continuation: true|false`). An interrupted preparation resumes only on that route (`retry_held` otherwise); a capability preparation stays a fresh session, because replay keeps the reservation's kind.
-- `retry record --disposition upgraded|retained` names the seat of a lane the budget governs: one dispatched under it (`governed_seats`). `retry inspect` lists the seats it can name as `reservableSeats`. A contextual reviewer's seat is refused (`upgrade_not_allowed`) while the series says its original continues: a reservation would be stranded. A lost or retired original is replaced by a fresh session that takes the reservation.
-- When A's budget has spent its strategy and its capability slot cannot reach the continuing original, `objective inspect` reports `exhausted` for the owner (`canBlock`), as for an exhausted budget.
+- One answer decides whether a capability reservation can reach a lane (`cli/retry.lane_reservable`): any lane but a contextual reviewer whose original continues; unknown while its series is held. `retry inspect` (`reservableSeats`, `heldSeats`) and `objective inspect` (each budget's `reservable`) both use it, and both drop `upgrade` and `retain` from `actions` where it cannot be spent. `retry record --disposition upgraded|retained` refuses the same seats (`upgrade_not_allowed`).
+- When A's budget has spent its strategy and its capability slot cannot reach the continuing original, `objective inspect` reports `exhausted` for the owner (`canBlock`), as for an exhausted budget. While the series is held, it reports `reconcile` instead, and the inspection still answers.
+- A rejection comes after the disputes of earlier rounds and of its own seat's earlier attempts; its peer's verdict in the same round is concurrent. Admission (`dispute_bound`) now counts as the review status does, so a two-seat dispute's rereview is admitted.
 
 ## Consequences
 
 - B's stalls never halt A, and the reverse. A failing continuation spends its own budget: two stalls, the strategy, then the owner.
-- Every full review needs two review prerequisites. Gates, guides and the verifier's scenarios name one per reviewer; a lane that reuses its peer's is refused before anything is created.
+- Every full review needs two review prerequisites per decision, and each decision its own. Gates, guides and the verifier's scenarios name one per lane; a lane that reuses another's, or changes its own, is refused before anything is created.
+- Deliveries started before this rule keep their shared review prerequisites, and with them the shared budget and its dead end, until their decisions close; the owner path is their exit.
 - A reviewer started on a retained or upgraded model continues on it, and its continuation names no model.
-- `retry record` for a contextual seat observes the original's runtime, as `review resolve` does.
+- `retry record` and `objective inspect` for a contextual lane observe the original's runtime, as `review resolve` does.
 - `objective inspect` still does not know which seat a pending reservation is bound to (ADR-034, second known limit).

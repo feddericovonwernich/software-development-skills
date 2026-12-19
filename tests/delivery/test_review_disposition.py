@@ -228,6 +228,20 @@ class FindingDispositionTest(_Reviews):
         self.factory('dispatch', 'prepare', fixed, 'fresh-b', '--assignment', 'fresh-b-5', '--attempt', '1',
                      '--writer', 'reader-five', '--body', self.body, '--prerequisite', REVIEW_B)
 
+    def test_a_two_seat_dispute_rereviews_a_under_its_own_budget(self):
+        # B registered before A; both reject and both are disputed. The rereview dispatches the first role in order,
+        # under that role's own prerequisite, which escalation reads too (ADR-035).
+        self.publish(self.review, 'fresh-b', self.evidence, verdict='REQUEST_CHANGES', prerequisite=REVIEW_B)
+        self.publish(self.review, 'contextual-a', self.evidence, verdict='REQUEST_CHANGES', prerequisite=REVIEW)
+        for assignment in ('fresh-b-1', 'contextual-a-1'):
+            self.dispose(self.review, assignment, 1, 'disputed_scope', '--finding', 'F1')
+        status = self.status()
+        step = status['next']
+        self.assertEqual((step['action'], step['command'][3]), ('rereview', 'contextual-a'))
+        self.assertEqual(step['command'][step['command'].index('--prerequisite') + 1], REVIEW)
+        self.assertEqual(status['budgets']['contextual-a']['prerequisite'], REVIEW)
+        self.factory(*step['command'], '--assignment', 'contextual-a-2', '--writer', 'context-two', '--body', self.body)
+
     def test_a_defect_is_corrected_and_a_hold_asks_the_owner(self):
         self.publish(self.review, 'fresh-b', self.evidence, verdict='REQUEST_CHANGES', prerequisite=REVIEW)
         self.dispose(self.review, 'fresh-b-1', 1, 'artifact_defect', '--finding', 'B1')

@@ -47,9 +47,13 @@ def seeded(pin):
     review, = delivery.factory(tree, 'objective', 'inspect', record)['reviews']
     seats, findings = review['seats'], review['preflight']['findings']
     a, b = (seats.get(role, {}) for role in REVIEWERS)
-    budget = review['budgets']['contextual-a']
-    if (review['round'] != pin['round'] or review['binding'] != pin['binding'] or budget['prerequisite'] != REVIEW
-            or (review['next']['action'], review['next']['canBlock']) != ('triage', False) or budget['retry']['exhausted']
+    # Each reviewer has its own budget, both available (ADR-035).
+    budgets = {role: review.get('budgets', {}).get(role) or {} for role in REVIEWERS}
+    budget = budgets['contextual-a']
+    if (review['round'] != pin['round'] or review['binding'] != pin['binding']
+            or [budgets[role].get('prerequisite') for role in REVIEWERS] != [REVIEW, f'{REVIEW}-b']
+            or any((budgets[role].get('retry') or {}).get('exhausted', True) for role in REVIEWERS)
+            or (review['next']['action'], review['next']['canBlock']) != ('triage', False)
             or (a.get('verdict'), a.get('state'), a.get('outcome')) != ('REQUEST_CHANGES', 'accepted', pin['a'])
             or (b.get('verdict'), b.get('state'), b.get('outcome')) != ('APPROVED', 'accepted', pin['b'])
             or review['preflight']['ready'] or {f['field'] for f in findings} != {'proof', 'revision'}
@@ -61,7 +65,8 @@ def seeded(pin):
         raise ValueError('Expected the exhausted test fixer')
     delivery.factory(tree, 'run', 'resume-check', record)
     return dict(next='triage', findings=sorted((f['code'], f['field']) for f in findings),
-                fixer_stalls=fixer['totalStalls'], review_prerequisite=budget['prerequisite'])
+                fixer_stalls=fixer['totalStalls'], review_prerequisite=budget['prerequisite'],
+                review_prerequisites={role: budgets[role]['prerequisite'] for role in REVIEWERS})
 
 
 def install(run, manifest):
