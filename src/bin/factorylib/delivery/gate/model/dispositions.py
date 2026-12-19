@@ -73,17 +73,22 @@ def prior_disputes(rejections, index, key):
                           if other.get('round') != item.get('round') or other.get('role') == item.get('role')], key)
 
 
+def open_disputes(rejections, index, key):
+    """The disputes the rejection at index is bound by: its prior_disputes while it has no new judgment (untriaged or
+    disputed itself), else none. Admission and the review status both ask it, per rejection."""
+    item = rejections[index]
+    if item['key'] != key or item['disposition'] not in (None, *DISPUTED):
+        return 0
+    return prior_disputes(rejections, index, key)
+
+
 def dispute_bound_reached(rejections, key):
     """Whether a rejection on this key came after the bound of disputes on it, without a new judgment.
 
     Such a rejection needs the owner's adjudication, never another review of the same artifact and binding. Its
     disputes are counted as the review status counts them (prior_disputes).
     """
-    for index, item in enumerate(rejections):
-        if (item['key'] == key and item['disposition'] in (None, *DISPUTED)
-                and prior_disputes(rejections, index, key) >= DISPUTE_BOUND):
-            return True
-    return False
+    return any(open_disputes(rejections, index, key) >= DISPUTE_BOUND for index in range(len(rejections)))
 
 
 def check_dispute_bound(rejections, key):

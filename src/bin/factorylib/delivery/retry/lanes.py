@@ -27,29 +27,48 @@ def governed_rows(prerequisite, rows):
             and (row["role"] not in REVIEW_LANES or latest[_lane(row)]["prerequisite"] == prerequisite)]
 
 
-def check_review_budget(lane, prerequisite, rows, seat_of, *, binding=None, reserved_seat=None):
+def binding_prerequisite(lane, binding, rows, pending):
+    """The budget a review lane spends on binding (ADR-035): the prerequisite it was last dispatched under on that
+    binding. On a binding it has not reviewed, none is carried over, unless its current budget holds a pending attempt
+    (pending(prerequisite)), which is prepared or settled there first. None: the lane may start any budget of its own.
+    """
+    lane = tuple(lane)
+    mine = [row for row in rows if _lane(row) == lane and row.get("prerequisite")]
+    on_binding = [row for row in mine if row.get("binding") == binding]
+    if on_binding:
+        return on_binding[-1]["prerequisite"]
+    if mine and pending(mine[-1]["prerequisite"]):
+        return mine[-1]["prerequisite"]
+    return None
+
+
+def check_review_budget(lane, prerequisite, rows, seat_of, *, binding=None, reserved_seat=None, pending=None):
     """Each review lane has its own retry budget (ADR-035): one reviewer role of one gate decision.
 
     lane is the (gate, scope, role) being prepared under prerequisite for binding; rows are the delivery's
-    registrations, in order, each with its gate, scope, role, prerequisite and binding. A review lane keeps the
-    prerequisite it was last dispatched under while it reviews the same binding: an exhausted lane is the owner's
-    decision, and a corrected artifact is a new obligation that may start a new budget. A review lane joins no
-    prerequisite that governs another lane, and no producer joins one that governs a review lane.
+    registrations, in order, each with its gate, scope, role, prerequisite and binding; pending(prerequisite) is
+    whether that budget holds a pending attempt. A review lane spends binding_prerequisite on a binding: an exhausted
+    lane is the owner's decision, and a corrected artifact is a new obligation that may start a new budget, once the
+    lane's pending attempt is spent. A review lane joins no prerequisite that governs another lane, and no producer
+    joins one that governs a review lane.
 
-    Cutover: a prerequisite that already governs the lane keeps it, as one shared before ADR-035 does; it keeps the
-    producers of a gate and scope it already governs, so their objective keeps its repair roles; and a reservation
-    recorded before ADR-035 for a seat none of its lanes runs is prepared where it was reserved (reserved_seat, the
-    pending capability reservation's seat).
+    Cutover: a reservation recorded before ADR-035 for a seat none of the prerequisite's lanes runs (it has some) is
+    prepared where
+    it was reserved (reserved_seat, the pending capability reservation's seat, prepared or not); a prerequisite that
+    already governs the lane keeps it, as one shared before ADR-035 does; and it keeps the producers of a gate and
+    scope it already governs, so their objective keeps its repair roles.
     """
     lane, role = tuple(lane), lane[2]
-    if role in REVIEW_LANES:
-        latest = current_lanes(rows).get(lane)
-        if latest and latest["prerequisite"] != prerequisite and latest.get("binding") == binding:
-            raise Failure("prerequisite_switched", f"The {role} review of {lane[0]} {lane[1]} retries under its own "
-                                                   f"prerequisite {latest['prerequisite']} while it reviews the same "
-                                                   "binding (ADR-035): dispatch it there, or ask the owner once it is "
-                                                   "exhausted")
+    seat = seat_of(lane[0], role)
     under = {_lane(row) for row in rows if row.get("prerequisite") == prerequisite}
+    if under and reserved_seat == seat and seat not in {seat_of(other[0], other[2]) for other in under}:
+        return
+    if role in REVIEW_LANES:
+        own = binding_prerequisite(lane, binding, rows, pending or (lambda _: False))
+        if own is not None and own != prerequisite:
+            raise Failure("prerequisite_switched", f"The {role} review of {lane[0]} {lane[1]} retries under its own "
+                                                   f"prerequisite {own} on this binding (ADR-035): dispatch it there, "
+                                                   "settle its pending attempt, or ask the owner once it is exhausted")
     if lane in under:
         return
     if role in REVIEW_LANES:
@@ -58,9 +77,6 @@ def check_review_budget(lane, prerequisite, rows, seat_of, *, binding=None, rese
         others = {other for other in under if other[2] in REVIEW_LANES}
         if any(other[2] not in REVIEW_LANES and other[:2] == lane[:2] for other in under):
             return
-    seat = seat_of(lane[0], role)
-    if reserved_seat == seat and seat not in {seat_of(other[0], other[2]) for other in under}:
-        return
     if others:
         names = ', '.join(' '.join(other) for other in sorted(others))
         raise Failure("prerequisite_shared", f"Each review lane has its own retry budget (ADR-035): this prerequisite "

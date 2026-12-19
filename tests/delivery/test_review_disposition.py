@@ -287,8 +287,36 @@ class FindingDispositionTest(_Reviews):
                                 (self.review.parent / 'evidence/corrected.md').relative_to(self.delivery))
         changed = dict(same, technical_artifact=captured['path'], artifact=[{k: captured[k] for k in ('path', 'sha256')}])
         fixed = self.bound_review('architecture', 'ticket', 4, 'full', changed, originals)
+        # Status agrees: no budget is carried over to the new binding, so B is prepared, not escalated (opus round 7).
+        self.publish(fixed, 'contextual-a', self.evidence, attempt=2, prerequisite=REVIEW)
+        status, = [item for item in self.factory('objective', 'inspect', self.record)['reviews']
+                   if item['round'] == str(fixed)]
+        self.assertEqual(status['budgets']['fresh-b'], dict(prerequisite=None, retry=None))
+        self.assertEqual((status['next']['action'], status['next']['command'][3]), ('prepare', 'fresh-b'))
         self.factory('dispatch', 'prepare', fixed, 'fresh-b', '--assignment', 'reader-new', '--attempt', '1',
                      '--writer', 'reader-new', '--body', self.body, '--prerequisite', f'{REVIEW_B}-2')
+        # The old key governs no lane now: it offers no strategy, and records none (astra round 7).
+        old = self.factory('retry', 'inspect', self.record, REVIEW_B)
+        self.assertEqual((old['superseded'], old['lanes']), (True, []))
+        self.assertFalse({'narrow', 'replace', 'upgrade', 'retain'} & set(old['actions']))
+        self.retry(REVIEW_B, 'reader-10', 10, 'strategy', *STRATEGY, status=1, violation='retry_superseded')
+
+    def _judged_repeat(self, first):
+        # A1 disputed, A2 rejects again and is judged a defect; B1 still awaits its judgment. Admission and status
+        # ask the same per-rejection question: B1 is triaged, not adjudicated (astra round 7).
+        prerequisites = {'contextual-a': REVIEW, 'fresh-b': REVIEW_B}
+        for role in (first, *({'fresh-b', 'contextual-a'} - {first})):
+            self.publish(self.review, role, self.evidence, verdict='REQUEST_CHANGES', prerequisite=prerequisites[role])
+        self.dispose(self.review, 'contextual-a-1', 1, 'disputed_scope', '--finding', 'F1')
+        self.publish(self.review, 'contextual-a', self.evidence, attempt=2, verdict='REQUEST_CHANGES', prerequisite=REVIEW)
+        self.dispose(self.review, 'contextual-a-2', 2, 'artifact_defect', '--finding', 'F1')
+        self.assertEqual(self.status()['next']['action'], 'triage')
+
+    def test_a_judged_repeat_does_not_bind_an_untriaged_peer_registered_first(self):
+        self._judged_repeat('fresh-b')
+
+    def test_a_judged_repeat_does_not_bind_an_untriaged_peer_registered_later(self):
+        self._judged_repeat('contextual-a')
 
     def test_a_defect_is_corrected_and_a_hold_asks_the_owner(self):
         self.publish(self.review, 'fresh-b', self.evidence, verdict='REQUEST_CHANGES', prerequisite=REVIEW)

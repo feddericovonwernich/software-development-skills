@@ -54,7 +54,7 @@ def _drift(tree, revision, fields):
 
 def _rejection(opened, brief, fields):
     """GateRound's route for the current rejection of the latest review of this code scope, or None (ADR-017)."""
-    from ._review_status import _prerequisite, _rejection as route, seat
+    from ._review_status import _rejection as route, lane_prerequisites, seat
     root = Path(opened['delivery_root'])
     rounds = [(link, ledger) for link in brief['rounds'] for ledger in [writer_ledger(link, root, opened['record'])]
               if (ledger['gate'], ledger['scope']) == (fields['gate'], fields['scope'])]
@@ -63,7 +63,7 @@ def _rejection(opened, brief, fields):
         return None
     link, ledger = reviewed[-1]
     seats = {role: seat(link, item) for role, item in latest_seats(ledger['assignments']).items() if role in REVIEWERS}
-    return route(opened, brief, link, ledger, rounds, seats, {role: _prerequisite(rounds, {role}) for role in REVIEWERS})[1]
+    return route(opened, brief, link, ledger, rounds, seats, lane_prerequisites(root, rounds, ledger, REVIEWERS))[1]
 
 
 def _objective(opened, brief, fields):

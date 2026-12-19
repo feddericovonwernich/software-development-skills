@@ -4,7 +4,7 @@ from pathlib import Path
 
 from ..core import Failure
 from ..delivery.gate import (
-    DISPUTED, REJECTING, REVIEWERS, check_dispute_bound, current_disposition, equivalence_key, prior_disputes,
+    DISPUTED, REJECTING, REVIEWERS, check_dispute_bound, current_disposition, equivalence_key, open_disputes,
     latest_seats, read_disposition, rejection_route, review_status, technical_digest,
 )
 from ..delivery.assignment import REVIEW_SEATS
@@ -74,11 +74,23 @@ def _retry(opened, root, prerequisite, lane=None):
     return facts
 
 
+def lane_prerequisites(root, ledgers, fields, roles):
+    """Each review role's budget on this round's binding (retry.binding_prerequisite, ADR-035), as admission asks it.
+    ledgers: the decision's rounds, in order. None: the role may start a budget of its own."""
+    from . import retry
+    from ..delivery.retry import binding_prerequisite
+    rows = [dict(gate=ledger['gate'], scope=ledger['scope'], role=item['role'], binding=ledger.get('binding'),
+                 prerequisite=item.get('prerequisite')) for _, ledger in ledgers for item in ledger['assignments']]
+    return {role: binding_prerequisite((fields['gate'], fields['scope'], role), fields.get('binding'), rows,
+                                       lambda prerequisite: bool(retry.project(root, prerequisite)['pending']))
+            for role in roles}
+
+
 def _budgets(opened, root, ledgers, fields):
-    """Each required review lane's own budget (ADR-035): the prerequisite its latest reviewer was dispatched under."""
+    """Each required review lane's own budget on this binding (ADR-035)."""
     budgets = {}
-    for role in sorted(REVIEW_SEATS.get(fields['mode'], ())):
-        prerequisite = _prerequisite(ledgers, {role})
+    roles = sorted(REVIEW_SEATS.get(fields['mode'], ()))
+    for role, prerequisite in lane_prerequisites(root, ledgers, fields, roles).items():
         budgets[role] = dict(prerequisite=prerequisite,
                              retry=_retry(opened, root, prerequisite, (fields['gate'], fields['scope'], role)))
     return budgets
@@ -138,8 +150,8 @@ def _rejection(opened, brief, link, fields, rounds, seats, prerequisites):
     route = rejection_route(disposition, dict(
         record=opened['record'], round=link, number=fields['round'], binding=fields['binding'],
         roles=sorted(item['role'] for item in mine),
-        # The same count admission refuses by (dispute_bound_reached): each current rejection after its own priors.
-        disputes=max(prior_disputes(history, index, item['key']) for index, item in enumerate(history)
+        # The same per-rejection count admission refuses by (dispute_bound_reached).
+        disputes=max(open_disputes(history, index, item['key']) for index, item in enumerate(history)
                      if index >= first and item['round'] == link and (item['assignment'], item['attempt']) in current),
         attempts={role: seat['attempt'] + 1 for role, seat in seats.items()}, live=live, question=question,
         # The rereview dispatches the first rejecting role, under that role's own budget (ADR-035).

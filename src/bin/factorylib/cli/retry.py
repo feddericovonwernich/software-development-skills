@@ -149,6 +149,14 @@ def lane_reservable(ask, gate, scope, role):
         raise
 
 
+def reserved_seat(root, prerequisite):
+    """The seat of the budget's pending capability reservation, prepared or not (its replayed kind), or None."""
+    pending = project(root, prerequisite)["pending"] or {}
+    if pending.get("kind", pending.get("disposition")) in ("upgraded", "retained"):
+        return pending.get("seat")
+    return None
+
+
 def reachable(opened):
     """reachable(gate, scope) for check_reserved_seat: lane_reservable of that contextual series."""
     ask = _original_continues(opened)
@@ -180,7 +188,15 @@ def inspect(args):
     the slot is not offered, and a halted round that has spent its strategy is the owner's (ADR-035)."""
     state = project(_root(args.record, args.root), args.prerequisite)
     opened = layout("open", str(Path(args.record).resolve()), "--worktree", str(args.root))
-    result = {**state, **governed(registrations(opened, prerequisite=state["prerequisite"]))}
+    rows = registrations(opened)
+    current = governed_rows(state["prerequisite"], rows)
+    result = {**state, **governed(current)}
+    if not current and any(row.get("prerequisite") == state["prerequisite"] for row in rows):
+        # Every lane it governed is dispatched under another now: it takes no new reservation (ADR-035).
+        result["superseded"] = True
+        result["actions"] = [action for action in state["actions"]
+                             if action not in ("narrow", "replace", "upgrade", "retain")]
+        return result
     if result["lanes"] and any(action in state["actions"] for action in ("upgrade", "retain")):
         result["reservableSeats"], held = reservable_seats(opened, state["prerequisite"])
         if held:

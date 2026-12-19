@@ -40,6 +40,15 @@ class ReservableSeatsTest(unittest.TestCase):
         self.assertIsNone(retry.lane_reservable(lambda *_: (_ for _ in ()).throw(Failure('review_held', 'x')), *A))
         self.assertTrue(retry.lane_reservable(None, *B))
 
+    def test_an_interrupted_capability_preparation_keeps_its_seat(self):
+        # astra round 7: replay keeps the reservation's kind after its preparation, so the cutover still applies.
+        for pending, seat in ((dict(disposition='retained', seat='reviewerB'), 'reviewerB'),
+                              (dict(disposition='prepared', kind='upgraded', seat='reviewerB'), 'reviewerB'),
+                              (dict(disposition='prepared', kind='strategy', seat='reviewerB'), None),
+                              (dict(disposition='strategy'), None), (None, None)):
+            with self.subTest(pending=pending), patch.object(retry, 'project', return_value=dict(pending=pending)):
+                self.assertEqual(retry.reserved_seat(None, 'p'), seat)
+
 
 if __name__ == '__main__':
     unittest.main()
