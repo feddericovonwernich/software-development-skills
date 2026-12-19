@@ -322,8 +322,10 @@ class FindingDispositionTest(_Reviews):
         # Opus round 8: B's strategy is prepared on round 3 and never launched; a corrected round 4 must not offer a
         # preparation its own budget refuses, but the attempt to settle, by commands that work there (round 9).
         self._halt_b()
-        # A reservation never prepared on the lane's current key is no attempt to retire (astra round 11).
+        # A reservation never prepared on the lane's current key is no attempt to retire (astra round 11), and none
+        # names an identity a round already registered (astra round 12).
         self.retry(REVIEW_B, 'reader-3', 3, 'stalled', status=1, violation='retry_unregistered')
+        self.retry(REVIEW_B, 'reader-2', 2, 'strategy', *STRATEGY, status=1, violation='assignment_reused')
         earlier = self.factory('dispatch', 'prepare', self.review, 'fresh-b', '--assignment', 'reader-3', '--attempt',
                                '3', '--writer', 'reader-writer', '--body', self.body, '--prerequisite', REVIEW_B)
         self.publish(self.review, 'contextual-a', self.evidence, prerequisite=REVIEW)
@@ -342,6 +344,18 @@ class FindingDispositionTest(_Reviews):
         self.assertEqual(status()['action'], 'reconcile')
         self.retry(REVIEW_B, 'reader-3', 3, 'stalled')
         self.assertNotEqual(status()['action'], 'reconcile')
+
+    def test_a_settled_attempt_is_recorded_before_the_lane_is_prepared_again(self):
+        # Astra round 12: B's strategy dispatch is settled unlaunched in the current round; its budget still holds it.
+        self._halt_b()
+        prepared = self.factory('dispatch', 'prepare', self.review, 'fresh-b', '--assignment', 'reader-3', '--attempt',
+                                '3', '--writer', 'reader-writer', '--body', self.body, '--prerequisite', REVIEW_B)
+        self.publish(self.review, 'contextual-a', self.evidence, prerequisite=REVIEW)
+        self.factory('dispatch', 'settle', prepared['dispatch'], '--authorized', '--never-launched', '--reason', 'Not run')
+        step = self.status()['next']
+        self.assertEqual((step['action'], step['command']), ('reconcile', ['retry', 'inspect', str(self.record), REVIEW_B]))
+        self.retry(REVIEW_B, 'reader-3', 3, 'stalled')
+        self.assertNotEqual(self.status()['next']['action'], 'reconcile')
 
     def test_a_round_with_an_interrupted_preparation_is_not_superseded(self):
         # Astra rounds 8 to 10: the retry ledger records B's preparation at its canonical dispatch, and the round never

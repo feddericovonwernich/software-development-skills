@@ -62,7 +62,9 @@ def _prerequisite(ledgers, roles=REVIEWERS):
 def _retry(opened, root, prerequisite, lane=None, link=None):
     """The budget's state; for a review lane's own budget, with the capability step only where it can reach the lane's
     next dispatch (ADR-035): reservable is False for a continuing original, None while its series is held. A pending
-    attempt prepared in another round than link is reported (staleAttempt): it is settled before this round's."""
+    attempt that no dispatch of link will spend is reported (staleAttempt): one prepared in another round, settled
+    before this round's next dispatch (round: its round file), or one whose dispatch is already settled, recorded
+    (round: None)."""
     from . import retry
     if not prerequisite:
         return None
@@ -73,6 +75,9 @@ def _retry(opened, root, prerequisite, lane=None, link=None):
         rounds = [parent / 'round.md' for parent in Path(pending).parents if (parent / 'round.md').is_file()]
         facts['staleAttempt'] = dict(dispatch=pending, round=str(rounds[0]) if rounds else None,
                                      assignment=state['pending'].get('assignment'), attempt=state['pending'].get('attempt'))
+    elif link and pending and os.path.lexists(pending + '.settled.md'):
+        facts['staleAttempt'] = dict(dispatch=pending, round=None, assignment=state['pending'].get('assignment'),
+                                     attempt=state['pending'].get('attempt'))
     if lane and any(action in state['actions'] for action in ('upgrade', 'retain')):
         facts['reservable'] = retry.lane_reservable(retry._original_continues(opened), *lane)
         facts['actions'] = retry.eligible(state, facts['reservable'])

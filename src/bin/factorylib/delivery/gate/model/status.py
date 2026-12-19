@@ -116,10 +116,10 @@ def _budget(candidate, facts):
     if retry.get('staleAttempt'):
         stale = retry['staleAttempt']
         return _next('reconcile', 'coordinator', f"The review prerequisite {prerequisite} of {role} holds attempt "
-                     f"{stale['attempt']} of {stale['assignment']}, prepared in an earlier round: reconcile that round "
-                     "and settle the dispatch where it is eligible (dispatch settle); a preparation the round never "
-                     "registered never launched. Then record the attempt's outcome (retry record) before another "
-                     "dispatch of the lane.",
+                     f"{stale['attempt']} of {stale['assignment']}, prepared in an earlier round or already settled: "
+                     "reconcile its round and settle the dispatch where it is eligible (dispatch settle); a "
+                     "preparation the round never registered never launched. Then record the attempt's outcome "
+                     "(retry record) before another dispatch of the lane.",
                      ['assignment', 'reconcile', stale['round']] if stale['round'] else ['retry', 'inspect', facts['record'],
                                                                                          prerequisite])
     if retry['haltEquivalent'] and not retry['held'] and 'reservable' in retry and retry['reservable'] is None:
@@ -201,8 +201,10 @@ def review_status(facts):
         failure = facts['approval'].get('failure') or {}
         step = _next('reconcile', 'coordinator', f"The round is not approved: {failure.get('message', 'unknown')}",
                      ['review', 'check', link, '--binding', facts['binding']])
-    if facts.get('disputeBound') and step['action'] in _DISPATCHING:
+    held = step['action'] == 'hold' and (facts.get('route') or {}).get('cause') == 'dispute_bound'
+    if facts.get('disputeBound') and (step['action'] in _DISPATCHING + ('launch',) or held):
         # ADR-017: no reviewer is admitted on a binding whose disputes reached the bound (admit_review), whichever seat
-        # rejects now and on any round of it: the owner adjudicates; a corrected binding is another key.
+        # rejects now and on any round of it, and no prepared one launches (dispatch reserve): the owner adjudicates;
+        # a corrected binding is another key.
         step = rejection_route(None, dict(record=record, round=link, roles=[], disputes=DISPUTE_BOUND))
     return dict(facts, rejected=_rejected(facts), next=_budget(step, facts))

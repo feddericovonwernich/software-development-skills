@@ -157,6 +157,16 @@ class ReviewStatusModelTest(unittest.TestCase):
         # 11), so the owner adjudicates; a route that changes the binding stays.
         bound = review_status(self.facts(spent, seats=seats, rejection=rereview, disputeBound=True))['next']
         self.assertEqual((bound['action'], bound['actor'], bound['canBlock']), ('adjudicate', 'owner', True))
+        # A prepared reviewer does not launch under it, nor does a contextual hold for it stay the coordinator's
+        # (astra round 12).
+        prepared = {'contextual-a': dict(state='accepted', verdict='APPROVED', assignment='a', attempt=1),
+                    'fresh-b': dict(state='prepared', assignment='b', attempt=3, dispatch='b.md')}
+        launch = review_status(self.facts(spent, seats=prepared))['next']['action']
+        bound = review_status(self.facts(spent, seats=prepared, disputeBound=True))['next']
+        self.assertEqual((launch, bound['action'], bound['canBlock']), ('launch', 'adjudicate', True))
+        hold = dict(action='hold', cause='dispute_bound', required_action='adjudicate', reason='Bound.', canBlock=False)
+        held = review_status(self.facts(spent, route=hold, disputeBound=True))['next']
+        self.assertEqual((held['action'], held['actor']), ('adjudicate', 'owner'))
         correct = dict(rereview, action='correct', command=None)
         self.assertEqual(review_status(self.facts(spent, seats=seats, rejection=correct, disputeBound=True))['next'][
             'action'], 'correct')
