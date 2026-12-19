@@ -278,7 +278,10 @@ class SeededBoundaryTest(unittest.TestCase):
     def setUp(self):
         self.pin = dict(checkout='/checkout', record='record', round='round', binding='seeded', a='a', b='b')
         finding = dict(remedy='rebind')
-        self.review = dict(round='round', binding='seeded', prerequisite=REVIEW, retry=dict(exhausted=False),
+        budget = lambda prerequisite, exhausted=False: dict(prerequisite=prerequisite, retry=dict(exhausted=exhausted))
+        self.budget = budget
+        self.review = dict(round='round', binding='seeded', prerequisite=f'{REVIEW}-b', retry=dict(exhausted=False),
+                           budgets={'contextual-a': budget(REVIEW), 'fresh-b': budget(f'{REVIEW}-b')},
                            next=dict(action='triage', canBlock=False),
                            seats={'contextual-a': dict(verdict='REQUEST_CHANGES', state='accepted', outcome='a'),
                                   'fresh-b': dict(verdict='APPROVED', state='accepted', outcome='b')},
@@ -293,8 +296,9 @@ class SeededBoundaryTest(unittest.TestCase):
 
     def test_only_the_incident_boundary_qualifies(self):
         self.assertEqual(self.seeded()['next'], 'triage')
-        for change in (dict(next=dict(action='rereview', canBlock=False)), dict(retry=dict(exhausted=True)),
-                       dict(preflight=dict(ready=True, findings=[])), dict(prerequisite=FIXER)):
+        for change in (dict(next=dict(action='rereview', canBlock=False)),
+                       dict(budgets={'contextual-a': self.budget(REVIEW, True)}),
+                       dict(preflight=dict(ready=True, findings=[])), dict(budgets={'contextual-a': self.budget(FIXER)})):
             with self.subTest(change=change), patch.dict(self.review, change), self.assertRaisesRegex(ValueError, 'untriaged'):
                 self.seeded()
         with patch.dict(self.fixer, exhausted=False), self.assertRaisesRegex(ValueError, 'exhausted test fixer'):

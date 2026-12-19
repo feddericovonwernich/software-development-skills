@@ -11,7 +11,7 @@ from ..core import Failure, component
 from ..delivery.retry import (
     DISPOSITIONS as _DISPOSITIONS, admit_dispatch, budget, check_ledger_path, check_ledger_record,
     check_record_request, check_registered, check_reserved_seat, governed, next_record, read_retry_record, seat_model,
-    stalled_seats, governed_seats,
+    governed_seats,
 )
 from ..delivery.assignment import lane_seat
 from . import _lanes
@@ -72,14 +72,12 @@ def reserved_model(state, seat):
 
 @contextmanager
 def dispatch_slot(root, prerequisite, assignment, attempt, dispatch, seat, *, preparing=True, progress=False,
-                  continuation=False, stalled=None, bind=False):
+                  continuation=False):
     """Admit verified progress only at prepare; bind it for subsequent inspection/reservation.
 
     Yields the model a dispatch of `seat` must run, or None for its configured one: a reservation binds its seat.
     A continuation keeps its live session and the model it runs, so it never takes a retry model; admit_dispatch
-    decides what it may spend (ADR-035). stalled(records) returns the seats that stalled in the current round, read
-    under the ledger lock; only a continuation on a halted budget needs it. bind records an exempt continuation
-    when it is claimed or resumed.
+    decides what it may spend (ADR-035).
     """
     directory = root / "retries" / component(prerequisite)
     with _lock(directory, create=preparing):
@@ -92,9 +90,7 @@ def dispatch_slot(root, prerequisite, assignment, attempt, dispatch, seat, *, pr
             _lanes.lane(seat, model=model)
         fields = admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch,
                                 preparing=preparing, progress=progress, seat=seat, model=model,
-                                continuation=continuation,
-                                stalled=stalled(records) if stalled and continuation and state["haltEquivalent"] else (),
-                                bind=bind)
+                                continuation=continuation)
         if fields:
             publish(directory / f"record-{fields['sequence']:06}.md", render(fields, "# Retry dispatch\n"))
         yield model
@@ -156,12 +152,15 @@ def reservable_seats(opened, prerequisite):
 
 
 def inspect(args):
-    """The budget, the lanes it governs, and the seats its capability slot can reach while it is offered (ADR-035)."""
+    """The budget, the lanes it governs, and the seats its capability slot can reach while it is offered: without one,
+    the slot is not offered, and a halted round that has spent its strategy is the owner's (ADR-035)."""
     state = project(_root(args.record, args.root), args.prerequisite)
     opened = layout("open", str(Path(args.record).resolve()), "--worktree", str(args.root))
     result = {**state, **governed(registrations(opened, prerequisite=state["prerequisite"]))}
     if result["lanes"] and any(action in state["actions"] for action in ("upgrade", "retain")):
         result["reservableSeats"] = reservable_seats(opened, state["prerequisite"])
+        if not result["reservableSeats"]:
+            result["actions"] = [action for action in state["actions"] if action not in ("upgrade", "retain")]
     return result
 
 
@@ -172,11 +171,6 @@ def _check_prior(records, seat, prior):
     if prior != current:
         raise Failure("upgrade_not_allowed", f"A lane of {seat} runs {current} under this budget; name it as "
                                              "--prior-model")
-
-
-def seats_stalled(opened, prerequisite):
-    """stalled(records) for dispatch_slot: the seats of the current round's registered stalls (ADR-035)."""
-    return lambda records: stalled_seats(prerequisite, records, registrations(opened), lane_seat)
 
 
 def _original_continues(opened):

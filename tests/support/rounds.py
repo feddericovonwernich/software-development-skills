@@ -12,7 +12,8 @@ from support.cli import FACTORY
 class RoundFixture(unittest.TestCase):
     def factory(self, *args, status=0, violation=None):
         if args[:2] == ('dispatch', 'prepare') and '--prerequisite' not in args:
-            args += ('--prerequisite', 'ac1')
+            # Each review seat has its own retry budget (ADR-035): Reviewer B's default is ac1-b.
+            args += ('--prerequisite', 'ac1-b' if args[3:4] == ('fresh-b',) else 'ac1')
         result = factory_process.run([FACTORY, '--root', self.root, *args], cwd=self.root,
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, status, result.stdout + result.stderr)

@@ -8,7 +8,7 @@ from . import _lanes, execution
 from .._layout import layout
 from ._publication import receipt_bytes, receipt_path, verify_receipt
 from .._records import publish, render
-from .retry import dispatch_slot, seats_stalled
+from .retry import dispatch_slot
 from .ticket import check_planning
 from ..core import Failure, component, resource
 from ..delivery.assignment import (
@@ -134,6 +134,11 @@ def prepare(args):
         except (KeyError, TypeError) as exc:
             raise Failure('invalid_round', 'Round is missing required fields') from exc
         require_new_assignment(assignments, args.assignment, args.role, args.attempt)
+        from .retry import registrations
+        from ..delivery.retry import check_budget_seat
+        # ADR-035: each review seat has its own retry budget.
+        check_budget_seat(fields['gate'], args.role, [(row['gate'], row['role']) for row in
+                                                      registrations(opened, prerequisite=args.prerequisite)], lane_seat)
         from ._review_continuation import admit_preparation
         # ADR-019: refuse a contextual dispatch no route admits; ADR-035: a continuation takes no retry model.
         continuing = admit_preparation(opened, brief, fields, args)
@@ -184,8 +189,7 @@ def prepare(args):
                      'may substitute evidence_not_applicable with a reason.\n')
         with dispatch_slot(Path(opened['delivery_root']), args.prerequisite, args.assignment, args.attempt,
                            target['dispatch'], lane_seat(fields['gate'], args.role),
-                           progress=bool(metadata.get('progress_from')), continuation=continuing,
-                           stalled=seats_stalled(opened, args.prerequisite)) as model:
+                           progress=bool(metadata.get('progress_from')), continuation=continuing) as model:
             if model:
                 metadata['model'] = model
             digest = publish_or_recover(Path(target['dispatch']), render(metadata, body))
@@ -399,8 +403,7 @@ def inspect(args):
             from ._review_continuation import continues
             continuing = continues(opened, brief, dict(fields, dispatch=str(path)))
         with dispatch_slot(root, fields.get('prerequisite'), fields['assignment'], attempt,
-                           str(path), lane_seat(gate, role), preparing=False, continuation=continuing,
-                           stalled=seats_stalled(opened, fields.get('prerequisite')), bind=args.reserve) as model:
+                           str(path), lane_seat(gate, role), preparing=False, continuation=continuing) as model:
             outcome = Path(paths['outcome'])
             if (fields.get('model') != model or _claim(fields) or outcome.exists() or outcome.is_symlink()
                     or receipt_path(outcome).exists() or receipt_path(outcome).is_symlink()

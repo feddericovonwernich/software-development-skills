@@ -352,8 +352,7 @@ def _continuation(args, snapshot):
             continuing = continues(opened, brief, dict(fields, dispatch=pin), active=True)
         with retry.dispatch_slot(root, fields['prerequisite'], fields['assignment'], fields['attempt'], pin,
                                  lane_seat(fields['gate'], fields['role']), preparing=False,
-                                 continuation=continuing, stalled=retry.seats_stalled(opened, fields['prerequisite']),
-                                 bind=True) as model:
+                                 continuation=continuing) as model:
             require_assigned_model(fields, model)
         return _stop(args, worker)
 

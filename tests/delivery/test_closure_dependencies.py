@@ -164,5 +164,5 @@ class ClosureDependencyTest(ClosureFixture):
         for seat in ('fresh-b', 'contextual-a'):
             d = self.factory('dispatch', 'prepare', architecture['path'], seat,
                              '--assignment', seat, '--attempt', '2', '--writer', seat,
-                             '--body', self.root / 'body.md', '--prerequisite', 'compile')
+                             '--body', self.root / 'body.md', '--prerequisite', f'compile-{seat}')
             self.factory(*reserve(d))

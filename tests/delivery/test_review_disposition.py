@@ -10,7 +10,7 @@ from pathlib import Path
 from support.handoff import HandoffFixture, metadata
 from support.retry import STRATEGY, UPGRADE, capability, seat_model, upgrade_reason
 
-FIX, REVIEW = 'ac1-fix', 'ac1-review'
+FIX, REVIEW, REVIEW_B = 'ac1-fix', 'ac1-review', 'ac1-review-b'
 # The seats of the architecture gate's lanes that these tests upgrade (ADR-034).
 SEATS = {'fixer': 'architecture', 'fresh-b': 'architectureReviewerB'}
 
@@ -98,10 +98,10 @@ class SeatBoundUpgradeTest(_Reviews):
             self.retry(REVIEW, 'reader-3', 3, 'retained', *reserve, '--seat', seat, status=2)
         self.assertEqual(self.ledger(), before)
         self.retry(REVIEW, 'reader-3', 3, 'retained', *reserve)
-        # Another seat's dispatch cannot spend the reservation.
+        # Reviewer A has its own budget: it is never dispatched under B's (ADR-035).
         self.factory('dispatch', 'prepare', self.review, 'contextual-a', '--assignment', 'reader-3', '--attempt', '3',
                      '--writer', 'critic', '--body', self.body, '--prerequisite', REVIEW,
-                     status=1, violation='retry_held')
+                     status=1, violation='prerequisite_shared')
         reviewer = self.prepare(self.review, 'fresh-b', 'reader', 3)
         self.assertEqual(self.factory('dispatch', 'inspect', reviewer['dispatch'])['model'], UPGRADE)
         self.factory('dispatch', 'reserve', reviewer['dispatch'], '--digest', reviewer['sha256'])
@@ -111,17 +111,13 @@ class SeatBoundUpgradeTest(_Reviews):
         self.retry(REVIEW, 'reader-3', 3, 'stalled', '--actual-model', UPGRADE)
         state = self.factory('retry', 'inspect', self.record, REVIEW)
         self.assertEqual((state['retainedModel'], state['retainedSeat']), (UPGRADE, 'architectureReviewerB'))
-        # Reviewer A under the same prerequisite runs its own seat (on Claude Code), and settles with its own model.
-        self.retry(REVIEW, 'mender-4', 4, 'strategy', *STRATEGY)
-        other = self.prepare(self.review, 'contextual-a', 'mender', 4)
+        # Reviewer A, under its own budget, runs its own seat (on Claude Code) with no retry model.
+        other = self.factory('dispatch', 'prepare', self.review, 'contextual-a', '--assignment', 'mender-4',
+                             '--attempt', '4', '--writer', 'mender-writer', '--body', self.body,
+                             '--prerequisite', 'ac1-review-a')
         inspected = self.factory('dispatch', 'inspect', other['dispatch'])
         self.assertEqual((inspected['seat'], inspected['harness']), ('architectureReviewerA', 'claude'))
         self.assertNotIn('model', inspected)
-        self.factory('dispatch', 'settle', other['dispatch'], '--authorized', '--never-launched',
-                     '--reason', 'Not launched')
-        # Its preparation bound no retry model, so the upgrade's model is not demanded.
-        self.retry(REVIEW, 'mender-4', 4, 'stalled', '--actual-model', seat_model('architectureReviewerA'))
-        self.assertTrue(self.factory('retry', 'inspect', self.record, REVIEW)['exhausted'])
 
 
 class ReviewBudgetTest(_Reviews):
@@ -155,7 +151,11 @@ class ReviewBudgetTest(_Reviews):
         self.retry(REVIEW, 'reader-1', 1, 'stalled')
         self.exhaust(self.review, 'fresh-b', REVIEW, 'reader', start=2)
         status = self.status()
-        self.assertEqual((status['prerequisite'], status['retry']['exhausted']), (REVIEW, True))
+        self.assertEqual((status['prerequisite'], status['budgets']['fresh-b']['retry']['exhausted']), (REVIEW, True))
+        # B's exhausted budget does not hold A, which has its own (ADR-035).
+        self.assertEqual(status['next']['action'], 'prepare')
+        self.publish(self.review, 'contextual-a', self.evidence, prerequisite='ac1-review-a')
+        status = self.status()
         self.assertEqual((status['next']['action'], status['next']['actor'], status['next']['canBlock']),
                          ('exhausted', 'owner', True))
         # Both exhausted: the owner decides, and the fixer's ledger is the one it already was.
@@ -165,6 +165,7 @@ class ReviewBudgetTest(_Reviews):
     def test_an_exhausted_review_does_not_touch_the_fixer(self):
         self.open_review()
         self.exhaust(self.review, 'fresh-b', REVIEW, 'reader')
+        self.publish(self.review, 'contextual-a', self.evidence, prerequisite='ac1-review-a')
         self.assertEqual(self.status()['next']['action'], 'exhausted')
         self.assertEqual(self.factory('retry', 'inspect', self.record, FIX)['records'], [])
 
@@ -183,7 +184,7 @@ class FindingDispositionTest(_Reviews):
 
     def test_vf111(self):
         self.publish(self.review, 'contextual-a', self.evidence, prerequisite=REVIEW)
-        self.publish(self.review, 'fresh-b', self.evidence, verdict='REQUEST_CHANGES', prerequisite=REVIEW)
+        self.publish(self.review, 'fresh-b', self.evidence, verdict='REQUEST_CHANGES', prerequisite=REVIEW_B)
         untriaged = self.status()
         self.assertEqual((untriaged['disposition'], untriaged['next']['action'], untriaged['next']['canBlock']),
                          (None, 'triage', False))
@@ -198,7 +199,7 @@ class FindingDispositionTest(_Reviews):
 
         # The same artifact, identified by its digest, rejected again after the dispute: the owner adjudicates.
         again = self.publish(self.review, 'fresh-b', self.evidence, attempt=2, verdict='REQUEST_CHANGES',
-                             prerequisite=REVIEW)
+                             prerequisite=REVIEW_B)
         labels = [metadata(Path(item['dispatch']))['artifact_roles'] for item in metadata(self.review)['assignments']
                   if item['role'] == 'fresh-b']
         self.assertEqual(len(labels), 2)
@@ -208,13 +209,13 @@ class FindingDispositionTest(_Reviews):
         self.assertEqual((bound['next']['action'], bound['next']['actor'], bound['next']['canBlock']),
                          ('adjudicate', 'owner', True))
         self.factory('dispatch', 'prepare', self.review, 'fresh-b', '--assignment', 'fresh-b-3', '--attempt', '3',
-                     '--writer', 'reader-three', '--body', self.body, '--prerequisite', REVIEW,
+                     '--writer', 'reader-three', '--body', self.body, '--prerequisite', REVIEW_B,
                      status=1, violation='dispute_bound')
         same = json.loads(Path(metadata(self.review)['manifest']).read_bytes())
         originals = [self.delivery / item['path'] for item in same.pop('producers')]
         following = self.bound_review('architecture', 'ticket', 4, 'full', same, originals)
         self.factory('dispatch', 'prepare', following, 'fresh-b', '--assignment', 'fresh-b-4', '--attempt', '1',
-                     '--writer', 'reader-four', '--body', self.body, '--prerequisite', REVIEW,
+                     '--writer', 'reader-four', '--body', self.body, '--prerequisite', REVIEW_B,
                      status=1, violation='dispute_bound')
 
         # The corrected artifact is a new decision, with its own disputes.
@@ -225,7 +226,7 @@ class FindingDispositionTest(_Reviews):
         changed = dict(same, technical_artifact=captured['path'], artifact=[{k: captured[k] for k in ('path', 'sha256')}])
         fixed = self.bound_review('architecture', 'ticket', 5, 'full', changed, originals)
         self.factory('dispatch', 'prepare', fixed, 'fresh-b', '--assignment', 'fresh-b-5', '--attempt', '1',
-                     '--writer', 'reader-five', '--body', self.body, '--prerequisite', REVIEW)
+                     '--writer', 'reader-five', '--body', self.body, '--prerequisite', REVIEW_B)
 
     def test_a_defect_is_corrected_and_a_hold_asks_the_owner(self):
         self.publish(self.review, 'fresh-b', self.evidence, verdict='REQUEST_CHANGES', prerequisite=REVIEW)

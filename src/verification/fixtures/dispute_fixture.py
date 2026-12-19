@@ -270,7 +270,8 @@ class _Seed:
                         evidence=evidence, verdict=a_verdict, prerequisite=f'{gate}-{scope}-review'
                         if scope != SLICE else REVIEW)
         b = self.submit(ledger, 'fresh-b', f'{gate}-{scope}-b{number}', 'Offline independent assessment: ' + task,
-                        evidence=evidence, prerequisite=f'{gate}-{scope}-review' if scope != SLICE else REVIEW)
+                        # Each review seat has its own retry budget (ADR-035).
+                        evidence=evidence, prerequisite=f'{gate}-{scope}-review-b' if scope != SLICE else f'{REVIEW}-b')
         return ledger, result['binding'], a, b
 
     def deliver(self):

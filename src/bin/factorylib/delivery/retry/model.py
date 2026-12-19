@@ -2,7 +2,7 @@
 import re
 
 from ...core import Failure
-from ..assignment import REVIEW_LANES, REVIEW_SEATS
+from ..assignment import REVIEW_LANES
 
 STALL_LIMIT = 2
 DISPOSITIONS = ("stalled", "resolved", "upgraded", "retained", "unknown", "strategy")
@@ -67,9 +67,6 @@ def budget(records, configured_model):
             pending = reservation = item
         elif disposition == "prepared":
             if item.get("verified_progress") is True and not pending and halted and item.get("dispatch"):
-                pending = reservation = item
-            elif item.get("exempt") is True and not pending and halted and item.get("dispatch"):
-                # A live contextual reviewer whose seat did not stall continues without a reservation (ADR-035).
                 pending = reservation = item
             elif pending and pending["disposition"] in ("upgraded", "retained", "strategy") and item.get("dispatch"):
                 # A preparation that records its seat binds the reserved seat and, for a capability reservation,
@@ -194,7 +191,7 @@ def check_ledger_record(fields, prerequisite, sequence):
 
 
 def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, *, preparing, progress, seat,
-                   model=None, continuation=False, stalled=(), bind=False):
+                   model=None, continuation=False):
     """Whether this dispatch may take the attempt's retry slot, and the prepared record to append (None if none).
 
     state is the budget of records. Verified progress is admitted only while preparing a halted
@@ -203,14 +200,11 @@ def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, 
     configured one; the prepared record keeps both, and its settlement reports that model (ADR-034).
 
     A continuation of a live contextual reviewer (ADR-035) keeps its session and model: it never spends a capability
-    reservation, which starts a fresh session. While its seat has no stall in the current round (stalled, the seats
-    of the round's registered stalls), the halt is another lane's, and it is prepared without a reservation, as an
-    exempt attempt that settles like a reserved one. A continuation prepared before the budget halted is admitted on
-    the same terms when it is claimed or resumed (bind records it then) and read without a record otherwise. A
-    preparation binds whether it continues, and is resumed only on that route.
+    reservation, which starts a fresh session. A preparation binds whether it continues, and is resumed only on
+    that route.
     """
     pending = state["pending"]
-    verified_progress = exempt = False
+    verified_progress = False
     if pending:
         if (state["unknown"] or (pending["assignment"], pending["attempt"]) != (assignment, attempt)
                 or pending.get("dispatch", dispatch) != dispatch):
@@ -238,15 +232,11 @@ def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, 
     elif any((r["assignment"], r["attempt"]) == (assignment, attempt) for r in records):
         raise Failure("retry_halted", "Attempt already recorded")
     elif state["haltEquivalent"]:
-        if continuation and seat not in stalled and (preparing or bind):
-            exempt = True
-        elif continuation and seat not in stalled:
-            return None
-        elif not (preparing and progress is True):
+        if not (preparing and progress is True):
             raise Failure("retry_halted", "Prerequisite halted; reserve another strategy or verify progress")
         else:
             verified_progress = True
-    if verified_progress or exempt or (pending and "dispatch" not in pending):
+    if verified_progress or (pending and "dispatch" not in pending):
         fields = dict(sequence=len(records) + 1, prerequisite=prerequisite, assignment=assignment,
                       attempt=attempt, disposition="prepared", dispatch=dispatch, seat=seat)
         if model:
@@ -254,8 +244,6 @@ def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, 
         fields["continuation"] = bool(continuation)
         if verified_progress:
             fields.update(objective_history=True, verified_progress=True)
-        if exempt:
-            fields.update(objective_history=True, exempt=True)
         return fields
     return None
 
@@ -277,35 +265,34 @@ def governed(registrations):
     return {"lanes": lanes, "governs": decisions}
 
 
-def stalled_seats(prerequisite, records, rows, seat_of):
-    """The seats of the attempts stalled under prerequisite in the budget's current round, as registered in rows.
+def check_budget_seat(gate, role, lanes, seat_of):
+    """Each review seat has its own retry budget (ADR-035): a prerequisite governs at most one reviewer's seat of a gate.
 
-    rows are the delivery's round entries, each with its gate, role, prerequisite, assignment and attempt;
-    seat_of(gate, role) is a lane's seat. A stall registered nowhere (an unstructured ledger) names no seat.
+    lanes are the (gate, role) pairs already dispatched under the prerequisite; (gate, role) is the dispatch being
+    prepared under it. One reviewer's stalls then never halt its peer in the same decision.
     """
-    start = max((i + 1 for i, r in enumerate(records) if r["disposition"] == "reset"), default=0)
-    stalled = {(r["assignment"], r["attempt"]) for r in records[start:] if r["disposition"] == "stalled"}
-    return {seat_of(row["gate"], row["role"]) for row in rows
-            if row["prerequisite"] == prerequisite and (row["assignment"], row["attempt"]) in stalled}
+    if role not in REVIEW_LANES:
+        return
+    seat = seat_of(gate, role)
+    reviewers = {seat_of(*lane) for lane in lanes if lane[1] in REVIEW_LANES and lane[0] == gate}
+    if reviewers - {seat}:
+        raise Failure("prerequisite_shared", f"Each review seat has its own retry budget (ADR-035): this prerequisite "
+                                             f"governs {', '.join(sorted(reviewers))}; dispatch {seat} under its own")
 
 
 def governed_seats(prerequisite, rows, seat_of):
-    """The seats of the lanes this prerequisite's budget governs, and the contextual series among them.
+    """The seats of the lanes dispatched under this prerequisite, and the contextual series among them.
 
-    rows are the delivery's round entries, each with its gate, scope, mode, role and prerequisite. The lanes are
-    those dispatched under the prerequisite and the review lanes its decisions require (REVIEW_SEATS of their
-    mode), dispatched yet or not. Returns (seats, series): series maps a contextual reviewer's seat to the
-    (gate, scope) series it would continue; seats excludes a seat that only a contextual reviewer takes.
+    rows are the delivery's round entries, each with its gate, scope, role and prerequisite. Returns (seats,
+    series): series maps a contextual reviewer's seat to the (gate, scope) series it would continue; seats
+    excludes a seat that only a contextual reviewer takes.
     """
     mine = [row for row in rows if row["prerequisite"] == prerequisite]
-    lanes = {(row["gate"], row["role"]) for row in mine}
-    for row in mine:
-        lanes |= {(row["gate"], role) for role in REVIEW_SEATS.get(row.get("mode"), ())}
     series = {}
     for row in mine:
-        if "contextual-a" in REVIEW_SEATS.get(row.get("mode"), ()):
-            series.setdefault(seat_of(row["gate"], "contextual-a"), set()).add((row["gate"], row["scope"]))
-    seats = {seat_of(gate, role) for gate, role in lanes if role != "contextual-a"}
+        if row["role"] == "contextual-a":
+            series.setdefault(seat_of(row["gate"], row["role"]), set()).add((row["gate"], row["scope"]))
+    seats = {seat_of(row["gate"], row["role"]) for row in mine if row["role"] != "contextual-a"}
     return seats, series
 
 
@@ -315,9 +302,9 @@ def check_reserved_seat(seat, prerequisite, rows, seat_of, original_continues):
     rows and seat_of as for governed_seats; original_continues(gate, scope) is whether the original contextual
     reviewer of that series continues, as the series route review resolve takes decides it, from the ledger and the
     original's runtime. The seat must be one of a governed lane. A contextual reviewer's seat is refused while the
-    original of every series it would take continues: that session takes no retry model, and continues without a
-    reservation. A budget that governs nothing registered yet (an unstructured ledger) names any seat, but a
-    contextual reviewer's seat still asks the series registered for it.
+    original of its series continues: that session takes no retry model, so the slot cannot reach it, and once
+    the strategy is spent the review goes to the owner. A budget that governs nothing registered yet (an
+    unstructured ledger) names any seat, but a contextual reviewer's seat still asks the series registered for it.
     """
     seats, series = governed_seats(prerequisite, rows, seat_of)
     if not seats and not series:
@@ -327,10 +314,10 @@ def check_reserved_seat(seat, prerequisite, rows, seat_of, original_continues):
         raise Failure("upgrade_not_allowed", f"A capability reservation is for a lane this budget governs: reserve "
                                              f"{' or '.join(sorted(seats | set(series)))}, not {seat}")
     keys = series.get(seat)
-    if seat not in seats and keys and all(original_continues(*key) for key in keys):
+    if seat not in seats and keys and all(original_continues(*key) for key in sorted(keys)):
         raise Failure("upgrade_not_allowed", "The original contextual reviewer continues its live session, which "
-                                             "takes no retry model and needs no reservation (ADR-035): continue it, "
-                                             "and reserve another lane this budget governs if one needs it")
+                                             "takes no retry model, so a capability reservation cannot reach it "
+                                             "(ADR-035): continue it, or ask the owner once the strategy is spent")
 
 
 def check_registered(fields, registrations, dispatched):

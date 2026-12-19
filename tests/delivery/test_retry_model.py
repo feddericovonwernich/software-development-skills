@@ -10,7 +10,7 @@ from factorylib.core import Failure
 from factorylib.delivery.retry import (
     admit_dispatch, budget, check_ledger_path, check_ledger_record, check_record_request, next_record, seat_model,
 )
-from factorylib.delivery.retry import check_reserved_seat, stalled_seats
+from factorylib.delivery.retry import check_budget_seat, check_reserved_seat
 
 MODEL = 'anthropic/claude-opus-5-5'
 
@@ -245,7 +245,26 @@ def row(attempt, role, *, gate='code', scope='ticket', prerequisite='p', mode='f
 SEATS = {('code', 'contextual-a'): 'reviewerA', ('tests', 'contextual-a'): 'reviewerA',
          ('code', 'fresh-b'): 'reviewerB', ('tests', 'fresh-b'): 'reviewerB',
          ('architecture', 'contextual-a'): 'architectureReviewerA', ('architecture', 'fresh-b'): 'architectureReviewerB',
-         ('code', 'author'): 'worker', ('code', 'independent'): 'reviewerA'}
+         ('code', 'author'): 'worker', ('code', 'fixer'): 'worker', ('code', 'independent'): 'reviewerA'}
+seat_of = lambda gate, role: SEATS[gate, role]
+
+
+class BudgetSeatTest(Refusal, unittest.TestCase):
+    """ADR-035: each review seat has its own retry budget."""
+
+    def test_a_review_prerequisite_governs_one_seat(self):
+        check_budget_seat('code', 'contextual-a', [], seat_of)
+        check_budget_seat('code', 'contextual-a', [('code', 'contextual-a'), ('tests', 'contextual-a')], seat_of)
+        # Another gate's reviewers are another decision's: sharing with them is not checked here.
+        check_budget_seat('code', 'fresh-b', [('architecture', 'contextual-a')], seat_of)
+        failure = self.refused('prerequisite_shared', check_budget_seat, 'code', 'fresh-b', [('code', 'contextual-a')],
+                               seat_of)
+        self.assertIn('reviewerA', str(failure))
+        self.refused('prerequisite_shared', check_budget_seat, 'code', 'contextual-a', [('code', 'fresh-b')], seat_of)
+        # A producer may share a budget with one reviewer, as before; only the two reviewers are kept apart.
+        check_budget_seat('code', 'author', [('code', 'fresh-b'), ('code', 'contextual-a')], seat_of)
+        check_budget_seat('code', 'fresh-b', [('code', 'author')], seat_of)
+        check_budget_seat('code', 'fixer', [('code', 'author')], seat_of)
 
 
 class ReservedSeatTest(Refusal, unittest.TestCase):
@@ -257,49 +276,28 @@ class ReservedSeatTest(Refusal, unittest.TestCase):
         def original_continues(gate, scope):
             asked.append((gate, scope))
             return (gate, scope) in continues
-        check_reserved_seat(seat, 'p', rows, lambda gate, role: SEATS[gate, role], original_continues)
+        check_reserved_seat(seat, 'p', rows, seat_of, original_continues)
         return asked
 
-    def test_a_governed_lane_may_be_reserved_and_any_other_seat_is_refused(self):
-        # B stalled on an architecture review: both of its reviewers are governed, the code gate's are not.
+    def test_only_the_governed_lane_may_be_reserved(self):
         rows = [row(1, 'fresh-b', gate='architecture'), row(2, 'fresh-b', gate='architecture')]
         self.check('architectureReviewerB', rows)
-        self.check('architectureReviewerA', rows)
-        for seat in ('reviewerB', 'worker', 'architecture'):
+        for seat in ('architectureReviewerA', 'reviewerB', 'worker'):
             with self.subTest(seat=seat):
                 failure = self.refused('upgrade_not_allowed', self.check, seat, rows)
-                self.assertIn('architectureReviewerA or architectureReviewerB', str(failure))
-        # A lane dispatched under the prerequisite is governed whatever the round.
-        self.check('worker', [*rows, row(9, 'author', mode=None)])
-
-    def test_a_required_peer_is_governed_before_it_runs_and_after_an_earlier_round(self):
-        # A stalled twice in round 2 and B reviewed round 1: B's seat may take the slot for round 2's review.
-        rows = [dict(row(1, 'fresh-b'), round=1), dict(row(2, 'contextual-a'), round=2),
-                dict(row(3, 'contextual-a'), round=2)]
-        self.check('reviewerB', rows)
+                self.assertIn('reserve architectureReviewerB', str(failure))
+        self.check('worker', [row(1, 'author'), row(2, 'fixer')])
 
     def test_a_contextual_seat_asks_the_series_of_its_governed_decision(self):
-        rows = [row(1, 'contextual-a'), row(2, 'fresh-b')]
+        rows = [row(1, 'contextual-a'), row(2, 'contextual-a')]
         self.assertEqual(self.check('reviewerA', rows), [('code', 'ticket')])
         failure = self.refused('upgrade_not_allowed', self.check, 'reviewerA', rows, {('code', 'ticket')})
-        self.assertIn('continue it', str(failure))
-        # B's seat never asks the series.
-        self.assertEqual(self.check('reviewerB', rows, {('code', 'ticket')}), [])
-        # A light review's independent lane runs on the same seat and starts fresh: it is not refused.
-        self.check('reviewerA', [*rows, row(3, 'independent', scope='slice', mode='light')], {('code', 'ticket')})
-
-    def test_an_unrelated_series_on_the_same_seat_does_not_decide(self):
-        # tests/ticket's live reviewer is under another prerequisite; code/ticket's A has not run yet.
-        rows = [row(1, 'contextual-a', gate='tests', prerequisite='q'), row(2, 'fresh-b'), row(3, 'fresh-b')]
-        self.assertEqual(self.check('reviewerA', rows, {('tests', 'ticket')}), [('code', 'ticket')])
-        self.refused('upgrade_not_allowed', self.check, 'reviewerA', rows, {('code', 'ticket')})
-
-    def test_the_stalled_seats_are_this_prerequisites_in_the_current_round(self):
-        seat_of = lambda gate, role: SEATS[gate, role]
-        records = [item('stalled', 1), item('stalled', 2), dict(item('reset', 0), round=2), item('stalled', 3)]
-        rows = [row(1, 'contextual-a'), row(2, 'contextual-a'), row(3, 'fresh-b'), row(3, 'author', prerequisite='q')]
-        self.assertEqual(stalled_seats('p', records, rows, seat_of), {'reviewerB'})
-        self.assertEqual(stalled_seats('p', records[:2], rows, seat_of), {'reviewerA'})
+        self.assertIn('ask the owner', str(failure))
+        # Another prerequisite's live series on the same seat does not decide.
+        other = [*rows, row(3, 'contextual-a', gate='tests', prerequisite='q')]
+        self.assertEqual(self.check('reviewerA', other, {('tests', 'ticket')}), [('code', 'ticket')])
+        # A light review's independent lane on the same seat starts fresh.
+        self.check('reviewerA', [*rows, row(4, 'independent', scope='slice', mode='light')], {('code', 'ticket')})
 
     def test_a_ledger_that_governs_nothing_names_any_seat_but_a_continuing_reviewers(self):
         self.check('reviewerA', [])
@@ -310,32 +308,13 @@ class ReservedSeatTest(Refusal, unittest.TestCase):
 
 
 class ContinuationTest(Refusal, unittest.TestCase):
-    """ADR-035: a contextual continuation keeps its session; it never spends a capability reservation, and it runs on
-    a halted budget without one."""
+    """ADR-035: a contextual continuation keeps its session; it never spends a capability reservation."""
+
     def admit(self, records, assignment='fixer-3', attempt=3, dispatch='d.md', preparing=True, seat='worker',
-              model=None, continuation=False, stalled=(), bind=False):
+              model=None, continuation=False):
         return admit_dispatch('ac1', records, budget(records, configured), assignment, attempt, dispatch,
                               preparing=preparing, progress=False, seat=seat, model=model,
-                              continuation=continuation, stalled=stalled, bind=bind)
-
-    def test_a_halted_budget_admits_a_continuation_at_preparation(self):
-        prepared = self.admit(halted(), seat='reviewerA', continuation=True)
-        self.assertEqual(prepared, dict(sequence=3, prerequisite='ac1', assignment='fixer-3', attempt=3,
-                                        disposition='prepared', dispatch='d.md', seat='reviewerA', continuation=True,
-                                        objective_history=True, exempt=True))
-        # Claimed or resumed after the budget halted, a continuation prepared before it is bound then; read, it is
-        # admitted without a record.
-        self.assertIsNone(self.admit(halted(), seat='reviewerA', continuation=True, preparing=False))
-        self.assertTrue(self.admit(halted(), seat='reviewerA', continuation=True, preparing=False, bind=True)['exempt'])
-        self.refused('retry_halted', self.admit, halted(), seat='reviewerA', preparing=False, bind=True)
-        # Prepared, it is held and settles like any reserved attempt, and its stall counts.
-        state = budget([*halted(), prepared], configured)
-        self.assertEqual((state['held'], state['preparedBinding']),
-                         (True, dict(seat='reviewerA', model=None, continuation=True)))
-        self.assertIsNone(self.admit([*halted(), prepared], seat='reviewerA', continuation=True, preparing=False))
-        stalled = budget([*halted(), item('prepared', 3, dispatch='d.md', seat='reviewerA', continuation=True, exempt=True),
-                          item('stalled', 3)], configured)
-        self.assertEqual((stalled['roundStalls'], stalled['held'], stalled['upgradesUsed']), (3, False, 0))
+                              continuation=continuation)
 
     def test_a_capability_reservation_is_never_spent_on_a_continuation(self):
         reserved = [*halted(), item('retained', 3, model=MODEL, prior_model=MODEL, seat='reviewerA')]
@@ -353,7 +332,8 @@ class ContinuationTest(Refusal, unittest.TestCase):
                  item('prepared', 3, dispatch='d.md', seat='reviewerA', model=MODEL, continuation=False)]
         self.assertIsNone(self.admit(fresh, seat='reviewerA', model=MODEL))
         self.refused('retry_held', self.admit, fresh, seat='reviewerA', continuation=True)
-        continued = [*halted(), item('prepared', 3, dispatch='d.md', seat='reviewerA', continuation=True, exempt=True)]
+        continued = [*halted(), item('strategy', 3, reason='r', expected='e'),
+                     item('prepared', 3, dispatch='d.md', seat='reviewerA', continuation=True)]
         self.refused('retry_held', self.admit, continued, seat='reviewerA')
         self.refused('retry_held', self.admit, continued, seat='reviewerA', preparing=False)
         # A capability preparation from before routes were recorded is still a fresh session (astra round 3).
@@ -368,24 +348,6 @@ class ContinuationTest(Refusal, unittest.TestCase):
         self.assertIsNone(budget(legacy, configured)['preparedBinding']['continuation'])
         for continuation in (True, False):
             self.assertIsNone(self.admit(legacy, seat='reviewerA', continuation=continuation, preparing=False))
-
-    def test_a_seat_that_stalled_in_this_round_is_not_exempt(self):
-        # The exemption is for a halt that is another lane's: once the seat's own attempt stalled, a continuation
-        # needs the strategy or the owner like any retry, so a failing continuation cannot repeat for free.
-        self.refused('retry_halted', self.admit, halted(), seat='reviewerA', continuation=True, stalled={'reviewerA'})
-        self.assertTrue(self.admit(halted(), seat='reviewerA', continuation=True, stalled={'reviewerB'})['exempt'])
-
-    def test_an_exempt_preparation_replays_on_a_legacy_ledger(self):
-        # A pre-objective-history ledger halted by split stalls: the exempt record marks objective history, so
-        # replay counts the round's stalls and accepts it.
-        legacy = [dict(item('stalled', 1), objective_history=False), dict(item('resolved', 2), objective_history=False),
-                  dict(item('stalled', 4), objective_history=False)]
-        for record in legacy:
-            record.pop('objective_history')
-        self.assertTrue(budget(legacy, configured)['haltEquivalent'])
-        prepared = self.admit(legacy, 'fixer-5', 5, seat='reviewerA', continuation=True)
-        self.assertTrue(budget([*legacy, prepared], configured)['held'])
-        self.refused('retry_halted', self.admit, legacy, 'fixer-5', 5, seat='reviewerA')
 
 
 class SettlementTest(Refusal, unittest.TestCase):
