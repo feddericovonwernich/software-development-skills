@@ -11,7 +11,7 @@ from ..core import Failure, component
 from ..delivery.retry import (
     DISPOSITIONS as _DISPOSITIONS, RESERVATIONS, admit_dispatch, budget, check_ledger_path, check_ledger_record,
     check_governs, check_record_request, check_registered, check_reserved_seat, governed, governed_rows,
-    interrupted_preparation, next_record, read_retry_record, seat_model,
+    interrupted_preparation, next_record, read_retry_record, registration, seat_model,
 )
 from ..delivery.assignment import lane_seat
 from . import _lanes
@@ -96,21 +96,27 @@ def dispatch_slot(root, prerequisite, assignment, attempt, dispatch, seat, *, pr
         yield model
 
 
+def _registered(item):
+    return registration(item.get("dispatch"), item.get("prerequisite"), item.get("assignment"), item.get("attempt"))
+
+
 def check_registered_preparations(root, round_file, assignments):
     """Refuse to supersede round_file while a retry preparation bound to it is unregistered (ADR-035): replay the
     preparation, or retire it (retry record --disposition stalled; it never launched), first. A registration of
     the same identity under another prerequisite is another dispatch: only the bound dispatch path counts."""
     directory = Path(round_file).parent
-    registered = {item.get('dispatch') for item in assignments}
+    registered = {_registered(item) for item in assignments}
     ledgers = Path(root) / "retries"
     for ledger in sorted(ledgers.iterdir()) if ledgers.is_dir() else ():
         pending = project(root, ledger.name)["pending"] or {}
         dispatch = pending.get("dispatch")
-        if dispatch and Path(dispatch).is_relative_to(directory) and dispatch not in registered:
+        if dispatch and Path(dispatch).is_relative_to(directory) and registration(
+                dispatch, ledger.name, pending.get("assignment"), pending.get("attempt")) not in registered:
             raise Failure("retry_unregistered", f"Retry {ledger.name} prepared {pending.get('assignment')} attempt "
                                                 f"{pending.get('attempt')} on {round_file} without registering it: "
                                                 "replay that dispatch prepare, or retire the attempt with retry record "
-                                                "--disposition stalled (it never launched), before opening a newer round")
+                                                "--disposition stalled (it never launched; with --actual-model, the "
+                                                "model its preparation bound, if any), before opening a newer round")
 
 
 def project(root, prerequisite):
@@ -272,8 +278,10 @@ def record(args):
             check_governs(prerequisite, registrations(opened))
         from .objective import check_settlement
         check_settlement(opened, fields, records)
-        interrupted = interrupted_preparation(_state(records)["pending"], fields,
-                                              {row["dispatch"] for row in registrations(opened)})
+        rows = registrations(opened)
+        interrupted = interrupted_preparation(
+            _state(records)["pending"], fields, {_registered(row) for row in rows},
+            superseded=any(row["prerequisite"] == prerequisite for row in rows) and not governed_rows(prerequisite, rows))
         records.append(fields)
         state = _state(records)
         check_registered(fields, registrations(opened, assignment=(assignment, args.attempt)),

@@ -159,9 +159,6 @@ def review_status(facts):
         prerequisite = unknown[0]['prerequisite']
         step = _next('reconcile', 'coordinator', f'The review prerequisite {prerequisite} has an ambiguous attempt.',
                      ['retry', 'inspect', record, prerequisite])
-    elif facts.get('disputeBound') and not _rejected(facts):
-        # ADR-017: a new round on a binding whose disputes reached the bound is still the owner's to adjudicate.
-        step = rejection_route(None, dict(record=record, round=link, roles=[], disputes=DISPUTE_BOUND))
     elif _rejected(facts):
         # ADR-017: the route of the current rejection; without its facts, an untriaged one.
         step = facts.get('rejection') or rejection_route(None, dict(record=record, round=link, roles=_rejected(facts),
@@ -204,4 +201,8 @@ def review_status(facts):
         failure = facts['approval'].get('failure') or {}
         step = _next('reconcile', 'coordinator', f"The round is not approved: {failure.get('message', 'unknown')}",
                      ['review', 'check', link, '--binding', facts['binding']])
+    if facts.get('disputeBound') and step['action'] in _DISPATCHING:
+        # ADR-017: no reviewer is admitted on a binding whose disputes reached the bound (admit_review), whichever seat
+        # rejects now and on any round of it: the owner adjudicates; a corrected binding is another key.
+        step = rejection_route(None, dict(record=record, round=link, roles=[], disputes=DISPUTE_BOUND))
     return dict(facts, rejected=_rejected(facts), next=_budget(step, facts))

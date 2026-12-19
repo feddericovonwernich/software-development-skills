@@ -265,13 +265,23 @@ def governed(registrations):
     return {"lanes": lanes, "governs": decisions}
 
 
-def interrupted_preparation(pending, fields, dispatches):
-    """Whether fields settle the pending attempt of an interrupted preparation (ADR-035): its ledger bound a dispatch
-    that no round registered, so it never launched. dispatches: every registered dispatch path of the delivery.
-    Callers hold the delivery lock, which a preparation holds until it registers."""
+def registration(dispatch, prerequisite, assignment, attempt):
+    """One registration's exact identity: its dispatch path, prerequisite, assignment and attempt."""
+    return dispatch, prerequisite, assignment, attempt
+
+
+def interrupted_preparation(pending, fields, registered, *, superseded=False):
+    """Whether fields settle a pending attempt that never launched (ADR-035): a preparation whose exact registration
+    (registration()) is not in registered, or, on a superseded key (one that governs no lane), a reservation never
+    prepared. Launch needs that registration; callers hold the delivery lock, which a preparation holds until it
+    registers. registered: the delivery's registrations, as registration() tuples."""
     pending = pending or {}
-    return bool(pending.get("dispatch")) and pending["dispatch"] not in dispatches and \
-        (pending.get("assignment"), pending.get("attempt")) == (fields["assignment"], fields["attempt"])
+    if (pending.get("assignment"), pending.get("attempt")) != (fields["assignment"], fields["attempt"]):
+        return False
+    if pending.get("dispatch"):
+        return registration(pending["dispatch"], fields["prerequisite"], fields["assignment"],
+                            fields["attempt"]) not in registered
+    return superseded and pending.get("disposition") in RESERVATIONS
 
 
 def check_registered(fields, registrations, dispatched, *, interrupted=False):
@@ -282,10 +292,12 @@ def check_registered(fields, registrations, dispatched, *, interrupted=False):
     the record's prerequisite. An attempt dispatched under another prerequisite is refused. A settlement of a
     prerequisite that dispatches attempts needs this one among them; a reservation precedes its dispatch.
     A rejected review is not a producer stall (ADR-017): an accepted verdict is never stalled. New records
-    only: the ledger's history replays under its own rules (ADR-006). An interrupted preparation (interrupted) never
-    launched: it is retired as a stall, whatever its identity's registrations under other prerequisites.
+    only: the ledger's history replays under its own rules (ADR-006). An attempt that never launched (interrupted) is
+    retired as a stall and nothing else, whatever its identity's other registrations.
     """
-    if interrupted and fields["disposition"] == "stalled":
+    if interrupted:
+        if fields["disposition"] != "stalled":
+            raise Failure("retry_unregistered", "An attempt that never launched is retired only as a stall")
         return
     mine = [item for item in registrations if item["prerequisite"] == fields["prerequisite"]]
     if registrations and not mine:

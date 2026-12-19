@@ -60,34 +60,44 @@ class ReservableSeatsTest(unittest.TestCase):
             result = retry.inspect(args)
         self.assertEqual((result['superseded'], result['lanes'], result['actions']), (True, [], ['repair', 'ask']))
 
-    def test_only_the_bound_dispatch_registers_an_interrupted_preparation(self):
-        # Astra round 10: a peer's registration of the same identity is another dispatch.
-        pending = dict(assignment='reader-3', attempt=3, dispatch='/d/round-03/review-b/attempt-03/dispatch.md')
-        peer = dict(assignment='reader-3', attempt=3, dispatch='/d/round-03/review-a/attempt-03/dispatch.md')
+    def test_only_the_exact_registration_registers_an_interrupted_preparation(self):
+        # Astra rounds 10 and 11: a peer's registration of the same identity, or another prerequisite's at the same
+        # path, is another dispatch.
+        path = '/d/round-03/review-b/attempt-03/dispatch.md'
+        pending = dict(assignment='reader-3', attempt=3, dispatch=path)
+        exact = dict(pending, prerequisite='b')
         with patch.object(retry, 'project', return_value=dict(pending=pending)), \
                 patch.object(retry.Path, 'iterdir', return_value=[retry.Path('/d/retries/b')]), \
                 patch.object(retry.Path, 'is_dir', return_value=True):
-            with self.assertRaises(Failure) as caught:
-                retry.check_registered_preparations('/d', '/d/round-03/round.md', [peer])
-            self.assertEqual(caught.exception.code, 'retry_unregistered')
-            retry.check_registered_preparations('/d', '/d/round-03/round.md', [peer, pending])
+            for others in ([dict(exact, dispatch='/d/round-03/review-a/attempt-03/dispatch.md')],
+                           [dict(exact, prerequisite='q')], [dict(exact, assignment='reader-4')]):
+                with self.subTest(others=others), self.assertRaises(Failure) as caught:
+                    retry.check_registered_preparations('/d', '/d/round-03/round.md', others)
+                self.assertEqual(caught.exception.code, 'retry_unregistered')
+            retry.check_registered_preparations('/d', '/d/round-03/round.md', [exact])
             retry.check_registered_preparations('/d', '/d/round-04/round.md', [])
 
-    def test_an_interrupted_preparation_is_retired_as_a_stall(self):
-        from factorylib.delivery.retry import check_registered, interrupted_preparation
+    def test_an_attempt_that_never_launched_is_retired_as_a_stall_only(self):
+        from factorylib.delivery.retry import check_registered, interrupted_preparation, registration
         pending = dict(assignment='b', attempt=3, dispatch='/b')
         stall = dict(assignment='b', attempt=3, prerequisite='q', disposition='stalled')
-        peer = [dict(prerequisite='p', role='contextual-a', accepted=False)]
-        self.assertTrue(interrupted_preparation(pending, stall, {'/a'}))
-        self.assertFalse(interrupted_preparation(pending, stall, {'/b'}))
-        self.assertFalse(interrupted_preparation(pending, dict(stall, attempt=4), {'/a'}))
-        self.assertFalse(interrupted_preparation(dict(pending, dispatch=None), stall, {'/a'}))
-        check_registered(stall, peer, [], interrupted=True)
+        self.assertTrue(interrupted_preparation(pending, stall, {registration('/b', 'p', 'b', 3)}))
+        self.assertTrue(interrupted_preparation(pending, stall, {registration('/b', 'q', 'other', 3)}))
+        self.assertFalse(interrupted_preparation(pending, stall, {registration('/b', 'q', 'b', 3)}))
+        self.assertFalse(interrupted_preparation(pending, dict(stall, attempt=4), set()))
+        # A reservation never prepared never launched only on a superseded key (astra round 11).
+        strategy = dict(assignment='b', attempt=3, disposition='strategy')
+        self.assertFalse(interrupted_preparation(strategy, stall, set()))
+        self.assertTrue(interrupted_preparation(strategy, stall, set(), superseded=True))
+        self.assertFalse(interrupted_preparation(dict(strategy, disposition='stalled'), stall, set(), superseded=True))
+        # Only a stall, whatever the identity's older registrations under this prerequisite (astra round 11).
+        older = [dict(prerequisite='q', role='fresh-b', accepted=True)]
+        check_registered(stall, older, older, interrupted=True)
+        for disposition in ('resolved', 'unknown'):
+            with self.subTest(disposition=disposition), self.assertRaises(Failure):
+                check_registered(dict(stall, disposition=disposition), older, older, interrupted=True)
         with self.assertRaises(Failure):
-            check_registered(stall, peer, [])
-        with self.assertRaises(Failure):
-            check_registered(dict(stall, disposition='resolved'), peer, [], interrupted=True)
-
+            check_registered(stall, [dict(prerequisite='p', role='contextual-a', accepted=False)], [])
 
 if __name__ == '__main__':
     unittest.main()

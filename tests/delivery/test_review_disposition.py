@@ -322,6 +322,8 @@ class FindingDispositionTest(_Reviews):
         # Opus round 8: B's strategy is prepared on round 3 and never launched; a corrected round 4 must not offer a
         # preparation its own budget refuses, but the attempt to settle, by commands that work there (round 9).
         self._halt_b()
+        # A reservation never prepared on the lane's current key is no attempt to retire (astra round 11).
+        self.retry(REVIEW_B, 'reader-3', 3, 'stalled', status=1, violation='retry_unregistered')
         earlier = self.factory('dispatch', 'prepare', self.review, 'fresh-b', '--assignment', 'reader-3', '--attempt',
                                '3', '--writer', 'reader-writer', '--body', self.body, '--prerequisite', REVIEW_B)
         self.publish(self.review, 'contextual-a', self.evidence, prerequisite=REVIEW)
@@ -363,6 +365,23 @@ class FindingDispositionTest(_Reviews):
         step, = [item['next'] for item in self.factory('objective', 'inspect', self.record)['reviews']
                  if item['round'] == str(fixed)]
         self.assertNotEqual(step['action'], 'reconcile')
+
+    def test_an_interrupted_capability_preparation_retires_with_its_bound_model(self):
+        # Astra round 11: retiring a preparation that bound a model reports that model (ADR-034), though it never ran.
+        from factorylib._layout import _helper
+        from factorylib.cli.retry import dispatch_slot
+        for number in (1, 2):
+            self.spend(self.review, 'fresh-b', REVIEW_B, 'reader', number)
+            self.retry(REVIEW_B, f'reader-{number}', number, 'stalled')
+        disposition, target = capability(SEATS['fresh-b'])
+        self.retry(REVIEW_B, 'reader-3', 3, disposition, '--model', target, *upgrade_reason(SEATS['fresh-b']))
+        dispatch = self.review.parent / _helper['LANES']['fresh-b'] / 'attempt-03' / 'dispatch.md'
+        with dispatch_slot(self.delivery, REVIEW_B, 'reader-3', 3, str(dispatch), SEATS['fresh-b']):
+            pass
+        self.retry(REVIEW_B, 'reader-3', 3, 'stalled', status=1, violation='upgrade_fields_required')
+        self.retry(REVIEW_B, 'reader-3', 3, 'stalled', '--actual-model', 'claude-other-1', status=1,
+                   violation='actual_model_mismatch')
+        self.retry(REVIEW_B, 'reader-3', 3, 'stalled', '--actual-model', target)
 
     def _judged_repeat(self, first):
         # A1 disputed, A2 rejects again and is judged a defect; B1 still awaits its judgment. Admission and status

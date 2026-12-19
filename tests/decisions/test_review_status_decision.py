@@ -153,3 +153,10 @@ class ReviewStatusModelTest(unittest.TestCase):
         seats = {'fresh-b': dict(state='accepted', verdict='REQUEST_CHANGES', assignment='b', attempt=1)}
         self.assertEqual(review_status(self.facts(spent, seats=seats, rejection=rereview))['next']['action'],
                          'rereview')
+        # Unless the binding's disputes reached the bound through another seat: no reviewer is admitted (astra round
+        # 11), so the owner adjudicates; a route that changes the binding stays.
+        bound = review_status(self.facts(spent, seats=seats, rejection=rereview, disputeBound=True))['next']
+        self.assertEqual((bound['action'], bound['actor'], bound['canBlock']), ('adjudicate', 'owner', True))
+        correct = dict(rereview, action='correct', command=None)
+        self.assertEqual(review_status(self.facts(spent, seats=seats, rejection=correct, disputeBound=True))['next'][
+            'action'], 'correct')
