@@ -117,6 +117,16 @@ class ReservableSeatsTest(unittest.TestCase):
         retry.check_continuing_assignment('review-first', 'p', rows, lambda *_: self.fail('asked'))
         # A fresh original (no continuation) admits any new assignment.
         retry.check_continuing_assignment('review-first', 'q', rows, lambda *_: None)
+        # A held series admits a new assignment, as status offers the strategy, and refuses one it registered
+        # (astra round 15).
+
+        def held(gate, scope):
+            raise Failure('review_held', 'ambiguous runtime')
+        retry.check_continuing_assignment('review-3', 'q', rows, held)
+        for used in ('review-first', 'review-1'):
+            with self.subTest(used=used), self.assertRaises(Failure) as caught:
+                retry.check_continuing_assignment(used, 'q', rows, held)
+            self.assertEqual(caught.exception.code, 'assignment_reused')
 
 
 if __name__ == '__main__':

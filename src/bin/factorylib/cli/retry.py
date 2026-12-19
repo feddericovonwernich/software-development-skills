@@ -176,10 +176,19 @@ def lane_reservable(ask, gate, scope, role):
 def check_continuing_assignment(assignment, prerequisite, rows, predecessor):
     """Refuse a reservation naming the assignment a continuation of a contextual lane this prerequisite governs must
     differ from (series._continuation_fault): the attempt could never launch while the original continues.
-    predecessor(gate, scope) is that assignment from the series, under any prerequisite, or None."""
+    predecessor(gate, scope) is that assignment from the series, under any prerequisite, or None. While the series
+    is held (review_held), the predecessor is unknown, and any assignment the series registered is refused: a new one
+    stays admitted, as status offers it, and preparation reconciles the series."""
     for gate, scope in sorted({(row["gate"], row["scope"]) for row in governed_rows(prerequisite, rows)
                                if row["role"] == "contextual-a"}):
-        if predecessor(gate, scope) == assignment:
+        try:
+            used = {predecessor(gate, scope)}
+        except Failure as exc:
+            if exc.code != "review_held":
+                raise
+            used = {row["assignment"] for row in rows if (row["gate"], row["scope"], row["role"]) ==
+                    (gate, scope, "contextual-a")}
+        if assignment in used:
             raise Failure("assignment_reused", f"The original contextual reviewer continues: a continuation needs an "
                                                f"assignment distinct from {assignment}")
 
