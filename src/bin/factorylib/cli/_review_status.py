@@ -59,12 +59,12 @@ def _prerequisite(ledgers, roles=REVIEWERS):
     return (_latest(ledgers, roles) or {}).get('prerequisite')
 
 
-def _retry(opened, root, prerequisite, lane=None, link=None):
+def _retry(opened, root, prerequisite, lane=None, link=None, accepted=()):
     """The budget's state; for a review lane's own budget, with the capability step only where it can reach the lane's
     next dispatch (ADR-035): reservable is False for a continuing original, None while its series is held. A pending
     attempt that no dispatch of link will spend is reported (staleAttempt): one prepared in another round, settled
-    before this round's next dispatch (round: its round file), or one whose dispatch is already settled, recorded
-    (round: None)."""
+    before this round's next dispatch (round: its round file), or one whose dispatch is already settled or accepted
+    (accepted: link's accepted dispatch paths), recorded (round: None)."""
     from . import retry
     if not prerequisite:
         return None
@@ -75,7 +75,7 @@ def _retry(opened, root, prerequisite, lane=None, link=None):
         rounds = [parent / 'round.md' for parent in Path(pending).parents if (parent / 'round.md').is_file()]
         facts['staleAttempt'] = dict(dispatch=pending, round=str(rounds[0]) if rounds else None,
                                      assignment=state['pending'].get('assignment'), attempt=state['pending'].get('attempt'))
-    elif link and pending and os.path.lexists(pending + '.settled.md'):
+    elif link and pending and (pending in accepted or os.path.lexists(pending + '.settled.md')):
         facts['staleAttempt'] = dict(dispatch=pending, round=None, assignment=state['pending'].get('assignment'),
                                      attempt=state['pending'].get('attempt'))
     if lane and any(action in state['actions'] for action in ('upgrade', 'retain')):
@@ -95,9 +95,10 @@ def lane_prerequisites(ledgers, roles):
 def _budgets(opened, root, ledgers, fields, link):
     """Each required review lane's own budget (ADR-035)."""
     budgets = {}
+    accepted = {item['dispatch'] for item in fields['assignments'] if item.get('outcome_sha256')}
     for role, prerequisite in lane_prerequisites(ledgers, sorted(REVIEW_SEATS.get(fields['mode'], ()))).items():
-        budgets[role] = dict(prerequisite=prerequisite,
-                             retry=_retry(opened, root, prerequisite, (fields['gate'], fields['scope'], role), link))
+        budgets[role] = dict(prerequisite=prerequisite, retry=_retry(
+            opened, root, prerequisite, (fields['gate'], fields['scope'], role), link, accepted))
     return budgets
 
 

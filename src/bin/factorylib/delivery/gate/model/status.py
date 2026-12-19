@@ -116,7 +116,7 @@ def _budget(candidate, facts):
     if retry.get('staleAttempt'):
         stale = retry['staleAttempt']
         return _next('reconcile', 'coordinator', f"The review prerequisite {prerequisite} of {role} holds attempt "
-                     f"{stale['attempt']} of {stale['assignment']}, prepared in an earlier round or already settled: "
+                     f"{stale['attempt']} of {stale['assignment']}, prepared in an earlier round, or already settled or accepted: "
                      "reconcile its round and settle the dispatch where it is eligible (dispatch settle); a "
                      "preparation the round never registered never launched. Then record the attempt's outcome "
                      "(retry record) before another dispatch of the lane.",

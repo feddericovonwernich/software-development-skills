@@ -173,6 +173,16 @@ def lane_reservable(ask, gate, scope, role):
         raise
 
 
+def check_continuing_assignment(assignment, prerequisite, rows, ask):
+    """Refuse a strategy that names an assignment a continuing contextual original already ran under this
+    prerequisite: its continuation needs a distinct assignment (series._continuation_fault), so the attempt could
+    never launch. lane_reservable False is a continuing original; while its series is held (None), refuse too."""
+    for row in governed_rows(prerequisite, rows):
+        if row["assignment"] == assignment and lane_reservable(ask, row["gate"], row["scope"], row["role"]) is not True:
+            raise Failure("assignment_reused", f"The original contextual reviewer continues: a continuation needs an "
+                                               f"assignment distinct from {assignment}")
+
+
 def reserved_seat(root, prerequisite):
     """The seat of the budget's pending capability reservation, prepared or not (its replayed kind), or None."""
     pending = project(root, prerequisite)["pending"] or {}
@@ -280,6 +290,7 @@ def record(args):
             check_reserved_seat(args.seat, prerequisite, registrations(opened), lane_seat, reachable(opened))
         elif disposition in RESERVATIONS:
             check_governs(prerequisite, registrations(opened))
+            check_continuing_assignment(assignment, prerequisite, registrations(opened), _original_continues(opened))
         from .objective import check_settlement
         check_settlement(opened, fields, records)
         rows = registrations(opened)

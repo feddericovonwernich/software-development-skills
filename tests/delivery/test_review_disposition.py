@@ -357,6 +357,24 @@ class FindingDispositionTest(_Reviews):
         self.retry(REVIEW_B, 'reader-3', 3, 'stalled')
         self.assertNotEqual(self.status()['next']['action'], 'reconcile')
 
+    def test_an_accepted_retry_verdict_is_recorded_before_a_rereview(self):
+        # Astra round 13: B's strategy attempt delivers an accepted rejection; its budget still holds the attempt, so
+        # the rereview waits for its record.
+        for number in (1, 2):
+            self.spend(self.review, 'fresh-b', REVIEW_B, 'reader', number)
+            self.retry(REVIEW_B, f'reader-{number}', number, 'stalled')
+        self.retry(REVIEW_B, 'fresh-b-3', 3, 'strategy', *STRATEGY)
+        self.publish(self.review, 'contextual-a', self.evidence, prerequisite=REVIEW)
+        self.publish(self.review, 'fresh-b', self.evidence, attempt=3, verdict='REQUEST_CHANGES', prerequisite=REVIEW_B)
+        self.dispose(self.review, 'fresh-b-3', 3, 'disputed_timing', '--finding', 'B1')
+        step = self.status()['next']
+        self.assertEqual((step['action'], step['command']), ('reconcile', ['retry', 'inspect', str(self.record), REVIEW_B]))
+        self.retry(REVIEW_B, 'fresh-b-3', 3, 'resolved')
+        # Then B's halted budget offers its remaining capability step.
+        step = self.status()['next']
+        self.assertEqual((step['action'], step['command'][:2]), ('retry', ['retry', 'inspect']))
+        self.assertIn('upgrade', self.status()['budgets']['fresh-b']['retry']['actions'])
+
     def test_a_round_with_an_interrupted_preparation_is_not_superseded(self):
         # Astra rounds 8 to 10: the retry ledger records B's preparation at its canonical dispatch, and the round never
         # registers it. A newer round waits until it is replayed or retired; it never launched, so the budget may

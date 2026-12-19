@@ -119,6 +119,9 @@ class ReviewTest(ReviewFixture):
         self.assertNotIn('upgrade', self.factory('retry', 'inspect', self.record, 'review')['actions'])
         self._reserve_a(3, status=1, violation='upgrade_not_allowed')
         self._continuation('review-3', 3, status=1, violation='retry_halted')
+        # Not under the original's own assignment, which its continuation cannot reuse (astra round 13).
+        self._retry('review-first', 3, 'strategy', '--reason', 'Re-review in a new turn', '--expected', 'A verdict',
+                    status=1, violation='assignment_reused')
         self._retry('review-3', 3, 'strategy', '--reason', 'Re-review in a new turn', '--expected', 'A verdict')
         dispatch = self._continuation('review-3', 3)['dispatch']
         self.factory('dispatch', 'settle', dispatch, '--authorized', '--never-launched', '--reason', 'Host failed')
