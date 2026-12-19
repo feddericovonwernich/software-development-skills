@@ -4,9 +4,10 @@ from pathlib import Path
 
 from ..core import Failure
 from ..delivery.gate import (
-    DISPUTED, REJECTING, REVIEWERS, check_dispute_bound, current_disposition, dispute_count, equivalence_key,
+    DISPUTED, REJECTING, REVIEWERS, check_dispute_bound, current_disposition, dispute_bound_reached, equivalence_key, open_disputes,
     latest_seats, read_disposition, rejection_route, review_status, technical_digest,
 )
+from ..delivery.assignment import REVIEW_SEATS
 from ..delivery.ticket import effects_unknown
 from .handoff import _validate, retained_inputs, writer_ledger
 from .hold import holds_at
@@ -44,21 +45,71 @@ def seat(link, item):
     return seat
 
 
-def _prerequisite(ledgers):
-    """The prerequisite the decision's latest reviewer was dispatched under: its authoritative review budget."""
+def _latest(ledgers, roles=REVIEWERS):
+    """The decision's latest reviewer assignment of roles, or None."""
     for _, fields in reversed(ledgers):
-        reviewers = [item for item in fields['assignments'] if item['role'] in REVIEWERS]
+        reviewers = [item for item in fields['assignments'] if item['role'] in roles]
         if reviewers:
-            return reviewers[-1].get('prerequisite')
+            return reviewers[-1]
     return None
 
 
-def _retry(root, prerequisite):
+def _prerequisite(ledgers, roles=REVIEWERS):
+    """The prerequisite the decision's latest reviewer of roles was dispatched under: that reviewer's budget."""
+    return (_latest(ledgers, roles) or {}).get('prerequisite')
+
+
+def _retry(opened, root, prerequisite, lane=None, link=None, accepted=()):
+    """The budget's state; for a review lane's own budget, with the capability step only where it can reach the lane's
+    next dispatch (ADR-035): reservable is False for a continuing original, None while its series is held. A pending
+    attempt that no dispatch of link will spend is reported (staleAttempt): one prepared in another round, settled
+    before this round's next dispatch (round: its round file), or one whose dispatch is already settled or accepted
+    (accepted: link's accepted dispatch paths), recorded (round: None). seriesHeld: why a halted contextual lane's
+    series cannot be walked, until reconciled."""
     from . import retry
     if not prerequisite:
         return None
     state = retry.project(root, prerequisite)
-    return {key: state[key] for key in _RETRY}
+    facts = {key: state[key] for key in _RETRY}
+    pending = (state['pending'] or {}).get('dispatch')
+    if link and pending and not Path(pending).is_relative_to(Path(link).parent):
+        rounds = [parent / 'round.md' for parent in Path(pending).parents if (parent / 'round.md').is_file()]
+        facts['staleAttempt'] = dict(dispatch=pending, round=str(rounds[0]) if rounds else None,
+                                     assignment=state['pending'].get('assignment'), attempt=state['pending'].get('attempt'))
+    elif link and pending and (pending in accepted or os.path.lexists(pending + '.settled.md')):
+        facts['staleAttempt'] = dict(dispatch=pending, round=None, assignment=state['pending'].get('assignment'),
+                                     attempt=state['pending'].get('attempt'))
+    if lane and lane[2] == 'contextual-a' and state['haltEquivalent'] and not (state['pending'] or {}).get('dispatch'):
+        # A halted contextual lane's next dispatch, reserved or not, needs a series preparation can walk: one that
+        # cannot be walked refuses the reservation and the preparation alike, so it is reconciled first (ADR-035).
+        try:
+            retry._predecessor(opened)(*lane[:2])
+        except Failure as exc:
+            if exc.code != 'review_held':
+                raise
+            facts['seriesHeld'] = str(exc)
+    if lane and any(action in state['actions'] for action in ('upgrade', 'retain')):
+        facts['reservable'] = retry.lane_reservable(retry._original_continues(opened), *lane)
+        facts['actions'] = retry.eligible(state, facts['reservable'])
+        facts['strategiesUsed'] = state['strategiesUsed']
+    return facts
+
+
+def lane_prerequisites(ledgers, roles):
+    """Each review role's budget for the decision (ADR-035): the prerequisite its latest reviewer was dispatched
+    under, which admission keeps it on (check_review_budget). ledgers: the decision's rounds, in order. None: the role
+    has not been dispatched and may start a budget of its own."""
+    return {role: _prerequisite(ledgers, {role}) for role in roles}
+
+
+def _budgets(opened, root, ledgers, fields, link):
+    """Each required review lane's own budget (ADR-035)."""
+    budgets = {}
+    accepted = {item['dispatch'] for item in fields['assignments'] if item.get('outcome_sha256')}
+    for role, prerequisite in lane_prerequisites(ledgers, sorted(REVIEW_SEATS.get(fields['mode'], ()))).items():
+        budgets[role] = dict(prerequisite=prerequisite, retry=_retry(
+            opened, root, prerequisite, (fields['gate'], fields['scope'], role), link, accepted))
+    return budgets
 
 
 def _preflight(opened, link):
@@ -91,8 +142,11 @@ def rejections(opened, rounds):
                            key=key, disposition=record and record['disposition'], record=record)
 
 
-def _rejection(opened, brief, link, fields, rounds, seats, prerequisite):
-    """The route of the round's current rejection, from its disposition and the decision's history (ADR-017)."""
+def _rejection(opened, brief, link, fields, rounds, seats, prerequisites):
+    """The route of the round's current rejection, from its disposition and the decision's history (ADR-017).
+
+    prerequisites: each reviewer role's own prerequisite (ADR-035), which a rereview of that role is dispatched under.
+    """
     current = {(seat['assignment'], seat['attempt']) for seat in seats.values()
                if seat.get('verdict') in REJECTING and seat.get('state') == 'accepted'}
     if not current:
@@ -111,9 +165,13 @@ def _rejection(opened, brief, link, fields, rounds, seats, prerequisite):
     question = next((item['record'].get('question') for item in mine if item['record']), None)
     route = rejection_route(disposition, dict(
         record=opened['record'], round=link, number=fields['round'], binding=fields['binding'],
-        roles=sorted(item['role'] for item in mine), disputes=dispute_count(history[:first], mine[0]['key']),
+        roles=sorted(item['role'] for item in mine),
+        # The same per-rejection count admission refuses by (dispute_bound_reached).
+        disputes=max(open_disputes(history, index, item['key']) for index, item in enumerate(history)
+                     if index >= first and item['round'] == link and (item['assignment'], item['attempt']) in current),
         attempts={role: seat['attempt'] + 1 for role, seat in seats.items()}, live=live, question=question,
-        prerequisite=prerequisite))
+        # The rereview dispatches the first rejecting role, under that role's own budget (ADR-035).
+        prerequisite=prerequisites.get(min(item['role'] for item in mine))))
     return disposition, route
 
 
@@ -131,16 +189,28 @@ def facts(opened, brief, link, fields, ledgers, route, unknown):
     """The facts GateRound decides one pending review from (ADR-016). ledgers: the decision's rounds, in order."""
     from .review import approval
     root = Path(opened['delivery_root'])
+    decision = approval(link, fields['binding'])
+    if decision['approved']:
+        return dict(approved=True)
     seats = {role: seat(link, item) for role, item in latest_seats(fields['assignments']).items() if role in REVIEWERS}
     prerequisite = _prerequisite(ledgers)
-    disposition, rejection = _rejection(opened, brief, link, fields, ledgers, seats, prerequisite)
-    decision = approval(link, fields['binding'])
+    budgets = _budgets(opened, root, ledgers, fields, link)
+    # The latest reviewer's budget, as its own lane projects it when the lane is required (ADR-035).
+    role = (_latest(ledgers) or {}).get('role')
+    latest = budgets.get(role)
+    retry = latest['retry'] if latest and latest['prerequisite'] == prerequisite else _retry(
+        opened, root, prerequisite, role and (fields['gate'], fields['scope'], role), link)
+    disposition, rejection = _rejection(opened, brief, link, fields, ledgers, seats,
+                                        {role: budget['prerequisite'] for role, budget in budgets.items()})
+    # The decision-wide bound admission refuses by (admit_review), asked even without a current rejection.
+    bound = dispute_bound_reached(list(rejections(opened, ledgers)), _key(fields, root))
     return dict(record=opened['record'], round=link, number=fields['round'], gate=fields['gate'], scope=fields['scope'],
                 mode=fields['mode'], binding=fields['binding'], seats=seats,
                 approval=dict(approved=decision['approved'],
                               failure=decision['failure'] and _error(decision['failure'])),
                 approved=decision['approved'], preflight=_preflight(opened, link), prerequisite=prerequisite,
-                retry=_retry(root, prerequisite), route=route, disposition=disposition, rejection=rejection,
+                retry=retry, budgets=budgets,
+                route=route, disposition=disposition, rejection=rejection, disputeBound=bound,
                 effects_unknown=unknown)
 
 

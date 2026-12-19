@@ -38,3 +38,4 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-032](ADR-032-live-verification-puts-any-seat-on-either-harness.md): Live verification puts any seat on either harness
 - [ADR-033](ADR-033-the-dispatching-coordinator-retires-its-own-writers.md): The dispatching coordinator retires its own writers
 - [ADR-034](ADR-034-reviewers-have-their-own-seats-and-each-pair-spans-two-model-families.md): Reviewers have their own seats, and each pair spans two model families
+- [ADR-035](ADR-035-each-review-seat-has-its-own-retry-budget.md): Each review seat has its own retry budget, and a capability reservation starts a fresh session

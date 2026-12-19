@@ -8,14 +8,10 @@ from support.cli import FACTORY
 sys.path.insert(0, str(FACTORY.parent))
 from factorylib.core import Failure
 from factorylib.delivery.retry import (
-    admit_dispatch, applied_reset, budget, check_ledger_path, check_ledger_record, check_record_request,
-    check_request_digest, check_request_key, check_reset_event, check_reset_fresh, check_reset_handoff,
-    check_reset_scope, next_record, reset_binding, reset_event, reset_pin, reset_subject, reset_target,
-    reset_text, seat_model,
+    admit_dispatch, budget, check_ledger_path, check_ledger_record, check_record_request, next_record, seat_model,
 )
 
 MODEL = 'anthropic/claude-opus-5-5'
-KEY = 'a' * 64
 
 
 def configured(prior):
@@ -63,9 +59,10 @@ class LedgerTest(Refusal, unittest.TestCase):
 
 class DispatchTest(Refusal, unittest.TestCase):
     def admit(self, records, assignment='fixer-3', attempt=3, dispatch='d.md', preparing=True, progress=False,
-              seat='worker', model=None):
+              seat='worker', model=None, continuation=False):
         return admit_dispatch('ac1', records, budget(records, configured), assignment, attempt, dispatch,
-                              preparing=preparing, progress=progress, seat=seat, model=model)
+                              preparing=preparing, progress=progress, seat=seat, model=model,
+                              continuation=continuation)
 
     def test_a_fresh_attempt_takes_the_slot_without_a_record(self):
         self.assertIsNone(self.admit([item('stalled', 1)]))
@@ -78,13 +75,13 @@ class DispatchTest(Refusal, unittest.TestCase):
         self.refused('retry_halted', self.admit, halted(), progress=True, preparing=False)
         self.assertEqual(self.admit(halted(), progress=True), dict(
             sequence=3, prerequisite='ac1', assignment='fixer-3', attempt=3, disposition='prepared',
-            dispatch='d.md', seat='worker', objective_history=True, verified_progress=True))
+            dispatch='d.md', seat='worker', continuation=False, objective_history=True, verified_progress=True))
 
     def test_a_reservation_is_bound_to_its_dispatch_at_prepare(self):
         records = [*halted(), item('strategy', 3, reason='r', expected='e')]
         self.assertEqual(self.admit(records), dict(
             sequence=4, prerequisite='ac1', assignment='fixer-3', attempt=3, disposition='prepared', dispatch='d.md',
-            seat='worker'))
+            seat='worker', continuation=False))
         self.refused('retry_held', self.admit, records, preparing=False)
         self.refused('retry_held', self.admit, records, 'fixer-4', 4)
         prepared = [*records, dict(item('prepared', 3), dispatch='d.md')]
@@ -101,7 +98,7 @@ class DispatchTest(Refusal, unittest.TestCase):
         self.assertIn('reviewerB', str(failure))
         self.assertEqual(self.admit(records, seat='reviewerB', model=MODEL), dict(
             sequence=4, prerequisite='ac1', assignment='fixer-3', attempt=3, disposition='prepared', dispatch='d.md',
-            seat='reviewerB', model=MODEL))
+            seat='reviewerB', model=MODEL, continuation=False))
         # A reservation from before seats were bound is prepared for a seat whose harness runs its model, as it was,
         # and refused for one that cannot run it: the upgrade would never run there.
         legacy = [*halted(), item('upgraded', 3, model=MODEL)]
@@ -239,6 +236,49 @@ class NextRecordTest(Refusal, unittest.TestCase):
         self.refused('upgrade_not_allowed', retain, 'claude-opus-5-5', lambda seat, model: True)
 
 
+class ContinuationTest(Refusal, unittest.TestCase):
+    """ADR-035: a contextual continuation keeps its session; it never spends a capability reservation."""
+
+    def admit(self, records, assignment='fixer-3', attempt=3, dispatch='d.md', preparing=True, seat='worker',
+              model=None, continuation=False):
+        return admit_dispatch('ac1', records, budget(records, configured), assignment, attempt, dispatch,
+                              preparing=preparing, progress=False, seat=seat, model=model,
+                              continuation=continuation)
+
+    def test_a_capability_reservation_is_never_spent_on_a_continuation(self):
+        reserved = [*halted(), item('retained', 3, model=MODEL, prior_model=MODEL, seat='reviewerA')]
+        self.refused('model_mismatch', self.admit, reserved, seat='reviewerA', model=None, continuation=True)
+        self.refused('retry_invalid', budget, [*reserved, item('prepared', 3, dispatch='d.md', seat='reviewerA',
+                                                               model=MODEL, continuation=True)], configured)
+        # A strategy is spent on whichever dispatch takes it, a continuation too.
+        strategy = [*halted(), item('strategy', 3, reason='r', expected='e')]
+        self.assertTrue(self.admit(strategy, seat='reviewerA', continuation=True)['continuation'])
+
+    def test_an_interrupted_preparation_resumes_only_on_the_route_it_bound(self):
+        # The same attempt, prepared as a fresh session on the reserved model or as a continuation, cannot resume
+        # on the other route: settle it as never launched and prepare another attempt.
+        fresh = [*halted(), item('retained', 3, model=MODEL, prior_model=MODEL, seat='reviewerA'),
+                 item('prepared', 3, dispatch='d.md', seat='reviewerA', model=MODEL, continuation=False)]
+        self.assertIsNone(self.admit(fresh, seat='reviewerA', model=MODEL))
+        self.refused('retry_held', self.admit, fresh, seat='reviewerA', continuation=True)
+        continued = [*halted(), item('strategy', 3, reason='r', expected='e'),
+                     item('prepared', 3, dispatch='d.md', seat='reviewerA', continuation=True)]
+        self.refused('retry_held', self.admit, continued, seat='reviewerA')
+        self.refused('retry_held', self.admit, continued, seat='reviewerA', preparing=False)
+        # A capability preparation from before routes were recorded is still a fresh session (astra round 3).
+        old_capability = [*halted(), item('retained', 3, model=MODEL, prior_model=MODEL, seat='reviewerA'),
+                          item('prepared', 3, dispatch='d.md', seat='reviewerA', model=MODEL)]
+        self.refused('model_mismatch', self.admit, old_capability, seat='reviewerA', continuation=True)
+        self.refused('model_mismatch', self.admit, old_capability, seat='reviewerA', continuation=True, preparing=False)
+        self.assertIsNone(self.admit(old_capability, seat='reviewerA', model=MODEL))
+        # A strategy preparation from before routes were recorded resumes on either: its route is unknown.
+        legacy = [*halted(), item('strategy', 3, reason='r', expected='e'),
+                  item('prepared', 3, dispatch='d.md', seat='reviewerA')]
+        self.assertIsNone(budget(legacy, configured)['preparedBinding']['continuation'])
+        for continuation in (True, False):
+            self.assertIsNone(self.admit(legacy, seat='reviewerA', continuation=continuation, preparing=False))
+
+
 class SettlementTest(Refusal, unittest.TestCase):
     """A settlement reports the model its preparation bound (ADR-034)."""
 
@@ -286,7 +326,7 @@ class SeatModelTest(Refusal, unittest.TestCase):
         # checks it against the seat's lane.
         prepared = budget([*halted(), item('upgraded', 3, model=MODEL),
                            item('prepared', 3, dispatch='d', seat='worker', model=MODEL)], configured)
-        self.assertEqual(prepared['preparedBinding'], dict(seat='worker', model=MODEL))
+        self.assertEqual(prepared['preparedBinding'], dict(seat='worker', model=MODEL, continuation=None))
         self.assertEqual(seat_model(prepared, 'worker', lambda seat, model: False), MODEL)
         unbound = budget([*halted(), item('strategy', 3, reason='r', expected='e'),
                           item('prepared', 3, dispatch='d', seat='worker')], configured)
@@ -320,83 +360,6 @@ class SeatModelTest(Refusal, unittest.TestCase):
         self.refused('upgrade_not_allowed', self.reserve, 'retained', MODEL, 'a/b', 'architecture')
         # A record from before seats were bound retains only after a reset, as it did.
         self.refused('upgrade_not_allowed', self.reserve, 'retained', MODEL, MODEL)
-
-
-class ResetRequestTest(Refusal, unittest.TestCase):
-    def test_a_request_is_named_by_its_digest(self):
-        check_request_key(KEY)
-        for key in (None, 'A' * 64, 'a' * 63):
-            self.refused('reset_invalid', check_request_key, key)
-        check_request_digest(KEY, KEY)
-        failure = self.refused('reset_invalid', check_request_digest, 'b' * 64, KEY)
-        self.assertEqual(str(failure), 'Retry request changed')
-
-    def test_reason_and_plan_are_short_plain_text(self):
-        self.assertEqual(reset_text('  first\nsecond \n'), 'first\nsecond')
-        for body in (' ', 'x' * 601, 'tab\there'):
-            self.refused('reset_invalid', reset_text, body)
-        self.assertEqual(reset_text('x' * 600), 'x' * 600)
-
-    def test_only_the_scheduled_delivery_in_its_checkout_is_reset(self):
-        opened = dict(factory_run='run', planning_root='/plan')
-        check_reset_scope(opened, dict(factory_run='run'), '/plan')
-        self.refused('reset_held', check_reset_scope, opened, dict(factory_run='other'), '/plan')
-        self.refused('reset_held', check_reset_scope, opened, dict(factory_run='run'), '/elsewhere')
-
-    def test_the_last_journal_entry_with_a_blocked_handoff_is_reset(self):
-        self.assertEqual(reset_pin([1, 2]), 2)
-        self.refused('reset_held', reset_pin, [])
-        self.refused('reset_held', reset_pin, None)
-        check_reset_handoff(dict(handoff=dict(outcome_status='BLOCKED')))
-        self.refused('reset_held', check_reset_handoff, dict(handoff=dict(outcome_status='COMPLETE')))
-        self.refused('reset_held', check_reset_handoff, {})
-
-    def test_one_exhausted_objective_is_renewed(self):
-        target = dict(prerequisite='ac1', resetAvailable=True, gate='code',
-                      retry=dict(round=1, totalStalls=4), attempts=[dict(assignment='fixer-4', attempt=4)])
-        self.assertIs(reset_target([dict(prerequisite='ac2'), target], 'ac1'), target)
-        self.refused('reset_held', reset_target, [target, target], 'ac1')
-        self.refused('reset_held', reset_target, [dict(target, resetAvailable=False)], 'ac1')
-        self.refused('reset_held', reset_target, [], 'ac1')
-        self.assertEqual(list(reset_subject('ac1', target).items()), [
-            ('prerequisite', 'ac1'), ('step', 'code'), ('assignment', 'fixer-4'), ('attempt', 4),
-            ('round', 2), ('stalls', 4)])
-        target['attempts'][-1]['step'] = 'final'
-        self.assertEqual(reset_subject('ac1', target)['step'], 'final')
-
-    def test_a_request_goes_stale_when_any_bound_state_changes(self):
-        check_reset_fresh(dict(a=1, b=2, reason='r'), dict(a=1, b=2))
-        self.refused('reset_stale', check_reset_fresh, dict(a=1), dict(a=1, b=2))
-
-
-class ResetEventTest(Refusal, unittest.TestCase):
-    request = dict(prerequisite='ac1', assignment='fixer-4', attempt=4, round=2, blocked_outcome_sha256='b' * 64,
-                   ledger='c' * 64, delivery_root='/run', session='/s.jsonl', reason='r')
-    approval = dict(session='/s.jsonl', call='call-1', result='d' * 64)
-
-    def test_an_event_repeats_its_request_binding(self):
-        event = reset_event(self.request, 9, KEY, self.approval)
-        self.assertEqual(event, dict(reset_binding(self.request), disposition='reset', sequence=9,
-                                     objective_history=True, request=KEY, approval=self.approval))
-        self.assertEqual(list(reset_binding(self.request)),
-                         ['prerequisite', 'assignment', 'attempt', 'round', 'blocked_outcome_sha256'])
-        check_reset_event(event, self.request, 'c' * 64, '/run')
-
-    def test_an_event_that_differs_from_its_request_or_ledger_is_invalid(self):
-        event = reset_event(self.request, 9, KEY, self.approval)
-        self.refused('retry_invalid', check_reset_event, event, self.request, 'e' * 64, '/run')
-        self.refused('retry_invalid', check_reset_event, event, self.request, 'c' * 64, '/other')
-        self.refused('retry_invalid', check_reset_event, dict(event, round=3), self.request, 'c' * 64, '/run')
-        for approval in (None, dict(self.approval, session='/x'), dict(self.approval, call=''),
-                         dict(self.approval, result='short')):
-            self.refused('retry_invalid', check_reset_event, dict(event, approval=approval),
-                         self.request, 'c' * 64, '/run')
-
-    def test_an_applied_request_is_found_again(self):
-        event = dict(disposition='reset', request=KEY)
-        records = [item('stalled', 1), dict(disposition='reset', request='f' * 64), event]
-        self.assertIs(applied_reset(records, KEY), event)
-        self.assertIsNone(applied_reset(records[:2], KEY))
 
 
 if __name__ == '__main__':

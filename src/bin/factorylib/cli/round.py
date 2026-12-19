@@ -131,7 +131,7 @@ def create(args):
                            staged=args.scope != 'ticket', docs_required=args.gate == 'documentation')
             check_staged_scope(active, args.gate, args.scope)
         from .handoff import _round
-        latest, prior = {}, {}
+        latest, prior, superseded = {}, {}, None
         for link in brief_fields['rounds']:
             path = Path(link)
             if path.resolve() != path or not path.is_relative_to(brief.parent):
@@ -139,6 +139,11 @@ def create(args):
             decision, _, _, _ = _round(path, args.root)
             check_ordinal(latest, decision)
             record_decision(prior, frozen, link, decision)
+            if (decision.get('gate'), decision.get('scope')) == (args.gate, args.scope):
+                superseded = path, decision
+        if superseded:
+            from .retry import check_registered_preparations
+            check_registered_preparations(opened['delivery_root'], superseded[0], superseded[1].get('assignments', []))
         check_ordinal(latest, fields)
         from .binding import binding_digest, inspect_binding
         draft = args.inputs or args.review_inputs

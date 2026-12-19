@@ -5,7 +5,7 @@ approval (ADR-011), the staged proof preflight (ADR-018), the contextual route (
 of the prerequisite its reviewers are dispatched under. A command gathers them; every surface asks this.
 """
 from ...assignment import REVIEW_SEATS
-from .dispositions import rejection_route
+from .dispositions import DISPUTE_BOUND, rejection_route
 
 # What a reviewer decides now, and what belongs to a later decision, by gate.
 _NOW = {
@@ -84,19 +84,60 @@ def _rejected(facts):
             if seat.get('state') == 'accepted' and seat.get('verdict') in ('REQUEST_CHANGES', 'BLOCKED')]
 
 
+def _role(step, facts):
+    """The reviewer a dispatching step would dispatch: the contextual route's and a new round's A, or the step's own."""
+    route = facts.get('route')
+    if step['action'] == 'open_round' or (route and step['action'] == route['action']):
+        return 'contextual-a'
+    command = step.get('command') or []
+    if command[:2] == ['dispatch', 'prepare'] and len(command) > 3:
+        return command[3]
+    return None
+
+
 def _budget(candidate, facts):
-    """A dispatching action under an exhausted or halted review prerequisite becomes its escalation."""
-    retry = facts.get('retry')
-    if candidate['action'] not in _DISPATCHING or not retry:
+    """A dispatching action under its reviewer's exhausted or halted budget becomes its escalation.
+
+    Each review seat has its own budget (ADR-035): the one its latest reviewer was dispatched under. A seat whose
+    budget has spent its strategy and whose capability slot no lane can take (a continuing original reviewer takes
+    no retry model) is the owner's, as an exhausted one is.
+    """
+    if candidate['action'] not in _DISPATCHING:
         return candidate
-    prerequisite = facts['prerequisite']
+    role = _role(candidate, facts)
+    budget = (facts.get('budgets') or {}).get(role) or {}
+    retry, prerequisite = budget.get('retry'), budget.get('prerequisite')
+    if not retry:
+        return candidate
     if retry['exhausted']:
-        return _next('exhausted', 'owner', f'The review prerequisite {prerequisite} is exhausted; '
+        return _next('exhausted', 'owner', f'The review prerequisite {prerequisite} of {role} is exhausted; '
                      'block with the specific owner decision.', ['retry', 'inspect', facts['record'], prerequisite],
                      can_block=True)
+    if retry.get('staleAttempt'):
+        stale = retry['staleAttempt']
+        return _next('reconcile', 'coordinator', f"The review prerequisite {prerequisite} of {role} holds attempt "
+                     f"{stale['attempt']} of {stale['assignment']}, prepared in an earlier round, or already settled or accepted: "
+                     "reconcile its round and settle the dispatch where it is eligible (dispatch settle); a "
+                     "preparation the round never registered never launched. Then record the attempt's outcome "
+                     "(retry record) before another dispatch of the lane.",
+                     ['assignment', 'reconcile', stale['round']] if stale['round'] else ['retry', 'inspect', facts['record'],
+                                                                                         prerequisite])
+    if retry.get('seriesHeld'):
+        return _next('reconcile', 'coordinator', f'The review prerequisite {prerequisite} of {role} is halted, and its '
+                     f"contextual series cannot be walked ({retry['seriesHeld']}): reconcile the series before "
+                     'reserving or preparing another dispatch.', ['retry', 'inspect', facts['record'], prerequisite])
+    if retry['haltEquivalent'] and not retry['held'] and 'reservable' in retry and retry['reservable'] is None:
+        return _next('reconcile', 'coordinator', f'The review prerequisite {prerequisite} of {role} is halted, and its '
+                     'contextual series is held: reconcile the series before another dispatch.',
+                     ['retry', 'inspect', facts['record'], prerequisite])
+    if (retry['haltEquivalent'] and not retry['held'] and retry.get('reservable') is False
+            and retry.get('strategiesUsed')):
+        return _next('exhausted', 'owner', f'The review prerequisite {prerequisite} of {role} has spent its strategy, '
+                     'and its capability slot cannot reach the continuing original reviewer; block with the specific '
+                     'owner decision.', ['retry', 'inspect', facts['record'], prerequisite], can_block=True)
     if retry['haltEquivalent'] and not retry['held']:
-        return _next('retry', 'coordinator', f'The review prerequisite {prerequisite} is halted; reserve one of '
-                     f"{', '.join(retry['actions'])} with retry record before another reviewer dispatch.",
+        return _next('retry', 'coordinator', f'The review prerequisite {prerequisite} of {role} is halted; reserve one '
+                     f"of {', '.join(retry['actions'])} with retry record before another {role} dispatch.",
                      ['retry', 'inspect', facts['record'], prerequisite])
     return candidate
 
@@ -106,18 +147,20 @@ def review_status(facts):
 
     facts: record, round (its path), number, gate, scope, mode, binding; seats, each required role's latest
     assignment with its state and accepted verdict; approval (approved, failure); preflight (ready,
-    findings, or error); prerequisite, the review prerequisite of its reviewers, and retry, its budget;
+    findings, or error); prerequisite and retry, the latest reviewer's budget, and budgets, each required review
+    seat's own {prerequisite, retry} (ADR-035);
     route, the contextual recommendation for this round; rejection, rejection_route's answer for its
     current rejection (ADR-017); effects_unknown. Returns the facts with next = {action, actor, canBlock, reason, command}.
     """
     record, link = facts['record'], facts['round']
-    retry = facts.get('retry')
-    prerequisite = facts.get('prerequisite')
+    budgets = facts.get('budgets') or {}
+    unknown = [budget for _, budget in sorted(budgets.items()) if budget['retry'] and budget['retry']['unknown']]
     pending = [role for role, seat in sorted(facts['seats'].items()) if seat.get('state') in ('prepared', 'active', 'submitted')]
     if facts.get('effects_unknown'):
         step = _next('hold', 'coordinator', 'An unknown external effect holds every review launch: reconcile it. '
                      'The ticket may stop meanwhile.', ['hold', 'inspect', record], can_block=True)
-    elif retry and retry['unknown']:
+    elif unknown:
+        prerequisite = unknown[0]['prerequisite']
         step = _next('reconcile', 'coordinator', f'The review prerequisite {prerequisite} has an ambiguous attempt.',
                      ['retry', 'inspect', record, prerequisite])
     elif _rejected(facts):
@@ -143,7 +186,8 @@ def review_status(facts):
     elif _missing(facts):
         roles = _missing(facts)
         step = _next('prepare', 'coordinator', f"Prepare {', '.join(roles)} on this round.",
-                     ['dispatch', 'prepare', link, roles[0], '--prerequisite', prerequisite or 'PREREQUISITE',
+                     ['dispatch', 'prepare', link, roles[0], '--prerequisite',
+                      budgets.get(roles[0], {}).get('prerequisite') or 'PREREQUISITE',
                       '--assignment', 'ASSIGNMENT', '--attempt', 'ATTEMPT', '--writer', 'WRITER', '--body', 'BODY'])
     elif pending:
         seats = facts['seats']
@@ -161,4 +205,10 @@ def review_status(facts):
         failure = facts['approval'].get('failure') or {}
         step = _next('reconcile', 'coordinator', f"The round is not approved: {failure.get('message', 'unknown')}",
                      ['review', 'check', link, '--binding', facts['binding']])
+    held = step['action'] == 'hold' and (facts.get('route') or {}).get('cause') == 'dispute_bound'
+    if facts.get('disputeBound') and (step['action'] in _DISPATCHING + ('launch',) or held):
+        # ADR-017: no reviewer is admitted on a binding whose disputes reached the bound (admit_review), whichever seat
+        # rejects now and on any round of it, and no prepared one launches (dispatch reserve): the owner adjudicates;
+        # a corrected binding is another key.
+        step = rejection_route(None, dict(record=record, round=link, roles=[], disputes=DISPUTE_BOUND))
     return dict(facts, rejected=_rejected(facts), next=_budget(step, facts))

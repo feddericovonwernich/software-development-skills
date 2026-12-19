@@ -105,5 +105,5 @@ The shipped map puts seats on Claude Code, so the OMP-only scenarios (ADR-032) r
 
 These predate seat binding or follow from it, and are left to a later decision:
 
-- A capability reservation for Reviewer A's seat cannot reach a live contextual reviewer: its continuation is refused (`model_mismatch`), and a fresh writer is held while the original can continue. The reservation stays pending for that attempt; settle it through a dispatch that can take it, or ask the owner. Withdrawing a reservation, or letting a continuation keep a retry model it was launched with, is not part of this decision.
+- A capability reservation for Reviewer A's seat cannot reach a live contextual reviewer. Superseded by [ADR-035](ADR-035-each-review-seat-has-its-own-retry-budget.md): each review seat has its own budget, a reservation never names a continuing contextual reviewer's seat, and a continuation takes no retry model.
 - `objective inspect` does not know which seat a pending reservation is bound to: it may suggest preparing a role whose seat the reservation does not reach. `dispatch prepare` then refuses with `retry_held` and names the reserved seat; `retry inspect` shows the pending attempt.

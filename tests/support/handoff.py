@@ -36,7 +36,7 @@ class HandoffFixture(unittest.TestCase):
         return entry
 
     def publish(self, round_file, role, evidence, *, attempt=1, writer=None, verdict='APPROVED', accept=True,
-                reason=None, reserve=False, prerequisite='ac1'):
+                reason=None, reserve=False, prerequisite=None):
         writer = writer or f'worker-{role}'
         assignment = f'{role}-{attempt}'
         body = self.root / 'body.md'
@@ -58,6 +58,7 @@ class HandoffFixture(unittest.TestCase):
                     product.write_bytes(before if before != candidate else b'No count yet\n')
                 else:
                     candidate = f'Definite AC1 count for {Path(round_file).parent.name}/{assignment} from {writer}\n'.encode()
+        prerequisite = prerequisite or rounds.default_prerequisite(round_file, role)
         prepared = self.factory('dispatch', 'prepare', round_file, role, '--assignment', assignment,
                                 '--attempt', str(attempt), '--writer', writer, '--body', body,
                                 '--prerequisite', prerequisite)
@@ -85,7 +86,11 @@ class HandoffFixture(unittest.TestCase):
     def approve_round(self, round_file, evidence, **options):
         round_file = Path(round_file)
         reviewers = ('independent',) if metadata(round_file)['mode'] == 'light' else ('contextual-a', 'fresh-b')
-        return {role: self.publish(round_file, role, evidence, **options) for role in reviewers}
+        def own(role):
+            # Each review seat has its own retry budget (ADR-035): B's named prerequisite gets a -b suffix.
+            given = options.get('prerequisite')
+            return dict(options, prerequisite=f'{given}-b') if given and role == 'fresh-b' else options
+        return {role: self.publish(round_file, role, evidence, **own(role)) for role in reviewers}
 
     def bound_review(self, gate, scope, number, mode, inputs, originals, *, checklist=False, violation=None):
         manifest = self.delivery / f'{gate}-{scope}-{number}.json'
