@@ -101,8 +101,9 @@ class ReviewTest(ReviewFixture):
             self.factory('retry', 'record', self.record, 'review-b', '--assignment', f'b-{n}', '--attempt', str(n),
                          '--disposition', 'stalled')
         self.assertTrue(self._status()['budgets']['fresh-b']['retry']['haltEquivalent'])
-        # A cannot move to B's budget; its own admits its continuation.
-        self._continuation('review-again', 1, 'review-b', status=1, violation='prerequisite_shared')
+        # A cannot move to B's budget, nor to a new one; its own admits its continuation.
+        self._continuation('review-again', 1, 'review-b', status=1, violation='prerequisite_switched')
+        self._continuation('review-again', 1, 'review-2', status=1, violation='prerequisite_switched')
         self.current = self._continuation('review-again', 1)
         self.resolve('continue')
 
@@ -187,7 +188,7 @@ class ReviewTest(ReviewFixture):
                      '--disposition', 'resolved', '--actual-model', opus, '--reason', 'Verdict accepted')
         self._retry('review-again', 1, 'strategy', '--reason', 'Re-review in a new turn', '--expected', 'A verdict')
         self.current = self._continuation('review-again', 1)
-        # On the same binding, another attempt cannot move to a new budget (astra round 5).
+        # Another attempt cannot move to a new budget (astra round 5).
         self._continuation('review-later', 2, 'review-q', status=1, violation='prerequisite_switched')
         self.assertNotIn('model', self.factory('dispatch', 'inspect', self.current['dispatch']))
         self.resolve('continue')

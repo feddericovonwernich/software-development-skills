@@ -63,7 +63,7 @@ def _rejection(opened, brief, fields):
         return None
     link, ledger = reviewed[-1]
     seats = {role: seat(link, item) for role, item in latest_seats(ledger['assignments']).items() if role in REVIEWERS}
-    return route(opened, brief, link, ledger, rounds, seats, lane_prerequisites(root, rounds, ledger, REVIEWERS))[1]
+    return route(opened, brief, link, ledger, rounds, seats, lane_prerequisites(rounds, REVIEWERS))[1]
 
 
 def _objective(opened, brief, fields):

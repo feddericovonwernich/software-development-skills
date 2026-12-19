@@ -49,6 +49,17 @@ class ReservableSeatsTest(unittest.TestCase):
             with self.subTest(pending=pending), patch.object(retry, 'project', return_value=dict(pending=pending)):
                 self.assertEqual(retry.reserved_seat(None, 'p'), seat)
 
+    def test_a_key_every_lane_left_is_reported_superseded(self):
+        # astra rounds 6 and 7: a legacy key whose lane moved on offers no strategy or capability step.
+        rows = [dict(gate='code', scope='ticket', role='fresh-b', prerequisite=key, assignment=f'b-{n}', attempt=n,
+                     accepted=False) for n, key in ((1, 'p'), (2, 'q'))]
+        state = dict(prerequisite='p', actions=['repair', 'ask', 'narrow', 'replace', 'upgrade'])
+        args = type('Args', (), dict(record='r', root='.', prerequisite='p'))
+        with patch.object(retry, 'project', return_value=state), patch.object(retry, '_root', return_value=None), \
+                patch.object(retry, 'layout', return_value={}), patch.object(retry, 'registrations', return_value=rows):
+            result = retry.inspect(args)
+        self.assertEqual((result['superseded'], result['lanes'], result['actions']), (True, [], ['repair', 'ask']))
+
 
 if __name__ == '__main__':
     unittest.main()

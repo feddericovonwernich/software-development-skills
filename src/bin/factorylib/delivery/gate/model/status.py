@@ -5,7 +5,7 @@ approval (ADR-011), the staged proof preflight (ADR-018), the contextual route (
 of the prerequisite its reviewers are dispatched under. A command gathers them; every surface asks this.
 """
 from ...assignment import REVIEW_SEATS
-from .dispositions import rejection_route
+from .dispositions import DISPUTE_BOUND, rejection_route
 
 # What a reviewer decides now, and what belongs to a later decision, by gate.
 _NOW = {
@@ -113,6 +113,10 @@ def _budget(candidate, facts):
         return _next('exhausted', 'owner', f'The review prerequisite {prerequisite} of {role} is exhausted; '
                      'block with the specific owner decision.', ['retry', 'inspect', facts['record'], prerequisite],
                      can_block=True)
+    if retry.get('staleAttempt'):
+        return _next('reconcile', 'coordinator', f'The review prerequisite {prerequisite} of {role} holds an attempt '
+                     'prepared in an earlier round: settle it before another dispatch of the lane.',
+                     ['dispatch', 'inspect', retry['staleAttempt']])
     if retry['haltEquivalent'] and not retry['held'] and 'reservable' in retry and retry['reservable'] is None:
         return _next('reconcile', 'coordinator', f'The review prerequisite {prerequisite} of {role} is halted, and its '
                      'contextual series is held: reconcile the series before another dispatch.',
@@ -150,6 +154,9 @@ def review_status(facts):
         prerequisite = unknown[0]['prerequisite']
         step = _next('reconcile', 'coordinator', f'The review prerequisite {prerequisite} has an ambiguous attempt.',
                      ['retry', 'inspect', record, prerequisite])
+    elif facts.get('disputeBound') and not _rejected(facts):
+        # ADR-017: a new round on a binding whose disputes reached the bound is still the owner's to adjudicate.
+        step = rejection_route(None, dict(record=record, round=link, roles=[], disputes=DISPUTE_BOUND))
     elif _rejected(facts):
         # ADR-017: the route of the current rejection; without its facts, an untriaged one.
         step = facts.get('rejection') or rejection_route(None, dict(record=record, round=link, roles=_rejected(facts),

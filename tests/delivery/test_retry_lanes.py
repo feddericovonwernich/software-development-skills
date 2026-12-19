@@ -35,12 +35,12 @@ class ReviewBudgetTest(Refusal, unittest.TestCase):
     """ADR-035: each review lane, one reviewer role of one gate decision, has its own retry budget."""
 
     @staticmethod
-    def rows(*lanes, binding='x'):
-        return [dict(gate=gate, scope=scope, role=role, prerequisite=prerequisite, binding=binding)
+    def rows(*lanes):
+        return [dict(gate=gate, scope=scope, role=role, prerequisite=prerequisite)
                 for gate, scope, role, prerequisite in lanes]
 
     def check(self, lane, prerequisite, rows, **options):
-        return check_review_budget(lane, prerequisite, rows, seat_of, **{'binding': 'x', **options})
+        return check_review_budget(lane, prerequisite, rows, seat_of, **options)
 
     def test_a_review_prerequisite_governs_one_lane(self):
         A, B = ('code', 'slice-01', 'contextual-a'), ('code', 'slice-01', 'fresh-b')
@@ -55,33 +55,16 @@ class ReviewBudgetTest(Refusal, unittest.TestCase):
         # Producers share among themselves as before.
         self.check(('code', 'slice-01', 'fixer'), 'c', self.rows(('code', 'slice-01', 'author', 'c')))
 
-    def test_a_review_lane_keeps_its_prerequisite_while_it_reviews_the_same_binding(self):
+    def test_a_review_lane_keeps_its_prerequisite_for_the_decision(self):
         A = ('code', 'slice-01', 'contextual-a')
-        # Changing the prerequisite would leave the lane's own halt (astra round 5).
+        # Changing the prerequisite would leave the lane's own halt (astra round 5); an exhausted lane is the owner's.
         failure = self.refused('prerequisite_switched', self.check, A, 'a-2', self.rows((*A, 'a')))
         self.assertIn('ask the owner', str(failure))
         # A legacy lane that changed prerequisite keeps its latest.
         self.check(A, 'a-2', self.rows((*A, 'a'), (*A, 'a-2')))
         self.refused('prerequisite_switched', self.check, A, 'a', self.rows((*A, 'a'), (*A, 'a-2')))
-        # A corrected artifact is a new obligation: its binding may start a new budget (opus round 6).
-        self.check(A, 'a-2', self.rows((*A, 'a')), binding='y')
-        # But never one another lane governs.
-        self.refused('prerequisite_shared', self.check, A, 'b', self.rows((*A, 'a'), ('code', 'slice-01', 'fresh-b', 'b')),
-                     binding='y')
-
-    def test_a_binding_keeps_its_own_budget_and_a_pending_attempt_is_spent_first(self):
-        B = ('code', 'slice-01', 'fresh-b')
-        x_then_y = self.rows((*B, 'p')) + self.rows((*B, 'q'), binding='y')
-        # Returning to binding x keeps x's budget, whatever y used (astra round 7).
-        self.refused('prerequisite_switched', self.check, B, 'r', x_then_y)
-        self.check(B, 'p', x_then_y)
-        self.check(B, 'q', x_then_y, binding='y')
-        # A new binding starts a budget of its own only once the lane's pending attempt is spent where it is held.
-        rows = self.rows((*B, 'p'))
-        failure = self.refused('prerequisite_switched', self.check, B, 'q', rows, binding='y', pending=lambda key: key == 'p')
-        self.assertIn('settle its pending attempt', str(failure))
-        self.check(B, 'p', rows, binding='y', pending=lambda key: key == 'p')
-        self.check(B, 'q', rows, binding='y', pending=lambda key: False)
+        # Another decision's lane of the same role is another lane.
+        self.check(('code', 'slice-02', 'contextual-a'), 'a-3', self.rows((*A, 'a')))
 
     def test_a_prerequisite_shared_before_the_rule_keeps_its_lanes(self):
         A, B = ('code', 'slice-01', 'contextual-a'), ('code', 'slice-01', 'fresh-b')
@@ -96,7 +79,7 @@ class ReviewBudgetTest(Refusal, unittest.TestCase):
 
     def test_a_reservation_from_before_the_rule_is_prepared_where_it_was_reserved(self):
         # Main reserved B's seat on A's prerequisite before B was dispatched (astra round 6), or while B ran under
-        # another on the same binding (astra round 7).
+        # another (astra round 7).
         A, B = ('architecture', 'ticket', 'contextual-a'), ('architecture', 'ticket', 'fresh-b')
         for rows in (self.rows((*A, 'p')), self.rows((*A, 'p'), (*B, 'q'))):
             with self.subTest(rows=rows):

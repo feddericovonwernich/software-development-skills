@@ -135,6 +135,9 @@ class ReviewStatusModelTest(unittest.TestCase):
         self.assertEqual(review_status(self.facts(dict(spent, reservable=True), route=route))['next']['action'], 'retry')
         # Before the strategy is spent, the strategy is still the coordinator's step.
         self.assertEqual(review_status(self.facts(dict(spent, strategiesUsed=0), route=route))['next']['action'], 'retry')
+        # An attempt held from an earlier round is settled before either (opus round 8).
+        stale = review_status(self.facts(dict(spent, staleAttempt='round-02/review/dispatch.md'), route=route))['next']
+        self.assertEqual((stale['action'], stale['command']), ('reconcile', ['dispatch', 'inspect', 'round-02/review/dispatch.md']))
         # A held series is reconciled before either.
         held = review_status(self.facts(dict(spent, reservable=None), route=route))['next']
         self.assertEqual((held['action'], held['canBlock']), ('reconcile', False))

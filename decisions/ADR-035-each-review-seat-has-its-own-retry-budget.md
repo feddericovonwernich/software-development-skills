@@ -31,13 +31,14 @@ Options considered:
 
 ## Decision
 
-**C, chosen by the owner, kept per review lane:** a review lane is one reviewer role of one gate decision (gate, scope, role). Separating only the two seats of a decision was not enough in review: a lane could change prerequisite to leave its own halt, and a prerequisite shared with another decision's lane offered a slot that lane could not spend.
+**C, chosen by the owner, kept per review lane:** a review lane is one reviewer role of one gate decision (gate, scope, role). Separating only the two seats of a decision was not enough in review: a lane could change prerequisite to leave its own halt, and a prerequisite shared with another decision's lane offered a slot that lane could not spend. Letting a corrected artifact's binding start a new budget was tried in rounds 7 and 8. Each round found new ways for a lane to move between budgets and leave state behind. The owner chose the strict rule instead: one budget per lane for the whole decision.
 
 - `dispatch prepare` (`delivery/retry/lanes.check_review_budget`) refuses, before anything is created:
   - a review lane under a prerequisite that governs another lane, producer or reviewer, and a producer under one that governs a review lane (`prerequisite_shared`);
-  - a review lane under a prerequisite other than its budget on the binding (`prerequisite_switched`).
-- A lane's budget on a binding (`binding_prerequisite`) is the prerequisite it was last dispatched under on that binding. An exhausted lane on that binding is the owner's decision, and returning to it later keeps its budget. A corrected artifact is a new obligation: its binding carries no budget over and may start a new one, once the lane's pending attempt is prepared or settled where it is held. Admission and `objective inspect` (`budgets`, and the rereview command) both ask it.
-- A prerequisite a review lane has left (`current_lanes`, its latest registration) governs it no more. It offers no seat for that lane. Once it governs no lane, `retry inspect` reports it `superseded`, without the strategy or capability actions, and `retry record` refuses a new reservation there (`retry_superseded`).
+  - a review lane under a prerequisite other than the one it was last dispatched under in the decision (`prerequisite_switched`).
+- A lane's budget is its latest registration's prerequisite, for every round and binding of the decision. Admission and `objective inspect` (`budgets`, the rereview command and the verification route) read the same registrations. An exhausted lane is the owner's decision for the whole decision, a corrected artifact included.
+- A legacy prerequisite a review lane has left (`current_lanes`) governs it no more. It offers no seat for that lane. Once it governs no lane, `retry inspect` reports it `superseded`, without the strategy or capability actions, and `retry record` refuses a new reservation there (`retry_superseded`).
+- An attempt held by a lane's budget but prepared in an earlier round is reported by `objective inspect` (`staleAttempt`, `next` = `reconcile` on that dispatch): it is settled before the lane's next dispatch, which its budget would refuse.
 - Cutover, for ledgers written before this rule:
   - a prerequisite that already governs the lane keeps it, with the shared budget;
   - it keeps the producers of a gate and scope it already governs, so their objective keeps its repair roles;
@@ -49,14 +50,14 @@ Options considered:
 - Every preparation records its route (`continuation: true|false`). An interrupted preparation resumes only on that route (`retry_held` otherwise); a capability preparation stays a fresh session, because replay keeps the reservation's kind.
 - One answer decides whether a capability reservation can reach a lane (`cli/retry.lane_reservable`): any lane but a contextual reviewer whose original continues; unknown while its series is held. For a seat, any lane that can take the slot admits it; otherwise an unknown one holds (`review_held`), and otherwise it is refused (`upgrade_not_allowed`). `retry inspect` (`reservableSeats`, `heldSeats`), `objective inspect` (each budget's `reservable`, and the latest reviewer's `retry`) and `retry record --disposition upgraded|retained` all ask it, and the inspections drop `upgrade` and `retain` from `actions` where the slot cannot be spent.
 - When A's budget has spent its strategy and its capability slot cannot reach the continuing original, `objective inspect` reports `exhausted` for the owner (`canBlock`), as for an exhausted budget. While the series is held, it reports `reconcile` instead, and the inspection still answers.
-- A rejection comes after the disputes of earlier rounds and of its own seat's earlier attempts; its peer's verdict in the same round is concurrent (`prior_disputes`). It is bound by them only while it has no new judgment (`open_disputes`). Admission (`dispute_bound`) and the review status ask the same question per rejection.
+- A rejection comes after the disputes of earlier rounds and of its own seat's earlier attempts; its peer's verdict in the same round is concurrent (`prior_disputes`). It is bound by them only while it has no new judgment (`open_disputes`). Admission (`dispute_bound`) and the review status ask the same question per rejection, and the status asks it for the decision even on a new round without a verdict (`disputeBound`, `adjudicate`).
 
 ## Consequences
 
 - B's stalls never halt A, and the reverse. A failing continuation spends its own budget: two stalls, the strategy, then the owner.
 - Every full review needs two review prerequisites per decision, and each decision its own. Gates, guides and the verifier's scenarios name one per lane; a lane that reuses another's, or changes its own, is refused before anything is created.
 - Deliveries started before this rule keep their shared review prerequisites, and with them the shared budget and its dead end, until their decisions close; the owner path is their exit.
-- An exhausted review lane is not renewed on the same binding: the owner-approved reset still covers only implementation objectives.
+- An exhausted review lane is never renewed in this delivery: the owner-approved reset still covers only implementation objectives, and extending it to review lanes is a follow-up. Before ADR-035, a coordinator could carry on under a new review prerequisite without the owner; that path is closed.
 - A reviewer started on a retained or upgraded model continues on it, and its continuation names no model.
 - `retry record` and `objective inspect` for a contextual lane observe the original's runtime, as `review resolve` does.
 - `objective inspect` still does not know which seat a pending reservation is bound to (ADR-034, second known limit).

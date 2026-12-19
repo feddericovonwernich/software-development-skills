@@ -214,6 +214,9 @@ class FindingDispositionTest(_Reviews):
         same = json.loads(Path(metadata(self.review)['manifest']).read_bytes())
         originals = [self.delivery / item['path'] for item in same.pop('producers')]
         following = self.bound_review('architecture', 'ticket', 4, 'full', same, originals)
+        # The unchanged successor has no verdict yet, and is still the owner's to adjudicate (astra round 8).
+        step = self.status()['next']
+        self.assertEqual((step['action'], step['actor'], step['canBlock']), ('adjudicate', 'owner', True))
         self.factory('dispatch', 'prepare', following, 'fresh-b', '--assignment', 'fresh-b-4', '--attempt', '1',
                      '--writer', 'reader-four', '--body', self.body, '--prerequisite', REVIEW_B,
                      status=1, violation='dispute_bound')
@@ -225,6 +228,8 @@ class FindingDispositionTest(_Reviews):
                                 (self.review.parent / 'evidence/corrected.md').relative_to(self.delivery))
         changed = dict(same, technical_artifact=captured['path'], artifact=[{k: captured[k] for k in ('path', 'sha256')}])
         fixed = self.bound_review('architecture', 'ticket', 5, 'full', changed, originals)
+        # The corrected binding is prepared as usual.
+        self.assertEqual(self.status()['next']['action'], 'prepare')
         self.factory('dispatch', 'prepare', fixed, 'fresh-b', '--assignment', 'fresh-b-5', '--attempt', '1',
                      '--writer', 'reader-five', '--body', self.body, '--prerequisite', REVIEW_B)
 
@@ -268,9 +273,9 @@ class FindingDispositionTest(_Reviews):
         self.assertEqual(step['command'][step['command'].index('--prerequisite') + 1], REVIEW_B)
         self.factory(*step['command'], '--assignment', 'fresh-b-2', '--writer', 'reader-two', '--body', self.body)
 
-    def test_an_exhausted_lane_waits_for_the_owner_and_a_corrected_artifact_starts_a_new_budget(self):
-        # Opus round 6: B's lane spends its budget on this binding. Neither its own prerequisite nor a new one admits
-        # another B on it; the owner decides. A corrected artifact, a new binding, may start a new budget.
+    def test_an_exhausted_lane_is_the_owners_for_the_whole_decision(self):
+        # B's lane spends its budget. Neither its own prerequisite nor a new one admits another B, on this binding or
+        # a corrected one: the owner decides (ADR-035).
         self.exhaust(self.review, 'fresh-b', REVIEW_B, 'reader')
         self.publish(self.review, 'contextual-a', self.evidence, prerequisite=REVIEW)
         step = self.status()['next']
@@ -287,19 +292,39 @@ class FindingDispositionTest(_Reviews):
                                 (self.review.parent / 'evidence/corrected.md').relative_to(self.delivery))
         changed = dict(same, technical_artifact=captured['path'], artifact=[{k: captured[k] for k in ('path', 'sha256')}])
         fixed = self.bound_review('architecture', 'ticket', 4, 'full', changed, originals)
-        # Status agrees: no budget is carried over to the new binding, so B is prepared, not escalated (opus round 7).
         self.publish(fixed, 'contextual-a', self.evidence, attempt=2, prerequisite=REVIEW)
         status, = [item for item in self.factory('objective', 'inspect', self.record)['reviews']
                    if item['round'] == str(fixed)]
-        self.assertEqual(status['budgets']['fresh-b'], dict(prerequisite=None, retry=None))
-        self.assertEqual((status['next']['action'], status['next']['command'][3]), ('prepare', 'fresh-b'))
+        # Status and admission agree on the corrected binding too.
+        self.assertEqual(status['budgets']['fresh-b']['prerequisite'], REVIEW_B)
+        self.assertEqual((status['next']['action'], status['next']['actor']), ('exhausted', 'owner'))
         self.factory('dispatch', 'prepare', fixed, 'fresh-b', '--assignment', 'reader-new', '--attempt', '1',
-                     '--writer', 'reader-new', '--body', self.body, '--prerequisite', f'{REVIEW_B}-2')
-        # The old key governs no lane now: it offers no strategy, and records none (astra round 7).
-        old = self.factory('retry', 'inspect', self.record, REVIEW_B)
-        self.assertEqual((old['superseded'], old['lanes']), (True, []))
-        self.assertFalse({'narrow', 'replace', 'upgrade', 'retain'} & set(old['actions']))
-        self.retry(REVIEW_B, 'reader-10', 10, 'strategy', *STRATEGY, status=1, violation='retry_superseded')
+                     '--writer', 'reader-new', '--body', self.body, '--prerequisite', f'{REVIEW_B}-2',
+                     status=1, violation='prerequisite_switched')
+
+    def test_an_attempt_prepared_in_an_earlier_round_is_settled_first(self):
+        # Opus round 8: B's strategy is prepared on round 3 and never launched; a corrected round 4 must not offer a
+        # preparation its own budget refuses, but the attempt to settle.
+        for number in (1, 2):
+            self.spend(self.review, 'fresh-b', REVIEW_B, 'reader', number)
+            self.retry(REVIEW_B, f'reader-{number}', number, 'stalled')
+        self.retry(REVIEW_B, 'reader-3', 3, 'strategy', *STRATEGY)
+        earlier = self.factory('dispatch', 'prepare', self.review, 'fresh-b', '--assignment', 'reader-3', '--attempt',
+                               '3', '--writer', 'reader-writer', '--body', self.body, '--prerequisite', REVIEW_B)
+        self.publish(self.review, 'contextual-a', self.evidence, prerequisite=REVIEW)
+        same = json.loads(Path(metadata(self.review)['manifest']).read_bytes())
+        originals = [self.delivery / item['path'] for item in same.pop('producers')]
+        corrected = self.root / 'corrected.md'
+        corrected.write_text('AC1: return a zero count when the input has no records.\n')
+        captured = self.factory('evidence', 'capture', self.record, corrected,
+                                (self.review.parent / 'evidence/corrected.md').relative_to(self.delivery))
+        changed = dict(same, technical_artifact=captured['path'], artifact=[{k: captured[k] for k in ('path', 'sha256')}])
+        fixed = self.bound_review('architecture', 'ticket', 4, 'full', changed, originals)
+        self.publish(fixed, 'contextual-a', self.evidence, attempt=2, prerequisite=REVIEW)
+        status, = [item for item in self.factory('objective', 'inspect', self.record)['reviews']
+                   if item['round'] == str(fixed)]
+        self.assertEqual((status['next']['action'], status['next']['command']),
+                         ('reconcile', ['dispatch', 'inspect', earlier['dispatch']]))
 
     def _judged_repeat(self, first):
         # A1 disputed, A2 rejects again and is judged a defect; B1 still awaits its judgment. Admission and status

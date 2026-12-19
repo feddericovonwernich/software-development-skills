@@ -129,7 +129,7 @@ def registrations(opened, *, prerequisite=None, assignment=None):
             if assignment is not None and (item["assignment"], item["attempt"]) != assignment:
                 continue
             rows.append(dict(gate=fields["gate"], scope=fields["scope"], round=fields["round"], mode=fields.get("mode"),
-                             role=item["role"], binding=fields.get("binding"),
+                             role=item["role"],
                              assignment=item["assignment"], attempt=item["attempt"],
                              prerequisite=item.get("prerequisite"), accepted=bool(item.get("outcome_sha256"))))
     return rows
