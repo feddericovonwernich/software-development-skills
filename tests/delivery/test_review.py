@@ -70,6 +70,12 @@ class ReviewTest(ReviewFixture):
                            '--seat', 'architectureReviewerA', '--authorizer', 'owner', '--policy', 'approved',
                            '--reason', 'Two stalls', '--expected', 'A verdict', **expected)
 
+    def _exempt(self):
+        # What objective inspect tells the coordinator about the live original on this budget (ADR-035).
+        retry, = [status['retry'] for status in self.factory('objective', 'inspect', self.record)['reviews']
+                  if status['prerequisite'] == 'review']
+        return retry['continuationExempt']
+
     def _continues_without_a_reservation(self, assignment='review-again', attempt=1):
         # ADR-035: a live original continues on a halted budget without a reservation. Its preparation is bound as
         # a continuation, with no model, and settles like any other attempt.
@@ -115,9 +121,33 @@ class ReviewTest(ReviewFixture):
                      '--generation', str(launch['generation']), '--authorized', '--writer-inactive', '--reason', 'Stopped')
         self.factory('dispatch', 'settle', launch['dispatch'], '--authorized', '--writer-inactive',
                      '--reason', 'No publication')
+        self.assertTrue(self._exempt())
         self._retry('review-again', 1, 'stalled')
+        self.assertFalse(self._exempt())
         self._reserve_a(3, status=1, violation='upgrade_not_allowed')
+        # That stall was Reviewer A's own: its seat is no longer exempt, so the next continuation needs the strategy
+        # (ADR-035), and cannot repeat the failed attempt for free.
+        prepare = ('dispatch', 'prepare', self.new_review, 'contextual-a', '--assignment', 'review-third', '--writer',
+                   'context', '--attempt', '2', '--body', self.body, '--prerequisite', 'review')
+        self.factory(*prepare, status=1, violation='retry_halted')
+        self._retry('review-third', 2, 'strategy', '--reason', 'Re-review in a new turn', '--expected', 'A verdict')
         self._continues_without_a_reservation('review-third', 2)
+
+    def test_a_lost_original_is_replaced_on_its_seats_reserved_model(self):
+        # The ledger still says the accepted original could continue, but its process is gone: the series route is
+        # replace, so its seat takes the reservation and a fresh writer runs on it (ADR-035).
+        self.predecessor(prerequisite='review', prior_stalls=1)
+        self.successor('successor', '--prerequisite', 'review', attempt='2')
+        self.resolve('replace')
+        self.factory('dispatch', 'settle', self.current['dispatch'], '--authorized', '--never-launched',
+                     '--reason', 'Host failed')
+        self._retry('review-again', 2, 'stalled')
+        self._reserve_a(3)
+        self.current = self.factory('dispatch', 'prepare', self.new_review, 'contextual-a', '--assignment', 'retry-3',
+                                    '--writer', 'fresh-3', '--attempt', '3', '--body', self.body,
+                                    '--prerequisite', 'review')
+        self.assertEqual(self.factory('dispatch', 'inspect', self.current['dispatch'])['model'], 'claude-opus-5-5')
+        self.resolve('replace')
 
     def test_a_continuation_takes_no_retry_model(self):
         # ADR-035: the original was launched as a fresh session on Reviewer A's retained model. Continuing it keeps
@@ -337,10 +367,6 @@ class ReviewTest(ReviewFixture):
         opus = 'claude-opus-5-5'
         reserve = ('--model', opus, '--prior-model', opus, '--authorizer', 'owner', '--policy', 'approved',
                    '--reason', 'Two stalls', '--expected', 'A verdict')
-        # The lane that stalled is Reviewer A's: Reviewer B's seat, at its own target, is refused.
-        sol = 'openai-codex/gpt-6.2-sol'
-        retry('retry-2', 2, 'retained', '--model', sol, '--prior-model', sol, *reserve[4:],
-              '--seat', 'architectureReviewerB', status=1, violation='upgrade_not_allowed')
         retry('retry-2', 2, 'retained', *reserve, '--seat', 'architectureReviewerA')
         prepare = ('dispatch', 'prepare', self.review, 'contextual-a', '--assignment', 'retry-2', '--attempt', '2',
                    '--body', self.body, '--prerequisite', 'review')

@@ -29,15 +29,19 @@ def continues(opened, brief, target, *, active=False):
 
 
 def original_continues(opened, brief, gate, scope):
-    """Whether the original contextual reviewer of the (gate, scope) series can continue: its next assignment is a
-    continuation, never a fresh session (ADR-035). The ledger alone decides it, as at preparation."""
+    """Whether the original contextual reviewer of the (gate, scope) series continues: the route review resolve
+    would take for its next assignment, from the ledger and the original's runtime (ADR-035). A lost or retired
+    original is replaced by a fresh session; an unreconciled one is held."""
+    from ._review_recovery import _series
     target = dict(run=opened['run'], ticket=opened['ticket'], gate=gate, scope=scope, round=float('inf'),
                   attempt=float('inf'), dispatch=None)
     try:
-        ledger = _facts(series_facts(opened, target, _assignments(opened, brief, target)))
+        route = _series(opened, target, _assignments(opened, brief, target))
     except (Failure, *_INVALID) as exc:
         raise Failure('review_held', f'Reconcile the contextual series before reserving: {exc}') from exc
-    return bool(ledger and ledger['continuable'])
+    if route['action'] == 'hold':
+        raise Failure('review_held', f"Reconcile the contextual series before reserving: {route['reason']}")
+    return route['action'] in ('continue', 'wait')
 
 
 def admit_preparation(opened, brief, fields, args):

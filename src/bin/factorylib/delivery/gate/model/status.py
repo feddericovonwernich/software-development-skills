@@ -85,9 +85,16 @@ def _rejected(facts):
 
 
 def _budget(candidate, facts):
-    """A dispatching action under an exhausted or halted review prerequisite becomes its escalation."""
+    """A dispatching action under an exhausted or halted review prerequisite becomes its escalation.
+
+    A continuation of the live original reviewer is not a retry while its seat has not stalled in this round: it is
+    prepared without a reservation (ADR-035), so its route stands.
+    """
     retry = facts.get('retry')
     if candidate['action'] not in _DISPATCHING or not retry:
+        return candidate
+    route = facts.get('route')
+    if route and route.get('writer') and candidate['action'] == route['action'] and retry.get('continuationExempt'):
         return candidate
     prerequisite = facts['prerequisite']
     if retry['exhausted']:

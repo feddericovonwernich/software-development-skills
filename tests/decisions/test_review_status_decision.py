@@ -104,3 +104,21 @@ class ReviewStatusModelTest(unittest.TestCase):
         self.assertEqual(review_status(self.facts())['next']['action'], 'prepare')
         held = review_status(self.facts(effects_unknown=True))['next']
         self.assertEqual((held['action'], held['canBlock']), ('hold', True))
+
+    def test_a_continuation_whose_seat_did_not_stall_keeps_its_route_on_a_halted_budget(self):
+        # ADR-035: preparation admits the live original without a reservation while its seat has not stalled in
+        # this round, so the status keeps its route, halted or exhausted; a fresh-session route still escalates.
+        route = dict(round='round.md', action='prepare', canBlock=False, attempt=2, writer='context',
+                     excludeWriters=[], reason='Verified the settled contextual session.')
+        for exhausted in (False, True):
+            retry = dict(exhausted=exhausted, haltEquivalent=True, held=False, unknown=False,
+                         actions=['ask', 'exhausted'] if exhausted else ['repair', 'ask', 'upgrade'],
+                         continuationExempt=True)
+            with self.subTest(exhausted=exhausted):
+                self.assertEqual(review_status(self.facts(retry=retry, route=route))['next']['action'], 'prepare')
+                stalled = dict(retry, continuationExempt=False)
+                self.assertEqual(review_status(self.facts(retry=stalled, route=route))['next']['action'],
+                                 'exhausted' if exhausted else 'retry')
+                fresh = dict(route, writer=None)
+                self.assertEqual(review_status(self.facts(retry=retry, route=fresh))['next']['action'],
+                                 'exhausted' if exhausted else 'retry')

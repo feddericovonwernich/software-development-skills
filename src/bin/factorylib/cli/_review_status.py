@@ -53,12 +53,16 @@ def _prerequisite(ledgers):
     return None
 
 
-def _retry(root, prerequisite):
+def _retry(opened, root, prerequisite, gate):
     from . import retry
+    from ..delivery.assignment import lane_seat
     if not prerequisite:
         return None
     state = retry.project(root, prerequisite)
-    return {key: state[key] for key in _RETRY}
+    # ADR-035: the live original continues without a reservation while its seat has not stalled in this round.
+    stalled = retry.seats_stalled(opened, prerequisite)(state['records']) if state['haltEquivalent'] else ()
+    return dict({key: state[key] for key in _RETRY},
+                continuationExempt=lane_seat(gate, 'contextual-a') not in stalled)
 
 
 def _preflight(opened, link):
@@ -140,7 +144,7 @@ def facts(opened, brief, link, fields, ledgers, route, unknown):
                 approval=dict(approved=decision['approved'],
                               failure=decision['failure'] and _error(decision['failure'])),
                 approved=decision['approved'], preflight=_preflight(opened, link), prerequisite=prerequisite,
-                retry=_retry(root, prerequisite), route=route, disposition=disposition, rejection=rejection,
+                retry=_retry(opened, root, prerequisite, fields['gate']), route=route, disposition=disposition, rejection=rejection,
                 effects_unknown=unknown)
 
 

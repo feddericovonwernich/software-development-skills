@@ -8,7 +8,7 @@ from . import _lanes, execution
 from .._layout import layout
 from ._publication import receipt_bytes, receipt_path, verify_receipt
 from .._records import publish, render
-from .retry import dispatch_slot
+from .retry import dispatch_slot, seats_stalled
 from .ticket import check_planning
 from ..core import Failure, component, resource
 from ..delivery.assignment import (
@@ -184,7 +184,8 @@ def prepare(args):
                      'may substitute evidence_not_applicable with a reason.\n')
         with dispatch_slot(Path(opened['delivery_root']), args.prerequisite, args.assignment, args.attempt,
                            target['dispatch'], lane_seat(fields['gate'], args.role),
-                           progress=bool(metadata.get('progress_from')), continuation=continuing) as model:
+                           progress=bool(metadata.get('progress_from')), continuation=continuing,
+                           stalled=seats_stalled(opened, args.prerequisite)) as model:
             if model:
                 metadata['model'] = model
             digest = publish_or_recover(Path(target['dispatch']), render(metadata, body))

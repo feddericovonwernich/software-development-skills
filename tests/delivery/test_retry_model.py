@@ -76,13 +76,13 @@ class DispatchTest(Refusal, unittest.TestCase):
         self.refused('retry_halted', self.admit, halted(), progress=True, preparing=False)
         self.assertEqual(self.admit(halted(), progress=True), dict(
             sequence=3, prerequisite='ac1', assignment='fixer-3', attempt=3, disposition='prepared',
-            dispatch='d.md', seat='worker', objective_history=True, verified_progress=True))
+            dispatch='d.md', seat='worker', continuation=False, objective_history=True, verified_progress=True))
 
     def test_a_reservation_is_bound_to_its_dispatch_at_prepare(self):
         records = [*halted(), item('strategy', 3, reason='r', expected='e')]
         self.assertEqual(self.admit(records), dict(
             sequence=4, prerequisite='ac1', assignment='fixer-3', attempt=3, disposition='prepared', dispatch='d.md',
-            seat='worker'))
+            seat='worker', continuation=False))
         self.refused('retry_held', self.admit, records, preparing=False)
         self.refused('retry_held', self.admit, records, 'fixer-4', 4)
         prepared = [*records, dict(item('prepared', 3), dispatch='d.md')]
@@ -99,7 +99,7 @@ class DispatchTest(Refusal, unittest.TestCase):
         self.assertIn('reviewerB', str(failure))
         self.assertEqual(self.admit(records, seat='reviewerB', model=MODEL), dict(
             sequence=4, prerequisite='ac1', assignment='fixer-3', attempt=3, disposition='prepared', dispatch='d.md',
-            seat='reviewerB', model=MODEL))
+            seat='reviewerB', model=MODEL, continuation=False))
         # A reservation from before seats were bound is prepared for a seat whose harness runs its model, as it was,
         # and refused for one that cannot run it: the upgrade would never run there.
         legacy = [*halted(), item('upgraded', 3, model=MODEL)]
@@ -257,11 +257,14 @@ class ReservedSeatTest(Refusal, unittest.TestCase):
         check_reserved_seat(seat, 'p', records, rows, lambda gate, role: SEATS[role], original_continues)
         return asked
 
-    def test_only_the_seat_of_a_stalled_lane_is_reserved(self):
-        rows = [row(1, 'fresh-b'), row(2, 'fresh-b')]
+    def test_only_the_seat_of_a_stalled_lane_or_an_unstaffed_peer_is_reserved(self):
+        rows = [row(1, 'fresh-b'), row(2, 'fresh-b'), dict(row(9, 'author'), assignment='done')]
         self.assertEqual(self.check('reviewerB', halted(), rows), [])
-        failure = self.refused('upgrade_not_allowed', self.check, 'reviewerA', halted(), rows)
-        self.assertIn('reserve reviewerB, not reviewerA', str(failure))
+        failure = self.refused('upgrade_not_allowed', self.check, 'worker', halted(), rows)
+        self.assertIn('reserve reviewerB, not worker', str(failure))
+        # A required peer not yet dispatched under the prerequisite may take the slot: it has no other way to run
+        # on the halted budget.
+        self.assertEqual(self.check('reviewerA', halted(), rows), [])
 
     def test_a_lane_that_delivered_since_its_stall_can_still_be_reserved(self):
         # An accepted impediment or a later verdict does not finish the lane; the budget still offers the slot.
@@ -280,7 +283,8 @@ class ReservedSeatTest(Refusal, unittest.TestCase):
 
     def test_only_stalls_under_this_prerequisite_count(self):
         # Assignment ids repeat across prerequisites: a row under another prerequisite is not this budget's stall.
-        rows = [row(1, 'author', prerequisite='q'), row(1, 'fresh-b'), row(2, 'fresh-b')]
+        rows = [row(1, 'author', prerequisite='q'), row(1, 'fresh-b'), row(2, 'fresh-b'),
+                dict(row(9, 'author'), assignment='done')]
         self.refused('upgrade_not_allowed', self.check, 'worker', halted(), rows)
         self.check('reviewerB', halted(), rows)
 
@@ -303,22 +307,24 @@ class ReservedSeatTest(Refusal, unittest.TestCase):
 class ContinuationTest(Refusal, unittest.TestCase):
     """ADR-035: a contextual continuation keeps its session; it never spends a capability reservation, and it runs on
     a halted budget without one."""
-    admit = DispatchTest.admit
+    def admit(self, records, assignment='fixer-3', attempt=3, dispatch='d.md', preparing=True, seat='worker',
+              model=None, continuation=False, stalled=()):
+        return admit_dispatch('ac1', records, budget(records, configured), assignment, attempt, dispatch,
+                              preparing=preparing, progress=False, seat=seat, model=model,
+                              continuation=continuation, stalled=stalled)
 
     def test_a_halted_budget_admits_a_continuation_at_preparation(self):
         prepared = self.admit(halted(), seat='reviewerA', continuation=True)
         self.assertEqual(prepared, dict(sequence=3, prerequisite='ac1', assignment='fixer-3', attempt=3,
-                                        disposition='prepared', dispatch='d.md', seat='reviewerA', continuation=True))
+                                        disposition='prepared', dispatch='d.md', seat='reviewerA', continuation=True,
+                                        objective_history=True, exempt=True))
         self.refused('retry_halted', self.admit, halted(), seat='reviewerA', continuation=True, preparing=False)
         # Prepared, it is held and settles like any reserved attempt, and its stall counts.
-        state = budget([*halted(), item('prepared', 3, dispatch='d.md', seat='reviewerA', continuation=True)],
-                       configured)
+        state = budget([*halted(), prepared], configured)
         self.assertEqual((state['held'], state['preparedBinding']),
                          (True, dict(seat='reviewerA', model=None, continuation=True)))
-        self.assertIsNone(self.admit([*halted(), item('prepared', 3, dispatch='d.md', seat='reviewerA',
-                                                      continuation=True)],
-                                     seat='reviewerA', continuation=True, preparing=False))
-        stalled = budget([*halted(), item('prepared', 3, dispatch='d.md', seat='reviewerA', continuation=True),
+        self.assertIsNone(self.admit([*halted(), prepared], seat='reviewerA', continuation=True, preparing=False))
+        stalled = budget([*halted(), item('prepared', 3, dispatch='d.md', seat='reviewerA', continuation=True, exempt=True),
                           item('stalled', 3)], configured)
         self.assertEqual((stalled['roundStalls'], stalled['held'], stalled['upgradesUsed']), (3, False, 0))
 
@@ -335,12 +341,36 @@ class ContinuationTest(Refusal, unittest.TestCase):
         # The same attempt, prepared as a fresh session on the reserved model or as a continuation, cannot resume
         # on the other route: settle it as never launched and prepare another attempt.
         fresh = [*halted(), item('retained', 3, model=MODEL, prior_model=MODEL, seat='reviewerA'),
-                 item('prepared', 3, dispatch='d.md', seat='reviewerA', model=MODEL)]
+                 item('prepared', 3, dispatch='d.md', seat='reviewerA', model=MODEL, continuation=False)]
         self.assertIsNone(self.admit(fresh, seat='reviewerA', model=MODEL))
         self.refused('retry_held', self.admit, fresh, seat='reviewerA', continuation=True)
-        continued = [*halted(), item('prepared', 3, dispatch='d.md', seat='reviewerA', continuation=True)]
+        continued = [*halted(), item('prepared', 3, dispatch='d.md', seat='reviewerA', continuation=True, exempt=True)]
         self.refused('retry_held', self.admit, continued, seat='reviewerA')
         self.refused('retry_held', self.admit, continued, seat='reviewerA', preparing=False)
+        # A strategy preparation from before routes were recorded resumes on either: its route is unknown.
+        legacy = [*halted(), item('strategy', 3, reason='r', expected='e'),
+                  item('prepared', 3, dispatch='d.md', seat='reviewerA')]
+        self.assertIsNone(budget(legacy, configured)['preparedBinding']['continuation'])
+        for continuation in (True, False):
+            self.assertIsNone(self.admit(legacy, seat='reviewerA', continuation=continuation, preparing=False))
+
+    def test_a_seat_that_stalled_in_this_round_is_not_exempt(self):
+        # The exemption is for a halt that is another lane's: once the seat's own attempt stalled, a continuation
+        # needs the strategy or the owner like any retry, so a failing continuation cannot repeat for free.
+        self.refused('retry_halted', self.admit, halted(), seat='reviewerA', continuation=True, stalled={'reviewerA'})
+        self.assertTrue(self.admit(halted(), seat='reviewerA', continuation=True, stalled={'reviewerB'})['exempt'])
+
+    def test_an_exempt_preparation_replays_on_a_legacy_ledger(self):
+        # A pre-objective-history ledger halted by split stalls: the exempt record marks objective history, so
+        # replay counts the round's stalls and accepts it.
+        legacy = [dict(item('stalled', 1), objective_history=False), dict(item('resolved', 2), objective_history=False),
+                  dict(item('stalled', 4), objective_history=False)]
+        for record in legacy:
+            record.pop('objective_history')
+        self.assertTrue(budget(legacy, configured)['haltEquivalent'])
+        prepared = self.admit(legacy, 'fixer-5', 5, seat='reviewerA', continuation=True)
+        self.assertTrue(budget([*legacy, prepared], configured)['held'])
+        self.refused('retry_halted', self.admit, legacy, 'fixer-5', 5, seat='reviewerA')
 
 
 class SettlementTest(Refusal, unittest.TestCase):
@@ -390,7 +420,7 @@ class SeatModelTest(Refusal, unittest.TestCase):
         # checks it against the seat's lane.
         prepared = budget([*halted(), item('upgraded', 3, model=MODEL),
                            item('prepared', 3, dispatch='d', seat='worker', model=MODEL)], configured)
-        self.assertEqual(prepared['preparedBinding'], dict(seat='worker', model=MODEL, continuation=False))
+        self.assertEqual(prepared['preparedBinding'], dict(seat='worker', model=MODEL, continuation=None))
         self.assertEqual(seat_model(prepared, 'worker', lambda seat, model: False), MODEL)
         unbound = budget([*halted(), item('strategy', 3, reason='r', expected='e'),
                           item('prepared', 3, dispatch='d', seat='worker')], configured)

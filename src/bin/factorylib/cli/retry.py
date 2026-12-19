@@ -11,6 +11,7 @@ from ..core import Failure, component
 from ..delivery.retry import (
     DISPOSITIONS as _DISPOSITIONS, admit_dispatch, budget, check_ledger_path, check_ledger_record,
     check_record_request, check_registered, check_reserved_seat, governed, next_record, read_retry_record, seat_model,
+    stalled_seats,
 )
 from ..delivery.assignment import lane_seat
 from . import _lanes
@@ -71,12 +72,13 @@ def reserved_model(state, seat):
 
 @contextmanager
 def dispatch_slot(root, prerequisite, assignment, attempt, dispatch, seat, *, preparing=True, progress=False,
-                  continuation=False):
+                  continuation=False, stalled=None):
     """Admit verified progress only at prepare; bind it for subsequent inspection/reservation.
 
     Yields the model a dispatch of `seat` must run, or None for its configured one: a reservation binds its seat.
     A continuation keeps its live session and the model it runs, so it never takes a retry model; admit_dispatch
-    decides what it may spend (ADR-035).
+    decides what it may spend (ADR-035). stalled(records) returns the seats that stalled in the current round, read
+    under the ledger lock; only a continuation's preparation needs it.
     """
     directory = root / "retries" / component(prerequisite)
     with _lock(directory, create=preparing):
@@ -89,7 +91,8 @@ def dispatch_slot(root, prerequisite, assignment, attempt, dispatch, seat, *, pr
             _lanes.lane(seat, model=model)
         fields = admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch,
                                 preparing=preparing, progress=progress, seat=seat, model=model,
-                                continuation=continuation)
+                                continuation=continuation,
+                                stalled=stalled(records) if stalled and continuation and preparing else ())
         if fields:
             publish(directory / f"record-{fields['sequence']:06}.md", render(fields, "# Retry dispatch\n"))
         yield model
@@ -148,8 +151,14 @@ def _check_prior(records, seat, prior):
                                              "--prior-model")
 
 
+def seats_stalled(opened, prerequisite):
+    """stalled(records) for dispatch_slot: the seats of the current round's registered stalls (ADR-035)."""
+    return lambda records: stalled_seats(prerequisite, records, registrations(opened), lane_seat)
+
+
 def _original_continues(opened):
-    """GateRound's answer, from the series ledger, to whether a contextual series' original continues (ADR-035)."""
+    """The series route's answer, from the ledger and the original's runtime, to whether a contextual series'
+    original continues (ADR-035)."""
     from ._review_continuation import original_continues
     from ..delivery.ticket import read_brief
     brief = []
