@@ -130,9 +130,10 @@ def _recovery(root, objective, blocked):
     reset, = (r for r in records if r['disposition'] == 'reset')
     if reset['round'] != 2 or retry['round'] != 2 or reset['blocked_outcome_sha256'] != blocked:
         raise ValueError('Reset must bind the original blocked ticket outcome')
-    before = records[:records.index(reset)]
+    # The complete ledger is the reset's evidence; a withdrawn reservation spent nothing (ADR-034).
+    before = gateway.spent(records[:records.index(reset)])
     if (retry['totalStalls'] != sum(r['disposition'] == 'stalled' for r in records)
-            or retry['roundStalls'] != sum(r['disposition'] == 'stalled' for r in records[len(before) + 1:])):
+            or retry['roundStalls'] != sum(r['disposition'] == 'stalled' for r in records[records.index(reset) + 1:])):
         raise ValueError('Historical or current round stalls not preserved')
     # The capability reservation: an upgrade, or a retention when the lane already ran its target (ADR-034).
     upgrade, = (r for r in before if r['disposition'] in CAPABILITY)

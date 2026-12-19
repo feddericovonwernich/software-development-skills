@@ -133,6 +133,24 @@ def portable(probe, copy):
     probe('portable-acknowledged', SCRIPT, 'show', copy, 'other_9', expected='reject:ack\n')
 
 
+def spent(records):
+    """The retry records without the capability reservations withdrawn before any dispatch took them (ADR-034).
+
+    A withdrawal follows the unprepared upgrade or retention it withdraws; any other withdrawal is refused.
+    """
+    result = []
+    for record in records:
+        if record['disposition'] == 'withdrawn':
+            reserved = result[-1] if result else {}
+            if (reserved.get('disposition') not in ('upgraded', 'retained')
+                    or (reserved['assignment'], reserved['attempt']) != (record['assignment'], record['attempt'])):
+                raise ValueError('A withdrawal must follow the unprepared capability reservation it withdraws')
+            result.pop()
+            continue
+        result.append(record)
+    return result
+
+
 def _recovery(objective):
     """Corroborate the installed, validated objective against dispatches and chronological retry records."""
     attempts, retry = objective['attempts'], objective['retry']
@@ -141,7 +159,7 @@ def _recovery(objective):
             or attempts[-1]['step'] != 'integrate' or attempts[-1]['disposition'] != 'COMPLETE'):
         raise ValueError('Expected a settled storage, gateway and integration objective ready for review')
     paths, seen = [], set()
-    records = retry['records']
+    records = spent(retry['records'])
     cursor = stalls = 0
     model = None
     for i, attempt in enumerate(attempts):

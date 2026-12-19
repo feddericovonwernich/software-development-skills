@@ -45,17 +45,25 @@ def _held(cause, required_action, reason):
     return dict(cause=cause, required_action=required_action, reason=reason)
 
 
-def _continuation_fault(target, round_number, assignment):
-    """Why the original reviewer cannot continue in this dispatch, or None: its round, assignment or model."""
+def _continuation_fault(target, round_number, assignment, model):
+    """Why the original reviewer cannot continue in this dispatch, or None: its round, assignment or model.
+
+    model is the retry model of the dispatch it continues, None when that dispatch had none.
+    """
     if target['round'] <= round_number:
         return _held('round_order', 'open_round', f'A continuation of the original contextual reviewer needs a round '
                      f'later than {round_number}: open the next round on the same binding with a distinct assignment, '
                      'and fill both seats there')
     if target['assignment'] == assignment:
         return _held('assignment_reused', 'open_round', f'A continuation needs an assignment distinct from {assignment}')
-    if target.get('model'):
-        return _held('model_mismatch', 'continue', 'A continuation keeps the original reviewer and its model; settle '
-                     'this dispatch as never launched and continue without a retry model')
+    # A continuation keeps the live reviewer and the model it was launched with, as the ledger records it: the retry
+    # model of the dispatch it continues, or none. The map's model now is no evidence of either (ADR-034).
+    if (target.get('model') or None) != (model or None):
+        # Preparation gives a continuation its launch model (ADR-034), so only a dispatch prepared otherwise, such as
+        # before that rule, gets here: it is settled and prepared again, when it takes that model.
+        return _held('model_mismatch', 'continue', f"A continuation runs the model its original reviewer was launched "
+                     f"with ({model or 'none'}), not {target.get('model') or 'none'}: settle this dispatch as never "
+                     'launched and prepare the continuation again')
     return None
 
 
@@ -69,7 +77,8 @@ def ledger_facts(previous, *, names, round_number, assignment):
     if previous is None:
         return None
     return dict(predecessor=previous['predecessor_name'], names=sorted(names), round=round_number, assignment=assignment,
-                continuable='retirement_digest' not in previous and not previous.get('unstarted'))
+                continuable='retirement_digest' not in previous and not previous.get('unstarted'),
+                model=previous.get('launch_model'))
 
 
 def impossible_contextual(facts, target):
@@ -88,7 +97,7 @@ def impossible_contextual(facts, target):
                      'cannot continue it; prepare with a fresh contextual writer'
                      + ('' if not facts['continuable'] else
                         f" or, while {facts['predecessor']} is live, continue it in a later round"))
-    return _continuation_fault(target, facts['round'], facts['assignment'])
+    return _continuation_fault(target, facts['round'], facts['assignment'], facts.get('model'))
 
 
 def admit_contextual(route, target, previous, *, names, round_number, assignment, invalid):
@@ -104,7 +113,9 @@ def admit_contextual(route, target, previous, *, names, round_number, assignment
             held = _held('host_invalidated', 'reconcile_host', 'The original contextual host was invalidated; '
                          'reconcile its host before it receives another assignment')
         else:
-            held = _continuation_fault(target, round_number, assignment)
+            original = target['writer'] == previous['predecessor_name']
+            held = _continuation_fault(target, round_number, assignment,
+                                       previous.get('launch_model') if original else target.get('model'))
         if not held and target['writer'] != previous['predecessor_name']:
             held = _held('writer_mismatch', 'continue', 'Settle this dispatch as never launched '
                          'and prepare another attempt with the original contextual writer')

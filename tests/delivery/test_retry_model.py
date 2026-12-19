@@ -239,6 +239,34 @@ class NextRecordTest(Refusal, unittest.TestCase):
         self.refused('upgrade_not_allowed', retain, 'claude-opus-5-5', lambda seat, model: True)
 
 
+class WithdrawalTest(Refusal, unittest.TestCase):
+    """A capability reservation no dispatch has taken can be withdrawn; its slot comes back (ADR-034)."""
+
+    def test_only_an_unprepared_capability_reservation_is_withdrawn(self):
+        reserved = [*halted(), item('upgraded', 3, model=MODEL, seat='reviewerA', prior_model='a/b')]
+        state = budget([*reserved, item('withdrawn', 3, reason='r')], configured)
+        self.assertEqual((state['upgradesUsed'], state['historicalUpgrades'], state['retainedModel'], state['held']),
+                         (0, 0, None, False))
+        self.assertIn('upgrade', state['actions'])
+        # Its identity is spent: the next reservation names another attempt.
+        self.refused('retry_held', budget, [*reserved, item('withdrawn', 3, reason='r'),
+                                            item('strategy', 3, reason='r', expected='e')], configured)
+        for records in ([*reserved, item('prepared', 3, dispatch='d', seat='reviewerA', model=MODEL)],
+                        [*halted(), item('strategy', 3, reason='r', expected='e')], halted()):
+            with self.subTest(records=records[-1]['disposition']):
+                self.refused('retry_duplicate', budget, [*records, item('withdrawn', 3, reason='r')], configured)
+
+    def test_a_withdrawal_restores_the_model_retained_before_it(self):
+        reset = dict(disposition='reset', round=2, objective_history=True)
+        history = [*halted(), item('upgraded', 3, model=MODEL), item('prepared', 3, dispatch='d'),
+                   item('stalled', 3, actual_model=MODEL), item('strategy', 4, reason='r', expected='e'),
+                   item('prepared', 4, dispatch='d'), item('stalled', 4, actual_model=MODEL), reset,
+                   item('stalled', 5), item('stalled', 6),
+                   item('retained', 7, model=MODEL, prior_model=MODEL, seat='worker'), item('withdrawn', 7, reason='r')]
+        state = budget(history, configured)
+        self.assertEqual((state['retainedModel'], state['retainedSeat'], state['upgradesUsed']), (MODEL, None, 0))
+
+
 class SettlementTest(Refusal, unittest.TestCase):
     """A settlement reports the model its preparation bound (ADR-034)."""
 

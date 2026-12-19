@@ -69,17 +69,20 @@ def reserved_model(state, seat):
 
 
 @contextmanager
-def dispatch_slot(root, prerequisite, assignment, attempt, dispatch, seat, *, preparing=True, progress=False):
+def dispatch_slot(root, prerequisite, assignment, attempt, dispatch, seat, *, preparing=True, progress=False,
+                  continues=None):
     """Admit verified progress only at prepare; bind it for subsequent inspection/reservation.
 
     Yields the model a dispatch of `seat` must run, or None for its configured one: a reservation binds its seat.
+    continues is (model,) for a contextual continuation: it keeps the model its original reviewer was launched with,
+    in its own session on its own harness, whatever the budget gives a new session (ADR-034).
     """
     directory = root / "retries" / component(prerequisite)
     with _lock(directory, create=preparing):
         records = _records(directory, prerequisite)
         state = _state(records)
-        model = reserved_model(state, seat)
-        if model:
+        model = continues[0] if continues is not None else reserved_model(state, seat)
+        if model and continues is None:
             # The seat may have moved to another harness since the reservation: refuse before anything is published
             # or claimed (ADR-034).
             _lanes.lane(seat, model=model)

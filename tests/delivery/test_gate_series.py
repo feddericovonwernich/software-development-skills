@@ -90,7 +90,16 @@ class ContextualSeriesTest(FailureCase):
         self.assertEqual(held(go, round=1, writer='w2'), ('round_order', 'open_round'))
         self.assertEqual(held(go, assignment='a'), ('assignment_reused', 'open_round'))
         self.assertEqual(held(go, writer='w2'), ('writer_mismatch', 'continue'))
+        # A continuation keeps the model its original was launched with, as the ledger records it (ADR-034): a
+        # reviewer launched on an upgrade continues on it, and nothing else changes its model.
         self.assertEqual(held(go, model='m'), ('model_mismatch', 'continue'))
+        previous['launch_model'] = 'm'
+        self.assertIsNone(held(go, model='m'))
+        self.assertEqual(held(go), ('model_mismatch', 'continue'))
+        self.assertEqual(held(go, model='other'), ('model_mismatch', 'continue'))
+        # A fresh writer under a continuation route is held for its writer, whatever its model.
+        self.assertEqual(held(go, writer='w2', model='other'), ('writer_mismatch', 'continue'))
+        del previous['launch_model']
         fresh = dict(action='replace', writer='fresh', reason='gone')
         self.assertEqual(held(fresh), ('writer_mismatch', 'replace'))
         self.assertIsNone(held(fresh, writer='w2'))
@@ -113,6 +122,10 @@ class ContextualSeriesTest(FailureCase):
         self.assertEqual(cause(live, round=3), 'round_order')
         self.assertEqual(cause(live, assignment='a'), 'assignment_reused')
         self.assertEqual(cause(live, model='m'), 'model_mismatch')
+        upgraded = gate.ledger_facts({'predecessor_name': 'w1', 'launch_model': 'm'}, names={'w0', 'w1'},
+                                     round_number=3, assignment='a')
+        self.assertIsNone(cause(upgraded, model='m'))
+        self.assertEqual(cause(upgraded), 'model_mismatch')
         self.assertEqual(cause(live, writer='w0'), 'writer_mismatch')
         self.assertEqual(cause(retired), 'writer_mismatch')
         self.assertEqual(cause(unstarted), 'writer_mismatch')
