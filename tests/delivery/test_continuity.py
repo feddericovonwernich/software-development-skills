@@ -198,6 +198,28 @@ class ReviewerContinuityTest(TestCase):
                 f.observe(f.producer, f.reviewer, live)
                 yield f, launch, actor, session
 
+    def test_an_interrupted_continuation_resumes_without_a_retry_model(self):
+        # ADR-035: the original ran Reviewer A's retained model; its continuation names none, and resuming it after
+        # an interruption checks the same slot, under the same prerequisite.
+        from support.review import ReviewFixture
+        f = ReviewFixture()
+        self.addCleanup(f.doCleanups)
+        f.setUp()
+        opus = 'claude-opus-5-5'
+        f.predecessor(managed=True, live=True, retained=opus)
+        retry = ('retry', 'record', f.record, 'review', '--attempt', '1')
+        f.factory(*retry, '--assignment', 'review-first', '--disposition', 'resolved', '--actual-model', opus,
+                  '--reason', 'Verdict accepted')
+        f.factory(*retry, '--assignment', 'review-again', '--disposition', 'strategy', '--reason', 'Re-review',
+                  '--expected', 'A verdict')
+        f.successor('context', '--prerequisite', 'review')
+        contextual = f.continue_active()
+        self.assertNotIn('model', contextual)
+        f.observe(f.producer, f.reviewer)
+        stop = ('continuity', 'worker', contextual['dispatch'], '--stop', f.session, str(f.root / 'session.jsonl'))
+        with patch.dict(os.environ, f.actor):
+            self.assertEqual(f.factory(*stop)['action'], 'continue_current_assignment')
+
     def test_vf100(self):
         for f, launch, actor, session in self.reviewers(continued=True):
             with self.subTest(role=launch['review_mode']):

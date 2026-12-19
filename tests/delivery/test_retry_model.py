@@ -13,6 +13,7 @@ from factorylib.delivery.retry import (
     check_reset_scope, next_record, reset_binding, reset_event, reset_pin, reset_subject, reset_target,
     reset_text, seat_model,
 )
+from factorylib.delivery.retry import check_reserved_seat
 
 MODEL = 'anthropic/claude-opus-5-5'
 KEY = 'a' * 64
@@ -237,6 +238,46 @@ class NextRecordTest(Refusal, unittest.TestCase):
         # Still on the harness that ran it: it keeps the retained model, and nothing else.
         self.assertEqual(retain(MODEL, lambda seat, model: True), (MODEL, 'worker'))
         self.refused('upgrade_not_allowed', retain, 'claude-opus-5-5', lambda seat, model: True)
+
+
+def row(attempt, role, *, gate='code', scope='ticket', accepted=False):
+    return dict(gate=gate, scope=scope, role=role, assignment=f'fixer-{attempt}', attempt=attempt, accepted=accepted)
+
+
+SEATS = {'contextual-a': 'reviewerA', 'fresh-b': 'reviewerB', 'author': 'worker'}
+
+
+class ReservedSeatTest(Refusal, unittest.TestCase):
+    """ADR-035: a capability reservation starts a fresh session for a lane that stalled in this round."""
+
+    def check(self, seat, records, rows):
+        return check_reserved_seat(seat, records, rows, lambda gate, role: SEATS[role])
+
+    def test_only_the_seat_of_a_stalled_lane_is_reserved(self):
+        rows = [row(1, 'fresh-b'), row(2, 'fresh-b')]
+        self.check('reviewerB', halted(), rows)
+        self.refused('upgrade_not_allowed', self.check, 'reviewerA', halted(), rows)
+
+    def test_a_lane_that_delivered_since_its_stall_is_not_reserved(self):
+        # A Reviewer A with an accepted verdict after its stall is a live original that continues.
+        stalled = [row(1, 'contextual-a'), row(2, 'fresh-b')]
+        self.check('reviewerA', halted(), stalled)
+        later = [*stalled, dict(row(9, 'contextual-a', accepted=True), assignment='later')]
+        self.refused('upgrade_not_allowed', self.check, 'reviewerA', halted(), later)
+        # Another gate's or scope's delivery does not count.
+        self.check('reviewerA', halted(), [*stalled, dict(later[-1], gate='tests')])
+        self.check('reviewerA', halted(), [*stalled, dict(later[-1], scope='cumulative')])
+
+    def test_only_the_current_round_counts(self):
+        records = [item('stalled', 1), item('stalled', 2), dict(item('reset', 0), round=2),
+                   item('stalled', 3), item('stalled', 4)]
+        rows = [row(1, 'contextual-a'), row(2, 'contextual-a'), row(3, 'author'), row(4, 'author')]
+        self.check('worker', records, rows)
+        self.refused('upgrade_not_allowed', self.check, 'reviewerA', records, rows)
+
+    def test_a_ledger_without_registered_stalls_is_not_checked(self):
+        self.check('reviewerA', halted(), [])
+        self.check('reviewerA', halted(), [row(7, 'fresh-b')])
 
 
 class SettlementTest(Refusal, unittest.TestCase):

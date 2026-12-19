@@ -10,8 +10,9 @@ from .._records import publish, render
 from ..core import Failure, component
 from ..delivery.retry import (
     DISPOSITIONS as _DISPOSITIONS, admit_dispatch, budget, check_ledger_path, check_ledger_record,
-    check_record_request, check_registered, governed, next_record, read_retry_record, seat_model,
+    check_record_request, check_registered, check_reserved_seat, governed, next_record, read_retry_record, seat_model,
 )
+from ..delivery.assignment import lane_seat
 from . import _lanes
 from .round import locked
 
@@ -63,22 +64,38 @@ def _state(records):
     return budget(records, _lanes.projected_upgrade)
 
 
+def _check_continuation(state, assignment, attempt, seat):
+    pending = state["pending"] or {}
+    if (pending.get("disposition") in ("upgraded", "retained") and pending.get("seat", seat) == seat
+            and (pending["assignment"], pending["attempt"]) == (assignment, attempt)):
+        raise Failure("model_mismatch", "A capability reservation starts a fresh session; the live original reviewer "
+                                        "continues on its own model and cannot take it. Spend it on the lane that "
+                                        "stalled, with a fresh writer (ADR-035)")
+
+
 def reserved_model(state, seat):
     """The model a dispatch of `seat` runs under a budget, or None for its configured model (ADR-034)."""
     return seat_model(state, seat, _lanes.runs_on)
 
 
 @contextmanager
-def dispatch_slot(root, prerequisite, assignment, attempt, dispatch, seat, *, preparing=True, progress=False):
+def dispatch_slot(root, prerequisite, assignment, attempt, dispatch, seat, *, preparing=True, progress=False,
+                  continuation=False):
     """Admit verified progress only at prepare; bind it for subsequent inspection/reservation.
 
     Yields the model a dispatch of `seat` must run, or None for its configured one: a reservation binds its seat.
+    A continuation keeps its live session and the model it runs, so it never takes a retry model, and a capability
+    reservation, which starts a fresh session, cannot be spent on it (ADR-035).
     """
     directory = root / "retries" / component(prerequisite)
     with _lock(directory, create=preparing):
         records = _records(directory, prerequisite)
         state = _state(records)
-        model = reserved_model(state, seat)
+        if continuation:
+            _check_continuation(state, assignment, attempt, seat)
+            model = None
+        else:
+            model = reserved_model(state, seat)
         if model:
             # The seat may have moved to another harness since the reservation: refuse before anything is published
             # or claimed (ADR-034).
@@ -123,6 +140,7 @@ def registrations(opened, *, prerequisite=None, assignment=None):
             if assignment is not None and (item["assignment"], item["attempt"]) != assignment:
                 continue
             rows.append(dict(gate=fields["gate"], scope=fields["scope"], round=fields["round"], role=item["role"],
+                             assignment=item["assignment"], attempt=item["attempt"],
                              prerequisite=item.get("prerequisite"), accepted=bool(item.get("outcome_sha256"))))
     return rows
 
@@ -162,6 +180,8 @@ def record(args):
                              prior_model=args.prior_model, policy=args.policy, actual_model=args.actual_model,
                              configured_model=_lanes.projected_upgrade, seat=args.seat, runs_on=_lanes.runs_on)
         opened = layout('open', args.record, '--worktree', args.root)
+        if disposition in ("upgraded", "retained"):
+            check_reserved_seat(args.seat, records, registrations(opened), lane_seat)
         from .objective import check_settlement
         check_settlement(opened, fields, records)
         records.append(fields)

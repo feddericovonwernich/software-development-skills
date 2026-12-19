@@ -245,6 +245,31 @@ def governed(registrations):
     return {"lanes": lanes, "governs": decisions}
 
 
+def check_reserved_seat(seat, records, rows, seat_of):
+    """Whether a capability reservation for `seat` starts a fresh session for a lane that stalled (ADR-035).
+
+    records is the prerequisite's ledger; rows are the delivery's round entries in ledger order, each with its gate,
+    scope, role, assignment, attempt and whether its outcome was accepted; seat_of(gate, role) is a lane's seat.
+    The seat must be the seat of an attempt stalled in the budget's current round, whose lane has not delivered an
+    accepted outcome since in that gate and scope: a live contextual reviewer continues only after an accepted
+    verdict, so its seat can be reserved only once it stalled and was retired. Without a registered stall (an
+    unstructured or historical ledger) there is nothing to check.
+    """
+    start = max((i + 1 for i, r in enumerate(records) if r["disposition"] == "reset"), default=0)
+    stalled = {(r["assignment"], r["attempt"]) for r in records[start:] if r["disposition"] == "stalled"}
+    found = [(i, row) for i, row in enumerate(rows) if (row["assignment"], row["attempt"]) in stalled]
+    if not found:
+        return
+    for i, row in found:
+        if seat_of(row["gate"], row["role"]) == seat and not any(
+                later["accepted"] and (later["gate"], later["scope"]) == (row["gate"], row["scope"])
+                and seat_of(later["gate"], later["role"]) == seat for later in rows[i + 1:]):
+            return
+    seats = sorted({seat_of(row["gate"], row["role"]) for _, row in found})
+    raise Failure("upgrade_not_allowed", f"A capability reservation starts a fresh session for a lane that stalled in "
+                                         f"this round: reserve one of {', '.join(seats)}, not {seat}")
+
+
 def check_registered(fields, registrations, dispatched):
     """Refuse a new retry record for an attempt its prerequisite does not dispatch, or a reviewer's verdict as a stall.
 

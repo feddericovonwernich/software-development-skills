@@ -97,6 +97,12 @@ class SeatBoundUpgradeTest(_Reviews):
         for seat in ('ticketOrchestrator', 'factoryOrchestrator'):
             self.retry(REVIEW, 'reader-3', 3, 'retained', *reserve, '--seat', seat, status=2)
         self.assertEqual(self.ledger(), before)
+        # Reviewer B's lane stalled, so only its seat starts a fresh session: Reviewer A's, at its own target, is
+        # refused too (ADR-035).
+        opus = seat_model('architectureReviewerA')
+        self.retry(REVIEW, 'reader-3', 3, 'retained', '--model', opus,
+                   *upgrade_reason('architectureReviewerA'), status=1, violation='upgrade_not_allowed')
+        self.assertEqual(self.ledger(), before)
         self.retry(REVIEW, 'reader-3', 3, 'retained', *reserve)
         # Another seat's dispatch cannot spend the reservation.
         self.factory('dispatch', 'prepare', self.review, 'contextual-a', '--assignment', 'reader-3', '--attempt', '3',

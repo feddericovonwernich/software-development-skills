@@ -77,6 +77,46 @@ class ReviewTest(ReviewFixture):
         self.successor('context', '--prerequisite', 'review', attempt='3', status=1, violation='model_mismatch')
         self.assertEqual(sorted((self.delivery / 'retries/review').iterdir()), ledger)
 
+    def test_a_continuation_takes_no_retry_model(self):
+        # ADR-035: the original was launched as a fresh session on Reviewer A's retained model. Continuing it keeps
+        # that session and its model, so the continuation names none, under the same prerequisite or another.
+        opus = 'claude-opus-5-5'
+        self.predecessor(live=True, retained=opus)
+        self.assertEqual(self.launch['model'], opus)
+        self.factory('retry', 'record', self.record, 'review', '--assignment', 'review-first', '--attempt', '1',
+                     '--disposition', 'resolved', '--actual-model', opus, '--reason', 'Verdict accepted')
+        self.factory('retry', 'record', self.record, 'review', '--assignment', 'review-again', '--attempt', '1',
+                     '--disposition', 'strategy', '--reason', 'Re-review the correction', '--expected', 'A verdict')
+        self.successor('context', '--prerequisite', 'review')
+        inspected = self.factory('dispatch', 'inspect', self.current['dispatch'])
+        self.assertNotIn('model', inspected)
+        self.resolve('continue')
+
+    def test_a_continuation_under_another_prerequisite_takes_no_retry_model(self):
+        opus = 'claude-opus-5-5'
+        self.predecessor(live=True, retained=opus)
+        self.factory('retry', 'record', self.record, 'review', '--assignment', 'review-first', '--attempt', '1',
+                     '--disposition', 'resolved', '--actual-model', opus, '--reason', 'Verdict accepted')
+        self.successor('context', '--prerequisite', 'review-q')
+        self.assertNotIn('model', self.factory('dispatch', 'inspect', self.current['dispatch']))
+        self.resolve('continue')
+
+    def test_a_capability_reservation_is_never_spent_on_a_continuation(self):
+        # A capability reservation starts a fresh session: preparing the live original for its attempt is refused
+        # before anything is recorded (ADR-035).
+        self.predecessor(live=True)
+        for n in (1, 2):
+            self.factory('retry', 'record', self.record, 'review', '--assignment', f'prior-{n}', '--attempt', str(n),
+                         '--disposition', 'stalled')
+        opus = 'claude-opus-5-5'
+        self.factory('retry', 'record', self.record, 'review', '--assignment', 'review-again', '--attempt', '3',
+                     '--disposition', 'retained', '--model', opus, '--prior-model', opus,
+                     '--seat', 'architectureReviewerA', '--authorizer', 'owner', '--policy', 'approved',
+                     '--reason', 'Two stalls', '--expected', 'A verdict')
+        ledger = sorted((self.delivery / 'retries/review').iterdir())
+        self.successor('context', '--prerequisite', 'review', attempt='3', status=1, violation='model_mismatch')
+        self.assertEqual(sorted((self.delivery / 'retries/review').iterdir()), ledger)
+
     def test_vf092(self):
         self.predecessor(live=True)
         self.successor(writer='context')
@@ -255,6 +295,33 @@ class ReviewTest(ReviewFixture):
         self.reserve(replacement)
         self.assertEqual({p: digest(p) for p in originals}, originals)
         self.assertFalse(self.host.exists())
+
+    def test_a_stalled_contextual_reviewer_is_replaced_on_its_seats_reserved_model(self):
+        # ADR-035: Reviewer A stalled and was retired, so its seat may be reserved, and only a fresh writer takes it.
+        retry = lambda assignment, n, disposition, *fields, **expected: self.factory(
+            'retry', 'record', self.record, 'review', '--assignment', assignment, '--attempt', str(n),
+            '--disposition', disposition, *fields, **expected)
+        self.predecessor(unstarted=True, prerequisite='review', prior_stalls=1)
+        dispatch = self.launch['dispatch']
+        self.factory('execution', 'retire', dispatch, '--execution-id', self.launch['execution_id'],
+                     '--generation', str(self.launch['generation']), '--authorized', '--writer-inactive',
+                     '--reason', 'Stopped')
+        self.factory('dispatch', 'settle', dispatch, '--authorized', '--writer-inactive', '--reason', 'No publication')
+        retry('review-first', 1, 'stalled')
+        opus = 'claude-opus-5-5'
+        reserve = ('--model', opus, '--prior-model', opus, '--authorizer', 'owner', '--policy', 'approved',
+                   '--reason', 'Two stalls', '--expected', 'A verdict')
+        # The lane that stalled is Reviewer A's: Reviewer B's seat, at its own target, is refused.
+        sol = 'openai-codex/gpt-6.2-sol'
+        retry('retry-2', 2, 'retained', '--model', sol, '--prior-model', sol, *reserve[4:],
+              '--seat', 'architectureReviewerB', status=1, violation='upgrade_not_allowed')
+        retry('retry-2', 2, 'retained', *reserve, '--seat', 'architectureReviewerA')
+        prepare = ('dispatch', 'prepare', self.review, 'contextual-a', '--assignment', 'retry-2', '--attempt', '2',
+                   '--body', self.body, '--prerequisite', 'review')
+        self.factory(*prepare, '--writer', 'context', status=1, violation='writer_mismatch')
+        self.current = self.factory(*prepare, '--writer', 'fresh')
+        self.assertEqual(self.factory('dispatch', 'inspect', self.current['dispatch'])['model'], opus)
+        self.resolve('replace')
 
     def test_retirement_after_activation_cannot_explain_a_missing_host(self):
         self.predecessor(unstarted=True)

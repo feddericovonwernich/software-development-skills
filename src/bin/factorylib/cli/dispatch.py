@@ -135,7 +135,8 @@ def prepare(args):
             raise Failure('invalid_round', 'Round is missing required fields') from exc
         require_new_assignment(assignments, args.assignment, args.role, args.attempt)
         from ._review_recovery import admit_preparation
-        admit_preparation(opened, brief, fields, args)  # ADR-019: refuse a contextual dispatch no route admits.
+        # ADR-019: refuse a contextual dispatch no route admits; ADR-035: a continuation takes no retry model.
+        continuing = admit_preparation(opened, brief, fields, args)
         if args.role in _REVIEWERS:
             from ._review_status import admit_review
             admit_review(opened, brief, fields)  # ADR-017: a repeated dispute is adjudicated, not reviewed again.
@@ -183,7 +184,7 @@ def prepare(args):
                      'may substitute evidence_not_applicable with a reason.\n')
         with dispatch_slot(Path(opened['delivery_root']), args.prerequisite, args.assignment, args.attempt,
                            target['dispatch'], lane_seat(fields['gate'], args.role),
-                           progress=bool(metadata.get('progress_from'))) as model:
+                           progress=bool(metadata.get('progress_from')), continuation=continuing) as model:
             if model:
                 metadata['model'] = model
             digest = publish_or_recover(Path(target['dispatch']), render(metadata, body))
@@ -392,8 +393,12 @@ def inspect(args):
             decision = require_launch(opened, str(path))
             require_review_token(args.review_token, decision)
             reservation['review_decision'] = decision
+        continuing = False
+        if role == 'contextual-a':
+            from ._review_recovery import continues
+            continuing = continues(opened, brief, dict(fields, dispatch=str(path)))
         with dispatch_slot(root, fields.get('prerequisite'), fields['assignment'], attempt,
-                           str(path), lane_seat(gate, role), preparing=False) as model:
+                           str(path), lane_seat(gate, role), preparing=False, continuation=continuing) as model:
             outcome = Path(paths['outcome'])
             if (fields.get('model') != model or _claim(fields) or outcome.exists() or outcome.is_symlink()
                     or receipt_path(outcome).exists() or receipt_path(outcome).is_symlink()
