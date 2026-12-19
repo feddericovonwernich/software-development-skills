@@ -126,6 +126,15 @@ class ReservableSeatsTest(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(Failure) as caught:
                 retry.check_continuing_assignment(name, 'q', rows, held)
             self.assertEqual(caught.exception.code, 'review_held')
+        # Astra round 17: on a key shared before the rule, a fresh lane spends the strategy, so A's unwalked series
+        # does not veto it; A's own preparation waits for reconciliation. Every answer comes from strategy_hold.
+        shared = rows + [dict(gate='code', scope='ticket', role='fresh-b', prerequisite='q', assignment='b-1',
+                              attempt=1)]
+        retry.check_continuing_assignment('review-3', 'q', shared, held)
+        self.assertIsNone(retry.strategy_hold('q', shared, held))
+        self.assertEqual(retry.strategy_hold('q', rows, held).code, 'review_held')
+        self.assertIsNone(retry.strategy_hold('q', rows, predecessor))
+
 
 if __name__ == '__main__':
     unittest.main()

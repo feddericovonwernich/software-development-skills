@@ -173,17 +173,48 @@ def lane_reservable(ask, gate, scope, role):
         raise
 
 
+def _series_walks(prerequisite, rows, predecessor):
+    """The lanes prerequisite governs, and for each contextual series among them its predecessor (continuing_assignment)
+    or the review_held refusal of a series whose ledger cannot be walked."""
+    governed, walks = governed_rows(prerequisite, rows), {}
+    for gate, scope in sorted({(row["gate"], row["scope"]) for row in governed if row["role"] == "contextual-a"}):
+        try:
+            walks[gate, scope] = predecessor(gate, scope)
+        except Failure as exc:
+            if exc.code != "review_held":
+                raise
+            walks[gate, scope] = exc
+    return governed, walks
+
+
+def _hold(governed, walks):
+    held = [walk for walk in walks.values() if isinstance(walk, Failure)]
+    spendable = len(held) < len(walks) or any(row["role"] != "contextual-a" for row in governed)
+    return None if spendable else (held[0] if held else None)
+
+
+def strategy_hold(prerequisite, rows, predecessor):
+    """Why no lane this prerequisite governs could spend a strategy reservation now, or None (ADR-035): every one is a
+    contextual reviewer whose series cannot be walked, which no preparation admits until it is reconciled. A fresh or
+    producer lane, or a contextual one whose series walks, can spend it. One answer for retry record and inspect.
+    predecessor(gate, scope) is continuing_assignment for that series; it raises review_held for one not walked."""
+    return _hold(*_series_walks(prerequisite, rows, predecessor))
+
+
 def check_continuing_assignment(assignment, prerequisite, rows, predecessor):
     """Refuse a reservation naming the assignment a continuation of a contextual lane this prerequisite governs must
     differ from (series._continuation_fault): the attempt could never launch while the original continues.
     predecessor(gate, scope) is that assignment from the series, under any prerequisite, or None; it raises
-    review_held for a series whose ledger cannot be walked, which no preparation admits either, so nothing is reserved
-    until it is reconciled (status routes the lane to reconcile)."""
-    for gate, scope in sorted({(row["gate"], row["scope"]) for row in governed_rows(prerequisite, rows)
-                               if row["role"] == "contextual-a"}):
-        if assignment == predecessor(gate, scope):
-            raise Failure("assignment_reused", f"The original contextual reviewer continues: a continuation needs an "
-                                               f"assignment distinct from {assignment}")
+    review_held for a series whose ledger cannot be walked. When no governed lane could spend the reservation
+    (strategy_hold), nothing is reserved until the series is reconciled, as status routes the lane; otherwise an
+    unwalked series' own preparation waits for its reconciliation."""
+    governed, walks = _series_walks(prerequisite, rows, predecessor)
+    held = _hold(governed, walks)
+    if held:
+        raise held
+    if assignment in walks.values():
+        raise Failure("assignment_reused", f"The original contextual reviewer continues: a continuation needs an "
+                                           f"assignment distinct from {assignment}")
 
 
 def reserved_seat(root, prerequisite):
@@ -234,11 +265,18 @@ def inspect(args):
         result["actions"] = [action for action in state["actions"]
                              if action not in ("narrow", "replace", "upgrade", "retain")]
         return result
+    if result["lanes"] and any(action in state["actions"] for action in ("narrow", "replace")):
+        held = strategy_hold(state["prerequisite"], rows, _predecessor(opened))
+        if held:
+            # No lane it governs could spend a strategy until the contextual series is reconciled (ADR-035).
+            result["strategyHeld"] = str(held)
+            result["actions"] = [action for action in result["actions"] if action not in ("narrow", "replace")]
     if result["lanes"] and any(action in state["actions"] for action in ("upgrade", "retain")):
         result["reservableSeats"], held = reservable_seats(opened, state["prerequisite"])
         if held:
             result["heldSeats"] = held
-        result["actions"] = eligible(state, bool(result["reservableSeats"]) or (None if held else False))
+        result["actions"] = eligible(dict(state, actions=result["actions"]),
+                                     bool(result["reservableSeats"]) or (None if held else False))
     return result
 
 

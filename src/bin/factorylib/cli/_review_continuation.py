@@ -63,12 +63,12 @@ def continuing_assignment(opened, brief, gate, scope):
     return facts['assignment'] if route['action'] in ('continue', 'wait', 'hold') else None
 
 
-def series_ledger(opened, brief, gate, scope):
-    """The (gate, scope) contextual series' ledger facts, the walk preparation needs (admit_preparation), or None
-    without one. A walk that fails raises review_held: no contextual dispatch of the series is prepared until it is
-    reconciled (ADR-035)."""
-    target = dict(run=opened['run'], ticket=opened['ticket'], gate=gate, scope=scope, round=float('inf'),
-                  attempt=float('inf'), dispatch=None)
+def series_ledger(opened, brief, gate, scope, *, round=float('inf'), writer=None):
+    """The (gate, scope) contextual series' ledger facts up to round, the walk preparation needs (admit_preparation),
+    or None without one. A walk that fails raises review_held: no contextual dispatch of the series is reserved or
+    prepared until it is reconciled (ADR-035). Reservation, status and preparation all ask it."""
+    target = dict(run=opened['run'], ticket=opened['ticket'], gate=gate, scope=scope, round=round,
+                  attempt=float('inf'), dispatch=None, writer=writer)
     try:
         return series_facts(opened, target, _assignments(opened, brief, target))
     except (Failure, *_INVALID) as exc:
@@ -84,12 +84,7 @@ def admit_preparation(opened, brief, fields, args):
     """
     if args.role != 'contextual-a':
         return False
-    target = dict(run=opened['run'], ticket=opened['ticket'], gate=fields['gate'], scope=fields['scope'],
-                  round=fields['round'], attempt=float('inf'), dispatch=None, writer=args.writer)
-    try:
-        facts = series_facts(opened, target, _assignments(opened, brief, target))
-    except (Failure, *_INVALID) as exc:
-        raise Failure('review_held', f'Reconcile the contextual series before preparing: {exc}') from exc
+    facts = series_ledger(opened, brief, fields['gate'], fields['scope'], round=fields['round'], writer=args.writer)
     if facts is None:
         return False
     continuing = _continues(_facts(facts), args.writer)

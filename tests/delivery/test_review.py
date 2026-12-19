@@ -195,9 +195,15 @@ class ReviewTest(ReviewFixture):
         strategy = ('retry', 'record', self.record, 'review', '--assignment', 'review-again', '--attempt', '1',
                     '--disposition', 'strategy', '--reason', 'Re-review the correction', '--expected', 'A verdict')
         budget = self.factory('retry', 'inspect', self.record, 'review')
+        # retry inspect gives the same answer: no strategy is offered while no lane could spend it (astra round 17).
+        self.assertIn('strategyHeld', budget)
+        self.assertNotIn('narrow', budget['actions'])
         self.factory(*strategy, status=1, violation='review_held')
         self.assertEqual(self.factory('retry', 'inspect', self.record, 'review'), budget)
         self.settled.write_bytes(receipt)
+        restored = self.factory('retry', 'inspect', self.record, 'review')
+        self.assertNotIn('strategyHeld', restored)
+        self.assertIn('narrow', restored['actions'])
         # An ambiguous runtime still lets the walk name the predecessor: the original may continue, so its assignment
         # is refused, and a new one is admitted, as preparation admits it and review resolve holds it.
         self.observe(self.producer, self.reviewer, dict(self.reviewer, pane_id='w2:p9'))
