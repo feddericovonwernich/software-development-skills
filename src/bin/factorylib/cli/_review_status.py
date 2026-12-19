@@ -61,8 +61,7 @@ def _retry(opened, root, prerequisite, gate):
     state = retry.project(root, prerequisite)
     # ADR-035: the live original continues without a reservation while its seat has not stalled in this round.
     stalled = retry.seats_stalled(opened, prerequisite)(state['records']) if state['haltEquivalent'] else ()
-    return dict({key: state[key] for key in _RETRY},
-                continuationExempt=lane_seat(gate, 'contextual-a') not in stalled)
+    return dict({key: state[key] for key in _RETRY}, continuationExempt=lane_seat(gate, 'contextual-a') not in stalled)
 
 
 def _preflight(opened, link):

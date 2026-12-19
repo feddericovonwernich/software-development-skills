@@ -399,7 +399,8 @@ def inspect(args):
             from ._review_continuation import continues
             continuing = continues(opened, brief, dict(fields, dispatch=str(path)))
         with dispatch_slot(root, fields.get('prerequisite'), fields['assignment'], attempt,
-                           str(path), lane_seat(gate, role), preparing=False, continuation=continuing) as model:
+                           str(path), lane_seat(gate, role), preparing=False, continuation=continuing,
+                           stalled=seats_stalled(opened, fields.get('prerequisite')), bind=args.reserve) as model:
             outcome = Path(paths['outcome'])
             if (fields.get('model') != model or _claim(fields) or outcome.exists() or outcome.is_symlink()
                     or receipt_path(outcome).exists() or receipt_path(outcome).is_symlink()

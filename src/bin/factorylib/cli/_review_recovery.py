@@ -21,7 +21,7 @@ from ..core import Failure
 from ..delivery.assignment import lane_seat, never_launched_settlement, read_dispatch
 from ..delivery.ticket import read_brief
 from .hold import holds_at
-from .retry import dispatch_slot
+from .retry import dispatch_slot, seats_stalled
 from .round import locked
 
 
@@ -386,7 +386,8 @@ def _resolve(opened, dispatch, check_approval):
     from ._review_continuation import continues
     continuing = continues(opened, brief, target)
     with dispatch_slot(root, target['prerequisite'], target['assignment'], target['attempt'], dispatch,
-                       lane_seat(target['gate'], target['role']), preparing=False, continuation=continuing) as model:
+                       lane_seat(target['gate'], target['role']), preparing=False, continuation=continuing,
+                       stalled=seats_stalled(opened, target['prerequisite'])) as model:
         if not continuing:
             # A continuation that names a model is held by the series with its cause (model_mismatch).
             check_retry_model(model, target)

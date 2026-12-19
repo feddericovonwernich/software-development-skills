@@ -122,3 +122,16 @@ class ReviewStatusModelTest(unittest.TestCase):
                 fresh = dict(route, writer=None)
                 self.assertEqual(review_status(self.facts(retry=retry, route=fresh))['next']['action'],
                                  'exhausted' if exhausted else 'retry')
+
+    def test_a_disputed_verdicts_new_round_with_the_original_keeps_its_route(self):
+        # The continuation comes from the disputed rejection, not the contextual route: it is still exempt.
+        seats = {'contextual-a': dict(state='accepted', verdict='REQUEST_CHANGES', assignment='a', attempt=1)}
+        opening = dict(action='open_round', actor='coordinator', canBlock=False, reason='Disputed.',
+                       command=['round', 'create'], writer='context', seats=['contextual-a', 'fresh-b'])
+        retry = dict(exhausted=False, haltEquivalent=True, held=False, unknown=False,
+                     actions=['repair', 'ask', 'upgrade'], continuationExempt=True)
+        status = review_status(self.facts(seats=seats, rejection=opening, retry=retry))
+        self.assertEqual(status['next']['action'], 'open_round')
+        rereview = dict(opening, action='rereview', writer=None)
+        self.assertEqual(review_status(self.facts(seats=seats, rejection=rereview, retry=retry))['next']['action'],
+                         'retry')

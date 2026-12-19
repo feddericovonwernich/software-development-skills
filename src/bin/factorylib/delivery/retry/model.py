@@ -2,7 +2,7 @@
 import re
 
 from ...core import Failure
-from ..assignment import REVIEW_LANES
+from ..assignment import REVIEW_LANES, REVIEW_SEATS
 
 STALL_LIMIT = 2
 DISPOSITIONS = ("stalled", "resolved", "upgraded", "retained", "unknown", "strategy")
@@ -79,7 +79,8 @@ def budget(records, configured_model):
                     raise Failure("retry_invalid", "A preparation must bind the reserved seat and model")
                 if item.get("continuation") and pending["disposition"] != "strategy":
                     raise Failure("retry_invalid", "A capability reservation starts a fresh session (ADR-035)")
-                pending = reservation = {**pending, **item}
+                # The reservation's kind survives its preparation: a capability starts a fresh session (ADR-035).
+                pending = reservation = {**pending, **item, "kind": pending.get("kind", pending["disposition"])}
             else:
                 raise Failure("retry_duplicate", "Retry was not reserved or is already dispatched")
             if "seat" in item:
@@ -193,7 +194,7 @@ def check_ledger_record(fields, prerequisite, sequence):
 
 
 def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, *, preparing, progress, seat,
-                   model=None, continuation=False, stalled=()):
+                   model=None, continuation=False, stalled=(), bind=False):
     """Whether this dispatch may take the attempt's retry slot, and the prepared record to append (None if none).
 
     state is the budget of records. Verified progress is admitted only while preparing a halted
@@ -204,8 +205,9 @@ def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, 
     A continuation of a live contextual reviewer (ADR-035) keeps its session and model: it never spends a capability
     reservation, which starts a fresh session. While its seat has no stall in the current round (stalled, the seats
     of the round's registered stalls), the halt is another lane's, and it is prepared without a reservation, as an
-    exempt attempt that settles like a reserved one. A preparation binds whether it continues, and is resumed only
-    on that route.
+    exempt attempt that settles like a reserved one. A continuation prepared before the budget halted is admitted on
+    the same terms when it is claimed or resumed (bind records it then) and read without a record otherwise. A
+    preparation binds whether it continues, and is resumed only on that route.
     """
     pending = state["pending"]
     verified_progress = exempt = False
@@ -216,28 +218,30 @@ def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, 
         if pending.get("seat", seat) != seat:
             raise Failure("retry_held", f"The reserved retry is for seat {pending['seat']}, not {seat}; prepare it "
                                         "for the lane it was reserved for")
-        if continuation and "dispatch" not in pending and pending["disposition"] in ("upgraded", "retained"):
-            raise Failure("model_mismatch", "A capability reservation starts a fresh session; the live original "
-                                            "reviewer continues on its own model and needs no reservation. Spend it "
-                                            "on the lane that stalled, with a fresh writer (ADR-035)")
-        if (preparing and "dispatch" not in pending and pending["disposition"] in ("upgraded", "retained")
-                and model != pending.get("model")):
-            raise Failure("retry_held", f"Seat {seat} does not run the reserved model {pending.get('model')}; prepare "
-                                        "it for a lane whose harness runs that model")
         binding = state.get("preparedBinding")
         if ("dispatch" in pending and binding is not None and binding.get("continuation") is not None
                 and binding["continuation"] != continuation):
             raise Failure("retry_held", "This attempt was prepared as "
                                         + ("a continuation" if binding.get("continuation") else "a fresh session")
                                         + "; settle it as never launched and prepare another attempt")
+        if continuation and pending.get("kind", pending["disposition"]) in ("upgraded", "retained"):
+            raise Failure("model_mismatch", "A capability reservation starts a fresh session; the live original "
+                                            "reviewer continues on its own model and needs no reservation. Spend it "
+                                            "on a lane that needs a fresh session (ADR-035)")
+        if (preparing and "dispatch" not in pending and pending["disposition"] in ("upgraded", "retained")
+                and model != pending.get("model")):
+            raise Failure("retry_held", f"Seat {seat} does not run the reserved model {pending.get('model')}; prepare "
+                                        "it for a lane whose harness runs that model")
         if "dispatch" not in pending:
             if not preparing:
                 raise Failure("retry_held", "Retry not prepared for this dispatch")
     elif any((r["assignment"], r["attempt"]) == (assignment, attempt) for r in records):
         raise Failure("retry_halted", "Attempt already recorded")
     elif state["haltEquivalent"]:
-        if continuation and preparing and seat not in stalled:
+        if continuation and seat not in stalled and (preparing or bind):
             exempt = True
+        elif continuation and seat not in stalled:
+            return None
         elif not (preparing and progress is True):
             raise Failure("retry_halted", "Prerequisite halted; reserve another strategy or verify progress")
         else:
@@ -285,28 +289,48 @@ def stalled_seats(prerequisite, records, rows, seat_of):
             if row["prerequisite"] == prerequisite and (row["assignment"], row["attempt"]) in stalled}
 
 
-def check_reserved_seat(seat, prerequisite, records, rows, seat_of, original_continues):
-    """Whether a capability reservation for `seat` starts a fresh session for a lane that needs one (ADR-035).
+def governed_seats(prerequisite, rows, seat_of):
+    """The seats of the lanes this prerequisite's budget governs, and the contextual series among them.
 
-    records is the prerequisite's ledger, rows and seat_of as for stalled_seats; original_continues(gate, scope)
-    is whether the original contextual reviewer of that series continues, as the series route decides it from the
-    ledger and the original's runtime. The seat is one that stalled under this prerequisite in the current round,
-    or a required peer with no attempt under it yet. A contextual reviewer's seat is refused while its original
-    continues: that session takes no retry model, and stopping the original is what lets a fresh one start.
-    Without a registered stall (an unstructured or historical ledger) any seat may be named, but a contextual
-    reviewer's seat still asks its series.
+    rows are the delivery's round entries, each with its gate, scope, mode, role and prerequisite. The lanes are
+    those dispatched under the prerequisite and the review lanes its decisions require (REVIEW_SEATS of their
+    mode), dispatched yet or not. Returns (seats, series): series maps a contextual reviewer's seat to the
+    (gate, scope) series it would continue; seats excludes a seat that only a contextual reviewer takes.
     """
-    seats = sorted(stalled_seats(prerequisite, records, rows, seat_of))
-    mine = [row for row in rows if seat_of(row["gate"], row["role"]) == seat]
-    staffed = any(row["prerequisite"] == prerequisite for row in mine)
-    if seats and seat not in seats and staffed:
-        raise Failure("upgrade_not_allowed", f"A capability reservation is for a lane that stalled in this round, or a "
-                                             f"peer not yet dispatched under it: reserve {' or '.join(seats)}, not {seat}")
-    series = {(row["gate"], row["scope"]) for row in mine if row["role"] == "contextual-a"}
-    if series and all(row["role"] == "contextual-a" for row in mine) and all(original_continues(*key) for key in series):
+    mine = [row for row in rows if row["prerequisite"] == prerequisite]
+    lanes = {(row["gate"], row["role"]) for row in mine}
+    for row in mine:
+        lanes |= {(row["gate"], role) for role in REVIEW_SEATS.get(row.get("mode"), ())}
+    series = {}
+    for row in mine:
+        if "contextual-a" in REVIEW_SEATS.get(row.get("mode"), ()):
+            series.setdefault(seat_of(row["gate"], "contextual-a"), set()).add((row["gate"], row["scope"]))
+    seats = {seat_of(gate, role) for gate, role in lanes if role != "contextual-a"}
+    return seats, series
+
+
+def check_reserved_seat(seat, prerequisite, rows, seat_of, original_continues):
+    """Whether a capability reservation for `seat` starts a fresh session for a lane this budget governs (ADR-035).
+
+    rows and seat_of as for governed_seats; original_continues(gate, scope) is whether the original contextual
+    reviewer of that series continues, as the series route review resolve takes decides it, from the ledger and the
+    original's runtime. The seat must be one of a governed lane. A contextual reviewer's seat is refused while the
+    original of every series it would take continues: that session takes no retry model, and continues without a
+    reservation. A budget that governs nothing registered yet (an unstructured ledger) names any seat, but a
+    contextual reviewer's seat still asks the series registered for it.
+    """
+    seats, series = governed_seats(prerequisite, rows, seat_of)
+    if not seats and not series:
+        series = {seat: {(row["gate"], row["scope"]) for row in rows
+                         if row["role"] == "contextual-a" and seat_of(row["gate"], row["role"]) == seat}}
+    elif seat not in seats and seat not in series:
+        raise Failure("upgrade_not_allowed", f"A capability reservation is for a lane this budget governs: reserve "
+                                             f"{' or '.join(sorted(seats | set(series)))}, not {seat}")
+    keys = series.get(seat)
+    if seat not in seats and keys and all(original_continues(*key) for key in keys):
         raise Failure("upgrade_not_allowed", "The original contextual reviewer continues its live session, which "
-                                             "takes no retry model (ADR-035): continue it, or stop it so that a fresh "
-                                             "session can take the reservation")
+                                             "takes no retry model and needs no reservation (ADR-035): continue it, "
+                                             "and reserve another lane this budget governs if one needs it")
 
 
 def check_registered(fields, registrations, dispatched):

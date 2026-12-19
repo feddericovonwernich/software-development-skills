@@ -220,6 +220,28 @@ class ReviewerContinuityTest(TestCase):
         with patch.dict(os.environ, f.actor):
             self.assertEqual(f.factory(*stop)['action'], 'continue_current_assignment')
 
+    def test_a_continuation_claimed_before_the_halt_is_bound_when_it_resumes(self):
+        # B's second stall halts the budget while A's continuation is active: A's seat did not stall, so it resumes,
+        # and its resume records it as exempt so that it can settle (ADR-035).
+        from support.review import ReviewFixture
+        f = ReviewFixture()
+        self.addCleanup(f.doCleanups)
+        f.setUp()
+        f.predecessor(managed=True, live=True, prerequisite='review', prior_stalls=1)
+        f.successor('context', '--prerequisite', 'review')
+        contextual = f.continue_active()
+        b = f.factory('dispatch', 'prepare', f.new_review, 'fresh-b', '--assignment', 'b-1', '--writer', 'b-1',
+                      '--attempt', '1', '--body', f.body, '--prerequisite', 'review')
+        f.factory('dispatch', 'settle', b['dispatch'], '--authorized', '--never-launched', '--reason', 'Host failed')
+        f.factory('retry', 'record', f.record, 'review', '--assignment', 'b-1', '--attempt', '1',
+                  '--disposition', 'stalled')
+        f.observe(f.producer, f.reviewer)
+        stop = ('continuity', 'worker', contextual['dispatch'], '--stop', f.session, str(f.root / 'session.jsonl'))
+        with patch.dict(os.environ, f.actor):
+            self.assertEqual(f.factory(*stop)['action'], 'continue_current_assignment')
+        last = f.factory('retry', 'inspect', f.record, 'review')['records'][-1]
+        self.assertEqual((last.get('exempt'), last['dispatch']), (True, contextual['dispatch']))
+
     def test_vf100(self):
         for f, launch, actor, session in self.reviewers(continued=True):
             with self.subTest(role=launch['review_mode']):

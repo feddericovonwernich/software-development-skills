@@ -133,6 +133,48 @@ class ReviewTest(ReviewFixture):
         self._retry('review-third', 2, 'strategy', '--reason', 'Re-review in a new turn', '--expected', 'A verdict')
         self._continues_without_a_reservation('review-third', 2)
 
+    def _stall_b(self, n):
+        # A fresh-b dispatch of the new round under the prerequisite, never launched and stalled: B's own stall.
+        if not hasattr(self, 'new_review'):
+            self._successor_round()
+        b = self.factory('dispatch', 'prepare', self.new_review, 'fresh-b', '--assignment', f'b-{n}', '--writer',
+                         f'b-{n}', '--attempt', str(n), '--body', self.body, '--prerequisite', 'review')
+        self.factory('dispatch', 'settle', b['dispatch'], '--authorized', '--never-launched', '--reason', 'Host failed')
+        self._retry(f'b-{n}', n, 'stalled')
+
+    def test_a_continuation_prepared_before_the_halt_is_claimed_after_it(self):
+        # B's second stall halts the budget after A's continuation was prepared: A's seat did not stall, so the
+        # continuation is still admitted, and its claim records it as exempt so that it can settle (ADR-035).
+        self.predecessor(live=True, prerequisite='review', prior_stalls=1)
+        self.successor('context', '--prerequisite', 'review')
+        self._stall_b(1)
+        self.assertTrue(self._exempt())
+        decision = self.resolve('continue')
+        with patch.dict(os.environ, SOFTWARE_FACTORY_EXECUTION_PROTOCOL='1'):
+            self.reserve(decision)
+        records = self.factory('retry', 'inspect', self.record, 'review')['records']
+        self.assertTrue(records[-1]['exempt'])
+        self.assertEqual(records[-1]['dispatch'], self.current['dispatch'])
+
+    def test_after_reviewer_as_own_stalls_the_slot_goes_to_a_governed_peer(self):
+        # A's continuation stalled, then its strategy stalled, and the original is still live: A's seat cannot take
+        # the capability slot, but B's, required by the same review, can, so the round is not stuck.
+        self.predecessor(live=True, prerequisite='review', prior_stalls=1)
+        for n, kind in ((1, None), (2, 'strategy')):
+            if kind:
+                self._retry(f'review-{n}', n, kind, '--reason', 'Re-review in a new turn', '--expected', 'A verdict')
+            if not hasattr(self, 'new_review'):
+                self._successor_round()
+            dispatch = self.factory('dispatch', 'prepare', self.new_review, 'contextual-a', '--assignment',
+                                    f'review-{n}', '--writer', 'context', '--attempt', str(n), '--body', self.body,
+                                    '--prerequisite', 'review')['dispatch']
+            self.factory('dispatch', 'settle', dispatch, '--authorized', '--never-launched', '--reason', 'Host failed')
+            self._retry(f'review-{n}', n, 'stalled')
+        inspected = self.factory('retry', 'inspect', self.record, 'review')
+        self.assertEqual(inspected['reservableSeats'], ['architectureReviewerB'])
+        self._reserve_a(3, status=1, violation='upgrade_not_allowed')
+        self.assertFalse(self._exempt())
+
     def test_a_lost_original_is_replaced_on_its_seats_reserved_model(self):
         # The ledger still says the accepted original could continue, but its process is gone: the series route is
         # replace, so its seat takes the reservation and a fresh writer runs on it (ADR-035).
