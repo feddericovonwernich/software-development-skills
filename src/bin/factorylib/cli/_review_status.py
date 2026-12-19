@@ -64,7 +64,8 @@ def _retry(opened, root, prerequisite, lane=None, link=None, accepted=()):
     next dispatch (ADR-035): reservable is False for a continuing original, None while its series is held. A pending
     attempt that no dispatch of link will spend is reported (staleAttempt): one prepared in another round, settled
     before this round's next dispatch (round: its round file), or one whose dispatch is already settled or accepted
-    (accepted: link's accepted dispatch paths), recorded (round: None)."""
+    (accepted: link's accepted dispatch paths), recorded (round: None). seriesHeld: why a halted contextual lane's
+    series cannot be walked, until reconciled."""
     from . import retry
     if not prerequisite:
         return None
@@ -78,6 +79,15 @@ def _retry(opened, root, prerequisite, lane=None, link=None, accepted=()):
     elif link and pending and (pending in accepted or os.path.lexists(pending + '.settled.md')):
         facts['staleAttempt'] = dict(dispatch=pending, round=None, assignment=state['pending'].get('assignment'),
                                      attempt=state['pending'].get('attempt'))
+    if lane and lane[2] == 'contextual-a' and state['haltEquivalent'] and not (state['pending'] or {}).get('dispatch'):
+        # A halted contextual lane's next dispatch, reserved or not, needs a series preparation can walk: one that
+        # cannot be walked refuses the reservation and the preparation alike, so it is reconciled first (ADR-035).
+        try:
+            retry._predecessor(opened)(*lane[:2])
+        except Failure as exc:
+            if exc.code != 'review_held':
+                raise
+            facts['seriesHeld'] = str(exc)
     if lane and any(action in state['actions'] for action in ('upgrade', 'retain')):
         facts['reservable'] = retry.lane_reservable(retry._original_continues(opened), *lane)
         facts['actions'] = retry.eligible(state, facts['reservable'])

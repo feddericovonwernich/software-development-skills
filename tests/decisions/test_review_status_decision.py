@@ -142,6 +142,13 @@ class ReviewStatusModelTest(unittest.TestCase):
         # A held series is reconciled before either.
         held = review_status(self.facts(dict(spent, reservable=None), route=route))['next']
         self.assertEqual((held['action'], held['canBlock']), ('reconcile', False))
+        # A series that cannot be walked is reconciled, with only the strategy left or a strategy already reserved:
+        # preparation would refuse the dispatch (opus and astra round 16).
+        unwalked = dict(spent, reservable=True, strategiesUsed=0, seriesHeld='missing native settlement')
+        for budget in (unwalked, dict(unwalked, held=True, actions=['continue', 'hold'])):
+            with self.subTest(held=budget['held']):
+                step = review_status(self.facts(budget, route=route))['next']
+                self.assertEqual((step['action'], step['actor']), ('reconcile', 'coordinator'))
         # A disputed verdict's new round with the original writer is A's dispatch too.
         seats = {'contextual-a': dict(state='accepted', verdict='REQUEST_CHANGES', assignment='a', attempt=1)}
         opening = dict(action='open_round', actor='coordinator', canBlock=False, reason='Disputed.',

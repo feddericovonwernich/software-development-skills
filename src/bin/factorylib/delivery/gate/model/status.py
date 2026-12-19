@@ -122,6 +122,10 @@ def _budget(candidate, facts):
                      "(retry record) before another dispatch of the lane.",
                      ['assignment', 'reconcile', stale['round']] if stale['round'] else ['retry', 'inspect', facts['record'],
                                                                                          prerequisite])
+    if retry.get('seriesHeld'):
+        return _next('reconcile', 'coordinator', f'The review prerequisite {prerequisite} of {role} is halted, and its '
+                     f"contextual series cannot be walked ({retry['seriesHeld']}): reconcile the series before "
+                     'reserving or preparing another dispatch.', ['retry', 'inspect', facts['record'], prerequisite])
     if retry['haltEquivalent'] and not retry['held'] and 'reservable' in retry and retry['reservable'] is None:
         return _next('reconcile', 'coordinator', f'The review prerequisite {prerequisite} of {role} is halted, and its '
                      'contextual series is held: reconcile the series before another dispatch.',

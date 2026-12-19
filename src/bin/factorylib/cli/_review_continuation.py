@@ -47,18 +47,32 @@ def original_continues(opened, brief, gate, scope):
 def continuing_assignment(opened, brief, gate, scope):
     """The assignment a continuation of the (gate, scope) series' original must differ from while the original
     continues, from the same series facts as preparation (any prerequisite, never-launched dispatches skipped), or
-    None when it does not continue. A held series raises review_held (ADR-035)."""
-    from ._review_recovery import _decide, series_facts
+    None when it does not continue (ADR-035). A series whose ledger cannot be walked raises review_held: preparation
+    refuses it too (admit_preparation). One held only by its original's runtime is walked: preparation admits it and
+    review resolve holds the dispatch, so the original may still continue and its assignment is returned."""
+    from ._review_recovery import _decide
+    target = dict(run=opened['run'], ticket=opened['ticket'], gate=gate, scope=scope, round=float('inf'),
+                  attempt=float('inf'), dispatch=None)
+    facts = series_ledger(opened, brief, gate, scope)
+    if not facts:
+        return None
+    try:
+        route = _decide(opened, dict(target, active=False), facts)
+    except (Failure, *_INVALID):
+        return facts['assignment']
+    return facts['assignment'] if route['action'] in ('continue', 'wait', 'hold') else None
+
+
+def series_ledger(opened, brief, gate, scope):
+    """The (gate, scope) contextual series' ledger facts, the walk preparation needs (admit_preparation), or None
+    without one. A walk that fails raises review_held: no contextual dispatch of the series is prepared until it is
+    reconciled (ADR-035)."""
     target = dict(run=opened['run'], ticket=opened['ticket'], gate=gate, scope=scope, round=float('inf'),
                   attempt=float('inf'), dispatch=None)
     try:
-        facts = series_facts(opened, target, _assignments(opened, brief, target))
-        route = _decide(opened, dict(target, active=False), facts)
+        return series_facts(opened, target, _assignments(opened, brief, target))
     except (Failure, *_INVALID) as exc:
-        raise Failure('review_held', f'Reconcile the contextual series before reserving: {exc}') from exc
-    if route['action'] == 'hold':
-        raise Failure('review_held', f"Reconcile the contextual series before reserving: {route['reason']}")
-    return facts['assignment'] if facts and route['action'] in ('continue', 'wait') else None
+        raise Failure('review_held', f'Reconcile the contextual series before reserving or preparing: {exc}') from exc
 
 
 def admit_preparation(opened, brief, fields, args):

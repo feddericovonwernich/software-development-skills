@@ -183,6 +183,31 @@ class ReviewTest(ReviewFixture):
         self.assertNotIn('model', inspected)
         self.resolve('continue')
 
+    def test_a_series_that_cannot_be_walked_reserves_nothing(self):
+        # Astra round 16: without the original's native settlement no preparation is admitted, so a strategy reserved
+        # then could be neither spent nor retired. It is refused, the budget unchanged, until the series is restored.
+        opus = 'claude-opus-5-5'
+        self.predecessor(live=True, retained=opus)
+        self.factory('retry', 'record', self.record, 'review', '--assignment', 'review-first', '--attempt', '1',
+                     '--disposition', 'resolved', '--actual-model', opus, '--reason', 'Verdict accepted')
+        receipt = self.settled.read_bytes()
+        self.settled.unlink()
+        strategy = ('retry', 'record', self.record, 'review', '--assignment', 'review-again', '--attempt', '1',
+                    '--disposition', 'strategy', '--reason', 'Re-review the correction', '--expected', 'A verdict')
+        budget = self.factory('retry', 'inspect', self.record, 'review')
+        self.factory(*strategy, status=1, violation='review_held')
+        self.assertEqual(self.factory('retry', 'inspect', self.record, 'review'), budget)
+        self.settled.write_bytes(receipt)
+        # An ambiguous runtime still lets the walk name the predecessor: the original may continue, so its assignment
+        # is refused, and a new one is admitted, as preparation admits it and review resolve holds it.
+        self.observe(self.producer, self.reviewer, dict(self.reviewer, pane_id='w2:p9'))
+        self.factory('retry', 'record', self.record, 'review', '--assignment', 'review-first', '--attempt', '2',
+                     *strategy[8:], status=1, violation='assignment_reused')
+        self.observe(self.producer, self.reviewer)
+        self.factory(*strategy)
+        self.successor('context', '--prerequisite', 'review')
+        self.resolve('continue')
+
     def test_a_continuation_cannot_leave_its_lanes_budget(self):
         # ADR-035: a review lane keeps its prerequisite, so a new one cannot shed a retained model or a halt.
         opus = 'claude-opus-5-5'
