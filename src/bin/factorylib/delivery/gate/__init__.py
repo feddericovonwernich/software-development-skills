@@ -34,6 +34,6 @@ from .model import CAUSES, contextual_recommendation, impossible_contextual, led
 from .model import SEAT_STATES, obligations_footer, review_obligations, review_status
 from .model import (
     DISPOSITIONS, DISPUTED, DISPUTE_BOUND, REJECTING, change_requested, check_disposition, check_dispute_bound,
-    current_disposition, dispute_bound_reached, dispute_count, equivalence_key, rejection_route,
+    current_disposition, dispute_bound_reached, dispute_count, equivalence_key, prior_disputes, rejection_route,
 )
 from .model import retained_candidate, retained_writers

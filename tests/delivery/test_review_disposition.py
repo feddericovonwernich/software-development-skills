@@ -242,6 +242,54 @@ class FindingDispositionTest(_Reviews):
         self.assertEqual(status['budgets']['contextual-a']['prerequisite'], REVIEW)
         self.factory(*step['command'], '--assignment', 'contextual-a-2', '--writer', 'context-two', '--body', self.body)
 
+    def _two_disputes(self):
+        self.publish(self.review, 'fresh-b', self.evidence, verdict='REQUEST_CHANGES', prerequisite=REVIEW_B)
+        self.publish(self.review, 'contextual-a', self.evidence, verdict='REQUEST_CHANGES', prerequisite=REVIEW)
+        for assignment in ('fresh-b-1', 'contextual-a-1'):
+            self.dispose(self.review, assignment, 1, 'disputed_scope', '--finding', 'F1')
+
+    def test_a_repeated_rejection_after_a_two_seat_dispute_goes_to_the_owner(self):
+        # A2 rejects again while B1 is still current: status and admission both count A1's dispute (astra round 6).
+        self._two_disputes()
+        self.publish(self.review, 'contextual-a', self.evidence, attempt=2, verdict='REQUEST_CHANGES',
+                     prerequisite=REVIEW)
+        step = self.status()['next']
+        self.assertEqual((step['action'], step['actor'], step['canBlock']), ('adjudicate', 'owner', True))
+        self.factory('dispatch', 'prepare', self.review, 'fresh-b', '--assignment', 'fresh-b-2', '--attempt', '2',
+                     '--writer', 'reader-two', '--body', self.body, '--prerequisite', REVIEW_B,
+                     status=1, violation='dispute_bound')
+
+    def test_an_approving_rereview_leaves_the_peers_first_rereview(self):
+        # A2 approves: B1's dispute is B's first, so its rereview is offered and admitted.
+        self._two_disputes()
+        self.publish(self.review, 'contextual-a', self.evidence, attempt=2, prerequisite=REVIEW)
+        step = self.status()['next']
+        self.assertEqual((step['action'], step['command'][3]), ('rereview', 'fresh-b'))
+        self.assertEqual(step['command'][step['command'].index('--prerequisite') + 1], REVIEW_B)
+        self.factory(*step['command'], '--assignment', 'fresh-b-2', '--writer', 'reader-two', '--body', self.body)
+
+    def test_an_exhausted_lane_waits_for_the_owner_and_a_corrected_artifact_starts_a_new_budget(self):
+        # Opus round 6: B's lane spends its budget on this binding. Neither its own prerequisite nor a new one admits
+        # another B on it; the owner decides. A corrected artifact, a new binding, may start a new budget.
+        self.exhaust(self.review, 'fresh-b', REVIEW_B, 'reader')
+        self.publish(self.review, 'contextual-a', self.evidence, prerequisite=REVIEW)
+        step = self.status()['next']
+        self.assertEqual((step['action'], step['actor'], step['canBlock']), ('exhausted', 'owner', True))
+        prepare = ('dispatch', 'prepare', self.review, 'fresh-b', '--assignment', 'reader-9', '--attempt', '9',
+                   '--writer', 'reader-nine', '--body', self.body)
+        self.factory(*prepare, '--prerequisite', REVIEW_B, status=1, violation='retry_halted')
+        self.factory(*prepare, '--prerequisite', f'{REVIEW_B}-2', status=1, violation='prerequisite_switched')
+        same = json.loads(Path(metadata(self.review)['manifest']).read_bytes())
+        originals = [self.delivery / item['path'] for item in same.pop('producers')]
+        corrected = self.root / 'corrected.md'
+        corrected.write_text('AC1: return a zero count when the input has no records.\n')
+        captured = self.factory('evidence', 'capture', self.record, corrected,
+                                (self.review.parent / 'evidence/corrected.md').relative_to(self.delivery))
+        changed = dict(same, technical_artifact=captured['path'], artifact=[{k: captured[k] for k in ('path', 'sha256')}])
+        fixed = self.bound_review('architecture', 'ticket', 4, 'full', changed, originals)
+        self.factory('dispatch', 'prepare', fixed, 'fresh-b', '--assignment', 'reader-new', '--attempt', '1',
+                     '--writer', 'reader-new', '--body', self.body, '--prerequisite', f'{REVIEW_B}-2')
+
     def test_a_defect_is_corrected_and_a_hold_asks_the_owner(self):
         self.publish(self.review, 'fresh-b', self.evidence, verdict='REQUEST_CHANGES', prerequisite=REVIEW)
         self.dispose(self.review, 'fresh-b-1', 1, 'artifact_defect', '--finding', 'B1')

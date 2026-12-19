@@ -101,9 +101,8 @@ class ReviewTest(ReviewFixture):
             self.factory('retry', 'record', self.record, 'review-b', '--assignment', f'b-{n}', '--attempt', str(n),
                          '--disposition', 'stalled')
         self.assertTrue(self._status()['budgets']['fresh-b']['retry']['haltEquivalent'])
-        # A cannot move to B's budget, nor to a new one; its own admits its continuation.
-        self._continuation('review-again', 1, 'review-b', status=1, violation='prerequisite_switched')
-        self._continuation('review-again', 1, 'review-2', status=1, violation='prerequisite_switched')
+        # A cannot move to B's budget; its own admits its continuation.
+        self._continuation('review-again', 1, 'review-b', status=1, violation='prerequisite_shared')
         self.current = self._continuation('review-again', 1)
         self.resolve('continue')
 
@@ -112,6 +111,11 @@ class ReviewTest(ReviewFixture):
         # capability slot cannot reach a continuation, so the slot is not offered and the owner decides.
         self.predecessor(live=True, prerequisite='review')
         self._stalls('review-1', 'review-2')
+        # Both projections of A's budget, and retry inspect, leave out the capability step (astra rounds 5 and 6).
+        status = self._status()
+        self.assertEqual(status['retry']['actions'], status['budgets']['contextual-a']['retry']['actions'])
+        self.assertNotIn('upgrade', status['retry']['actions'])
+        self.assertNotIn('upgrade', self.factory('retry', 'inspect', self.record, 'review')['actions'])
         self._reserve_a(3, status=1, violation='upgrade_not_allowed')
         self._continuation('review-3', 3, status=1, violation='retry_halted')
         self._retry('review-3', 3, 'strategy', '--reason', 'Re-review in a new turn', '--expected', 'A verdict')
@@ -181,9 +185,10 @@ class ReviewTest(ReviewFixture):
         self.predecessor(live=True, retained=opus)
         self.factory('retry', 'record', self.record, 'review', '--assignment', 'review-first', '--attempt', '1',
                      '--disposition', 'resolved', '--actual-model', opus, '--reason', 'Verdict accepted')
-        self._continuation('review-again', 1, 'review-q', status=1, violation='prerequisite_switched')
         self._retry('review-again', 1, 'strategy', '--reason', 'Re-review in a new turn', '--expected', 'A verdict')
         self.current = self._continuation('review-again', 1)
+        # On the same binding, another attempt cannot move to a new budget (astra round 5).
+        self._continuation('review-later', 2, 'review-q', status=1, violation='prerequisite_switched')
         self.assertNotIn('model', self.factory('dispatch', 'inspect', self.current['dispatch']))
         self.resolve('continue')
 

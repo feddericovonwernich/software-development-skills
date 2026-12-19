@@ -220,8 +220,8 @@ def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, 
                                         + "; settle it as never launched and prepare another attempt")
         if continuation and pending.get("kind", pending["disposition"]) in ("upgraded", "retained"):
             raise Failure("model_mismatch", "A capability reservation starts a fresh session; the live original "
-                                            "reviewer continues on its own model and needs no reservation. Spend it "
-                                            "on a lane that needs a fresh session (ADR-035)")
+                                            "reviewer continues on its own model and takes no capability reservation "
+                                            "(ADR-035). Settle this attempt and follow the lane's retry or owner route")
         if (preparing and "dispatch" not in pending and pending["disposition"] in ("upgraded", "retained")
                 and model != pending.get("model")):
             raise Failure("retry_held", f"Seat {seat} does not run the reserved model {pending.get('model')}; prepare "
@@ -263,73 +263,6 @@ def governed(registrations):
         if decision not in decisions:
             decisions.append(decision)
     return {"lanes": lanes, "governs": decisions}
-
-
-def check_review_budget(lane, prerequisite, rows):
-    """Each review lane has its own retry budget (ADR-035): one reviewer role of one gate decision.
-
-    lane is the (gate, scope, role) being prepared under prerequisite; rows are the delivery's registrations, in
-    order, each with its gate, scope, role and prerequisite. A review lane keeps the prerequisite it was last
-    dispatched under, and joins none that governs another lane; no other lane joins one that governs a review lane.
-    One reviewer's stalls then never halt another, and a lane cannot leave its own halt by changing prerequisite.
-    A prerequisite that already governs the lane keeps it, as one shared before ADR-035 does.
-    """
-    def key(row):
-        return row["gate"], row["scope"], row["role"]
-    under = {key(row) for row in rows if row.get("prerequisite") == prerequisite}
-    role = lane[2]
-    if role in REVIEW_LANES:
-        own = [row["prerequisite"] for row in rows if key(row) == tuple(lane) and row.get("prerequisite")]
-        if own and own[-1] != prerequisite:
-            raise Failure("prerequisite_switched", f"The {role} review of {lane[0]} {lane[1]} retries under its own "
-                                                   f"prerequisite {own[-1]} (ADR-035): dispatch it there")
-        others = under - {tuple(lane)}
-    else:
-        others = {other for other in under if other[2] in REVIEW_LANES}
-    if others and tuple(lane) not in under:
-        names = ', '.join(' '.join(other) for other in sorted(others))
-        raise Failure("prerequisite_shared", f"Each review lane has its own retry budget (ADR-035): this prerequisite "
-                                             f"governs {names}; dispatch {role} under its own")
-
-
-def governed_seats(prerequisite, rows, seat_of):
-    """The seats of the lanes dispatched under this prerequisite, and the contextual series among them.
-
-    rows are the delivery's round entries, each with its gate, scope, role and prerequisite. Returns (seats,
-    series): series maps a contextual reviewer's seat to the (gate, scope) series it would continue; seats
-    excludes a seat that only a contextual reviewer takes.
-    """
-    mine = [row for row in rows if row["prerequisite"] == prerequisite]
-    series = {}
-    for row in mine:
-        if row["role"] == "contextual-a":
-            series.setdefault(seat_of(row["gate"], row["role"]), set()).add((row["gate"], row["scope"]))
-    seats = {seat_of(row["gate"], row["role"]) for row in mine if row["role"] != "contextual-a"}
-    return seats, series
-
-
-def check_reserved_seat(seat, prerequisite, rows, seat_of, original_continues):
-    """Whether a capability reservation for `seat` starts a fresh session for a lane this budget governs (ADR-035).
-
-    rows and seat_of as for governed_seats; original_continues(gate, scope) is whether the original contextual
-    reviewer of that series continues, as the series route review resolve takes decides it, from the ledger and the
-    original's runtime. The seat must be one of a governed lane. A contextual reviewer's seat is refused while the
-    original of its series continues: that session takes no retry model, so the slot cannot reach it, and once
-    the strategy is spent the review goes to the owner. A budget that governs nothing registered yet (an
-    unstructured ledger) names any seat, but a contextual reviewer's seat still asks the series registered for it.
-    """
-    seats, series = governed_seats(prerequisite, rows, seat_of)
-    if not seats and not series:
-        series = {seat: {(row["gate"], row["scope"]) for row in rows
-                         if row["role"] == "contextual-a" and seat_of(row["gate"], row["role"]) == seat}}
-    elif seat not in seats and seat not in series:
-        raise Failure("upgrade_not_allowed", f"A capability reservation is for a lane this budget governs: reserve "
-                                             f"{' or '.join(sorted(seats | set(series)))}, not {seat}")
-    keys = series.get(seat)
-    if seat not in seats and keys and all(original_continues(*key) for key in sorted(keys)):
-        raise Failure("upgrade_not_allowed", "The original contextual reviewer continues its live session, which "
-                                             "takes no retry model, so a capability reservation cannot reach it "
-                                             "(ADR-035): continue it, or ask the owner once the strategy is spent")
 
 
 def check_registered(fields, registrations, dispatched):

@@ -18,8 +18,8 @@ def continues(opened, brief, target, *, active=False):
 
     The series decides it, as GateRound's ledger facts state it: its writer wrote the last closed assignment, and
     that assignment can be continued (accepted, not retired). The same walk answers at preparation, inspection and
-    reservation, submission, and resume after an interruption (active). A continuation never takes a retry model,
-    and runs on a halted budget without a reservation.
+    reservation, submission, and resume after an interruption (active). A continuation never takes a retry model
+    or a capability reservation; on a halted budget it needs the strategy like any retry.
     """
     try:
         facts = series_facts(opened, target, _assignments(opened, brief, target), active=active)

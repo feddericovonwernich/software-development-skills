@@ -136,8 +136,13 @@ def prepare(args):
         require_new_assignment(assignments, args.assignment, args.role, args.attempt)
         from .retry import registrations
         from ..delivery.retry import check_review_budget
-        # ADR-035: each review lane has its own retry budget.
-        check_review_budget((fields['gate'], fields['scope'], args.role), args.prerequisite, registrations(opened))
+        from .retry import project
+        # ADR-035: each review lane has its own retry budget; a reservation from before it is prepared where it was.
+        pending = project(Path(opened['delivery_root']), args.prerequisite)['pending'] or {}
+        check_review_budget((fields['gate'], fields['scope'], args.role), args.prerequisite, registrations(opened),
+                            lane_seat, binding=fields.get('binding'),
+                            reserved_seat=pending.get('seat') if pending.get('disposition') in ('upgraded', 'retained')
+                            else None)
         from ._review_continuation import admit_preparation
         # ADR-019: refuse a contextual dispatch no route admits; ADR-035: a continuation takes no retry model.
         continuing = admit_preparation(opened, brief, fields, args)

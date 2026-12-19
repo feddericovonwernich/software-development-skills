@@ -64,18 +64,24 @@ def dispute_count(rejections, key):
     return sum(1 for item in rejections if item['key'] == key and item['disposition'] in DISPUTED)
 
 
+def prior_disputes(rejections, index, key):
+    """How many disputes on key the rejection at index comes after: those of earlier rounds and of its own seat's
+    earlier attempts. Its peer's verdict in the same round is concurrent. rejections: [{key, disposition, round, role}].
+    """
+    item = rejections[index]
+    return dispute_count([other for other in rejections[:index]
+                          if other.get('round') != item.get('round') or other.get('role') == item.get('role')], key)
+
+
 def dispute_bound_reached(rejections, key):
     """Whether a rejection on this key came after the bound of disputes on it, without a new judgment.
 
-    Such a rejection needs the owner's adjudication, never another review of the same artifact and binding. A
-    rejection comes after the disputes of earlier rounds and of its own seat's earlier attempts; its peer's verdict in
-    the same round is concurrent, as the review status counts it. rejections: [{key, disposition, round, role}].
+    Such a rejection needs the owner's adjudication, never another review of the same artifact and binding. Its
+    disputes are counted as the review status counts them (prior_disputes).
     """
     for index, item in enumerate(rejections):
-        earlier = [other for other in rejections[:index]
-                   if other.get('round') != item.get('round') or other.get('role') == item.get('role')]
         if (item['key'] == key and item['disposition'] in (None, *DISPUTED)
-                and dispute_count(earlier, key) >= DISPUTE_BOUND):
+                and prior_disputes(rejections, index, key) >= DISPUTE_BOUND):
             return True
     return False
 

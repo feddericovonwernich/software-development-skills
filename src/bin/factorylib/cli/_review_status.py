@@ -4,7 +4,7 @@ from pathlib import Path
 
 from ..core import Failure
 from ..delivery.gate import (
-    DISPUTED, REJECTING, REVIEWERS, check_dispute_bound, current_disposition, dispute_count, equivalence_key,
+    DISPUTED, REJECTING, REVIEWERS, check_dispute_bound, current_disposition, equivalence_key, prior_disputes,
     latest_seats, read_disposition, rejection_route, review_status, technical_digest,
 )
 from ..delivery.assignment import REVIEW_SEATS
@@ -45,13 +45,18 @@ def seat(link, item):
     return seat
 
 
-def _prerequisite(ledgers, roles=REVIEWERS):
-    """The prerequisite the decision's latest reviewer of roles was dispatched under: that reviewer's budget."""
+def _latest(ledgers, roles=REVIEWERS):
+    """The decision's latest reviewer assignment of roles, or None."""
     for _, fields in reversed(ledgers):
         reviewers = [item for item in fields['assignments'] if item['role'] in roles]
         if reviewers:
-            return reviewers[-1].get('prerequisite')
+            return reviewers[-1]
     return None
+
+
+def _prerequisite(ledgers, roles=REVIEWERS):
+    """The prerequisite the decision's latest reviewer of roles was dispatched under: that reviewer's budget."""
+    return (_latest(ledgers, roles) or {}).get('prerequisite')
 
 
 def _retry(opened, root, prerequisite, lane=None):
@@ -132,7 +137,10 @@ def _rejection(opened, brief, link, fields, rounds, seats, prerequisites):
     question = next((item['record'].get('question') for item in mine if item['record']), None)
     route = rejection_route(disposition, dict(
         record=opened['record'], round=link, number=fields['round'], binding=fields['binding'],
-        roles=sorted(item['role'] for item in mine), disputes=dispute_count(history[:first], mine[0]['key']),
+        roles=sorted(item['role'] for item in mine),
+        # The same count admission refuses by (dispute_bound_reached): each current rejection after its own priors.
+        disputes=max(prior_disputes(history, index, item['key']) for index, item in enumerate(history)
+                     if index >= first and item['round'] == link and (item['assignment'], item['attempt']) in current),
         attempts={role: seat['attempt'] + 1 for role, seat in seats.items()}, live=live, question=question,
         # The rereview dispatches the first rejecting role, under that role's own budget (ADR-035).
         prerequisite=prerequisites.get(min(item['role'] for item in mine))))
@@ -159,6 +167,9 @@ def facts(opened, brief, link, fields, ledgers, route, unknown):
     seats = {role: seat(link, item) for role, item in latest_seats(fields['assignments']).items() if role in REVIEWERS}
     prerequisite = _prerequisite(ledgers)
     budgets = _budgets(opened, root, ledgers, fields)
+    # The latest reviewer's budget, as its own lane projects it when the lane is required (ADR-035).
+    latest = budgets.get((_latest(ledgers) or {}).get('role'))
+    retry = latest['retry'] if latest and latest['prerequisite'] == prerequisite else _retry(opened, root, prerequisite)
     disposition, rejection = _rejection(opened, brief, link, fields, ledgers, seats,
                                         {role: budget['prerequisite'] for role, budget in budgets.items()})
     return dict(record=opened['record'], round=link, number=fields['round'], gate=fields['gate'], scope=fields['scope'],
@@ -166,7 +177,7 @@ def facts(opened, brief, link, fields, ledgers, route, unknown):
                 approval=dict(approved=decision['approved'],
                               failure=decision['failure'] and _error(decision['failure'])),
                 approved=decision['approved'], preflight=_preflight(opened, link), prerequisite=prerequisite,
-                retry=_retry(opened, root, prerequisite), budgets=budgets,
+                retry=retry, budgets=budgets,
                 route=route, disposition=disposition, rejection=rejection,
                 effects_unknown=unknown)
 

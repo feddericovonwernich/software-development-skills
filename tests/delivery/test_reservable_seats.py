@@ -18,7 +18,7 @@ class ReservableSeatsTest(unittest.TestCase):
             if isinstance(continues, str):
                 raise Failure(continues, 'series')
             return continues
-        rows = [dict(gate=gate, scope=scope, role=role) for gate, scope, role in lanes]
+        rows = [dict(gate=gate, scope=scope, role=role, prerequisite='review') for gate, scope, role in lanes]
         with patch.object(retry, 'registrations', return_value=rows), \
                 patch.object(retry, '_original_continues', return_value=ask):
             return retry.reservable_seats({}, 'review')

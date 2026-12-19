@@ -9,9 +9,9 @@ from .._layout import layout, validation_pass
 from .._records import publish, render
 from ..core import Failure, component
 from ..delivery.retry import (
-    DISPOSITIONS as _DISPOSITIONS, admit_dispatch, budget, check_ledger_path, check_ledger_record,
-    check_record_request, check_registered, check_reserved_seat, governed, next_record, read_retry_record, seat_model,
-    governed_seats,
+    DISPOSITIONS as _DISPOSITIONS, RESERVATIONS, admit_dispatch, budget, check_ledger_path, check_ledger_record,
+    check_governs, check_record_request, check_registered, check_reserved_seat, governed, governed_rows, next_record,
+    read_retry_record, seat_model,
 )
 from ..delivery.assignment import lane_seat
 from . import _lanes
@@ -129,7 +129,7 @@ def registrations(opened, *, prerequisite=None, assignment=None):
             if assignment is not None and (item["assignment"], item["attempt"]) != assignment:
                 continue
             rows.append(dict(gate=fields["gate"], scope=fields["scope"], round=fields["round"], mode=fields.get("mode"),
-                             role=item["role"],
+                             role=item["role"], binding=fields.get("binding"),
                              assignment=item["assignment"], attempt=item["attempt"],
                              prerequisite=item.get("prerequisite"), accepted=bool(item.get("outcome_sha256"))))
     return rows
@@ -149,6 +149,12 @@ def lane_reservable(ask, gate, scope, role):
         raise
 
 
+def reachable(opened):
+    """reachable(gate, scope) for check_reserved_seat: lane_reservable of that contextual series."""
+    ask = _original_continues(opened)
+    return lambda gate, scope: lane_reservable(ask, gate, scope, "contextual-a")
+
+
 def eligible(state, reservable):
     """The budget's actions with the capability step only where it can be spent: one answer for retry inspect and the
     review status (ADR-035). reservable: whether any lane it governs can take it, None while unknown."""
@@ -161,7 +167,7 @@ def reservable_seats(opened, prerequisite):
     """The seats a capability reservation under prerequisite may name now, as check_reserved_seat answers for each
     lane it governs (ADR-035), and the seats only a held contextual series governs: neither reservable nor refused."""
     ask, answers = _original_continues(opened), {}
-    lanes = {(row["gate"], row["scope"], row["role"]) for row in registrations(opened, prerequisite=prerequisite)}
+    lanes = {(row["gate"], row["scope"], row["role"]) for row in governed_rows(prerequisite, registrations(opened))}
     for gate, scope, role in sorted(lanes):
         answers.setdefault(lane_seat(gate, role), set()).add(lane_reservable(ask, gate, scope, role))
     found = sorted(seat for seat, answer in answers.items() if True in answer)
@@ -227,7 +233,9 @@ def record(args):
                              configured_model=_lanes.projected_upgrade, seat=args.seat, runs_on=_lanes.runs_on)
         opened = layout('open', args.record, '--worktree', args.root)
         if disposition in ("upgraded", "retained"):
-            check_reserved_seat(args.seat, prerequisite, registrations(opened), lane_seat, _original_continues(opened))
+            check_reserved_seat(args.seat, prerequisite, registrations(opened), lane_seat, reachable(opened))
+        elif disposition in RESERVATIONS:
+            check_governs(prerequisite, registrations(opened))
         from .objective import check_settlement
         check_settlement(opened, fields, records)
         records.append(fields)
