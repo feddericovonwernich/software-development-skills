@@ -15,7 +15,7 @@ class ClosureDependencyTest(ClosureFixture):
         tests = self.review('tests', prerequisite='test-matrix')
         code = self.review('code', approve=False, prerequisite='implement')
         prepare = ('dispatch', 'prepare', code['path'], 'fresh-b', '--writer', 'reader', '--assignment', 'review',
-                   '--prerequisite', 'read-code', '--attempt', '1', '--body', self.root / 'body.md')
+                   '--attempt', '1', '--body', self.root / 'body.md')
         pending = self.factory(*prepare)
         def retry(key, state, assignment='author-1'):
             self.factory('retry', 'record', self.record, key, '--assignment', assignment,
@@ -68,13 +68,15 @@ class ClosureDependencyTest(ClosureFixture):
 
     def test_held_prepared_dispatch_is_not_launchable(self):
         c = self.review('architecture')
+        # The lane's own budget (ADR-035).
+        check = 'ac1-architecture-ticket-fresh-b'
         d = self.factory('dispatch', 'prepare', c['path'], 'fresh-b', '--attempt', '2',
                          '--assignment', 'r2', '--writer', 'second', '--body', self.root / 'body.md',
-                         '--prerequisite', 'check')
+                         '--prerequisite', check)
         self.factory('dispatch', 'inspect', d['dispatch'])
-        self.factory('retry', 'record', self.record, 'check', '--assignment', 'r2',
+        self.factory('retry', 'record', self.record, check, '--assignment', 'r2',
                      '--attempt', '2', '--disposition', 'unknown')
-        self.assertTrue(self.factory('retry', 'inspect', self.record, 'check')['held'])
+        self.assertTrue(self.factory('retry', 'inspect', self.record, check)['held'])
         self.factory('dispatch', 'inspect', d['dispatch'], status=1)
         self.factory('dispatch', 'reserve', d['dispatch'], '--digest', d['sha256'], status=1)
         self.assertFalse(Path(d['dispatch'] + '.launch.json').exists())
@@ -164,5 +166,5 @@ class ClosureDependencyTest(ClosureFixture):
         for seat in ('fresh-b', 'contextual-a'):
             d = self.factory('dispatch', 'prepare', architecture['path'], seat,
                              '--assignment', seat, '--attempt', '2', '--writer', seat,
-                             '--body', self.root / 'body.md', '--prerequisite', 'compile')
+                             '--body', self.root / 'body.md')
             self.factory(*reserve(d))

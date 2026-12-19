@@ -9,9 +9,11 @@ from .._layout import layout, validation_pass
 from .._records import publish, render
 from ..core import Failure, component
 from ..delivery.retry import (
-    DISPOSITIONS as _DISPOSITIONS, admit_dispatch, budget, check_ledger_path, check_ledger_record,
-    check_record_request, check_registered, governed, next_record, read_retry_record, seat_model,
+    DISPOSITIONS as _DISPOSITIONS, RESERVATIONS, admit_dispatch, budget, check_ledger_path, check_ledger_record,
+    check_governs, check_record_request, check_registered, check_reserved_seat, governed, governed_rows, next_record,
+    read_retry_record, seat_model,
 )
+from ..delivery.assignment import lane_seat
 from . import _lanes
 from .round import locked
 
@@ -69,22 +71,26 @@ def reserved_model(state, seat):
 
 
 @contextmanager
-def dispatch_slot(root, prerequisite, assignment, attempt, dispatch, seat, *, preparing=True, progress=False):
+def dispatch_slot(root, prerequisite, assignment, attempt, dispatch, seat, *, preparing=True, progress=False,
+                  continuation=False):
     """Admit verified progress only at prepare; bind it for subsequent inspection/reservation.
 
     Yields the model a dispatch of `seat` must run, or None for its configured one: a reservation binds its seat.
+    A continuation keeps its live session and the model it runs, so it never takes a retry model; admit_dispatch
+    decides what it may spend (ADR-035).
     """
     directory = root / "retries" / component(prerequisite)
     with _lock(directory, create=preparing):
         records = _records(directory, prerequisite)
         state = _state(records)
-        model = reserved_model(state, seat)
+        model = None if continuation else reserved_model(state, seat)
         if model:
             # The seat may have moved to another harness since the reservation: refuse before anything is published
             # or claimed (ADR-034).
             _lanes.lane(seat, model=model)
         fields = admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch,
-                                preparing=preparing, progress=progress, seat=seat, model=model)
+                                preparing=preparing, progress=progress, seat=seat, model=model,
+                                continuation=continuation)
         if fields:
             publish(directory / f"record-{fields['sequence']:06}.md", render(fields, "# Retry dispatch\n"))
         yield model
@@ -122,15 +128,81 @@ def registrations(opened, *, prerequisite=None, assignment=None):
                 continue
             if assignment is not None and (item["assignment"], item["attempt"]) != assignment:
                 continue
-            rows.append(dict(gate=fields["gate"], scope=fields["scope"], round=fields["round"], role=item["role"],
+            rows.append(dict(gate=fields["gate"], scope=fields["scope"], round=fields["round"], mode=fields.get("mode"),
+                             role=item["role"],
+                             assignment=item["assignment"], attempt=item["attempt"],
                              prerequisite=item.get("prerequisite"), accepted=bool(item.get("outcome_sha256"))))
     return rows
 
 
+def lane_reservable(ask, gate, scope, role):
+    """Whether a capability reservation can reach this lane's next dispatch, which it starts as a fresh session
+    (ADR-035): not a contextual reviewer whose original continues. None while its series is held, until reconciled.
+    ask(gate, scope) is _original_continues(opened)."""
+    if role != "contextual-a":
+        return True
+    try:
+        return not ask(gate, scope)
+    except Failure as exc:
+        if exc.code == "review_held":
+            return None
+        raise
+
+
+def reserved_seat(root, prerequisite):
+    """The seat of the budget's pending capability reservation, prepared or not (its replayed kind), or None."""
+    pending = project(root, prerequisite)["pending"] or {}
+    if pending.get("kind", pending.get("disposition")) in ("upgraded", "retained"):
+        return pending.get("seat")
+    return None
+
+
+def reachable(opened):
+    """reachable(gate, scope) for check_reserved_seat: lane_reservable of that contextual series."""
+    ask = _original_continues(opened)
+    return lambda gate, scope: lane_reservable(ask, gate, scope, "contextual-a")
+
+
+def eligible(state, reservable):
+    """The budget's actions with the capability step only where it can be spent: one answer for retry inspect and the
+    review status (ADR-035). reservable: whether any lane it governs can take it, None while unknown."""
+    if reservable is not False:
+        return state["actions"]
+    return [action for action in state["actions"] if action not in ("upgrade", "retain")]
+
+
+def reservable_seats(opened, prerequisite):
+    """The seats a capability reservation under prerequisite may name now, as check_reserved_seat answers for each
+    lane it governs (ADR-035), and the seats only a held contextual series governs: neither reservable nor refused."""
+    ask, answers = _original_continues(opened), {}
+    lanes = {(row["gate"], row["scope"], row["role"]) for row in governed_rows(prerequisite, registrations(opened))}
+    for gate, scope, role in sorted(lanes):
+        answers.setdefault(lane_seat(gate, role), set()).add(lane_reservable(ask, gate, scope, role))
+    found = sorted(seat for seat, answer in answers.items() if True in answer)
+    held = sorted(seat for seat, answer in answers.items() if None in answer and True not in answer)
+    return found, held
+
+
 def inspect(args):
+    """The budget, the lanes it governs, and the seats its capability slot can reach while it is offered: without one,
+    the slot is not offered, and a halted round that has spent its strategy is the owner's (ADR-035)."""
     state = project(_root(args.record, args.root), args.prerequisite)
     opened = layout("open", str(Path(args.record).resolve()), "--worktree", str(args.root))
-    return {**state, **governed(registrations(opened, prerequisite=state["prerequisite"]))}
+    rows = registrations(opened)
+    current = governed_rows(state["prerequisite"], rows)
+    result = {**state, **governed(current)}
+    if not current and any(row.get("prerequisite") == state["prerequisite"] for row in rows):
+        # Every lane it governed is dispatched under another now: it takes no new reservation (ADR-035).
+        result["superseded"] = True
+        result["actions"] = [action for action in state["actions"]
+                             if action not in ("narrow", "replace", "upgrade", "retain")]
+        return result
+    if result["lanes"] and any(action in state["actions"] for action in ("upgrade", "retain")):
+        result["reservableSeats"], held = reservable_seats(opened, state["prerequisite"])
+        if held:
+            result["heldSeats"] = held
+        result["actions"] = eligible(state, bool(result["reservableSeats"]) or (None if held else False))
+    return result
 
 
 def _check_prior(records, seat, prior):
@@ -140,6 +212,20 @@ def _check_prior(records, seat, prior):
     if prior != current:
         raise Failure("upgrade_not_allowed", f"A lane of {seat} runs {current} under this budget; name it as "
                                              "--prior-model")
+
+
+def _original_continues(opened):
+    """The series route's answer, from the ledger and the original's runtime, to whether a contextual series'
+    original continues (ADR-035)."""
+    from ._review_continuation import original_continues
+    from ..delivery.ticket import read_brief
+    brief = []
+
+    def ask(gate, scope):
+        if not brief:
+            brief.append(read_brief(Path(opened["ticket_run"]))[0])
+        return original_continues(opened, brief[0], gate, scope)
+    return ask
 
 
 def record(args):
@@ -162,6 +248,10 @@ def record(args):
                              prior_model=args.prior_model, policy=args.policy, actual_model=args.actual_model,
                              configured_model=_lanes.projected_upgrade, seat=args.seat, runs_on=_lanes.runs_on)
         opened = layout('open', args.record, '--worktree', args.root)
+        if disposition in ("upgraded", "retained"):
+            check_reserved_seat(args.seat, prerequisite, registrations(opened), lane_seat, reachable(opened))
+        elif disposition in RESERVATIONS:
+            check_governs(prerequisite, registrations(opened))
         from .objective import check_settlement
         check_settlement(opened, fields, records)
         records.append(fields)

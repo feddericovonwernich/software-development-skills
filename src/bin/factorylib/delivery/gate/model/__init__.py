@@ -56,7 +56,8 @@ from .status import (
 )
 from .dispositions import (
     DISPOSITIONS, DISPUTED, DISPUTE_BOUND, REJECTING, change_requested, check_disposition, check_dispute_bound,
-    current_disposition, dispute_bound_reached, dispute_count, equivalence_key, rejection_route,
+    current_disposition, dispute_bound_reached, dispute_count, equivalence_key, open_disputes, prior_disputes,
+    rejection_route,
 )
 from .retained import retained_candidate, retained_writers
 from .confirmation import (

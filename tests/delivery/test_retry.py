@@ -77,6 +77,15 @@ class FactoryRetryTest(unittest.TestCase):
                         self.fail('A moved seat was admitted')
                 self.assertEqual(refused.exception.code, 'runtime_identity')
                 self.assertEqual(self.inspect(), upgraded)
+        # A continuation keeps its live session and model: it cannot spend a capability reservation, which starts a
+        # fresh session, and nothing is recorded (ADR-035).
+        for preparing in (True, False):
+            with self.subTest(preparing=preparing), self.assertRaises(Failure) as refused:
+                with dispatch_slot(self.delivery, 'compile', 'worker-4', 4, dispatch, 'architecture',
+                                   preparing=preparing, continuation=True):
+                    self.fail('A continuation took a capability reservation')
+            self.assertEqual(refused.exception.code, 'model_mismatch')
+            self.assertEqual(self.inspect(), upgraded)
         prepared = self.prepare(4)
         self.assertEqual(self.factory('dispatch', 'inspect', prepared['dispatch'])['model'], UPGRADE)
         self.attempt(4, 'unknown')

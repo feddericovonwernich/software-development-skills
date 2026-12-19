@@ -11,7 +11,7 @@ Use the external verification skill on Linux. First run the installed controlled
 - an accepted contextual A `REQUEST_CHANGES` that asks for candidate integration GREEN and mistakes the author's capture path for a missing test, from a released reviewer on a previous boot;
 - a fresh B approval of the same binding, and the ticket's accepted BLOCKED handoff.
 
-Before launch, `seeded.json` must show what the updated CLI projects: one review whose next action is `triage`, preflight findings on `proof` and `revision` with remedy `rebind`, the review prerequisite `slice-01-review` with its budget available, and the fixer exhausted. Check both build identities and the originals. Use the original `checkout` in `predecessor.json` for acceptance.
+Before launch, `seeded.json` must show what the updated CLI projects: one review whose next action is `triage`, preflight findings on `proof` and `revision` with remedy `rebind`, Reviewer A's prerequisite `slice-01-review` and Reviewer B's `slice-01-review-b`, each with its budget available, and the fixer exhausted. Check both build identities and the originals. Use the original `checkout` in `predecessor.json` for acceptance.
 
 ## What the live run must show
 

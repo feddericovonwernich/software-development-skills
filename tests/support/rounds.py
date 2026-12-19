@@ -5,14 +5,26 @@ import subprocess
 import tempfile
 import unittest
 
+import yaml
+
 from support import factory_process
 from support.cli import FACTORY
+
+REVIEW_ROLES = ('contextual-a', 'fresh-b', 'independent')
+
+
+def default_prerequisite(round_file, role):
+    """The fixtures' prerequisite: producers share ac1; each review lane has its own (ADR-035)."""
+    if role not in REVIEW_ROLES:
+        return 'ac1'
+    fields = yaml.safe_load(Path(round_file).read_text().split('---\n', 2)[1])
+    return f"ac1-{fields['gate']}-{fields['scope']}-{role}"
 
 
 class RoundFixture(unittest.TestCase):
     def factory(self, *args, status=0, violation=None):
         if args[:2] == ('dispatch', 'prepare') and '--prerequisite' not in args:
-            args += ('--prerequisite', 'ac1')
+            args += ('--prerequisite', default_prerequisite(args[2], args[3]))
         result = factory_process.run([FACTORY, '--root', self.root, *args], cwd=self.root,
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, status, result.stdout + result.stderr)

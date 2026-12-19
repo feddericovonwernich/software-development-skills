@@ -37,10 +37,12 @@ class ReviewStatusDecisionTest(HandoffFixture):
                          ('prepare', 'coordinator', False))
         self.assertEqual(data['reviewRecovery'], [])
 
-        self.publish(review, 'fresh-b', self.evidence, prerequisite='ac1-review')
+        self.publish(review, 'fresh-b', self.evidence, prerequisite='ac1-review-b')
         status, = self.inspect()['reviews']
-        # The authoritative budget is the reviewers' prerequisite, not the producers'.
-        self.assertEqual((status['prerequisite'], status['retry']['exhausted']), ('ac1-review', False))
+        # The authoritative budgets are the reviewers' prerequisites, not the producers', one per seat (ADR-035).
+        self.assertEqual((status['prerequisite'], status['retry']['exhausted']), ('ac1-review-b', False))
+        self.assertEqual({role: budget['prerequisite'] for role, budget in status['budgets'].items()},
+                         {'contextual-a': None, 'fresh-b': 'ac1-review-b'})
         self.assertEqual((status['seats']['fresh-b']['state'], status['seats']['fresh-b']['verdict']),
                          ('accepted', 'APPROVED'))
         # B approved and A has no dispatch: the contextual route is the next action, and reviewRecovery is derived from it.
@@ -74,12 +76,16 @@ class ReviewStatusDecisionTest(HandoffFixture):
 class ReviewStatusModelTest(unittest.TestCase):
     """The branches no CLI history reaches any more: a binding the preflight refuses, and an exhausted budget."""
 
-    def facts(self, **changes):
+    def facts(self, budget=None, role='contextual-a', **changes):
+        retry = dict(exhausted=False, haltEquivalent=False, held=False, unknown=False, actions=[])
         facts = dict(record='layout.json', round='round.md', number=3, gate='tests', scope='slice-01', mode='full',
                      binding='b' * 64, seats={}, approval=dict(approved=False, failure=None),
-                     preflight=dict(ready=True, findings=[]), prerequisite='slice-01-review',
-                     retry=dict(exhausted=False, haltEquivalent=False, held=False, unknown=False, actions=[]),
+                     preflight=dict(ready=True, findings=[]), prerequisite='slice-01-review', retry=retry,
+                     budgets={'contextual-a': dict(prerequisite='slice-01-review-a', retry=retry),
+                              'fresh-b': dict(prerequisite='slice-01-review-b', retry=retry)},
                      route=None, effects_unknown=False)
+        if budget is not None:
+            facts['budgets'][role] = dict(facts['budgets'][role], retry=budget)
         facts.update(changes)
         return facts
 
@@ -96,11 +102,53 @@ class ReviewStatusModelTest(unittest.TestCase):
 
     def test_only_the_review_budget_escalates_a_review(self):
         exhausted = dict(exhausted=True, haltEquivalent=True, held=False, unknown=False, actions=['ask', 'exhausted'])
-        status = review_status(self.facts(retry=exhausted))
+        status = review_status(self.facts(exhausted))
         self.assertEqual((status['next']['action'], status['next']['actor'], status['next']['canBlock']),
                          ('exhausted', 'owner', True))
+        self.assertIn('slice-01-review-a', status['next']['reason'])
         unknown = dict(exhausted=False, haltEquivalent=False, held=True, unknown=True, actions=['hold'])
-        self.assertEqual(review_status(self.facts(retry=unknown))['next']['action'], 'reconcile')
+        self.assertEqual(review_status(self.facts(unknown, 'fresh-b'))['next']['action'], 'reconcile')
         self.assertEqual(review_status(self.facts())['next']['action'], 'prepare')
         held = review_status(self.facts(effects_unknown=True))['next']
         self.assertEqual((held['action'], held['canBlock']), ('hold', True))
+
+    def test_each_reviewer_is_held_only_by_its_own_budget(self):
+        # ADR-035: B's exhausted budget does not hold A's dispatch, and the reverse.
+        exhausted = dict(exhausted=True, haltEquivalent=True, held=False, unknown=False, actions=['ask', 'exhausted'])
+        self.assertEqual(review_status(self.facts(exhausted, 'fresh-b'))['next']['action'], 'prepare')
+        self.assertEqual(review_status(self.facts(exhausted, 'contextual-a'))['next']['action'], 'exhausted')
+        seats = {'contextual-a': dict(state='accepted', verdict='APPROVED', assignment='a', attempt=1)}
+        status = review_status(self.facts(exhausted, 'fresh-b', seats=seats))
+        self.assertEqual(status['next']['action'], 'exhausted')
+        self.assertIn('slice-01-review-b', status['next']['reason'])
+        # The prepare command names the seat's own prerequisite.
+        self.assertIn('slice-01-review-a', review_status(self.facts())['next']['command'])
+
+    def test_a_continuing_reviewer_that_spent_its_strategy_goes_to_the_owner(self):
+        # A's budget is halted, its strategy is spent, and its capability slot cannot reach the continuing original.
+        route = dict(round='round.md', action='prepare', canBlock=False, attempt=2, writer='context',
+                     excludeWriters=[], reason='Verified the settled contextual session.')
+        spent = dict(exhausted=False, haltEquivalent=True, held=False, unknown=False,
+                     actions=['repair', 'ask'], reservable=False, strategiesUsed=1)
+        step = review_status(self.facts(spent, route=route))['next']
+        self.assertEqual((step['action'], step['actor'], step['canBlock']), ('exhausted', 'owner', True))
+        self.assertEqual(review_status(self.facts(dict(spent, reservable=True), route=route))['next']['action'], 'retry')
+        # Before the strategy is spent, the strategy is still the coordinator's step.
+        self.assertEqual(review_status(self.facts(dict(spent, strategiesUsed=0), route=route))['next']['action'], 'retry')
+        # An attempt held from an earlier round is settled before either (opus round 8).
+        stale = review_status(self.facts(dict(spent, staleAttempt='round-02/review/dispatch.md'), route=route))['next']
+        self.assertEqual((stale['action'], stale['command']), ('reconcile', ['dispatch', 'inspect', 'round-02/review/dispatch.md']))
+        # A held series is reconciled before either.
+        held = review_status(self.facts(dict(spent, reservable=None), route=route))['next']
+        self.assertEqual((held['action'], held['canBlock']), ('reconcile', False))
+        # A disputed verdict's new round with the original writer is A's dispatch too.
+        seats = {'contextual-a': dict(state='accepted', verdict='REQUEST_CHANGES', assignment='a', attempt=1)}
+        opening = dict(action='open_round', actor='coordinator', canBlock=False, reason='Disputed.',
+                       command=['round', 'create'], writer='context', seats=['contextual-a', 'fresh-b'])
+        self.assertEqual(review_status(self.facts(spent, seats=seats, rejection=opening))['next']['action'], 'exhausted')
+        # A rereview of B is held by B's budget only.
+        rereview = dict(opening, action='rereview', writer=None,
+                        command=['dispatch', 'prepare', 'round.md', 'fresh-b', '--attempt', '2'])
+        seats = {'fresh-b': dict(state='accepted', verdict='REQUEST_CHANGES', assignment='b', attempt=1)}
+        self.assertEqual(review_status(self.facts(spent, seats=seats, rejection=rereview))['next']['action'],
+                         'rereview')

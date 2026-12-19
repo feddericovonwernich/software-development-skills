@@ -21,7 +21,7 @@ from ..core import Failure
 from ..delivery.assignment import lane_seat, never_launched_settlement, read_dispatch
 from ..delivery.ticket import read_brief
 from .hold import holds_at
-from .retry import dispatch_slot, project as retry_state, reserved_model
+from .retry import dispatch_slot
 from .round import locked
 
 
@@ -383,9 +383,13 @@ def _resolve(opened, dispatch, check_approval):
     if (launches._claim(item) or launches.launch_status(item) not in ('unclaimed', 'not_started')
             or os.path.lexists(item['outcome']) or os.path.lexists(dispatch + '.launch.host.json')):
         raise Failure('review_held', 'Reconcile the existing launch or publication; do not submit again')
+    from ._review_continuation import continues
+    continuing = continues(opened, brief, target)
     with dispatch_slot(root, target['prerequisite'], target['assignment'], target['attempt'], dispatch,
-                       lane_seat(target['gate'], target['role']), preparing=False) as model:
-        check_retry_model(model, target)
+                       lane_seat(target['gate'], target['role']), preparing=False, continuation=continuing) as model:
+        if not continuing:
+            # A continuation that names a model is held by the series with its cause (model_mismatch).
+            check_retry_model(model, target)
     packet = launches._review_packet(paths, root)
     decision = _series(opened, target, _assignments(opened, brief, target))
     if not decision:
@@ -434,31 +438,6 @@ def resolve(opened, dispatch, *, check_approval=True):
         # Outside the token: settlement explains the dispatch, it does not change the route.
         decision['settlement'] = _settlement(opened, dispatch)
     return decision
-
-
-def admit_preparation(opened, brief, fields, args):
-    """Refuse at `dispatch prepare` a contextual dispatch that no route could admit (ADR-019).
-
-    The same ledger walk as review resolve, without the runtime: an unreconciled series, or a dispatch
-    GateRound finds impossible under every route. Other lanes, and a fresh writer, pass unchanged.
-    """
-    if args.role != 'contextual-a':
-        return
-    target = dict(run=opened['run'], ticket=opened['ticket'], gate=fields['gate'], scope=fields['scope'],
-                  round=fields['round'], attempt=float('inf'), dispatch=None)
-    try:
-        facts = series_facts(opened, target, _assignments(opened, brief, target))
-    except (Failure, *_INVALID) as exc:
-        raise Failure('review_held', f'Reconcile the contextual series before preparing: {exc}') from exc
-    if facts is None:
-        return
-    # The model this dispatch would run: a retry model reaches only the seat it was reserved for (ADR-034).
-    model = reserved_model(retry_state(Path(opened['delivery_root']), args.prerequisite),
-                           lane_seat(fields['gate'], args.role))
-    held = impossible_contextual(_facts(facts), dict(writer=args.writer, round=fields['round'],
-                                                     assignment=args.assignment, model=model))
-    if held:
-        raise Failure(held['cause'], f"{held['reason']} (required action: {held['required_action']})")
 
 
 def require_launch(opened, dispatch):
