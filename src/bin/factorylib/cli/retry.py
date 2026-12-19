@@ -96,6 +96,22 @@ def dispatch_slot(root, prerequisite, assignment, attempt, dispatch, seat, *, pr
         yield model
 
 
+def check_registered_preparations(root, round_file, assignments):
+    """Refuse to supersede round_file while a retry preparation bound to it is unregistered (ADR-035): once a newer
+    round opens, neither round could register, settle or replay it. Replay the preparation first."""
+    directory = Path(round_file).parent
+    registered = {(item.get('assignment'), item.get('attempt')) for item in assignments}
+    ledgers = Path(root) / "retries"
+    for ledger in sorted(ledgers.iterdir()) if ledgers.is_dir() else ():
+        pending = project(root, ledger.name)["pending"] or {}
+        dispatch = pending.get("dispatch")
+        if dispatch and Path(dispatch).is_relative_to(directory) and \
+                (pending.get("assignment"), pending.get("attempt")) not in registered:
+            raise Failure("retry_unregistered", f"Retry {ledger.name} prepared {pending.get('assignment')} attempt "
+                                                f"{pending.get('attempt')} on {round_file} without registering it: "
+                                                "replay that dispatch prepare before opening a newer round")
+
+
 def project(root, prerequisite):
     """Project the append-only objective ledger under the pinned delivery root."""
     prerequisite = component(prerequisite)

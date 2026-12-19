@@ -232,6 +232,13 @@ class ObjectiveTest(unittest.TestCase):
         # A review waiting for its seats is not a blocker; an untriaged rejection is, except for a closure report.
         block([], [], lambda: [review(False, rejected=())])
         block([], [], lambda: [review(False, disposition=None)], closure=True)
+        # A dispute bound reached on the decision, or an attempt held from an earlier round, decides blockage even
+        # without a current rejection (astra round 9): the owner's decision, and recovery first.
+        refuses(self, 'decision_required', block, [], [], lambda: [review(True, rejected=(), disputeBound=True)])
+        refuses(self, 'decision_required', block, [], [], lambda: [review(True, rejected=(), disputeBound=True)],
+                closure=True)
+        stale = dict(budgets={'fresh-b': dict(prerequisite='b', retry=dict(staleAttempt=dict(dispatch='d')))})
+        refuses(self, 'review_recovery', block, [], [], lambda: [review(False, rejected=(), **stale)], 'owner decides')
         # The refusal names every row that does not permit blocking, with its action.
         try:
             block([dict(canBlock=False, actions=['repair'], prerequisite='p')], [], lambda: [review(False)], 'x')

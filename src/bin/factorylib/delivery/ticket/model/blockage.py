@@ -4,14 +4,17 @@ from .holds import effects_unknown
 
 
 def bears_on_blockage(review, *, closure=False):
-    """Whether a pending review decides blockage: a contextual route, a rejection or an exhausted review budget.
+    """Whether a pending review decides blockage: a contextual route, a rejection, a dispute bound reached on the
+    decision, an exhausted review budget or an attempt held from an earlier round (ADR-035).
 
     A review that only waits for its seats is ordinary progress, as before ADR-017. A closure report never
     requires a disposition, so there an untriaged rejection does not decide it.
     """
     if closure and review.get('rejected') and review.get('disposition') is None and not review.get('route'):
         return False
-    return bool(review.get('route') or review.get('rejected') or review['next']['action'] == 'exhausted')
+    stale = any(((budget or {}).get('retry') or {}).get('staleAttempt') for budget in (review.get('budgets') or {}).values())
+    return bool(review.get('route') or review.get('rejected') or review.get('disputeBound') or stale
+                or review['next']['action'] == 'exhausted')
 
 
 def blockage_rows(objectives, reviews, *, closure=False):

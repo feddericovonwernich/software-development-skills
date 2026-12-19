@@ -35,15 +35,16 @@ def check_review_budget(lane, prerequisite, rows, seat_of, *, reserved_seat=None
     dispatched under for the whole decision: an exhausted lane is the owner's decision. A review lane joins no
     prerequisite that governs another lane, and no producer joins one that governs a review lane.
 
-    Cutover: a reservation recorded before ADR-035 for a seat none of the prerequisite's lanes runs (it has some) is
-    prepared where it was reserved (reserved_seat, the pending capability reservation's seat, prepared or not); a
+    Cutover: a reservation recorded before ADR-035 for a seat none of the prerequisite's lanes runs now (it has had
+    some; a lane that left it no longer runs there) is prepared where it was reserved (reserved_seat, the pending capability reservation's seat, prepared or not); a
     prerequisite that already governs the lane keeps it, as one shared before ADR-035 does; and it keeps the
     producers of a gate and scope it already governs, so their objective keeps its repair roles.
     """
     lane, role = tuple(lane), lane[2]
     seat = seat_of(lane[0], role)
     under = {_lane(row) for row in rows if row.get("prerequisite") == prerequisite}
-    if under and reserved_seat == seat and seat not in {seat_of(other[0], other[2]) for other in under}:
+    governing = {_lane(row) for row in governed_rows(prerequisite, rows)}
+    if under and reserved_seat == seat and seat not in {seat_of(other[0], other[2]) for other in governing}:
         return
     if role in REVIEW_LANES:
         latest = current_lanes(rows).get(lane)

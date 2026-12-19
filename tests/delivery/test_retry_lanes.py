@@ -86,6 +86,11 @@ class ReviewBudgetTest(Refusal, unittest.TestCase):
                 self.check(B, 'p', rows, reserved_seat='architectureReviewerB')
                 with self.assertRaises(Failure):
                     self.check(B, 'p', rows)
+        # B ran on P, then moved to Q before the rule, and its reservation on P is drained there (astra round 9).
+        self.check(B, 'p', self.rows((*A, 'p'), (*B, 'p'), (*B, 'q')), reserved_seat='architectureReviewerB')
+        self.check(B, 'p', self.rows((*B, 'p'), (*B, 'q')), reserved_seat='architectureReviewerB')
+        # Without that reservation, B stays on Q.
+        self.refused('prerequisite_switched', self.check, B, 'p', self.rows((*A, 'p'), (*B, 'p'), (*B, 'q')))
         # Never on an unstructured key, which governs no lane: a fresh key cannot carry a lane off its budget.
         self.refused('prerequisite_switched', self.check, B, 'fresh', self.rows((*B, 'q')),
                      reserved_seat='architectureReviewerB')

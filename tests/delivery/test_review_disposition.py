@@ -302,16 +302,7 @@ class FindingDispositionTest(_Reviews):
                      '--writer', 'reader-new', '--body', self.body, '--prerequisite', f'{REVIEW_B}-2',
                      status=1, violation='prerequisite_switched')
 
-    def test_an_attempt_prepared_in_an_earlier_round_is_settled_first(self):
-        # Opus round 8: B's strategy is prepared on round 3 and never launched; a corrected round 4 must not offer a
-        # preparation its own budget refuses, but the attempt to settle.
-        for number in (1, 2):
-            self.spend(self.review, 'fresh-b', REVIEW_B, 'reader', number)
-            self.retry(REVIEW_B, f'reader-{number}', number, 'stalled')
-        self.retry(REVIEW_B, 'reader-3', 3, 'strategy', *STRATEGY)
-        earlier = self.factory('dispatch', 'prepare', self.review, 'fresh-b', '--assignment', 'reader-3', '--attempt',
-                               '3', '--writer', 'reader-writer', '--body', self.body, '--prerequisite', REVIEW_B)
-        self.publish(self.review, 'contextual-a', self.evidence, prerequisite=REVIEW)
+    def _corrected(self):
         same = json.loads(Path(metadata(self.review)['manifest']).read_bytes())
         originals = [self.delivery / item['path'] for item in same.pop('producers')]
         corrected = self.root / 'corrected.md'
@@ -319,12 +310,47 @@ class FindingDispositionTest(_Reviews):
         captured = self.factory('evidence', 'capture', self.record, corrected,
                                 (self.review.parent / 'evidence/corrected.md').relative_to(self.delivery))
         changed = dict(same, technical_artifact=captured['path'], artifact=[{k: captured[k] for k in ('path', 'sha256')}])
-        fixed = self.bound_review('architecture', 'ticket', 4, 'full', changed, originals)
+        return changed, originals
+
+    def _halt_b(self):
+        for number in (1, 2):
+            self.spend(self.review, 'fresh-b', REVIEW_B, 'reader', number)
+            self.retry(REVIEW_B, f'reader-{number}', number, 'stalled')
+        self.retry(REVIEW_B, 'reader-3', 3, 'strategy', *STRATEGY)
+
+    def test_an_attempt_prepared_in_an_earlier_round_is_settled_first(self):
+        # Opus round 8: B's strategy is prepared on round 3 and never launched; a corrected round 4 must not offer a
+        # preparation its own budget refuses, but the attempt to settle, by commands that work there (round 9).
+        self._halt_b()
+        earlier = self.factory('dispatch', 'prepare', self.review, 'fresh-b', '--assignment', 'reader-3', '--attempt',
+                               '3', '--writer', 'reader-writer', '--body', self.body, '--prerequisite', REVIEW_B)
+        self.publish(self.review, 'contextual-a', self.evidence, prerequisite=REVIEW)
+        fixed = self.bound_review('architecture', 'ticket', 4, 'full', *self._corrected())
         self.publish(fixed, 'contextual-a', self.evidence, attempt=2, prerequisite=REVIEW)
-        status, = [item for item in self.factory('objective', 'inspect', self.record)['reviews']
-                   if item['round'] == str(fixed)]
-        self.assertEqual((status['next']['action'], status['next']['command']),
-                         ('reconcile', ['dispatch', 'inspect', earlier['dispatch']]))
+
+        def status():
+            current, = [item for item in self.factory('objective', 'inspect', self.record)['reviews']
+                        if item['round'] == str(fixed)]
+            return current['next']
+        step = status()
+        self.assertEqual((step['action'], step['command']), ('reconcile', ['assignment', 'reconcile', str(self.review)]))
+        reconciled = self.factory(*step['command'])
+        self.assertIn(earlier['dispatch'], [item['dispatch'] for item in reconciled['assignments']])
+        self.factory('dispatch', 'settle', earlier['dispatch'], '--authorized', '--never-launched', '--reason', 'Superseded')
+        self.assertEqual(status()['action'], 'reconcile')
+        self.retry(REVIEW_B, 'reader-3', 3, 'stalled')
+        self.assertNotEqual(status()['action'], 'reconcile')
+
+    def test_a_round_with_an_interrupted_preparation_is_not_superseded(self):
+        # Astra rounds 8 and 9: the retry ledger records B's preparation, and the round never registers it. A newer
+        # round would leave it neither registrable, replayable nor settleable: replay it first.
+        from factorylib.cli.retry import dispatch_slot
+        self._halt_b()
+        dispatch = self.review.parent / 'interrupted' / 'dispatch.md'
+        with dispatch_slot(self.delivery, REVIEW_B, 'reader-3', 3, str(dispatch), SEATS['fresh-b']):
+            pass
+        self.publish(self.review, 'contextual-a', self.evidence, prerequisite=REVIEW)
+        self.bound_review('architecture', 'ticket', 4, 'full', *self._corrected(), violation='retry_unregistered')
 
     def _judged_repeat(self, first):
         # A1 disputed, A2 rejects again and is judged a defect; B1 still awaits its judgment. Admission and status

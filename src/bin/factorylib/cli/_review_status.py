@@ -70,7 +70,9 @@ def _retry(opened, root, prerequisite, lane=None, link=None):
     facts = {key: state[key] for key in _RETRY}
     pending = (state['pending'] or {}).get('dispatch')
     if link and pending and not Path(pending).is_relative_to(Path(link).parent):
-        facts['staleAttempt'] = pending
+        rounds = [parent / 'round.md' for parent in Path(pending).parents if (parent / 'round.md').is_file()]
+        facts['staleAttempt'] = dict(dispatch=pending, round=str(rounds[0]) if rounds else None,
+                                     assignment=state['pending'].get('assignment'), attempt=state['pending'].get('attempt'))
     if lane and any(action in state['actions'] for action in ('upgrade', 'retain')):
         facts['reservable'] = retry.lane_reservable(retry._original_continues(opened), *lane)
         facts['actions'] = retry.eligible(state, facts['reservable'])
