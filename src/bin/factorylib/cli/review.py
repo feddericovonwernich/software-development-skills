@@ -1,5 +1,6 @@
 """Verify the latest accepted handoffs for a bound review decision."""
 
+from copy import deepcopy
 from pathlib import Path
 
 from .dispatch import launch_status, never_launched
@@ -19,14 +20,48 @@ from .handoff import _REVIEWERS, _round, _validate, check_production_history, ch
 from .round import accepted_inputs, validate_history
 
 
-def approval(link, binding, *, reports=None):
+class Checked:
+    """What one check of a delivery history has verified so far (ADR-037).
+
+    Checking a round asks whether earlier rounds were approved, and checking each of those asks the same of the
+    rounds before it. One check reads one unchanging history, so each earlier round's approval and each accepted
+    outcome is verified once and reused, not once per path through the history (#180). The outermost check
+    starts it; nothing keeps it beyond that check.
+    """
+
+    def __init__(self):
+        self.approvals, self.outcomes = {}, {}
+
+    def approval(self, link, binding, decide):
+        key = str(Path(link).absolute()), binding
+        if key not in self.approvals:
+            self.approvals[key] = decide()
+        return self.approvals[key]
+
+    def outcome(self, link, assignment, attempt, tree=None):
+        """_validate's verified outcome and digest, as a copy its caller may change. Only a success is kept."""
+        key = str(Path(link).absolute()), assignment, attempt, None if tree is None else str(tree)
+        if key not in self.outcomes:
+            self.outcomes[key] = _validate(link, assignment, attempt, tree)
+        outcome, digest = self.outcomes[key]
+        return deepcopy(outcome), digest
+
+
+def approval(link, binding, *, reports=None, checked=None):
     """Is this gate round approved? GateRound's round_approval decides it from check_round's observations."""
-    return round_approval(lambda: check_round(Path(link), binding, reports=reports))
+    def decide():
+        return round_approval(lambda: check_round(Path(link), binding, reports=reports, checked=checked))
+    return decide() if checked is None else checked.approval(link, binding, decide)
 
 
-def producers(fields, brief, links, opened, inputs, *, derive=False, reports=None):
-    """Check the same ordered producer history before publication, launch and approval."""
+def producers(fields, brief, links, opened, inputs, *, derive=False, reports=None, checked=None):
+    """Check the same ordered producer history before publication, launch and approval.
+
+    checked holds what this check has verified: the outermost check starts it, and every nested check of an
+    earlier round reads the same history and reports (ADR-037).
+    """
     root = Path(opened['delivery_root'])
+    checked = Checked() if checked is None else checked
     check_review_inputs(fields, brief, inputs)
     writers, originals, roles = set(), [], set()
     tests = production = None
@@ -66,7 +101,7 @@ def producers(fields, brief, links, opened, inputs, *, derive=False, reports=Non
                                                               boundary, test_boundary, matrices)
             for item in prior['assignments']:
                 if item.get('outcome_sha256') and (not relevant or item['role'] in _REVIEWERS):
-                    outcome, _ = _validate(link, item['assignment'], item['attempt'])
+                    outcome, _ = checked.outcome(link, item['assignment'], item['attempt'])
                     observe(outcome.get('evidence', []), (index, 1))
                     associate(outcome, paths, (index, 1), first_seen, revisions, baselines)
         if not relevant:
@@ -91,7 +126,7 @@ def producers(fields, brief, links, opened, inputs, *, derive=False, reports=Non
                     continue
                 require_superseded(item, prior['assignments'])
                 continue
-            outcome, digest = _validate(link, item['assignment'], item['attempt'], tree)
+            outcome, digest = checked.outcome(link, item['assignment'], item['attempt'], tree)
             observe(outcome.get('evidence', []), (index, 1))
             if same and fields['gate'] in ('code', 'final') and item['role'] in ('author', 'fixer'):
                 dispatch, _ = read_dispatch(Path(item['dispatch']))
@@ -139,7 +174,8 @@ def producers(fields, brief, links, opened, inputs, *, derive=False, reports=Non
         correction = tests_correction(fields, inputs, reviews, production_evidence, fixer, history,
                                       brief['renewals'], {**provenance, 'evidence_origins': origins},
                                       check_writer=check_writer,
-                                      approved=lambda link, prior: approval(link, prior['binding'], reports=reports)['approved'])
+                                      approved=lambda link, prior: approval(link, prior['binding'], reports=reports,
+                                                                            checked=checked)['approved'])
     if fields['gate'] in ('final', 'code'):
         start = evidence_start(boundary, test_boundary, correction)
         current, green = candidate_evidence(fields, inputs, reviews, production_evidence, boundary=start, **provenance)
@@ -148,8 +184,9 @@ def producers(fields, brief, links, opened, inputs, *, derive=False, reports=Non
                                   evidence_origins=origins, **provenance)
 
 
-def check_round(path: Path, expected_binding=None, *, reports=None):
+def check_round(path: Path, expected_binding=None, *, reports=None, checked=None):
     check_expected_binding(expected_binding)
+    checked = Checked() if checked is None else checked
     path = path.absolute()
     fields, _, opened, tree = _round(path)
     check_current_binding(fields, expected_binding)
@@ -161,7 +198,7 @@ def check_round(path: Path, expected_binding=None, *, reports=None):
     check_review_round(latest, reviewers, inspection)
     for item in assignments:
         if item is not latest[item['role']] and item.get('outcome_sha256'):
-            _validate(path, item['assignment'], item['attempt'], tree)
+            checked.outcome(path, item['assignment'], item['attempt'], tree)
     inputs = inspection['inputs']
     check_review_evidence(inputs, plan_review(fields))
     brief, _ = read_brief(Path(opened['ticket_run']))
@@ -169,11 +206,11 @@ def check_round(path: Path, expected_binding=None, *, reports=None):
     links = brief['rounds']
     check_linked(str(path), links)
     authors, history, provenance = producers(
-        fields, brief, links[:links.index(str(path))], opened, inputs, reports=reports)
+        fields, brief, links[:links.index(str(path))], opened, inputs, reports=reports, checked=checked)
     check_independence(latest, reviewers, authors)
     for role, item in latest.items():
         check_writer(fields, role, item['writer'], history)
-        outcome, digest = _validate(path, item['assignment'], item['attempt'], tree)
+        outcome, digest = checked.outcome(path, item['assignment'], item['attempt'], tree)
         check_latest_handoff(role, item, reviewers, outcome, digest)
         check_approval_evidence(outcome, inputs['evidence'])
     return {**fields, 'inspection': inspection, 'producer_writers': sorted(authors), **provenance}
