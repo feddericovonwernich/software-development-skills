@@ -255,6 +255,13 @@ Each entry gives:
 - **Incident:** #163 split the two installed guides into sixteen by role. About 35 links in the skills and the README named sections of `factory-records.md` that moved to other files. The file still existed, so `relative-links-resolve` passed, and an agent following one would land at the top of the wrong guide.
 - **Comply:** point the link at the file that now holds the section, relative to the linking file, and use the heading's GitHub id: lowercase, punctuation other than `-` and `_` removed, spaces replaced by `-`, and `-1`, `-2` added for repeated headings.
 
+### history-checks-share-verification
+- **Scope:** code
+- **Added:** #181, 2026-12-21
+- **Prevents:** a function that receives `checked`, what one check of a delivery history has read and verified so far ([ADR-037](../decisions/ADR-037-one-check-of-a-delivery-history-reads-and-verifies-each-earlier-round-once.md)), calling `approval`, `check_round` or `producers`, directly or through a module, without passing it on as `checked=checked`. A call through a helper that does not receive `checked` is not seen; `tests/delivery/test_review_depth.py` measures the growth it would bring back.
+- **Incident:** #180. Checking a round's producers asks whether each earlier tests review was approved, and checking each of those asked the same of the reviews before it, with nothing shared. The work doubled with every rejected review whose tests changed. At round 16 of a tests slice, `dispatch inspect` ran for over 200 s against the launcher's 60 s deadline, and neither reviewer could start.
+- **Comply:** pass `checked=checked` to the nested check. A check that starts in a command, with nothing around it, passes nothing and gets its own.
+
 ## Retired
 
 None yet.

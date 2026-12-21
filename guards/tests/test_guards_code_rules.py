@@ -8,7 +8,7 @@ import unittest
 import unittest.mock
 
 from guards import rules
-from guards.rules.code import boundaries, layout, locks, registrations, repository, size, verifier, vocabulary
+from guards.rules.code import boundaries, history, layout, locks, registrations, repository, size, verifier, vocabulary
 from guards.tests.repository_fixture import breaches, repository_copy
 
 SOURCE = rules.ROOT / 'src/bin/factorylib'
@@ -34,6 +34,27 @@ class CodeRulesTest(unittest.TestCase):
             if rule.scope == 'code':
                 with self.subTest(rule=rule.id):
                     self.assertEqual(list(rule.check(self.context)), [])
+
+    def test_history_checks_share_verification(self):
+        module = self.lib / 'cli/review.py'
+        source = module.read_text()
+        nested = 'reports=reports, checked=checked)'
+        self.assertIn(nested, source)
+        module.write_text(source.replace(nested, 'reports=reports)', 1))
+        found = self.breaches(history.history_checks_share_verification)
+        self.assertEqual([path for path, _ in found], ['cli/review.py'])
+        self.assertIn('approval calls check_round() without checked=checked', found[0][1])
+        # A module-qualified call is the same check; a check started where nothing was checked yet is not nested,
+        # and Checked's own methods are no history check.
+        (self.lib / 'cli/stray.py').write_text(
+            'from . import review\n\n\n'
+            'def nested(link, checked):\n    return review.check_round(link)\n\n\n'
+            'def started(link):\n    return review.check_round(link)\n\n\n'
+            'def kept(link, binding, checked):\n    return checked.approval(link, binding, None, None)\n')
+        found = self.breaches(history.history_checks_share_verification)
+        self.assertEqual([(path, message.split(' without')[0]) for path, message in found],
+                         [('cli/review.py', 'approval calls check_round()'),
+                          ('cli/stray.py', 'nested calls review.check_round()')])
 
     def test_foundations_only_at_top(self):
         (self.lib / 'helpers.py').write_text('')

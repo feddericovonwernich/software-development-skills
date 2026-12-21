@@ -210,8 +210,13 @@ def writer_ledger(link, root, record):
     return ledger
 
 
-def production_inputs(ledgers, fields, root):
-    """Resolve decisions preceding the author or fixer in delivery order."""
+def production_inputs(ledgers, fields, root, retained=None):
+    """Resolve decisions preceding the author or fixer in delivery order.
+
+    retained(link, ledger, root) reads a decision's retained inputs; a check of a whole history passes one that
+    reads each round once (ADR-037).
+    """
+    retained = retained or (lambda link, ledger, root: retained_inputs(ledger, root))
     scope = fields['scope']
     refs = {}
 
@@ -221,7 +226,7 @@ def production_inputs(ledgers, fields, root):
             raise Failure('invalid_gate', f'Missing approved {gate}/{target} before production')
         link, fields = pair
         refs[link] = accepted_inputs(fields)
-        return fields
+        return pair
 
     if fields['gate'] == 'code':
         include('tests', scope)
@@ -231,17 +236,17 @@ def production_inputs(ledgers, fields, root):
         return refs
     include('architecture', 'ticket')
     if scope.startswith('slice-'):
-        plan = include('tests', 'plan')
-        previous = slice_predecessor(retained_inputs(plan, root)['inputs'].get('slices'), scope)
+        link, plan = include('tests', 'plan')
+        previous = slice_predecessor(retained(link, plan, root)['inputs'].get('slices'), scope)
         if previous is not None:
             include('code', previous)
     return refs
 
 
-def check_production_history(fields, ledgers, root):
+def check_production_history(fields, ledgers, root, retained=None):
     if not requires_production_history(fields):
         return
-    require_production_history(fields, production_inputs(ledgers, fields, root), historical_inputs)
+    require_production_history(fields, production_inputs(ledgers, fields, root, retained), historical_inputs)
 
 
 def check_writer(fields, role, writer, history, correcting_light=False):
