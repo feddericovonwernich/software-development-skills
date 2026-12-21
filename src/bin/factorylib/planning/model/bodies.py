@@ -25,9 +25,10 @@ def section(body, name):
 
 # Diff markers at the start of a line that Markdown does not write: an added list item or heading, a hunk
 # header, a file header. A lone `+`, an added blank line, is also an empty list item, so it only counts beside them.
-_PATCH = re.compile(r'\+(?:[-*] |#{1,6} ).*|@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@.*'
+_PATCH = re.compile(r'\+(?:[-*][ \t]|#{1,6}[ \t]).*|@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@.*'
                     r'|(?:\+\+\+|---) (?:[ab]/|/dev/null).*|diff --git .*')
-_FENCE = re.compile(r' {0,3}(`{3,}|~{3,})(.*)')
+# A code fence, also one inside a list item or block quote: - ```diff, an indented ```, > ~~~.
+_FENCE = re.compile(r'(?:[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+|[ \t]*>[ \t]?)*[ \t]*(`{3,}|~{3,})(.*)')
 
 
 def patch_text(body):
@@ -38,7 +39,7 @@ def patch_text(body):
     review` are left alone, and so is a diff quoted in a fenced code block. A line starting `+- ` is read as a
     marker even where it was meant as plus-minus (ADR-039).
     """
-    found, marked, fence = [], False, None
+    found, blank, fence = [], [], None
     for line in body.splitlines():
         text = line.rstrip()
         opened = _FENCE.fullmatch(text)
@@ -50,11 +51,11 @@ def patch_text(body):
             fence = opened[1]
         elif _PATCH.fullmatch(text):
             found.append(text)
-            marked = True
         elif text == '+':
-            found.append(text)
-    if not marked:
+            blank.append(text)
+    if not found:
         return None
+    found += blank  # Shown after the markers that decided it.
     shown = '; '.join(repr(line[:60]) for line in found[:3]) + ('; ...' if len(found) > 3 else '')
     return (f'The note holds patch text, not Markdown ({shown}): remove the diff markers so each line reads as '
             'Markdown, or quote a diff in a fenced code block')

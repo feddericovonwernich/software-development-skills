@@ -302,8 +302,15 @@ def link_anchors_resolve(context):
 # (planning/model/bodies.py, section): a line at the margin that ends in a colon.
 VAULT = 'resources/obsidian-vault'
 SECTION_LABEL = re.compile(r'[A-Za-z][^\n]*:[ \t]*')
-LIST_ITEM = re.compile(r' {0,3}(?:[-*+]|\d+[.)])[ \t]')
+LIST_ITEM = re.compile(r' {0,3}(?:[-*+]|\d+[.)])[ \t]+(.*)')
 ENDS_PARAGRAPH = re.compile(r' {0,3}(?:([-*_])(?:[ \t]*\1){2,}[ \t]*|#{1,6}(?:[ \t].*)?)')  # A break or a heading.
+
+
+def _opens_paragraph(item):
+    """Whether a list item line starts a paragraph: it holds text, not a heading, a break or a fence."""
+    while (match := LIST_ITEM.match(item)):
+        item = match[1]
+    return bool(item.strip()) and not ENDS_PARAGRAPH.fullmatch(item) and not item.lstrip().startswith(('```', '~~~'))
 
 
 def vault_labels_start_paragraphs(context):
@@ -319,7 +326,7 @@ def vault_labels_start_paragraphs(context):
             if previous != number - 1 or not text or ENDS_PARAGRAPH.fullmatch(text):
                 item = False
             elif LIST_ITEM.match(text):
-                item = True
+                item = _opens_paragraph(text)
             elif item and SECTION_LABEL.fullmatch(text):
                 yield path, number, (f'{text.strip()!r} continues a list item, so Markdown renders it inside that '
                                      'item while the factory reads it as a new section: put a blank line before it')

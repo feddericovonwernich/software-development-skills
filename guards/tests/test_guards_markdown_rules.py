@@ -73,9 +73,10 @@ class MarkdownLinkRulesTest(unittest.TestCase):
             'Kept:\n- ...\n\nAfter a blank line:\nA paragraph\nStill a label:\n1. step\nOrdered too:\n'
             '- item\n  Indented, inside the item:\n\n```md\n- fenced\nNot read:\n```\n- item\nNot a label, it goes on\n\n'
             '- - -\nAfter a break:\n* * *\nAfter a star break:\n- item\n## Heading\nAfter a heading:\n\n'
-            '- item\n  continued\nStill in the item:\n')
+            '- item\n  continued\nStill in the item:\n\n- ## Implementation\nAfter a heading item:\n'
+            '- - nested item\nAfter a nested item:\n')
         (self.root / 'AGENTS.md').write_text('- item\nNot vault:\n')
         found = [(Path(path).relative_to(self.root).as_posix(), line)
                  for path, line, _ in repository.vault_labels_start_paragraphs(self.context)]
         self.assertEqual(found, [('resources/obsidian-vault/tickets-system/templates/ticket-template.md', line)
-                                 for line in (9, 19, 40)])
+                                 for line in (9, 19, 40, 45)])

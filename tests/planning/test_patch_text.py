@@ -18,7 +18,11 @@ class PatchTextTest(unittest.TestCase):
                      '+- 2 days of slack\n',  # Plus-minus written as +- reads as a marker too (ADR-039).
                      FENCE + '\ncode\n' + FENCE + '\n+- after the fence\n',
                      FENCE + 'example `inline`\n+- Blocker: no fence opens here\n+\n' + FENCE + '\n',
-                     '````\n+- fenced\n' + FENCE + '\nstill fenced\n````\n+- after the longer fence\n'):
+                     '````\n+- fenced\n' + FENCE + '\nstill fenced\n````\n+- after the longer fence\n',
+                     '+-\tBlocker: a tab after the marker\n',
+                     # The fence a list item holds closes where it does, so what follows is still read.
+                     '- ' + FENCE + 'diff\n  - old\n  + new\n  ' + FENCE + '\n\n## Notes\n+- Blocker: Missing baseline\n+\n',
+                     '- Example:\n  - ' + FENCE + 'diff\n    - old\n    + new\n    ' + FENCE + '\n\n## Notes\n+- Blocker: x\n+\n'):
             with self.subTest(body=body):
                 self.assertIn('patch text', planning.patch_text(body))
 
@@ -27,15 +31,19 @@ class PatchTextTest(unittest.TestCase):
                      'Notes:\n+\n', '+ First item\n+\n+ Third item\n+   \n',  # A lone + is an empty list item.
                      FENCE + 'diff\n+- quoted\n+\n@@ -1 +1 @@\n' + FENCE + '\nafter\n', '~~~\n+\n~~~\n',
                      '~~~ a`b\n+- a tilde fence may name backticks\n~~~\n',
+                     '- ' + FENCE + 'diff\n  +- quoted in a list item\n  +\n  ' + FENCE + '\n',
+                     '> ' + FENCE + 'diff\n> +- quoted in a block quote\n> ' + FENCE + '\n',
                      '````\n+- fenced\n' + FENCE + '\n+- a shorter fence closes nothing\n````\n',
                      FENCE + '\n+- an unclosed fence runs to the end\n'):
             with self.subTest(body=body):
                 self.assertIsNone(planning.patch_text(body))
 
-    def test_the_refusal_names_the_first_lines(self):
-        problem = planning.patch_text('+- one\n+\n+- three\n+- four\n')
-        self.assertIn("'+- one'; '+'; '+- three'; ...", problem)
+    def test_the_refusal_names_the_markers_that_decided_it_first(self):
+        problem = planning.patch_text('+- one\n+\n+- two\n+- three\n+- four\n')
+        self.assertIn("'+- one'; '+- two'; '+- three'; ...", problem)
         self.assertNotIn('four', problem)
+        problem = planning.patch_text('+ First\n+\n+\n+\n+ Last\n\n## Notes\n+- Blocker: Missing baseline\n')
+        self.assertIn("('+- Blocker: Missing baseline'; '+'; '+'; ...)", problem)
 
     def test_blocking_or_finishing_refuses_patch_text_and_starting_reads_it_as_recorded(self):
         body = '## Notes\n- Waiting for sandbox access\n'

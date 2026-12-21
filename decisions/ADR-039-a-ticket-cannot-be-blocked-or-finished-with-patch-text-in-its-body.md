@@ -25,10 +25,10 @@ Options considered:
 
 **D.**
 
-- **The rule is `patch_text`, in Planning's note bodies (`planning/model/bodies.py`).** Outside fenced code blocks, where a backtick fence's opening line names no backtick, as in CommonMark, it finds:
-  - a line starting with `+- `, `+* `, or `+` and an ATX heading marker with its space;
+- **The rule is `patch_text`, in Planning's note bodies (`planning/model/bodies.py`).** Outside fenced code blocks, including those a list item or block quote holds, it finds the following. A backtick fence opens only where its opening line names no backtick, as in CommonMark.
+  - a line starting with `+-` or `+*` and a space or tab, or with `+` and an ATX heading marker with its space or tab;
   - a hunk header (`@@ -n,m +n,m @@`), a file header (`--- a/`, `+++ b/`, `/dev/null`), or `diff --git`;
-  - a lone `+`, an added blank line, but only beside one of the above: in Markdown it is also an empty list item.
+  - a lone `+`, an added blank line, but only when the body also holds one of the above: in Markdown it is also an empty list item. The refusal names those other markers first.
 
   A diff quoted in a fenced code block stays allowed.
 - **`admit_transition` refuses such a body with `patch_text`, naming the first lines, when the ticket moves to Blocked or Done.** Every such status change asks it, through `ticket transition` and through the coordinator's `ticket reconcile-blocked` (ADR-036). It runs before anything is written, so a refused transition leaves the ticket as it was.
@@ -39,7 +39,7 @@ Options considered:
 
 - A ticket that holds patch text can start and resume, but nobody can block or finish it until its note is fixed: remove the markers, or quote the diff in a fence.
   - A line the blocker note gained after the start is still a note addition once fixed.
-  - Fixing a line that was there at the start is drift. When the ticket resumes, a person confirms it, as for any other change outside the note.
+  - Fixing a line that was there at the start is drift. When the ticket resumes, a person confirms it, as for any other change outside the note. On the way to Done nobody confirms it, as for any edit an owner makes before finishing; turning `+- X` into `- X` changes only the marker.
 - A line written as `+- ` at its start is refused even where it means plus-minus: write `±`.
 - Some lines are not refused, because Markdown writes them or because the line alone cannot tell a diff from prose: `+text`, `+-5%`, `+1. item` and `+> quote`.
 - Whether closure should also flag a `Blocker:` note left on a ticket that reaches Done is still open (#183). This record does not decide it.
