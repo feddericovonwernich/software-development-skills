@@ -33,6 +33,7 @@ As a [ACTOR], I want [WHAT THE SYSTEM DOES], so that [OUTCOME].
 Constraints/Assumptions:
 - ...
 - ...
+
 Scope and ownership:
 - Role: Delivery | Integration checklist
 - Outcome and implementation ownership:

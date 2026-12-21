@@ -20,7 +20,7 @@ from ..planning import (
 from ..planning.records import parse_metadata, read_note
 from .project import project_dir
 from .feedback import entry_ids
-from .._records import publish, render
+from .._records import publish, render_note
 
 
 def fail(message):
@@ -214,7 +214,7 @@ def allocate(args, kind):
             path = existing
         else:
             template_meta.update({'status': 'Draft', 'projectKey': key, 'created': date.today().isoformat()})
-            publish(path, render(template_meta, new_note_body(template_body, id_label, identifier, name, args.slug)))
+            publish(path, render_note(template_meta, new_note_body(template_body, id_label, identifier, name, args.slug)))
         metadata = advance_counter(metadata, kind, code, shared, number)
         try:
             save_project(project, metadata, before)

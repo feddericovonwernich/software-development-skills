@@ -5,7 +5,7 @@ from pathlib import Path
 import shutil
 import unittest
 
-from support.install import InstallFixture, POLICY, REMOVED_SKILL, SKILL
+from support.install import REPO, InstallFixture, POLICY, REMOVED_SKILL, SKILL
 
 
 class InstallAssetTest(InstallFixture):
@@ -73,6 +73,25 @@ class InstallAssetTest(InstallFixture):
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(self.files(), before)
                 (self.src(new)).unlink()
+
+    def test_update_refusal_names_every_modified_asset(self):
+        # #183: a project formatter rewrote every vault file the factory manages, and each run named only one.
+        self.install()
+        changed = (Path('obsidian-vault/docs/PROJECT-DOCS-GUIDE.md'),
+                   Path('obsidian-vault/tickets-system/templates/ticket-template.md'))
+        for path in changed:
+            (self.target / path).write_text((self.target / path).read_text() + '\n')
+        (self.src(SKILL)).write_text('upstream edit\n')
+        before = self.files()
+        result = self.update()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        for path in changed:
+            self.assertIn(path.as_posix(), result.stderr)
+        self.assertIn('restore each file as the installed release wrote it', result.stderr)
+        self.assertRegex(result.stderr, r'https://github\.com/[\w.-]+/[\w.-]+/blob/main/handbook/install-and-update\.md'
+                                        r'#formatters-and-linters')
+        self.assertIn('\n## Formatters and linters\n', (REPO / 'handbook/install-and-update.md').read_text())
+        self.assertEqual(self.files(), before)
 
     def test_update_refuses_collision_with_unowned_file_atomically(self):
         self.install()
@@ -145,7 +164,8 @@ class InstallAssetTest(InstallFixture):
         existing.write_text('edited project policy\n')
         result = self.command(self.installer, 'install', self.target)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('Reconcile', result.stderr)
+        self.assertIn('Preserving existing vault changes', result.stderr)
+        self.assertIn('restore each file', result.stderr)
         self.assertEqual(existing.read_text(), 'edited project policy\n')
 
 

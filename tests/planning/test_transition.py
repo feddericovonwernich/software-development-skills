@@ -121,6 +121,23 @@ class FactoryTransitionTest(unittest.TestCase):
         self.ticket.write_bytes(blocked + b'- Sandbox granted by Sam\r\n')
         self.transition('In Progress', 'Sandbox granted', '--authorize', '--preflight')
 
+    def test_patch_text_is_reported_by_readiness_and_refused_when_blocking(self):
+        # #183: a blocker note written from a diff kept its markers, and the ticket still reached Done (ADR-039).
+        self.ticket.write_text(self.ticket.read_text() + '\n## Notes\n+- Pasted from a diff\n+\n')
+        checked = self.validate('ticket', 'DEM-T-001')
+        self.assertTrue(any("'+- Pasted from a diff'" in text for text in checked['judgment_required']), checked)
+        self.transition('In Progress', 'Start delivery', '--authorize', '--preflight')  # Read as recorded.
+        blocker = 'Waiting for sandbox access'
+        with self.ticket.open('a') as note:
+            note.write(f'- {blocker}\n')
+        self.transition('Blocked', blocker, '--authorize', error='patch_text')
+        fenced = '```diff\n+- Pasted from a diff\n+\n```\n'  # A fence at the margin is no way out (ADR-039).
+        self.ticket.write_text(self.ticket.read_text().replace('+- Pasted from a diff\n+\n', fenced))
+        self.transition('Blocked', blocker, '--authorize', error='patch_text')
+        indented = '- Pasted:\n\n  ```diff\n  +- Pasted from a diff\n  +\n  ```\n'
+        self.ticket.write_text(self.ticket.read_text().replace(fenced, indented))
+        self.transition('Blocked', blocker, '--authorize')
+
     def test_block_when_intake_is_unconfirmed_or_missing(self):
         self.transition('In Progress', 'Start delivery', '--authorize', '--preflight')
         original = self.intake.read_text()

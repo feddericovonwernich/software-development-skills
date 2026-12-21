@@ -11,7 +11,7 @@ from .model import (
     inventory_filename_id, inventory_note_id, is_process_improvement, issued_id, journal_pin, latest_attempt,
     lifecycle, link_target, meaningful, missing_sections, names_ticket, new_note_body, new_project, next_sequence,
     process_improvement_type,
-    note_matches, note_slug, note_template, number_intake, only_note, parent_epic, pi_evidence_violations,
+    note_matches, note_slug, note_template, number_intake, only_note, parent_epic, patch_text, pi_evidence_violations,
     pi_feedback_entries, placeholder, planning_id, planning_ticket, policies_support_numbering, question_entry,
     readiness_template, registered_type, replacement_conflicts, replay_required, require_active_asker,
     require_answered_questions, require_authorization, require_body, require_brief_pin, require_closure,
@@ -19,6 +19,6 @@ from .model import (
     require_preflight, require_project_identity, require_recovery_branch, require_reuse_root_alone, require_scaffold,
     require_single_label, require_unfiled, require_unnumbered_intake, require_workspace_slug, resumes,
     scenario_violations, section, sequence_file, single_pin, source_intake_id, strictly_inside,
-    ticket_content_violations, ticket_identity_violations, ticket_type, validate_project, wiki_links,
+    ticket_content_judgments, ticket_content_violations, ticket_identity_violations, ticket_type, validate_project, wiki_links,
 )
 from .records import parse_metadata, parse_unique_metadata, read_note, read_policies

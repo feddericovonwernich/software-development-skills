@@ -23,6 +23,37 @@ def section(body, name):
     return tail[:end.start()] if end else tail
 
 
+# Diff markers at the start of a line that Markdown does not write: an added list item or heading, a hunk
+# header, a file header. A lone `+`, an added blank line, is also an empty list item, so it only counts beside them.
+_PATCH = re.compile(r'\+(?:[-*][ \t]|#{1,6}[ \t]).*|@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@.*'
+                    r'|(?:\+\+\+|---) (?:[ab]/|/dev/null).*|diff --git .*')
+
+
+def patch_text(body):
+    """Why a note body holds patch text instead of Markdown, or None (#183).
+
+    An agent that writes a note from a diff can leave its markers in: `+- Blocker: ...` is then a paragraph,
+    not the list item it was meant to be, and the factory no longer reads it as one. A marker counts at the
+    margin, also in a fenced code block there: telling a fence from text that only looks like one takes a full
+    Markdown parser, and a misread fence would hide the very lines this rule is for. A diff is quoted indented,
+    as in a fence under a list item (ADR-039). Lines such as `+1 from review` are left alone; a line starting
+    `+- ` is read as a marker even where it was meant as plus-minus.
+    """
+    found, blank = [], []
+    for line in body.splitlines():
+        text = line.rstrip()
+        if _PATCH.fullmatch(text):
+            found.append(text)
+        elif text == '+':
+            blank.append(text)
+    if not found:
+        return None
+    found += blank  # Shown after the markers that decided it.
+    shown = '; '.join(repr(line[:60]) for line in found[:3]) + ('; ...' if len(found) > 3 else '')
+    return (f'The note holds patch text, not Markdown ({shown}): remove the diff markers so each line reads as '
+            'Markdown, or quote a diff indented, as in a fenced code block under a list item')
+
+
 def _collector(code):
     violations = []
 

@@ -41,3 +41,5 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-035](ADR-035-each-review-seat-has-its-own-retry-budget.md): Each review seat has its own retry budget, and a capability reservation starts a fresh session
 - [ADR-036](ADR-036-a-blocked-handoff-pairs-with-its-planning-status.md): A BLOCKED handoff pairs with its planning status, and the coordinator reconciles a released owner's stranded ticket
 - [ADR-037](ADR-037-one-check-of-a-delivery-history-reads-and-verifies-each-earlier-round-once.md): One check of a delivery history reads and verifies each earlier round once
+- [ADR-038](ADR-038-project-formatters-leave-the-factory-s-files-alone.md): Project formatters leave the factory's files alone
+- [ADR-039](ADR-039-a-ticket-cannot-be-blocked-or-finished-with-patch-text-in-its-body.md): A ticket cannot be blocked or finished with patch text in its body

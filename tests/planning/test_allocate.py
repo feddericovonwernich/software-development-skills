@@ -105,6 +105,9 @@ class FactoryAllocationTest(unittest.TestCase):
                 path = self.root / data['path']
                 self.assertEqual(path, self.folder / directory / f'{identifier}-show-results.md')
                 metadata = frontmatter(path)
+                written = path.read_text().split('---', 2)[1]
+                self.assertNotIn("'", written)  # The YAML style Markdown formatters keep (#183).
+                self.assertIn(f'created: "{metadata["created"]}"', written)
                 self.assertEqual(metadata['entity'], entity)
                 self.assertEqual(metadata['status'], 'Draft')
                 self.assertEqual(metadata['projectKey'], 'DEM')

@@ -262,6 +262,13 @@ Each entry gives:
 - **Incident:** #180. Checking a round's producers asks whether each earlier tests review was approved, and checking each of those asked the same of the reviews before it, with nothing shared. The work doubled with every rejected review whose tests changed. At round 16 of a tests slice, `dispatch inspect` ran for over 200 s against the launcher's 60 s deadline, and neither reviewer could start.
 - **Comply:** pass `checked=checked` to the nested check. A check that starts in a command, with nothing around it, passes nothing and gets its own.
 
+### vault-labels-start-paragraphs
+- **Scope:** code
+- **Added:** #184, 2026-12-21
+- **Prevents:** a section label in the vault Markdown installations receive (`resources/obsidian-vault/`), a line at the margin that ends in a colon, inside a list item's paragraph: right after the item or its continuation lines, before a blank line, a thematic break or a heading ends it. Markdown renders such a line inside the item, while the factory reads it as the start of a new section, so the rendered note and the factory disagree about where the section begins.
+- **Incident:** #183. A project's formatter indented `Scope and ownership:` in the ticket and process-improvement templates under the `- ...` above it, showing that both templates had rendered it inside that bullet all along.
+- **Comply:** put a blank line before the label. Lines in fenced code blocks are not read.
+
 ## Retired
 
 None yet.

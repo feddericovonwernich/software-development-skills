@@ -2,7 +2,7 @@
 import re
 
 from ...core import Failure
-from .bodies import field, meaningful, section, _collector
+from .bodies import field, meaningful, patch_text, section, _collector
 from .identity import TICKET_ID, ticket_type
 
 ROLES = ('Delivery', 'Integration checklist')
@@ -123,6 +123,16 @@ def ticket_content_violations(body, meta, project):
         require(isinstance(epic, str) and meaningful(epic), 'Epic ID is required')
         require(meaningful(field(body, 'Contribution to Epic Outcome')), 'Epic contribution is required')
     return violations
+
+
+def ticket_content_judgments(body):
+    """What readiness asks a person to fix in a ticket's content without refusing it: patch text (ADR-039).
+
+    Starting and resuming read the ticket as recorded, so readiness reports patch text instead of refusing it;
+    blocking or finishing the ticket refuses it until the note is fixed.
+    """
+    problem = patch_text(body)
+    return (f'{problem}. Blocking or finishing the ticket is refused until then.',) if problem else ()
 
 
 def parent_epic(body, meta):

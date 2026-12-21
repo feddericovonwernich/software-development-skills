@@ -14,7 +14,8 @@ from ..planning import (
     epic_parent_violations, field, journal_pin, names_ticket, parent_epic, pi_evidence_violations,
     pi_feedback_entries, planning_ticket, readiness_template, replay_required, require_authorization, require_brief_pin,
     require_closure, require_pin_identity, require_preflight, require_recovery_branch, resumes, scenario_violations,
-    section, single_pin, blocking_record, ticket_content_violations, ticket_identity_violations, ticket_type, wiki_links,
+    section, single_pin, blocking_record, ticket_content_judgments, ticket_content_violations, ticket_identity_violations,
+    ticket_type, wiki_links,
 )
 from ..planning.records import parse_unique_metadata, read_note
 from .project import project_dir
@@ -90,7 +91,7 @@ def validate(args, identity_only=False):
         violations.extend(intake_violations)
     except (Failure, OSError) as exc:
         violations.append({'code': 'invalid_ticket', 'message': f'Invalid source intake: {exc}'})
-    return result({'id': identifier, 'path': str(path), 'delivery_ready': not violations}, judgment_required=('Assess scenario coverage, scope ownership, sibling overlap, confirmation, demo replay ownership and verification target authorization.',), violations=violations)
+    return result({'id': identifier, 'path': str(path), 'delivery_ready': not violations}, judgment_required=('Assess scenario coverage, scope ownership, sibling overlap, confirmation, demo replay ownership and verification target authorization.',) + ticket_content_judgments(body), violations=violations)
 
 
 def _blocking_pin(root, ticket, recovery):
@@ -152,7 +153,8 @@ def write_status(path, original, metadata, to, report_sha256=None):
     if report_sha256 is not None:
         expected['verificationReportSha256'] = report_sha256
         newline = '\r\n' if header.endswith('\r\n') else '\n'
-        proposed += f"verificationReportSha256: '{report_sha256}'{newline}"
+        # Double-quoted, as Markdown formatters write YAML strings, so the project's formatter keeps it (#183).
+        proposed += f'verificationReportSha256: "{report_sha256}"{newline}'
     try:
         updated = parse_unique_metadata(proposed)
     except yaml.YAMLError:

@@ -92,9 +92,17 @@ class ClosureReplayOwnerTest(ClosureFixture):
         self.assertEqual(self.prepare_closure(self.checks), prepared)
         generated = json.loads(Path(prepared['manifest']).read_bytes())
         self.assertEqual(generated['slice_proofs'], staged['slice_proofs'])
-        self.factory('ticket', 'transition', 'demo', 'DEM-T-001', '--to', 'Done', '--authorize',
-                     '--reason', 'Verified', '--manifest', prepared['manifest'])
+        done = ('ticket', 'transition', 'demo', 'DEM-T-001', '--to', 'Done', '--authorize', '--reason', 'Verified',
+                '--manifest', prepared['manifest'])
+        recorded = ticket.read_bytes()
+        ticket.write_bytes(recorded + b'\n+- Blocker: pasted from a diff\n+\n')  # #183, ADR-039.
+        self.factory(*done, status=1, violation='patch_text')
+        self.assertEqual(metadata(ticket)['status'], 'In Progress')
+        ticket.write_bytes(recorded)
+        self.factory(*done)
         self.assertEqual(metadata(ticket)['status'], 'Done')
+        # Double-quoted, as Markdown formatters write it (#183).
+        self.assertIn(f'verificationReportSha256: "{metadata(ticket)["verificationReportSha256"]}"\n', ticket.read_text())
 
     def test_preserved_light_author_cannot_review_full_code(self):
         self.review('final', mode='light', approve=False)
