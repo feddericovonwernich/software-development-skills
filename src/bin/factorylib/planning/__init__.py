@@ -11,7 +11,7 @@ from .model import (
     inventory_filename_id, inventory_note_id, is_process_improvement, issued_id, journal_pin, latest_attempt,
     lifecycle, link_target, meaningful, missing_sections, names_ticket, new_note_body, new_project, next_sequence,
     process_improvement_type,
-    note_matches, note_slug, note_template, number_intake, only_note, parent_epic, pi_evidence_violations,
+    note_matches, note_slug, note_template, number_intake, only_note, parent_epic, patch_text, pi_evidence_violations,
     pi_feedback_entries, placeholder, planning_id, planning_ticket, policies_support_numbering, question_entry,
     readiness_template, registered_type, replacement_conflicts, replay_required, require_active_asker,
     require_answered_questions, require_authorization, require_body, require_brief_pin, require_closure,

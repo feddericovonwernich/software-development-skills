@@ -4,7 +4,7 @@ Pure: the fields and bodies of vault notes, and observations, in; decisions out.
 notes, run the I/O and write what was decided.
 """
 from .bodies import (
-    field, meaningful, section,
+    field, meaningful, patch_text, section,
 )
 from .project import (
     PROCESS_IMPROVEMENT, lifecycle, policies_support_numbering, process_improvement_type, validate_project,

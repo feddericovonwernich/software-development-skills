@@ -4,7 +4,7 @@ import fcntl
 import os
 from pathlib import Path
 
-from .._records import publish, render
+from .._records import publish, render_note
 from ..core import Failure, parse_input
 from ..planning import (
     bootstrap_types, default_types, new_project, policies_support_numbering, read_policies, require_project_identity,
@@ -151,7 +151,7 @@ def init(args):
                 directory.mkdir()
                 created.append((directory, _identity(directory)))
             note = project / "project.md"
-            publish(note, render(metadata, f"# {metadata['name']}\n"))
+            publish(note, render_note(metadata, f"# {metadata['name']}\n"))
             parsed, _ = read_note(note)
             require_scaffold(parsed, metadata)
         except Exception as exc:

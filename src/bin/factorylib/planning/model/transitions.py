@@ -2,6 +2,7 @@
 import re
 
 from ...core import Failure
+from .bodies import patch_text
 
 STATUSES = ('Draft', 'Ready', 'In Progress', 'Blocked', 'Done', 'Cancelled')
 TRANSITIONS = {('Ready', 'In Progress'), ('Blocked', 'In Progress'),
@@ -28,6 +29,9 @@ def admit_transition(old, to, reason, body):
         raise Failure('invalid_transition', 'Requested ticket transition is not permitted')
     if to == 'Blocked' and reason not in body:
         raise Failure('blocker_missing', 'Record the blocker reason in the ticket body before blocking')
+    problem = patch_text(body)
+    if problem:
+        raise Failure('patch_text', problem)
 
 
 def require_brief_pin(brief, opened):

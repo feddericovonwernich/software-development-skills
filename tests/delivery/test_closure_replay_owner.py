@@ -95,6 +95,8 @@ class ClosureReplayOwnerTest(ClosureFixture):
         self.factory('ticket', 'transition', 'demo', 'DEM-T-001', '--to', 'Done', '--authorize',
                      '--reason', 'Verified', '--manifest', prepared['manifest'])
         self.assertEqual(metadata(ticket)['status'], 'Done')
+        # Double-quoted, as Markdown formatters write it (#183).
+        self.assertIn(f'verificationReportSha256: "{metadata(ticket)["verificationReportSha256"]}"\n', ticket.read_text())
 
     def test_preserved_light_author_cannot_review_full_code(self):
         self.review('final', mode='light', approve=False)

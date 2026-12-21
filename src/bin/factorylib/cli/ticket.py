@@ -152,7 +152,8 @@ def write_status(path, original, metadata, to, report_sha256=None):
     if report_sha256 is not None:
         expected['verificationReportSha256'] = report_sha256
         newline = '\r\n' if header.endswith('\r\n') else '\n'
-        proposed += f"verificationReportSha256: '{report_sha256}'{newline}"
+        # Double-quoted, as Markdown formatters write YAML strings, so the project's formatter keeps it (#183).
+        proposed += f'verificationReportSha256: "{report_sha256}"{newline}'
     try:
         updated = parse_unique_metadata(proposed)
     except yaml.YAMLError:

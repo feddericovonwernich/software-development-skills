@@ -17,7 +17,7 @@ cd /absolute/path/to/project
 ./.software-factory/bin/start-software-factory
 ```
 
-The installer copies the runtime and skills to `.software-factory/` and the required policy and template files to `obsidian-vault/`. Existing vault files are preserved and reported; missing policy files are installed where safe. Preserved files remain unmanaged by factory updates, so check that they are compatible. If the vault is a symlink, the installer leaves it untouched and reports the policies it could not install. It adds relative links under `.omp/skills/` and `.claude/skills/` so plain OMP and Claude Code sessions in the project discover the copied skills, without overwriting existing files or links. Ignore `/.claude/` in the project's `.gitignore` as you do `/.omp/`. The installed factory no longer depends on the source checkout. First startup downloads Langfuse images and tracing dependencies and may take several minutes. Select the **Software Factory** Herdr workspace if needed, and describe the work to the factory orchestrator. It handles intake and coordinates independent tickets in separate worktree-backed workspaces, with two concurrent tickets by default; tell it if you need a different limit.
+The installer copies the runtime and skills to `.software-factory/` and the required policy and template files to `obsidian-vault/`. Existing vault files are preserved and reported; missing policy files are installed where safe. Preserved files remain unmanaged by factory updates, so check that they are compatible. If the vault is a symlink, the installer leaves it untouched and reports the policies it could not install. It adds relative links under `.omp/skills/` and `.claude/skills/` so plain OMP and Claude Code sessions in the project discover the copied skills, without overwriting existing files or links. Ignore `/.claude/` in the project's `.gitignore` as you do `/.omp/`. If the project runs a formatter or linter, exclude the factory's files from it before committing them ([formatters and linters](#formatters-and-linters)). The installed factory no longer depends on the source checkout. First startup downloads Langfuse images and tracing dependencies and may take several minutes. Select the **Software Factory** Herdr workspace if needed, and describe the work to the factory orchestrator. It handles intake and coordinates independent tickets in separate worktree-backed workspaces, with two concurrent tickets by default; tell it if you need a different limit.
 
 ## Update
 
@@ -28,9 +28,35 @@ The launcher checks for updates on startup. When an update is available in an in
 ./.software-factory/bin/install-software-factory update
 ```
 
-Updates come from this repository's `main` branch using the authenticated GitHub CLI (`gh auth login`). Locally modified installed files or links and collisions stop the update rather than being overwritten. That includes a [customized model map](harnesses.md#choose-the-harness-of-each-seat); project notes and tickets are not update assets. Resolve reported conflicts before trying again.
+Updates come from this repository's `main` branch using the authenticated GitHub CLI (`gh auth login`). Locally modified installed files or links and collisions stop the update rather than being overwritten. That includes a [customized model map](harnesses.md#choose-the-harness-of-each-seat); project notes and tickets are not update assets. Resolve reported conflicts before trying again; a formatter that rewrote the factory's files is the usual cause ([formatters and linters](#formatters-and-linters)).
 
 Finish any active runs using the installation before running `update` or accepting the launcher update prompt, then start a fresh factory session. To continue an existing run instead, start its coordinator with `./.software-factory/bin/start-software-factory --resume-run RUN_ID` from the run's planning checkout and follow [after an upgrade](../resources/docs/recovery/upgrades.md). An installation from an older release may need extra steps: see [upgrading older installations](upgrading-old-installs.md).
+
+## Formatters and linters
+
+The factory installs files into the project and writes notes there. A formatter or linter that rewrites them, by hand, in a commit hook or in CI, causes two problems:
+
+- **The next update stops.** A managed file whose bytes changed, for example a vault policy reformatted by Prettier, counts as locally modified, and the updater refuses to overwrite it.
+- **The project's format check fails on what the factory writes next,** such as a ticket's status change.
+
+Exclude these paths from every formatter and linter the project runs:
+
+```gitignore
+# Written by the software factory
+.software-factory/
+.omp/skills/
+.claude/skills/
+.sdlc/
+obsidian-vault/docs/PROJECT-DOCS-GUIDE.md
+obsidian-vault/tickets-system/
+```
+
+- `.software-factory/` holds the installed runtime, and `.omp/skills/` and `.claude/skills/` link into it.
+- `.sdlc/` holds run records, which stay out of commits. Ignoring it in Git only through `.git/info/exclude` does not hide it from a formatter: Prettier reads `.gitignore` and `.prettierignore`, not `.git/info/exclude`.
+- `obsidian-vault/docs/PROJECT-DOCS-GUIDE.md`, and the policies and templates in `obsidian-vault/tickets-system/`, are managed by updates.
+- `obsidian-vault/tickets-system/` also holds the notes the factory creates and edits: projects, intakes, epics and tickets.
+
+For Prettier, add the block to `.prettierignore`. If an update already stopped on a reformatted file, restore the files it names from the installed release, add the exclusions, and run the update again. An updater from this release on names every file that differs; an older one names only the first.
 
 ## Provenance
 

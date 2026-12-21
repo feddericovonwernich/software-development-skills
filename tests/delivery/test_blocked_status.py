@@ -161,6 +161,19 @@ class BlockedStatusRepairTest(ResetFixture):
                                 or not added, repaired)
                 self.note.write_bytes(stranded)
 
+    def test_the_repair_refuses_patch_text_as_a_transition_does(self):
+        # ADR-039: both ways a ticket reaches Blocked ask the same rule. Fixed, the line is still a note addition.
+        self.strand()
+        stranded = self.note.read_bytes()  # In Progress, as the earlier build left it.
+        self.note.write_bytes(stranded.replace(b'Missing baseline\n', b'Missing baseline\n+- Fixture absent\n+\n'))
+        refused, = self.report(*self.repair)['violations']
+        self.assertEqual(refused['code'], 'patch_text')
+        self.assertEqual(metadata(self.note)['status'], 'In Progress')
+        self.note.write_bytes(stranded.replace(b'Missing baseline\n', b'Missing baseline\n- Fixture absent\n'))
+        repaired = self.report(*self.repair)['data']
+        self.assertEqual((repaired['drift'], repaired['note_additions']), ([], ['- Fixture absent']))
+        self.assertEqual(metadata(self.note)['status'], 'Blocked')
+
     def test_drift_is_measured_from_the_attempt_start_not_the_last_commit(self):
         # Committing a scope change with the blocker note does not hide it (ADR-036).
         stranded = self.strand()

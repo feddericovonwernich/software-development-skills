@@ -2,7 +2,7 @@
 import re
 
 from ...core import Failure
-from .bodies import field, meaningful, section, _collector
+from .bodies import field, meaningful, patch_text, section, _collector
 from .identity import TICKET_ID, ticket_type
 
 ROLES = ('Delivery', 'Integration checklist')
@@ -122,6 +122,8 @@ def ticket_content_violations(body, meta, project):
         epic = meta.get('epic')
         require(isinstance(epic, str) and meaningful(epic), 'Epic ID is required')
         require(meaningful(field(body, 'Contribution to Epic Outcome')), 'Epic contribution is required')
+    problem = patch_text(body)
+    require(problem is None, problem)
     return violations
 
 

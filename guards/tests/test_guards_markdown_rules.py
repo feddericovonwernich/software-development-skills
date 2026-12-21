@@ -64,3 +64,16 @@ class MarkdownLinkRulesTest(unittest.TestCase):
         found = [(Path(path).relative_to(self.root).as_posix(), line)
                  for path, line, _ in repository.link_anchors_resolve(self.context)]
         self.assertEqual(found, [('AGENTS.md', 7), ('AGENTS.md', 13), ('AGENTS.md', 13), ('AGENTS.md', 15), ('AGENTS.md', 18), ('AGENTS.md', 22)])
+
+    def test_vault_labels_start_paragraphs(self):
+        templates = self.root / 'resources/obsidian-vault/tickets-system/templates'
+        templates.mkdir(parents=True)
+        (templates / 'ticket-template.md').write_text(
+            '---\ntags:\n- ticket\nepic:\n---\n\nConstraints/Assumptions:\n- ...\nScope and ownership:\n- Role: Delivery\n\n'
+            'Kept:\n- ...\n\nAfter a blank line:\nA paragraph\nStill a label:\n1. step\nOrdered too:\n'
+            '- item\n  Indented, inside the item:\n\n```md\n- fenced\nNot read:\n```\n- item\nNot a label, it goes on\n')
+        (self.root / 'AGENTS.md').write_text('- item\nNot vault:\n')
+        found = [(Path(path).relative_to(self.root).as_posix(), line)
+                 for path, line, _ in repository.vault_labels_start_paragraphs(self.context)]
+        self.assertEqual(found, [('resources/obsidian-vault/tickets-system/templates/ticket-template.md', 9),
+                                 ('resources/obsidian-vault/tickets-system/templates/ticket-template.md', 19)])

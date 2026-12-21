@@ -22,6 +22,28 @@ def render(fields: dict, body: str) -> str:
     return "---\n" + yaml.safe_dump(metadata, allow_unicode=True, sort_keys=False) + "---\n" + body
 
 
+class _NoteDumper(yaml.SafeDumper):
+    """YAML in the style Markdown formatters such as Prettier write: double quotes where a string needs quotes,
+    and a list under a key indented below it."""
+
+    def choose_scalar_style(self):
+        style = super().choose_scalar_style()
+        return '"' if style == "'" else style
+
+    def increase_indent(self, flow=False, indentless=False):
+        return super().increase_indent(flow, False)
+
+
+def render_note(fields: dict, body: str) -> str:
+    """A new vault note, as render writes a record, with its frontmatter in _NoteDumper's style (#183).
+
+    The project commits its vault notes, and its formatter checks them; delivery records stay out of commits
+    and keep render's style, so a record replayed by a newer build still has the bytes it was published with.
+    """
+    metadata = {**fields, **producer()}
+    return "---\n" + yaml.dump(metadata, Dumper=_NoteDumper, allow_unicode=True, sort_keys=False) + "---\n" + body
+
+
 def publish(path: Path, text: str):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
