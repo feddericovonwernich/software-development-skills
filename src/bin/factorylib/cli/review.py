@@ -1,7 +1,8 @@
 """Verify the latest accepted handoffs for a bound review decision."""
 
 from copy import deepcopy
-from pathlib import Path
+import os
+from pathlib import Path, PurePath
 
 from .dispatch import launch_status, never_launched
 # handoff and gate ask technical_digest through this command.
@@ -20,11 +21,10 @@ from .handoff import _REVIEWERS, _round, _validate, check_production_history, ch
 from .round import accepted_inputs, validate_history
 
 
-def _absolute(link):
-    try:
-        return str(Path(link).absolute())
-    except TypeError:
-        return link  # Not a path: no key, and the check refuses it as before.
+def _written(link):
+    """A round's link as written. A different spelling of a round is read and checked as its own, as before:
+    writer_ledger refuses a link that is not canonical."""
+    return os.fspath(link) if isinstance(link, PurePath) else link
 
 
 class Checked:
@@ -43,9 +43,11 @@ class Checked:
         """compute()'s result, computed once in this check and handed out as a copy its caller may change.
 
         A failure is never kept: asking again computes again, and fails again. A key that a malformed record makes
-        unhashable is never looked up: compute() runs and refuses it, as it did before anything was kept.
+        unhashable is never looked up: compute() runs and refuses it, as it did before anything was kept. Each part
+        is keyed with its type, so values Python counts as equal (true, 1 and 1.0) are never the same key.
         """
         try:
+            key = tuple((type(part), part) for part in key)
             hash(key)
         except TypeError:
             return compute()
@@ -55,23 +57,24 @@ class Checked:
 
     def approval(self, link, binding, reports, decide):
         """GateRound's decision, as decide() asked it. Read only, never changed, so never copied."""
-        return self.keep(('approval', _absolute(link), binding, None if reports is None else id(reports)), decide,
+        return self.keep(('approval', _written(link), binding, None if reports is None else id(reports)), decide,
                          copy=False)
 
     def outcome(self, link, assignment, attempt, tree=None):
         """_validate's verified outcome and digest."""
-        return self.keep(('outcome', _absolute(link), assignment, attempt, None if tree is None else str(tree)),
+        return self.keep(('outcome', _written(link), assignment, attempt, None if tree is None else str(tree)),
                          lambda: _validate(link, assignment, attempt, tree))
 
     def round(self, link):
-        return self.keep(('round', _absolute(link)), lambda: _round(link))
+        return self.keep(('round', _written(link)), lambda: _round(link))
 
     def ledger(self, link, root, record):
-        return self.keep(('ledger', _absolute(link), str(root), record), lambda: writer_ledger(link, root, record))
+        return self.keep(('ledger', _written(link), str(root), record), lambda: writer_ledger(link, root, record))
 
     def inputs(self, link, prior, root):
-        """The retained inputs of the round at link, whose ledger is prior."""
-        return self.keep(('inputs', _absolute(link), str(root)), lambda: retained_inputs(prior, root))
+        """The retained inputs of the round at link. prior must be that round's own ledger, as ledger() read it:
+        the key is the round, not the fields passed."""
+        return self.keep(('inputs', _written(link), str(root)), lambda: retained_inputs(prior, root))
 
     def facts(self, root, path, digest):
         from ._publication import evidence_facts

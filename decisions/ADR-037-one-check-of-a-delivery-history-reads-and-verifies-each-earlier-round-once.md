@@ -29,26 +29,30 @@ Options considered:
 
 - each earlier round's approval, keyed by round, binding and the reports the check observes;
 - each verified accepted outcome, keyed by round, assignment, attempt and worktree;
-- each earlier round's record, writer ledger and retained inputs, keyed by round;
+- each earlier round's record, writer ledger and retained inputs, keyed by the round's link;
 - each evidence fact, keyed by path and digest.
 
 Rules:
 
 - **The checks and their order are unchanged.** The first time a nested check needs a round, it reads and verifies the round exactly as before. A later request in the same check gets the answer that reading or verifying again would compute from the same files.
   - A failure is never kept: asking again computes again, and fails again. A kept approval holds its failure, as deciding again would return.
+  - Keys are the values as written, each with its type. Another spelling of a round already read is read and checked as its own, so `writer_ledger` still refuses one that is not canonical. Values Python counts as equal (`true`, `1` and `1.0`) are different keys.
   - A field that a malformed record makes unhashable is never used as a key. The read or check then runs and refuses it, as before.
   - What is kept is handed out as a copy, so no caller can change what another reads. The exception is approvals, which callers only read.
 - **Nothing outlives the outermost check.** Every command starts new checks, so it reads and verifies every original again, and the next operation refuses a change made between commands. An inspection is never authority to reserve a changed packet.
 - **GateRound's `round_approval` still makes the approval decision** ([ADR-011](ADR-011-a-gate-round-has-one-approval.md)). `Checked` only remembers what the command read and observed while that decision was asked.
 - **The `history-checks-share-verification` guard rule** refuses a direct or module-qualified history check, nested in one that receives `checked`, that does not pass it on. A call through a helper that does not receive `checked` is not seen.
 - **`tests/delivery/test_review_depth.py` measures the shape #180 reported:** architecture, the plan, then seven rejected reviews of a tests slice, each followed by changed tests, up to round 16.
-  - The work two more rejected reviews add must not grow with the history: round checks, round reads and retained-input inspections.
+  - The work two more rejected reviews add must not grow with the history: round checks, round reads and retained-input inspections, counted as calls.
   - Each launch step, from both reviewers' launches through acceptance to the gate check, must check each earlier review at most once in every check it starts, and finish within a quarter of the deadline.
   - An earlier verdict changed between commands must be refused by both inspection and reservation.
+  - A malformed history must be refused as on main: another spelling of an earlier round's link (`invalid_brief`), and an unhashable assignment (`invalid_component`).
 
 ## Consequences
 
-- **Each check's reads and checks grow linearly with the history.** Each check still walks every earlier round in memory for its replay; that part grows faster than linearly, but it is small next to the reads.
+- **Round checks, round reads and retained-input inspections grow linearly with the history**, counted as calls. Two costs still grow faster, and nothing here bounds them:
+  - each check walks the earlier rounds in memory for its replay;
+  - verifying a review's retained manifest hashes every original it lists, and later reviews' manifests list more of them.
 - **Measured with the profiler on the fixture:**
 
   | Rejected reviews | Prepare | Inspect | Contextual A's reserve |
@@ -57,7 +61,7 @@ Rules:
   | 14 | 2.8 s | 2.5 s | 5.6 s |
 
   Before, inspect alone needed about 256 round checks and 27 s at seven rejected reviews; the reservation twice that.
-- **A real delivery with larger retained evidence grows the same way.** Its reads cost more per round, so it reaches the deadline sooner than the fixture, but only after far longer histories. A launcher that still cannot finish preflight in time is #180's remaining recovery question: a supported hold while the route says `continue`.
+- **The fixture's timings do not bound a real delivery.** A real delivery's rounds retain more and larger evidence, so each costs more, and hashing grows with its manifests. The doubling per rejected review is gone. A launcher that still cannot finish preflight in time is #180's remaining recovery question: a supported hold while the route says `continue`.
 - **One command can still check a history more than once, in separate checks.** `dispatch inspect` checks it for the launch and for review readiness, and contextual A's reservation also asks the review route. Sharing one `Checked` across a command's checks would save more, but every check would then take one from its caller, and a check made after a lock wait must not reuse what was read before it.
 - **No record format changed.** A dispatch prepared before the update still inspects after it. A ticket held at #180's round resumes in place: the same pin, ledger, candidate and unreserved attempts, with no history reset and neither reviewer waived.
 - **The launcher's deadlines and messages are unchanged.** An inspect timeout says that nothing was reserved; a reservation timeout says that the reservation is uncertain.

@@ -9,6 +9,7 @@ outlives the command that verified it.
 """
 import cProfile
 import json
+import os
 from pathlib import Path
 import pstats
 import time
@@ -31,7 +32,7 @@ def checks(stats):
     for (path, _, name), (_, _, _, _, callers) in stats.items():
         if not path.endswith(REVIEW) or name not in ('check_round', 'producers'):
             continue
-        for (caller_path, _, caller), (_, calls, _, _) in callers.items():
+        for (caller_path, _, caller), (calls, _, _, _) in callers.items():  # all calls, recursive ones too
             inside = caller_path.endswith(REVIEW)
             if name == 'check_round' and inside and caller == '<lambda>':
                 asked += calls  # approval's decision
@@ -120,22 +121,31 @@ class ReviewHistoryDepthTest(ClosureFixture):
                            status=1, violation='outcome_digest')
                 verdict.write_bytes(retained)
             self.launch('dispatch', 'reserve', dispatch, '--digest', prepared['sha256'])
-            self.timed('artifact', 'verdict', dispatch, '--verdict', 'APPROVED', '--body', body, '--evidence', evidence)
-            self.timed('handoff', 'accept', path, f'{seat}-1', '1', '--digest', digest(Path(prepared['outcome'])),
+            self.launch('artifact', 'verdict', dispatch, '--verdict', 'APPROVED', '--body', body, '--evidence', evidence)
+            self.launch('handoff', 'accept', path, f'{seat}-1', '1', '--digest', digest(Path(prepared['outcome'])),
                        '--writer', f'worker-{seat}')
         self.launch('gate', 'check', path, '--binding', entry['binding'])
 
-    def test_a_malformed_earlier_handoff_is_refused_as_before(self):
-        """A field no check can be keyed by is verified as it always was, never raised as an unhashable key."""
+    def test_a_malformed_earlier_history_is_refused_as_before(self):
+        """Malformed history is read and verified as it always was. Another spelling of a round already read is
+        read again, and refused; a field no check can be keyed by is refused, never raised as an unhashable key."""
         self.review('architecture')
         self.review('tests', 'plan')
-        for number in range(1, 4):
-            _, entry = self.rejected(number, pending=number == 3)
-        path = Path(entry['path'])
+        entries = [self.rejected(number, pending=number == 3)[1] for number in range(1, 4)]
+        rejected, path = entries[1], Path(entries[2]['path'])
         body = self.root / 'verdict.md'
         body.write_text('The changed matrix covers AC1.\n')
         prepared = self.factory('dispatch', 'prepare', path, 'contextual-a', '--assignment', 'contextual-a-1',
                                 '--attempt', '1', '--writer', 'worker-contextual-a', '--body', body)
+        brief = self.delivery / 'ticket-run.md'
+        linked = brief.read_text()
+        _, front, text = linked.split('---\n', 2)
+        fields = yaml.safe_load(front)
+        fields['rounds'].insert(1, os.path.relpath(fields['rounds'][0], self.root))  # the CLI runs in self.root
+        brief.write_text(f'---\n{yaml.safe_dump(fields, sort_keys=False)}---\n{text}')
+        self.factory('review', 'check', rejected['path'], '--binding', rejected['binding'],
+                     status=1, violation='invalid_brief')
+        brief.write_text(linked)
         earlier = path.parents[1] / 'round-03/round.md'
         _, front, text = earlier.read_text().split('---\n', 2)
         fields = yaml.safe_load(front)
