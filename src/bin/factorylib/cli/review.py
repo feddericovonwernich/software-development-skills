@@ -20,38 +20,69 @@ from .handoff import _REVIEWERS, _round, _validate, check_production_history, ch
 from .round import accepted_inputs, validate_history
 
 
+def _absolute(link):
+    try:
+        return str(Path(link).absolute())
+    except TypeError:
+        return link  # Not a path: no key, and the check refuses it as before.
+
+
 class Checked:
-    """What one check of a delivery history has verified so far (ADR-037).
+    """What one check of a delivery history has read and verified so far (ADR-037).
 
     Checking a round asks whether earlier rounds were approved, and checking each of those asks the same of the
-    rounds before it. One check reads one unchanging history, so each earlier round's approval and each accepted
-    outcome is verified once and reused, not once per path through the history (#180). The outermost check
-    starts it; nothing keeps it beyond that check.
+    rounds before it, each walking the rounds before it. One check reads one unchanging history, so each earlier
+    round is read once, each accepted outcome verified once and each approval decided once, then reused, not
+    repeated once per path through the history (#180). The outermost check starts it; nothing keeps it beyond.
     """
 
     def __init__(self):
-        self.approvals, self.outcomes = {}, {}
+        self.kept = {}
 
-    def approval(self, link, binding, decide):
-        key = str(Path(link).absolute()), binding
-        if key not in self.approvals:
-            self.approvals[key] = decide()
-        return self.approvals[key]
+    def keep(self, key, compute, *, copy=True):
+        """compute()'s result, computed once in this check and handed out as a copy its caller may change.
+
+        A failure is never kept: asking again computes again, and fails again. A key that a malformed record makes
+        unhashable is never looked up: compute() runs and refuses it, as it did before anything was kept.
+        """
+        try:
+            hash(key)
+        except TypeError:
+            return compute()
+        if key not in self.kept:
+            self.kept[key] = compute()
+        return deepcopy(self.kept[key]) if copy else self.kept[key]
+
+    def approval(self, link, binding, reports, decide):
+        """GateRound's decision, as decide() asked it. Read only, never changed, so never copied."""
+        return self.keep(('approval', _absolute(link), binding, None if reports is None else id(reports)), decide,
+                         copy=False)
 
     def outcome(self, link, assignment, attempt, tree=None):
-        """_validate's verified outcome and digest, as a copy its caller may change. Only a success is kept."""
-        key = str(Path(link).absolute()), assignment, attempt, None if tree is None else str(tree)
-        if key not in self.outcomes:
-            self.outcomes[key] = _validate(link, assignment, attempt, tree)
-        outcome, digest = self.outcomes[key]
-        return deepcopy(outcome), digest
+        """_validate's verified outcome and digest."""
+        return self.keep(('outcome', _absolute(link), assignment, attempt, None if tree is None else str(tree)),
+                         lambda: _validate(link, assignment, attempt, tree))
+
+    def round(self, link):
+        return self.keep(('round', _absolute(link)), lambda: _round(link))
+
+    def ledger(self, link, root, record):
+        return self.keep(('ledger', _absolute(link), str(root), record), lambda: writer_ledger(link, root, record))
+
+    def inputs(self, link, prior, root):
+        """The retained inputs of the round at link, whose ledger is prior."""
+        return self.keep(('inputs', _absolute(link), str(root)), lambda: retained_inputs(prior, root))
+
+    def facts(self, root, path, digest):
+        from ._publication import evidence_facts
+        return self.keep(('facts', str(root), path, digest), lambda: evidence_facts(root, path, digest))
 
 
 def approval(link, binding, *, reports=None, checked=None):
     """Is this gate round approved? GateRound's round_approval decides it from check_round's observations."""
     def decide():
         return round_approval(lambda: check_round(Path(link), binding, reports=reports, checked=checked))
-    return decide() if checked is None else checked.approval(link, binding, decide)
+    return decide() if checked is None else checked.approval(link, binding, reports, decide)
 
 
 def producers(fields, brief, links, opened, inputs, *, derive=False, reports=None, checked=None):
@@ -82,7 +113,7 @@ def producers(fields, brief, links, opened, inputs, *, derive=False, reports=Non
     matrices = {}
     fixer = None
     for index, link in enumerate(links):
-        prior = writer_ledger(link, root, fields['record'])
+        prior = checked.ledger(link, root, fields['record'])
         ledgers[prior['gate'], prior['scope']] = link, prior
         relevant = contributes(prior, fields)
         if fields['gate'] == 'code' and prior.get('gate') == 'tests' and prior.get('scope') == fields['scope']:
@@ -91,7 +122,7 @@ def producers(fields, brief, links, opened, inputs, *, derive=False, reports=Non
         if replaying:
             # The brief orders references, not captures. Include rejected reviews and
             # every accepted attempt, even if its observations never made a manifest.
-            inspection = retained_inputs(prior, root)
+            inspection = checked.inputs(link, prior, root)
             observe(prior.get('evidence', []), (index, 1))
             if inspection:
                 before = inspection['inputs']
@@ -107,7 +138,7 @@ def producers(fields, brief, links, opened, inputs, *, derive=False, reports=Non
         if not relevant:
             history.extend((prior['gate'], prior['scope'], item) for item in prior['assignments'])
             continue
-        prior, _, _, tree = _round(link)
+        prior, _, _, tree = checked.round(link)
         check_producer_order(prior, fields, same)
         if replaying and same and inspection:
             prior['inspection'] = inspection
@@ -136,7 +167,7 @@ def producers(fields, brief, links, opened, inputs, *, derive=False, reports=Non
                 writers.update(retained_writers([dispatch]))
             associate(outcome, paths, (index, 1), first_seen, revisions, baselines)
             if outcome['status'] == 'COMPLETE':
-                check_production_history(outcome, ledgers, root)
+                check_production_history(outcome, ledgers, root, checked.inputs)
                 if fields['gate'] in ('tests', 'documentation') and item['role'] in ('author', 'fixer'):
                     production = outcome['approved_inputs']
                 if same and fields['gate'] == 'code' and item['role'] in ('author', 'fixer'):
@@ -151,7 +182,7 @@ def producers(fields, brief, links, opened, inputs, *, derive=False, reports=Non
     from .objective import require_integration
     require_integration(implementations, inputs)
     check_producing_roles(fields, roles)
-    check_production(fields, production, tests, lambda: production_inputs(ledgers, fields, root))
+    check_production(fields, production, tests, lambda: production_inputs(ledgers, fields, root, checked.inputs))
     link_producers(inputs, originals, derive)
     observe(inputs['evidence'], (len(links), 1))
     if replaying and brief.get('reports'):
@@ -166,8 +197,7 @@ def producers(fields, brief, links, opened, inputs, *, derive=False, reports=Non
             observe(report.get('evidence', []), when)
             associate(report, paths, when, first_seen, revisions, baselines)
     # What the Assignment's execution_output asks of every observed capture, for a stamped proof (ADR-025).
-    from ._publication import evidence_facts
-    origins = {path: evidence_facts(root, path, digest) for path, digest in paths.items()}
+    origins = {path: checked.facts(root, path, digest) for path, digest in paths.items()}
     provenance = dict(first_seen=first_seen, baselines=baselines, revisions=revisions)
     correction = current = green = None
     if replaying and fields['gate'] != 'code' and not fields.get('checklist'):
@@ -188,7 +218,7 @@ def check_round(path: Path, expected_binding=None, *, reports=None, checked=None
     check_expected_binding(expected_binding)
     checked = Checked() if checked is None else checked
     path = path.absolute()
-    fields, _, opened, tree = _round(path)
+    fields, _, opened, tree = checked.round(path)
     check_current_binding(fields, expected_binding)
     assignments = fields['assignments']
     check_ledger(assignments, launch_status)

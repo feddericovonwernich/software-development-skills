@@ -44,6 +44,17 @@ class CodeRulesTest(unittest.TestCase):
         found = self.breaches(history.history_checks_share_verification)
         self.assertEqual([path for path, _ in found], ['cli/review.py'])
         self.assertIn('approval calls check_round() without checked=checked', found[0][1])
+        # A module-qualified call is the same check; a check started where nothing was checked yet is not nested,
+        # and Checked's own methods are no history check.
+        (self.lib / 'cli/stray.py').write_text(
+            'from . import review\n\n\n'
+            'def nested(link, checked):\n    return review.check_round(link)\n\n\n'
+            'def started(link):\n    return review.check_round(link)\n\n\n'
+            'def kept(link, binding, checked):\n    return checked.approval(link, binding, None, None)\n')
+        found = self.breaches(history.history_checks_share_verification)
+        self.assertEqual([(path, message.split(' without')[0]) for path, message in found],
+                         [('cli/review.py', 'approval calls check_round()'),
+                          ('cli/stray.py', 'nested calls review.check_round()')])
 
     def test_foundations_only_at_top(self):
         (self.lib / 'helpers.py').write_text('')
