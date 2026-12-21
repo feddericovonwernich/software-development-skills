@@ -144,4 +144,9 @@ class BlockedPairingDecisionTest(unittest.TestCase):
             require_no_handoff([handoff], handoff_identity(owner, '/outcome-01.md', None), 'round')
         self.assertEqual(refused.exception.code, 'launch_claim_invalid')
         require_no_handoff([dict(handoff, attempt=2)], handoff_identity(owner, '/outcome-01.md', None), 'round')
+        with self.assertRaises(Failure) as refused:
+            require_no_handoff([handoff], handoff_identity(owner, '/outcome-01.md', 'e' * 64), 'round')
+        self.assertEqual(refused.exception.code, 'launch_claim_invalid')
+        unclaimed = {key: value for key, value in handoff.items() if key != 'claim_sha256'}
+        require_no_handoff([unclaimed], handoff_identity(owner, '/outcome-01.md', 'c' * 64), 'round')
         require_generic_report({'status': 'BLOCKED', 'outcome': 'final/round-01/author/attempt-01/outcome.md'}, None)

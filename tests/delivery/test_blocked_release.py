@@ -222,8 +222,14 @@ class BlockedReleaseTest(unittest.TestCase):
         self.assertIn('report link interrupted', result.stdout, result.stderr)
         self.assertEqual(brief.read_bytes(), linked)
         self.assertTrue(list(brief.parent.glob('final-verification-report*.md')))
-        # Nothing is linked yet, but the published revision already pairs with the Ready ticket.
+        # Nothing is linked yet, but the published revision already pairs with the Ready ticket, and its recovery
+        # asks the same pairing a linked one does.
         self.transition('In Progress', '--preflight', env=self.actor, status=1, violation='invalid_report')
+        ready = self.note.read_bytes()
+        self.note.write_bytes(ready + b'\nUncommitted edit\n')
+        self.owner(*self.block, status=1, violation='blocked_status')
+        copy, = brief.parent.glob('preflight-ticket-*.md')
+        self.note.write_bytes(copy.read_bytes())
         handoff = self.owner(*self.block)
         self.assertEqual(metadata(Path(handoff['report']))['preflight_ticket_sha256'], digest(self.note))
         self.release_and_accept()

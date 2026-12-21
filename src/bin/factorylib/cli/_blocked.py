@@ -72,18 +72,28 @@ def _linked(opened, brief, identity):
 
 
 def _unlinked(opened, brief, identity):
-    """Whether an interrupted block-ticket published this owner's handoff as the next revision but did not link it.
+    """The handoff an interrupted block-ticket published as the next revision but did not link, or None.
 
     Only block-ticket writes a report with the owner's handoff_identity, and recovery must reproduce it byte for
     byte, so the report was admitted when it was written.
     """
     path = Path(opened['delivery_root']) / _report_name(len(brief.get('reports', [])) + 1)
     if path.is_symlink() or not path.is_file():
-        return False
-    return linked_handoff([read_report(path)[0]], identity)
+        return None
+    report = read_report(path)[0]
+    return report if linked_handoff([report], identity) else None
 
 
-def _report(opened, brief, fields, body, linked, admitted):
+def _paired(brief, report, fields):
+    """Finish an interrupted handoff only while the ticket pairs as its report recorded (ADR-036)."""
+    status, raw = planning_status(brief)
+    if raw is not None:
+        replay_pairing(report, status, hashlib.sha256(raw).hexdigest(), inputs_only(brief))
+    if recorded_pairing(report) == PREFLIGHT:
+        fields['preflight_ticket_sha256'] = report['preflight_ticket_sha256']
+
+
+def _report(opened, brief, fields, body, linked, unlinked):
     root = Path(opened['delivery_root'])
     links = brief.get('reports', [])
     if linked is not None:
@@ -91,21 +101,19 @@ def _report(opened, brief, fields, body, linked, admitted):
         # A crash after linking must not allocate a second report for this attempt.
         require_linked_report(root, brief)
         require_current_blocked(number, links, boundary, brief['rounds'])
-        # The ticket must still pair as the linked report recorded, or the outcome would strand it (ADR-036).
-        status, raw = planning_status(brief)
-        if raw is not None:
-            replay_pairing(report, status, hashlib.sha256(raw).hexdigest(), inputs_only(brief))
-        if recorded_pairing(report) == PREFLIGHT:
-            fields['preflight_ticket_sha256'] = report['preflight_ticket_sha256']
+        _paired(brief, report, fields)  # Or the outcome would strand the ticket.
         publish_or_recover(root / links[-1]['path'], render(fields, body))
         return links[-1]
     if Path(fields['outcome']).exists():
         raise Failure('original_mismatch', 'Ticket outcome already exists without a linked blocked report')
+    if unlinked is not None:
+        _paired(brief, unlinked, fields)
+        return _publish_report(opened, _report_name(len(links) + 1), fields, body, handoff=True, admitted=True)
     pairing, raw = planning_pairing(brief)
     if pairing == PREFLIGHT:
         fields['preflight_ticket_sha256'] = hashlib.sha256(raw).hexdigest()
         _retain(root / preflight_copy(fields['preflight_ticket_sha256']), raw)
-    return _publish_report(opened, _report_name(len(links) + 1), fields, body, handoff=True, admitted=admitted)
+    return _publish_report(opened, _report_name(len(links) + 1), fields, body, handoff=True)
 
 
 def _retain(path, raw):
@@ -143,15 +151,15 @@ def block_ticket(args):
         fields = _fields(ticket, evidence)
         identity = owner_identity(opened, owner)
         linked = _linked(opened, brief, identity)
-        admitted = linked is not None or _unlinked(opened, brief, identity)
-        if not admitted:
+        unlinked = None if linked is not None else _unlinked(opened, brief, identity)
+        if linked is None and unlinked is None:
             # Admission asks only before a handoff is published. Finishing a published one keeps the writer,
             # integrity and pairing checks, but a hold resolved since must not make its immutable report unfinishable.
             from .objective import require_blockable
             require_blockable(opened, brief, args.decision)
         if args.decision:
             fields['decision'] = args.decision
-        link = _report(opened, brief, fields, body, linked, admitted)
+        link = _report(opened, brief, fields, body, linked, unlinked)
         fields.update(report=str(root / link['path']), report_sha256=link['sha256'])
         digest = publish_or_recover(Path(ticket['outcome']), render(fields, body))
     return result({**fields, 'outcome_sha256': digest}, judgment_required=(
