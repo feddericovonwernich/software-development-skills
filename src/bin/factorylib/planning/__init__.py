@@ -19,6 +19,6 @@ from .model import (
     require_preflight, require_project_identity, require_recovery_branch, require_reuse_root_alone, require_scaffold,
     require_single_label, require_unfiled, require_unnumbered_intake, require_workspace_slug, resumes,
     scenario_violations, section, sequence_file, single_pin, source_intake_id, strictly_inside,
-    ticket_content_violations, ticket_identity_violations, ticket_type, validate_project, wiki_links,
+    ticket_content_judgments, ticket_content_violations, ticket_identity_violations, ticket_type, validate_project, wiki_links,
 )
 from .records import parse_metadata, parse_unique_metadata, read_note, read_policies

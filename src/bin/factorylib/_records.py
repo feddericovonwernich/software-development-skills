@@ -37,11 +37,14 @@ class _NoteDumper(yaml.SafeDumper):
 def render_note(fields: dict, body: str) -> str:
     """A new vault note, as render writes a record, with its frontmatter in _NoteDumper's style (#183).
 
+    Each value stays on one line: a formatter rewrites a scalar folded at PyYAML's default width.
+
     The project commits its vault notes, and its formatter checks them; delivery records stay out of commits
     and keep render's style, so a record replayed by a newer build still has the bytes it was published with.
     """
     metadata = {**fields, **producer()}
-    return "---\n" + yaml.dump(metadata, Dumper=_NoteDumper, allow_unicode=True, sort_keys=False) + "---\n" + body
+    return "---\n" + yaml.dump(metadata, Dumper=_NoteDumper, allow_unicode=True, sort_keys=False,
+                                width=float("inf")) + "---\n" + body
 
 
 def publish(path: Path, text: str):

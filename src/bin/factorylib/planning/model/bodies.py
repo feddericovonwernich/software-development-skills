@@ -23,9 +23,9 @@ def section(body, name):
     return tail[:end.start()] if end else tail
 
 
-# Diff markers Markdown never produces, at the start of a line: an added blank line, an added list item or
-# heading, a hunk header, a file header.
-_PATCH = re.compile(r'\+|\+(?:[-*] |#{1,6} ).*|@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@.*'
+# Diff markers at the start of a line that Markdown does not write: an added list item or heading, a hunk
+# header, a file header. A lone `+`, an added blank line, is also an empty list item, so it only counts beside them.
+_PATCH = re.compile(r'\+(?:[-*] |#{1,6} ).*|@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@.*'
                     r'|(?:\+\+\+|---) (?:[ab]/|/dev/null).*|diff --git .*')
 _FENCE = re.compile(r' {0,3}(`{3,}|~{3,})(.*)')
 
@@ -34,22 +34,26 @@ def patch_text(body):
     """Why a note body holds patch text instead of Markdown, or None (#183).
 
     An agent that writes a note from a diff can leave its markers in: `+- Blocker: ...` is then a paragraph,
-    not the list item it was meant to be, and the factory no longer reads it as one. Only markers Markdown never
-    produces count, so a line such as `+1 from review` is left alone, and so is a diff quoted in a fenced code
-    block.
+    not the list item it was meant to be, and the factory no longer reads it as one. Lines such as `+1 from
+    review` are left alone, and so is a diff quoted in a fenced code block. A line starting `+- ` is read as a
+    marker even where it was meant as plus-minus (ADR-039).
     """
-    found, fence = [], None
+    found, marked, fence = [], False, None
     for line in body.splitlines():
-        opened = _FENCE.fullmatch(line.rstrip())
+        text = line.rstrip()
+        opened = _FENCE.fullmatch(text)
         if fence:
             if opened and opened[1][0] == fence[0] and len(opened[1]) >= len(fence) and not opened[2].strip():
                 fence = None
             continue
-        if opened:
+        if opened and not (opened[1][0] == '`' and '`' in opened[2]):  # CommonMark: no backtick after one.
             fence = opened[1]
-        elif _PATCH.fullmatch(line.rstrip()):
-            found.append(line.rstrip())
-    if not found:
+        elif _PATCH.fullmatch(text):
+            found.append(text)
+            marked = True
+        elif text == '+':
+            found.append(text)
+    if not marked:
         return None
     shown = '; '.join(repr(line[:60]) for line in found[:3]) + ('; ...' if len(found) > 3 else '')
     return (f'The note holds patch text, not Markdown ({shown}): remove the diff markers so each line reads as '

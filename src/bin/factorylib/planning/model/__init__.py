@@ -19,7 +19,7 @@ from .readiness import (
     OWNERSHIP_FIELDS, PI_EVIDENCE_FIELDS, RESUMABLE, ROLES, WIKI_LINK, admit_planning,
     canonical_epic_violations, checklist_violations, epic_parent_violations, is_process_improvement,
     names_ticket, parent_epic, pi_evidence_violations, pi_feedback_entries, planning_ticket, readiness_template,
-    registered_type, replay_required, resumes, scenario_violations, ticket_content_violations,
+    registered_type, replay_required, resumes, scenario_violations, ticket_content_judgments, ticket_content_violations,
     ticket_identity_violations, wiki_links,
 )
 from .transitions import (

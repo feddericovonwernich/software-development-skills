@@ -298,26 +298,36 @@ def link_anchors_resolve(context):
                                      'current file and heading')
 
 
-# The repository's Markdown, where a program is run from its source path (`src/bin/`) or named by its
-# installed one (`.software-factory/bin/`): repository docs and the shipped skills and guides alike.
 # The vault notes installations receive, and the line the factory reads as a section label in them
 # (planning/model/bodies.py, section): a line at the margin that ends in a colon.
 VAULT = 'resources/obsidian-vault'
 SECTION_LABEL = re.compile(r'[A-Za-z][^\n]*:[ \t]*')
 LIST_ITEM = re.compile(r' {0,3}(?:[-*+]|\d+[.)])[ \t]')
+ENDS_PARAGRAPH = re.compile(r' {0,3}(?:([-*_])(?:[ \t]*\1){2,}[ \t]*|#{1,6}(?:[ \t].*)?)')  # A break or a heading.
 
 
 def vault_labels_start_paragraphs(context):
-    """A section label in shipped vault Markdown starts a paragraph of its own, never right after a list item."""
+    """A section label in shipped vault Markdown starts a paragraph of its own, never inside a list item's.
+
+    The paragraph a list item opens runs on, through its continuation lines, until a blank line, a thematic
+    break or a heading ends it; a label line before that renders inside the item.
+    """
     for path in sorted((context.root / VAULT).rglob('*.md')):
-        previous = (0, '')
+        item, previous = False, 0
         for number, line in _prose(path):
-            if previous[0] == number - 1 and LIST_ITEM.match(previous[1]) and SECTION_LABEL.fullmatch(line.rstrip()):
-                yield path, number, (f'{line.strip()!r} follows a list item, so Markdown renders it inside that item '
-                                     'while the factory reads it as a new section: put a blank line before it')
-            previous = (number, line)
+            text = line.rstrip()
+            if previous != number - 1 or not text or ENDS_PARAGRAPH.fullmatch(text):
+                item = False
+            elif LIST_ITEM.match(text):
+                item = True
+            elif item and SECTION_LABEL.fullmatch(text):
+                yield path, number, (f'{text.strip()!r} continues a list item, so Markdown renders it inside that '
+                                     'item while the factory reads it as a new section: put a blank line before it')
+            previous = number
 
 
+# The repository's Markdown, where a program is run from its source path (`src/bin/`) or named by its
+# installed one (`.software-factory/bin/`): repository docs and the shipped skills and guides alike.
 REPOSITORY_DOCS = ('AGENTS.md', 'README.md', 'handbook/*.md', 'decisions/*.md', '.agent/**/*.md',
                    'src/**/README.md', 'tests/README.md',
                    'resources/**/*.md')

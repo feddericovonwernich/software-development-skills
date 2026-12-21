@@ -1,0 +1,45 @@
+# ADR-039: A ticket cannot be blocked or finished with patch text in its body
+
+## Status
+
+Accepted
+
+## Date
+
+2026-12-21
+
+## Context
+
+A ticket reached Done with two lines of patch text in its Notes: `+- Blocker: ...` and a lone `+` (#183). An agent had recorded its blocker by writing a diff hunk into the ticket verbatim. Markdown renders `+- Blocker:` as a paragraph, not a list item, and the factory's field reader does not find the field. No command looked at the ticket body for this, so the lines went through the Blocked transition and closure unchanged.
+
+A ticket's bytes can also be bound. A BLOCKED handoff published before production binds the Ready ticket as it is, and only those exact bytes resume ([ADR-036](ADR-036-a-blocked-handoff-pairs-with-its-planning-status.md)).
+
+Options considered:
+
+- **A: Only report it for a person to judge** (`judgment_required`). The transition would still happen, and the same text could pass every later step, as it did here.
+- **B: Refuse every line that starts with `+` or `-`.** `- item` is ordinary Markdown, and `+1 from review` or `+text` could be meant. That rule would refuse correct notes.
+- **C: Refuse narrow diff markers at every transition.** Starting a ticket whose bytes a handoff binds would be refused, and fixing the note would break the binding, so the ticket could never resume. Review of the first version of this change found this.
+- **D: Refuse narrow diff markers where a transition records the owner's note, to Blocked and to Done, and report them at readiness.**
+
+## Decision
+
+**D.**
+
+- **The rule is `patch_text`, in Planning's note bodies (`planning/model/bodies.py`).** Outside fenced code blocks, where a backtick fence's opening line names no backtick, as in CommonMark, it finds:
+  - a line starting with `+- `, `+* `, or `+` and an ATX heading marker with its space;
+  - a hunk header (`@@ -n,m +n,m @@`), a file header (`--- a/`, `+++ b/`, `/dev/null`), or `diff --git`;
+  - a lone `+`, an added blank line, but only beside one of the above: in Markdown it is also an empty list item.
+
+  A diff quoted in a fenced code block stays allowed.
+- **`admit_transition` refuses such a body with `patch_text`, naming the first lines, when the ticket moves to Blocked or Done.** Every such status change asks it, through `ticket transition` and through the coordinator's `ticket reconcile-blocked` (ADR-036). It runs before anything is written, so a refused transition leaves the ticket as it was.
+- **Starting the ticket, from Ready or Blocked to In Progress, does not judge the body.** It reads what was recorded, and a handoff may bind those bytes. A consumer does not reinterpret what an accepted record binds (see [decision-ownership-review](../.agent/skills/decision-ownership-review/SKILL.md)).
+- **Readiness (`ticket validate`) reports it in `judgment_required` and refuses nothing.** Starting and checking a resume run the same readiness, so a planner sees the problem before the ticket is Ready, and no resume is refused for it.
+
+## Consequences
+
+- A ticket that holds patch text can start and resume, but nobody can block or finish it until its note is fixed: remove the markers, or quote the diff in a fence.
+  - A line the blocker note gained after the start is still a note addition once fixed.
+  - Fixing a line that was there at the start is drift. When the ticket resumes, a person confirms it, as for any other change outside the note.
+- A line written as `+- ` at its start is refused even where it means plus-minus: write `±`.
+- Some lines are not refused, because Markdown writes them or because the line alone cannot tell a diff from prose: `+text`, `+-5%`, `+1. item` and `+> quote`.
+- Whether closure should also flag a `Blocker:` note left on a ticket that reaches Done is still open (#183). This record does not decide it.

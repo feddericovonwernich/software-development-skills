@@ -7,6 +7,7 @@ from .bodies import patch_text
 STATUSES = ('Draft', 'Ready', 'In Progress', 'Blocked', 'Done', 'Cancelled')
 TRANSITIONS = {('Ready', 'In Progress'), ('Blocked', 'In Progress'),
                ('In Progress', 'Blocked'), ('In Progress', 'Done')}
+RECORDING = ('Blocked', 'Done')  # The transitions that record what the owner wrote in the ticket.
 
 
 def require_authorization(authorize, reason):
@@ -22,14 +23,18 @@ def require_recovery_branch(recovery, branch):
 
 
 def admit_transition(old, to, reason, body):
-    """Whether a ticket may move from status old to to; Failure naming why not."""
+    """Whether a ticket may move from status old to to; Failure naming why not.
+
+    Blocking or finishing records the body, so it must hold no patch text (ADR-039). Starting reads a body
+    already recorded and does not judge it again: a handoff may bind those bytes, and must still resume.
+    """
     if not isinstance(old, str) or old not in STATUSES:
         raise Failure('invalid_ticket', 'Expected a canonical ticket status')
     if (old, to) not in TRANSITIONS:
         raise Failure('invalid_transition', 'Requested ticket transition is not permitted')
     if to == 'Blocked' and reason not in body:
         raise Failure('blocker_missing', 'Record the blocker reason in the ticket body before blocking')
-    problem = patch_text(body)
+    problem = patch_text(body) if to in RECORDING else None
     if problem:
         raise Failure('patch_text', problem)
 

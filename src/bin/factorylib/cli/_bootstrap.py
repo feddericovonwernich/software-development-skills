@@ -151,7 +151,7 @@ def init(args):
                 directory.mkdir()
                 created.append((directory, _identity(directory)))
             note = project / "project.md"
-            publish(note, render_note(metadata, f"# {metadata['name']}\n"))
+            publish(note, render_note(metadata, f"\n# {metadata['name']}\n"))  # A blank line, as formatters write.
             parsed, _ = read_note(note)
             require_scaffold(parsed, metadata)
         except Exception as exc:

@@ -53,10 +53,10 @@ obsidian-vault/tickets-system/
 
 - `.software-factory/` holds the installed runtime, and `.omp/skills/` and `.claude/skills/` link into it.
 - `.sdlc/` holds run records, which stay out of commits. Ignoring it in Git only through `.git/info/exclude` does not hide it from a formatter: Prettier reads `.gitignore` and `.prettierignore`, not `.git/info/exclude`.
-- `obsidian-vault/docs/PROJECT-DOCS-GUIDE.md`, and the policies and templates in `obsidian-vault/tickets-system/`, are managed by updates.
+- `obsidian-vault/docs/PROJECT-DOCS-GUIDE.md`, and the policies and templates in `obsidian-vault/tickets-system/`, are managed by updates. A copy the project already had when the factory was installed is the exception: installation keeps it, and it stays unmanaged.
 - `obsidian-vault/tickets-system/` also holds the notes the factory creates and edits: projects, intakes, epics and tickets.
 
-For Prettier, add the block to `.prettierignore`. If an update already stopped on a reformatted file, restore the files it names from the installed release, add the exclusions, and run the update again. An updater from this release on names every file that differs; an older one names only the first.
+For Prettier, add the block to `.prettierignore`. If an update already stopped on a reformatted file, save any change you want to keep, and restore the files it names as the installed release wrote them, for example from a commit that holds them that way. Then add the exclusions and run the update again. An updater from this release on names every file that differs; an older one names only the first.
 
 ## Provenance
 

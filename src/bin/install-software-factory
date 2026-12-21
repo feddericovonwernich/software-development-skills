@@ -306,9 +306,9 @@ def verify(root, old):
         if not valid:
             changed.append(name)
     if changed:  # All of them at once, and the usual cause (#183).
-        raise InstallError(f"Installed assets have been modified or removed: {', '.join(changed)}. Restore each from the "
-                           "installed release or move your changes aside, then update again. A formatter or linter must "
-                           "not rewrite them: see handbook/install-and-update.md#formatters-and-linters in the factory source.")
+        raise InstallError(f"Installed assets have been modified or removed: {', '.join(changed)}. Save any change you "
+                           "want elsewhere, restore each file as the installed release wrote it, then update again. Keep "
+                           f"formatters off them: https://github.com/{UPSTREAM.removeprefix('repos/')}/blob/main/handbook/install-and-update.md#formatters-and-linters")
 
 
 def preserve_vault(root, files, old):
@@ -446,7 +446,7 @@ def main():
             try:
                 verify(root, {name: info for name, info in installed.items() if name.startswith("obsidian-vault/")})
             except InstallError as exc:
-                print(f"Preserving existing vault changes: {exc} Reconcile them before updating.", file=sys.stderr)
+                print(f"Preserving existing vault changes: {exc}", file=sys.stderr)
             print("Software factory is already installed; use the update command to check for updates.")
             return 0
         if (root / ".software-factory").exists() or (root / ".software-factory").is_symlink():

@@ -122,9 +122,17 @@ def ticket_content_violations(body, meta, project):
         epic = meta.get('epic')
         require(isinstance(epic, str) and meaningful(epic), 'Epic ID is required')
         require(meaningful(field(body, 'Contribution to Epic Outcome')), 'Epic contribution is required')
-    problem = patch_text(body)
-    require(problem is None, problem)
     return violations
+
+
+def ticket_content_judgments(body):
+    """What readiness asks a person to fix in a ticket's content without refusing it: patch text (ADR-039).
+
+    Starting and resuming read the ticket as recorded, so readiness reports patch text instead of refusing it;
+    blocking or finishing the ticket refuses it until the note is fixed.
+    """
+    problem = patch_text(body)
+    return (f'{problem}. Blocking or finishing the ticket is refused until then.',) if problem else ()
 
 
 def parent_epic(body, meta):

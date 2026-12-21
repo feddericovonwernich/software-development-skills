@@ -87,7 +87,9 @@ class InstallAssetTest(InstallFixture):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         for path in changed:
             self.assertIn(path.as_posix(), result.stderr)
-        self.assertIn('handbook/install-and-update.md#formatters-and-linters', result.stderr)
+        self.assertIn('restore each file as the installed release wrote it', result.stderr)
+        self.assertRegex(result.stderr, r'https://github\.com/[\w.-]+/[\w.-]+/blob/main/handbook/install-and-update\.md'
+                                        r'#formatters-and-linters')
         self.assertIn('\n## Formatters and linters\n', (REPO / 'handbook/install-and-update.md').read_text())
         self.assertEqual(self.files(), before)
 
@@ -162,7 +164,8 @@ class InstallAssetTest(InstallFixture):
         existing.write_text('edited project policy\n')
         result = self.command(self.installer, 'install', self.target)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('Reconcile', result.stderr)
+        self.assertIn('Preserving existing vault changes', result.stderr)
+        self.assertIn('restore each file', result.stderr)
         self.assertEqual(existing.read_text(), 'edited project policy\n')
 
 

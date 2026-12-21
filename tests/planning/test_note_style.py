@@ -11,7 +11,8 @@ from factorylib._records import render, render_note
 
 FIELDS = {'entity': 'ticket', 'version': 1.4, 'status': 'Draft', 'tags': ['tickets-system', 'ticket'],
           'created': '2026-12-21', 'epic': None, 'title': 'Scope: a colon needs quotes',
-          'ticketTypes': {'T': {'name': 'Task', 'level': 'ticket'}}}
+          'ticketTypes': {'T': {'name': 'Task', 'level': 'ticket'}},
+          'name': 'A long project name: ' + 'notifications, approvals and acknowledged results ' * 3}
 
 
 def header(text):
@@ -26,6 +27,7 @@ class NoteStyleTest(unittest.TestCase):
         self.assertIn('title: "Scope: a colon needs quotes"\n', written)
         self.assertIn('tags:\n  - tickets-system\n  - ticket\n', written)
         self.assertIn('ticketTypes:\n  T:\n    name: Task\n', written)
+        self.assertIn(f'name: "{FIELDS["name"]}"\n', written)  # Never folded: formatters rewrite a folded scalar.
 
     def test_the_note_reads_back_as_written(self):
         text = render_note(FIELDS, '# Title\n')

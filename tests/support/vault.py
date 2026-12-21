@@ -188,3 +188,4 @@ class VaultFixture(unittest.TestCase):
         self.assertEqual(bool(report['violations']), status != 0)
         if not status:
             self.assertTrue(any(item.strip() for item in report['judgment_required']), report)
+        return report

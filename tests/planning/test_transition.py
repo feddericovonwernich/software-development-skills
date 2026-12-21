@@ -121,19 +121,18 @@ class FactoryTransitionTest(unittest.TestCase):
         self.ticket.write_bytes(blocked + b'- Sandbox granted by Sam\r\n')
         self.transition('In Progress', 'Sandbox granted', '--authorize', '--preflight')
 
-    def test_patch_text_in_the_ticket_body_blocks_every_transition(self):
-        # #183: a blocker note written from a diff kept its markers, and the ticket still reached Done.
+    def test_patch_text_is_reported_by_readiness_and_refused_when_blocking(self):
+        # #183: a blocker note written from a diff kept its markers, and the ticket still reached Done (ADR-039).
         self.ticket.write_text(self.ticket.read_text() + '\n## Notes\n+- Pasted from a diff\n+\n')
-        self.validate('ticket', 'DEM-T-001', 1)
-        self.transition('In Progress', 'Start delivery', '--authorize', '--preflight', error='patch_text')
-        self.ticket.write_text(self.ticket.read_text().replace('+- Pasted', '- Pasted').replace('\n+\n', '\n'))
-        self.transition('In Progress', 'Start delivery', '--authorize', '--preflight')
+        checked = self.validate('ticket', 'DEM-T-001')
+        self.assertTrue(any("'+- Pasted from a diff'" in text for text in checked['judgment_required']), checked)
+        self.transition('In Progress', 'Start delivery', '--authorize', '--preflight')  # Read as recorded.
         blocker = 'Waiting for sandbox access'
         with self.ticket.open('a') as note:
-            note.write(f'+- {blocker}\n')
+            note.write(f'- {blocker}\n')
         self.transition('Blocked', blocker, '--authorize', error='patch_text')
-        quoted = f'- {blocker}\n\n```diff\n+- {blocker}\n+\n```\n'
-        self.ticket.write_text(self.ticket.read_text().replace(f'+- {blocker}\n', quoted))
+        quoted = '```diff\n+- Pasted from a diff\n+\n```\n'
+        self.ticket.write_text(self.ticket.read_text().replace('+- Pasted from a diff\n+\n', quoted))
         self.transition('Blocked', blocker, '--authorize')
 
     def test_block_when_intake_is_unconfirmed_or_missing(self):

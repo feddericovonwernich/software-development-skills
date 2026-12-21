@@ -114,6 +114,7 @@ class BlockedReleaseTest(unittest.TestCase):
         replacement = f.cli(*f.pin)
         self.assertEqual((replacement['attempt'], replacement['dispatch_sha256']), (2, prepared['sha256']))
         self.assertEqual(Path(replacement['record']), Path(self.record))  # The same pin and worktree.
+        return prepared
 
     def test_publication_after_start_waits_for_the_blocked_transition(self):
         f = self.launch()
@@ -189,6 +190,31 @@ class BlockedReleaseTest(unittest.TestCase):
         f.cli(*self.repair, status=1, violation='invalid_resume')
         self.assertEqual(self.note.read_bytes(), ready)
         self.resume('Ready')
+
+    def test_patch_text_in_the_ready_ticket_does_not_strand_its_handoff(self):
+        # ADR-039: the handoff binds the Ready bytes as they are, so resuming reads them as recorded; the
+        # replacement owner fixes the note before it may block or finish.
+        f = self.launch()
+        self.note.write_bytes(self.note.read_bytes() + b'+- Pasted from a diff\n+\n')
+        ready = self.note.read_bytes()
+        handoff = self.owner(*self.block)
+        self.assertEqual(metadata(Path(handoff['report']))['preflight_ticket_sha256'], digest(self.note))
+        self.release_and_accept()
+        prepared = self.resume('Ready')
+        self.assertEqual(self.note.read_bytes(), ready)
+        with patch.object(f, 'root', f.worktree):
+            launch = f.cli('run', 'handover', self.record, '--attempt', '2', '--owner', 'second', '--dispatch-sha256',
+                           prepared['sha256'], '--reserve')
+        second = dict(authority(launch), SOFTWARE_FACTORY_COMPONENT='ticket_orchestrator', SOFTWARE_FACTORY_TICKET_ID=f.ticket,
+                      SOFTWARE_FACTORY_DELIVERY_RECORD=self.record, SOFTWARE_FACTORY_WORKER_NAME='second',
+                      SOFTWARE_FACTORY_ASSIGNMENT_ID=metadata(Path(launch['dispatch']))['assignment'])
+        with patch.dict(os.environ, second), patch.object(f, 'root', f.worktree):
+            f.cli('execution', 'activate', launch['dispatch'])
+            f.cli('run', 'resume-check', self.record)
+        self.transition('In Progress', '--preflight', env=second)
+        self.transition('Blocked', env=second, status=1, violation='patch_text')
+        self.note.write_bytes(self.note.read_bytes().replace(b'+- Pasted from a diff\n+\n', b'- Pasted from a diff\n'))
+        self.transition('Blocked', env=second)
 
     @process_policy.real_processes('crash-injection')
     def test_an_interrupted_preflight_handoff_keeps_its_ready_ticket(self):
