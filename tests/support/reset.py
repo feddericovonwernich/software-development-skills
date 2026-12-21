@@ -8,7 +8,6 @@ from support import journal
 from support.continuity import StructuredHerdr, agent, bind
 from support.handoff import digest, metadata
 from support.retry import STRATEGY, UPGRADE, UPGRADE_REASON
-from support.run_layout import RUN
 
 
 class ResetFixture(StructuredHerdr, unittest.TestCase):
@@ -25,7 +24,7 @@ class ResetFixture(StructuredHerdr, unittest.TestCase):
         prepared = self.start()
         pin = self.cli(*self.pin)
         self.record = Path(pin['record'])
-        self.cli('assignment', 'reserve-ticket', self.factory, RUN, self.ticket, '--attempt', '1',
+        self.cli('assignment', 'reserve-ticket', self.factory, self.run_id, self.ticket, '--attempt', '1',
                  '--digest', prepared['sha256'])
         bind(pin['dispatch'], 'w2:p1', 'ticket-session')
         self.session = self.base / 'owner.jsonl'
@@ -34,7 +33,7 @@ class ResetFixture(StructuredHerdr, unittest.TestCase):
         self.owner['agent_session'].update(kind='path', value=str(self.session))
         self.ticket_owner = agent('w2:p1', 'ticket-session', 'original', 'done', self.worktree)
         self.observe(self.owner, self.ticket_owner)
-        pin = self.delivery('run', 'init', RUN, self.ticket, '--factory-run', self.factory, '--owner', 'original')
+        pin = self.delivery('run', 'init', self.run_id, self.ticket, '--factory-run', self.factory, '--owner', 'original')
         self.directory = Path(pin['delivery_root'])
         self.delivery('run', 'route', self.record, '--mode', 'light', '--predecessor', 'present',
                       '--reason', 'Count records on the original baseline')

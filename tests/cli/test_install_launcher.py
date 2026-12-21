@@ -9,7 +9,7 @@ import shlex
 import subprocess
 import unittest
 
-from support.install import InstallFixture, SKILL
+from support.install import InstallFixture, SKILL, start_factory
 
 
 class InstallLauncherTest(InstallFixture):
@@ -27,56 +27,7 @@ class InstallLauncherTest(InstallFixture):
 
     def launch(self, *args, cwd=None):
         """Run the launcher against stubbed tools; its result and the Herdr calls it made."""
-        state = self.root / 'state'
-        config_dir = state / 'software-factory'
-        config_dir.mkdir(parents=True, exist_ok=True)
-        (config_dir / 'langfuse.env').write_text(
-            "LANGFUSE_INIT_PROJECT_PUBLIC_KEY='pub'\n"
-            "LANGFUSE_INIT_PROJECT_SECRET_KEY='sec'\n"
-        )
-        (config_dir / 'telemetry.env').write_text(
-            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT='http://localhost:3037/api/public/otel/v1/traces'\n"
-            "OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Basic%20cHViOnNlYw==,x-langfuse-ingestion-version=4'\n"
-            "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL='http/protobuf'\n"
-            "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT='full'\n"
-            "OTEL_LOGS_EXPORTER='none'\n"
-            "OTEL_METRICS_EXPORTER='none'\n"
-        )
-        for path in config_dir.iterdir():
-            path.chmod(0o600)
-        log = self.root / 'herdr.log'
-        stub_bin = self.root / 'stub bin'
-        stub_bin.mkdir(exist_ok=True)
-        log.unlink(missing_ok=True)
-        for name, body in {
-            'docker': '#!/bin/sh\nexit 0\n',
-            # Both harnesses' programs: the shipped map runs every Reviewer A on Claude Code (ADR-034), and the stubs
-            # shadow any real one, so the test never depends on what the runner has installed.
-            'omp': '#!/bin/sh\nexit 0\n',
-            'claude': '#!/bin/sh\nexit 0\n',
-            'bun': '#!/bin/sh\nexit 0\n',
-            'curl': '#!/bin/sh\nexit 0\n',
-            'flock': '#!/bin/sh\nexit 0\n',
-            'openssl': '#!/bin/sh\nprintf "%s" 0123456789abcdef0123456789abcdef\n',
-            'jq': '#!/bin/sh\ncat >/dev/null\nprintf "%s" test:pane\n',  # reads its input, as jq does: no SIGPIPE race
-            'herdr': f'''#!/bin/sh
-printf '%s\n' "$*" >> "{log}"
-case "$1 $2" in
-  "workspace list") exit 0 ;;
-  "workspace create") printf '%s\n' '{{"result":{{"root_pane":{{"pane_id":"test:pane"}}}}}}' ;;
-esac
-exit 0
-''',
-        }.items():
-            script = stub_bin / name
-            script.write_text(body)
-            script.chmod(0o755)
-        result = self.command(
-            self.src('bin/start-software-factory'), *args,
-            env={'HOME': str(self.root), 'XDG_STATE_HOME': str(state),
-                 'PATH': str(stub_bin) + os.pathsep + os.environ['PATH']}, cwd=cwd,
-        )
-        return result, log.read_text().splitlines() if log.exists() else []
+        return start_factory(self.src('bin/start-software-factory'), self.root, *args, cwd=cwd)
 
     def test_launcher_focuses_factory_workspace(self):
         result, calls = self.launch()
