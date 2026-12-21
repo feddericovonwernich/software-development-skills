@@ -30,7 +30,7 @@ Options considered:
 - each earlier round's approval, keyed by round, binding and the reports the check observes;
 - each verified accepted outcome, keyed by round, assignment, attempt and worktree;
 - each earlier round's record, writer ledger and retained inputs, keyed by the round's link;
-- each evidence fact, keyed by path and digest.
+- each evidence fact, keyed by delivery root, path and digest.
 
 Rules:
 
