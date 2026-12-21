@@ -45,7 +45,7 @@ class InstallSourceTest(InstallFixture):
             return subprocess.check_output(['git', '-C', self.source, *args], text=True).strip()
 
         git('init', '-q')
-        git('remote', 'add', 'origin', 'https://github.com/feddericovonwernich/software-development-skills.git')
+        git('remote', 'add', 'origin', 'https://github.com/fvw-development-center/software-development-skills.git')
         git('add', 'src', 'resources')
         tree = git('write-tree')
         revision = git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
@@ -75,8 +75,8 @@ class InstallSourceTest(InstallFixture):
 set -eu
 [ "$1 $2 $3" = "api --hostname github.com" ]
 case "$4" in
-  repos/feddericovonwernich/software-development-skills/commits/main) printf '%s\\n' "$FIXTURE_REVISION" ;;
-  repos/feddericovonwernich/software-development-skills/zipball/"$FIXTURE_REVISION") cat "$FIXTURE_ARCHIVE" ;;
+  repos/fvw-development-center/software-development-skills/commits/main) printf '%s\\n' "$FIXTURE_REVISION" ;;
+  repos/fvw-development-center/software-development-skills/zipball/"$FIXTURE_REVISION") cat "$FIXTURE_ARCHIVE" ;;
   *) exit 1 ;;
 esac
 ''')

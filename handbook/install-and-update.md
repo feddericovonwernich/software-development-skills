@@ -11,7 +11,7 @@ For the full Linux launcher, also provide Bash, GitHub CLI (`gh`) authenticated 
 Clone this repository once, then install into an existing project repository:
 
 ```sh
-git clone https://github.com/feddericovonwernich/software-development-skills.git
+git clone https://github.com/fvw-development-center/software-development-skills.git
 ./software-development-skills/src/bin/install-software-factory install /absolute/path/to/project
 cd /absolute/path/to/project
 ./.software-factory/bin/start-software-factory

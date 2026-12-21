@@ -17,7 +17,7 @@ import sys
 import tempfile
 import zipfile
 
-UPSTREAM = "repos/feddericovonwernich/software-development-skills"
+UPSTREAM = "repos/fvw-development-center/software-development-skills"
 COMMIT = re.compile(r"[0-9a-f]{40}")
 MANIFEST = ".software-factory/.install-manifest.json"
 RUNTIME = {"bin", "deploy", "docs", "extensions", "skills"}
