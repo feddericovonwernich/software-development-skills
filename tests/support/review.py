@@ -12,7 +12,6 @@ from support import legacy as legacy_support
 from support.continuity import StructuredHerdr, agent, bind
 from support.execution import authority
 from support.handoff import HandoffFixture, digest, metadata
-from support.run_layout import RUN
 
 
 def _native(data):
@@ -42,7 +41,7 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
         prepared = f.start()
         pin = f.cli(*f.pin)
         self.root, self.record = f.worktree, Path(pin['record'])
-        f.cli('assignment', 'reserve-ticket', f.factory, RUN, f.ticket, '--attempt', '1', '--digest', prepared['sha256'])
+        f.cli('assignment', 'reserve-ticket', f.factory, f.run_id, f.ticket, '--attempt', '1', '--digest', prepared['sha256'])
         bind(pin['dispatch'], 'w2:p1', 'ticket-session')
         f.session = f.base / 'owner.jsonl'
         f.session.write_bytes(_native(dict(type='session', cwd=str(f.root), id='owner')) + b'\n')
@@ -50,7 +49,7 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
         owner['agent_session'].update(kind='path', value=str(f.session))
         self.coordinators = [owner, agent('w2:p1', 'ticket-session', 'original', 'done', self.root)]
         self.observe(*self.coordinators)
-        opened = self.factory('run', 'init', RUN, f.ticket, '--factory-run', f.factory, '--owner', 'original')
+        opened = self.factory('run', 'init', f.run_id, f.ticket, '--factory-run', f.factory, '--owner', 'original')
         self.delivery = Path(opened['delivery_root'])
         self.factory('run', 'route', self.record, '--mode', 'full', '--predecessor', 'present', '--reason', 'Review design')
         self._transition('In Progress', '--preflight')

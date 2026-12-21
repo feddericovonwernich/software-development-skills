@@ -129,9 +129,10 @@ class BlockedUpgradeTest(ResetFixture):
         self.assertEqual(refused['code'], 'invalid_resume')
         self.assertIn('reconcile-blocked', refused['message'])
         # A worker publication whose receipt is incomplete, cut short or without its outcome, holds the repair.
-        receipt = sorted(self.directory.rglob('*.receipt.json'))[-1]
-        outcome = receipt.with_name(receipt.name.removesuffix('.receipt.json'))
+        outcome = Path(self.round_file).parent / 'author/attempt-04/outcome.md'  # The last stalled worker's.
+        receipt = Path(f'{outcome}.receipt.json')
         raw, kept = receipt.read_bytes(), outcome.read_bytes()
+        self.assertEqual(json.loads(raw)['identity']['writer'], 'writer-4')
         for incomplete in (lambda: receipt.write_bytes(raw[:len(raw) // 2]), outcome.unlink):
             incomplete()
             held, = self.report(*repair)['violations']
@@ -161,10 +162,11 @@ class BlockedUpgradeTest(ResetFixture):
         self.delivery(*transfer)
         self.delivery(*transfer, status=1, violation='dispatch_identity')
         self.assertEqual([entry['attempt'] for entry in metadata(self.factory)['attempts']], [1, 2])
-        # The new owner repeats preflight and starts the ticket.
+        # The new owner checks that it may resume, repeats preflight and starts the ticket.
         owner = dict(SOFTWARE_FACTORY_COMPONENT='ticket_orchestrator', SOFTWARE_FACTORY_TICKET_ID=self.ticket,
                      SOFTWARE_FACTORY_DELIVERY_RECORD=str(self.record), SOFTWARE_FACTORY_WORKER_NAME='second')
         with patch.dict(os.environ, owner):
+            self.delivery('run', 'resume-check', self.record)
             self.transition('In Progress', '--preflight')
         self.assertEqual(metadata(note)['status'], 'In Progress')
 
