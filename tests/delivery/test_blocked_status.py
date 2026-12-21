@@ -107,18 +107,19 @@ class BlockedStatusRepairTest(ResetFixture):
                       '--evidence', evidence['path'], '--sha256', evidence['sha256'])
         entry = metadata(self.factory)['attempts'][-1]
         report = Path(entry['handoff']['report'])
-        for original in (Path(entry['outcome']), report):
+        for original, edited, deleted in ((Path(entry['outcome']), 'outcome_digest', 'outcome_missing'),
+                                          (report, 'invalid_layout', 'invalid_layout')):
             saved = original.read_bytes()
             original.write_bytes(saved + b'\nEdited after publication\n')
-            self.cli(*self.repair, status=1)
+            self.cli(*self.repair, status=1, violation=edited)
             original.unlink()
-            self.cli(*self.repair, status=1)
+            self.cli(*self.repair, status=1, violation=deleted)
             original.write_bytes(saved)
         # A journal pin naming another delivery record is not this ticket's.
         journal, record = self.factory.read_bytes(), str(self.record).encode()
         self.assertIn(record, journal)
         self.factory.write_bytes(journal.replace(record, record.replace(b'delivery.json', b'other.json')))
-        self.cli(*self.repair, status=1)
+        self.cli(*self.repair, status=1, violation='dispatch_identity')
         self.factory.write_bytes(journal)
         self.assertEqual(self.note.read_bytes(), stranded)
         self.note.write_bytes(stranded.replace(b'status: In Progress', b'status: Ready'))

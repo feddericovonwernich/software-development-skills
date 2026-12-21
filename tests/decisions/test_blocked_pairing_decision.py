@@ -20,7 +20,7 @@ sys.path.insert(0, str(FACTORY.parent))
 from factorylib.core import Failure
 from factorylib.delivery.ticket import (
     PREFLIGHT, STARTED, blocked_pairing, blocked_status_repair, handoff_identity, recorded_pairing, replay_pairing,
-    require_no_handoff, require_resumable_status,
+    require_generic_report, require_no_handoff, require_resumable_status,
 )
 
 STATUSES = ('Draft', 'Ready', 'In Progress', 'Blocked', 'Done', 'Cancelled')
@@ -86,8 +86,9 @@ class BlockedPairingDecisionTest(unittest.TestCase):
         # Only block-ticket's identity marks the handoff, so a standalone owner's or a mistaken BLOCKED report never
         # holds a ticket (review of #179), and a later revision does not hide the handoff before it.
         owner = dict(attempt=1, owner='original', after_reports=0, dispatch='/d.md', sha256='d' * 64)
-        identity = handoff_identity(owner, '/outcome-01.md')
-        handoff = dict(status='BLOCKED', attempt=1, dispatch='/d.md', dispatch_sha256='d' * 64, outcome='/outcome-01.md')
+        identity = handoff_identity(owner, '/outcome-01.md', 'c' * 64)
+        handoff = dict(status='BLOCKED', attempt=1, dispatch='/d.md', dispatch_sha256='d' * 64, claim_sha256='c' * 64,
+                       outcome='/outcome-01.md')
         revision = dict(status='BLOCKED')
         for action in ('In Progress', 'report', 'round'):
             for reports in ([handoff], [handoff, revision], [revision, handoff]):
@@ -97,7 +98,8 @@ class BlockedPairingDecisionTest(unittest.TestCase):
             for reports, bound in (([], identity), ([revision], identity), ([dict(handoff, status='COMPLETE')], identity),
                                    ([dict(handoff, outcome='/other.md')], identity),
                                    ([dict(handoff, dispatch_sha256='e' * 64)], identity), ([dict(handoff, attempt=2)], identity),
-                                   ([handoff], handoff_identity(dict(owner='original', after_reports=0), None))):
+                                   ([{k: v for k, v in handoff.items() if k != 'claim_sha256'}], identity),
+                                   ([handoff], handoff_identity(dict(owner='original', after_reports=0), None, None))):
                 with self.subTest(action=action, reports=reports, bound=bound):
                     require_no_handoff(reports, bound, action)
 
@@ -125,3 +127,12 @@ class BlockedPairingDecisionTest(unittest.TestCase):
                 with self.assertRaises(Failure) as refused:
                     blocked_status_repair(entry, lambda: report, lambda: status)
                 self.assertEqual(refused.exception.code, code)
+
+    def test_only_block_ticket_writes_a_handoff_s_fields(self):
+        identity = handoff_identity(dict(attempt=1, dispatch='/d.md', sha256='d' * 64), '/outcome-01.md', 'c' * 64)
+        for field in ('outcome', 'dispatch', 'claim_sha256', 'report'):
+            with self.subTest(field=field), self.assertRaises(Failure) as refused:
+                require_generic_report({'status': 'BLOCKED', field: 'x'}, identity)
+            self.assertEqual(refused.exception.code, 'invalid_report')
+        require_generic_report({'status': 'BLOCKED', 'evidence': []}, identity)
+        require_generic_report({'status': 'BLOCKED', 'outcome': 'final/round-01/author/attempt-01/outcome.md'}, None)

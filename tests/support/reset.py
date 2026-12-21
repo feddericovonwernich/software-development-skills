@@ -13,6 +13,7 @@ from support.run_layout import RUN
 
 class ResetFixture(StructuredHerdr, unittest.TestCase):
     fixture = journal.JournalFixture
+    handoff = True  # A case that publishes its own handoff stops on the exhausted, still In Progress objective.
 
     ticket = fixture.ticket
 
@@ -46,11 +47,12 @@ class ResetFixture(StructuredHerdr, unittest.TestCase):
         self.stall(3)
         self.record_retry(4, 'strategy', *STRATEGY)
         self.stall(4)
-        self.transition('Blocked')
-        self.delivery('assignment', 'block-ticket', self.record, '--attempt', '1', '--body', self.body,
-                      '--decision', 'Authorize one full round to try streaming counts?')
-        self.save(self.inspection, *self.inspect)
-        self.cli(*self.accept)
+        if self.handoff:
+            self.transition('Blocked')
+            self.delivery('assignment', 'block-ticket', self.record, '--attempt', '1', '--body', self.body,
+                          '--decision', 'Authorize one full round to try streaming counts?')
+            self.save(self.inspection, *self.inspect)
+            self.cli(*self.accept)
         self.reason = self.base / 'reason'
         self.reason.write_text('Repeated count overflow at the offline boundary')
         self.plan = self.base / 'plan'

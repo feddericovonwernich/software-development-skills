@@ -125,14 +125,19 @@ class BlockedReleaseTest(unittest.TestCase):
         self.assertFalse(Path(self.pin['outcome']).exists())
         self.assertFalse(list(brief.parent.glob('final-verification-report*.md')))
         self.transition('Blocked', env=self.actor)
+        # A report published by hand cannot pass for the handoff: only block-ticket writes its fields.
+        fields, body = f.root / 'report.json', f.root / 'report.md'
+        body.write_text('Still blocked.\n')
+        for extra in (dict(outcome=self.pin['outcome']), dict(dispatch=self.pin['dispatch'])):
+            fields.write_text(json.dumps(dict(writer='original', status='BLOCKED', **extra)))
+            self.owner('artifact', 'publish', self.record, 'final-verification-report.md', '--fields', fields,
+                       '--body', body, status=1, violation='invalid_report')
         handoff = self.owner(*self.block)
         self.assertNotIn('preflight_ticket_sha256', metadata(Path(handoff['report'])))
         # The published handoff keeps its Blocked ticket: its owner may not resume it, only a replacement, and
         # publishes no later report revision that would hide the handoff (review of #179).
         self.transition('In Progress', env=self.actor, status=1, violation='blocked_status')
-        fields, body = f.root / 'report.json', f.root / 'report.md'
         fields.write_text(json.dumps(dict(writer='original', status='BLOCKED')))
-        body.write_text('Still blocked.\n')
         self.owner('artifact', 'publish', self.record, 'final-verification-report-02.md', '--fields', fields,
                    '--body', body, status=1, violation='blocked_status')
         rounds = brief.read_bytes()

@@ -5,6 +5,7 @@ the ticket is Blocked. Publication, the coordinator's repair, a reset and resump
 no published handoff can leave its ticket in a status that nothing may resume from.
 """
 from ....core import Failure
+from .reports import HANDOFF_FIELDS
 
 PREFLIGHT = 'preflight'
 STARTED = 'started'
@@ -47,6 +48,13 @@ def preflight_copy(sha256):
     return f'preflight-ticket-{sha256}.md'
 
 
+def restore(sha256):
+    """How to restore the Ready ticket a handoff before production binds; an earlier build retained no copy."""
+    return (f'restore the ticket bytes with SHA-256 {sha256} from {preflight_copy(sha256)} in the delivery root, '
+            'which block-ticket retains; a handoff an earlier build published has no such copy, so recover them '
+            'from Git or the coordination history (factory archive inspect RUN), or keep the ticket held')
+
+
 def replay_pairing(report, status, ticket_sha256, inputs_only):
     """Whether an interrupted publication may finish: exactly when its handoff would then resume (paired()).
 
@@ -56,23 +64,34 @@ def replay_pairing(report, status, ticket_sha256, inputs_only):
         return
     if recorded_pairing(report) == PREFLIGHT:
         raise Failure('blocked_status', 'This handoff was linked before production and pairs only with the '
-                      f'unchanged Ready ticket its report binds (the ticket is {status}): restore the bytes '
-                      f'retained as {preflight_copy(report.get("preflight_ticket_sha256"))} in the delivery root, '
-                      'then replay assignment block-ticket')
+                      f'unchanged Ready ticket its report binds (the ticket is {status}): '
+                      f'{restore(report.get("preflight_ticket_sha256"))}, then replay assignment block-ticket')
     raise Failure('blocked_status', f'This report was published after start and pairs only with the Blocked ticket, '
                   f'not {status}: {TRANSITION_FIRST}')
 
 
-def handoff_identity(owner, outcome):
-    """What only block-ticket writes into this owner's BLOCKED handoff report: its attempt, dispatch and outcome.
+def handoff_identity(owner, outcome, claim_sha256):
+    """What only block-ticket writes into this owner's BLOCKED handoff report: attempt, dispatch, claim, outcome.
 
-    owner is the current ownership entry and outcome the path its dispatch assigns. None for a standalone owner,
-    which has no dispatch: its BLOCKED reports are never a managed handoff.
+    owner is the current ownership entry, outcome the path its dispatch assigns and claim_sha256 its launch
+    claim's digest. None for a standalone owner, which has no dispatch: its BLOCKED reports are never a managed
+    handoff. Replay and every guard ask this one identity.
     """
     if not owner.get('dispatch'):
         return None
     return {'attempt': owner['attempt'], 'dispatch': owner['dispatch'], 'dispatch_sha256': owner['sha256'],
-            'outcome': outcome}
+            'claim_sha256': claim_sha256, 'outcome': outcome}
+
+
+def require_generic_report(fields, identity):
+    """Refuse a hand-published BLOCKED report of a factory ticket owner that carries handoff fields.
+
+    Only block-ticket writes them, so a report published by hand can neither pass for the handoff nor be
+    mistaken for it. A standalone run (identity None) may still link a blocked worker's outcome.
+    """
+    if identity is not None and fields.get('status') == 'BLOCKED' and fields.keys() & HANDOFF_FIELDS:
+        raise Failure('invalid_report', 'A factory ticket owner publishes its BLOCKED handoff with assignment '
+                      f'block-ticket; a report published by hand omits {", ".join(sorted(HANDOFF_FIELDS))}')
 
 
 def linked_handoff(reports, identity):
@@ -118,8 +137,7 @@ def blocked_status_repair(entry, report, status):
         raise Failure('invalid_report', 'Expected the linked BLOCKED report of the accepted handoff')
     if recorded_pairing(report) == PREFLIGHT:
         raise Failure('invalid_resume', 'A handoff blocked before production resumes only on its unchanged Ready '
-                      f'ticket: restore the bytes retained as {preflight_copy(report["preflight_ticket_sha256"])} in '
-                      'the delivery root, then run schedule check --resume-journal')
+                      f'ticket: {restore(report["preflight_ticket_sha256"])}, then run schedule check --resume-journal')
     status = status()
     if status == 'Blocked':
         return False
