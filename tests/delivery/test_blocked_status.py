@@ -129,3 +129,25 @@ class BlockedStatusRepairTest(ResetFixture):
         self.assertEqual(repaired['data']['drift'], ['section: Scope and ownership'])
         self.assertTrue(any('Scope and ownership' in text for text in repaired['judgment_required']), repaired)
         self.assertEqual(metadata(self.note)['status'], 'Blocked')
+
+    def test_a_blocker_note_may_only_grow(self):
+        # The note may gain the blocker; a changed line in it, or a heading only starting like it, is drift.
+        stranded = self.strand()
+        cases = ((b'Missing baseline\n', b'Missing baseline\nBlocker details: the offline fixture is absent\n', []),
+                 (b'Missing baseline\n', b'Missing baseline; remote sync is now in scope\n',
+                  ['section: Notes (existing text changed)']),
+                 (b'## Notes\n', b'## Notes on expanded scope\n', ['section: Notes (existing text changed)',
+                                                                    'section: Notes on expanded scope']))
+        for old, new, drift in cases:
+            with self.subTest(new=new):
+                self.note.write_bytes(stranded.replace(old, new))
+                self.assertEqual(self.report(*self.repair)['data']['drift'], drift)
+                self.note.write_bytes(stranded)
+
+    def test_drift_is_measured_from_the_attempt_start_not_the_last_commit(self):
+        # Committing a scope change with the blocker note does not hide it (ADR-036).
+        stranded = self.strand()
+        self.note.write_bytes(stranded.replace(b'- Role: Delivery\n', b'- Role: Delivery\n- Also export CSV\n'))
+        self.git('add', '-A')
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Blocker note')
+        self.assertEqual(self.report(*self.repair)['data']['drift'], ['section: Scope and ownership'])

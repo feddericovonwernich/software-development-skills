@@ -45,9 +45,9 @@ class InstallFixture(unittest.TestCase):
         self.factory = self.target / '.software-factory'
         self.installer = self.src('bin/install-software-factory')
 
-    def command(self, script, *args, env=None):
+    def command(self, script, *args, env=None, cwd=None):
         return subprocess.run(
-            [str(script), *map(str, args)], stdin=subprocess.DEVNULL,
+            [str(script), *map(str, args)], stdin=subprocess.DEVNULL, cwd=cwd,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             timeout=30, env={**os.environ, 'HOME': str(self.root), **(env or {})},
         )

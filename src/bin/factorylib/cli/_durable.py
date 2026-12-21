@@ -130,6 +130,35 @@ def history(root, run):
     return dict(schema=_SCHEMA, run=run, archive=str(directory), records=records, historical_only=True)
 
 
+def started_ticket(root, run, ticket, path):
+    """The ticket bytes this run's latest archived start of the ticket (a transition to In Progress) retained.
+
+    None when the run has no history or no such event; the history's own integrity failures propagate.
+    """
+    try:
+        directory = _directory(root, run, False)
+    except Failure as exc:
+        if exc.code in ('archive_missing', 'invalid_component'):
+            return None
+        raise
+    if not directory.is_dir():
+        return None
+    with locked(directory):
+        for name in reversed(_events(directory)):
+            event = _event(directory, name)
+            moved = event.get('transition')
+            if (event['action'] != 'ticket transition' or not isinstance(moved, dict)
+                    or moved.get('id') != ticket or moved.get('to') != 'In Progress'):
+                continue
+            for item in event['files']:
+                if item['path'] == str(path):
+                    raw = _read(directory / 'objects' / item['sha256'], private=True)
+                    if hashlib.sha256(raw).hexdigest() != item['sha256']:
+                        raise Failure('invalid_archive', 'Retained coordination bytes changed')
+                    return raw
+    return None
+
+
 def _tail(directory, root):
     names = _events(directory)
     prior = _event(directory, names[-1]) if names else None

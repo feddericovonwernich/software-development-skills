@@ -35,7 +35,9 @@ Options considered:
   - PREFLIGHT: a Ready ticket whose linked rounds are all inputs rounds. The report binds its bytes.
   - STARTED: a Blocked ticket.
   - Any other status pairs with nothing.
-- `block-ticket` asks the rule before it publishes anything (`blocked_status`), and again before it finishes a report linked by an interrupted run. `require_resumable_status`, behind every resumption, asks the same rule. A reset request or apply asks it too, so the owner's approval is never spent on a ticket that cannot resume. An already applied reset still replays as before.
+- `block-ticket` asks the rule before it publishes anything (`blocked_status`). `require_resumable_status`, behind every resumption, asks the same rule. A reset request or apply asks it too, so the owner's approval is never spent on a ticket that cannot resume. An already applied reset still replays as before.
+- A replay that finishes a report linked by an interrupted run asks `replay_pairing`: the ticket must still pair as the report recorded, Ready and unchanged in kind for a report linked before production, Blocked for one linked after start. So a replay finishes exactly when its handoff would resume.
+- Once the current owner has linked its BLOCKED handoff report, `require_open_handoff` refuses its `ticket transition --to 'In Progress'`: only a replacement owner, after handover, resumes the ticket. Transitions to Blocked and to In Progress take the delivery lock that `block-ticket` holds, so a transition and a publication never interleave.
 - `ticket reconcile-blocked SLUG ID --authorize --reason TEXT` is the scheduling owner's operation for a handoff that an earlier build left In Progress.
   - `blocked_status_repair` decides it from facts the factory already accepted. It needs:
     - the latest journal attempt's accepted BLOCKED handoff;
@@ -43,13 +45,14 @@ Options considered:
     - an In Progress ticket. A Blocked ticket returns `changed: false`.
   - The command then reverifies the originals against the journal (`journal._handoff`). It requires the owner's execution closed and the transfer decision `proceed` (writers, pending retries, unresolved effects). It applies the same transition admission and ticket identity checks as `ticket transition --to Blocked`, `--allow-pi` included. Then it writes only the status scalar.
   - It does not ask the current objective. The objective already allowed blocking when the handoff was published, and the accepted handoff records that.
-- Ticket drift since the planning checkout's last commit is reported, not refused. Changes to the status and to the Implementation Handoff or Notes blocker note are allowed; anything else is listed (owner's choice). A blocker note therefore cannot carry unrelated changes in unnoticed.
+- Ticket drift is reported, not refused (the owner's choice). The baseline is the ticket the run's coordination history retained when the attempt moved it to In Progress, so a change committed with the blocker note still shows. Without a retained start, the last commit stands in and the drift says so. The status may change; Implementation Handoff and Notes, matched by exact heading, may only grow. Any other change is listed, so a blocker note cannot carry unrelated changes in unnoticed.
+- `start-software-factory --resume-run RUN` starts a fresh coordinator session on an existing run of the planning checkout, refusing a run without its journal. A fresh session otherwise starts a new run and cannot reach the journal that pins the ticket.
 - `ticket transition` on a closed owner, and `schedule check` on an In Progress ticket, name the repair. Execution authority still makes the refusal by itself: `execution.fenced` only adds the next action the command names (`_authority.refused`).
 
 ## Consequences
 
 - No new handoff can strand its ticket. An owner that forgets the transition gets a refusal while it can still act.
 - Fixtures that blocked before transitioning (tests and `src/verification/fixtures`) now transition first, as the workflow says.
-- Stranded installations recover without new runs, rewritten originals, a repeated reset or manual edits. The repair rewrites no journal entry or pin, so a pending reset request stays fresh. The coordination history archives the ticket, outcome and report bytes under `ticket reconcile-blocked`.
-- The transition to Blocked shares the delivery lock with `block-ticket`. A Blocked to In Progress transition takes only the planning lock, so it is not serialized with a concurrent `block-ticket` of the same owner. Only that owner could race itself; publication rechecks the status before its outcome on any replay.
+- Stranded installations recover without new runs, rewritten originals, a repeated reset or manual edits. The repair rewrites no journal entry or pin. An applied reset survives the restart. A reset request is bound to the coordinator session that made it, so the upgrade guide applies an approved request before stopping; one left unapplied needs a new approval in the new session. The coordination history archives the ticket, outcome and report bytes under `ticket reconcile-blocked`.
+- A handoff linked before production whose ticket an earlier build moved off Ready is not repaired: the repair refuses it (`invalid_resume`), and the next action is to restore the ticket bytes its report binds.
 - No guard rule: the missing check was a workflow invariant, now enforced where the state changes, not a textual pattern.

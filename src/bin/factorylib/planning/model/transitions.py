@@ -100,19 +100,28 @@ def blocker_note_drift(committed, current):
 
     committed and current are (metadata, body) pairs. Both bodies split into the committed note's sections, so
     a label written inside a note stays part of it. The Blocked Gate records the blocker under Implementation
-    Handoff or Notes, so those may change; any other changed metadata key or section is drift that a person
-    confirms is in scope before the ticket resumes.
+    Handoff or Notes, so those sections may grow; any other changed metadata key or section, and any changed or
+    removed line of a note, is drift that a person confirms is in scope before the ticket resumes.
     """
     (old_meta, old_body), (new_meta, new_body) = committed, current
     drift = [f'metadata: {key}' for key in sorted(old_meta.keys() | new_meta.keys(), key=str)
              if key != 'status' and old_meta.get(key) != new_meta.get(key)]
     boundaries = _structure(old_body)
     old, new = _sections(old_body, boundaries), _sections(new_body, boundaries)
+    notes = {section.lower() for section in BLOCKER_NOTE_SECTIONS}
     for name in sorted(old.keys() | new.keys()):
-        note = any(name.lower().startswith(section.lower()) for section in BLOCKER_NOTE_SECTIONS)
-        if not note and old.get(name) != new.get(name):
+        if name.lower() in notes:
+            if not _grows(old.get(name, []), new.get(name, [])):
+                drift.append(f'section: {name} (existing text changed)')
+        elif old.get(name) != new.get(name):
             drift.append(f"section: {name or '(before the first section)'}")
     return drift
+
+
+def _grows(old, new):
+    """Whether the new texts keep every line of the old ones, in order: only additions."""
+    lines = iter(''.join(new).splitlines())
+    return all(any(line == kept for kept in lines) for line in ''.join(old).splitlines())
 
 
 def require_pin_identity(opened, ticket, root):

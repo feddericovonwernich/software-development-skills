@@ -26,6 +26,34 @@ def blocked_pairing(status, inputs_only):
     raise Failure('blocked_status', f'A started ticket blocks as Blocked, not {status}: {TRANSITION_FIRST}')
 
 
+def replay_pairing(recorded, status, inputs_only):
+    """Whether an interrupted publication may finish: the ticket still pairs as its linked report recorded.
+
+    A report linked before production binds the unchanged Ready ticket, so only Ready with inputs rounds finishes
+    it; a report linked after start needs the Blocked ticket. Failure('blocked_status') names the way back.
+    """
+    if recorded == PREFLIGHT:
+        if status != 'Ready' or not inputs_only():
+            raise Failure('blocked_status', f'This handoff was linked before production and pairs only with its '
+                          f'unchanged Ready ticket, not {status}: restore the planning ticket the report binds, '
+                          'then replay assignment block-ticket')
+        return
+    if blocked_pairing(status, inputs_only) == PREFLIGHT:
+        raise Failure('blocked_status', 'Planning ticket is Ready, but this report was published after start')
+
+
+def require_open_handoff(target, report):
+    """Refuse to start or resume a ticket whose current owner already linked its BLOCKED handoff (ADR-036).
+
+    report is the current owner's latest linked report, or None. block-ticket links a BLOCKED report naming the
+    owner's outcome before it publishes that outcome; the report pairs with the status the ticket has now, so
+    only a replacement owner, after handover, moves the ticket to In Progress again.
+    """
+    if target == 'In Progress' and report and report.get('status') == 'BLOCKED' and report.get('outcome'):
+        raise Failure('blocked_status', 'This owner already linked its handoff report, which pairs with the current '
+                      'status: finish the handoff with assignment block-ticket. A replacement owner resumes the ticket')
+
+
 def recorded_pairing(report):
     """The pairing a published BLOCKED report recorded: PREFLIGHT when it binds the Ready ticket's bytes."""
     return PREFLIGHT if 'preflight_ticket_sha256' in report else STARTED
@@ -45,8 +73,8 @@ def blocked_status_repair(entry, report, status):
     if not report or report.get('status') != 'BLOCKED':
         raise Failure('invalid_report', 'Expected the linked BLOCKED report of the accepted handoff')
     if recorded_pairing(report) == PREFLIGHT:
-        raise Failure('invalid_resume', 'A handoff blocked before production keeps its unchanged Ready ticket; '
-                      'resume it with schedule check --resume-journal')
+        raise Failure('invalid_resume', 'A handoff blocked before production resumes only on its unchanged Ready '
+                      'ticket: restore the ticket bytes its report binds, then run schedule check --resume-journal')
     status = status()
     if status == 'Blocked':
         return False

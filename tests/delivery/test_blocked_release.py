@@ -8,14 +8,29 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
+from guards.rules.tests import process_policy
 from support import cli, factory_process, journal
 from support.continuity import StructuredHerdr
 from support.execution import authority
 from support.handoff import digest, metadata
 from support.run_layout import RUN
+
+
+INTERRUPT = '''
+from pathlib import Path
+import runpy, sys
+sys.argv.pop(0)
+sys.path.insert(0, str(Path(sys.argv[0]).parent))
+def interrupt(event, args):
+    if event == 'os.link' and Path(args[1]).name.startswith('outcome-'):
+        raise OSError('outcome publication interrupted')
+sys.addaudithook(interrupt)
+runpy.run_path(sys.argv[0], run_name='__main__')
+'''
 
 
 class BlockedReleaseTest(unittest.TestCase):
@@ -96,6 +111,8 @@ class BlockedReleaseTest(unittest.TestCase):
         self.transition('Blocked', env=self.actor)
         handoff = self.owner(*self.block)
         self.assertNotIn('preflight_ticket_sha256', metadata(Path(handoff['report'])))
+        # The published handoff keeps its Blocked ticket: its owner may not resume it, only a replacement.
+        self.transition('In Progress', env=self.actor, status=1, violation='blocked_status')
         self.release_and_accept()
         self.resume('Blocked')
 
@@ -126,13 +143,36 @@ class BlockedReleaseTest(unittest.TestCase):
         self.assertEqual(self.note.read_bytes(), blocked)
         self.assertEqual(f.cli(*self.repair)['changed'], False)
         self.resume('Blocked')
+        f.cli(*self.repair, status=1, violation='execution_held')  # The attempt it reconciled is no longer current.
 
     def test_a_handoff_blocked_before_production_keeps_its_ready_ticket(self):
         f = self.launch()
         ready = self.note.read_bytes()
         handoff = self.owner(*self.block)
         self.assertEqual(metadata(Path(handoff['report']))['preflight_ticket_sha256'], digest(self.note))
+        self.transition('In Progress', '--preflight', env=self.actor, status=1, violation='blocked_status')
         self.release_and_accept()
         f.cli(*self.repair, status=1, violation='invalid_resume')
         self.assertEqual(self.note.read_bytes(), ready)
+        self.resume('Ready')
+
+    @process_policy.real_processes('crash-injection')
+    def test_an_interrupted_preflight_handoff_keeps_its_ready_ticket(self):
+        f = self.launch()
+        ready = self.note.read_bytes()
+        outcome = Path(self.pin['outcome'])
+        result = subprocess.run([sys.executable, '-c', INTERRUPT, cli.FACTORY, '--root', f.worktree, *self.block],
+                                text=True, capture_output=True, timeout=30, env={**os.environ, **self.actor})
+        self.assertIn('outcome publication interrupted', result.stdout, result.stderr)
+        self.assertFalse(outcome.exists())
+        # The linked report binds the Ready ticket, so its still-active owner may not start the ticket now.
+        self.transition('In Progress', '--preflight', env=self.actor, status=1, violation='blocked_status')
+        # A status an earlier build let it change refuses the replay until the ticket is restored.
+        self.note.write_bytes(ready.replace(b'status: Ready', b'status: In Progress'))
+        self.owner(*self.block, status=1, violation='blocked_status')
+        self.assertFalse(outcome.exists())
+        self.note.write_bytes(ready)
+        handoff = self.owner(*self.block)
+        self.assertEqual(metadata(Path(handoff['report']))['preflight_ticket_sha256'], digest(self.note))
+        self.release_and_accept()
         self.resume('Ready')

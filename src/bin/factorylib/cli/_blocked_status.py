@@ -28,12 +28,21 @@ NEXT = ('Verify that the recorded blocker describes the accepted BLOCKED handoff
         'it authorizes no work. Resume through schedule check --resume-journal and prepare-replacement.')
 
 
-def _drift(root, path, metadata, body):
-    """What changed besides the status and blocker note since the planning checkout's last commit."""
+def _drift(root, run, identifier, path, metadata, body):
+    """What changed besides the status and blocker note since the attempt started the ticket.
+
+    The baseline is the ticket the run's coordination history retained at its latest start (ADR-036). Without
+    one, the planning checkout's last commit stands in, and the drift says so.
+    """
+    from ._durable import started_ticket
+    started = started_ticket(root, run, identifier, path)
+    if started is not None:
+        return blocker_note_drift(read_note(path, raw=started), (metadata, body))
     committed = git(root, 'cat-file', 'blob', f'HEAD:{path.relative_to(root).as_posix()}', check=False)
     if committed.returncode:
-        return ['ticket: no committed version to compare']
-    return blocker_note_drift(read_note(path, raw=committed.stdout.encode('utf-8')), (metadata, body))
+        return ['ticket: no archived start or committed version to compare']
+    return (['baseline: the last commit, since the history retained no start of this ticket']
+            + blocker_note_drift(read_note(path, raw=committed.stdout.encode('utf-8')), (metadata, body)))
 
 
 def reconcile_blocked(args):
@@ -80,7 +89,7 @@ def reconcile_blocked(args):
             checked = validate(args, identity_only=True)
             if checked['violations']:
                 return checked
-            drift = _drift(args.root, path, metadata, body)
+            drift = _drift(args.root, Path(opened['factory_run']).parents[1].name, identifier, path, metadata, body)
             if changes:
                 write_status(path, original, metadata, 'Blocked')
     handoff = entry['handoff']

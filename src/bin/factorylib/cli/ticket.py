@@ -8,7 +8,7 @@ import tempfile
 import yaml
 
 from ..core import Failure, UniqueSafeLoader, component, result
-from ..delivery.ticket import read_brief
+from ..delivery.ticket import read_brief, require_open_handoff
 from ..planning import (
     REPLAY_OWNER, RESUMABLE, ROLES, admit_planning, admit_transition, canonical_epic_violations, checklist_violations,
     epic_parent_violations, field, journal_pin, names_ticket, parent_epic, pi_evidence_violations,
@@ -186,21 +186,34 @@ def transition(args):
     if path.is_symlink() or path.absolute() != path.resolve():
         raise Failure('unsafe_path', 'Ticket path must not contain symlinks')
     from .round import locked
-    opened = _blocking_pin(args.root, identifier, recovery) if args.to == 'Blocked' else None
+    # Blocking and resuming serialize with block-ticket on the delivery (ADR-036).
+    opened = _blocking_pin(args.root, identifier, recovery) if args.to in ('Blocked', 'In Progress') else None
     delivery = locked(Path(opened['delivery_root'])) if opened else nullcontext()
     with delivery, locked(folder):
         original = path.read_bytes()
         metadata, body = read_note(path)
         old = metadata.get('status')
         admit_transition(old, args.to, args.reason, body)
-        if opened:
+        brief = Path(opened['ticket_run']) if opened else None
+        if brief and args.to == 'Blocked':
             from .objective import require_blockable
-            brief = Path(opened['ticket_run'])
             if brief.is_symlink() or not brief.is_file():
                 raise Failure('brief_missing', 'Expected the original delivery brief')
             fields, _ = read_brief(brief)
             require_brief_pin(fields, opened)
             require_blockable(opened, fields, args.reason)
+        elif brief and os.path.lexists(brief):  # No brief yet: nothing can be linked before run init.
+            from ._ticket_ownership import ownership
+            if brief.is_symlink() or not brief.is_file():
+                raise Failure('brief_missing', 'Expected the original delivery brief')
+            fields, _ = read_brief(brief)
+            require_brief_pin(fields, opened)
+            owner = ownership(opened, fields)[-1]
+            report = None
+            if len(fields.get('reports', [])) > owner.get('after_reports', 0):
+                from .artifact import current_report
+                report = current_report(opened, fields, publishing=True)
+            require_open_handoff(args.to, report)
         require_preflight(args.to, args.preflight)
         args.resume = old in RESUMABLE
         checked = validate(args, identity_only=args.to == 'Blocked')

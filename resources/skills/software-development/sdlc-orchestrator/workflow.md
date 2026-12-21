@@ -379,7 +379,7 @@ Enter after work has started when a phase cannot safely continue without a decis
 Actions:
 
 1. Record blocker details in Implementation Handoff or Notes. Then use `factory --root ROOT ticket transition SLUG ID --to Blocked --authorize --reason TEXT` with that exact durable reason; include `--allow-pi` for separately authorized PI work. Do this before step 3: `block-ticket` refuses a started ticket that is not `Blocked` (`blocked_status`), because no one can transition it after the owner is released.
-2. If ticket write access is lost, report that Blocked could not be persisted and who must record it.
+2. If ticket write access is lost, report that Blocked could not be persisted and who must record it. A factory ticket owner then keeps its execution and asks the factory orchestrator with `question create`; it does not end its turn without a handoff, since `block-ticket` waits for the Blocked ticket.
 3. Publish a `BLOCKED` report revision via `assignment block-ticket` for factory tickets or `artifact publish` for standalone runs. On resume preserve it and publish the next numbered revision for renewed verification. Link the original blocked worker outcome in its round record and the Final Verification Report; record the unresolved prerequisite, last verified behavior, and what materially different action, decision or observation would unblock the gate. If the worker could not write, record the failed handoff without creating an outcome on their behalf.
 4. If this ends the run, log durable changes or decisions at closure as above. Record any durable blocker status through the Git workspace skill; do not publish blocked work as a verified delivery PR.
 

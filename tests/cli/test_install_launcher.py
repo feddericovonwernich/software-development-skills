@@ -25,10 +25,11 @@ class InstallLauncherTest(InstallFixture):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.files(), before)
 
-    def test_launcher_focuses_factory_workspace(self):
+    def launch(self, *args, cwd=None):
+        """Run the launcher against stubbed tools; its result and the Herdr calls it made."""
         state = self.root / 'state'
         config_dir = state / 'software-factory'
-        config_dir.mkdir(parents=True)
+        config_dir.mkdir(parents=True, exist_ok=True)
         (config_dir / 'langfuse.env').write_text(
             "LANGFUSE_INIT_PROJECT_PUBLIC_KEY='pub'\n"
             "LANGFUSE_INIT_PROJECT_SECRET_KEY='sec'\n"
@@ -45,7 +46,8 @@ class InstallLauncherTest(InstallFixture):
             path.chmod(0o600)
         log = self.root / 'herdr.log'
         stub_bin = self.root / 'stub bin'
-        stub_bin.mkdir()
+        stub_bin.mkdir(exist_ok=True)
+        log.unlink(missing_ok=True)
         for name, body in {
             'docker': '#!/bin/sh\nexit 0\n',
             # Both harnesses' programs: the shipped map runs every Reviewer A on Claude Code (ADR-034), and the stubs
@@ -70,15 +72,40 @@ exit 0
             script.write_text(body)
             script.chmod(0o755)
         result = self.command(
-            self.src('bin/start-software-factory'),
+            self.src('bin/start-software-factory'), *args,
             env={'HOME': str(self.root), 'XDG_STATE_HOME': str(state),
-                 'PATH': str(stub_bin) + os.pathsep + os.environ['PATH']},
+                 'PATH': str(stub_bin) + os.pathsep + os.environ['PATH']}, cwd=cwd,
         )
+        return result, log.read_text().splitlines() if log.exists() else []
+
+    def test_launcher_focuses_factory_workspace(self):
+        result, calls = self.launch()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        calls = log.read_text().splitlines()
         self.assertIn('--focus', calls[1])
         self.assertNotIn('--no-focus', calls[1])
         self.assertIn('SOFTWARE_FACTORY_COMPONENT=factory_orchestrator', calls[1])
+
+        self.assertIn('SOFTWARE_FACTORY_RUN_ID=0123456789abcdef0123456789abcdef', calls[1])
+        self.assertNotIn('never run journal init', ' '.join(shlex.split(calls[2])))
+
+    def test_a_fresh_coordinator_resumes_an_existing_run(self):
+        # A fresh session reconciles the run whose journal pins its tickets, never another run (ADR-036).
+        run = 'f' * 32
+        planning = self.root / 'planning'
+        journal = planning / '.sdlc/orchestrations' / run / 'factory/factory-run.md'
+        journal.parent.mkdir(parents=True)
+        for args in (('--resume-run', run), ('--resume-run',), ('--resume-run', '../x'), ('--run', run)):
+            result, calls = self.launch(*args, cwd=planning)
+            self.assertNotEqual(result.returncode, 0, args)
+            self.assertFalse([call for call in calls if call.startswith('workspace create')], args)
+        self.assertIn('No coordinator journal', self.launch('--resume-run', run, cwd=planning)[0].stderr)
+        journal.write_text('')
+        result, calls = self.launch('--resume-run', run, cwd=planning)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        create, = [call for call in calls if call.startswith('workspace create')]
+        self.assertIn(f'SOFTWARE_FACTORY_RUN_ID={run}', create)
+        self.assertIn(f'--cwd {planning}', create)
+        self.assertIn('never run journal init', ' '.join(shlex.split(next(c for c in calls if c.startswith('pane run')))))
 
     def test_startup_names_what_an_old_model_map_lacks(self):
         # A customized map from before ADR-034 has no reviewer seats; a mixed map no target for Claude Code.
