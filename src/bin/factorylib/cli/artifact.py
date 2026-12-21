@@ -154,7 +154,7 @@ def check_report_fields(fields, brief):
         raise Failure('invalid_report', 'Omit ticket handoff fields; submit-ticket derives them from the assignment')
 
 
-def _publish_report(opened, relative, fields, body, *, handoff=False):
+def _publish_report(opened, relative, fields, body, *, handoff=False, admitted=False):
     from .handoff import _evidence
     from .round import validate_history
     root = Path(opened['delivery_root'])
@@ -168,7 +168,7 @@ def _publish_report(opened, relative, fields, body, *, handoff=False):
     index, brief_body = read_brief(brief)
     validate_history(index)
     check_report_fields(fields, index)
-    if fields['status'] == 'BLOCKED':
+    if fields['status'] == 'BLOCKED' and not admitted:  # block-ticket recovering its own unlinked handoff.
         from .objective import require_blockable
         require_blockable(opened, index, fields.get('decision'), closure=True)
     from ..delivery.ticket import require_generic_report, require_no_handoff

@@ -135,4 +135,13 @@ class BlockedPairingDecisionTest(unittest.TestCase):
                 require_generic_report({'status': 'BLOCKED', field: 'x'}, identity)
             self.assertEqual(refused.exception.code, 'invalid_report')
         require_generic_report({'status': 'BLOCKED', 'evidence': []}, identity)
+
+    def test_a_handoff_whose_launch_claim_is_gone_holds_the_ticket(self):
+        owner = dict(attempt=1, dispatch='/d.md', sha256='d' * 64)
+        handoff = dict(status='BLOCKED', attempt=1, dispatch='/d.md', dispatch_sha256='d' * 64, claim_sha256='c' * 64,
+                       outcome='/outcome-01.md')
+        with self.assertRaises(Failure) as refused:
+            require_no_handoff([handoff], handoff_identity(owner, '/outcome-01.md', None), 'round')
+        self.assertEqual(refused.exception.code, 'launch_claim_invalid')
+        require_no_handoff([dict(handoff, attempt=2)], handoff_identity(owner, '/outcome-01.md', None), 'round')
         require_generic_report({'status': 'BLOCKED', 'outcome': 'final/round-01/author/attempt-01/outcome.md'}, None)

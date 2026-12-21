@@ -95,10 +95,21 @@ def require_generic_report(fields, identity):
 
 
 def linked_handoff(reports, identity):
-    """Whether these reports of one owner include its BLOCKED handoff: a report bound to its handoff_identity()."""
-    return identity is not None and any(
-        report.get('status') == 'BLOCKED' and all(report.get(key) == value for key, value in identity.items())
-        for report in reports)
+    """Whether these reports of one owner include its BLOCKED handoff: a report bound to its handoff_identity().
+
+    A report matching all but an unreadable launch claim (claim_sha256 None) fails closed: launch_claim_invalid.
+    """
+    if identity is None:
+        return False
+    rest = {key: value for key, value in identity.items() if key != 'claim_sha256'}
+    for report in reports:
+        if report.get('status') != 'BLOCKED' or any(report.get(key) != value for key, value in rest.items()):
+            continue
+        if identity['claim_sha256'] is None:
+            raise Failure('launch_claim_invalid', 'A BLOCKED handoff names this dispatch, but its launch claim is missing')
+        if report.get('claim_sha256') == identity['claim_sha256']:
+            return True
+    return False
 
 
 AFTER_HANDOFF = {'In Progress': 'moves its ticket to In Progress', 'report': 'publishes another report revision',
