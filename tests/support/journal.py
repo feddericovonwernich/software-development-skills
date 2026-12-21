@@ -89,9 +89,16 @@ class JournalFixture(unittest.TestCase):
             current = ticket.read_bytes()
             ticket.write_bytes(current + b'changed scope\n')
             Path(pin['outcome']).unlink()
+            # A replay finishes only on the Ready ticket its report binds (ADR-036): restore it first.
+            with patch.object(self, 'root', self.worktree):
+                self.cli('assignment', 'block-ticket', record, '--attempt', '1', '--body', self.body,
+                         status=1, violation='blocked_status')
+            self.assertFalse(Path(pin['outcome']).exists())
+            ticket.write_bytes(current)
             with patch.object(self, 'root', self.worktree):
                 retry = self.cli('assignment', 'block-ticket', record, '--attempt', '1', '--body', self.body)
             self.assertEqual(retry, handoff)
+            ticket.write_bytes(current + b'changed scope\n')  # Changed after publication: resumption waits too.
         before = self.factory.read_bytes()
         inspected = self.save(self.inspection, *self.inspect)
         self.assertEqual(inspected['body'], self.body.read_text())

@@ -20,7 +20,8 @@ from .schedule import _ownership
 from ..core import Failure, component, result
 from ..delivery.ticket import blocked_status_repair, read_brief
 from ..planning import (
-    RESUMABLE, admit_transition, blocker_note_drift, read_note, require_authorization, require_recovery_branch,
+    RESUMABLE, admit_transition, blocker_note_additions, blocker_note_drift, read_note, require_authorization,
+    require_recovery_branch,
 )
 from ..runtime import git
 
@@ -29,20 +30,22 @@ NEXT = ('Verify that the recorded blocker describes the accepted BLOCKED handoff
 
 
 def _drift(root, run, identifier, path, metadata, body):
-    """What changed besides the status and blocker note since the attempt started the ticket.
+    """(drift, note additions) since the attempt started the ticket.
 
     The baseline is the ticket the run's coordination history retained at its latest start (ADR-036). Without
     one, the planning checkout's last commit stands in, and the drift says so.
     """
     from ._durable import started_ticket
     started = started_ticket(root, run, identifier, path)
-    if started is not None:
-        return blocker_note_drift(read_note(path, raw=started), (metadata, body))
-    committed = git(root, 'cat-file', 'blob', f'HEAD:{path.relative_to(root).as_posix()}', check=False)
-    if committed.returncode:
-        return ['ticket: no archived start or committed version to compare']
-    return (['baseline: the last commit, since the history retained no start of this ticket']
-            + blocker_note_drift(read_note(path, raw=committed.stdout.encode('utf-8')), (metadata, body)))
+    limit = []
+    if started is None:
+        committed = git(root, 'cat-file', 'blob', f'HEAD:{path.relative_to(root).as_posix()}', check=False)
+        if committed.returncode:
+            return ['ticket: no archived start or committed version to compare'], []
+        started = committed.stdout.encode('utf-8')
+        limit = ['baseline: the last commit, since the history retained no start of this ticket']
+    baseline = read_note(path, raw=started)
+    return limit + blocker_note_drift(baseline, (metadata, body)), blocker_note_additions(baseline, (metadata, body))
 
 
 def reconcile_blocked(args):
@@ -89,17 +92,20 @@ def reconcile_blocked(args):
             checked = validate(args, identity_only=True)
             if checked['violations']:
                 return checked
-            drift = _drift(args.root, Path(opened['factory_run']).parents[1].name, identifier, path, metadata, body)
+            drift, added = _drift(args.root, Path(opened['factory_run']).parents[1].name, identifier, path, metadata,
+                                  body)
             if changes:
                 write_status(path, original, metadata, 'Blocked')
     handoff = entry['handoff']
-    judgments = (NEXT, *checked['judgment_required']) + ((f"The ticket changed outside its blocker note since its last commit ({'; '.join(drift)}): "
+    judgments = (NEXT, *checked['judgment_required'],
+                 'Confirm that every line the blocker note gained describes only the blocker: '
+                 + ('; '.join(added) if added else 'none')) + ((f"The ticket changed outside its blocker note since its last commit ({'; '.join(drift)}): "
                             'confirm every change is in scope before replacement.',) if drift else ())
     return result({'id': identifier, 'path': str(path), 'from': status, 'to': 'Blocked', 'changed': changes,
                    'reason': args.reason, 'record': opened['record'], 'attempt': entry['attempt'],
                    'dispatch': entry['dispatch'], 'outcome': entry['outcome'],
                    'outcome_sha256': handoff['outcome_sha256'], 'report': handoff['report'],
-                   'report_sha256': handoff['report_sha256'], 'drift': drift}, judgment_required=judgments)
+                   'report_sha256': handoff['report_sha256'], 'drift': drift, 'note_additions': added}, judgment_required=judgments)
 
 
 def register_reconcile(actions):

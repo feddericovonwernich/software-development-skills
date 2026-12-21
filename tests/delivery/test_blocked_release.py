@@ -20,6 +20,17 @@ from support.handoff import digest, metadata
 from support.run_layout import RUN
 
 
+UNLINKED = '''
+from pathlib import Path
+import runpy, sys
+sys.argv.pop(0)
+sys.path.insert(0, str(Path(sys.argv[0]).parent))
+def interrupt(event, args):
+    if event in ('os.rename', 'os.replace') and 'ticket-run' in str(args[1]):
+        raise OSError('report link interrupted')
+sys.addaudithook(interrupt)
+runpy.run_path(sys.argv[0], run_name='__main__')
+'''
 INTERRUPT = '''
 from pathlib import Path
 import runpy, sys
@@ -111,7 +122,14 @@ class BlockedReleaseTest(unittest.TestCase):
         self.transition('Blocked', env=self.actor)
         handoff = self.owner(*self.block)
         self.assertNotIn('preflight_ticket_sha256', metadata(Path(handoff['report'])))
-        # The published handoff keeps its Blocked ticket: its owner may not resume it, only a replacement.
+        # The published handoff keeps its Blocked ticket: its owner may not resume it, only a replacement, and
+        # publishes no later report revision that would hide the handoff (review of #179).
+        self.transition('In Progress', env=self.actor, status=1, violation='blocked_status')
+        fields, body = f.root / 'report.json', f.root / 'report.md'
+        fields.write_text(json.dumps(dict(writer='original', status='BLOCKED')))
+        body.write_text('Still blocked.\n')
+        self.owner('artifact', 'publish', self.record, 'final-verification-report-02.md', '--fields', fields,
+                   '--body', body, status=1, violation='blocked_status')
         self.transition('In Progress', env=self.actor, status=1, violation='blocked_status')
         self.release_and_accept()
         self.resume('Blocked')
@@ -172,6 +190,23 @@ class BlockedReleaseTest(unittest.TestCase):
         self.owner(*self.block, status=1, violation='blocked_status')
         self.assertFalse(outcome.exists())
         self.note.write_bytes(ready)
+        handoff = self.owner(*self.block)
+        self.assertEqual(metadata(Path(handoff['report']))['preflight_ticket_sha256'], digest(self.note))
+        self.release_and_accept()
+        self.resume('Ready')
+
+    @process_policy.real_processes('crash-injection')
+    def test_a_report_published_but_not_linked_holds_the_ticket(self):
+        f = self.launch()
+        brief = f.worktree / '.sdlc/orchestrations' / RUN / 'ticket-run.md'
+        linked = brief.read_bytes()
+        result = subprocess.run([sys.executable, '-c', UNLINKED, cli.FACTORY, '--root', f.worktree, *self.block],
+                                text=True, capture_output=True, timeout=30, env={**os.environ, **self.actor})
+        self.assertIn('report link interrupted', result.stdout, result.stderr)
+        self.assertEqual(brief.read_bytes(), linked)
+        self.assertTrue(list(brief.parent.glob('final-verification-report*.md')))
+        # Nothing is linked yet, but the published revision already pairs with the Ready ticket.
+        self.transition('In Progress', '--preflight', env=self.actor, status=1, violation='invalid_report')
         handoff = self.owner(*self.block)
         self.assertEqual(metadata(Path(handoff['report']))['preflight_ticket_sha256'], digest(self.note))
         self.release_and_accept()

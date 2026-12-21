@@ -75,6 +75,15 @@ def require_linked_report(root, brief):
         raise Failure('invalid_report', 'Recover the unlinked report revision before proceeding')
 
 
+def owner_reports(opened, brief):
+    """The current ticket owner's linked reports, oldest first: those after its ownership's report boundary."""
+    observations = []
+    current_report(opened, brief, publishing=True, observations=observations)
+    from ._ticket_ownership import ownership
+    boundary = ownership(opened, brief)[-1].get('after_reports', 0)
+    return [report for _, report in observations[boundary:]]
+
+
 def current_report(opened, brief, *, publishing=False, observations=None):
     root = Path(opened['delivery_root'])
     reports = brief.get('reports', [])
@@ -147,7 +156,8 @@ def _publish_report(opened, relative, fields, body):
     if fields['status'] == 'BLOCKED':
         from .objective import require_blockable
         require_blockable(opened, index, fields.get('decision'), closure=True)
-    current_report(opened, index, publishing=True)
+    from ..delivery.ticket import require_no_further_report
+    require_no_further_report(owner_reports(opened, index))
     links = index.setdefault('reports', [])
     if fields.get('writer') != ticket_owner(index):
         raise Failure('writer_mismatch', 'Report writer must be the active ticket orchestrator')

@@ -26,32 +26,44 @@ def blocked_pairing(status, inputs_only):
     raise Failure('blocked_status', f'A started ticket blocks as Blocked, not {status}: {TRANSITION_FIRST}')
 
 
-def replay_pairing(recorded, status, inputs_only):
-    """Whether an interrupted publication may finish: the ticket still pairs as its linked report recorded.
+def replay_pairing(report, status, ticket_sha256, inputs_only):
+    """Whether an interrupted publication may finish: exactly when its handoff would then resume (ADR-036).
 
-    A report linked before production binds the unchanged Ready ticket, so only Ready with inputs rounds finishes
-    it; a report linked after start needs the Blocked ticket. Failure('blocked_status') names the way back.
+    A report linked before production binds the unchanged Ready ticket (ticket_sha256 is the ticket's digest
+    now); one linked after start needs the Blocked ticket. Failure('blocked_status') names the way back.
     """
-    if recorded == PREFLIGHT:
-        if status != 'Ready' or not inputs_only():
-            raise Failure('blocked_status', f'This handoff was linked before production and pairs only with its '
-                          f'unchanged Ready ticket, not {status}: restore the planning ticket the report binds, '
-                          'then replay assignment block-ticket')
+    if recorded_pairing(report) == PREFLIGHT:
+        if status != 'Ready' or report.get('preflight_ticket_sha256') != ticket_sha256 or not inputs_only():
+            raise Failure('blocked_status', 'This handoff was linked before production and pairs only with the '
+                          f'unchanged Ready ticket its report binds (the ticket is {status}): restore those bytes, '
+                          'kept by run init in the coordination history (factory archive inspect RUN), then replay '
+                          'assignment block-ticket')
         return
     if blocked_pairing(status, inputs_only) == PREFLIGHT:
         raise Failure('blocked_status', 'Planning ticket is Ready, but this report was published after start')
 
 
-def require_open_handoff(target, report):
+def linked_handoff(reports):
+    """Whether these reports of one owner include its BLOCKED handoff: block-ticket's report naming its outcome."""
+    return any(report.get('status') == 'BLOCKED' and report.get('outcome') for report in reports)
+
+
+def require_open_handoff(target, reports):
     """Refuse to start or resume a ticket whose current owner already linked its BLOCKED handoff (ADR-036).
 
-    report is the current owner's latest linked report, or None. block-ticket links a BLOCKED report naming the
-    owner's outcome before it publishes that outcome; the report pairs with the status the ticket has now, so
-    only a replacement owner, after handover, moves the ticket to In Progress again.
+    reports are the current owner's linked reports. Each pairs with the status the ticket has now, so only a
+    replacement owner, after handover, moves the ticket to In Progress again.
     """
-    if target == 'In Progress' and report and report.get('status') == 'BLOCKED' and report.get('outcome'):
-        raise Failure('blocked_status', 'This owner already linked its handoff report, which pairs with the current '
-                      'status: finish the handoff with assignment block-ticket. A replacement owner resumes the ticket')
+    if target == 'In Progress' and linked_handoff(reports):
+        raise Failure('blocked_status', 'This owner already linked its BLOCKED handoff, which pairs with the current '
+                      'status: finish it with assignment block-ticket. A replacement owner resumes the ticket')
+
+
+def require_no_further_report(reports):
+    """Refuse another report revision from an owner whose BLOCKED handoff is linked: its outcome names that report."""
+    if linked_handoff(reports):
+        raise Failure('blocked_status', 'This owner already linked its BLOCKED handoff and publishes no further '
+                      'report revision; a replacement owner publishes the next one after handover')
 
 
 def recorded_pairing(report):

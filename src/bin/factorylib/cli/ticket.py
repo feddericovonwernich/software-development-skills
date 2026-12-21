@@ -203,17 +203,13 @@ def transition(args):
             require_brief_pin(fields, opened)
             require_blockable(opened, fields, args.reason)
         elif brief and os.path.lexists(brief):  # No brief yet: nothing can be linked before run init.
-            from ._ticket_ownership import ownership
             if brief.is_symlink() or not brief.is_file():
                 raise Failure('brief_missing', 'Expected the original delivery brief')
             fields, _ = read_brief(brief)
             require_brief_pin(fields, opened)
-            owner = ownership(opened, fields)[-1]
-            report = None
-            if len(fields.get('reports', [])) > owner.get('after_reports', 0):
-                from .artifact import current_report
-                report = current_report(opened, fields, publishing=True)
-            require_open_handoff(args.to, report)
+            from .artifact import owner_reports, require_linked_report
+            require_linked_report(Path(opened['delivery_root']), fields)  # Recover an interrupted revision first.
+            require_open_handoff(args.to, owner_reports(opened, fields))
         require_preflight(args.to, args.preflight)
         args.resume = old in RESUMABLE
         checked = validate(args, identity_only=args.to == 'Blocked')

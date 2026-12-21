@@ -18,8 +18,8 @@ from support.cli import FACTORY
 sys.path.insert(0, str(FACTORY.parent))
 from factorylib.core import Failure
 from factorylib.delivery.ticket import (
-    PREFLIGHT, STARTED, blocked_pairing, blocked_status_repair, recorded_pairing, replay_pairing, require_open_handoff,
-    require_resumable_status,
+    PREFLIGHT, STARTED, blocked_pairing, blocked_status_repair, recorded_pairing, replay_pairing,
+    require_no_further_report, require_open_handoff, require_resumable_status,
 )
 
 STATUSES = ('Draft', 'Ready', 'In Progress', 'Blocked', 'Done', 'Cancelled')
@@ -37,9 +37,9 @@ def published(status, inputs_only):
     return dict(status='BLOCKED', outcome='outcome.md', **({'preflight_ticket_sha256': TICKET} if pairing == PREFLIGHT else {}))
 
 
-def resumes(status, report, inputs_only):
+def resumes(status, report, inputs_only, ticket=TICKET):
     try:
-        require_resumable_status(status, None, report, TICKET, lambda: inputs_only)
+        require_resumable_status(status, None, report, ticket, lambda: inputs_only)
     except Failure as refusal:
         assert refusal.code == 'invalid_resume', refusal.code
         return False
@@ -63,31 +63,37 @@ class BlockedPairingDecisionTest(unittest.TestCase):
         self.assertIsNone(published('Ready', False))  # Ready after production started.
 
     def test_an_interrupted_publication_finishes_exactly_when_its_handoff_would_resume(self):
-        # block-ticket replays a linked report only while the ticket pairs as it recorded; otherwise the outcome
-        # it publishes would leave a handoff nothing resumes (the replay gap reviewers found in #179).
+        # block-ticket replays a linked report only while the ticket pairs as it recorded, bytes included;
+        # otherwise the outcome it publishes would leave a handoff nothing resumes (review of #179).
         for recorded in (PREFLIGHT, STARTED):
             report = dict(status='BLOCKED', outcome='outcome.md',
                           **({'preflight_ticket_sha256': TICKET} if recorded == PREFLIGHT else {}))
             for status in STATUSES:
                 for inputs_only in (True, False):
-                    with self.subTest(recorded=recorded, status=status, inputs_only=inputs_only):
-                        try:
-                            replay_pairing(recorded, status, lambda: inputs_only)
-                            finished = True
-                        except Failure as refusal:
-                            self.assertEqual(refusal.code, 'blocked_status')
-                            finished = False
-                        self.assertEqual(finished, resumes(status, report, inputs_only))
+                    for ticket in (TICKET, 'b' * 64):
+                        with self.subTest(recorded=recorded, status=status, inputs_only=inputs_only, ticket=ticket):
+                            try:
+                                replay_pairing(report, status, ticket, lambda: inputs_only)
+                                finished = True
+                            except Failure as refusal:
+                                self.assertEqual(refusal.code, 'blocked_status')
+                                finished = False
+                            self.assertEqual(finished, resumes(status, report, inputs_only, ticket))
 
     def test_only_a_replacement_resumes_a_ticket_whose_handoff_is_linked(self):
         handoff = dict(status='BLOCKED', outcome='outcome.md')
-        with self.assertRaises(Failure) as refused:
-            require_open_handoff('In Progress', handoff)
-        self.assertEqual(refused.exception.code, 'blocked_status')
-        for target, report in (('In Progress', None), ('In Progress', dict(status='BLOCKED')),
-                               ('In Progress', dict(handoff, status='COMPLETE')), ('Blocked', handoff), ('Done', handoff)):
-            with self.subTest(target=target, report=report):
-                require_open_handoff(target, report)
+        revision = dict(status='BLOCKED')  # A later report revision does not hide the handoff before it.
+        for refuse in (lambda reports: require_open_handoff('In Progress', reports), require_no_further_report):
+            for reports in ([handoff], [handoff, revision]):
+                with self.subTest(reports=reports), self.assertRaises(Failure) as refused:
+                    refuse(reports)
+                self.assertEqual(refused.exception.code, 'blocked_status')
+        for target, reports in (('In Progress', []), ('In Progress', [revision]),
+                                ('In Progress', [dict(handoff, status='COMPLETE')]), ('Blocked', [handoff]),
+                                ('Done', [handoff])):
+            with self.subTest(target=target, reports=reports):
+                require_open_handoff(target, reports)
+        require_no_further_report([revision])
 
     def test_a_recorded_pairing_never_resumes_under_the_other(self):
         preflight = published('Ready', True)

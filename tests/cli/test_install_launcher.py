@@ -94,12 +94,19 @@ exit 0
         planning = self.root / 'planning'
         journal = planning / '.sdlc/orchestrations' / run / 'factory/factory-run.md'
         journal.parent.mkdir(parents=True)
-        for args in (('--resume-run', run), ('--resume-run',), ('--resume-run', '../x'), ('--run', run)):
+        refusals = {('--resume-run', run): 'No coordinator journal', ('--resume-run', 'F' * 32): 'hexadecimal',
+                    ('--resume-run', '../x'): 'Invalid path component', ('--resume-run',): 'Usage', ('--run', run): 'Usage'}
+        for args, reason in refusals.items():
             result, calls = self.launch(*args, cwd=planning)
             self.assertNotEqual(result.returncode, 0, args)
+            self.assertIn(reason, result.stderr, args)
             self.assertFalse([call for call in calls if call.startswith('workspace create')], args)
-        self.assertIn('No coordinator journal', self.launch('--resume-run', run, cwd=planning)[0].stderr)
-        journal.write_text('')
+        journal.write_text('')  # Not a journal: refused before any workspace exists.
+        result, calls = self.launch('--resume-run', run, cwd=planning)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse([call for call in calls if call.startswith('workspace create')])
+        journal.write_text(f'---\njournal: factory-v1\nrun: {run}\nfactory_run: {journal}\nattempts: []\n---\n'
+                           'Deliver the run summary.\n')
         result, calls = self.launch('--resume-run', run, cwd=planning)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         create, = [call for call in calls if call.startswith('workspace create')]

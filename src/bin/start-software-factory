@@ -36,10 +36,11 @@ resume_run=
 if (( $# )); then
   [[ $# -eq 2 && $1 == --resume-run ]] || fail 'Usage: start-software-factory [--resume-run RUN_ID]'
   resume_run=$2
-  [[ $resume_run =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ && ${#resume_run} -le 96 ]] || fail "Invalid run ID: $resume_run"
-  run_dir=$workdir/.sdlc/orchestrations/$resume_run
-  [[ ! -L $run_dir && ! -L $run_dir/factory && -f $run_dir/factory/factory-run.md && ! -L $run_dir/factory/factory-run.md ]] \
-    || fail "No coordinator journal for run $resume_run in this planning checkout: $run_dir/factory/factory-run.md"
+  # The CLI owns the run layout and journal: it refuses a run ID no lane launcher accepts and a missing journal.
+  if ! resumed=$("$root/bin/factory" --root "$workdir" journal resumable "$resume_run" 2>&1); then
+    printf '%s\n' "$resumed" >&2
+    fail "Run $resume_run cannot be resumed from this planning checkout"
+  fi
 fi
 
 for cmd in docker herdr bun openssl curl base64 flock jq stat python3; do

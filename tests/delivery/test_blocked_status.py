@@ -111,6 +111,8 @@ class BlockedStatusRepairTest(ResetFixture):
             saved = original.read_bytes()
             original.write_bytes(saved + b'\nEdited after publication\n')
             self.cli(*self.repair, status=1)
+            original.unlink()
+            self.cli(*self.repair, status=1)
             original.write_bytes(saved)
         self.assertEqual(self.note.read_bytes(), stranded)
         self.note.write_bytes(stranded.replace(b'status: In Progress', b'status: Ready'))
@@ -127,21 +129,29 @@ class BlockedStatusRepairTest(ResetFixture):
         self.note.write_bytes(stranded.replace(b'- Role: Delivery\n', b'- Role: Delivery\n- Also export CSV\n'))
         repaired = self.report(*self.repair)
         self.assertEqual(repaired['data']['drift'], ['section: Scope and ownership'])
+        self.assertEqual(repaired['data']['note_additions'], [])
         self.assertTrue(any('Scope and ownership' in text for text in repaired['judgment_required']), repaired)
         self.assertEqual(metadata(self.note)['status'], 'Blocked')
 
     def test_a_blocker_note_may_only_grow(self):
-        # The note may gain the blocker; a changed line in it, or a heading only starting like it, is drift.
+        # The note may gain the blocker, and every line it gained is listed for the coordinator to confirm.
+        # A changed line in it, or a heading only starting like it, is drift.
         stranded = self.strand()
-        cases = ((b'Missing baseline\n', b'Missing baseline\nBlocker details: the offline fixture is absent\n', []),
-                 (b'Missing baseline\n', b'Missing baseline; remote sync is now in scope\n',
-                  ['section: Notes (existing text changed)']),
+        extended = 'Missing baseline; remote sync is now in scope'
+        cases = ((b'Missing baseline\n', b'Missing baseline\nBlocker details: the offline fixture is absent\n', [],
+                  ['Blocker details: the offline fixture is absent']),
+                 (b'Missing baseline\n', extended.encode() + b'\n', [], [extended]),
+                 (b'Missing baseline\n', b'Baseline missing\n', ['section: Notes (existing text changed)'], []),
                  (b'## Notes\n', b'## Notes on expanded scope\n', ['section: Notes (existing text changed)',
-                                                                    'section: Notes on expanded scope']))
-        for old, new, drift in cases:
+                                                                    'section: Notes on expanded scope'], []))
+        for old, new, drift, added in cases:
             with self.subTest(new=new):
                 self.note.write_bytes(stranded.replace(old, new))
-                self.assertEqual(self.report(*self.repair)['data']['drift'], drift)
+                repaired = self.report(*self.repair)
+                self.assertEqual((repaired['data']['drift'], repaired['data']['note_additions'][:len(added)]),
+                                 (drift, added))
+                self.assertTrue(any(line in text for line in added for text in repaired['judgment_required'])
+                                or not added, repaired)
                 self.note.write_bytes(stranded)
 
     def test_drift_is_measured_from_the_attempt_start_not_the_last_commit(self):

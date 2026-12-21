@@ -69,7 +69,7 @@ def _report(opened, brief, fields, body):
             # The ticket must still pair as the linked report recorded, or the outcome would strand it (ADR-036).
             status, raw = planning_status(brief)
             if raw is not None:
-                replay_pairing(recorded_pairing(report), status, inputs_only(brief))
+                replay_pairing(report, status, hashlib.sha256(raw).hexdigest(), inputs_only(brief))
             if recorded_pairing(report) == PREFLIGHT:
                 fields['preflight_ticket_sha256'] = report['preflight_ticket_sha256']
             publish_or_recover(root / links[-1]['path'], render(fields, body))

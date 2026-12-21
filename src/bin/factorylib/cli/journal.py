@@ -20,6 +20,26 @@ from .round import locked, replace
 from .schedule import _ownership
 
 
+def resumable(args):
+    """The run a fresh coordinator session may resume in this planning checkout: its managed journal (ADR-036).
+
+    start-software-factory --resume-run asks this before it starts anything. The run ID has the form every lane
+    launcher accepts; the journal must be the run's own canonical, parseable index.
+    """
+    import re
+    from .._layout import RUNS
+    run = component(args.run)
+    if not re.fullmatch(r'[0-9a-f]{32}', run):
+        raise Failure('invalid_component', 'Expected a factory run ID of 32 lowercase hexadecimal characters')
+    index = Path(args.root).absolute() / RUNS / run / 'factory/factory-run.md'
+    if not os.path.lexists(index):
+        raise Failure('invalid_journal', f'No coordinator journal for run {run} in this planning checkout')
+    if index.resolve() != index:
+        raise Failure('invalid_layout', 'Expected a canonical factory run')
+    histories = _open(index, {'run': run})[2]
+    return result({'run': run, 'factory_run': str(index), 'tickets': sorted(histories)})
+
+
 def _saved(path):
     return saved_attempt(_read_json(path))
 
@@ -189,3 +209,6 @@ def register(parser):
     action = actions.add_parser('accept')
     action.add_argument('source', metavar='INSPECTION_JSON')
     action.add_argument('--accept', action='store_true', required=True)
+    action = actions.add_parser('resumable')
+    action.add_argument('run')
+    action.set_defaults(handler=resumable)
