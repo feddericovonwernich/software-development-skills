@@ -4,6 +4,7 @@ The owner publishes a BLOCKED handoff only once the planning ticket pairs with i
 unchanged Ready ticket before production. After release nobody may transition for that owner, so a handoff an
 earlier build published on an In Progress ticket is reconciled by the coordinator, never by reopening the owner.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -42,6 +43,10 @@ def interrupt(event, args):
 sys.addaudithook(interrupt)
 runpy.run_path(sys.argv[0], run_name='__main__')
 '''
+
+
+def digest_bytes(raw):
+    return hashlib.sha256(raw).hexdigest()
 
 
 class BlockedReleaseTest(unittest.TestCase):
@@ -130,6 +135,10 @@ class BlockedReleaseTest(unittest.TestCase):
         body.write_text('Still blocked.\n')
         self.owner('artifact', 'publish', self.record, 'final-verification-report-02.md', '--fields', fields,
                    '--body', body, status=1, violation='blocked_status')
+        rounds = brief.read_bytes()
+        self.owner('round', 'create', self.record, 'final', '2', '--mode', 'light', '--binding', 'a' * 64,
+                   '--decision', 'Verify the count', status=1, violation='blocked_status')
+        self.assertEqual(brief.read_bytes(), rounds)  # A round would outdate the handoff's round boundary.
         self.transition('In Progress', env=self.actor, status=1, violation='blocked_status')
         self.release_and_accept()
         self.resume('Blocked')
@@ -168,6 +177,8 @@ class BlockedReleaseTest(unittest.TestCase):
         ready = self.note.read_bytes()
         handoff = self.owner(*self.block)
         self.assertEqual(metadata(Path(handoff['report']))['preflight_ticket_sha256'], digest(self.note))
+        copy = Path(handoff['report']).parent / f'preflight-ticket-{digest(self.note)}.md'
+        self.assertEqual(copy.read_bytes(), ready)  # Retained before the report binds it.
         self.transition('In Progress', '--preflight', env=self.actor, status=1, violation='blocked_status')
         self.release_and_accept()
         f.cli(*self.repair, status=1, violation='invalid_resume')
@@ -185,11 +196,12 @@ class BlockedReleaseTest(unittest.TestCase):
         self.assertFalse(outcome.exists())
         # The linked report binds the Ready ticket, so its still-active owner may not start the ticket now.
         self.transition('In Progress', '--preflight', env=self.actor, status=1, violation='blocked_status')
-        # A status an earlier build let it change refuses the replay until the ticket is restored.
-        self.note.write_bytes(ready.replace(b'status: Ready', b'status: In Progress'))
+        # A status an earlier build let it change refuses the replay until the ticket is restored from the
+        # bytes block-ticket retained before it published the report.
+        self.note.write_bytes(ready.replace(b'status: Ready', b'status: In Progress') + b'\nUncommitted edit\n')
         self.owner(*self.block, status=1, violation='blocked_status')
         self.assertFalse(outcome.exists())
-        self.note.write_bytes(ready)
+        self.note.write_bytes((f.worktree / '.sdlc/orchestrations' / RUN / f'preflight-ticket-{digest_bytes(ready)}.md').read_bytes())
         handoff = self.owner(*self.block)
         self.assertEqual(metadata(Path(handoff['report']))['preflight_ticket_sha256'], digest(self.note))
         self.release_and_accept()

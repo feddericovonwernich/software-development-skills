@@ -82,11 +82,18 @@ def _structure(body):
 
 
 def _sections(body, boundaries):
-    """A note body split at the given section lines and at every heading: each name's texts, in order."""
+    """A note body split at the given section lines and at every heading: each name's texts, in order.
+
+    A label inside a blocker note's heading stays part of the note, as the template's Architecture-ready
+    checklist does under Implementation Handoff.
+    """
     parts = [['', '']]
+    in_note = False
     for line in body.splitlines(keepends=True):
-        if line.strip() in boundaries or _HEADING.match(line):
+        heading = _HEADING.match(line)
+        if heading or (line.strip() in boundaries and not in_note):
             parts.append([line.strip().lstrip('#').strip().rstrip(':').strip(), ''])
+            in_note = _note(parts[-1][0]) if heading else in_note
         else:
             parts[-1][1] += line
     sections = {}

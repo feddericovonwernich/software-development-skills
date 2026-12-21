@@ -30,7 +30,9 @@ class BlockerNoteTest(unittest.TestCase):
         bullet = '- Blocker details when status is `Blocked`'
         notes = '- Implementation notes: ...'
         definition = '## Definition of Ready Checklist'
+        checklist = '- [ ] Handoff notes are concise and ticket-specific.'
         for old, new, added in (
+                (checklist, f'{checklist}\n- {BLOCKER}', [f'- {BLOCKER}']),
                 (bullet, f'{bullet}: {BLOCKER}', [f'{bullet}: {BLOCKER}']),
                 (notes, f'{notes}\n- {BLOCKER}', [f'- {BLOCKER}']),
                 (definition, f'## Notes\n{BLOCKER}\n\n{definition}', [BLOCKER])):

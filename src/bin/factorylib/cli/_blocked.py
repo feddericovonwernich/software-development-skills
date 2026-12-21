@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 from . import execution
 from .._layout import layout
-from .._records import render
+from .._records import publish, render
 from .artifact import _publish_report, _read_body, _read_evidence, _report_name, current_report, require_linked_report
 from ._ticket_dispatches import _launch
 from ._ticket_inspection import _current_scope, _inspect_ticket
@@ -14,7 +14,7 @@ from ._ticket_ownership import ownership
 from ..core import Failure, result
 from ..delivery.gate import read_round
 from ..delivery.ticket import (
-    PREFLIGHT, blocked_fields, blocked_pairing, check_blocked_link, read_brief, read_report,
+    PREFLIGHT, blocked_fields, blocked_pairing, check_blocked_link, preflight_copy, read_brief, read_report,
     read_ticket_outcome, recorded_pairing, replay_pairing, require_current_blocked, require_markdown,
     require_owner_attempt, require_owner_ticket, ticket_claim,
 )
@@ -79,7 +79,17 @@ def _report(opened, brief, fields, body):
     pairing, raw = planning_pairing(brief)
     if pairing == PREFLIGHT:
         fields['preflight_ticket_sha256'] = hashlib.sha256(raw).hexdigest()
+        _retain(root / preflight_copy(fields['preflight_ticket_sha256']), raw)
     return _publish_report(opened, _report_name(len(links) + 1), fields, body)
+
+
+def _retain(path, raw):
+    """Keep the bound Ready ticket bytes before the report binds them, so an interruption can restore them."""
+    try:
+        publish(path, raw.decode('utf-8'))
+    except FileExistsError:
+        if path.is_symlink() or not path.is_file() or path.read_bytes() != raw:
+            raise Failure('original_mismatch', 'The retained preflight ticket differs from the bound bytes') from None
 
 
 def block_ticket(args):

@@ -118,8 +118,10 @@ def create(args):
         brief_fields, body = read_brief(brief)
         frozen = validate_history(brief_fields)
         check_brief_record(brief_fields, str(record))
-        from .artifact import require_linked_report
+        from .artifact import owner_reports, require_linked_report
         require_linked_report(brief.parent, brief_fields)
+        from ..delivery.ticket import require_no_handoff
+        require_no_handoff(*owner_reports(opened, brief_fields), 'round')  # A round would outdate the handoff.
         check_unregistered(brief_fields['rounds'], paths['round'])
         admit_round(args.gate, args.scope, args.mode, args.checklist,
                     retained=bool(args.manifest or args.review_inputs), brief=brief_fields)

@@ -8,7 +8,7 @@ import tempfile
 import yaml
 
 from ..core import Failure, UniqueSafeLoader, component, result
-from ..delivery.ticket import read_brief, require_open_handoff
+from ..delivery.ticket import read_brief, require_no_handoff
 from ..planning import (
     REPLAY_OWNER, RESUMABLE, ROLES, admit_planning, admit_transition, canonical_epic_violations, checklist_violations,
     epic_parent_violations, field, journal_pin, names_ticket, parent_epic, pi_evidence_violations,
@@ -209,7 +209,7 @@ def transition(args):
             require_brief_pin(fields, opened)
             from .artifact import owner_reports, require_linked_report
             require_linked_report(Path(opened['delivery_root']), fields)  # Recover an interrupted revision first.
-            require_open_handoff(args.to, owner_reports(opened, fields))
+            require_no_handoff(*owner_reports(opened, fields), 'In Progress')
         require_preflight(args.to, args.preflight)
         args.resume = old in RESUMABLE
         checked = validate(args, identity_only=args.to == 'Blocked')

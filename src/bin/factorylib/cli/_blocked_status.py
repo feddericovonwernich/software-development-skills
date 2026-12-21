@@ -99,8 +99,9 @@ def reconcile_blocked(args):
     handoff = entry['handoff']
     judgments = (NEXT, *checked['judgment_required'],
                  'Confirm that every line the blocker note gained describes only the blocker: '
-                 + ('; '.join(added) if added else 'none')) + ((f"The ticket changed outside its blocker note since its last commit ({'; '.join(drift)}): "
-                            'confirm every change is in scope before replacement.',) if drift else ())
+                 + ('; '.join(added) if added else 'none')) + ((
+                     f"The ticket changed outside its blocker note since the attempt started it ({'; '.join(drift)}): "
+                     'confirm every change is in scope before replacement.',) if drift else ())
     return result({'id': identifier, 'path': str(path), 'from': status, 'to': 'Blocked', 'changed': changes,
                    'reason': args.reason, 'record': opened['record'], 'attempt': entry['attempt'],
                    'dispatch': entry['dispatch'], 'outcome': entry['outcome'],

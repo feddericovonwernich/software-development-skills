@@ -7,8 +7,9 @@ asked nothing after start, so an In Progress ticket published a handoff that not
 
 For every status and round history: a handoff that publication accepts resumes as it was recorded, a status
 publication refuses never resumes, and an interrupted publication finishes exactly when its handoff would
-resume. Once the owner linked its handoff, only a replacement moves the ticket to In Progress. `ticket reconcile-blocked` moves only a started handoff's
-In Progress ticket to Blocked, the one status that then resumes.
+resume: both ask paired(). Once the owner linked its handoff, which only block-ticket's identity marks, only a
+replacement moves the ticket to In Progress, publishes a report or registers a round. `ticket reconcile-blocked`
+moves only a started handoff's In Progress ticket to Blocked, the one status that then resumes.
 """
 import sys
 import unittest
@@ -18,8 +19,8 @@ from support.cli import FACTORY
 sys.path.insert(0, str(FACTORY.parent))
 from factorylib.core import Failure
 from factorylib.delivery.ticket import (
-    PREFLIGHT, STARTED, blocked_pairing, blocked_status_repair, recorded_pairing, replay_pairing,
-    require_no_further_report, require_open_handoff, require_resumable_status,
+    PREFLIGHT, STARTED, blocked_pairing, blocked_status_repair, handoff_identity, recorded_pairing, replay_pairing,
+    require_no_handoff, require_resumable_status,
 )
 
 STATUSES = ('Draft', 'Ready', 'In Progress', 'Blocked', 'Done', 'Cancelled')
@@ -65,13 +66,14 @@ class BlockedPairingDecisionTest(unittest.TestCase):
     def test_an_interrupted_publication_finishes_exactly_when_its_handoff_would_resume(self):
         # block-ticket replays a linked report only while the ticket pairs as it recorded, bytes included;
         # otherwise the outcome it publishes would leave a handoff nothing resumes (review of #179).
-        for recorded in (PREFLIGHT, STARTED):
-            report = dict(status='BLOCKED', outcome='outcome.md',
-                          **({'preflight_ticket_sha256': TICKET} if recorded == PREFLIGHT else {}))
+        preflight, started = published('Ready', True), published('Blocked', False)
+        malformed = (dict(preflight, outcome=None), {k: v for k, v in preflight.items() if k != 'outcome'},
+                     dict(preflight, preflight_ticket_sha256=None), dict(started, outcome=None))
+        for report in (preflight, started, *malformed):
             for status in STATUSES:
                 for inputs_only in (True, False):
                     for ticket in (TICKET, 'b' * 64):
-                        with self.subTest(recorded=recorded, status=status, inputs_only=inputs_only, ticket=ticket):
+                        with self.subTest(report=report, status=status, inputs_only=inputs_only, ticket=ticket):
                             try:
                                 replay_pairing(report, status, ticket, lambda: inputs_only)
                                 finished = True
@@ -80,20 +82,24 @@ class BlockedPairingDecisionTest(unittest.TestCase):
                                 finished = False
                             self.assertEqual(finished, resumes(status, report, inputs_only, ticket))
 
-    def test_only_a_replacement_resumes_a_ticket_whose_handoff_is_linked(self):
-        handoff = dict(status='BLOCKED', outcome='outcome.md')
-        revision = dict(status='BLOCKED')  # A later report revision does not hide the handoff before it.
-        for refuse in (lambda reports: require_open_handoff('In Progress', reports), require_no_further_report):
-            for reports in ([handoff], [handoff, revision]):
-                with self.subTest(reports=reports), self.assertRaises(Failure) as refused:
-                    refuse(reports)
+    def test_only_a_replacement_continues_a_ticket_whose_handoff_is_linked(self):
+        # Only block-ticket's identity marks the handoff, so a standalone owner's or a mistaken BLOCKED report never
+        # holds a ticket (review of #179), and a later revision does not hide the handoff before it.
+        owner = dict(attempt=1, owner='original', after_reports=0, dispatch='/d.md', sha256='d' * 64)
+        identity = handoff_identity(owner, '/outcome-01.md')
+        handoff = dict(status='BLOCKED', attempt=1, dispatch='/d.md', dispatch_sha256='d' * 64, outcome='/outcome-01.md')
+        revision = dict(status='BLOCKED')
+        for action in ('In Progress', 'report', 'round'):
+            for reports in ([handoff], [handoff, revision], [revision, handoff]):
+                with self.subTest(action=action, reports=reports), self.assertRaises(Failure) as refused:
+                    require_no_handoff(reports, identity, action)
                 self.assertEqual(refused.exception.code, 'blocked_status')
-        for target, reports in (('In Progress', []), ('In Progress', [revision]),
-                                ('In Progress', [dict(handoff, status='COMPLETE')]), ('Blocked', [handoff]),
-                                ('Done', [handoff])):
-            with self.subTest(target=target, reports=reports):
-                require_open_handoff(target, reports)
-        require_no_further_report([revision])
+            for reports, bound in (([], identity), ([revision], identity), ([dict(handoff, status='COMPLETE')], identity),
+                                   ([dict(handoff, outcome='/other.md')], identity),
+                                   ([dict(handoff, dispatch_sha256='e' * 64)], identity), ([dict(handoff, attempt=2)], identity),
+                                   ([handoff], handoff_identity(dict(owner='original', after_reports=0), None))):
+                with self.subTest(action=action, reports=reports, bound=bound):
+                    require_no_handoff(reports, bound, action)
 
     def test_a_recorded_pairing_never_resumes_under_the_other(self):
         preflight = published('Ready', True)

@@ -76,12 +76,18 @@ def require_linked_report(root, brief):
 
 
 def owner_reports(opened, brief):
-    """The current ticket owner's linked reports, oldest first: those after its ownership's report boundary."""
+    """The current ticket owner's linked reports, oldest first, and the identity its BLOCKED handoff would carry.
+
+    Its reports are those after its ownership's report boundary; a standalone owner has no handoff identity.
+    """
     observations = []
     current_report(opened, brief, publishing=True, observations=observations)
     from ._ticket_ownership import ownership
-    boundary = ownership(opened, brief)[-1].get('after_reports', 0)
-    return [report for _, report in observations[boundary:]]
+    from ..delivery.ticket import handoff_identity
+    owner = ownership(opened, brief)[-1]
+    outcome = owner.get('dispatch') and layout('factory', opened['run'], opened['ticket'], opened['factory_run'],
+                                               '--attempt', owner['attempt'])['outcome']
+    return [report for _, report in observations[owner.get('after_reports', 0):]], handoff_identity(owner, outcome)
 
 
 def current_report(opened, brief, *, publishing=False, observations=None):
@@ -156,8 +162,8 @@ def _publish_report(opened, relative, fields, body):
     if fields['status'] == 'BLOCKED':
         from .objective import require_blockable
         require_blockable(opened, index, fields.get('decision'), closure=True)
-    from ..delivery.ticket import require_no_further_report
-    require_no_further_report(owner_reports(opened, index))
+    from ..delivery.ticket import require_no_handoff
+    require_no_handoff(*owner_reports(opened, index), 'report')
     links = index.setdefault('reports', [])
     if fields.get('writer') != ticket_owner(index):
         raise Failure('writer_mismatch', 'Report writer must be the active ticket orchestrator')

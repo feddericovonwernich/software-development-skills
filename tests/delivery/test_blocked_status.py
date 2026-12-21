@@ -114,6 +114,12 @@ class BlockedStatusRepairTest(ResetFixture):
             original.unlink()
             self.cli(*self.repair, status=1)
             original.write_bytes(saved)
+        # A journal pin naming another delivery record is not this ticket's.
+        journal, record = self.factory.read_bytes(), str(self.record).encode()
+        self.assertIn(record, journal)
+        self.factory.write_bytes(journal.replace(record, record.replace(b'delivery.json', b'other.json')))
+        self.cli(*self.repair, status=1)
+        self.factory.write_bytes(journal)
         self.assertEqual(self.note.read_bytes(), stranded)
         self.note.write_bytes(stranded.replace(b'status: In Progress', b'status: Ready'))
         self.cli(*self.repair, status=1, violation='invalid_transition')

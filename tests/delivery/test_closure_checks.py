@@ -195,7 +195,8 @@ class ClosureCheckTest(ClosureFixture):
 
     def test_blocked_report_attachments_remain_required_after_completion(self):
         attachment = self.retain('blocked.log', 'Missing prerequisite')
-        self.report(status='BLOCKED', evidence=[attachment])
+        # A standalone run links its blocked worker outcome and still renews: it has no managed handoff (#179).
+        self.report(status='BLOCKED', evidence=[attachment], outcome='final/round-01/author/attempt-01/outcome.md')
         self.assertEqual(self.factory('run', 'resume-check', self.record)['report']['status'], 'BLOCKED')
         final = self.review('final', mode='light')
         self.check('light', [final])
