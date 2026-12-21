@@ -131,8 +131,11 @@ class FactoryTransitionTest(unittest.TestCase):
         with self.ticket.open('a') as note:
             note.write(f'- {blocker}\n')
         self.transition('Blocked', blocker, '--authorize', error='patch_text')
-        quoted = '```diff\n+- Pasted from a diff\n+\n```\n'
-        self.ticket.write_text(self.ticket.read_text().replace('+- Pasted from a diff\n+\n', quoted))
+        fenced = '```diff\n+- Pasted from a diff\n+\n```\n'  # A fence at the margin is no way out (ADR-039).
+        self.ticket.write_text(self.ticket.read_text().replace('+- Pasted from a diff\n+\n', fenced))
+        self.transition('Blocked', blocker, '--authorize', error='patch_text')
+        indented = '- Pasted:\n\n  ```diff\n  +- Pasted from a diff\n  +\n  ```\n'
+        self.ticket.write_text(self.ticket.read_text().replace(fenced, indented))
         self.transition('Blocked', blocker, '--authorize')
 
     def test_block_when_intake_is_unconfirmed_or_missing(self):
