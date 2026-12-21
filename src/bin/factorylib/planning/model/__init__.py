@@ -23,7 +23,8 @@ from .readiness import (
     ticket_identity_violations, wiki_links,
 )
 from .transitions import (
-    STATUSES, TRANSITIONS, admit_transition, blocking_record, journal_pin, require_authorization,
+    BLOCKER_NOTE_SECTIONS, STATUSES, TRANSITIONS, admit_transition, blocker_note_additions, blocker_note_drift, blocking_record, journal_pin,
+    require_authorization,
     require_brief_pin, require_closure, require_pin_identity, require_preflight, require_recovery_branch,
     single_pin,
 )

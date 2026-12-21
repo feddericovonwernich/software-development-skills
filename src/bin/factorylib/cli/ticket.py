@@ -8,7 +8,7 @@ import tempfile
 import yaml
 
 from ..core import Failure, UniqueSafeLoader, component, result
-from ..delivery.ticket import read_brief
+from ..delivery.ticket import read_brief, require_no_handoff
 from ..planning import (
     REPLAY_OWNER, RESUMABLE, ROLES, admit_planning, admit_transition, canonical_epic_violations, checklist_violations,
     epic_parent_violations, field, journal_pin, names_ticket, parent_epic, pi_evidence_violations,
@@ -130,6 +130,50 @@ def _blocking_pin(root, ticket, recovery):
     return opened
 
 
+def write_status(path, original, metadata, to, report_sha256=None):
+    """Replace only the status scalar of the ticket whose bytes were original; Done also pins the report digest."""
+    text = original.decode('utf-8')
+    parts = text.splitlines(keepends=True)
+    end = next(i for i in range(1, len(parts)) if parts[i].strip() == '---')
+    header = ''.join(parts[1:end])
+    document = yaml.compose(header, Loader=UniqueSafeLoader)
+    values = [v for k, v in document.value if k.value == 'status']
+    if len(values) != 1 or not isinstance(values[0], yaml.ScalarNode):
+        raise Failure('invalid_ticket', 'Expected an explicit scalar status')
+    node = values[0]
+    start, stop = node.start_mark.index, node.end_mark.index
+    if node.style in ('|', '>'):
+        # Keep the block header (including comments), indentation and line endings.
+        start = header.index('\n', start) + 1
+        start += len(header[start:stop]) - len(header[start:stop].lstrip())
+        stop = len(header[:stop].rstrip())
+    proposed = header[:start] + to + header[stop:]
+    expected = {**metadata, 'status': to}
+    if report_sha256 is not None:
+        expected['verificationReportSha256'] = report_sha256
+        newline = '\r\n' if header.endswith('\r\n') else '\n'
+        proposed += f"verificationReportSha256: '{report_sha256}'{newline}"
+    try:
+        updated = parse_unique_metadata(proposed)
+    except yaml.YAMLError:
+        raise Failure('invalid_ticket', 'Cannot safely replace the status scalar') from None
+    if updated != expected:
+        raise Failure('invalid_ticket', 'Transition would alter other ticket metadata')
+    parts[1:end] = [proposed]
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='wb', dir=path.parent, delete=False) as out:
+            temporary = Path(out.name)
+            out.write(''.join(parts).encode('utf-8'))
+        os.chmod(temporary, path.stat().st_mode & 0o7777)
+        if path.read_bytes() != original:
+            raise Failure('stale_ticket', 'Ticket changed during transition')
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def transition(args):
     require_authorization(args.authorize, args.reason)
     identifier = component(args.id)
@@ -142,21 +186,30 @@ def transition(args):
     if path.is_symlink() or path.absolute() != path.resolve():
         raise Failure('unsafe_path', 'Ticket path must not contain symlinks')
     from .round import locked
-    opened = _blocking_pin(args.root, identifier, recovery) if args.to == 'Blocked' else None
+    # Blocking and resuming serialize with block-ticket on the delivery (ADR-036).
+    opened = _blocking_pin(args.root, identifier, recovery) if args.to in ('Blocked', 'In Progress') else None
     delivery = locked(Path(opened['delivery_root'])) if opened else nullcontext()
     with delivery, locked(folder):
         original = path.read_bytes()
         metadata, body = read_note(path)
         old = metadata.get('status')
         admit_transition(old, args.to, args.reason, body)
-        if opened:
+        brief = Path(opened['ticket_run']) if opened else None
+        if brief and args.to == 'Blocked':
             from .objective import require_blockable
-            brief = Path(opened['ticket_run'])
             if brief.is_symlink() or not brief.is_file():
                 raise Failure('brief_missing', 'Expected the original delivery brief')
             fields, _ = read_brief(brief)
             require_brief_pin(fields, opened)
             require_blockable(opened, fields, args.reason)
+        elif brief and os.path.lexists(brief):  # No brief yet: nothing can be linked before run init.
+            if brief.is_symlink() or not brief.is_file():
+                raise Failure('brief_missing', 'Expected the original delivery brief')
+            fields, _ = read_brief(brief)
+            require_brief_pin(fields, opened)
+            from .artifact import owner_reports, require_linked_report
+            require_linked_report(Path(opened['delivery_root']), fields)  # Recover an interrupted revision first.
+            require_no_handoff(*owner_reports(opened, fields), 'In Progress')
         require_preflight(args.to, args.preflight)
         args.resume = old in RESUMABLE
         checked = validate(args, identity_only=args.to == 'Blocked')
@@ -166,45 +219,7 @@ def transition(args):
         if args.to == 'Done':
             from .closure import inspect_manifest
             closure = inspect_manifest(args.manifest, args.root, identifier, path)
-        text = original.decode('utf-8')
-        parts = text.splitlines(keepends=True)
-        end = next(i for i in range(1, len(parts)) if parts[i].strip() == '---')
-        header = ''.join(parts[1:end])
-        document = yaml.compose(header, Loader=UniqueSafeLoader)
-        values = [v for k, v in document.value if k.value == 'status']
-        if len(values) != 1 or not isinstance(values[0], yaml.ScalarNode):
-            raise Failure('invalid_ticket', 'Expected an explicit scalar status')
-        node = values[0]
-        start, stop = node.start_mark.index, node.end_mark.index
-        if node.style in ('|', '>'):
-            # Keep the block header (including comments), indentation and line endings.
-            start = header.index('\n', start) + 1
-            start += len(header[start:stop]) - len(header[start:stop].lstrip())
-            stop = len(header[:stop].rstrip())
-        proposed = header[:start] + args.to + header[stop:]
-        if args.to == 'Done':
-            metadata['verificationReportSha256'] = closure['report_sha256']
-            newline = '\r\n' if header.endswith('\r\n') else '\n'
-            proposed += f"verificationReportSha256: '{closure['report_sha256']}'{newline}"
-        try:
-            updated = parse_unique_metadata(proposed)
-        except yaml.YAMLError:
-            raise Failure('invalid_ticket', 'Cannot safely replace the status scalar') from None
-        if updated != {**metadata, 'status': args.to}:
-            raise Failure('invalid_ticket', 'Transition would alter other ticket metadata')
-        parts[1:end] = [proposed]
-        temporary = None
-        try:
-            with tempfile.NamedTemporaryFile(mode='wb', dir=path.parent, delete=False) as out:
-                temporary = Path(out.name)
-                out.write(''.join(parts).encode('utf-8'))
-            os.chmod(temporary, path.stat().st_mode & 0o7777)
-            if path.read_bytes() != original:
-                raise Failure('stale_ticket', 'Ticket changed during transition')
-            os.replace(temporary, path)
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
+        write_status(path, original, metadata, args.to, closure['report_sha256'] if args.to == 'Done' else None)
         return result({'id': identifier, 'path': str(path), 'from': old, 'to': args.to,
                        'reason': args.reason}, judgment_required=checked['judgment_required'])
 
@@ -229,3 +244,5 @@ def register(parser):
     action.add_argument('--allow-pi', action='store_true')
     action.add_argument('--manifest')
     action.set_defaults(handler=transition)
+    from ._blocked_status import register_reconcile
+    register_reconcile(actions)

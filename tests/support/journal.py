@@ -24,7 +24,7 @@ class JournalFixture(unittest.TestCase):
         layout.RunLayoutFixture.setUp(self)
         self.root = self.planning
         self.enterContext(patch.dict(os.environ, SOFTWARE_FACTORY_COMPONENT='factory_orchestrator',
-                                     SOFTWARE_FACTORY_RUN_ID=layout.RUN, SOFTWARE_FACTORY_WORKER_NAME='',
+                                     SOFTWARE_FACTORY_RUN_ID=self.run_id, SOFTWARE_FACTORY_WORKER_NAME='',
                                      SOFTWARE_FACTORY_TICKET_ID='', HERDR_ENV='1',
                                      HERDR_PANE_ID='w1:p1', HERDR_WORKSPACE_ID='w1'))
         self.body = self.root / 'scope.md'
@@ -61,7 +61,7 @@ class JournalFixture(unittest.TestCase):
                          '--orchestrator', 'original', '--branch', 'delivery', '--base', 'HEAD')
 
     def launch(self, attempt, **kwargs):
-        return self.cli('assignment', 'inspect-ticket', self.factory, layout.RUN, self.ticket,
+        return self.cli('assignment', 'inspect-ticket', self.factory, self.run_id, self.ticket,
                         '--attempt', str(attempt), '--launch', **kwargs)
 
     def replace_blocked(self, *, preflight):
@@ -76,7 +76,7 @@ class JournalFixture(unittest.TestCase):
                                          outcome=pin['outcome'], dispatch_sha256=prepared['sha256'])))
         bind(pin['dispatch'], 'w2:p1', 'ticket-session')
         with patch.object(self, 'root', self.worktree):
-            self.cli('run', 'init', layout.RUN, self.ticket, '--factory-run', self.factory, '--owner', 'original')
+            self.cli('run', 'init', self.run_id, self.ticket, '--factory-run', self.factory, '--owner', 'original')
             self.cli('run', 'route', record, '--mode', 'light', '--predecessor', 'present',
                      '--replay-required', '--reason', 'Replay owner')
         for target in (() if preflight else ('In Progress', 'Blocked')):
@@ -89,9 +89,16 @@ class JournalFixture(unittest.TestCase):
             current = ticket.read_bytes()
             ticket.write_bytes(current + b'changed scope\n')
             Path(pin['outcome']).unlink()
+            # A replay finishes only on the Ready ticket its report binds (ADR-036): restore it first.
+            with patch.object(self, 'root', self.worktree):
+                self.cli('assignment', 'block-ticket', record, '--attempt', '1', '--body', self.body,
+                         status=1, violation='blocked_status')
+            self.assertFalse(Path(pin['outcome']).exists())
+            ticket.write_bytes(current)
             with patch.object(self, 'root', self.worktree):
                 retry = self.cli('assignment', 'block-ticket', record, '--attempt', '1', '--body', self.body)
             self.assertEqual(retry, handoff)
+            ticket.write_bytes(current + b'changed scope\n')  # Changed after publication: resumption waits too.
         before = self.factory.read_bytes()
         inspected = self.save(self.inspection, *self.inspect)
         self.assertEqual(inspected['body'], self.body.read_text())
@@ -135,14 +142,14 @@ class JournalFixture(unittest.TestCase):
             original = dispatch.read_bytes()
             dispatch.write_bytes(b''.join(line for line in original.splitlines(keepends=True)
                                           if not line.startswith(b'resume_outcome_sha256:')))
-            self.cli('assignment', 'inspect-ticket', self.factory, layout.RUN, self.ticket, '--attempt', '2',
+            self.cli('assignment', 'inspect-ticket', self.factory, self.run_id, self.ticket, '--attempt', '2',
                      status=1, violation='invalid_resume')
             dispatch.write_bytes(original)
         self.launch(2, status=1, violation='journal_conflict')
         transfer = ('run', 'handover', record, '--attempt', '2', '--owner', 'second',
                     '--dispatch-sha256', prepared['sha256'], '--reserve')
         with patch.object(self, 'root', self.worktree):
-            brief = self.root / '.sdlc/orchestrations' / layout.RUN / 'ticket-run.md'
+            brief = self.root / '.sdlc/orchestrations' / self.run_id / 'ticket-run.md'
             before = brief.read_bytes()
             self.cli(*transfer, status=1, violation='journal_conflict')
             self.assertEqual(brief.read_bytes(), before)

@@ -156,6 +156,7 @@ class ObjectiveFixture(unittest.TestCase):
         self.prepare(number, violation='objective_held')
         self.call(*self.f.block, status=1, violation='decision_required')
         decision = 'Authorize a different count implementation after exhausted recovery?'
+        self.transition('Blocked')
         self.call(*self.f.block, '--decision', decision)
         self.assertEqual(metadata(self.report)['decision'], decision)
         self.assertEqual(metadata(self.outcome)['status'], 'BLOCKED')

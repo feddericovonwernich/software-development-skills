@@ -16,6 +16,16 @@ def _is(handler, module, *names):
     return loaded is not None and any(handler is getattr(loaded, name) for name in names)
 
 
+CLOSED_OWNER = ('Only the pinned ticket owner transitions its ticket, while it is active. For a closed owner\'s '
+                'accepted BLOCKED handoff the coordinator runs ticket reconcile-blocked SLUG ID --authorize --reason '
+                'TEXT (ADR-036); otherwise resume the ticket through its replacement owner')
+
+
+def refused(args):
+    """The next action a refusal of this command's writer authority names, if any; the refusal is execution's."""
+    return CLOSED_OWNER if _is(args.handler, 'cli.ticket', 'transition') else ''
+
+
 def writer(args):
     handler = args.handler
     actor = os.environ.get('SOFTWARE_FACTORY_EXECUTION_DISPATCH')

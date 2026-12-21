@@ -24,18 +24,20 @@ RUNS = Path(".sdlc/orchestrations")
 
 class RunLayoutFixture(unittest.TestCase):
     def setUp(self):
+        # A fixture may name its run, as one the launcher resumes must: lane launchers accept only 32 hex digits.
+        self.run_id = getattr(self, 'run_id', RUN)
         directory = tempfile.TemporaryDirectory(prefix="factory-layout-")
         self.addCleanup(directory.cleanup)
         self.base = Path(directory.name)
         self.planning = self.base / "planning checkout"
         self.worktree = self.base / "delivery checkout"
-        self.root = self.worktree / RUNS / RUN
+        self.root = self.worktree / RUNS / self.run_id
         self.git("init", "-q", self.planning, cwd=self.base)
         (self.planning / ".gitignore").write_text("/.sdlc/orchestrations/\n")
         self.git("add", ".gitignore")
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "ignore local runs")
         self.git("worktree", "add", "-qb", "delivery", self.worktree)
-        self.factory = self.planning / RUNS / RUN / "factory/factory-run.md"
+        self.factory = self.planning / RUNS / self.run_id / "factory/factory-run.md"
         self.factory.parent.mkdir(parents=True)
         self.factory.write_text("# Factory run\nLayout: round-first-v1\n")
 

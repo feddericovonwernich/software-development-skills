@@ -52,10 +52,13 @@ def report_attempt_valid(fields, brief):
                                  or fields['attempt'] != brief['ownership'][-1]['attempt']))
 
 
+HANDOFF_FIELDS = frozenset({'assignment', 'dispatch', 'dispatch_sha256', 'claim_sha256', 'outcome', 'report',
+                            'report_sha256'})
+
+
 def report_omits_handoff(fields):
-    """Whether a COMPLETE report omits the ticket handoff fields submit-ticket derives."""
-    return fields.get('status') != 'COMPLETE' or not fields.keys() & {
-        'assignment', 'dispatch', 'dispatch_sha256', 'claim_sha256', 'outcome', 'report', 'report_sha256'}
+    """Whether a COMPLETE report omits the ticket handoff fields submit-ticket derives (HANDOFF_FIELDS)."""
+    return fields.get('status') != 'COMPLETE' or not fields.keys() & HANDOFF_FIELDS
 
 
 def blocked_fields(ticket, evidence, claim_sha256):

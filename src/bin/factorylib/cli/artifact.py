@@ -75,6 +75,30 @@ def require_linked_report(root, brief):
         raise Failure('invalid_report', 'Recover the unlinked report revision before proceeding')
 
 
+def owner_reports(opened, brief):
+    """The current ticket owner's linked reports, oldest first, and the identity its BLOCKED handoff would carry.
+
+    Its reports are those after its ownership's report boundary; a standalone owner has no handoff identity.
+    """
+    observations = []
+    current_report(opened, brief, publishing=True, observations=observations)
+    from ._ticket_ownership import ownership
+    owner = ownership(opened, brief)[-1]
+    return [report for _, report in observations[owner.get('after_reports', 0):]], owner_identity(opened, owner)
+
+
+def owner_identity(opened, owner):
+    """The handoff_identity of this ownership entry: its assigned outcome path and its launch claim's digest."""
+    from ..delivery.ticket import handoff_identity
+    if not owner.get('dispatch'):
+        return None
+    outcome = layout('factory', opened['run'], opened['ticket'], opened['factory_run'], '--attempt',
+                     owner['attempt'])['outcome']
+    claim = Path(owner['dispatch'] + '.launch.json')
+    claimed = hashlib.sha256(claim.read_bytes()).hexdigest() if claim.is_file() and not claim.is_symlink() else None
+    return handoff_identity(owner, outcome, claimed)
+
+
 def current_report(opened, brief, *, publishing=False, observations=None):
     root = Path(opened['delivery_root'])
     reports = brief.get('reports', [])
@@ -130,7 +154,7 @@ def check_report_fields(fields, brief):
         raise Failure('invalid_report', 'Omit ticket handoff fields; submit-ticket derives them from the assignment')
 
 
-def _publish_report(opened, relative, fields, body):
+def _publish_report(opened, relative, fields, body, *, handoff=False, admitted=False):
     from .handoff import _evidence
     from .round import validate_history
     root = Path(opened['delivery_root'])
@@ -144,10 +168,14 @@ def _publish_report(opened, relative, fields, body):
     index, brief_body = read_brief(brief)
     validate_history(index)
     check_report_fields(fields, index)
-    if fields['status'] == 'BLOCKED':
+    if fields['status'] == 'BLOCKED' and not admitted:  # block-ticket recovering its own unlinked handoff.
         from .objective import require_blockable
         require_blockable(opened, index, fields.get('decision'), closure=True)
-    current_report(opened, index, publishing=True)
+    from ..delivery.ticket import require_generic_report, require_no_handoff
+    reports, identity = owner_reports(opened, index)
+    require_no_handoff(reports, identity, 'report')
+    if not handoff:  # Only block-ticket writes a handoff's fields.
+        require_generic_report(fields, identity)
     links = index.setdefault('reports', [])
     if fields.get('writer') != ticket_owner(index):
         raise Failure('writer_mismatch', 'Report writer must be the active ticket orchestrator')

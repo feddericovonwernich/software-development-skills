@@ -19,4 +19,5 @@ class BlockabilityDecisionTest(ObjectiveFixture):
         objective = self.inspect()
         self.assertEqual((objective['actions'], objective['canBlock']), (['reconcile'], True))
         # The hold records why; publishing the block report needs no separate --decision.
+        self.transition('Blocked')
         self.call(*self.f.block)

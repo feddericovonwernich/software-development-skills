@@ -40,7 +40,7 @@ If the CLI reports `archive_failed`, the primary operation **already ran**. Insp
 
 ## Publication integrity
 
-The CLI retains a sibling `.receipt.json` before publishing each worker outcome or verdict. Handoff checks compare assignment, producer, operation, dispatch digest, original digest and evidence. After interruption the assigned writer can retry the same dispatch and identical submission. Never amend an original, adopt an unreceipted file or regenerate historical receipts. Finish existing runs on their original installed version.
+The CLI retains a sibling `.receipt.json` before publishing each worker outcome or verdict. Handoff checks compare assignment, producer, operation, dispatch digest, original digest and evidence. After interruption the assigned writer can retry the same dispatch and identical submission. Never amend an original, adopt an unreceipted file or regenerate historical receipts. Finish existing runs on their original installed version, except where [after an upgrade](recovery/upgrades.md) gives a supported path.
 
 This records an original; it does not attest that the writer performed the work or that evidence supports the result. Validate the outcome and evidence independently before an observed-writer `handoff accept`. Final-verification reports follow the [closure guide](factory-closure.md#closure-json-and-retained-report).
 

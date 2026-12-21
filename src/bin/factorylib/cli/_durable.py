@@ -130,6 +130,35 @@ def history(root, run):
     return dict(schema=_SCHEMA, run=run, archive=str(directory), records=records, historical_only=True)
 
 
+def started_ticket(root, run, ticket, path):
+    """The ticket bytes this run's latest archived start of the ticket (a transition to In Progress) retained.
+
+    None when the run has no history or no such event; the history's own integrity failures propagate.
+    """
+    try:
+        directory = _directory(root, run, False)
+    except Failure as exc:
+        if exc.code in ('archive_missing', 'invalid_component'):
+            return None
+        raise
+    if not directory.is_dir():
+        return None
+    with locked(directory):
+        for name in reversed(_events(directory)):
+            event = _event(directory, name)
+            moved = event.get('transition')
+            if (event['action'] != 'ticket transition' or not isinstance(moved, dict)
+                    or moved.get('id') != ticket or moved.get('to') != 'In Progress'):
+                continue
+            for item in event['files']:
+                if item['path'] == str(path):
+                    raw = _read(directory / 'objects' / item['sha256'], private=True)
+                    if hashlib.sha256(raw).hexdigest() != item['sha256']:
+                        raise Failure('invalid_archive', 'Retained coordination bytes changed')
+                    return raw
+    return None
+
+
 def _tail(directory, root):
     names = _events(directory)
     prior = _event(directory, names[-1]) if names else None
@@ -195,6 +224,7 @@ def capture(args, data):
     from . import hold
     from . import question, ticket
     from ._blocked import block_ticket
+    from ._blocked_status import reconcile_blocked
     from .._layout import RUNS, layout
 
     handler = args.handler
@@ -245,6 +275,13 @@ def capture(args, data):
             return
         files[data['path']] = None
         details['transition'] = dict(data, authorized=args.authorize, preflight=args.preflight)
+    elif handler is reconcile_blocked:
+        # The coordinator's repair keeps the originals it reconciled beside the ticket it changed (ADR-036).
+        index = Path(data['record']).parent.parent / 'factory-run.md'
+        files[data['path']] = None
+        files[data['outcome']] = data['outcome_sha256']
+        files[data['report']] = data['report_sha256']
+        details['transition'] = dict(data, authorized=args.authorize)
     elif handler in (run.init, run.handover, run.append_brief, run.set_route, block_ticket,
                      _ticket_submission._submit_ticket, hold.record, hold.resolve):
         if handler is not run.init and Path(args.record).name == 'layout.json':

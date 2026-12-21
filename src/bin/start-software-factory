@@ -30,6 +30,18 @@ state=${XDG_STATE_HOME:-$HOME/.local/state}/software-factory
 compose=$resources/deploy/langfuse/compose.yml
 wrapper=$root/bin/software-factory-lane
 fail() { printf 'software-factory: %s\n' "$*" >&2; exit 1; }
+# --resume-run RUN_ID starts a fresh coordinator session on an existing run of this planning checkout, so it
+# reconciles that run's journal instead of starting another run (ADR-036).
+resume_run=
+if (( $# )); then
+  [[ $# -eq 2 && $1 == --resume-run ]] || fail 'Usage: start-software-factory [--resume-run RUN_ID]'
+  resume_run=$2
+  # The CLI owns the run layout and journal: it refuses a run ID no lane launcher accepts and a missing journal.
+  if ! resumed=$("$root/bin/factory" --root "$workdir" journal resumable "$resume_run" 2>&1); then
+    printf '%s\n' "$resumed" >&2
+    fail "Run $resume_run cannot be resumed from this planning checkout"
+  fi
+fi
 
 for cmd in docker herdr bun openssl curl base64 flock jq stat python3; do
   command -v "$cmd" >/dev/null || fail "Missing required command: $cmd"
@@ -119,10 +131,18 @@ if ! herdr workspace list >/dev/null 2>&1; then
   done
   herdr workspace list >/dev/null 2>&1 || fail 'Could not start the Herdr server'
 fi
-run_id=$(openssl rand -hex 16)
+if [[ -n $resume_run ]]; then
+  run_id=$resume_run
+else
+  run_id=$(openssl rand -hex 16)
+fi
 workspace=$(herdr workspace create --cwd "$workdir" --label 'Software Factory' --env "XDG_STATE_HOME=${XDG_STATE_HOME:-$HOME/.local/state}" --env "SOFTWARE_FACTORY_RUN_ID=$run_id" --env "SOFTWARE_FACTORY_COMPONENT=factory_orchestrator" --env "SOFTWARE_FACTORY_PARENT_BUILD=" --env "SOFTWARE_FACTORY_PARENT_SOURCE_REVISION=" --env "SOFTWARE_FACTORY_TRACEPARENT=" --env "SOFTWARE_FACTORY_WORKER_NAME=" --env "SOFTWARE_FACTORY_TICKET_ID=" --focus) || fail 'Could not create Herdr workspace'
 pane=$(printf '%s' "$workspace" | jq -er '.result.root_pane.pane_id') || fail 'Herdr did not return a pane ID'
-printf -v command 'exec %q --append-system-prompt %q' "$wrapper" "Use the software-factory-orchestrator skill. Read its instructions at $resources/skills/software-development/software-factory-orchestrator/SKILL.md and follow them for this session."
+prompt="Use the software-factory-orchestrator skill. Read its instructions at $resources/skills/software-development/software-factory-orchestrator/SKILL.md and follow them for this session."
+if [[ -n $resume_run ]]; then
+  prompt+=" This session resumes the existing run $run_id: its coordinator journal exists, so never run journal init; acquire scheduling ownership and reconcile the journal first."
+fi
+printf -v command 'exec %q --append-system-prompt %q' "$wrapper" "$prompt"
 herdr pane run "$pane" "$command" >/dev/null || fail 'Could not launch the factory orchestrator in Herdr'
 flock -u 9
 exec 9>&-

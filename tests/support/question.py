@@ -21,16 +21,16 @@ class QuestionFixture(unittest.TestCase):
         self.record = self.ticket / 'delivery.json'
         self.dispatch(1)
         self.root = self.worktree
-        self.cli('run', 'init', layout.RUN, layout.TICKET, '--factory-run', self.factory, '--owner', 'worker-1')
+        self.cli('run', 'init', self.run_id, layout.TICKET, '--factory-run', self.factory, '--owner', 'worker-1')
         self.root = self.planning
-        self.scope = (self.factory, layout.RUN, layout.TICKET)
+        self.scope = (self.factory, self.run_id, layout.TICKET)
         self.body = self.root / 'body.md'
         self.body.write_text('Which base should we use?\n')
 
     def dispatch(self, attempt, draft=False):
         paths = layout.RunLayoutFixture.layout(
-            self, 'factory', layout.RUN, layout.TICKET, self.factory, '--attempt', str(attempt))
-        identity = {'run': layout.RUN, 'ticket': layout.TICKET, 'assignment': f'ticket-{attempt}',
+            self, 'factory', self.run_id, layout.TICKET, self.factory, '--attempt', str(attempt))
+        identity = {'run': self.run_id, 'ticket': layout.TICKET, 'assignment': f'ticket-{attempt}',
                     'attempt': attempt, 'orchestrator': f'worker-{attempt}', 'writer': 'factory',
                     'repository': str(self.planning), 'base': 'HEAD', 'branch': 'delivery',
                     'factory_run': str(self.factory), 'record': paths['record'], 'outcome': paths['outcome']}

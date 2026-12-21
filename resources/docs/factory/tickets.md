@@ -23,7 +23,30 @@ The current factory-assigned ticket owner names the blocker, impact, missing pro
 
 `--evidence` takes a JSON array of capture records; omission means `[]`. The command publishes and links the immutable BLOCKED verification report in delivery **before** publishing the assigned BLOCKED outcome in planning. It does not transition the ticket, clear holds or authorize replacement. A failed report must not be bypassed with a manual outcome.
 
+The handoff must pair with the planning ticket, because nobody can change the status once the owner is released (ADR-036). Before production, leave the ticket `Ready`: the report binds its unchanged bytes. After start, record the blocker in Implementation Handoff or Notes and run `ticket transition SLUG ID --to Blocked --authorize --reason TEXT` from the planning checkout **first**. Otherwise `block-ticket` refuses with `blocked_status` and publishes nothing. A replay after interruption checks exactly what resumption will: a report linked before production finishes only on the Ready ticket whose bytes it binds, and one linked after start only on the Blocked ticket. Before such a report, `block-ticket` retains the bound bytes as `preflight-ticket-SHA256.md` in the delivery root, so an edited ticket can be restored from that file. A handoff an earlier build published has no such copy: recover the bytes from Git or the coordination history (`factory archive inspect RUN`), or keep the ticket held. While a report revision is published but not linked, the owner may not move the ticket to In Progress. Once its BLOCKED handoff is linked, the owner also publishes no further report revision and registers no round, since either would outdate the handoff. Only a replacement owner, after handover, continues the ticket. Only the report `block-ticket` writes for the owner's own attempt, dispatch, launch claim and outcome is a handoff. A factory ticket's BLOCKED report published by hand may not carry those fields. A standalone run's BLOCKED report, which may link a worker outcome, is never a handoff. A replay finishes a handoff published before an interruption, linked or not, as it was admitted: a hold resolved since then does not reopen whether the ticket may block.
+
 The two writes are not a transaction. On error or interruption inspect the brief, report, claim and exact outcome before retrying. If only the report step succeeded, resume with the same owner, attempt, body and evidence; preserve the original. Reconcile an existing outcome instead of overwriting it. Stop on conflicts or uncertain ownership. Verify both originals and retain the outcome digest independently before scheduling.
+
+## Reconcile a handoff an earlier build left In Progress
+
+Builds before ADR-036 let a started ticket's owner publish its BLOCKED handoff without the Blocked transition. Once that owner is released, `ticket transition` refuses everyone (`execution_stale`), `schedule check --resume-journal` refuses the In Progress ticket (`invalid_resume`), and a reset request waits (`reset_held`). Never reopen the owner, edit the status or send it another launch. After [accepting the handoff](scheduling.md#coordinator-journal), the scheduling owner records the status the handoff already established:
+
+```sh
+"$F" --root "$PLANNING" ticket reconcile-blocked "$SLUG" "$ID" --authorize --reason "$RECORDED_REASON"
+```
+
+The reason must already be in the ticket body. The ticket identity is checked as for `ticket transition --to Blocked`, so add `--allow-pi` for separately authorized PI work. The command takes scheduling ownership and the pinned delivery. It requires all of the following:
+- the journal's latest attempt has an accepted BLOCKED handoff;
+- its outcome, report, claim and brief still match their digests;
+- the report was published after start;
+- the owner's execution is closed;
+- writer reconciliation returns `proceed`, with no live or ambiguous writer, pending retry or unresolved effect.
+
+It changes only the status scalar, In Progress to Blocked. It does not consult the current objective, so it also works after an approved reset, and it never consumes, repeats or invalidates one. It rewrites no original, journal entry or pin. A repeat returns `changed: false`.
+
+`drift` lists every metadata key and section that changed since the attempt started the ticket, as the coordination history retained it at the transition to In Progress, other than the status. Implementation Handoff and Notes, optional or not, may only grow: a line may be added or extended, as after the template's "Blocker details" bullet. A changed or removed line in them is drift too. `note_additions` lists every line they gained. Without a retained start the last commit stands in, and `drift` says so. Drift is reported, not refused: confirm each change and each addition is in scope before replacement. The coordination history archives the ticket, outcome and report bytes under `ticket reconcile-blocked`.
+
+Then continue with [blocked replacement](#blocked-replacement) on the same pin and worktree. [After an upgrade](../recovery/upgrades.md#reconcile-a-blocked-handoff-left-in-progress) gives the whole order.
 
 ## Blocked replacement
 

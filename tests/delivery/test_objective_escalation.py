@@ -79,6 +79,7 @@ class ObjectiveEscalationTest(ObjectiveFixture):
         self.prepare(2, violation='recovery_required')
         self.call(*self.f.block, status=1, violation='decision_required')
         decision = 'Will the owner authorize the export?'
+        self.transition('Blocked')
         self.call(*self.f.block, '--decision', decision)
         self.assertEqual(metadata(self.outcome)['decision'], decision)
         self.assertEqual(metadata(self.report)['decision'], decision)
@@ -96,6 +97,7 @@ class ObjectiveEscalationTest(ObjectiveFixture):
     def test_last_strategy_repair_allows_only_exhaustion_escalation(self):
         self.exhaust(authority=True)
         self.assertEqual(self.inspect()['actions'], ['exhausted'])
+        self.transition('Blocked')
         self.call(*self.f.block, '--decision', 'Permit an alternative strategy after the exhausted attempts?')
 
     def test_exhaustion_requires_concrete_history_and_owner_decision(self):
@@ -105,6 +107,7 @@ class ObjectiveEscalationTest(ObjectiveFixture):
         self.assertEqual(state['retry']['totalStalls'], 4)
         self.assertEqual(len({a['outcome_sha256'] for a in state['attempts']}), 4)
         self.call(*self.f.block, status=1, violation='decision_required')
+        self.transition('Blocked')
         self.call(*self.f.block, '--decision', 'Approve an alternative implementation boundary?')
         self.assertEqual(metadata(self.outcome)['status'], 'BLOCKED')
 

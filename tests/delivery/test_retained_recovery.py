@@ -130,6 +130,7 @@ class HistoricalNoProgressTest(RetainedFixture):
         found = self.violation(*self.f.block)
         self.assertEqual(found['code'], 'decision_required', found)
         self.assertIn(f'objective {PREREQUISITE}: exhausted', found['message'])
+        self.transition('Blocked')
         self.call(*self.f.block, '--decision', 'Approve one more retry round to verify the retained candidate?')
         self.assertEqual(metadata(self.outcome)['status'], 'BLOCKED')
         self.assertEqual(self.snapshot(), before)

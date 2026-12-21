@@ -18,6 +18,10 @@ from .objectives import (
 )
 from .units import assignment_brief, dispatch_body
 from .blockage import bears_on_blockage, blockage_rows, check_blockable, delivery_next
+from .blocked_status import (
+    PREFLIGHT, STARTED, blocked_pairing, blocked_status_repair, handoff_identity, linked_handoff, paired,
+    preflight_copy, recorded_pairing, replay_pairing, require_generic_report, require_no_handoff,
+)
 from .verification import (
     VERIFICATION_CAUSES, admit_verification, check_verification_request, require_verification, unverifiable,
     verification_route,

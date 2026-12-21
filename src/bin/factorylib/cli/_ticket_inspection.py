@@ -9,9 +9,9 @@ from types import SimpleNamespace
 from . import execution
 from .._layout import layout
 from ..core import Failure, component
-from ..delivery.gate import read_round
 from ..delivery.ticket import (
-    check_dispatch_refs, orchestrator, read_brief, read_ticket_dispatch, require_active_ticket, require_blocked_run,
+    PREFLIGHT, check_dispatch_refs, orchestrator, read_brief, read_ticket_dispatch, recorded_pairing,
+    require_active_ticket, require_blocked_run,
     require_current_scope, require_dispatch_identity, require_matched_blocked, require_no_answer_binding,
     require_preserved_refs, require_resumable_status,
 )
@@ -54,7 +54,7 @@ def inspect_ticket(args, *, draft_fields=None):
             if state.get('reports') and 'resume_outcome_sha256' not in fields:
                 from .artifact import current_report
                 report = current_report(opened, state)
-                if report and 'preflight_ticket_sha256' in report:
+                if report and recorded_pairing(report) == PREFLIGHT:
                     raise Failure('invalid_resume', 'Preflight replacement requires the original blocked outcome digest')
         if ('resume_outcome_sha256' in fields or
                 planning and read_note(Path(planning['path']))[0].get('status') == 'Blocked'):
@@ -153,8 +153,9 @@ def blocked_resume(opened, outcome_sha256, *, replacement=None, allow_pi=False, 
     path = Path(data['planning']['path'])
     raw = path.read_bytes()
     meta, _ = read_note(path, raw=raw)
+    from ._blocked import inputs_only
     require_resumable_status(meta.get('status'), expected_status, report, hashlib.sha256(raw).hexdigest(),
-                             lambda: not any(read_round(Path(p))[0]['gate'] != 'inputs' for p in brief['rounds']))
+                             inputs_only(brief))
     validation = validate(SimpleNamespace(root=root, slug=path.parent.parent.name, id=opened['ticket'],
                                           resume=True, allow_pi=allow_pi))
     if not validation['ok'] or validation['data']['path'] != str(path):
