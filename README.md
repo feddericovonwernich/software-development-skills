@@ -7,7 +7,7 @@ Portable skills for requirements intake, project setup, architecture documentati
 Install the [prerequisites](handbook/install-and-update.md#prerequisites) (among them Python 3.11+ with PyYAML, Git, Herdr, Docker with Compose, Bun, jq, and OMP, Claude Code or both), then install into an existing project repository and start it:
 
 ```sh
-git clone https://github.com/feddericovonwernich/software-development-skills.git
+git clone https://github.com/fvw-development-center/software-development-skills.git
 ./software-development-skills/src/bin/install-software-factory install /absolute/path/to/project
 cd /absolute/path/to/project
 ./.software-factory/bin/start-software-factory
