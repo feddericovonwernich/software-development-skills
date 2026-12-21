@@ -1,5 +1,6 @@
 """A note body with patch text is refused when a transition records it (#183, ADR-039), asked with plain values."""
 import sys
+import time
 import unittest
 
 from support.cli import FACTORY
@@ -22,7 +23,22 @@ class PatchTextTest(unittest.TestCase):
                      '+-\tBlocker: a tab after the marker\n',
                      # The fence a list item holds closes where it does, so what follows is still read.
                      '- ' + FENCE + 'diff\n  - old\n  + new\n  ' + FENCE + '\n\n## Notes\n+- Blocker: Missing baseline\n+\n',
-                     '- Example:\n  - ' + FENCE + 'diff\n    - old\n    + new\n    ' + FENCE + '\n\n## Notes\n+- Blocker: x\n+\n'):
+                     '- Example:\n  - ' + FENCE + 'diff\n    - old\n    + new\n    ' + FENCE + '\n\n## Notes\n+- Blocker: x\n+\n',
+                     # A list item or block quote that ends ends its fence, closed or not (CommonMark).
+                     '- ' + FENCE + 'diff\n  - old\n\n## Notes\n+- Blocker: Missing baseline\n+\n',
+                     '- ' + FENCE + 'diff\n+- Blocker: x\n+\n',
+                     '> ' + FENCE + '\n> code\n\n+- Blocker: x\n',
+                     '> ' + FENCE + 'diff\n> + example\n\n## Notes\n+- Blocker: Missing baseline\n+\n',
+                     '- Example:\n\n  ' + FENCE + 'diff\n  +- x\n\n## Notes\n+- Blocker: y\n',
+                     'Example:\n\n    ' + FENCE + '\n+- Blocker: indented code opens no fence\n',
+                     FENCE + 'markdown\n> ' + FENCE + '\n+- quoted\n' + FENCE + '\n+- after the outer fence\n',
+                     # A fence at the margin that never closes hides nothing (ADR-039).
+                     FENCE + '\n+- an unclosed fence hides nothing\n',
+                     '   ' + FENCE + '\ntext\n' + FENCE + '\n+- Blocker: after a closed indented fence\n',
+                     # A fence a list item holds, by its indent, ends with the item; also an empty or lazy one.
+                     '- item\n\n   ' + FENCE + '\n+- Blocker: x\n' + FENCE + '\n',
+                     '+\n   ' + FENCE + '\n+- Blocker: x\n' + FENCE + '\n',
+                     '- item\ntext\n\n  ' + FENCE + 'diff\n+- Blocker: x\n' + FENCE + '\n'):
             with self.subTest(body=body):
                 self.assertIn('patch text', planning.patch_text(body))
 
@@ -33,10 +49,20 @@ class PatchTextTest(unittest.TestCase):
                      '~~~ a`b\n+- a tilde fence may name backticks\n~~~\n',
                      '- ' + FENCE + 'diff\n  +- quoted in a list item\n  +\n  ' + FENCE + '\n',
                      '> ' + FENCE + 'diff\n> +- quoted in a block quote\n> ' + FENCE + '\n',
+                     # Inside a fence, a fence line in another container is content: a diff of Markdown.
+                     FENCE + 'diff\n- ' + FENCE + '\n+- added item\n+\n' + FENCE + '\n',
+                     FENCE + 'diff\n+ ' + FENCE + '\n+- added item\n' + FENCE + '\n',
+                     FENCE + 'markdown\n> ' + FENCE + '\n+- Blocker: quoted example\n+\n' + FENCE + '\n' + FENCE + '\n',
                      '````\n+- fenced\n' + FENCE + '\n+- a shorter fence closes nothing\n````\n',
-                     FENCE + '\n+- an unclosed fence runs to the end\n'):
+                     '  ' + FENCE + 'diff\n+- quoted in a fence indented at the margin\n  ' + FENCE + '\n',
+                     '- item\n\n  ' + FENCE + 'diff\n  +- quoted in a list item\n  ' + FENCE + '\n'):
             with self.subTest(body=body):
                 self.assertIsNone(planning.patch_text(body))
+
+    def test_long_container_prefixes_read_in_linear_time(self):
+        started = time.perf_counter()
+        self.assertIsNone(planning.patch_text(('-  ' * 20000 + 'text\n') * 3 + '> ' * 20000 + 'text\n'))
+        self.assertLess(time.perf_counter() - started, 2)
 
     def test_the_refusal_names_the_markers_that_decided_it_first(self):
         problem = planning.patch_text('+- one\n+\n+- two\n+- three\n+- four\n')

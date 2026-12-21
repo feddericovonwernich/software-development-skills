@@ -25,7 +25,7 @@ Options considered:
 
 **D.**
 
-- **The rule is `patch_text`, in Planning's note bodies (`planning/model/bodies.py`).** Outside fenced code blocks, including those a list item or block quote holds, it finds the following. A backtick fence opens only where its opening line names no backtick, as in CommonMark.
+- **The rule is `patch_text`, in Planning's note bodies (`planning/model/bodies.py`).** It reads fenced code blocks a line at a time, as CommonMark does: a fence at the margin, in a block quote or in a list item ends with its block quote or list item, only a closing fence in the same container closes it, and a backtick fence opens only where its opening line names no backtick. Where it cannot tell whether a list item is still open, it keeps it open, which can only show more lines. One difference is deliberate: **a fence at the margin that never closes hides nothing**, so a stray or misread opening fence cannot hide what follows it. Outside fenced code, it finds:
   - a line starting with `+-` or `+*` and a space or tab, or with `+` and an ATX heading marker with its space or tab;
   - a hunk header (`@@ -n,m +n,m @@`), a file header (`--- a/`, `+++ b/`, `/dev/null`), or `diff --git`;
   - a lone `+`, an added blank line, but only when the body also holds one of the above: in Markdown it is also an empty list item. The refusal names those other markers first.
@@ -41,5 +41,6 @@ Options considered:
   - A line the blocker note gained after the start is still a note addition once fixed.
   - Fixing a line that was there at the start is drift. When the ticket resumes, a person confirms it, as for any other change outside the note. On the way to Done nobody confirms it, as for any edit an owner makes before finishing; turning `+- X` into `- X` changes only the marker.
 - A line written as `+- ` at its start is refused even where it means plus-minus: write `±`.
+- A diff in a fence left open at the margin is refused: close the fence. CommonMark would render the rest of the note as code.
 - Some lines are not refused, because Markdown writes them or because the line alone cannot tell a diff from prose: `+text`, `+-5%`, `+1. item` and `+> quote`.
 - Whether closure should also flag a `Blocker:` note left on a ticket that reaches Done is still open (#183). This record does not decide it.
