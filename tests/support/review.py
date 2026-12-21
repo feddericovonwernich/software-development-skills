@@ -230,9 +230,9 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
                 self.factory('review', 'dispose', status['round'], '--assignment', seat['assignment'],
                              '--attempt', str(seat['attempt']), '--disposition', 'external_hold',
                              '--reason', 'Clarify the required empty-run behavior')
+        self._transition('Blocked')
         self.factory('assignment', 'block-ticket', self.record, '--attempt', '1', '--body', self.body,
                      '--decision', 'Clarify the required empty-run behavior')
-        self._transition('Blocked')
         f.save(f.inspection, *f.inspect)
         f.cli(*f.accept)
 

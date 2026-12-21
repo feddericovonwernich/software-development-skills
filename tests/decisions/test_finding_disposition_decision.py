@@ -83,6 +83,7 @@ class FindingDispositionDecisionTest(ReviewFixture):
         # Continuity reports the delivery blocked by the effect; there is no next review action to take.
         stop = self.surfaces('blocked')
         self.assertEqual((stop['next']['action'], stop['next']['canBlock']), ('hold', True))
+        self._transition('Blocked')
         self.block()
 
     def test_the_route_says_whether_the_rejection_is_disputed(self):

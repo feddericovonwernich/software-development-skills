@@ -1,0 +1,138 @@
+"""A started ticket's BLOCKED handoff under the execution protocol, where release ends the owner's authority (ADR-036).
+
+The owner publishes a BLOCKED handoff only once the planning ticket pairs with it: Blocked after start, or the
+unchanged Ready ticket before production. After release nobody may transition for that owner, so a handoff an
+earlier build published on an In Progress ticket is reconciled by the coordinator, never by reopening the owner.
+"""
+import json
+import os
+from pathlib import Path
+import subprocess
+import unittest
+from unittest.mock import patch
+
+from support import cli, factory_process, journal
+from support.continuity import StructuredHerdr
+from support.execution import authority
+from support.handoff import digest, metadata
+from support.run_layout import RUN
+
+
+class BlockedReleaseTest(unittest.TestCase):
+    def launch(self):
+        self.enterContext(patch.dict(os.environ, SOFTWARE_FACTORY_EXECUTION_PROTOCOL='1',
+                                     SOFTWARE_FACTORY_COMPONENT='factory_orchestrator'))
+        f = self.f = journal.JournalFixture()
+        self.addCleanup(f.doCleanups)
+        f.setUp()
+        StructuredHerdr.install_snapshot(f)
+        StructuredHerdr.observe(f)
+        session = f.base / 'owner.jsonl'
+        session.write_text(json.dumps(dict(type='session', id='owner', cwd=str(f.root))) + '\n')
+        f.enterContext(patch.dict(os.environ, SOFTWARE_FACTORY_OWNER_SESSION=str(session)))
+        prepared = f.start()
+        self.pin = f.cli(*f.pin)
+        self.claim = f.cli('assignment', 'reserve-ticket', f.factory, RUN, f.ticket, '--attempt', '1',
+                           '--digest', prepared['sha256'])
+        subprocess.run([cli.FACTORY.with_name('factory-run-layout'), 'pin', RUN, f.ticket, f.worktree,
+                        '--factory-run', f.factory], capture_output=True, check=True, timeout=10)
+        self.record = self.pin['record']
+        self.actor = dict(authority(self.claim), SOFTWARE_FACTORY_COMPONENT='ticket_orchestrator',
+                          SOFTWARE_FACTORY_TICKET_ID=f.ticket, SOFTWARE_FACTORY_DELIVERY_RECORD=self.record,
+                          SOFTWARE_FACTORY_ASSIGNMENT_ID=self.pin['assignment'], SOFTWARE_FACTORY_WORKER_NAME='original')
+        self.note = f.root / 'obsidian-vault/tickets-system/demo/tickets/DEM-T-001-run-summary.md'
+        self.block = ('assignment', 'block-ticket', self.record, '--attempt', '1', '--body', f.body)
+        self.repair = ('ticket', 'reconcile-blocked', 'demo', f.ticket, '--authorize', '--reason', 'Missing baseline')
+        with patch.object(f, 'root', f.worktree), patch.dict(os.environ, authority(self.claim)):
+            f.cli('execution', 'activate', self.claim['dispatch'])
+        with patch.dict(os.environ, self.actor), patch.object(f, 'root', f.worktree):
+            f.cli('run', 'init', RUN, f.ticket, '--record', self.record, '--owner', 'original')
+            f.cli('run', 'route', self.record, '--mode', 'light', '--predecessor', 'present',
+                  '--replay-required', '--reason', 'Replay owner')
+        return f
+
+    def transition(self, target, *flags, env=None, **expected):
+        with patch.dict(os.environ, env or {}):
+            return self.f.cli('ticket', 'transition', 'demo', self.f.ticket, '--authorize', '--to', target,
+                              '--reason', 'Missing baseline', *flags, **expected)
+
+    def owner(self, *args, **expected):
+        with patch.dict(os.environ, self.actor), patch.object(self.f, 'root', self.f.worktree):
+            return self.f.cli(*args, **expected)
+
+    def report(self, *args):
+        result = factory_process.run([cli.FACTORY, '--root', self.f.root, *args], cwd=self.f.root,
+                                     capture_output=True, text=True, timeout=10)
+        return json.loads(result.stdout)
+
+    def release_and_accept(self):
+        f = self.f
+        self.owner('execution', 'release', self.claim['dispatch'])
+        f.save(f.inspection, *f.inspect)
+        f.cli(*f.accept)
+        self.reconciled = f.root / 'reconciled.json'
+        f.save(self.reconciled, *f.reconcile)
+
+    def resume(self, status):
+        f = self.f
+        item = dict(f.item, status=status, queue=None, confirmed=True, planning_verified=True)
+        f.manifest.write_text(json.dumps(dict(limit=1, tickets=[item], holds=[])))
+        f.cli('schedule', 'check', f.manifest, '--ticket', f.ticket, '--resume-journal', f.ticket)
+        prepared = f.save(f.prepared, 'assignment', 'prepare-replacement', f.ticket, '--reconciliation',
+                          self.reconciled, '--manifest', f.manifest, '--orchestrator', 'second', '--body', f.body)
+        replacement = f.cli(*f.pin)
+        self.assertEqual((replacement['attempt'], replacement['dispatch_sha256']), (2, prepared['sha256']))
+        self.assertEqual(Path(replacement['record']), Path(self.record))  # The same pin and worktree.
+
+    def test_publication_after_start_waits_for_the_blocked_transition(self):
+        f = self.launch()
+        brief = f.worktree / '.sdlc/orchestrations' / RUN / 'ticket-run.md'
+        self.transition('In Progress', '--preflight', env=self.actor)
+        before = brief.read_bytes()
+        self.owner(*self.block, status=1, violation='blocked_status')
+        self.assertEqual(brief.read_bytes(), before)  # Nothing published: no report, no outcome.
+        self.assertFalse(Path(self.pin['outcome']).exists())
+        self.assertFalse(list(brief.parent.glob('final-verification-report*.md')))
+        self.transition('Blocked', env=self.actor)
+        handoff = self.owner(*self.block)
+        self.assertNotIn('preflight_ticket_sha256', metadata(Path(handoff['report'])))
+        self.release_and_accept()
+        self.resume('Blocked')
+
+    def test_a_released_owner_s_handoff_is_reconciled_by_the_coordinator(self):
+        f = self.launch()
+        self.transition('In Progress', '--preflight', env=self.actor)
+        self.transition('Blocked', env=self.actor)
+        self.owner(*self.block)
+        # What an earlier build left: the same originals, the ticket never transitioned.
+        blocked = self.note.read_bytes()
+        self.note.write_bytes(blocked.replace(b'status: Blocked', b'status: In Progress'))
+        self.owner('execution', 'release', self.claim['dispatch'])
+        # Authority stays with the released owner: the coordinator may not transition, nor may the owner.
+        refusal, = self.report('ticket', 'transition', 'demo', f.ticket, '--authorize', '--to', 'Blocked',
+                               '--reason', 'Missing baseline')['violations']
+        self.assertEqual(refusal['code'], 'execution_stale')
+        self.assertIn('ticket reconcile-blocked', refusal['message'])
+        self.transition('Blocked', env=self.actor, status=1, violation='execution_stale')
+        self.f.cli(*self.repair, status=1, violation='execution_held')  # Accept the handoff first.
+        f.save(f.inspection, *f.inspect)
+        f.cli(*f.accept)
+        self.reconciled = f.root / 'reconciled.json'
+        f.save(self.reconciled, *f.reconcile)
+        with patch.dict(os.environ, self.actor):  # Never the released owner, even from the planning checkout.
+            f.cli(*self.repair, status=1, violation='dispatch_identity')
+        repaired = f.cli(*self.repair)
+        self.assertEqual((repaired['from'], repaired['changed'], repaired['attempt']), ('In Progress', True, 1))
+        self.assertEqual(self.note.read_bytes(), blocked)
+        self.assertEqual(f.cli(*self.repair)['changed'], False)
+        self.resume('Blocked')
+
+    def test_a_handoff_blocked_before_production_keeps_its_ready_ticket(self):
+        f = self.launch()
+        ready = self.note.read_bytes()
+        handoff = self.owner(*self.block)
+        self.assertEqual(metadata(Path(handoff['report']))['preflight_ticket_sha256'], digest(self.note))
+        self.release_and_accept()
+        f.cli(*self.repair, status=1, violation='invalid_resume')
+        self.assertEqual(self.note.read_bytes(), ready)
+        self.resume('Ready')

@@ -2,6 +2,7 @@
 import re
 
 from ....core import Failure, component
+from .blocked_status import PREFLIGHT, STARTED, blocked_pairing, recorded_pairing
 
 
 ORCHESTRATOR_NAME = re.compile(r'[a-z][a-z0-9_-]{0,31}')
@@ -216,18 +217,25 @@ def require_blocked_run(ok, data, brief):
 
 
 def require_resumable_status(status, expected_status, report, ticket_sha256, inputs_only):
-    """Refuse to resume unless the planning ticket is Blocked, or Ready and blocked before production.
+    """Refuse to resume unless the planning ticket pairs with the blocked report as it recorded (ADR-036).
 
+    The pairing is blocked_pairing's: Blocked after start, or Ready, unchanged and blocked before production.
     inputs_only() says whether every linked round is an inputs round.
     """
     if expected_status is not None and status != expected_status:
         raise Failure('invalid_resume', 'Scheduling status differs from the pinned planning ticket')
+    try:
+        pairing = blocked_pairing(status, inputs_only)
+    except Failure:
+        pairing = None
     if status == 'Ready':
-        if (report.get('preflight_ticket_sha256') != ticket_sha256
-                or not report.get('outcome') or not inputs_only()):
+        if (pairing != PREFLIGHT or report.get('preflight_ticket_sha256') != ticket_sha256
+                or not report.get('outcome')):
             raise Failure('invalid_resume', 'Expected an unchanged Ready ticket blocked before production')
-    elif status != 'Blocked' or 'preflight_ticket_sha256' in report:
-        raise Failure('invalid_resume', 'Planning status differs from the blocked handoff')
+    elif pairing != STARTED or recorded_pairing(report) != STARTED:
+        hint = ('; the coordinator reconciles a released owner\'s accepted BLOCKED handoff with '
+                'ticket reconcile-blocked SLUG ID --authorize --reason TEXT') if status == 'In Progress' else ''
+        raise Failure('invalid_resume', f'Planning status differs from the blocked handoff{hint}')
 
 
 def require_matched_blocked(matched, reconciliation, report):

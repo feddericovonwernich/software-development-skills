@@ -15,7 +15,7 @@ from support.handoff import digest, metadata
 class ClosureBlockTest(ClosureFixture):
     @process_policy.real_processes('crash-injection')
     def test_block_ticket_links_report_first_and_recovers_interrupted_publications(self):
-        _, ticket, original, report, outcome, _, _ = self.blocked_factory()
+        _, ticket, original, report, outcome, _, transition = self.blocked_factory()
         brief = self.delivery / 'ticket-run.md'
         before = brief.read_bytes()
         evidence = self.retain('unresolved.log', 'No submission response')
@@ -23,6 +23,7 @@ class ClosureBlockTest(ClosureFixture):
         source.write_text(json.dumps([evidence]))
         args = (*self.block, '--evidence', source)
         self.factory('hold', 'record', self.record, 'unknown-submit', '--effect', 'demo')
+        transition('Blocked')
         interrupt = '''
 from pathlib import Path
 import runpy, sys
@@ -39,6 +40,12 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('outcome publication interrupted', result.stdout)
         self.assertFalse(outcome.exists())
+        # A report linked on a ticket an earlier build left In Progress finishes only once the ticket is Blocked.
+        blocked = ticket.read_bytes()
+        ticket.write_bytes(blocked.replace(b'status: Blocked', b'status: In Progress'))
+        self.factory(*args, status=1, violation='blocked_status')
+        self.assertFalse(outcome.exists())
+        ticket.write_bytes(blocked)
         self.assertEqual(metadata(brief)['reports'], [{'path': report.name, 'sha256': digest(report), 'after_rounds': 1}])
         self.factory(*self.block, status=1)  # Cannot replace the retained evidence with [].
         self.assertFalse(outcome.exists())
@@ -46,7 +53,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             first, retry = pool.map(lambda _: self.factory(*args), range(2))
         self.assertEqual(first, retry)
         self.assertEqual((first['outcome_sha256'], first['report_sha256']), (digest(outcome), digest(report)))
-        self.assertEqual(metadata(ticket)['status'], 'In Progress')
+        self.assertEqual(metadata(ticket)['status'], 'Blocked')  # Publication never transitions the ticket.
         self.factory('run', 'resume-check', self.record, status=1, violation='effect_unknown')
         for path in (outcome, report):
             fields = metadata(path)
@@ -83,7 +90,8 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.assertFalse((self.delivery / 'final-verification-report-02.md').exists())
 
     def test_block_ticket_rejects_conflicts_before_creating_either_record(self):
-        planning, _, original, report, outcome, assignment, _ = self.blocked_factory()
+        planning, _, original, report, outcome, assignment, transition = self.blocked_factory()
+        transition('Blocked')
         wrong_tree = factory_process.run([FACTORY, '--root', planning, *self.block], capture_output=True, timeout=10)
         self.assertEqual(wrong_tree.returncode, 1, wrong_tree.stdout + wrong_tree.stderr)
         claim = Path(str(original) + '.launch.json')
@@ -200,8 +208,8 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
     def test_separate_planning_done_after_block_rejection_snapshot_and_checkpoint(self):
         _, ticket, original, blocked, outcome, assignment, transition = self.blocked_factory()
-        self.factory(*self.block)
         transition('Blocked')
+        self.factory(*self.block)
         self.reports = 1
         retained = blocked.read_bytes()
         self.assertEqual(self.factory('run', 'resume-check', self.record)['report']['status'], 'BLOCKED')

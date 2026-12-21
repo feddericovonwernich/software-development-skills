@@ -1,4 +1,6 @@
 """Ticket transitions."""
+import re
+
 from ...core import Failure
 
 STATUSES = ('Draft', 'Ready', 'In Progress', 'Blocked', 'Done', 'Cancelled')
@@ -65,6 +67,52 @@ def blocking_record(record, assigned):
     if record and assigned and assigned != record:
         raise Failure('dispatch_identity', 'Use the pinned planning delivery record')
     return record or assigned
+
+
+BLOCKER_NOTE_SECTIONS = ('Implementation Handoff', 'Notes')
+
+
+_HEADING = re.compile(r'#{1,6}[ \t]+\S')
+_LABEL = re.compile(r'[A-Za-z][^\n]*:[ \t]*')
+
+
+def _structure(body):
+    """The lines that open a section of a note body: its headings and its own `Label:` lines."""
+    return {line.strip() for line in body.splitlines() if _HEADING.match(line) or _LABEL.fullmatch(line.rstrip('\r'))}
+
+
+def _sections(body, boundaries):
+    """A note body split at the given section lines and at every heading: each name's texts, in order."""
+    parts = [['', '']]
+    for line in body.splitlines(keepends=True):
+        if line.strip() in boundaries or _HEADING.match(line):
+            parts.append([line.strip().lstrip('#').strip().rstrip(':').strip(), ''])
+        else:
+            parts[-1][1] += line
+    sections = {}
+    for name, text in parts:
+        sections.setdefault(name, []).append(text)
+    return sections
+
+
+def blocker_note_drift(committed, current):
+    """What changed in a ticket besides its status and its blocker note, as labels in order (ADR-036).
+
+    committed and current are (metadata, body) pairs. Both bodies split into the committed note's sections, so
+    a label written inside a note stays part of it. The Blocked Gate records the blocker under Implementation
+    Handoff or Notes, so those may change; any other changed metadata key or section is drift that a person
+    confirms is in scope before the ticket resumes.
+    """
+    (old_meta, old_body), (new_meta, new_body) = committed, current
+    drift = [f'metadata: {key}' for key in sorted(old_meta.keys() | new_meta.keys(), key=str)
+             if key != 'status' and old_meta.get(key) != new_meta.get(key)]
+    boundaries = _structure(old_body)
+    old, new = _sections(old_body, boundaries), _sections(new_body, boundaries)
+    for name in sorted(old.keys() | new.keys()):
+        note = any(name.lower().startswith(section.lower()) for section in BLOCKER_NOTE_SECTIONS)
+        if not note and old.get(name) != new.get(name):
+            drift.append(f"section: {name or '(before the first section)'}")
+    return drift
 
 
 def require_pin_identity(opened, ticket, root):

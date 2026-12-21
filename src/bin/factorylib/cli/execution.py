@@ -243,10 +243,18 @@ def guard(dispatch):
 
 
 @contextmanager
-def fenced(dispatch):
-    """Hold through all consequential writes, including receipt and original publication."""
+def fenced(dispatch, refused=''):
+    """Hold through all consequential writes, including receipt and original publication.
+
+    refused names the caller's next action, added to a refusal of writer authority; it never changes the decision.
+    """
     with _locked(dispatch):
-        guard(dispatch)
+        try:
+            guard(dispatch)
+        except Failure as exc:
+            if not refused or exc.code != 'execution_stale':
+                raise
+            raise Failure(exc.code, f'{exc}. {refused}', exc.details) from exc
         yield
 
 

@@ -124,10 +124,10 @@ class TicketSubmissionTest(unittest.TestCase):
 
     def test_replacement_requires_own_current_report_and_no_holds(self):
         f = self.fixture
+        self.transition('Blocked')
         f.factory(*f.block)
         self.submit('invalid_report')
         blocked = self.outcome.read_bytes()
-        self.transition('Blocked')
         replacement = self.assign(2, 'replacement', resume_outcome_sha256=digest(self.outcome))
         f.factory('run', 'handover', f.record, '--attempt', '2', '--owner', 'replacement',
                   '--dispatch-sha256', digest(replacement), '--reserve')

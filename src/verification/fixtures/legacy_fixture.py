@@ -309,6 +309,8 @@ def create(project: Path, run_id: str, complex_case: bool):
         blocked.write_text(decision + '\n')
         with Path(plan['path']).open('a') as note:
             note.write(f'\n## Notes\n{decision}\n')
+        # The owner transitions the started ticket before publishing its BLOCKED handoff (ADR-036).
+        cli('ticket', 'transition', 'demo', ticket, '--authorize', '--to', 'Blocked', '--reason', decision)
         outcome = work(checkout, 'assignment', 'block-ticket', record, '--attempt', '1', '--body', blocked,
                        '--decision', decision)
         # The last command in the synthetic coordinator context has returned.
@@ -318,7 +320,6 @@ def create(project: Path, run_id: str, complex_case: bool):
         movement = scratch / 'offline-session.json'
         with movement.open('x') as stream:
             json.dump(dict(synthetic=True, host_sha256=delivery.digest(host), events=events), stream)
-        cli('ticket', 'transition', 'demo', ticket, '--authorize', '--to', 'Blocked', '--reason', decision)
         inspection = scratch / 'inspection.json'
         cli('journal', 'inspect', ticket, '--attempt', '1', save=inspection)
         cli('journal', 'accept', inspection, '--accept')

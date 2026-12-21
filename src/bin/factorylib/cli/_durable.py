@@ -195,6 +195,7 @@ def capture(args, data):
     from . import hold
     from . import question, ticket
     from ._blocked import block_ticket
+    from ._blocked_status import reconcile_blocked
     from .._layout import RUNS, layout
 
     handler = args.handler
@@ -245,6 +246,13 @@ def capture(args, data):
             return
         files[data['path']] = None
         details['transition'] = dict(data, authorized=args.authorize, preflight=args.preflight)
+    elif handler is reconcile_blocked:
+        # The coordinator's repair keeps the originals it reconciled beside the ticket it changed (ADR-036).
+        index = Path(data['record']).parent.parent / 'factory-run.md'
+        files[data['path']] = None
+        files[data['outcome']] = data['outcome_sha256']
+        files[data['report']] = data['report_sha256']
+        details['transition'] = dict(data, authorized=args.authorize)
     elif handler in (run.init, run.handover, run.append_brief, run.set_route, block_ticket,
                      _ticket_submission._submit_ticket, hold.record, hold.resolve):
         if handler is not run.init and Path(args.record).name == 'layout.json':

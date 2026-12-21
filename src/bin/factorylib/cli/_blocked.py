@@ -14,8 +14,9 @@ from ._ticket_ownership import ownership
 from ..core import Failure, result
 from ..delivery.gate import read_round
 from ..delivery.ticket import (
-    blocked_fields, check_blocked_link, read_brief, read_report, read_ticket_outcome, require_current_blocked,
-    require_markdown, require_owner_attempt, require_owner_ticket, ticket_claim,
+    PREFLIGHT, blocked_fields, blocked_pairing, check_blocked_link, read_brief, read_report,
+    read_ticket_outcome, recorded_pairing, require_current_blocked, require_markdown, require_owner_attempt,
+    require_owner_ticket, ticket_claim,
 )
 from ..planning import read_note
 from .evidence import _reject_symlinks
@@ -25,6 +26,26 @@ from .round import locked, publish_or_recover, validate_history
 def _fields(ticket, evidence):
     claim = Path(ticket['dispatch'] + '.launch.json')
     return blocked_fields(ticket, evidence, hashlib.sha256(claim.read_bytes()).hexdigest())
+
+
+def inputs_only(brief):
+    """Whether every round linked in the brief is an inputs round, read only when a pairing asks."""
+    return lambda: all(read_round(Path(p))[0]['gate'] == 'inputs' for p in brief['rounds'])
+
+
+def planning_pairing(brief):
+    """How a BLOCKED handoff pairs with the pinned planning ticket now (ADR-036): (pairing, ticket bytes).
+
+    (None, None) for a delivery without a planning ticket. Failure('blocked_status') names the transition the
+    still-active owner makes first, before anything is published.
+    """
+    if not brief.get('planning'):
+        return None, None
+    path = Path(brief['planning']['path'])
+    if path.is_symlink() or not path.is_file():
+        raise Failure('invalid_ticket', 'Expected the regular pinned planning ticket')
+    raw = path.read_bytes()
+    return blocked_pairing(read_note(path, raw=raw)[0].get('status'), inputs_only(brief)), raw
 
 
 def _report(opened, brief, fields, body):
@@ -39,18 +60,17 @@ def _report(opened, brief, fields, body):
             # A crash after linking must not allocate a second report for this attempt.
             require_linked_report(root, brief)
             require_current_blocked(number, links, boundary, brief['rounds'])
-            if 'preflight_ticket_sha256' in report:
+            if recorded_pairing(report) == PREFLIGHT:
                 fields['preflight_ticket_sha256'] = report['preflight_ticket_sha256']
+            elif planning_pairing(brief)[0] == PREFLIGHT:
+                raise Failure('blocked_status', 'Planning ticket is Ready, but this report was published after start')
             publish_or_recover(root / links[-1]['path'], render(fields, body))
             return links[-1]
     if Path(fields['outcome']).exists():
         raise Failure('original_mismatch', 'Ticket outcome already exists without a linked blocked report')
-    if brief.get('planning') and all(read_round(Path(p))[0]['gate'] == 'inputs' for p in brief['rounds']):
-        path = Path(brief['planning']['path'])
-        if path.is_file() and not path.is_symlink():
-            raw = path.read_bytes()
-            if read_note(path, raw=raw)[0].get('status') == 'Ready':
-                fields['preflight_ticket_sha256'] = hashlib.sha256(raw).hexdigest()
+    pairing, raw = planning_pairing(brief)
+    if pairing == PREFLIGHT:
+        fields['preflight_ticket_sha256'] = hashlib.sha256(raw).hexdigest()
     return _publish_report(opened, _report_name(len(links) + 1), fields, body)
 
 

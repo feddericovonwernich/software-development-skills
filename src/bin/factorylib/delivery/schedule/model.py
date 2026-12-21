@@ -197,7 +197,9 @@ def require_resumable(opened, root, identifier, selected, resumed, item):
     """Whether a blocked or journaled ticket may resume: selected once, pre-start, Ready or Blocked, in this planning root."""
     if (opened['planning_root'] != root or identifier not in selected or identifier in resumed
             or not item or item['status'] not in ('Ready', 'Blocked')):
-        raise Failure('invalid_resume', 'Expected one selected pre-start Ready or Blocked ticket per planning pin')
+        hint = ('; a released owner\'s accepted BLOCKED handoff on an In Progress ticket is reconciled first with '
+                'ticket reconcile-blocked SLUG ID --authorize --reason TEXT') if item and item['status'] == 'In Progress' else ''
+        raise Failure('invalid_resume', f'Expected one selected pre-start Ready or Blocked ticket per planning pin{hint}')
 
 
 def require_resume_binding(prior, attempt, dispatch_sha):

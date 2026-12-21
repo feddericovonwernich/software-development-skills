@@ -20,7 +20,8 @@ from ..delivery.retry import (
     check_reset_handoff, check_reset_scope, parse_retry_request, reset_event, reset_pin,
     reset_subject, reset_target, reset_text,
 )
-from ..delivery.ticket import read_brief
+from ..delivery.ticket import read_brief, require_resumable_status
+from ..planning import read_note
 from .round import locked
 from .schedule import _ownership
 
@@ -71,6 +72,7 @@ def _state(opened, owner, entry, key, snapshot):
     except (Failure, OSError) as exc:
         raise Failure('reset_held', str(exc)) from exc
     brief, _ = read_brief(Path(opened['ticket_run']))
+    _require_resumable(opened, brief)
     target = reset_target(objective.project(opened, brief), key)
     state = target['retry']
     last = target['attempts'][-1]
@@ -83,6 +85,22 @@ def _state(opened, owner, entry, key, snapshot):
                 delivery_root=opened['delivery_root'], **reset_subject(key, target),
                 ledger=_digest(_encode(state['records'])), holds=_digest(_encode(events)),
                 product=_digest(_encode(dispatch['progress_baseline'])), session=str(_approval.session(snapshot, owner, planning)))
+
+
+def _require_resumable(opened, brief):
+    """A reset renews a budget only for a ticket that can resume: its planning status pairs with the handoff."""
+    from ._blocked import inputs_only
+    from .artifact import current_report
+    planning = brief.get('planning')
+    path = Path(planning['path']) if planning else None
+    if path is None or path.is_symlink() or not path.is_file():
+        raise Failure('reset_held', 'Expected the regular pinned planning ticket')
+    raw = path.read_bytes()
+    try:
+        require_resumable_status(read_note(path, raw=raw)[0].get('status'), None, current_report(opened, brief),
+                                 _digest(raw), inputs_only(brief))
+    except Failure as exc:
+        raise Failure('reset_held', f'Reconcile the planning ticket before a reset: {exc}') from exc
 
 
 def _text(path):

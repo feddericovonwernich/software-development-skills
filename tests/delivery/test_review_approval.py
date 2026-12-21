@@ -235,6 +235,7 @@ class ReviewTransitionTest(ReviewFixture):
         self.pending()
         request = self.journal.cli(*self.request)
         self.answer(request)
+        self._transition('Blocked')
         blocked = self.factory('assignment', 'block-ticket', self.record, '--attempt', '1', '--body', self.body,
                                '--decision', 'Confirm historical reviewer inactivity')
         self.assertEqual(blocked['status'], 'BLOCKED')
@@ -246,6 +247,7 @@ class ReviewTransitionTest(ReviewFixture):
         self.pending()
         self.factory('hold', 'record', self.record, 'send', '--effect', 'ledger')
         self.resolve('hold')
+        self._transition('Blocked')
         blocked = self.factory('assignment', 'block-ticket', self.record, '--attempt', '1', '--body', self.body)
         self.assertEqual(blocked['status'], 'BLOCKED')
 

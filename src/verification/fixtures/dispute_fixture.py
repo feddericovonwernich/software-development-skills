@@ -196,9 +196,10 @@ def _block(project, pin, scratch, cli, work, actor, git):
     with Path(pin['ticket_path']).open('a') as note:
         note.write('\n## Notes\n' + decision + '\n')
     record, ticket = pin['record'], pin['ticket']
+    # The owner transitions the started ticket before publishing its BLOCKED handoff (ADR-036).
+    cli('ticket', 'transition', 'demo', ticket, '--authorize', '--to', 'Blocked', '--reason', decision, env=actor)
     pin['outcome'] = work('assignment', 'block-ticket', record, '--attempt', '1', '--body', blocked,
                           '--decision', decision)['outcome']
-    cli('ticket', 'transition', 'demo', ticket, '--authorize', '--to', 'Blocked', '--reason', decision, env=actor)
     work('execution', 'release', pin['dispatch'])
     git(project, 'add', pin['ticket_path'])
     git(project, 'commit', '-qm', 'Record the blocked offline decision')

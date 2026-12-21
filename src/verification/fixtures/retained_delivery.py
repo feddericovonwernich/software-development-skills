@@ -405,10 +405,11 @@ class Delivery:
         blocked.write_text(decision + '\n')
         with Path(self.ticket_path).open('a') as note:
             note.write('\n## Notes\n' + decision + '\n')
-        outcome = self.work('assignment', 'block-ticket', self.record, '--attempt', str(self.attempt), '--body',
-                            blocked, '--decision', decision)
+        # The owner transitions the started ticket before publishing its BLOCKED handoff (ADR-036).
         self.cli('ticket', 'transition', 'demo', self.ticket, '--authorize', '--to', 'Blocked', '--reason', decision,
                  env=self.actor)
+        outcome = self.work('assignment', 'block-ticket', self.record, '--attempt', str(self.attempt), '--body',
+                            blocked, '--decision', decision)
         if Path(self.dispatch + '.launch.json').read_bytes().find(b'execution_id') >= 0:
             self.work('execution', 'release', self.dispatch)
         self.git(self.project, 'add', self.ticket_path)

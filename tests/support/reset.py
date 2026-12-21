@@ -46,9 +46,9 @@ class ResetFixture(StructuredHerdr, unittest.TestCase):
         self.stall(3)
         self.record_retry(4, 'strategy', *STRATEGY)
         self.stall(4)
+        self.transition('Blocked')
         self.delivery('assignment', 'block-ticket', self.record, '--attempt', '1', '--body', self.body,
                       '--decision', 'Authorize one full round to try streaming counts?')
-        self.transition('Blocked')
         self.save(self.inspection, *self.inspect)
         self.cli(*self.accept)
         self.reason = self.base / 'reason'
