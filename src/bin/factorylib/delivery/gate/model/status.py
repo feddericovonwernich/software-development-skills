@@ -109,10 +109,14 @@ def lane_stop(retry):
 
 def _owner(reason, facts, role, prerequisite, stop):
     """The owner's step for a lane whose budget stops (lane_stop): block with the decision; the owner may then renew the
-    lane's budget, as for an exhausted implementation objective (#185)."""
+    lane's budget, as for an exhausted implementation objective (#185). Not a lane whose decision the active route
+    no longer has (onRoute): it is never dispatched again."""
+    command = ['retry', 'inspect', facts['record'], prerequisite]
+    if facts.get('onRoute') is False:
+        return _next('exhausted', 'owner', f'{reason}; block with the specific owner decision.', command, can_block=True)
     return dict(_next('exhausted', 'owner', f'{reason}; block with the specific owner decision. The owner may then renew '
-                      "the lane's budget (retry reset-request).", ['retry', 'inspect', facts['record'], prerequisite],
-                      can_block=True), resetAction='request_reset', lane=dict(role=role, prerequisite=prerequisite, stop=stop))
+                      "the lane's budget (retry reset-request).", command, can_block=True),
+                resetAction='request_reset', lane=dict(role=role, prerequisite=prerequisite, stop=stop))
 
 
 def _budget(candidate, facts):
@@ -167,7 +171,8 @@ def review_status(facts):
     findings, or error); prerequisite and retry, the latest reviewer's budget, and budgets, each required review
     seat's own {prerequisite, retry} (ADR-035);
     route, the contextual recommendation for this round; rejection, rejection_route's answer for its
-    current rejection (ADR-017); effects_unknown. Returns the facts with next = {action, actor, canBlock, reason, command}.
+    current rejection (ADR-017); effects_unknown; onRoute, whether the active route still has the decision. Returns
+    the facts with next = {action, actor, canBlock, reason, command}.
     """
     record, link = facts['record'], facts['round']
     budgets = facts.get('budgets') or {}

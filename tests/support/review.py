@@ -69,7 +69,7 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
 
     def predecessor(self, *, managed=True, live=False, finish=True, prior_boot=False, journal=False,
                     other_namespace=False, reused=False, attest_producer=False, offline=False, unstarted=False,
-                    retained=None, prerequisite=None, prior_stalls=0, verdict='REQUEST_CHANGES'):
+                    retained=None, prerequisite=None, prior_stalls=0, strategy=False, verdict='REQUEST_CHANGES'):
         if journal:
             self._journal()
         else:
@@ -89,6 +89,10 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
             # Stalls recorded before any dispatch under the prerequisite, as an unstructured ledger has them.
             self.factory('retry', 'record', self.record, prerequisite, '--assignment', f'earlier-{n}', '--attempt',
                          str(n), '--disposition', 'stalled')
+        if strategy:
+            # After the stalls, the original is dispatched on the prerequisite's strategy reservation.
+            self.factory('retry', 'record', self.record, prerequisite, '--assignment', 'review-first', '--attempt', '1',
+                         '--disposition', 'strategy', '--reason', 'Re-review in a new turn', '--expected', 'A verdict')
         if retained:
             # Launch the original on a retry model: two stalls, then Reviewer A's seat retains `retained` (ADR-034).
             # The stalls are unregistered, as on a ledger without structured stalls, so any seat may be reserved

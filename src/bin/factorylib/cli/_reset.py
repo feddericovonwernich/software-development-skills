@@ -41,11 +41,22 @@ def _form(data, key):
     return (f'<form><p>Retry request {key}</p><p>{data["ticket"]} / {data["prerequisite"]} / {data["step"]} '
             f'— run {data["run"]}, attempt {data["ticket_attempt"]}. Historical stalls: {data["stalls"]}.</p>'
             f'<p>Reason: {escape(data["reason"])}</p><p>Recovery plan: {escape(data["plan"])}</p>'
-            '<p>Renew ordinary attempts, one strategy and one model escalation within policy. '
+            f'{_lane(data)}<p>Renew ordinary attempts, one strategy and one model escalation within policy. '
             'Keep history, completed work and all existing restrictions. No publication or external authority.</p>'
             f'<fieldset><legend>Start retry round {data["round"]}?</legend>'
             '<label><input type="radio" name="retry_reset" value="deny" checked>Keep blocked</label>'
             f'<label><input type="radio" name="retry_reset" value="approve">{_APPROVE}</label></fieldset></form>')
+
+
+def _lane(data):
+    """What the form says of a review lane it renews (#185): the review, and a capability slot that stays unreachable."""
+    if 'lane' not in data:
+        return ''
+    text = f"<p>Review lane {escape(data['step'])}, on its current review round and binding.</p>"
+    if data.get('capability') == 'unreachable':
+        text += ('<p>Its capability slot cannot reach the continuing original reviewer: the renewed round has no model '
+                 'escalation it can spend on it.</p>')
+    return text
 
 
 def _request(directory, key):
@@ -74,8 +85,9 @@ def _state(opened, owner, entry, key, snapshot):
     brief, _ = read_brief(Path(opened['ticket_run']))
     _require_resumable(opened, brief)
     objectives = objective.project(opened, brief)
+    lanes = {(row['gate'], row['scope'], row['role']) for row in governed_rows(key, retry.registrations(opened))}
     if any(o['prerequisite'] == key for o in objectives):
-        target = reset_target(objectives, key)
+        target = reset_target(objectives, key, lanes)
         state, subject = target['retry'], reset_subject(key, target)
         last = target['attempts'][-1]
         dispatch, _ = read_dispatch(Path(last['dispatch']))
@@ -85,7 +97,6 @@ def _state(opened, owner, entry, key, snapshot):
         # #185: a review lane its decision's review stops on for the owner. A reviewer writes no product: the reset binds
         # the review it renews instead.
         from ._review_status import reviews
-        lanes = {(row['gate'], row['scope'], row['role']) for row in governed_rows(key, retry.registrations(opened))}
         status = reset_lane(reviews(opened, brief), key, lanes)
         state = retry.project(Path(opened['delivery_root']), key)
         subject = lane_subject(key, status, state)

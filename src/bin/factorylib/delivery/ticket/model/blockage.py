@@ -19,43 +19,42 @@ def bears_on_blockage(review, *, closure=False):
                 or review['next']['action'] == 'exhausted')
 
 
-# The objective actions that each start another producer dispatch on the objective's decision, or put the owner's
-# question, as a block does. Dispatch admission refuses such a dispatch until every earlier decision of the active
-# route is approved on its latest round (verify_predecessors).
-DISPATCHING = frozenset(('repair', 'narrow', 'continue', 'replace', 'upgrade', 'retain', 'implement', 'ask'))
-
-
-def awaited_review(objective, reviews, order):
+def awaited_review(objective, reviews, route):
     """The pending review an objective waits on before it can dispatch again, or None (#185).
 
-    Every action of the objective dispatches on its decision, and its budget holds no attempt: admission refuses that
-    dispatch while an earlier decision of the active route is not approved on its latest round. The objective then
-    waits on the review of the earliest such decision. reviews: one status per decision whose latest review round is
-    not approved. order: the active route's decisions in order (GateRound's gate_sequence), or None when it cannot be
-    established yet; nothing waits then. A label alone never says an objective can run.
+    An objective whose every next action starts another producer dispatch, or asks the owner instead (dispatches, as
+    objective_decision decides it), and whose budget holds no attempt, can run only once dispatch admission admits it.
+    Admission requires each decision before the objective's own on the active route approved on its latest round.
+    The objective waits on the first of them that is not: on its review, when its latest round is a review round.
+
+    reviews: one status per decision whose latest round is a review round that is not approved. route: prefixes, for
+    each decision, the decisions before it (GateRound's production_prefix), and reviewed, the decisions whose latest
+    round is a review round; None when the route cannot be read. Nothing waits then, nor on a decision whose latest
+    round is a producer round: its producer comes first.
     """
-    actions = objective['actions']
-    if (not order or objective['canBlock'] or not actions or not set(actions) <= DISPATCHING
+    if (not route or objective['canBlock'] or not objective.get('dispatches')
             or (objective.get('retry') or {}).get('held')):
         return None
-    key = objective['gate'], objective['scope']
-    if key not in order:
-        return None
     pending = {(review['gate'], review['scope']): review for review in reviews}
-    return next((pending[earlier] for earlier in order[:order.index(key)] if earlier in pending), None)
+    for decision in route['prefixes'].get((objective['gate'], objective['scope'])) or ():
+        if decision in pending:
+            return pending[decision]
+        if decision not in route['reviewed']:
+            return None
+    return None
 
 
-def waiting_objectives(objectives, reviews, order):
+def waiting_objectives(objectives, reviews, route):
     """The objectives with waitsFor: the decision each waits on (awaited_review), or None. objective inspect reports
     it, and blockage_rows decides by the same answer."""
-    return [dict(objective, waitsFor=_decision(awaited_review(objective, reviews, order))) for objective in objectives]
+    return [dict(objective, waitsFor=_decision(awaited_review(objective, reviews, route))) for objective in objectives]
 
 
 def _decision(review):
     return review and {key: review[key] for key in ('gate', 'scope', 'round')}
 
 
-def blockage_rows(objectives, reviews, *, closure=False, order=None):
+def blockage_rows(objectives, reviews, *, closure=False, route=None):
     """Every objective and deciding review, with its next action and whether it permits blocking the ticket.
 
     An objective whose only action is review waits for a review: the review's own row decides it. One that waits on
@@ -73,7 +72,7 @@ def blockage_rows(objectives, reviews, *, closure=False, order=None):
     for objective in objectives:
         if objective['actions'] == ['review'] and not objective['canBlock']:
             continue
-        awaited = awaited_review(objective, reviews, order)
+        awaited = awaited_review(objective, reviews, route)
         if awaited:
             rows.append(_waiting_row(objective['prerequisite'], awaited))
             continue
@@ -117,16 +116,16 @@ def _verification_row(prerequisite, verify):
                        f"{verify['reason']}", command=command)
 
 
-def check_blockable(objectives, holds, reviews, decision=None, *, closure=False, order=lambda: None):
+def check_blockable(objectives, holds, reviews, decision=None, *, closure=False, route=lambda: None):
     """Refuse to block the ticket unless every objective and pending review has reached a safe stop.
 
-    reviews() lists the review statuses (ADR-016), and order() the active route's decisions in order, or None. The
+    reviews() lists the review statuses (ADR-016), and route() what awaited_review reads of the active route. The
     refusal names every row that does not permit blocking, with its action; a block that rests on an escalation must
     name the missing decision.
     """
     if effects_unknown(holds):
         return  # ADR-005: a safe stop; the hold itself records why.
-    rows = blockage_rows(objectives, reviews(), closure=closure, order=order())
+    rows = blockage_rows(objectives, reviews(), closure=closure, route=route())
     held = [row for row in rows if not row['canBlock']]
     if held:
         code = 'review_recovery' if any(row['kind'] == 'review' for row in held) else 'recovery_required'

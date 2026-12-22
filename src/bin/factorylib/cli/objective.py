@@ -273,10 +273,10 @@ def review_routes(opened, brief):
 def require_blockable(opened, brief, decision=None, *, closure=False):
     """May the ticket be blocked? A closure report never requires a rejection's disposition (ADR-017)."""
     from ._review_status import reviews
-    from .gate import delivery_order
+    from .gate import delivery_route
     check_blockable(project(opened, brief), holds_at(Path(opened['delivery_root'])),
                     lambda: reviews(opened, brief), decision, closure=closure,
-                    order=lambda: delivery_order(opened, brief))
+                    route=lambda: delivery_route(opened, brief))
 
 
 def inspect(args):
@@ -293,10 +293,10 @@ def inspect(args):
             # A later BLOCKED report still supersedes the closure; require_blockable is unchanged.
             objectives = close_objectives(objectives)
         from ._review_status import recovery, reviews
-        from .gate import delivery_order
+        from .gate import delivery_route
         statuses = reviews(opened, brief)
         # #185: an objective that waits on an earlier decision's review names it, as block-ticket decides by it.
-        objectives = waiting_objectives(objectives, statuses, None if done else delivery_order(opened, brief))
+        objectives = waiting_objectives(objectives, statuses, None if done else delivery_route(opened, brief))
         return result({'closed': done, 'objectives': objectives, 'reviews': statuses,
                        'reviewRecovery': recovery(statuses)}, judgment_required=(
             'Verify actual progress, diagnose impediments, choose a safe distinct strategy or ask for a decision.',))

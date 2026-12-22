@@ -60,10 +60,13 @@ class ResetRequestTest(Refusal, unittest.TestCase):
     def test_one_exhausted_objective_is_renewed(self):
         target = dict(prerequisite='ac1', resetAvailable=True, gate='code',
                       retry=dict(round=1, totalStalls=4), attempts=[dict(assignment='fixer-4', attempt=4)])
-        self.assertIs(reset_target([dict(prerequisite='ac2'), target], 'ac1'), target)
-        self.refused('reset_held', reset_target, [target, target], 'ac1')
-        self.refused('reset_held', reset_target, [dict(target, resetAvailable=False)], 'ac1')
-        self.refused('reset_held', reset_target, [], 'ac1')
+        lanes = {('code', 'ticket', 'author'), ('code', 'ticket', 'fixer')}
+        self.assertIs(reset_target([dict(prerequisite='ac2'), target], 'ac1', lanes), target)
+        self.refused('reset_held', reset_target, [target, target], 'ac1', lanes)
+        self.refused('reset_held', reset_target, [dict(target, resetAvailable=False)], 'ac1', lanes)
+        self.refused('reset_held', reset_target, [], 'ac1', lanes)
+        # A key shared with a review lane before ADR-035: renewing the objective would renew the lane too (#185).
+        self.refused('reset_held', reset_target, [target], 'ac1', {*lanes, ('code', 'ticket', 'contextual-a')})
         self.assertEqual(list(reset_subject('ac1', target).items()), [
             ('prerequisite', 'ac1'), ('step', 'code'), ('assignment', 'fixer-4'), ('attempt', 4),
             ('round', 2), ('stalls', 4)])
@@ -86,26 +89,35 @@ class ResetRequestTest(Refusal, unittest.TestCase):
         state = dict(round=1, totalStalls=3, records=[item('stalled', 2), item('strategy', 3), item('stalled', 3)])
         self.assertEqual(lane_subject('ac1-review', status, state), dict(
             prerequisite='ac1-review', step='architecture/ticket contextual-a', assignment='fixer-3', attempt=3, round=2,
-            stalls=3, review=dict(round='round-05.md', binding='b' * 64), capability='unreachable'))
+            stalls=3, lane=dict(gate='architecture', scope='ticket', role='contextual-a'),
+            review=dict(round='round-05.md', binding='b' * 64), capability='unreachable'))
         exhausted = dict(status, next=dict(action='exhausted', lane=dict(lane, stop='exhausted')))
         self.assertNotIn('capability', lane_subject('ac1-review', exhausted, state))
 
     def test_a_reset_renews_a_lane_whose_capability_slot_cannot_be_spent_only_as_recorded(self):
         # #185: two stalls and a stalled strategy, no capability reservation: a continuing original reviewer cannot take
-        # one. Replay admits the reset only when its record says so, as the owner approved it.
+        # one. Replay admits the reset only when its record names the review lane and says so, as the owner approved
+        # it: not for an implementation objective, nor without the lane (Astra review of #186).
         spent = [item('stalled', 1), item('stalled', 2), item('strategy', 3, reason='New turn', expected='A verdict'),
                  item('prepared', 3, dispatch='d'), item('stalled', 3)]
         reset = dict(disposition='reset', round=2, objective_history=True, assignment='fixer-3', attempt=3)
         with self.assertRaises(Failure) as caught:
             budget([*spent, reset], lambda model: None)
         self.assertEqual(caught.exception.code, 'retry_invalid')
-        state = budget([*spent, dict(reset, capability='unreachable')], lambda model: None)
+        lane = dict(gate='architecture', scope='ticket', role='contextual-a')
+        for unproven in (dict(reset, capability='unreachable'), dict(reset, lane=lane),
+                         dict(reset, capability='unreachable', lane=dict(lane, role='fixer')),
+                         dict(reset, capability='unreachable', lane='contextual-a')):
+            with self.subTest(reset=unproven), self.assertRaises(Failure):
+                budget([*spent, unproven], lambda model: None)
+        reset = dict(reset, capability='unreachable', lane=lane)
+        state = budget([*spent, reset], lambda model: None)
         self.assertEqual((state['round'], state['haltEquivalent'], state['totalStalls'], state['historicalStrategies']),
                          (2, False, 3, 1))
         # Not before the strategy is spent, nor while an attempt is pending.
         for records in (spent[:2], spent[:4]):
             with self.subTest(records=len(records)), self.assertRaises(Failure):
-                budget([*records, dict(reset, capability='unreachable')], lambda model: None)
+                budget([*records, reset], lambda model: None)
 
     def test_a_request_goes_stale_when_any_bound_state_changes(self):
         check_reset_fresh(dict(a=1, b=2, reason='r'), dict(a=1, b=2))
@@ -125,14 +137,18 @@ class ResetEventTest(Refusal, unittest.TestCase):
                          ['prerequisite', 'assignment', 'attempt', 'round', 'blocked_outcome_sha256'])
         check_reset_event(event, self.request, 'c' * 64, '/run')
 
-    def test_a_lane_event_repeats_its_capability(self):
-        # #185: the capability a lane's reset records is the request's, neither dropped nor added.
-        request = dict(self.request, capability='unreachable')
+    def test_a_lane_event_repeats_its_lane_and_capability(self):
+        # #185: the lane and capability a lane's reset records are the request's, neither dropped, changed nor added.
+        lane = dict(gate='architecture', scope='ticket', role='contextual-a')
+        request = dict(self.request, capability='unreachable', lane=lane)
         event = reset_event(request, 9, KEY, self.approval)
-        self.assertEqual(event['capability'], 'unreachable')
+        self.assertEqual((event['capability'], event['lane']), ('unreachable', lane))
         check_reset_event(event, request, 'c' * 64, '/run')
-        without = {key: value for key, value in event.items() if key != 'capability'}
-        self.refused('retry_invalid', check_reset_event, without, request, 'c' * 64, '/run')
+        for key in ('capability', 'lane'):
+            without = {k: value for k, value in event.items() if k != key}
+            self.refused('retry_invalid', check_reset_event, without, request, 'c' * 64, '/run')
+        self.refused('retry_invalid', check_reset_event, dict(event, lane=dict(lane, role='fresh-b')), request,
+                     'c' * 64, '/run')
         self.refused('retry_invalid', check_reset_event, event, self.request, 'c' * 64, '/run')
 
     def test_an_event_that_differs_from_its_request_or_ledger_is_invalid(self):

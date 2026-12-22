@@ -37,8 +37,10 @@ def budget(records, configured_model):
         halted = (stalls if legacy else round_stalls) >= STALL_LIMIT
         if disposition == "reset":
             # A review lane whose capability slot cannot reach its continuing original reviewer is exhausted once its
-            # strategy is spent: its reset records so, as the owner approved it (#185).
-            spent = upgrades or item.get("capability") == "unreachable"
+            # strategy is spent: its reset names the lane and records so, as the owner approved it (#185).
+            lane = item.get("lane")
+            spent = upgrades or (item.get("capability") == "unreachable" and isinstance(lane, dict)
+                                 and lane.get("role") in REVIEW_LANES)
             if not (halted and spent and strategies and not pending and item.get("round") == current + 1):
                 raise Failure("retry_invalid", "A reset must follow a settled exhausted round")
             current += 1

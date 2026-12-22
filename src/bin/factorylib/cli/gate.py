@@ -9,8 +9,8 @@ from ..delivery.gate import (
     active_route, affected_keys, check_active_path, check_brief_pin, check_correctable,
     check_correction_complete, check_history_settled, check_lane_may_proceed, check_predecessor_approvals,
     check_renewable, check_review_ready, check_round_record, current_target, frozen_keys, gate_sequence,
-    matches_baseline, path_mode, read_round, renewal_start, renewed, review_preflight, sequence_prefix,
-    slice_predecessor, superseded_decisions, verify_sequence,
+    matches_baseline, path_mode, production_prefix, read_round, renewal_start, renewed, review_preflight,
+    sequence_prefix, slice_predecessor, superseded_decisions, verify_sequence,
 )
 from ..delivery.ticket import read_brief
 from ..runtime import revision as commit_revision
@@ -71,12 +71,13 @@ def sequence(latest, mode, target, verified, staged=False, docs=False):
     return gate_sequence(latest, mode, target, staged, docs, plan)
 
 
-def delivery_order(opened, brief):
-    """The active route's decisions in order (GateRound's gate_sequence), or None when it cannot be established yet.
+def delivery_route(opened, brief):
+    """What awaited_review reads of the active route (#185), or None without one: prefixes, for each decision with a
+    round, the decisions its producer's dispatch requires approved first (GateRound's production_prefix), and
+    reviewed, the decisions whose latest round is a review round.
 
-    It orders decisions and approves none, so it reads the brief's latest rounds without verifying them: a staged
-    route's slices come from its plan's latest review round, approved or not. Waiting on the plan orders every slice
-    after it either way (#185).
+    Ordering approves nothing, so it reads the brief's latest rounds without verifying them: a staged route's slices
+    come from its plan's latest review round. A decision off the route has no prefix.
     """
     if not brief.get('routes'):
         return None
@@ -86,22 +87,26 @@ def delivery_order(opened, brief):
         fields = writer_ledger(link, root, opened['record'])
         latest[fields['gate'], fields['scope']] = fields
     active = brief['routes'][-1]
+    plans = {}
 
     def plan(key):
-        try:
-            inspection = retained_inputs(latest[key], root)
-        except (Failure, OSError, ValueError) as exc:
-            fail(f'The staged plan cannot be read: {exc}')
-        if inspection is None:
+        if key not in plans:
+            try:
+                plans[key] = retained_inputs(latest[key], root)
+            except (Failure, OSError, ValueError) as exc:
+                fail(f'The staged plan cannot be read: {exc}')
+        if plans[key] is None:
             fail('The staged plan has no review round yet')
-        return {'inspection': inspection}
-    try:
-        return gate_sequence(latest, 'checklist' if active['checklist'] else active['mode'], None, active['staged'],
-                             active['docs_required'], plan)
-    except Failure as exc:
-        if exc.code != 'invalid_gate':
-            raise
-        return None
+        return {'inspection': plans[key]}
+    prefixes = {}
+    for key in latest:
+        try:
+            prefixes[key] = production_prefix(latest, 'checklist' if active['checklist'] else active['mode'], key,
+                                              active['staged'], active['docs_required'], plan)
+        except Failure as exc:
+            if exc.code != 'invalid_gate':
+                raise
+    return dict(prefixes=prefixes, reviewed=frozenset(key for key, fields in latest.items() if 'manifest' in fields))
 
 
 def _test_approval(opened, key, renewals):

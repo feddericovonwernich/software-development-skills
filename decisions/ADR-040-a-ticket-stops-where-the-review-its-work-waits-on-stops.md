@@ -12,9 +12,9 @@ Amends [ADR-035](ADR-035-each-review-seat-has-its-own-retry-budget.md): an exhau
 
 ## Context
 
-In a full delivery, the architecture decision was renewed on a changed binding (#185). Fresh Reviewer B approved it. Contextual Reviewer A had to continue its live original, but its lane had spent its strategy, and its capability slot cannot reach a continuation (ADR-035). The review status handed the lane to the owner: `exhausted`, `canBlock`.
+In a full staged delivery, contextual Reviewer A stalled twice on the architecture decision, then approved on its strategy reservation (#185). The decision was later renewed on a changed binding. Fresh Reviewer B approved the new round. A had to continue its live original, but its lane had spent its strategy, and its capability slot cannot reach a continuation (ADR-035). The review status handed the lane to the owner: `exhausted`, `canBlock`.
 
-A test fixer downstream had one settled `NO_PROGRESS`, so its budget offered repair, narrow, continue, replace and ask. Its next dispatch needs the renewed architecture decision approved first, and dispatch admission refuses it until then (`verify_predecessors`). `block-ticket` read only the fixer's retry actions, and refused the handoff with `recovery_required`. Three answers disagreed: `objective inspect` offered the fixer's actions, admission refused them, and the handoff counted them as runnable work. Nothing could move.
+A test producer downstream had one settled `NO_PROGRESS`, so its budget offered repair, narrow, continue, replace and ask. Its next dispatch needs the renewed architecture decision approved first. Dispatch admission refuses it until then: `production_inputs` names the decisions a producer round consumes, and `verify` checks the active gate sequence up to the last of them. `block-ticket` read only the producer's retry actions, and refused the handoff with `recovery_required`. Three answers disagreed: `objective inspect` offered the producer's actions, admission refused them, and the handoff counted them as runnable work. Nothing could move.
 
 Had the ticket been blocked, the owner still had no supported action. The owner-approved reset renewed only implementation objectives. It also requires an upgrade in the round, which a lane whose capability slot cannot reach its continuing original never spends.
 
@@ -22,34 +22,39 @@ Options considered:
 
 - **A: Report the deadlock and let the owner end the run.** It changes the pin, and it loses the approved work and the healthy reviewer.
 - **B: Let `block-ticket` skip every objective while a review is at the owner's stop.** Independent work could still run, and the block would hide it.
-- **C: An objective whose next dispatch waits on an earlier decision follows that decision's review; and the owner-approved reset covers the review lane the review stops on.**
+- **C: An objective whose next dispatch admission refuses until an earlier decision is approved follows that decision's review; and the owner-approved reset covers the review lane the review stops on.**
 
 ## Decision
 
 **C.**
 
-- **Which objective waits is TicketDelivery's answer (`awaited_review`, `delivery/ticket/model/blockage.py`).** An objective waits on the earliest decision of the active route, before its own, whose latest review round is not approved, when two conditions hold:
-  - every action it offers starts another dispatch (repair, narrow, continue, replace, upgrade, retain, implement), or asks the owner;
-  - its budget holds no attempt.
-
-  The order is GateRound's `gate_sequence`. `cli/gate.delivery_order` reads it from the brief's latest rounds without verifying them, because ordering approves nothing. When the order cannot be established, as on a staged route whose plan has no review round yet, nothing waits.
+- **Which objective waits is TicketDelivery's answer (`awaited_review`, `delivery/ticket/model/blockage.py`).** It asks the owners of the facts it composes:
+  - **The objective's actions (`objective_decision`).** `dispatches` says whether every next action starts another producer dispatch, or asks the owner instead. The repair of an unsettled impediment does not: the coordinator repairs and settles it first, and admission does not refuse that.
+  - **The decisions admission requires approved first (GateRound's `production_prefix`).** These are the decisions before the objective's own on the active gate sequence. `tests/decisions/test_production_prefix_decision.py` pins them to what `production_inputs` and `verify` check, for every producer decision of a whole-ticket and a staged route. On a staged route whose plan cannot order the slices yet, architecture and the plan are the decisions known to come first.
+  - **The latest round of each decision.** `cli/gate.delivery_route` reads the brief's latest rounds without verifying them, because ordering approves nothing.
+- **The rule.** An objective that dispatches, and whose budget holds no attempt, waits on the first decision of its prefix that is not approved on its latest round:
+  - when that round is a review round, it waits on that review;
+  - when it is a producer round, nothing waits: that decision's producer comes first, and the objective's own actions still hold the ticket.
 - **A waiting objective stops where that review stops.** `blockage_rows` gives it the review's `next`: actor, whether it permits blocking, reason and command. A review at the owner's stop permits a decision-bound block. A review still in progress refuses it, as `waits for GATE/SCOPE`.
-- **`objective inspect` reports the same answer** as each objective's `waitsFor = {gate, scope, round}`, beside the retry actions it will offer afterwards. Admission is unchanged: it already refuses the dispatch.
-- **GateRound's status names the lane it hands to the owner.** `lane_stop` decides: `exhausted`, or `unreachable` when the strategy is spent and the capability slot cannot reach the continuing original. The `exhausted` step carries `lane = {role, prerequisite, stop}` and `resetAction: request_reset`.
-- **The owner-approved reset renews such a lane** (`retry reset-request`, `retry reset-apply`). It works as for an objective, after the decision-bound `BLOCKED` handoff, with the owner's answer in the owner's session.
-  - It renews only the lane the review stops on (`reset_lane`), and only under a prerequisite that governs no other lane.
-  - The request binds the review round and binding instead of a product baseline.
-  - For an `unreachable` lane, the request and its reset record carry `capability: unreachable`. Replay then admits the reset without a spent upgrade. Without that record, replay requires the upgrade as before.
+- **`objective inspect` reports the same answer** as each objective's `waitsFor = {gate, scope, round}`, beside the retry actions it will offer afterwards. Admission is unchanged.
+- **GateRound's status names the lane it hands to the owner.** `lane_stop` decides: `exhausted`, or `unreachable` when the strategy is spent and the capability slot cannot reach the continuing original. The `exhausted` step carries `lane = {role, prerequisite, stop}` and `resetAction: request_reset`. It does not for a decision the active route no longer has, since that lane is never dispatched again (`onRoute`, by Assignment's `require_on_route`).
+- **The owner-approved reset renews such a lane** (`retry reset-request`, `retry reset-apply`). As for an objective, it requires the accepted `BLOCKED` handoff, reconciled writers, and the owner's approval of the native form in the owner's session. The owner's approval authorizes the reset; the handoff's decision does not.
+  - It renews only the lane the review stops on (`reset_lane`), and only under a prerequisite that governs no other lane. Neither an objective's nor a lane's reset renews a prerequisite shared with a review lane before ADR-035.
+  - The request names the lane, and binds the review round and binding instead of a product baseline.
+  - For an `unreachable` lane, the request and its reset record carry `capability: unreachable`. Replay then admits the reset without a spent upgrade, but only when the record names a review lane. Without that record, replay requires the upgrade as before.
 
 ## Consequences
 
-- When all remaining work waits on a review at the owner's stop, the ticket can be blocked with the decision. Work on that decision, or before it, still holds the ticket, and so do attempts still to settle or reconcile.
+- When all remaining work waits on a review at the owner's stop, the ticket can be blocked with the decision. These still hold the ticket:
+  - work on that decision or an earlier one;
+  - an impediment still to repair and settle;
+  - attempts still to settle or reconcile.
 - The owner can renew a review lane on the same pin, without the following:
   - terminating the live original reviewer;
   - rewriting history: the reset is appended, and its totals keep the earlier stalls and strategy;
   - changing the lane's prerequisite;
   - setting aside the other lane's accepted verdict.
 
-  After the ticket resumes, Reviewer A continues its original on the renewed budget.
+  After the ticket resumes, Reviewer A continues its original on the renewed budget. Once it approves, admission admits the dispatch it refused, and nothing waits.
 - A review prerequisite shared with another lane before ADR-035 cannot be renewed this way: renewing it would renew the other lanes too.
-- An objective waiting on a decision whose round has no review yet (a producer round) does not wait under this rule: its own actions still hold the ticket.
+- Admission keeps its own composition (`production_inputs`, `verify`). The waiting rule asks GateRound's `production_prefix`, and the decision test keeps the two answers equal. Each divergence found in review makes admission refuse while nothing waits, so the ticket holds rather than stops.

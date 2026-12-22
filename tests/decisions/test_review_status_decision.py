@@ -109,6 +109,10 @@ class ReviewStatusModelTest(unittest.TestCase):
         # #185: the owner may renew that lane's budget, and the step names it.
         self.assertEqual((status['next']['resetAction'], status['next']['lane']),
                          ('request_reset', dict(role='contextual-a', prerequisite='slice-01-review-a', stop='exhausted')))
+        # Not a lane whose decision the active route no longer has: it is never dispatched again (Astra review of #186).
+        off = review_status(self.facts(exhausted, onRoute=False))['next']
+        self.assertEqual((off['action'], off['canBlock']), ('exhausted', True))
+        self.assertFalse({'resetAction', 'lane'} & off.keys())
         unknown = dict(exhausted=False, haltEquivalent=False, held=True, unknown=True, actions=['hold'])
         self.assertEqual(review_status(self.facts(unknown, 'fresh-b'))['next']['action'], 'reconcile')
         self.assertEqual(review_status(self.facts())['next']['action'], 'prepare')

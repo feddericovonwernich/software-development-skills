@@ -181,6 +181,32 @@ def sequence_prefix(keys, target):
     return keys[:keys.index(target)]
 
 
+# On a staged route these come first, and the plan orders every decision after them.
+_STAGED_HEAD = [('architecture', 'ticket'), ('tests', 'plan')]
+
+
+def production_prefix(latest, mode, target, staged=False, docs=False, plan=None):
+    """The decisions before target on the active route, in order: dispatching its producer requires each approved on
+    its latest round (production_inputs and verify; #185). invalid_gate when target is not on the route.
+
+    On a staged route architecture and the plan come first. When plan(key) cannot order the slices yet, those two are
+    the decisions known to precede a slice, the cumulative review and documentation: the prefix is that head.
+    """
+    if not staged or mode != 'full':
+        return sequence_prefix(gate_sequence(latest, mode, target, staged, docs, plan), target)
+    if target in _STAGED_HEAD:
+        return _STAGED_HEAD[:_STAGED_HEAD.index(target)]
+    try:
+        keys = gate_sequence(latest, mode, target, staged, docs, plan)
+    except Failure as exc:
+        ordered = target[1].startswith('slice-') or target == ('code', 'cumulative') or (
+            docs and target == ('documentation', 'ticket'))
+        if exc.code != 'invalid_gate' or not ordered:
+            raise
+        return list(_STAGED_HEAD)
+    return sequence_prefix(keys, target)
+
+
 def check_predecessor_approvals(fields, previous):
     """Refuse a review not bound to its predecessor's current accepted inputs."""
     if fields['prerequisites'].get(previous['path']) != accepted_inputs(previous):

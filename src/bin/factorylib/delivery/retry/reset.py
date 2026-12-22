@@ -2,6 +2,7 @@
 import re
 
 from ...core import Failure
+from ..assignment import REVIEW_LANES
 
 
 RESET_BINDING = ('prerequisite', 'assignment', 'attempt', 'round', 'blocked_outcome_sha256')
@@ -19,10 +20,14 @@ def check_request_digest(digest, key):
         raise Failure('reset_invalid', 'Retry request changed')
 
 
+# What a reset of a review lane also binds (#185): the lane, and capability when its capability slot cannot reach its
+# continuing original reviewer.
+LANE_BINDING = ('lane', 'capability')
+
+
 def reset_binding(data):
-    """The fields of a reset request that its reset record must repeat: also capability, for a review lane whose
-    capability slot cannot reach its continuing original reviewer (#185)."""
-    return {key: data[key] for key in (*RESET_BINDING, 'capability') if key in RESET_BINDING or key in data}
+    """The fields of a reset request that its reset record must repeat."""
+    return {key: data[key] for key in (*RESET_BINDING, *LANE_BINDING) if key in RESET_BINDING or key in data}
 
 
 def check_reset_event(event, request, ledger, delivery_root):
@@ -30,7 +35,7 @@ def check_reset_event(event, request, ledger, delivery_root):
     approval = event.get('approval')
     if (request['ledger'] != ledger or request['delivery_root'] != delivery_root
             or any(event.get(k) != v for k, v in reset_binding(request).items())
-            or event.get('capability') != request.get('capability')
+            or any(event.get(k) != request.get(k) for k in LANE_BINDING)
             or not isinstance(approval, dict) or approval.get('session') != request['session']
             or not approval.get('call') or not re.fullmatch('[a-f0-9]{64}', str(approval.get('result')))):
         raise Failure('retry_invalid', 'Reset does not match its request and prior ledger')
@@ -66,10 +71,12 @@ def check_reset_handoff(entry):
 _HELD = 'Only a single demonstrated exhausted implementation objective or review lane may be renewed'
 
 
-def reset_target(objectives, key):
-    """The one objective of prerequisite key that a reset may renew."""
+def reset_target(objectives, key, lanes):
+    """The one objective of prerequisite key that a reset may renew. lanes: the (gate, scope, role) lanes key governs;
+    a prerequisite shared with a review lane before ADR-035 is not renewed, since that would renew the lane too."""
     matches = [o for o in objectives if o['prerequisite'] == key]
-    if len(matches) != 1 or not matches[0].get('resetAvailable'):
+    if (len(matches) != 1 or not matches[0].get('resetAvailable')
+            or any(role in REVIEW_LANES for _, _, role in lanes)):
         raise Failure('reset_held', _HELD)
     return matches[0]
 
@@ -93,7 +100,8 @@ def lane_subject(key, status, state):
         raise Failure('reset_held', _HELD)
     subject = dict(prerequisite=key, step=f"{status['gate']}/{status['scope']} {lane['role']}",
                    assignment=last['assignment'], attempt=last['attempt'], round=state['round'] + 1,
-                   stalls=state['totalStalls'], review=dict(round=status['round'], binding=status['binding']))
+                   stalls=state['totalStalls'], lane=dict(gate=status['gate'], scope=status['scope'], role=lane['role']),
+                   review=dict(round=status['round'], binding=status['binding']))
     if lane['stop'] == 'unreachable':
         subject['capability'] = 'unreachable'
     return subject

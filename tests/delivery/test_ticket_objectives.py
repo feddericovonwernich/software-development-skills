@@ -255,7 +255,7 @@ class ObjectiveTest(unittest.TestCase):
         refuses(self, 'recovery_required', block, [dict(canBlock=False, actions=['repair'], prerequisite='p')], [], lambda: [])
         block([dict(canBlock=False, actions=['review'])], [], lambda: [])
         self.assertEqual(model.close_objectives([dict(actions=['review'], canBlock=True, gate='code')]),
-                         [dict(actions=[], canBlock=False, gate='code')])
+                         [dict(actions=[], canBlock=False, dispatches=False, gate='code')])
 
 
 class SettlementTest(unittest.TestCase):
