@@ -129,6 +129,15 @@ def recorded_ownership(brief):
     return history, False
 
 
+def recorded_owners(brief):
+    """Every owner the brief records, its original one first; Failure('invalid_brief') for a malformed entry."""
+    history, _ = recorded_ownership(brief)
+    owners = [brief['owner'], *(entry.get('owner') if isinstance(entry, dict) else None for entry in history)]
+    if any(not isinstance(owner, str) or not owner.strip() for owner in owners):
+        raise Failure('invalid_brief', 'Invalid ownership or report history')
+    return owners
+
+
 def ownership_step(entry, attempt, boundary, reports, factory_run):
     """The attempt and report boundary of the next ownership entry, which must advance both in order."""
     if (not factory_run or not isinstance(entry, dict) or type(entry.get('attempt')) is not int

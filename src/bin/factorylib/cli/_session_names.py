@@ -5,20 +5,14 @@ import re
 
 from .._layout import layout
 from ..core import Failure
-from ..delivery.assignment import LANES, check_ledger_entry, owner_name, read_dispatch, session_name
+from ..delivery.assignment import (LANES, check_dispatch_identity, check_ledger_entry, owner_name, read_dispatch,
+                                   session_name)
 from ..delivery.gate import validate_history
-from ..delivery.ticket import read_brief, read_ticket_dispatch, recorded_ownership
+from ..delivery.ticket import read_brief, read_ticket_dispatch, recorded_owners
 from ._review_continuation import continuing_writer
 from ._ticket_dispatches import _dispatches
 from .handoff import writer_ledger
 from .round import layout_args
-
-
-def _name(value):
-    """A name a published dispatch records; a malformed one is refused like a malformed ledger entry."""
-    if isinstance(value, str) and value:
-        return value
-    raise Failure('invalid_round', 'Malformed writer history')
 
 
 def _published(path, read, key):
@@ -37,15 +31,24 @@ def _ticket_names(dispatches):
 
 def _taken(opened, brief, dispatches=None):
     """The names the delivery's records give sessions other than its workers: the ticket owners its brief records
-    (recorded_ownership) and, for a factory ticket, its dispatches' names (_ticket_names)."""
-    history, _ = recorded_ownership(brief)
-    owners = {brief['owner'], *(entry.get('owner') for entry in history if isinstance(entry, dict))}
+    (recorded_owners) and, for a factory ticket, its dispatches' names (_ticket_names)."""
     if dispatches is None:
         dispatches = _dispatches(opened['factory_run'], opened['run'], opened['ticket']) if opened.get('factory_run') else []
-    return {owner for owner in owners if isinstance(owner, str) and owner} | _ticket_names(dispatches)
+    return set(recorded_owners(brief)) | _ticket_names(dispatches)
 
 
-ATTEMPT = re.compile(r'attempt-([0-9]{2,6})')
+ATTEMPT = re.compile(r'attempt-([0-9]{1,6})')
+IDENTITY = ('record', 'gate', 'scope', 'round', 'role', 'attempt', 'assignment', 'writer')
+
+
+def _published_writer(path, pinned):
+    """The writer of the dispatch published at path, the layout's path for pinned's lane and attempt; a dispatch there
+    whose identity is malformed (check_dispatch_identity) or names another location is a damaged record, refused."""
+    fields = read_dispatch(path)[0]
+    check_dispatch_identity({key: fields.get(key) for key in IDENTITY})
+    if any(fields.get(key) != value for key, value in pinned.items()):
+        raise Failure('invalid_round', f'The dispatch at {path} does not belong to its round, lane and attempt')
+    return fields['writer']
 
 
 def _brief(path):
@@ -71,13 +74,13 @@ def _writers(brief, root, record):
             for path in sorted(lane.glob('attempt-*/dispatch.md')):
                 match = ATTEMPT.fullmatch(path.parent.name)
                 number = int(match.group(1)) if match else 0
-                if (number < 1 or path.parent.name != f'attempt-{number:02}' or path.parent.is_symlink()
-                        or path.is_symlink() or not path.is_file()):
-                    continue  # No attempt's layout path: never a published dispatch.
-                fields = read_dispatch(path)[0]
-                if (fields.get('record'), fields.get('role'), fields.get('attempt')) != (record, role, number):
-                    raise Failure('invalid_round', f'The dispatch at {path} does not belong to its lane and attempt')
-                found.append((ledger['gate'], ledger['scope'], role, _name(fields.get('writer'))))
+                expected = layout(*args, '--role', role, '--attempt', str(number)) if number else None
+                if (not expected or Path(expected['dispatch']) != path or path.parent.is_symlink() or path.is_symlink()
+                        or not path.is_file()):
+                    continue  # Not the layout's path for any attempt: never a published dispatch.
+                pinned = dict(record=record, gate=ledger['gate'], scope=ledger['scope'], round=ledger['round'], role=role,
+                              attempt=number, outcome=expected['outcome'])
+                found.append((ledger['gate'], ledger['scope'], role, _published_writer(path, pinned)))
     return found
 
 

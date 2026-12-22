@@ -147,17 +147,26 @@ class PreparedNameTest(rounds.RoundFixture):
             (lane / name).mkdir(parents=True)
             (lane / name / 'dispatch.md').write_text(text)
         self.assertEqual(self.prepare('author', 'author-1', 1)['writer'], 'dem-t-001-arch-author-1')
-        # One at an attempt's own path that names another lane or attempt is a damaged record, refused.
+        # At an attempt's own path, a dispatch that names another location, or a malformed identity, is a damaged
+        # record and refused; one that names its own location is an interrupted publication whose name is held.
+        round_fields = yaml.safe_load(self.round.read_text().split('---\n', 2)[1])
         (lane / 'attempt-03').mkdir()
-        (lane / 'attempt-03/dispatch.md').write_text(
-            f'---\nrecord: {self.record}\nrole: fixer\nattempt: 3\nwriter: dem-t-001-arch-author-2\n---\n')
-        self.prepare_refused('author', 'author-2', 2, 'invalid_round')
+        published = dict({key: round_fields[key] for key in ('record', 'gate', 'scope', 'round')}, role='author',
+                         attempt=3, assignment='author-3', writer='dem-t-001-arch-author-2',
+                         outcome=str(lane / 'attempt-03/outcome.md'))
+        for changes, violation in ((dict(role='fixer'), 'invalid_round'), (dict(round=2), 'invalid_round'),
+                                   (dict(attempt=True), 'invalid_dispatch'), (dict(writer=[]), 'invalid_dispatch')):
+            (lane / 'attempt-03/dispatch.md').write_text('---\n' + yaml.safe_dump({**published, **changes}) + '---\n')
+            self.prepare_refused('author', 'author-2', 2, violation)
+        (lane / 'attempt-03/dispatch.md').write_text('---\n' + yaml.safe_dump(published) + '---\n')
+        self.assertEqual(self.prepare('author', 'author-2', 2)['writer'], 'dem-t-001-arch-author-3')
 
     def test_a_malformed_brief_is_refused_before_names_are_gathered(self):
         brief = self.delivery / 'ticket-run.md'
         _, frontmatter, body = brief.read_text().split('---\n', 2)
         for key, value, violation in (('rounds', None, 'invalid_route'), ('rounds', 'round.md', 'invalid_route'),
-                                      ('ownership', 1, 'invalid_brief')):
+                                      ('ownership', 1, 'invalid_brief'),
+                                      ('ownership', [dict(owner=[], attempt=1, after_reports=0)], 'invalid_brief')):
             fields = yaml.safe_load(frontmatter)
             fields[key] = value
             brief.write_text('---\n' + yaml.safe_dump(fields) + '---\n' + body)

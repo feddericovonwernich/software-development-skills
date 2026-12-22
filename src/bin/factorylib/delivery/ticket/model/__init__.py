@@ -37,7 +37,7 @@ from .journal import (
 )
 from .ownership import (
     TICKET_DISPATCH, blocked_reconciliation, check_dispatch_refs, launch_claim, orchestrator,
-    ownership_step, recorded_ownership, require_active_ticket, require_assigned_closure, require_blocked_run,
+    ownership_step, recorded_owners, recorded_ownership, require_active_ticket, require_assigned_closure, require_blocked_run,
     require_completed_report, require_current_scope, require_dispatch_identity, require_dispatch_pin,
     require_distinct_replacement, require_done_ticket, require_markdown, require_matched_blocked,
     require_no_answer_binding, require_original_owner, require_owner_dispatch,
