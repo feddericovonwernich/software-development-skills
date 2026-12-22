@@ -13,11 +13,11 @@ export type ReviewParams = {
 type Restart = { restart_reason: 'pane_lost' | 'owner_approved' | 'retired'; restart_approval_digest?: string };
 type Predecessor = { restart_from: string; preceding_reservation_digest: string; host_start: string };
 type Hosted = { host_digest: string; session: string; settlement_digest?: string };
-type Reviewed = Hosted & { preceding_verdict_digest: string; settlement_digest: string; retirement_digest?: never };
+type Reviewed = Hosted & { preceding_verdict_digest: string; retirement_digest?: never };
 type Unstarted = { unstarted: true; host_digest?: never; session?: never; settlement_digest?: never };
 type Retired = (Hosted | Unstarted) & { retirement_digest: string; preceding_verdict_digest?: never };
 export type ReviewDecision = { name: string; token: string } & ({ action: 'start' } |
-  (Predecessor & (({ action: 'continue'; pane: string; session_file?: string; harness?: string } & Reviewed) |
+  (Predecessor & (({ action: 'continue'; pane: string; session_file?: string; harness?: string; settlement_digest: string } & Reviewed) |
     ({ action: 'replace' } & Restart & (Reviewed | Retired)))));
 type Assignment = ReviewParams & Partial<Restart> & { run: string; ticket: string; series: string; dispatch_digest: string;
   host_start: string; audit_digest?: string; restart_from?: string; preceding_assignment_id?: string; preceding_attempt?: string;
@@ -121,7 +121,7 @@ function checkPredecessor(root: string, previous: Reservation, a: Assignment) {
         !absent(p.verdict) || !absent(receiptPath(p.verdict))) {
       throw new Error('Contextual predecessor retirement or publication changed');
     }
-  } else if (!a.preceding_settlement_digest || sha(fileIn(root, p.verdict)) !== a.preceding_verdict_digest) {
+  } else if ((!a.preceding_settlement_digest && !a.restart_from) || sha(fileIn(root, p.verdict)) !== a.preceding_verdict_digest) {
     throw new Error('Contextual predecessor verdict changed');
   }
 }
@@ -198,7 +198,9 @@ export function reviewDecision(data: Record<string, unknown>, name: string): Rev
     } else if (data.unstarted !== undefined || typeof data.session !== 'string' || !id.test(data.session) ||
         !isDigest(data.host_digest)) incomplete();
     if (data.retirement_digest === undefined) {
-      if (!isDigest(data.preceding_verdict_digest) || !isDigest(data.settlement_digest)) incomplete();
+      // Only a replacement may follow a verdict whose turn was interrupted before its settlement (ADR-043).
+      if (!isDigest(data.preceding_verdict_digest) || (!isDigest(data.settlement_digest) &&
+          (data.action !== 'replace' || data.settlement_digest !== undefined))) incomplete();
     } else if (data.action !== 'replace' || !isDigest(data.retirement_digest) || data.preceding_verdict_digest !== undefined ||
         (data.settlement_digest !== undefined && !isDigest(data.settlement_digest))) incomplete();
     if (data.action === 'continue') {

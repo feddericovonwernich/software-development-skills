@@ -23,9 +23,11 @@ _LABEL = 'Confirm this historical reviewer is inactive'
 
 
 def _form(state, key):
+    lost = ('' if state['settlement_digest'] else '<p>The record that the previous reviewer finished its turn was lost: '
+            'its verdict is accepted, but nothing shows that the turn ended.</p>')
     return (f'<form><p>Reviewer request {key}</p><p>{escape(state["ticket"])} / {escape(state["run"])}: '
             f'{escape(state["previous_dispatch"])} → {escape(state["dispatch"])}</p>'
-            '<p>Only confirm if the previous reviewer cannot still write. This does not approve the candidate, '
+            f'{lost}<p>Only confirm if the previous reviewer cannot still write. This does not approve the candidate, '
             'reset retries, or authorize external effects.</p><fieldset><legend>Confirm inactivity?</legend>'
             '<label><input type="radio" name="review_inactive" value="deny" checked>Keep blocked</label>'
             f'<label><input type="radio" name="review_inactive" value="approve">{_LABEL}</label></fieldset></form>')

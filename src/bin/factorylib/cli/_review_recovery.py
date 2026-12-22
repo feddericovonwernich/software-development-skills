@@ -15,7 +15,8 @@ from ..delivery.gate import (
     check_contextual_dispatch, check_continuation, check_fresh_session, check_fresh_writer, check_launch,
     check_restart, check_restart_approval, check_retry_model, check_review_token, check_settlement, check_successor,
     contextual_route, expected_reservation, fingerprint, first_route, impossible_contextual,
-    ledger_facts, owner_approved, parse_contextual_record, series_decision, unstarted, valid_host,
+    ledger_facts, owner_approved, parse_contextual_record, replaces, series_decision, unsettled, unsettled_turn,
+    unstarted, valid_host,
 )
 from ..core import Failure
 from ..delivery.assignment import lane_seat, never_launched_settlement, read_dispatch
@@ -89,6 +90,10 @@ def observations(opened, view, history, *, approvals=None):
             refs = group['refs']
             status, pane = _runtime.locate(view, group['route'], refs, opened['worktree'])
             instance = _runtime.process(group['instance'])
+            # A reviewer already replaced was proven gone then: only the series' last one may still hold it (ADR-043).
+            turn = None if group['replaced'] else unsettled_turn(group['previous'], status, instance)
+            if turn:
+                raise Failure('review_held', turn)
             for dispatch in group['dispatches']:
                 workers[dispatch].update(runtime=status, pane=pane, session=refs, instance=instance)
     except (Failure, *_INVALID) as exc:
@@ -230,6 +235,8 @@ def series_facts(opened, target, entries, *, active=False, groups=None, approval
                         # The decision binds the host and its chain, not just its last turn.
                         approvals.update(accepted)
         if not previous or restarting:
+            if groups:
+                groups[-1]['replaced'] = True
             check_fresh_writer(item['writer'], names)
             names.add(item['writer'])
             accepted.clear()
@@ -247,9 +254,9 @@ def series_facts(opened, target, entries, *, active=False, groups=None, approval
                 sessions.add(host['session'])
                 route = host['pane']
                 if groups is not None:
-                    groups.append(dict(instance=host['instance'], refs=refs, dispatches=[]))
+                    groups.append(dict(instance=host['instance'], refs=refs, dispatches=[], replaced=False))
         else:
-            check_continuation(item, host, fields, ordinal, prior_key)
+            check_continuation(item, host, fields, ordinal, prior_key, previous)
         expected['host_start'] = str(start)
         if assignment != expected:
             raise Failure('review_held', 'Contextual reservation differs from the registered assignment or predecessor')
@@ -285,13 +292,19 @@ def series_facts(opened, target, entries, *, active=False, groups=None, approval
             verdict = None
         else:
             raise Failure('review_held', 'Accept the verdict or reconcile the unpublished contextual assignment')
-        if verdict or os.path.lexists(settled):
+        # An accepted verdict whose turn was interrupted before its settlement has none: the route decides (ADR-043).
+        if os.path.lexists(settled):
             receipt, previous['settlement_digest'] = _original(settled)
             check_settlement(receipt, host, assignment, verdict, reservation, host_digest)
+        if groups is not None and host is not None:
+            groups[-1]['previous'] = previous
         ordinal = fields['round'], item['attempt']
         prior_key = item['assignment'], item['attempt']
         prior_binding = fields['binding']
         path = following
+    if groups and unsettled(previous) and os.path.lexists(path) and replaces(_original(path)[0], previous):
+        # Its replacement is reserved but not accepted yet, so it is not in this history.
+        groups[-1]['replaced'] = True
     if groups is not None or target['dispatch'] is None and previous is None:
         return None
     return dict(previous=previous, names=names, accepted=accepted, host=host, route=route, refs=refs, start=start,

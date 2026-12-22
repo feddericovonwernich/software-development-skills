@@ -54,8 +54,27 @@ class ContextualSeriesTest(FailureCase):
         self.refuses('review_held', gate.check_review_token, 'x')
         self.refuses('review_held', gate.check_fresh_writer, 'w', {'w'})
         self.refuses('review_held', gate.check_fresh_session, 's', {'s'})
-        gate.check_continuation(item, host(), fields, (1, 1), ('a', 1))
-        self.refuses('review_held', gate.check_continuation, item, host(), fields, (2, 1), ('a', 1))
+        settled = {'preceding_verdict_digest': A, 'settlement_digest': B}
+        gate.check_continuation(item, host(), fields, (1, 1), ('a', 1), settled)
+        self.refuses('review_held', gate.check_continuation, item, host(), fields, (2, 1), ('a', 1), settled)
+        self.refuses('review_held', gate.check_continuation, item, host(), fields, (1, 1), ('a', 1),
+                     {'preceding_verdict_digest': A})
+
+    def test_an_accepted_verdict_without_its_settlement(self):
+        # ADR-043: only proof that the reviewer is gone replaces it; a session that may run holds the series.
+        lost, settled = {'preceding_verdict_digest': A}, {'preceding_verdict_digest': A, 'settlement_digest': B}
+        for runtime, instance in (('missing', 'gone'), ('missing', 'different_boot')):
+            route = gate.contextual_route(lost, 'released', runtime, instance)
+            self.assertEqual((route['action'], route['restart_reason']), ('replace', 'pane_lost'))
+        self.assertEqual(gate.contextual_route(lost, 'legacy_unknown', 'missing', 'different_boot')['action'],
+                         'request_decision')
+        self.assertEqual(gate.contextual_route(lost, 'held', 'working', 'live')['action'], 'wait')
+        for authority, runtime, instance in (('released', 'settled', 'live'), ('held', 'missing', 'live'),
+                                             ('held', 'unknown', 'different_boot'), ('held', 'missing', 'unknown')):
+            route = gate.contextual_route(lost, authority, runtime, instance)
+            self.assertEqual((route['action'], 'turn is not settled' in route['reason']), ('hold', True))
+        self.assertEqual(gate.contextual_route(settled, 'released', 'settled', 'live')['action'], 'continue')
+        self.assertIsNone(gate.unsettled_turn({'retirement_digest': A}, 'unknown', None))
 
     def test_series_decisions(self):
         self.assertEqual(gate.first_route(), dict(action='start', writer='fresh', used_writers=[],

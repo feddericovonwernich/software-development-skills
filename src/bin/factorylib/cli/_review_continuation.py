@@ -4,7 +4,7 @@ from pathlib import Path
 
 from ..core import Failure
 from ..delivery.assignment import lane_seat
-from ..delivery.gate import impossible_contextual
+from ..delivery.gate import impossible_contextual, unsettled
 from ._review_recovery import _INVALID, _assignments, _facts, series_facts
 from .retry import project as retry_state, reserved_model
 
@@ -51,10 +51,10 @@ def original_continues(opened, brief, gate, scope):
 def _continuing(opened, brief, gate, scope):
     """The (gate, scope) series' ledger facts while its original continues, else None (ADR-035). Only an original
     GateRound's ledger finds continuable can (impossible_contextual): a retired or never-started one never does, whatever
-    its runtime shows. A series whose
-    ledger cannot be walked raises review_held: preparation refuses it too (admit_preparation). One held only by its
-    original's runtime is walked: preparation admits it and review resolve holds the dispatch, so the original may
-    still continue."""
+    its runtime shows. A series whose ledger cannot be walked raises review_held: preparation refuses it too
+    (admit_preparation). One held only by its original's runtime is walked: preparation admits it and review resolve
+    holds the dispatch, so the original may still continue. While the original's turn is not settled, whether it will be continued or replaced is unknown, so
+    no writer is safe to name: that raises review_held too (ADR-043)."""
     from ._review_recovery import _decide
     target = dict(run=opened['run'], ticket=opened['ticket'], gate=gate, scope=scope, round=float('inf'),
                   attempt=float('inf'), dispatch=None)
@@ -64,8 +64,12 @@ def _continuing(opened, brief, gate, scope):
     try:
         route = _decide(opened, dict(target, active=False), facts)
     except (Failure, *_INVALID):
-        return facts
-    return facts if route['action'] in ('continue', 'wait', 'hold') else None
+        route = dict(action='hold', reason='The original reviewer cannot be observed')
+    if route['action'] not in ('continue', 'wait', 'hold'):
+        return None
+    if unsettled(facts['previous']):
+        raise Failure('review_held', f"Reconcile the contextual series before continuing it: {route['reason']}")
+    return facts
 
 
 def continuing_assignment(opened, brief, gate, scope):
