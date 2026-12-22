@@ -106,11 +106,54 @@ class InterruptedSettlementTest(ReviewFixture):
             self.assertIn('strategyHeld', budget)
             self.assertNotIn('narrow', budget['actions'])
             self.factory(*strategy, status=1, violation='review_held')
+            self._reserve_a(1, status=1, violation='review_held')
         self.process.communicate(timeout=5)
         self.observe(self.producer)
         self.assertNotIn('strategyHeld', self.factory('retry', 'inspect', self.record, 'review'))
         self.factory(*strategy)
         self.successor('--prerequisite', 'review')
+        self.resolve('replace')
+
+    def next_step(self):
+        """The status's next action, and its command as one line."""
+        step = self._status()['next']
+        return step, ' '.join(str(part) for part in step['command'] or [])
+
+    def test_the_status_never_offers_a_preparation_that_is_refused(self):
+        self.predecessor(live=True)
+        raw = self.settled.read_bytes()
+        self.settled.unlink()
+        self._successor_round()
+        for reviewer in (self.reviewer, dict(self.reviewer, agent_status='working')):
+            with self.subTest(status=reviewer['agent_status']):
+                self.observe(self.producer, reviewer)
+                self.successor(status=1, violation='review_held')
+                step, command = self.next_step()
+                self.assertEqual(step['action'], 'prepare')
+                self.assertIn(' fresh-b ', command)
+                self.assertIn('contextual-a waits', step['reason'])
+        self.observe(self.producer, self.reviewer)
+        self.settled.write_bytes(raw)
+        self.assertIn(' contextual-a ', self.next_step()[1])
+        self.successor()
+
+    def test_a_disputed_rejection_waits_for_the_unsettled_reviewer(self):
+        self.predecessor(live=True)
+        self.settled.unlink()
+        self.publish(self.review, 'fresh-b', self.evidence)
+        self.factory('review', 'dispose', self.review, '--assignment', 'review-first', '--attempt', '1',
+                     '--disposition', 'disputed_timing', '--reason', 'Belongs to the code gate', '--finding', 'F1')
+        self.new_review = self.review
+        for reviewer in (self.reviewer, dict(self.reviewer, agent_status='working')):
+            self.observe(self.producer, reviewer)
+            self.successor(attempt='2', status=1, violation='review_held')
+            self.assertEqual(self.next_step()[0]['action'], 'reconcile')
+        self.process.communicate(timeout=5)
+        self.observe(self.producer)
+        step, command = self.next_step()
+        self.assertEqual(step['action'], 'rereview')
+        self.assertIn(' contextual-a ', command)
+        self.successor(attempt='2')
         self.resolve('replace')
 
     def test_a_reviewer_retired_after_publishing_is_replaced(self):

@@ -9,7 +9,7 @@ from ..delivery.gate import (
 )
 from ..delivery.assignment import REVIEW_SEATS, require_on_route
 from ..delivery.retry import governed_rows, reset_scope, review_resolution
-from ..delivery.ticket import effects_unknown
+from ..delivery.ticket import effects_unknown, read_brief
 from .handoff import _validate, retained_inputs, writer_ledger
 from .hold import holds_at
 
@@ -60,13 +60,13 @@ def _prerequisite(ledgers, roles=REVIEWERS):
     return (_latest(ledgers, roles) or {}).get('prerequisite')
 
 
-def _retry(opened, root, prerequisite, lane=None, link=None, accepted=()):
+def _retry(opened, root, prerequisite, lane=None, link=None, accepted=(), *, idle=False):
     """The budget's state; for a review lane's own budget, with the capability step only where it can reach the lane's
     next dispatch (ADR-035): reservable is False for a continuing original, None while its series is held. A pending
     attempt that no dispatch of link will spend is reported (staleAttempt): one prepared in another round, settled
     before this round's next dispatch (round: its round file), or one whose dispatch is already settled or accepted
-    (accepted: link's accepted dispatch paths), recorded (round: None). seriesHeld: why a halted contextual lane's
-    series cannot be walked, until reconciled."""
+    (accepted: link's accepted dispatch paths), recorded (round: None). seriesHeld: why preparation refuses the next
+    dispatch of a contextual lane that is halted, or idle on the round, until its series is reconciled."""
     from . import retry
     if not prerequisite:
         return None
@@ -80,15 +80,15 @@ def _retry(opened, root, prerequisite, lane=None, link=None, accepted=()):
     elif link and pending and (pending in accepted or os.path.lexists(pending + '.settled.md')):
         facts['staleAttempt'] = dict(dispatch=pending, round=None, assignment=state['pending'].get('assignment'),
                                      attempt=state['pending'].get('attempt'))
-    if lane and lane[2] == 'contextual-a' and state['haltEquivalent'] and not (state['pending'] or {}).get('dispatch'):
-        # A halted contextual lane's next dispatch, reserved or not, needs a series preparation can walk: one that
-        # cannot be walked refuses the reservation and the preparation alike, so it is reconciled first (ADR-035).
-        try:
-            retry._predecessor(opened)(*lane[:2])
-        except Failure as exc:
-            if exc.code != 'review_held':
-                raise
-            facts['seriesHeld'] = str(exc)
+    if (lane and lane[2] == 'contextual-a' and (idle or state['haltEquivalent'])
+            and not (state['pending'] or {}).get('dispatch')):
+        # A contextual lane's next dispatch, reserved or not, needs a series preparation can walk and an original that
+        # is not left unsettled: otherwise the reservation and the preparation are refused alike, so it is reconciled
+        # first (ADR-035, ADR-043).
+        from ._review_continuation import preparation_hold
+        held = preparation_hold(opened, read_brief(Path(opened['ticket_run']))[0], *lane[:2])
+        if held:
+            facts['seriesHeld'] = held
     if lane and state['haltEquivalent']:
         # The lane's next dispatch follows its round's resolution as verified progress, as preparation admits it (#187).
         facts['resolvedProgress'] = bool(review_resolution(state, retry.lane_verdicts(opened, prerequisite, lane)))
@@ -109,11 +109,14 @@ def lane_prerequisites(ledgers, roles):
 def _budgets(opened, root, ledgers, fields, link):
     """Each required review lane's own budget (ADR-035)."""
     budgets = {}
+    latest = latest_seats(fields['assignments'])
     accepted = {item['dispatch'] for item in fields['assignments'] if item.get('outcome_sha256')}
     rows = []
     for role, prerequisite in lane_prerequisites(ledgers, sorted(REVIEW_SEATS.get(fields['mode'], ()))).items():
         lane = fields['gate'], fields['scope'], role
-        budgets[role] = dict(prerequisite=prerequisite, retry=_retry(opened, root, prerequisite, lane, link, accepted))
+        idle = role not in latest or seat(link, latest[role])['state'] in ('accepted', 'settled')
+        budgets[role] = dict(prerequisite=prerequisite,
+                             retry=_retry(opened, root, prerequisite, lane, link, accepted, idle=idle))
         if prerequisite:
             # Whether a reset could renew this lane alone (RetryBudget's reset_scope), as reset-request admits it.
             from . import retry

@@ -161,9 +161,8 @@ def _budget(candidate, facts):
     if retry.get('staleAttempt'):
         return _settle(role, prerequisite, retry['staleAttempt'], facts)
     if retry.get('seriesHeld'):
-        return _next('reconcile', 'coordinator', f'The review prerequisite {prerequisite} of {role} is halted, and its '
-                     f"contextual series cannot be walked ({retry['seriesHeld']}): reconcile the series before "
-                     'reserving or preparing another dispatch.', ['retry', 'inspect', facts['record'], prerequisite])
+        return _next('reconcile', 'coordinator', f"The contextual series of {role} is held ({retry['seriesHeld']}): "
+                     'reconcile it before reserving or preparing another dispatch.', ['retry', 'inspect', facts['record'], prerequisite])
     if retry['haltEquivalent'] and not retry['held'] and 'reservable' in retry and retry['reservable'] is None:
         return _next('reconcile', 'coordinator', f'The review prerequisite {prerequisite} of {role} is halted, and its '
                      'contextual series is held: reconcile the series before another dispatch.',
@@ -224,7 +223,12 @@ def review_status(facts):
         step = _next(route['action'], actor, route['reason'], command, can_block=route['canBlock'])
     elif _missing(facts):
         roles = _missing(facts)
-        step = _next('prepare', 'coordinator', f"Prepare {', '.join(roles)} on this round.",
+        held = {role: reason for role in roles
+                if (reason := (budgets.get(role, {}).get('retry') or {}).get('seriesHeld'))}
+        if len(held) < len(roles):  # Another seat does not wait for the held one (ADR-043).
+            roles = [role for role in roles if role not in held]
+        waits = ''.join(f' {role} waits: {reason}.' for role, reason in held.items() if role not in roles)
+        step = _next('prepare', 'coordinator', f"Prepare {', '.join(roles)} on this round.{waits}",
                      ['dispatch', 'prepare', link, roles[0], '--prerequisite',
                       budgets.get(roles[0], {}).get('prerequisite') or 'PREREQUISITE',
                       '--assignment', 'ASSIGNMENT', '--attempt', 'ATTEMPT', '--body', 'BODY'])

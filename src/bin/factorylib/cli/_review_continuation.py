@@ -45,7 +45,10 @@ def original_continues(opened, brief, gate, scope):
     # A runtime hold is reconciled first; then GateRound's ledger decides: a retired or never-started original is
     # replaced, even while its runtime still shows it working.
     ledger = _facts(facts)
-    return route['action'] in ('continue', 'wait') and bool(ledger) and ledger['continuable']
+    continuable = bool(ledger) and ledger['continuable']
+    if continuable and route['action'] == 'wait' and unsettled(facts['previous']):
+        raise Failure('review_held', f"Reconcile the contextual series before reserving: {route['reason']}")  # ADR-043
+    return route['action'] in ('continue', 'wait') and continuable
 
 
 def _continuing(opened, brief, gate, scope):
@@ -63,13 +66,27 @@ def _continuing(opened, brief, gate, scope):
         return None  # GateRound's ledger alone: a retired or never-started original can only be replaced.
     try:
         route = _decide(opened, dict(target, active=False), facts)
-    except (Failure, *_INVALID):
-        route = dict(action='hold', reason='The original reviewer cannot be observed')
+    except (Failure, *_INVALID) as exc:
+        route = dict(action='hold', reason=f'The original reviewer cannot be observed: {exc}')
     if route['action'] not in ('continue', 'wait', 'hold'):
         return None
     if unsettled(facts['previous']):
         raise Failure('review_held', f"Reconcile the contextual series before continuing it: {route['reason']}")
     return facts
+
+
+def preparation_hold(opened, brief, gate, scope):
+    """Why no contextual dispatch of the (gate, scope) series can be prepared now, or None: its ledger cannot be walked,
+    or _continuing refuses to name a writer. Only an unsettled turn makes that answer depend on the runtime."""
+    try:
+        facts = series_ledger(opened, brief, gate, scope)
+        if facts and unsettled(facts['previous']):
+            _continuing(opened, brief, gate, scope)
+    except Failure as exc:
+        if exc.code != 'review_held':
+            raise
+        return str(exc)
+    return None
 
 
 def continuing_assignment(opened, brief, gate, scope):

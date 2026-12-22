@@ -40,7 +40,7 @@ def unsettled_turn(previous, runtime, instance):
     else:
         step = ('Its pane is gone and its process cannot be observed from here: resolve from the PID namespace it ran in, '
                 'or hold until its machine restarts')
-    return (f"The original reviewer's verdict is accepted, but its turn is not settled. {step}. Then resolve again: a fresh "
+    return (f"The original reviewer's verdict is accepted, but its turn is not settled. {step}. Then inspect the review again: a fresh "
             'reviewer replaces it once it is proven gone')
 
 
