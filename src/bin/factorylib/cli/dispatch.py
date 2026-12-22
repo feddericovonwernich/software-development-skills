@@ -193,7 +193,9 @@ def prepare(args):
                      'may substitute evidence_not_applicable with a reason.\n')
         with dispatch_slot(Path(opened['delivery_root']), args.prerequisite, args.assignment, args.attempt,
                            target['dispatch'], lane_seat(fields['gate'], args.role),
-                           progress=bool(metadata.get('progress_from')), continuation=continuing) as model:
+                           progress=bool(metadata.get('progress_from')), continuation=continuing,
+                           review=(opened, (fields['gate'], fields['scope'], args.role))
+                           if args.role in _REVIEWERS else None) as model:
             if model:
                 metadata['model'] = model
             digest = publish_or_recover(Path(target['dispatch']), render(metadata, body))

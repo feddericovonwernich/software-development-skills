@@ -5,7 +5,7 @@ Other packages use this API, never the modules behind it.
 from .records import parse_retry_request, read_retry_record
 from .model import (
     DISPOSITIONS, MODEL_ID, STALL_LIMIT, admit_dispatch, budget, check_ledger_path, check_ledger_record,
-    check_record_request, next_record, seat_model,
+    check_record_request, next_record, review_resolution, seat_model,
 )
 from .reset import (
     applied_reset, check_request_digest, check_request_key, check_reset_event, check_reset_fresh,
@@ -14,7 +14,7 @@ from .reset import (
 )
 from .model import DISPOSITIONS, MODEL_ID, STALL_LIMIT, budget
 from .model import attempt_settlement, check_objective_settlement, partial_consumed  # Moved from cli/objective.py
-from .model import RESERVATIONS, check_registered, governed, interrupted_preparation, registration
+from .model import RESERVATIONS, check_new_identity, check_registered, governed, interrupted_preparation, registration
 from .lanes import (
     check_governs, check_reserved_seat, check_review_budget, current_lanes, governed_rows, governed_seats,
 )

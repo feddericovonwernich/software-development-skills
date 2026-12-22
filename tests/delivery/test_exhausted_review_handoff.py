@@ -4,19 +4,17 @@ review lane on the same pin (#185, ADR-040).
 The sequence of the issue, on a staged route: Reviewer A, a live contextual reviewer, stalls twice on the architecture
 decision and then approves on its strategy reservation. The plan author downstream stops with NO_PROGRESS and offers
 its retry actions. The architecture decision is renewed; fresh Reviewer B approves the new round, and A must continue
-its original, but A's lane has spent its strategy and its capability slot cannot reach a continuation.
+its original. A's next attempt follows its resolution as verified progress (#187, ADR-041) and stalls too, so A's lane
+has spent its strategy and its capability slot cannot reach a continuation.
 """
 import json
-import os
 from pathlib import Path
 import sys
-from unittest.mock import patch
 
 from support import factory_process
 from support.cli import FACTORY
-from support.continuity import bind
 from support.handoff import digest, metadata
-from support.review import ReviewFixture, _native
+from support.review import ReviewFixture
 
 sys.path.insert(0, str(FACTORY.parent))
 from factorylib._layout import layout
@@ -41,11 +39,11 @@ class ExhaustedReviewHandoffTest(ReviewFixture):
                          ('exhausted', True, dict(role='contextual-a', prerequisite='review', stop='unreachable')))
         retry = self.factory('retry', 'inspect', self.record, 'review')
         self.assertEqual((retry['haltEquivalent'], retry['strategiesUsed'], retry['upgradesUsed'], retry['totalStalls'],
-                          retry['reservableSeats']), (True, 1, 0, 2, []))
-        # A plan round opened after the renewed review: admission refuses the dispatch, since the architecture round
-        # still lacks A's verdict, and admits the same dispatch once A approves (below).
+                          retry['reservableSeats']), (True, 1, 0, 3, []))
+        # A plan round opened after the renewed review: admission refuses the dispatch while the architecture round
+        # lacks A's verdict (A's latest attempt there is retired), and admits the same dispatch once A approves (below).
         plan = self.plan_round(2)
-        self.dispatch(plan, status=1, violation='review_seats')
+        self.dispatch(plan, status=1, violation='launch_conflict')
         self.journal.cli('retry', 'reset-request', self.record, 'review', '--reason', self.body, '--recovery-plan',
                          self.body, status=1, violation='reset_held')  # Not before the BLOCKED handoff.
         self._transition('Blocked')
@@ -62,19 +60,19 @@ class ExhaustedReviewHandoffTest(ReviewFixture):
               status=1, violation='reset_held')
         request, event = self.renew(f)
         self.assertEqual((event['round'], event['capability'], event['assignment'], event['lane']),
-                         (2, 'unreachable', 'review-first', dict(gate='architecture', scope='ticket', role='contextual-a')))
+                         (2, 'unreachable', 'review-progress', dict(gate='architecture', scope='ticket', role='contextual-a')))
         # Applying the same request again finds its reset: no third round.
         again = f.cli('retry', 'reset-apply', self.record, 'review', '--request', request)
         self.assertEqual({key: again[key] for key in event}, event)
         retry = self.factory('retry', 'inspect', self.record, 'review')
         self.assertEqual((retry['round'], retry['haltEquivalent'], retry['totalStalls'], retry['historicalStrategies']),
-                         (2, False, 2, 1))
+                         (2, False, 3, 1))
         review, = self.factory('objective', 'inspect', self.record)['reviews']
         self.assertEqual((review['next']['action'], review['seats']['fresh-b']['verdict']), ('prepare', 'APPROVED'))
         # The ticket resumes on its pin, and the live original reviewer continues: nothing was terminated.
         self._handover()
-        self.current = self._continuation('review-again', 1)
-        self.approve(self.continue_active())
+        self.current = self._continuation('review-again', 2)  # Attempt 1 of A's lane on this round stalled.
+        self.approve_continuation(self.continue_active(), 2)
         data = self.factory('objective', 'inspect', self.record)
         self.assertEqual(data['reviews'], [])
         planner, = [o for o in data['objectives'] if o['prerequisite'] == 'plan-fix']
@@ -150,6 +148,11 @@ class ExhaustedReviewHandoffTest(ReviewFixture):
         if renewal:
             self.assertEqual(self.waits(), (('architecture', 'ticket'), True))
         self.publish(self.new_review, 'fresh-b', self.evidence, prerequisite='review-b', attempt=2, reserve=True)
+        # A's next review follows its resolution as verified progress (#187, ADR-041). That attempt stalls too, so A's
+        # lane stops: its strategy is spent, and the capability slot cannot reach the continuing original.
+        dispatch = self._continuation('review-progress', 1)['dispatch']
+        self.factory('dispatch', 'settle', dispatch, '--authorized', '--never-launched', '--reason', 'Host failed')
+        self._retry('review-progress', 1, 'stalled')
 
     def route(self, reason, *flags):
         self.factory('run', 'route', self.record, '--mode', 'full', '--staged', '--reason', reason, *flags)
@@ -230,17 +233,3 @@ class ExhaustedReviewHandoffTest(ReviewFixture):
             for message in [dict(role='assistant', content=[call]), result]:
                 print(json.dumps(dict(type='message', message=message)), file=stream)
         return data['request'], f.cli('retry', 'reset-apply', self.record, 'review', '--request', data['request'])
-
-    def approve(self, launch):
-        """Reviewer A's continuation approves the renewed decision."""
-        path = self.start.parent / 'review-first.1.next.json'
-        assignment = json.loads(path.read_bytes())
-        with patch.dict(os.environ, self.actor):
-            verdict = self.factory('artifact', 'verdict', launch['dispatch'], '--verdict', 'APPROVED',
-                                   '--body', self.body, '--evidence-ref', self.evidence['path'])
-            self.factory('execution', 'release', launch['dispatch'])
-        receipt = dict(json.loads(self.host.read_bytes()), assignment=assignment, turn='another-turn',
-                       hostDigest=digest(self.host), reservationDigest=digest(path), verdictDigest=verdict['sha256'])
-        (path.parent / 'review-again.1.settled.json').write_bytes(_native(receipt))
-        self.factory('handoff', 'accept', self.new_review, 'review-again', '1', '--writer', 'context',
-                     '--digest', verdict['sha256'])

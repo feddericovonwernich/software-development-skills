@@ -36,6 +36,8 @@ COMPONENTS = (FACTORY_ORCHESTRATOR, TICKET_ORCHESTRATOR, WORKER)
 REVIEW_MODEL_SEATS = {'contextual': 'reviewerA', 'fresh': 'reviewerB', 'independent': 'reviewerA'}
 ARCHITECTURE_REVIEW_SEATS = {'contextual': 'architectureReviewerA', 'fresh': 'architectureReviewerB',
                              'independent': 'architectureReviewerA'}
+# The seats only reviewers run on.
+REVIEWER_SEATS = frozenset({*REVIEW_MODEL_SEATS.values(), *ARCHITECTURE_REVIEW_SEATS.values()})
 
 
 def model_seat(gate, review_mode=None):

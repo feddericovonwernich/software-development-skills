@@ -8,7 +8,7 @@ from ..delivery.gate import (
     latest_seats, read_disposition, rejection_route, review_status, technical_digest,
 )
 from ..delivery.assignment import REVIEW_SEATS, require_on_route
-from ..delivery.retry import governed_rows, reset_scope
+from ..delivery.retry import governed_rows, reset_scope, review_resolution
 from ..delivery.ticket import effects_unknown
 from .handoff import _validate, retained_inputs, writer_ledger
 from .hold import holds_at
@@ -89,6 +89,9 @@ def _retry(opened, root, prerequisite, lane=None, link=None, accepted=()):
             if exc.code != 'review_held':
                 raise
             facts['seriesHeld'] = str(exc)
+    if lane and state['haltEquivalent']:
+        # The lane's next dispatch follows its round's resolution as verified progress, as preparation admits it (#187).
+        facts['resolvedProgress'] = bool(review_resolution(state, retry.lane_verdicts(opened, prerequisite, lane)))
     if lane and any(action in state['actions'] for action in ('upgrade', 'retain')):
         facts['reservable'] = retry.lane_reservable(retry._original_continues(opened), *lane)
         facts['actions'] = retry.eligible(state, facts['reservable'])

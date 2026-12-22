@@ -2,7 +2,7 @@
 import re
 
 from ...core import Failure
-from ..assignment import REVIEW_LANES, REVIEW_MODES
+from ..assignment import REVIEW_LANES, REVIEW_MODES, REVIEWER_SEATS
 
 STALL_LIMIT = 2
 DISPOSITIONS = ("stalled", "resolved", "upgraded", "retained", "unknown", "strategy")
@@ -33,6 +33,8 @@ def budget(records, configured_model):
     upgrades = historical_strategies = 0
     current = 1
     retained = retained_seat = pending = reservation = None
+    # The attempt the round's latest settlement resolved, while no later settlement or reset replaced it (#187).
+    resolved = None
     # The seat and model the pending attempt's preparation bound, when that preparation records them (ADR-034).
     prepared = None
     legacy = True
@@ -51,6 +53,7 @@ def budget(records, configured_model):
                 raise Failure("retry_invalid", "A reset must follow a settled exhausted round")
             current += 1
             stalls = round_stalls = incident_upgrades = upgrades = strategies = 0
+            resolved = None
             continue
         key = item["assignment"], item["attempt"]
         if key in settled or (pending and key != (pending["assignment"], pending["attempt"])):
@@ -78,6 +81,10 @@ def budget(records, configured_model):
             pending = reservation = item
         elif disposition == "prepared":
             if item.get("verified_progress") is True and not pending and halted and item.get("dispatch"):
+                # A reviewer's progress follows the resolution it names (ADR-041); an objective's names none.
+                if (("resolution" in item or item.get("seat") in REVIEWER_SEATS)
+                        and not _follows(item.get("resolution"), resolved)):
+                    raise Failure("retry_invalid", "A review's verified progress follows the resolution it names")
                 pending = reservation = item
             elif pending and pending["disposition"] in ("upgraded", "retained", "strategy") and item.get("dispatch"):
                 # A preparation that records its seat binds the reserved seat and, for a capability reservation,
@@ -118,6 +125,10 @@ def budget(records, configured_model):
                 round_stalls += 1
             else:
                 stalls = incident_upgrades = 0
+            # Only an attempt the halted budget admitted resolves it: its reservation or verified progress, with the
+            # dispatch it was prepared for. An attempt dispatched before the halt never does (ADR-041).
+            resolved = ({"assignment": item["assignment"], "attempt": item["attempt"], "dispatch": reservation["dispatch"]}
+                        if disposition == "resolved" and reservation and reservation.get("dispatch") else None)
             settled.add(key)
             pending = reservation = prepared = None
 
@@ -143,7 +154,29 @@ def budget(records, configured_model):
             "haltEquivalent": halted, "held": bool(pending), "pending": pending,
             "historicalUpgrades": historical_upgrades, "totalStalls": total_stalls, "strategiesUsed": strategies,
             "retainedModel": retained, "retainedSeat": retained_seat, "preparedBinding": prepared,
-            "actions": actions, "exhausted": exhausted}
+            "resolvedAttempt": resolved, "actions": actions, "exhausted": exhausted}
+
+
+def review_resolution(state, accepted):
+    """The resolution a halted review lane's next dispatch follows as verified progress (#187, ADR-041), or None.
+
+    The round's latest settlement resolved the attempt the halted budget admitted (resolvedAttempt), and that exact
+    dispatch's verdict of this lane was accepted: the lane's next review is a new obligation, after the materially
+    different action worked, not another equivalent stalled launch. accepted: the (assignment, attempt, dispatch) of
+    this lane's accepted verdicts under the prerequisite. The round's counts and reservations stay spent, and each
+    resolution admits one dispatch: that dispatch's settlement replaces it.
+    """
+    resolved = state.get("resolvedAttempt")
+    if (state["haltEquivalent"] and not state["held"] and resolved
+            and (resolved["assignment"], resolved["attempt"], resolved["dispatch"]) in accepted):
+        return resolved
+    return None
+
+
+def _follows(named, resolved):
+    """Whether a preparation's named resolution is exactly the budget's resolved attempt, field for field."""
+    return (resolved is not None and isinstance(named, dict) and set(named) == set(resolved)
+            and type(named.get("attempt")) is int and named == resolved)
 
 
 def _retains(item, current, retained, retained_seat):
@@ -197,12 +230,12 @@ def check_ledger_record(fields, prerequisite, sequence):
         raise Failure("retry_invalid", "Retry ledger sequence or prerequisite is inconsistent")
     if (fields.get("disposition") not in (*DISPOSITIONS, "prepared", "reset") or
             not isinstance(fields.get("assignment"), str) or type(fields.get("attempt")) is not int or
-            fields["attempt"] < 1):
+            fields["attempt"] < 1 or not isinstance(fields.get("seat", ""), (str, type(None)))):
         raise Failure("retry_invalid", "Retry ledger contains an invalid record")
 
 
 def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, *, preparing, progress, seat,
-                   model=None, continuation=False):
+                   model=None, continuation=False, resolution=None, registered=None):
     """Whether this dispatch may take the attempt's retry slot, and the prepared record to append (None if none).
 
     state is the budget of records. Verified progress is admitted only while preparing a halted
@@ -213,6 +246,10 @@ def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, 
     A continuation of a live contextual reviewer (ADR-035) keeps its session and model: it never spends a capability
     reservation, which starts a fresh session. A preparation binds whether it continues, and is resumed only on
     that route.
+
+    resolution is review_resolution's answer for a review lane: like an objective's verified progress, it admits the
+    preparation of a halted prerequisite, and the prepared record names it, so replay checks it (#187). Like a
+    reservation, it names an attempt no round registered (check_new_identity; registered() says whether one did).
     """
     pending = state["pending"]
     verified_progress = False
@@ -243,10 +280,11 @@ def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, 
     elif any((r["assignment"], r["attempt"]) == (assignment, attempt) for r in records):
         raise Failure("retry_halted", "Attempt already recorded")
     elif state["haltEquivalent"]:
-        if not (preparing and progress is True):
+        if not (preparing and (progress is True or resolution)):
             raise Failure("retry_halted", "Prerequisite halted; reserve another strategy or verify progress")
-        else:
-            verified_progress = True
+        if progress is not True:
+            check_new_identity(registered, "Prepare verified progress for a new assignment or attempt")
+        verified_progress = True
     if verified_progress or (pending and "dispatch" not in pending):
         fields = dict(sequence=len(records) + 1, prerequisite=prerequisite, assignment=assignment,
                       attempt=attempt, disposition="prepared", dispatch=dispatch, seat=seat)
@@ -255,11 +293,20 @@ def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, 
         fields["continuation"] = bool(continuation)
         if verified_progress:
             fields.update(objective_history=True, verified_progress=True)
+            if resolution and progress is not True:
+                fields["resolution"] = dict(resolution)
         return fields
     return None
 
 
 RESERVATIONS = ("upgraded", "retained", "strategy")
+
+
+def check_new_identity(registered, message):
+    """A reservation, or a review's verified progress, takes a new attempt: an identity some round already registered
+    would let that registration settle it (ADR-035, ADR-041). registered() reads whether one did, only when asked."""
+    if registered is not None and registered():
+        raise Failure("assignment_reused", message)
 
 
 def governed(registrations):
@@ -346,11 +393,12 @@ def check_record_request(attempt, disposition, reason, expected, authorizer, mod
 
 
 def next_record(records, prerequisite, assignment, attempt, disposition, *, reason, expected, authorizer, model,
-                prior_model, policy, actual_model, configured_model, seat=None, runs_on=None):
+                prior_model, policy, actual_model, configured_model, seat=None, runs_on=None, registered=None):
     """The retry record `retry record` appends to records; an upgrade must continue the model its seat retained
     from the previous round.
 
-    reason and expected are already stripped; the request passed check_record_request.
+    reason and expected are already stripped; the request passed check_record_request. registered() reads whether
+    some round registered this assignment and attempt.
     """
     fields = {
         "sequence": len(records) + 1, "prerequisite": prerequisite,
@@ -369,6 +417,8 @@ def next_record(records, prerequisite, assignment, attempt, disposition, *, reas
         fields["expected"] = expected
     if actual_model and actual_model.strip():
         fields["actual_model"] = actual_model.strip()
+    if disposition in RESERVATIONS:
+        check_new_identity(registered, "Reserve the retry for a new assignment or attempt")
     return fields
 
 
