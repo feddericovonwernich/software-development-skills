@@ -90,16 +90,14 @@ def dispatch_slot(root, prerequisite, assignment, attempt, dispatch, seat, *, pr
             # The seat may have moved to another harness since the reservation: refuse before anything is published
             # or claimed (ADR-034).
             _lanes.lane(seat, model=model)
-        resolution = None
+        resolution, reused = None, False
         if review is not None:
             opened, lane = review
             resolution = review_resolution(state, lane_verdicts(opened, prerequisite, lane))
-            if resolution and registrations(opened, assignment=(assignment, attempt)):
-                # As for a reservation: a registration some round already has under this identity would settle it.
-                raise Failure("assignment_reused", "Prepare verified progress for a new assignment or attempt")
+            reused = bool(registrations(opened, assignment=(assignment, attempt)))
         fields = admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch,
                                 preparing=preparing, progress=progress, seat=seat, model=model,
-                                continuation=continuation, resolution=resolution)
+                                continuation=continuation, resolution=resolution, reused=reused)
         if fields:
             publish(directory / f"record-{fields['sequence']:06}.md", render(fields, "# Retry dispatch\n"))
         yield model
@@ -355,15 +353,12 @@ def record(args):
         records = _records(directory, prerequisite)
         if disposition in ("upgraded", "retained"):
             _check_prior(records, args.seat, args.prior_model.strip())
+        opened = layout('open', args.record, '--worktree', args.root)
         fields = next_record(records, prerequisite, assignment, args.attempt, disposition, reason=reason,
                              expected=expected, authorizer=args.authorizer, model=args.model,
                              prior_model=args.prior_model, policy=args.policy, actual_model=args.actual_model,
-                             configured_model=_lanes.projected_upgrade, seat=args.seat, runs_on=_lanes.runs_on)
-        opened = layout('open', args.record, '--worktree', args.root)
-        if disposition in RESERVATIONS and registrations(opened, assignment=(assignment, args.attempt)):
-            # A reservation names the attempt it will dispatch; an identity some round already registered would let
-            # that registration settle it (ADR-035).
-            raise Failure("assignment_reused", "Reserve the retry for a new assignment or attempt")
+                             configured_model=_lanes.projected_upgrade, seat=args.seat, runs_on=_lanes.runs_on,
+                             reused=bool(registrations(opened, assignment=(assignment, args.attempt))))
         if disposition in ("upgraded", "retained"):
             check_reserved_seat(args.seat, prerequisite, registrations(opened), lane_seat, reachable(opened))
         elif disposition in RESERVATIONS:

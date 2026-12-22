@@ -33,23 +33,23 @@ ACCEPTED = {('review-first', 1, 'round-07/a.md')}
 STALE = [*[item('stalled', f'earlier-{n}', n) for n in (1, 2)], item('resolved', 'review-old', 1)]
 STALLS = [item('stalled', 'earlier-1', 1), item('stalled', 'earlier-2', 2)]
 STRATEGY = [item('strategy', 'review-first', 1, reason='Serialize the first reads', expected='A verdict'),
-            item('prepared', 'review-first', 1, dispatch='round-07/a.md', seat='codeReviewerA', continuation=False)]
+            item('prepared', 'review-first', 1, dispatch='round-07/a.md', seat='reviewerA', continuation=False)]
 RESOLVED = [*STALLS, *STRATEGY, item('resolved', 'review-first', 1)]
 LANE = dict(gate='code', scope='slice-01', role='contextual-a')
 
 
 def progress(resolution=FIRST, **fields):
-    return item('prepared', 'review-again', 1, dispatch='round-08/a.md', seat='codeReviewerA', continuation=True,
+    return item('prepared', 'review-again', 1, dispatch='round-08/a.md', seat='reviewerA', continuation=True,
                 verified_progress=True, resolution=resolution, **fields)
 
 
 class ReviewResolutionTest(unittest.TestCase):
     def admit(self, records, assignment='review-again', attempt=1, dispatch='round-08/a.md', accepted=ACCEPTED,
-              preparing=True):
+              preparing=True, reused=False):
         state = budget(records, unexpected)
         return admit_dispatch('review', records, state, assignment, attempt, dispatch, preparing=preparing,
-                              progress=False, seat='codeReviewerA', continuation=True,
-                              resolution=review_resolution(state, accepted))
+                              progress=False, seat='reviewerA', continuation=True,
+                              resolution=review_resolution(state, accepted), reused=reused)
 
     def refused(self, code, call, *args, **kwargs):
         with self.assertRaises(Failure) as caught:
@@ -64,6 +64,8 @@ class ReviewResolutionTest(unittest.TestCase):
         self.assertEqual((fields['disposition'], fields['verified_progress'], fields['resolution'],
                           fields['continuation']), ('prepared', True, FIRST, True))
         # The prepared attempt holds the slot: its reservation is admitted, another preparation is not.
+        # Like a reservation, it takes an identity no round registered.
+        self.refused('assignment_reused', self.admit, RESOLVED, reused=True)
         prepared = [*RESOLVED, fields]
         self.assertIsNone(self.admit(prepared, preparing=False))
         self.refused('retry_held', self.admit, prepared, 'review-other', 2, 'round-08/other.md')
@@ -99,9 +101,18 @@ class ReviewResolutionTest(unittest.TestCase):
                               ('no dispatch', [*RESOLVED, progress(dict(assignment='review-first', attempt=1))]),
                               ('a boolean attempt', [*RESOLVED, progress({**FIRST, 'attempt': True})]),
                               ('none', [*STALE, progress(None)]),
+                              ('no resolution', [*RESOLVED, {key: value for key, value in progress().items()
+                                                             if key != 'resolution'}]),
                               ('after a stall', [*STALLS, *STRATEGY, item('stalled', 'review-first', 1), progress()])):
             with self.subTest(name):
                 self.refused('retry_invalid', budget, records, unexpected)
+
+    def test_an_objectives_progress_names_no_resolution(self):
+        # An implementation objective's verified progress follows its accepted outcome (progress_from), not a review
+        # resolution: its preparation replays without one, on its producer's seat.
+        records = [*STALLS, item('prepared', 'fixer-3', 3, dispatch='round-05/fixer.md', seat='worker', continuation=False,
+                                 verified_progress=True)]
+        self.assertEqual(budget(records, unexpected)['pending']['assignment'], 'fixer-3')
 
     def test_inspection_and_admission_agree(self):
         # objective inspect's review status and dispatch prepare's admission, on the same ledgers and verdicts.

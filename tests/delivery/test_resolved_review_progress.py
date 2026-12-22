@@ -4,8 +4,8 @@ The retry sequence of the issue, on an architecture decision: contextual Reviewe
 strategy works: A approves and its verdict is accepted (strategy, prepared, resolved). Fresh Reviewer B asks for one
 missing record; the decision is rebound with that evidence only, and B approves the new binding. A must review the new
 binding too. That review is a new obligation after a verified resolution, not another equivalent stalled launch: A's
-original continues on the same pin, without the owner. The round's counts stay spent, so a later stall still stops the
-lane for the owner.
+original continues on the same pin, without the owner. The round's counts stay spent, so a later stall, with A's
+strategy spent and its capability slot out of reach, stops the lane for the owner.
 
 The issue's run was on a staged code slice. The decision this change adds reads only the lane's retry ledger and its
 accepted verdicts, never the gate: the staged code checks (revision, GREEN proof, source snapshot) are the round's and
