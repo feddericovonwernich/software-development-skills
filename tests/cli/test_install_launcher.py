@@ -65,8 +65,12 @@ class InstallLauncherTest(InstallFixture):
                 self.assertIn(reason or '', result.stderr)
                 self.assertEqual(any(call.startswith('workspace create') for call in calls), not reason)
                 self.assertNotIn('compose', docker.read_text())
-        result, _ = start_factory(launcher, self.root, env=dict(LANGFUSE_PROJECT='factory-0000000a'), damaged=True)
-        self.assertIn(f'Invalid telemetry configuration: {step} with this container and --replace', result.stderr)
+        # The second is no shell: Bash names the line it cannot read, which here holds the credentials.
+        for damaged in (('http/protobuf', 'grpc'), ("version=4'", "version=4')")):
+            with self.subTest(damaged=damaged):
+                result, _ = start_factory(launcher, self.root, env=dict(LANGFUSE_PROJECT='factory-0000000a'), damaged=damaged)
+                self.assertIn(f'Invalid telemetry configuration: {step} with this container and --replace', result.stderr)
+                self.assertNotIn('cHViOnNlYw', result.stdout + result.stderr)
 
     def test_herdr_receives_none_of_langfuse_s_settings(self):
         secret = 'inherited-secret'
@@ -74,9 +78,7 @@ class InstallLauncherTest(InstallFixture):
                                       env=dict(POSTGRES_PASSWORD=secret, NEXTAUTH_SECRET=secret,
                                                LANGFUSE_INIT_PROJECT_SECRET_KEY=secret, HERDR_STOPPED='1'))
         self.assertEqual(result.returncode, 0, result.stderr)
-        # Only names: the file holds the whole environment of whoever runs the tests.
-        received = [line.split('=')[0] for line in (self.root / 'herdr.env').read_text().splitlines() if secret in line]
-        self.assertEqual(received, [])
+        self.assertEqual((self.root / 'herdr.env').read_text(), '')  # the names of the variables with that value
         # Its server outlives the start, so it must not keep the lock of the next one either.
         self.assertIn('server', calls)
         self.assertNotIn('server holds the launch lock', calls)

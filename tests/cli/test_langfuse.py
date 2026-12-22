@@ -118,6 +118,12 @@ class LangfuseTest(unittest.TestCase):
         good = telemetry.read_text()
         telemetry.write_text(good.replace('Basic%20', 'Basic%20AAAA'))
         self.run_program(fails='do not match')
+        # Bash names the line it cannot read, which here holds the credentials.
+        telemetry.write_text(good.replace('version=4', 'version=4)'))
+        done = subprocess.run([ROOT / 'src/bin/software-factory-langfuse'], capture_output=True, text=True, timeout=30,
+                              env=self.environment())
+        self.assertIn('do not match', done.stderr)
+        self.assertFalse(good.split('Basic%20')[1].split(',')[0] in done.stdout + done.stderr)
         telemetry.write_text(good)
         telemetry.chmod(0o644)
         self.run_program(fails='Unsafe permissions')

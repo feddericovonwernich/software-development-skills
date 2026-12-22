@@ -86,7 +86,8 @@ telemetry=$state/telemetry.env
 [[ -f $telemetry && ! -L $telemetry && -O $telemetry && $(stat -c '%a' "$telemetry") == 600 ]] || fail "Unsafe permissions or ownership: $telemetry (expected 600)$repair"
 exec 9>"$state/launch.lock"
 flock -x 9
-source "$telemetry"
+# Bash would print the line it cannot read, with the credentials.
+source "$telemetry" 2>/dev/null || fail "Invalid telemetry configuration$repair"
 [[ ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-} == 'http://localhost:3037/api/public/otel/v1/traces' && ${OTEL_EXPORTER_OTLP_TRACES_PROTOCOL:-} == http/protobuf && ${OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT:-} == full && ${OTEL_LOGS_EXPORTER:-} == none && ${OTEL_METRICS_EXPORTER:-} == none ]] || fail "Invalid telemetry configuration$repair"
 [[ ${OTEL_EXPORTER_OTLP_TRACES_HEADERS:-} =~ ^Authorization=Basic%20([A-Za-z0-9+/=]+),x-langfuse-ingestion-version=4$ ]] || fail "Invalid telemetry credentials$repair"
 keys=$(printf '%s' "${BASH_REMATCH[1]}" | base64 -d) || fail "Invalid telemetry credentials$repair"

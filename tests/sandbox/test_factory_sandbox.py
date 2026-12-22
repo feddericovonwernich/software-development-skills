@@ -37,10 +37,13 @@ state = json.loads(pathlib.Path(__file__).with_name('state.json').read_text())
 if '--noproxy * ' not in ' '.join(sys.argv):
     sys.exit('a proxy could receive the credentials')
 try:
-    keys = base64.b64decode(re.search('Basic ([^"]*)', sys.stdin.read())[1]).decode()
+    keys = base64.b64decode(re.search('Basic ([^"]*)|$', sys.stdin.read())[1] or '').decode()
 except ValueError:
     keys = None
 project = state['projects'].get(keys)
+if state.get('unreachable'):
+    print('\\n000', end='')
+    sys.exit(7)
 print(json.dumps(dict(data=[dict(id=project)] if project else [])))
 print(200 if project else 401, end='')
 '''
@@ -83,13 +86,14 @@ class FactorySandboxTest(unittest.TestCase):
             path.chmod(0o755)
         (self.root / 'src/sandbox').mkdir()
         (self.root / 'state/software-factory').mkdir(parents=True)
-        shutil.copy(ROOT / 'src/sandbox/factory-sandbox', self.root / 'src/sandbox')
+        program = Path(shutil.copy(ROOT / 'src/sandbox/factory-sandbox', self.root / 'src/sandbox'))
+        program.write_text(program.read_text().replace('ATTEMPTS = 120', 'ATTEMPTS = 1'))
         self.file = self.root / 'volume/home/.local/state/software-factory/telemetry.env'
 
     def telemetry(self, *options, fails=None, held=None, mode=0o600, **changes):
         if held is not None:
             self.file.parent.mkdir(parents=True, exist_ok=True)
-            self.file.write_text(held)
+            self.file.write_bytes(held.encode())
             self.file.chmod(mode)
         projects = {'pk-new:sk-new': OWN, **changes.pop('projects', {})}
         state = dict(env=['PATH=/bin', f'FACTORY_ID={FACTORY}'], running=True, projects=projects, new=NEW,
@@ -121,10 +125,11 @@ class FactorySandboxTest(unittest.TestCase):
         for held, projects in ((HELD, {'pk-held:sk-held': 'factory-original'}), (HELD, {}), (damaged, {'pk-held:sk-held': OWN}),
                                (HELD.replace('Basic%20', 'Basic%20AAA'), {}), ('unreadable\n', {}), ('', {}),
                                (HELD.replace('http/protobuf', 'grpc'), {'pk-held:sk-held': OWN}),
+                               (HELD.replace('\n', '\r\n'), {'pk-held:sk-held': OWN}),
                                (HELD + damaged, {'pk-held:sk-held': OWN})):
             with self.subTest(held=held, projects=projects):
                 self.telemetry(held=held, projects=projects, fails='--replace')
-                self.assertEqual(self.file.read_text(), held)
+                self.assertEqual(self.file.read_bytes(), held.encode())
                 self.telemetry('--replace', held=held, projects=projects)
                 self.assertEqual(self.file.read_text(), NEW)
 
@@ -149,6 +154,9 @@ class FactorySandboxTest(unittest.TestCase):
         self.file.parent.symlink_to(outside)
         self.assertEqual(self.telemetry('--replace', fails='and not a link'), [[]])
         self.assertEqual((list(outside.iterdir()), outside.stat().st_mode & 0o777), ([], 0o755))
+
+    def test_no_keys_are_issued_that_the_factory_could_not_use(self):
+        self.assertEqual(self.telemetry(unreachable=True, fails='does not answer inside the container'), [[]])
 
     def test_nothing_is_written_when_langfuse_issues_no_keys(self):
         self.telemetry('--replace', held=HELD, broken=True, fails='software-factory-langfuse issue failed')

@@ -56,12 +56,12 @@ class Refused(Exception):
     pass
 
 
-def run(*command, **options):
-    """What a command prints. Its own diagnostics go to this program's."""
-    done = subprocess.run([str(part) for part in command], stdout=subprocess.PIPE, encoding='utf-8', **options)
+def run(*command, input=None, errors='strict'):
+    """What a command prints, line endings included. Its own diagnostics go to this program's."""
+    done = subprocess.run([str(part) for part in command], stdout=subprocess.PIPE, input=None if input is None else input.encode())
     if done.returncode:
         raise Refused(f'{Path(str(command[0])).name} {command[1] if len(command) > 1 else ""} failed; see its error above')
-    return done.stdout
+    return done.stdout.decode(errors=errors)
 
 
 def in_factory(container, script, **options):
@@ -85,21 +85,25 @@ def factory_of(name):
     return state['Id'], factory
 
 
-def held_project(container, credentials):
-    """The project whose keys these credentials hold, asked from inside the factory as its lanes will; None when refused."""
-    found = CONFIGURATION.fullmatch(credentials)
-    if not found:
-        return None
+def ask(container, header=''):
+    """Langfuse's answer about the project of a header, from inside the factory as its lanes will ask; None when refused."""
     for _ in range(ATTEMPTS):
         answer = in_factory(container, "curl -q --config - --noproxy '*' --silent --max-time 5 --write-out '\\n%{http_code}' "
-                            'http://localhost:3037/api/public/projects || true', input=f'header = "Authorization: Basic {found[1]}"\n')
+                            'http://localhost:3037/api/public/projects || true', input=header)
         body, _, status = answer.rpartition('\n')
         if status == '200':
-            return json.loads(body)['data'][0]['id']
+            return json.loads(body)
         if status.startswith('4'):
             return None
         time.sleep(1)
     raise Refused('Langfuse does not answer inside the container at localhost:3037')
+
+
+def held_project(container, credentials):
+    """The project whose keys these credentials hold, or None."""
+    found = CONFIGURATION.fullmatch(credentials)
+    answer = found and ask(container, f'header = "Authorization: Basic {found[1]}"\n')
+    return answer['data'][0]['id'] if answer else None
 
 
 def telemetry(name, replace):
@@ -115,9 +119,11 @@ def telemetry(name, replace):
                 return f'{name} already sends its telemetry to its own project, {project}'
             raise Refused(f'{name} has credentials that are damaged or not of its own project. While no lane of it works, '
                           'repeat this with --replace')
+        ask(container)  # Keys that the factory could not use would stay in Langfuse.
         credentials = run(LANGFUSE, 'issue', project, name)
         if held_project(container, credentials) != project:
-            raise Refused(f'Langfuse does not accept the new credentials of {name}, so it keeps what it had')
+            raise Refused(f'Langfuse does not accept the new credentials of {name}, so it keeps what it had. '
+                          'The new key stays in Langfuse, unused, until you remove it there')
         in_factory(container, PUBLISH, input=credentials)
     return f'{name} now sends its telemetry to its own project, {project}'
 

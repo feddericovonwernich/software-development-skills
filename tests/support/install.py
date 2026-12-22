@@ -30,10 +30,10 @@ def source_path(installed):
     return Path(installed)
 
 
-def start_factory(launcher, home, *args, cwd=None, env=None, without=(), damaged=False):
+def start_factory(launcher, home, *args, cwd=None, env=None, without=(), damaged=None):
     """Run a start-software-factory against stubbed tools under `home`; its result and the Herdr calls it made.
 
-    `without` names the credential files its state directory lacks; `damaged` breaks a line of telemetry.env.
+    `without` names the credential files its state directory lacks; `damaged` replaces a text of telemetry.env by another.
     """
     home = Path(home)
     state = home / 'state'
@@ -53,7 +53,7 @@ def start_factory(launcher, home, *args, cwd=None, env=None, without=(), damaged
     )
     if damaged:
         telemetry = config_dir / 'telemetry.env'
-        telemetry.write_text(telemetry.read_text().replace('http/protobuf', 'grpc'))
+        telemetry.write_text(telemetry.read_text().replace(*damaged))
     for name in without:
         (config_dir / name).unlink()
     for path in config_dir.iterdir():
@@ -81,7 +81,7 @@ def start_factory(launcher, home, *args, cwd=None, env=None, without=(), damaged
               'sys.stdout.write("" if value is None else str(value))\nsys.exit(value is None)\n\' "$2"\n',
         'herdr': f'''#!/bin/sh
 printf '%s\n' "$*" >> "{log}"
-env > "{home}/herdr.env"
+env | sed -n 's/=inherited-secret$//p' >> "{home}/herdr.env"
 case "$1 $2" in
   "server ") [ ! -e /proc/$$/fd/9 ] || echo 'server holds the launch lock' >> "{log}"; : > "{home}/herdr.up" ;;
   "workspace list") [ -z "$HERDR_STOPPED" ] || [ -e "{home}/herdr.up" ] || exit 1 ;;
