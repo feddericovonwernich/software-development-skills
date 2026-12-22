@@ -3,6 +3,7 @@
 Assignment's naming decides every name: the coordinator's, each ticket owner's and each worker's. Before, models chose
 them, so two factories named the same seats differently and the Herdr name carried a hash to stay unique.
 """
+import json
 from pathlib import Path
 import re
 import sys
@@ -10,7 +11,7 @@ import unittest
 
 import yaml
 
-from support import rounds
+from support import factory_process, rounds
 from support.cli import FACTORY
 
 sys.path.insert(0, str(FACTORY.parent))
@@ -174,20 +175,50 @@ class PreparedNameTest(rounds.RoundFixture):
         self.assertEqual(saved.count(b'\nattempt: 1\n'), 1)
         dispatch.chmod(0o600)
         dispatch.write_bytes(saved.replace(b'\nattempt: 1\n', b'\nattempt: true\n'))
-        self.prepare_refused('author', 'author-1', 1, 'invalid_dispatch')
-        self.prepare_refused('author', 'author-2', 2, 'invalid_dispatch')
+        for assignment, attempt in (('author-1', 1), ('author-2', 2)):
+            self.assertEqual(self.refusal('author', assignment, attempt),
+                             ('invalid_dispatch', f'Dispatch identity is malformed: {dispatch}'))
         self.assertEqual(self.round.read_bytes(), before)
         dispatch.write_bytes(saved)
         self.assertEqual(self.prepare('author', 'author-1', 1)['writer'], held['writer'])
 
-    def test_a_symlink_among_a_lanes_attempts_is_refused(self):
-        target = self.delivery / 'scratch/notes/elsewhere'
-        target.mkdir(parents=True)
-        (target / 'dispatch.md').write_text('Not a dispatch.\n')
+    def refusal(self, role, assignment, attempt):
+        """The violation dispatch prepare reports for this attempt, which it must refuse."""
+        body = self.root / f'{assignment}-{attempt}.md'
+        body.write_text('Implement AC1.\n')
+        result = factory_process.run([FACTORY, '--root', self.root, 'dispatch', 'prepare', self.round, role,
+                                      '--assignment', assignment, '--attempt', str(attempt), '--body', body,
+                                      '--prerequisite', 'ac1'], cwd=self.root, capture_output=True, text=True, timeout=10)
+        violation, = json.loads(result.stdout)['violations']
+        return violation['code'], violation['message']
+
+    def test_a_link_among_a_lanes_attempts_is_refused_whichever_attempt_is_prepared(self):
         lane = self.round.parent / 'author'
         lane.mkdir(parents=True)
-        (lane / 'attempt-03').symlink_to(target, target_is_directory=True)
-        self.prepare_refused('author', 'author-1', 1, 'invalid_round')
+        elsewhere, empty = self.delivery / 'scratch/notes/elsewhere', self.delivery / 'scratch/notes/empty'
+        empty.mkdir(parents=True)
+        elsewhere.mkdir()
+        (elsewhere / 'dispatch.md').write_text('Not a dispatch.\n')
+        (self.root / 'author-2-2.md').write_text('Implement AC1.\n')  # The checkout every preparation starts from.
+        # A link at attempt 1's own path refuses another attempt's preparation, naming it.
+        (lane / 'attempt-01').symlink_to(elsewhere, target_is_directory=True)
+        code, message = self.refusal('author', 'author-2', 2)
+        self.assertEqual(code, 'invalid_round')
+        self.assertIn(str(lane / 'attempt-01'), message)
+        (lane / 'attempt-01').unlink()
+        # A link under a name the layout never gives an attempt is no attempt at all.
+        (lane / 'attempt-001').symlink_to(elsewhere, target_is_directory=True)
+        self.assertEqual(self.prepare('author', 'author-1', 1)['writer'], 'dem-t-001-arch-author-1')
+        # At attempt 3's own path, a link to a dispatch, a dangling one and one to an empty directory are refused
+        # alike, whether attempt 3 itself or another attempt is being prepared.
+        for target in (elsewhere, self.delivery / 'missing', empty):
+            (lane / 'attempt-03').symlink_to(target, target_is_directory=True)
+            for assignment, attempt in (('author-2', 2), ('author-3', 3)):
+                code, message = self.refusal('author', assignment, attempt)
+                self.assertEqual(code, 'invalid_round', (target, attempt))
+                self.assertIn(str(lane / 'attempt-03'), message)
+            (lane / 'attempt-03').unlink()
+        self.assertEqual(self.prepare('author', 'author-2', 2)['writer'], 'dem-t-001-arch-author-2')
 
     def test_a_malformed_brief_is_refused_before_names_are_gathered(self):
         brief = self.delivery / 'ticket-run.md'

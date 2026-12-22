@@ -279,7 +279,7 @@ Each entry gives:
 ### documented-commands-take-real-options
 - **Scope:** code
 - **Added:** #191, 2026-12-22
-- **Prevents:** a shipped guide (`resources/`, the handbook, the repository's skills and READMEs) showing a `factory DOMAIN ACTION` command, in a code span or block, with an option that command's parser does not define. A line ending in `\` continues the command and a quoted value is one word. Options after a pipe, redirection or command separator belong to another program, even with no space before it (`"$X"|jq`); a `|` between two unquoted words, or inside `[...]`, separates alternatives (`plan|slice-NN`). Decision records and this history are not read: they describe options as they were.
+- **Prevents:** a shipped guide (`resources/`, the handbook, the repository's skills and READMEs) showing a `factory DOMAIN ACTION` command, in a code span or block, with an option that command's parser does not define. A line ending in `\` continues the command and a quoted value is one word. Options after a pipe, redirection or command separator belong to another program, even with no space before it (`"$X"|jq`); a `|` between two unquoted words, or inside `[...]`, separates alternatives (`plan|slice-NN`), and `<PLACEHOLDER>` is a word, not a redirection. Decision records and this history are not read: they describe options as they were.
 - **Incident:** ADR-044 removed `dispatch prepare --writer`, and review found two guides (`run-layout.md`, `artifact-provenance.md`) still teaching it, so a lane following them would fail at the first preparation.
 - **Comply:** write the command as `factory DOMAIN ACTION --help` shows it. When a guide must name an option a command no longer takes, say so in prose outside the command.
 

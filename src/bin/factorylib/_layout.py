@@ -11,8 +11,9 @@ from .core import HOME, Failure
 
 _helper = runpy.run_path(str(HOME / 'bin/factory-run-layout'))
 validation_pass = _helper['validation_pass']
-# The run layout's names the application uses: the runs folder, a safe path component, ignored paths.
+# The run layout's names the application uses: the runs folder, lane directories, a safe path component, ignored paths.
 RUNS = _helper['RUNS']
+LANE_DIRECTORIES = _helper['LANES']  # Where each lane's attempts live in a round.
 layout_component = _helper['component']
 ignored = _helper['ignored']
 

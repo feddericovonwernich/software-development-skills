@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import re
 
-from .._layout import layout
+from .._layout import LANE_DIRECTORIES, layout
 from ..core import Failure
 from ..delivery.assignment import (LANES, check_dispatch_identity, check_ledger_entry, owner_name, read_dispatch,
                                    session_name)
@@ -49,7 +49,10 @@ def _published_writer(path, pinned):
     if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
         raise Failure('invalid_round', f'The dispatch path {path} is not a published dispatch file')
     fields = read_dispatch(path)[0]
-    check_dispatch_identity({key: fields.get(key) for key in IDENTITY})
+    try:
+        check_dispatch_identity({key: fields.get(key) for key in IDENTITY})
+    except Failure as exc:
+        raise Failure(exc.code, f'{exc}: {path}', exc.details) from None
     if any(fields.get(key) != value for key, value in pinned.items()):
         raise Failure('invalid_round', f'The dispatch at {path} does not belong to its round, lane and attempt')
     return fields['writer']
@@ -73,21 +76,31 @@ def _writers(brief, root, record):
             check_ledger_entry(item)
             found.append((ledger['gate'], ledger['scope'], item['role'], item['writer']))
         args = layout_args(Path(record), ledger['gate'], ledger['round'], ledger['scope'])
+        directory = Path(layout(*args)['round']).parent
         for role in LANES:
-            lane = Path(layout(*args, '--role', role, '--attempt', '1')['dispatch']).parent.parent
-            for path in sorted(lane.glob('attempt-*/dispatch.md')):
-                match = ATTEMPT.fullmatch(path.parent.name)
-                number = int(match.group(1)) if match else 0
-                if not number:
-                    continue  # Not an attempt the layout numbers: never a published dispatch.
-                if path.parent.is_symlink() or path.is_symlink():  # The factory never links a lane's records.
-                    raise Failure('invalid_round', f'The dispatch path {path} is not a published dispatch file')
-                expected = layout(*args, '--role', role, '--attempt', str(number))
-                if Path(expected['dispatch']) != path:
-                    continue  # Not the layout's path for this attempt.
-                found.append((ledger['gate'], ledger['scope'], role,
-                              _published_writer(path, _pinned(ledger, record, role, number, expected['outcome']))))
+            for attempt in sorted((directory / LANE_DIRECTORIES[role]).glob('attempt-*')):
+                found += _lane_attempt(args, ledger, record, role, attempt)
     return found
+
+
+def _lane_attempt(args, ledger, record, role, entry):
+    """[(gate, scope, lane, writer)] for the dispatch at entry, a lane's attempt-* entry, when the layout gives it an
+    attempt: an attempt directory with no dispatch gives none, and one that is a link, dangling or not, is refused."""
+    match = ATTEMPT.fullmatch(entry.name)
+    number = int(match.group(1)) if match else 0
+    if not number:
+        return []  # Not an attempt the layout numbers.
+    try:
+        expected = layout(*args, '--role', role, '--attempt', str(number))
+    except Failure:
+        if entry.is_symlink():  # The layout refuses a linked attempt; the factory never links a lane's records.
+            raise Failure('invalid_round', f'The attempt path {entry} is a link, not a published attempt') from None
+        raise
+    path = Path(expected['dispatch'])
+    if path.parent != entry or not os.path.lexists(path):
+        return []  # Not the layout's own name for this attempt (attempt-001), or nothing published there.
+    return [(ledger['gate'], ledger['scope'], role,
+             _published_writer(path, _pinned(ledger, record, role, number, expected['outcome'])))]
 
 
 def _pinned(round_fields, record, role, attempt, outcome):
@@ -99,17 +112,19 @@ def _pinned(round_fields, record, role, attempt, outcome):
 def prepared_writer(opened, fields, role, attempt, worktree):
     """The writer of the dispatch of role and attempt in this round: the one an interrupted preparation already
     published there, the contextual original while it continues, or the lane's next session in its decision."""
+    # Every published attempt of the delivery's registered rounds, this round's included, is read and checked first,
+    # so a damaged one is refused alike whichever attempt is being prepared.
+    brief = _brief(Path(opened['ticket_run']))
+    writers = _writers(brief, Path(opened['delivery_root']), opened['record'])
     try:
         args = layout_args(Path(fields['record']), fields['gate'], fields['round'], fields['scope'])
         target = layout(*args, '--role', role, '--attempt', str(attempt), '--worktree', str(worktree))
     except (KeyError, TypeError) as exc:
         raise Failure('invalid_round', 'Round is missing required fields') from exc
     dispatch = Path(target['dispatch'])
-    if dispatch.parent.is_symlink() or os.path.lexists(dispatch):
+    if os.path.lexists(dispatch):
         # An interrupted preparation resumes as it was prepared, if its dispatch is the one this location holds.
         return _published_writer(dispatch, _pinned(fields, fields['record'], role, attempt, target['outcome']))
-    brief = _brief(Path(opened['ticket_run']))
-    writers = _writers(brief, Path(opened['delivery_root']), opened['record'])
     original = continuing_writer(opened, brief, fields['gate'], fields['scope']) if role == 'contextual-a' else None
     return session_name(opened['ticket'], fields['gate'], fields['scope'], role, writers, taken=_taken(opened, brief),
                         original=original)

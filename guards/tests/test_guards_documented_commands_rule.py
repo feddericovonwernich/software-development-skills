@@ -38,6 +38,11 @@ class DocumentedCommandsRuleTest(unittest.TestCase):
                 '  --prerequisite compile --assignment author-1 --attempt 1 \\\n'
                 '  --writer invented --body dispatch.md\n```\n')
         self.assertEqual(self.breaches(text), [('resources/docs/guide.md', 4, '`factory dispatch prepare` takes no --writer')])
+        # An angle-bracket placeholder is a word, not a redirection that would end the command.
+        text = ('`factory dispatch prepare <ROUND> author --writer W --body B`\n\n'
+                '```sh\nfactory --root <WORKTREE> dispatch prepare <ROUND_FILE> author --writer W\n```\n')
+        self.assertEqual(self.breaches(text), [('resources/docs/guide.md', 1, '`factory dispatch prepare` takes no --writer'),
+                                               ('resources/docs/guide.md', 4, '`factory dispatch prepare` takes no --writer')])
 
     def test_real_options_alternatives_and_other_programs_are_accepted(self):
         text = ('`layout paths RECORD GATE ROUND [--scope plan|slice-NN] --role ROLE --attempt N [--worktree W]`, '

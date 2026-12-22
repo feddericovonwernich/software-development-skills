@@ -22,11 +22,21 @@ def _joins(char):
     return not char.isspace() and char not in '"\'|'
 
 
+# A placeholder the guides may write in angle brackets, which is a word rather than two redirections.
+PLACEHOLDER = re.compile(r'<[A-Za-z][A-Za-z0-9_-]*>')
+
+
 def _words(text):
-    """The shell words of text. A quoted string stays whole; ; & < > always stand apart, and so does | unless it joins
-    two unquoted words, as the guides write alternatives (plan|slice-NN)."""
-    spaced, quote = [], None
-    for index, char in enumerate(text):
+    """The shell words of text. A quoted string and a <PLACEHOLDER> stay whole; otherwise ; & < > always stand apart,
+    and so does | unless it joins two unquoted words, as the guides write alternatives (plan|slice-NN)."""
+    spaced, quote, index = [], None, 0
+    while index < len(text):
+        char = text[index]
+        placeholder = None if quote or char != '<' else PLACEHOLDER.match(text, index)
+        if placeholder:
+            spaced.append(placeholder.group())
+            index = placeholder.end()
+            continue
         if quote:
             quote = None if char == quote else quote
         elif char in '"\'':
@@ -35,6 +45,7 @@ def _words(text):
                                                      and _joins(text[index + 1])):
             char = f' {char} '
         spaced.append(char)
+        index += 1
     return WORD.findall(''.join(spaced))
 
 
