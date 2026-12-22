@@ -71,7 +71,7 @@ class InstallLauncherTest(InstallFixture):
             with self.subTest(damaged=damaged):
                 result, _ = start_factory(launcher, self.root, env=dict(LANGFUSE_PROJECT='factory-0000000a'), damaged=damaged)
                 self.assertIn(f'Invalid telemetry configuration: {step} with this container and --replace', result.stderr)
-                self.assertNotIn('cHViOnNlYw', result.stdout + result.stderr)
+                self.assertFalse('cHViOnNlYw' in result.stdout + result.stderr)  # a failure must not print what Bash did
 
     def test_herdr_receives_none_of_langfuse_s_settings(self):
         secret = 'inherited-secret'
