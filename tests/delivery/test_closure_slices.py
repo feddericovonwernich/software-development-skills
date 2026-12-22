@@ -239,3 +239,15 @@ class ClosureSliceTest(ClosureFixture):
         with mock.patch('factorylib.cli.gate.check_predecessor_approvals', side_effect=refused):
             route = delivery_route(opened, brief, [dict(gate='code', scope='slice-01')])
         self.assertEqual(route[('code', 'cumulative')], (('code', 'slice-01'), False))
+        # An unreadable plan withholds every wait rather than failing inspection: the plan's review reports its
+        # reconciliation, and admission refuses as before (Opus and Astra reviews of #186).
+        links = [Path(opened['delivery_root']) / link for link in brief['rounds']]
+        plan = [link for link in links if (metadata(link)['gate'], metadata(link)['scope']) == order[1]][-1]
+        manifest = Path(opened['delivery_root']) / metadata(plan)['manifest']
+        hidden = manifest.with_name(manifest.name + '.hidden')
+        manifest.rename(hidden)
+        try:
+            route = delivery_route(opened, brief, [dict(gate='tests', scope='plan')])
+        finally:
+            hidden.rename(manifest)
+        self.assertFalse(any(found and found[1] for found in (route or {}).values()))

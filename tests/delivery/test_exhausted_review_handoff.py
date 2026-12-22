@@ -82,6 +82,30 @@ class ExhaustedReviewHandoffTest(ReviewFixture):
         # Admission now admits the dispatch it refused.
         self.assertTrue(Path(self.dispatch(plan)['dispatch']).is_file())
 
+    def test_an_upstream_retry_still_to_settle_holds_the_ticket(self):
+        # B's attempt on the renewed review has an outcome still to record: the plan producer's admission refuses on
+        # that hold, so the plan waits on no review and holds the ticket (Astra review of #186).
+        self.exhausted()
+        b, = [item for item in metadata(self.new_review)['assignments'] if item['role'] == 'fresh-b']
+        record = ('retry', 'record', self.record, 'review-b', '--assignment', b['assignment'], '--attempt',
+                  str(b['attempt']), '--disposition')
+        self.factory(*record, 'unknown')
+        self.assertIsNone(self.planner()['waitsFor'])
+        rows = self.held('review_recovery')
+        self.assertIn(('plan-fix', 'repair, narrow, continue, replace, ask'), rows)
+        self.assertEqual([action for target, action in rows if target.startswith('architecture/ticket')], ['reconcile'])
+        # Once the coordinator records it, the plan waits on the review again, and A's state is unchanged.
+        self.factory(*record, 'resolved')
+        self.assertEqual(self.planner()['waitsFor']['gate'], 'architecture')
+        review, = self.factory('objective', 'inspect', self.record)['reviews']
+        self.assertEqual((review['next']['action'], review['next']['canBlock'], review['next']['lane']['stop']),
+                         ('exhausted', True, 'unreachable'))
+
+    def planner(self):
+        planner, = [o for o in self.factory('objective', 'inspect', self.record)['objectives']
+                    if o['prerequisite'] == 'plan-fix']
+        return planner
+
     def test_independent_actionable_work_still_holds_the_ticket(self):
         # A second architecture fixer stopped with NO_PROGRESS: its work does not wait on the architecture review.
         self.exhausted(extra=True)
@@ -145,16 +169,17 @@ class ExhaustedReviewHandoffTest(ReviewFixture):
         pending = [dict(gate='architecture', scope='ticket')]
         return delivery_route(opened, read_brief(Path(opened['ticket_run']))[0], pending)[('tests', 'plan')]
 
-    def held(self):
-        """The rows that hold a decision-bound block, as block-ticket refuses it."""
+    def held(self, code='recovery_required'):
+        """The rows that hold a decision-bound block, as block-ticket refuses it: code is review_recovery when a review
+        row has the coordinator's step."""
         f = self.journal
         f.cli('ticket', 'transition', 'demo', f.ticket, '--authorize', '--to', 'Blocked', '--reason', 'Missing baseline',
-              status=1, violation='recovery_required')
+              status=1, violation=code)
         result = factory_process.run([FACTORY, '--root', self.root, 'assignment', 'block-ticket', self.record,
                                       '--attempt', '1', '--body', self.body, '--decision', DECISION],
                                      cwd=self.root, capture_output=True, text=True, timeout=10)
         violation, = json.loads(result.stdout)['violations']
-        self.assertEqual(violation['code'], 'recovery_required')
+        self.assertEqual(violation['code'], code)
         return [(row['target'], row['action']) for row in violation['rows']]
 
     def stop(self, round_file, role, prerequisite, assignment, writer, impediment=False):

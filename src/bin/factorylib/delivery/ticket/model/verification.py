@@ -128,8 +128,9 @@ def verification_route(source, *, drift, rejection, holds, attempts, decision, b
                       'then prepare a verification.')
         else:
             # RetryBudget's reset_scope: the objective offers no reset, so none is advised here either (#185).
-            reason = ('The retry budget is exhausted and no reset renews it: its prerequisite also governs another '
-                      'lane. Escalate to the owner for a new prerequisite.')
+            reason = ('The retry budget is exhausted, and no reset renews it alone: its prerequisite, shared before '
+                      'ADR-035, also governs another lane. Escalate the shared budget to the owner; the objective keeps '
+                      'its prerequisite.')
     return {'eligible': admitted['eligible'], 'cause': admitted['cause'], 'reason': reason, 'requires': requires,
             'revision': source['revision'], 'source': source['source']}
 

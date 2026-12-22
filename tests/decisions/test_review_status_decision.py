@@ -154,6 +154,16 @@ class ReviewStatusModelTest(unittest.TestCase):
         held = dict(dispatch='round-02/b/dispatch.md', round='round-02/round.md', assignment='b-3', attempt=3)
         stale = review_status(self.facts(dict(spent, staleAttempt=held), route=route))['next']
         self.assertEqual((stale['action'], stale['command']), ('reconcile', ['assignment', 'reconcile', 'round-02/round.md']))
+        # So is B's accepted attempt still to record: the owner's stop on A would hide it, and the reset waits on it
+        # (Astra review of #186).
+        facts = self.facts(spent, route=route)
+        facts['budgets']['fresh-b'] = dict(facts['budgets']['fresh-b'], retry=dict(facts['retry'], staleAttempt=dict(
+            stale_b := dict(dispatch='b/dispatch.md', round=None, assignment='b-2', attempt=2))))
+        peer = review_status(facts)['next']
+        self.assertEqual((peer['action'], peer['actor'], peer['canBlock'], peer['command']),
+                         ('reconcile', 'coordinator', False, ['retry', 'inspect', 'layout.json', 'slice-01-review-b']))
+        self.assertIn(f"attempt 2 of {stale_b['assignment']}", peer['reason'])
+        self.assertNotIn('resetAction', peer)
         # A held series is reconciled before either.
         held = review_status(self.facts(dict(spent, reservable=None), route=route))['next']
         self.assertEqual((held['action'], held['canBlock']), ('reconcile', False))

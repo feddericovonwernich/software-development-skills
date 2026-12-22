@@ -79,14 +79,26 @@ def sequence(latest, mode, target, verified, staged=False, docs=False):
 
 def delivery_route(opened, brief, reviews):
     """What awaited_review reads of the active route (#185), or None without one: for each decision with a round,
-    GateRound's unsatisfied_predecessor of its producer's prefix (production_prefix, with the decisions known to come
-    first while the staged plan cannot order the slices). reviews: the pending review statuses.
+    the first decision its producer's admission refuses on, and whether approving a pending review can satisfy it.
 
-    Ordering approves nothing, so it reads the brief's latest rounds without verifying them: a staged route's slices
-    come from its plan's latest review round. A decision off the route has no entry.
+    GateRound's unsatisfied_predecessor walks the producer's prefix (production_prefix, with the decisions known to come
+    first while the staged plan cannot order the slices) over the brief's latest rounds. Admission's own checks confirm
+    a pending review it stops at (_awaitable), and that no pending retry holds the producer (_lane_check). Where a
+    record cannot be read, nothing waits: the reviews report its reconciliation, and admission refuses as before.
+    reviews: the pending review statuses. A decision off the route has no entry.
     """
     if not brief.get('routes'):
         return None
+    try:
+        return _delivery_route(opened, brief, reviews)
+    except (Failure, *_INVALID):
+        return None
+
+
+_INVALID = (OSError, ValueError, TypeError, KeyError, IndexError)
+
+
+def _delivery_route(opened, brief, reviews):
     root = Path(opened['delivery_root'])
     superseded = superseded_decisions(brief)
     latest, renewals = {}, {}
@@ -97,6 +109,7 @@ def delivery_route(opened, brief, reviews):
             renewals.setdefault(key, []).append((fields, superseded[link]))
         latest[key] = dict(fields, index=index)
     active = brief['routes'][-1]
+    mode = 'checklist' if active['checklist'] else active['mode']
     plans = {}
 
     def plan(key):
@@ -111,24 +124,27 @@ def delivery_route(opened, brief, reviews):
     rounds = {key: dict(index=fields['index'], review='manifest' in fields,
                         superseded=fields['index'] < renewal_start(renewals, key)) for key, fields in latest.items()}
     pending = {(review['gate'], review['scope']) for review in reviews}
-    route = {}
+    route, prefixes = {}, {}
     for key in latest:
         try:
-            prefix = production_prefix(latest, 'checklist' if active['checklist'] else active['mode'], key,
-                                       active['staged'], active['docs_required'], plan, known=True)
+            prefixes[key] = production_prefix(latest, mode, key, active['staged'], active['docs_required'], plan,
+                                              known=True)
         except Failure as exc:
             if exc.code != 'invalid_gate':
                 raise
             continue
-        route[key] = unsatisfied_predecessor(prefix, rounds, pending)
+        route[key] = unsatisfied_predecessor(prefixes[key], rounds, pending)
     awaited = {found[0] for found in route.values() if found and found[1]}
-    if awaited:
-        current, _, renewed_rounds = current_rounds(opened, producing=True)
-        mode = 'checklist' if active['checklist'] else active['mode']
-        verified = {}
-        refused = {key for key in awaited
-                   if not _awaitable(opened, (current, renewed_rounds, active, mode), key, latest[key], verified)}
-        route = {key: (found[0], False) if found and found[0] in refused else found for key, found in route.items()}
+    if not awaited:
+        return route
+    current, _, renewed_rounds = current_rounds(opened, producing=True)
+    verified = {}
+    refused = {key for key in awaited
+               if not _awaitable(opened, (current, renewed_rounds, active, mode), key, latest[key], verified)}
+    check = _lane_check(opened)
+    for key, found in route.items():
+        if found and found[1] and (found[0] in refused or not _proceeds(check, prefixes[key])):
+            route[key] = found[0], False
     return route
 
 
@@ -142,6 +158,16 @@ def _awaitable(opened, rounds, key, fields, verified):
         _verify_sequence(opened, latest, renewals, keys, verified, mode, active['mode'])
         if keys:
             check_predecessor_approvals(fields, verified[keys[-1]])
+    except (Failure, *_INVALID):
+        return False
+    return True
+
+
+def _proceeds(check, keys):
+    """Whether no pending retry holds a producer on these decisions, as its admission checks (_check_dependencies). A
+    waiting objective's own retry holds nothing: its budget holds no attempt."""
+    try:
+        check(keys)
     except Failure:
         return False
     return True
@@ -219,25 +245,39 @@ def completed_renewals(brief, active):
 
 def _check_dependencies(opened, keys, review=None, slot=None):
     """A pending retry holds consumers of its decision, not unrelated lanes (GateRound's check_lane_may_proceed)."""
+    _lane_check(opened)(keys, review, slot)
+
+
+def _lane_check(opened):
+    """GateRound's check_lane_may_proceed over this delivery's retry ledgers, read once: check(keys, review, slot)
+    refuses a lane a pending retry of a decision it depends on holds. Round ledgers are read as they are asked for."""
     root = Path(opened['delivery_root'])
     violations = []
     states = _retry_status(root, [], violations)
+    ledgers = {}
 
-    def dependencies():
-        brief, _ = read_brief(Path(opened['ticket_run']))
-        decisions = [{'gate': gate, 'scope': scope} for gate, scope in keys]
-        if review:
-            decisions.append(review)
-        for link in brief['rounds']:
-            prior = writer_ledger(link, root, opened['record'])
-            if 'manifest' in prior:
-                relevant = (prior['gate'], prior['scope']) in keys
-            else:
-                relevant = any(contributes(prior, decision) for decision in decisions)
-            if relevant:
-                yield from (item.get('prerequisite') for item in prior['assignments'])
+    def ledger(link):
+        if link not in ledgers:
+            ledgers[link] = writer_ledger(link, root, opened['record'])
+        return ledgers[link]
 
-    check_lane_may_proceed(states, violations, dependencies, slot)
+    def check(keys, review=None, slot=None):
+        def dependencies():
+            brief, _ = read_brief(Path(opened['ticket_run']))
+            decisions = [{'gate': gate, 'scope': scope} for gate, scope in keys]
+            if review:
+                decisions.append(review)
+            for link in brief['rounds']:
+                prior = ledger(link)
+                if 'manifest' in prior:
+                    relevant = (prior['gate'], prior['scope']) in keys
+                else:
+                    relevant = any(contributes(prior, decision) for decision in decisions)
+                if relevant:
+                    yield from (item.get('prerequisite') for item in prior['assignments'])
+
+        check_lane_may_proceed(states, violations, dependencies, slot)
+    return check
 
 
 def verify_predecessors(opened, fields, slot=None, *, preflight=None):
