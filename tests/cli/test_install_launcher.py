@@ -51,18 +51,27 @@ class InstallLauncherTest(InstallFixture):
         self.launch()
         docker = self.root / 'docker.log'
         self.assertIn('compose', docker.read_text())
-        identity.write_text('factory/start')
-        state = self.root / 'state/software-factory'
-        for missing, reason in (((), None), (('langfuse.env',), None),
-                                (('langfuse.env', 'telemetry.env'), 'on the host, run factory-sandbox telemetry')):
-            with self.subTest(missing):
+        identity.write_text('0000000a/start\n')
+        step = 'on the host, run factory-sandbox telemetry'
+        # A copied volume holds the credentials of the original, and Langfuse accepts them.
+        for missing, held, reason in (((), 'factory-0000000a', None), (('langfuse.env',), 'factory-0000000a', None),
+                                      (('langfuse.env',), 'factory-0000000b', "another factory's project: " + step),
+                                      (('langfuse.env',), 'software-factory', "another factory's project: " + step),
+                                      (('langfuse.env', 'telemetry.env'), 'factory-0000000a', step)):
+            with self.subTest(missing=missing, held=held):
                 docker.unlink(missing_ok=True)
-                result, calls = start_factory(launcher, self.root, without=missing)
+                result, calls = start_factory(launcher, self.root, without=missing, env=dict(LANGFUSE_PROJECT=held))
                 self.assertEqual(result.returncode, 1 if reason else 0, result.stdout + result.stderr)
                 self.assertIn(reason or '', result.stderr)
                 self.assertEqual(any(call.startswith('workspace create') for call in calls), not reason)
                 self.assertNotIn('compose', docker.read_text())
-                self.assertEqual([name for name in missing if (state / name).exists()], [])
+
+    def test_herdr_receives_none_of_langfuse_s_settings(self):
+        secret = 'inherited-secret'
+        result, _ = start_factory(self.src('bin/start-software-factory'), self.root,
+                                  env=dict(POSTGRES_PASSWORD=secret, NEXTAUTH_SECRET=secret, LANGFUSE_INIT_PROJECT_SECRET_KEY=secret))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(secret, (self.root / 'herdr.env').read_text())
 
     def test_the_coordinator_is_named_after_its_project(self):
         # ADR-044: the workspace label and the coordinator's Herdr name come from the planning checkout's key.

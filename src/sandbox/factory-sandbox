@@ -5,18 +5,31 @@ telemetry CONTAINER connects a running factory to this machine's Langfuse: it st
 to the factory's network, and gives the factory a project of its own with keys nobody else holds.
 """
 import argparse
-import base64
+import fcntl
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 LANGFUSE = Path(__file__).resolve().parents[1] / 'bin/software-factory-langfuse'
 LABEL = 'software-factory.factory'
 UUID = re.compile(r'[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}')
 FOLDER = '/factory/home/.local/state/software-factory'
 KEYS = re.compile(r'Authorization=Basic%20([A-Za-z0-9+/=]+),')
+# Into a new private file first, so that neither a leftover nor a link receives the keys.
+PUBLISH = f'''set -e
+umask 077
+mkdir -p {FOLDER}
+chmod 700 {FOLDER}
+new=$(mktemp {FOLDER}/telemetry.XXXXXX)
+trap 'rm -f "$new"' EXIT
+cat > "$new"
+mv -T "$new" {FOLDER}/telemetry.env
+'''
+ATTEMPTS = 120
 
 
 class Refused(Exception):
@@ -25,7 +38,7 @@ class Refused(Exception):
 
 def run(*command, **options):
     """What a command prints. Its own diagnostics go to this program's."""
-    done = subprocess.run([str(part) for part in command], stdout=subprocess.PIPE, text=True, **options)
+    done = subprocess.run([str(part) for part in command], stdout=subprocess.PIPE, encoding='utf-8', **options)
     if done.returncode:
         raise Refused(f'{Path(str(command[0])).name} {command[1] if len(command) > 1 else ""} failed; see its error above')
     return done.stdout
@@ -35,48 +48,58 @@ def in_factory(container, script, **options):
     return run('docker', 'exec', '--interactive', '--user', 'factory', container, 'sh', '-c', script, **options)
 
 
-def factory_of(container):
-    """The id of a running factory, whose own network must be the only one and carry its label."""
-    state = json.loads(run('docker', 'container', 'inspect', container))[0]
+def factory_of(name):
+    """The container behind a name, and the id of its factory. Its own network must be the only one, with its label."""
+    state = json.loads(run('docker', 'container', 'inspect', name))[0]
     values = dict(item.split('=', 1) for item in state['Config']['Env'])
     factory = values.get('FACTORY_ID', '')
     if not UUID.fullmatch(factory):
-        raise Refused(f'{container} is not the container of a factory: it has no FACTORY_ID')
+        raise Refused(f'{name} is not the container of a factory: it has no FACTORY_ID')
     if not state['State']['Running']:
-        raise Refused(f'{container} is not running; start it first')
+        raise Refused(f'{name} is not running; start it first')
     networks = list(state['NetworkSettings']['Networks'])
-    labels = [(json.loads(run('docker', 'network', 'inspect', name))[0].get('Labels') or {}).get(LABEL) for name in networks]
+    labels = [(json.loads(run('docker', 'network', 'inspect', network))[0].get('Labels') or {}).get(LABEL)
+              for network in networks]
     if labels != [factory]:
-        raise Refused(f'{container} must be in one network, its own, with the label {LABEL}={factory}')
-    return factory
+        raise Refused(f'{name} must be in one network, its own, with the label {LABEL}={factory}')
+    return state['Id'], factory
 
 
-def current_project(container):
-    """Whether the factory has telemetry credentials, and the project of this Langfuse they belong to."""
-    text = in_factory(container, f'! test -e {FOLDER}/telemetry.env || cat {FOLDER}/telemetry.env')
-    if not text:
-        return False, None
-    found = KEYS.search(text)
-    public = base64.b64decode(found[1]).decode().split(':')[0] if found else ''
-    if not re.fullmatch('pk-lf-[a-f0-9]{64}', public):
-        return True, None
-    return True, run(LANGFUSE, 'project-of', public).strip() or None
+def held_project(container, credentials):
+    """The project whose keys these credentials hold, asked from inside the factory as its lanes will; None when refused."""
+    found = KEYS.search(credentials)
+    if not found:
+        return None
+    for _ in range(ATTEMPTS):
+        answer = in_factory(container, "curl -q --config - --silent --max-time 5 --write-out '\\n%{http_code}' "
+                            'http://localhost:3037/api/public/projects || true', input=f'header = "Authorization: Basic {found[1]}"\n')
+        body, _, status = answer.rpartition('\n')
+        if status == '200':
+            return json.loads(body)['data'][0]['id']
+        if status.startswith('4'):
+            return None
+        time.sleep(1)
+    raise Refused('Langfuse does not answer inside the container at localhost:3037')
 
 
-def telemetry(container, replace):
-    factory = factory_of(container)
+def telemetry(name, replace):
+    container, factory = factory_of(name)
     project = f'factory-{factory}'
     run(LANGFUSE)
-    exists, held = current_project(container)
-    if held == project and not replace:
-        return f'{container} already sends its telemetry to its own project, {project}'
-    if exists and not replace:
-        raise Refused(f'{container} has the credentials of another project or another Langfuse. While no lane of it works, '
-                      'repeat this with --replace')
-    credentials = run(LANGFUSE, 'issue', project, container)
-    in_factory(container, f'umask 077 && mkdir -p {FOLDER} && chmod 700 {FOLDER} && cat > {FOLDER}/telemetry.env.new && '
-                          f'mv {FOLDER}/telemetry.env.new {FOLDER}/telemetry.env', input=credentials)
-    return f'{container} now sends its telemetry to its own project, {project}'
+    state = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'software-factory'
+    with (state / 'sandbox.lock').open('w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        current = in_factory(container, f'! test -e {FOLDER}/telemetry.env || cat {FOLDER}/telemetry.env', errors='replace')
+        if current and not replace:
+            if held_project(container, current) == project:
+                return f'{name} already sends its telemetry to its own project, {project}'
+            raise Refused(f'{name} has credentials that are not of its own project in this Langfuse. While no lane of it works, '
+                          'repeat this with --replace')
+        credentials = run(LANGFUSE, 'issue', project, name)
+        in_factory(container, PUBLISH, input=credentials)
+    if held_project(container, credentials) != project:
+        raise Refused(f'Langfuse does not accept the new credentials of {name}')
+    return f'{name} now sends its telemetry to its own project, {project}'
 
 
 def main():

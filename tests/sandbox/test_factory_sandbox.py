@@ -12,21 +12,35 @@ import unittest
 from support import ROOT
 
 FACTORY = '0000000a-0000-4000-8000-00000000000a'
-PUBLIC = 'pk-lf-' + 'a' * 64
-# Docker with one container, whose files live in `volume`. `exec` runs the script there.
+# Docker with one container, whose files live in `volume`. `exec` runs the script there, and only by the container's id:
+# another container may have taken its name.
 DOCKER = f'''#!{sys.executable}
 import json, pathlib, subprocess, sys
 here = pathlib.Path(__file__).parent
 state = json.loads((here / 'state.json').read_text())
 args = sys.argv[1:]
 if args[:2] == ['container', 'inspect']:
-    print(json.dumps([dict(Config=dict(Env=state['env']), State=dict(Running=state['running']),
+    print(json.dumps([dict(Id='the-id', Config=dict(Env=state['env']), State=dict(Running=state['running']),
                            NetworkSettings=dict(Networks={{name: {{}} for name in state['networks']}}))]))
 elif args[:2] == ['network', 'inspect']:
     print(json.dumps([dict(Labels=state['networks'][args[2]])]))
 elif args[0] == 'exec':
+    if args[4] != 'the-id':
+        sys.exit('no such container')
     script = args[-1].replace('/factory/', str(here / 'volume') + '/')
     sys.exit(subprocess.run(['sh', '-c', script]).returncode)
+'''
+# Langfuse as the factory sees it: the project of the keys in the header it is given.
+CURL = f'''#!{sys.executable}
+import base64, json, pathlib, re, sys
+state = json.loads(pathlib.Path(__file__).with_name('state.json').read_text())
+try:
+    keys = base64.b64decode(re.search('Basic ([^"]*)', sys.stdin.read())[1]).decode()
+except ValueError:
+    keys = None
+project = state['projects'].get(keys)
+print(json.dumps(dict(data=[dict(id=project)] if project else [])))
+print(200 if project else 401, end='')
 '''
 LANGFUSE = f'''#!{sys.executable}
 import json, pathlib, sys
@@ -34,17 +48,20 @@ here = pathlib.Path(__file__).parents[2]
 with (here / 'langfuse.log').open('a') as log:
     log.write(json.dumps(sys.argv[1:]) + '\\n')
 state = json.loads((here / 'state.json').read_text())
-if sys.argv[1:2] == ['project-of']:
-    print(state['projects'].get(sys.argv[2], ''))
-elif sys.argv[1:2] == ['issue']:
+if sys.argv[1:2] == ['issue']:
     if state.get('broken'):
         sys.exit(1)
-    print('new credentials')
+    print(state['new'], end='')
 '''
 
 
-def credentials(public):
-    return f'export H=Authorization=Basic%20{base64.b64encode((public + ":secret").encode()).decode()},x-langfuse-ingestion-version=4\n'
+def credentials(keys):
+    encoded = base64.b64encode(keys.encode()).decode()
+    return f'export OTEL_EXPORTER_OTLP_TRACES_HEADERS=Authorization=Basic%20{encoded},x-langfuse-ingestion-version=4\n'
+
+
+NEW, HELD = credentials('pk-new:sk-new'), credentials('pk-held:sk-held')
+OWN = f'factory-{FACTORY}'
 
 
 class FactorySandboxTest(unittest.TestCase):
@@ -52,7 +69,7 @@ class FactorySandboxTest(unittest.TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        for name, body in (('docker', DOCKER), ('src/bin/software-factory-langfuse', LANGFUSE)):
+        for name, body in (('docker', DOCKER), ('curl', CURL), ('src/bin/software-factory-langfuse', LANGFUSE)):
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(body)
@@ -65,7 +82,8 @@ class FactorySandboxTest(unittest.TestCase):
         if held is not None:
             self.file.parent.mkdir(parents=True, exist_ok=True)
             self.file.write_text(held)
-        state = dict(env=['PATH=/bin', f'FACTORY_ID={FACTORY}'], running=True, projects={},
+        projects = {'pk-new:sk-new': OWN, **changes.pop('projects', {})}
+        state = dict(env=['PATH=/bin', f'FACTORY_ID={FACTORY}'], running=True, projects=projects, new=NEW,
                      networks={'own': {'software-factory.factory': FACTORY}})
         (self.root / 'state.json').write_text(json.dumps({**state, **changes}))
         (self.root / 'langfuse.log').write_text('')
@@ -74,34 +92,44 @@ class FactorySandboxTest(unittest.TestCase):
         self.assertEqual(done.returncode != 0, bool(fails), done.stderr)
         if fails:
             self.assertIn(fails, done.stderr)
-        self.assertNotIn('credentials\n', done.stdout)
+        self.assertNotIn('Basic', done.stdout + done.stderr)
         return [json.loads(line) for line in (self.root / 'langfuse.log').read_text().splitlines()]
 
     def test_a_new_factory_gets_keys_of_its_own_project_in_a_private_file(self):
-        self.assertEqual(self.telemetry(), [[], ['issue', f'factory-{FACTORY}', 'box']])
-        self.assertEqual((self.file.read_text(), self.file.stat().st_mode & 0o777), ('new credentials\n', 0o600))
+        self.assertEqual(self.telemetry(), [[], ['issue', OWN, 'box']])
+        self.assertEqual((self.file.read_text(), self.file.stat().st_mode & 0o777), (NEW, 0o600))
         self.assertEqual(self.file.parent.stat().st_mode & 0o777, 0o700)
         self.assertEqual([path.name for path in self.file.parent.iterdir()], ['telemetry.env'])
 
     def test_a_factory_with_its_own_keys_keeps_them_and_langfuse_joins_its_network_again(self):
-        held = credentials(PUBLIC)
-        self.assertEqual(self.telemetry(held=held, projects={PUBLIC: f'factory-{FACTORY}'}), [[], ['project-of', PUBLIC]])
-        self.assertEqual(self.file.read_text(), held)
+        self.assertEqual(self.telemetry(held=HELD, projects={'pk-held:sk-held': OWN}), [[]])
+        self.assertEqual(self.file.read_text(), HELD)
 
-    def test_credentials_of_another_project_are_replaced_only_when_asked(self):
-        # A copied volume holds the original's keys, and an older factory those of a Langfuse of its own.
-        for held, projects in ((credentials(PUBLIC), {PUBLIC: 'factory-original'}), (credentials(PUBLIC), {}),
-                               (credentials('pk-other'), {}), ('unreadable\n', {})):
+    def test_credentials_that_are_not_its_own_or_do_not_work_are_replaced_only_when_asked(self):
+        # A copied volume holds the original's keys, and a damaged secret keeps the right public key.
+        damaged = credentials('pk-held:sk-damaged')
+        for held, projects in ((HELD, {'pk-held:sk-held': 'factory-original'}), (HELD, {}), (damaged, {'pk-held:sk-held': OWN}),
+                               (HELD.replace('Basic%20', 'Basic%20AAA'), {}), ('unreadable\n', {})):
             with self.subTest(held=held, projects=projects):
                 self.telemetry(held=held, projects=projects, fails='--replace')
                 self.assertEqual(self.file.read_text(), held)
                 self.telemetry('--replace', held=held, projects=projects)
-                self.assertEqual(self.file.read_text(), 'new credentials\n')
+                self.assertEqual(self.file.read_text(), NEW)
+
+    def test_the_keys_never_follow_a_link_or_reuse_a_file(self):
+        outside = self.root / 'outside'
+        outside.write_text('')
+        self.file.parent.mkdir(parents=True)
+        self.file.symlink_to(outside)
+        self.telemetry()
+        self.assertEqual((outside.read_text(), self.file.is_symlink(), self.file.read_text()), ('', False, NEW))
 
     def test_nothing_is_written_when_langfuse_issues_no_keys(self):
-        held = credentials(PUBLIC)
-        self.telemetry('--replace', held=held, broken=True, fails='software-factory-langfuse issue failed')
-        self.assertEqual(self.file.read_text(), held)
+        self.telemetry('--replace', held=HELD, broken=True, fails='software-factory-langfuse issue failed')
+        self.assertEqual(self.file.read_text(), HELD)
+
+    def test_new_keys_that_do_not_work_from_the_factory_are_no_success(self):
+        self.telemetry(projects={'pk-new:sk-new': None}, fails='does not accept the new credentials')
 
     def test_only_a_running_factory_alone_in_its_labelled_network_is_connected(self):
         own = {'software-factory.factory': FACTORY}

@@ -2,8 +2,7 @@
 # This machine's Langfuse. The only program that runs its Compose file, creates its credentials and adds projects.
 #   software-factory-langfuse                  start it, with the credentials of this machine's own project
 #   software-factory-langfuse issue ID NAME    start it, give project ID new keys and print that factory's telemetry.env
-#   software-factory-langfuse project-of KEY   print the project a public key belongs to, or nothing
-# The last two are for factories in containers (ADR-042). Only the web service joins their networks: those with the
+# The second is for a factory in a container (ADR-042), whose credentials only it keeps. Only the web service joins their networks: those with the
 # label software-factory.factory, where it is called langfuse.
 set -euo pipefail
 umask 077
@@ -25,8 +24,7 @@ case $action:$# in
   issue:3)
     [[ $2 =~ ^[a-z0-9-]{1,64}$ ]] || fail 'A project ID holds lower-case letters, digits and hyphens'
     [[ $3 =~ ^[A-Za-z0-9\ ._-]{1,60}$ ]] || fail 'A project name holds letters, digits, spaces, dots, hyphens and underscores' ;;
-  project-of:2) [[ $2 =~ ^pk-lf-[a-f0-9]{64}$ ]] || fail 'Not a public key of a factory' ;;
-  *) fail 'Usage: software-factory-langfuse [issue ID NAME | project-of KEY]' ;;
+  *) fail 'Usage: software-factory-langfuse [issue ID NAME]' ;;
 esac
 [[ ! -e /run/software-factory/identity ]] || fail 'Langfuse runs on the host, not in the container of a factory'
 for cmd in docker openssl base64 flock stat; do
@@ -53,7 +51,6 @@ chmod 700 -- "$state"
 exec 9>"$state/launch.lock"
 flock -x 9
 if [[ ! -e $config && ! -e $telemetry ]]; then
-  [[ $action != project-of ]] || fail 'This machine has no Langfuse yet'
   postgres=$(random); clickhouse=$(random); minio=$(random); redis=$(random)
   salt=$(random); encryption=$(random); nextauth=$(random); password=$(random)
   public=pk-lf-$(random); secret=sk-lf-$(random)
@@ -68,10 +65,6 @@ fi
 for file in "$config" "$telemetry"; do
   [[ -f $file && ! -L $file && -O $file && $(stat -c '%a' "$file") == 600 ]] || fail "Unsafe permissions or ownership: $file (expected 600)"
 done
-if [[ $action == project-of ]]; then
-  project_of "$2" || fail 'Langfuse does not answer; start it first'
-  exit
-fi
 # This machine's own project: both files were written together and must still hold the same keys.
 own=$(
   source "$config"
@@ -95,8 +88,9 @@ if [[ -n $networks ]]; then
   web=$(compose ps --quiet langfuse-web) && [[ -n $web ]] || fail 'Could not find the web service of Langfuse'
   attached=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.NetworkID}} {{end}}' "$web")
   for network in $networks; do
-    [[ $attached == *"$network"* ]] ||
-      docker network connect --alias langfuse --gw-priority -1 "$network" "$web" || fail "Could not attach Langfuse to network $network"
+    # One factory's network, perhaps removed meanwhile, must not stop the others.
+    [[ $attached == *"$network"* ]] || docker network connect --alias langfuse --gw-priority -1 "$network" "$web" ||
+      printf 'software-factory-langfuse: could not attach Langfuse to network %s; its factory cannot reach it\n' "$network" >&2
   done
 fi
 [[ $action == issue ]] || exit 0
@@ -104,7 +98,10 @@ fi
 # Langfuse adds a project only through its own initialization, so a second web process runs it once with these values.
 public=pk-lf-$(random); secret=sk-lf-$(random)
 once=software-factory-langfuse-issue
-docker rm --force "$once" >/dev/null 2>&1 || true
+# Its configuration holds the new keys, so it never outlives this program.
+drop() { docker rm --force "$once" >/dev/null 2>&1 || true; }
+trap drop EXIT
+drop
 LANGFUSE_INIT_PROJECT_ID=$2 LANGFUSE_INIT_PROJECT_NAME=$3 LANGFUSE_INIT_PROJECT_PUBLIC_KEY=$public LANGFUSE_INIT_PROJECT_SECRET_KEY=$secret \
   compose run --detach --no-deps --name "$once" langfuse-web >/dev/null || fail 'Could not run the initialization of Langfuse'
 created=
@@ -113,7 +110,10 @@ for ((i=0; i<120; i++)); do
   [[ -z $created && $(docker inspect --format '{{.State.Running}}' "$once" 2>/dev/null) == true ]] || break
   sleep 1
 done
-# On a failure it stays, stopped, for its logs. Its keys were never created.
-[[ $created == "$2" ]] || { docker stop "$once" >/dev/null 2>&1; fail "Langfuse did not create the keys of project $2; see docker logs $once"; }
-docker rm --force "$once" >/dev/null
+if [[ $created != "$2" ]]; then
+  logs=$(docker logs --tail 20 "$once" 2>&1) || true
+  logs=${logs//$secret/SECRET}
+  printf '%s\n' "${logs//$public/PUBLIC}" >&2
+  fail "Langfuse did not confirm the keys of project $2. If its project shows a new key, remove it there; nobody has it"
+fi
 telemetry_env "$public" "$secret"

@@ -224,8 +224,11 @@ def acquire(args):
 
 def release(args):
     with _ownership(args.root) as (owner, parent, lock):
+        # Out of its place first and whole: an interruption must not leave a lock that names nobody.
+        released = STAGING + secrets.token_hex(12)
+        os.rename('owner.lock', released, src_dir_fd=parent, dst_dir_fd=parent)
         os.unlink('owner.json', dir_fd=lock)
-        os.rmdir('owner.lock', dir_fd=parent)
+        os.rmdir(released, dir_fd=parent)
         return owner
 
 

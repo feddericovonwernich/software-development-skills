@@ -9,6 +9,8 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
+import yaml
+
 from support import ROOT
 
 # Docker with a Langfuse whose initialization creates the keys of the web service's environment after `delay` questions.
@@ -28,6 +30,7 @@ if args[0] == 'compose' and 'version' not in args:
             state['pending'][values['LANGFUSE_INIT_PROJECT_PUBLIC_KEY']] = [project, state.get('delay', 0)]
         if 'run' in args:
             state['once'] = not state.get('broken')
+            state['issued'] = ' '.join(values[f'LANGFUSE_INIT_PROJECT_{{kind}}_KEY'] for kind in ('PUBLIC', 'SECRET'))
     elif 'psql' in args:
         key = re.search("public_key = '(.*)'", args[-1])[1]
         project, left = state['pending'].get(key, ('', 0))
@@ -41,7 +44,10 @@ if args[0] == 'compose' and 'version' not in args:
 elif args[:2] == ['network', 'ls']:
     out = '\\n'.join(state['networks'])
 elif args[:2] == ['network', 'connect']:
-    state['attached'].append(args[-2])
+    code = int(args[-2] in state.get('gone', []))
+    state['attached'] += [] if code else [args[-2]]
+elif args[0] == 'logs':
+    out = 'initialization failed with ' + state['issued']
 elif args[0] == 'inspect' and args[-1] == 'web':
     out = ' '.join(state['attached'])
 elif args[0] == 'inspect':
@@ -68,10 +74,13 @@ class LangfuseTest(unittest.TestCase):
         path.write_text(json.dumps({**state, **changes}))
         return {**state, **changes}
 
+    def environment(self, **env):
+        return {**os.environ, 'HOME': str(self.home), 'XDG_STATE_HOME': str(self.home / 'state'),
+                'PATH': f'{self.home}:{os.environ["PATH"]}', **env}
+
     def run_program(self, *args, fails=None, **env):
         done = subprocess.run([ROOT / 'src/bin/software-factory-langfuse', *args], capture_output=True, text=True, timeout=30,
-                              env={**os.environ, 'HOME': str(self.home), 'XDG_STATE_HOME': str(self.home / 'state'),
-                                   'PATH': f'{self.home}:{os.environ["PATH"]}', **env})
+                              env=self.environment(**env))
         self.assertEqual(done.returncode != 0, bool(fails), done.stderr)
         if fails:
             self.assertIn(fails, done.stderr)
@@ -116,9 +125,23 @@ class LangfuseTest(unittest.TestCase):
         self.docker(networks=['net-a', 'net-b'], attached=['net-a'])
         self.run_program()
         connected = [call for call in self.docker()['calls'] if call[:2] == ['network', 'connect']]
+        self.assertEqual(self.docker()['attached'], ['net-a', 'net-b'])
         self.assertEqual(connected, [['network', 'connect', '--alias', 'langfuse', '--gw-priority', '-1', 'net-b', 'web']])
         listed, = [call for call in self.docker()['calls'] if call[:2] == ['network', 'ls']]
         self.assertIn('label=software-factory.factory', listed)
+
+    def test_a_network_that_cannot_be_joined_stops_no_other_factory(self):
+        self.docker(networks=['net-gone', 'net-b'], gone=['net-gone'])
+        self.run_program()
+        self.assertEqual(self.docker()['attached'], ['net-b'])
+
+    def test_the_compose_file_takes_a_project_and_answers_in_every_network(self):
+        web = yaml.safe_load((ROOT / 'resources/deploy/langfuse/compose.yml').read_text())['services']['langfuse-web']
+        self.assertEqual(web['ports'], ['127.0.0.1:3037:3000'])
+        for name, value in (('HOSTNAME', '0.0.0.0'),
+                            ('LANGFUSE_INIT_PROJECT_ID', '${LANGFUSE_INIT_PROJECT_ID:-software-factory}'),
+                            ('LANGFUSE_INIT_PROJECT_NAME', '${LANGFUSE_INIT_PROJECT_NAME:-Software Factory}')):
+            self.assertEqual(web['environment'][name], value)
 
     def test_a_project_gets_its_own_keys_which_no_command_line_shows(self):
         self.run_program()
@@ -126,24 +149,29 @@ class LangfuseTest(unittest.TestCase):
         issued = self.run_program('issue', 'factory-x', 'Factory X')
         public, secret = self.keys(issued)
         self.assertNotIn(public, own)
-        self.assertEqual(self.run_program('project-of', public).strip(), 'factory-x')
-        self.assertEqual(self.run_program('project-of', 'pk-lf-' + '0' * 64).strip(), '')
+        self.assertEqual(self.docker()['pending'][public][0], 'factory-x')
         self.assertNotIn(secret, json.dumps(self.docker()['calls']))
         self.assertNotIn(secret, ''.join(path.read_text() for path in self.state.iterdir()))
         # The file has the shape of this machine's own, which is what the launchers check.
         self.assertEqual(issued.replace(issued.split('Basic%20')[1].split(',')[0], ''),
                          re.sub('(?<=Basic%20)[^,]+', '', (self.state / 'telemetry.env').read_text()))
 
-    def test_a_failed_initialization_ends_at_once_and_prints_no_credentials(self):
+    def test_a_failed_initialization_ends_at_once_and_leaves_no_keys_behind(self):
         self.docker(broken=True)
-        self.assertEqual(self.run_program('issue', 'factory-x', 'Factory X', fails='docker logs software-factory-langfuse-issue'), '')
+        done = subprocess.run([ROOT / 'src/bin/software-factory-langfuse', 'issue', 'factory-x', 'Factory X'],
+                              capture_output=True, text=True, timeout=30, env=self.environment())
+        self.assertEqual((done.returncode, done.stdout), (1, ''))
+        self.assertIn('initialization failed with PUBLIC SECRET', done.stderr)
+        self.assertIn('did not confirm the keys of project factory-x', done.stderr)
+        # The one-off container held them in its configuration.
+        self.assertEqual(self.docker()['calls'][-1], ['rm', '--force', 'software-factory-langfuse-issue'])
 
     def test_the_caller_s_environment_names_no_project(self):
         self.run_program(LANGFUSE_INIT_PROJECT_ID='other', LANGFUSE_INIT_PROJECT_PUBLIC_KEY='pk-lf-other')
         self.assertEqual([project for project, _ in self.docker()['pending'].values()], ['software-factory'])
 
     def test_names_that_could_leave_a_query_or_an_option_are_refused(self):
-        for args in (('issue', "x'; drop", 'X'), ('issue', 'x', '$(id)'), ('project-of', "' or 1=1"), ('issue', 'x'), ('other',)):
+        for args in (('issue', "x'; drop", 'X'), ('issue', 'x', '$(id)'), ('issue', 'x'), ('other',)):
             with self.subTest(args):
                 self.run_program(*args, fails='software-factory-langfuse:')
         self.assertEqual(self.docker()['calls'], [])

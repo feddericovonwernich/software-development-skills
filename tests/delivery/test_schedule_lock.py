@@ -189,6 +189,15 @@ class CoordinatorLockTest(StructuredHerdr, unittest.TestCase):
         self.assertEqual((self.metadata.exists(), self.kept()), (False, [old]))
         self.assertEqual(self.run_as(fresh)['session_id'], 'fresh')
 
+    def test_an_interrupted_release_leaves_the_lock_free(self):
+        # A container killed here left an empty owner.lock, which no session could take or adopt.
+        old = self.session('old', 'w1:p1')
+        self.run_as(old)
+        with patch.object(schedule.os, 'unlink', side_effect=OSError('interrupted')), self.assertRaises(OSError):
+            self.run_as(old, schedule.release)
+        self.end()
+        self.assertEqual(self.run_as(self.session('fresh', 'w1:p2'))['session_id'], 'fresh')
+
     @process_policy.real_processes('concurrency')
     def test_only_one_of_two_fresh_coordinators_takes_the_lock(self):
         # Real processes do not see this test's identity file, so this runs outside a container unless the test does.
