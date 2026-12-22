@@ -1,0 +1,128 @@
+# ADR-042: Each factory runs in its own container with its own Docker, and all of them share one Langfuse
+
+## Status
+
+Proposed
+
+The identity rule in [A restarted container](#a-restarted-container) changes recovery, so it needs an independent [decision ownership review](../.agent/skills/decision-ownership-review/SKILL.md) before this record is accepted. The container runtime is accepted only once the pilot passes ([Before acceptance](#before-acceptance)).
+
+## Date
+
+2026-12-22
+
+## Context
+
+A factory runs directly on its operator's machine. Every factory there shares one Herdr server, one home directory with its logins, one Docker daemon and one Langfuse project. Herdr workspaces and Git worktrees are not sandboxes: a lane working on one repository can read another repository, its credentials and its traces.
+
+The owner wants several factories at once, each on its own repository, isolated from the others, and wants to connect to each one. The owner decided three things: factories run in containers, not virtual machines; they share one Langfuse; and the projects' tests need Docker.
+
+What the factory assumes today:
+
+- **Startup.** `start-software-factory` requires a Docker daemon, starts Langfuse with Compose, creates its credentials, starts the factory and ends attached to Herdr.
+- **Telemetry address.** `http://localhost:3037` is written in `start-software-factory`, both lane launchers, `runtime/_telemetry.py` and the external verifier. The launchers refuse any other address, so full prompts and source code only ever go to the local machine.
+- **Process identity.** A reviewer's host records its PID, start time and scope, `<boot id>/<PID namespace>`. `process` (`runtime/_herdr.py`) answers `different_boot` for another boot and `unknown` for another namespace on the same boot. `classify_writer` holds a writer whose process is `unknown`. Containers share the host's boot id, and each start of a container gets a new PID namespace, whose number may be one an ended namespace used before.
+
+What the tools do, from their documentation, source and issue trackers; none of it was tried here yet:
+
+- **Herdr** attaches over SSH (`herdr --remote`). From 0.9.0 it shows several saved SSH machines in one window (`herdr machine`); the host where this was designed has 0.8.2. By default it resumes agents itself after a server restart, with the harness's own command and not the factory's lane launcher.
+- **Langfuse 4.0.0** creates the organization, project and keys named by `LANGFUSE_INIT_*` when they are missing, and does not change an existing organization or project (`web/src/initialize.ts`). A public key that already belongs to another project is moved, so each project needs its own generated keys. Its API to create projects needs an Enterprise license. A project's keys both write and read that project.
+- **Sysbox 0.7.2** runs Docker inside an unprivileged container whose root is an unprivileged user of the host. It supports Ubuntu 24.04. With Docker 29.5 or later it needs `"features": {"time-namespaces": false}` in the host's `daemon.json` (nestybox/sysbox#1011). An inner Docker on the containerd snapshotter loses its data when the outer container is recreated; users there report that `overlay2` does not (nestybox/sysbox#1021).
+- **Docker's own images for Docker in Docker** need `--privileged`, the rootless one included.
+
+## Options
+
+**Docker for the tests**
+
+- **A: Mount the host's Docker socket.** Simple, but whoever holds the socket is root on the host. It ends the isolation this record is for.
+- **B: A privileged Docker-in-Docker container per factory.** Nothing to install, but a privileged container can take over the host, so the boundary is only apparent.
+- **C: Rootless Docker inside an ordinary container.** The supported image is privileged too. Without that it needs seccomp, AppArmor and mount masks relaxed by hand, and rootless Docker limits networking and resource control.
+- **D: The factory's container runs on Sysbox, with its own Docker daemon inside.** Unprivileged on the host. It adds a host runtime that must keep up with Docker and the kernel, and a change to the host's Docker configuration.
+- **E: The factory's container runs on Kata, a virtual machine behind the container interface.** The strongest boundary. It costs memory per factory, and Docker inside it is documented mostly by third parties, with storage problems.
+
+**Telemetry**
+
+- **F: One Langfuse project for all factories, told apart by metadata.** Any factory's key would read every other factory's prompts and code.
+- **G: One project per factory.**
+- **H: Make the address configurable.** Five places change, and a wrong value sends full content elsewhere.
+- **I: Keep `localhost:3037` and forward it from inside the container.**
+
+**Recognizing a dead process after a restart**
+
+- **J: Treat any other PID namespace as ended.** Wrong: a live process in a nested namespace, or in another container, has another namespace too.
+- **K: Ask the owner after every restart.** Safe, but every restart needs a person for a fact the machine can prove.
+- **L: Give each start of a container an identity, start one only after the previous one ended, and treat an earlier start as an earlier boot.**
+
+## Decision
+
+**D, G with I, and L.** E is the replacement if the pilot rejects D. Only [the restart rule](#a-restarted-container) would change with it: each Kata virtual machine has its own boot id, so an earlier start already reads as another boot, and what E must prove is that two of them never run on one volume.
+
+### One container per factory
+
+- **`factory-sandbox`** is a host program in `src/bin/` that runs from a checkout of this repository and is never installed, like `factory-verify`. It creates, attaches to, lists, backs up and removes factories. It is the only code that talks to the host's Docker about them. Removing a factory's data is a separate, confirmed action, never part of stopping it.
+- **The image** holds third-party tools at fixed versions: Herdr, OMP, Claude Code, Bun, Docker, Git, `gh` and Python. A project extends it with its own toolchain. It never holds the factory: that stays installed in the project's clone, so the installer and updater remain its only owner. The image's definition lives in `src/sandbox/`, also never installed.
+- **One data volume per factory** holds the clone, the ticket worktrees and the home directory with its logins and state. Nothing of the host's file system is mounted. Work leaves through Git.
+- **Docker's data is a cache** in a second volume, on `overlay2`. It is not backed up and may be discarded.
+- **Docker runs in the factory's container**, not beside it, because tests mount paths from the clone and reach their services on `localhost`. The container's memory, CPU and process limits therefore cover the tests' containers too.
+- **Each factory has its own network.** Only Langfuse's web service joins them all, so factories reach neither each other nor Langfuse's databases.
+- **The operator connects by SSH** to a port published on the host's `127.0.0.1`, with a key, through `herdr --remote` or a saved machine.
+- **Herdr's own resume is off** in the image (`resume_agents_on_restore = false`): a lane starts only through `software-factory-lane` ([ADR-030](ADR-030-each-seat-names-its-harness-and-every-lane-starts-through-one-entry-point.md)).
+- **Each factory has its own logins**, made once inside it, and a GitHub token limited to its repositories and to reading this one for updates. No credential is copied from the host or stored in the image.
+
+### One Langfuse, one project per factory
+
+- The host runs the existing stack. `factory-sandbox` adds a factory's project and generated keys by running Langfuse's own initialization once with that project's values. Whenever it starts a factory or prepares Langfuse, it attaches Langfuse's web service to the network of every running factory, since recreating that service drops the attachments.
+- The container receives only its `telemetry.env`. `langfuse.env` holds the database passwords and never enters a container.
+- A forwarder in the container listens on `127.0.0.1:3037` and passes to the shared Langfuse. Every existing check of the address stays as it is. `factory-sandbox` fixes the forwarder's destination when it creates the container; the factory's own configuration still cannot name another address.
+- `start-software-factory` splits in two: preparing Langfuse, which the host does, and starting the factory, which needs neither Langfuse's credentials nor its Compose file. On a machine without containers it does both, as today. In a container, which it recognizes by the identity file below, it takes the project's keys from `telemetry.env` and does not ask for `langfuse.env`. Startup still refuses when Langfuse does not answer. It also gains a way to start without attaching to Herdr.
+
+### A restarted container
+
+The question is: **may the recorded process still be running?** `process` in `runtime/_herdr.py` remains its only owner. An earlier start of the same container gets the answer an earlier boot of the machine gets today, `different_boot`, so its callers and the rules behind them do not change.
+
+- **The proof.** Docker reports a container as exited only after its first process has been reaped, and the kernel lets that happen only once every process in the PID namespace has ended. Each factory has one container, and `factory-sandbox` creates another on its volume only after removing the exited one. So every start comes after the end of all earlier ones. SSH sessions, `docker exec` and the tests' containers run in that namespace or below it, so they end with it.
+- **A lock guards against a stray container.** The first process holds an exclusive lock on the root directory of the data volume, and a container that cannot take it does not start. The lock is not the proof: Linux releases a dying process's files before it ends the rest of the namespace.
+- **The record.** Each start writes a new random identity, with the factory's id, to a root-owned file under `/run`, which is a tmpfs so that no earlier identity survives. If it cannot, the container exits. The scope of a process recorded in a container includes both. The scope of a process recorded outside one keeps its form.
+- **The answer.** The first row that matches decides, so a reused namespace number, PID or start time is never compared across starts:
+
+| Recorded process, compared with the caller | Today | Decided |
+|---|---|---|
+| Another boot of the machine | `different_boot` | `different_boot` |
+| One side recorded outside a container | `unknown`, or by PID if the namespace number was reused | `unknown` |
+| Another factory | The same | `unknown` |
+| Same factory, earlier start of its container | The same | `different_boot` |
+| Same start, or both outside a container, with another namespace | `unknown` | `unknown` |
+| Same start, or both outside a container, with the same namespace | `live` or `gone`, by PID and start time | The same |
+
+- **Why not `gone`.** It would be true, but it grants more: for an execution from before execution records, `classify_writer` accepts `gone` as observed inactivity, while `different_boot` asks the owner to confirm. A restart of a container should not decide what a reboot does not.
+- **What it does not grant.** A transfer still needs the pane to be missing and the execution closed, and a run still resumes through `--resume-run`.
+- **What else reads or writes the scope** changes with it: the pattern `process` accepts, `processInstance` in `core/continuation.ts`, and the verifier and test code that compares or builds a scope of two parts (`src/verification/scenarios/interruption.py`, `src/verification/fixtures/`, `tests/support/review.py`, `tests/delivery/test_review_approval.py` and `core/standalone.test.ts`). Otherwise the tests and the verifier would hold when run inside a factory's container.
+- **A restored backup** keeps the factory's id only when no container of that factory exists. A copy that runs beside the original gets a new id, and what the original recorded stays `unknown` to it.
+- **Runs do not move into a container.** A run started outside one finishes there: inside, its recorded reviewers would stay `unknown` and hold until the host reboots. The same holds for the unfinished runs of a copy with a new id.
+
+## Consequences
+
+- A lane can no longer read another factory's repository, logins or traces, and the tests' containers cannot reach the host's Docker.
+- **Containers share the host's kernel.** This isolates factories from mistakes and from ordinary misbehaviour of the code they run. It is not a boundary against an attack on the kernel or on Sysbox; E would be.
+- **A lane that can use Docker is root in its own container.** It could rewrite the identity file, as it can already rewrite records in its worktree. The identity protects recovery from accidents, not from a hostile lane.
+- **Credentials inside a container are readable by its lanes**, and outgoing network access is not limited. Limiting it is separate work.
+- **The host's Docker configuration changes for every container on it**, and applying it restarts Docker. Upgrading Docker or the kernel now has to wait for Sysbox.
+- Langfuse is shared: while it is down no factory starts, and its upgrades affect all of them. In exchange, each factory avoids a stack of its own, which took 1.7 to 2.4 GiB of memory in the two measured on 2026-12-21.
+- Removing a factory's volume removes its unpushed work, its run records and its logins. Its traces stay in Langfuse.
+- Factories that run without containers keep working unchanged.
+
+## Before acceptance
+
+The pilot runs on the target host and records its evidence in the pull request. It must show:
+
+1. Sysbox works with the host's Docker and kernel, and a project's real test suite passes inside. Kubernetes in Docker (kind) is tried if a project needs it.
+2. The boot id, PID namespace and process start times read inside the container behave as the table assumes: Sysbox emulates parts of `/proc`.
+3. After a stop, a kill and a restart of the host's Docker, no process of the earlier start is alive when the next one begins. The lock refuses a second container on the volume.
+4. A second project appears in the running Langfuse with its own keys, which cannot read the first project. Traces from a running factory still arrive after `factory-sandbox` recreates Langfuse's web service.
+5. Two factories work at once, and neither reaches the other, the host's Docker or Langfuse's databases.
+6. A container restarted in the middle of a ticket resumes, without a second writer. This includes a contextual review in progress, and one stopped after its verdict was published but before its settlement was written: the review of this record found that preparing the next review then fails, after a reboot of the host as well. That defect (#189) needs its own fix before this check can pass.
+7. After that restart, Herdr reports each old pane as absent or as a plain shell. A pane that kept its agent session would not count as missing and would hold recovery until someone closes it.
+8. Both harnesses log in, start their lanes and pass the factory's own checks inside the container.
+
+If the first or second point fails, E is piloted with the same list, and this record is amended before it is accepted. If the third fails, the restart rule is not adopted: an earlier start stays `unknown`, and K is designed instead.
+
+The table needs regressions for the new answer and for its refusals. An earlier start of the same factory is `different_boot`, and an execution from before execution records then still asks the owner. Another factory and a record without an identity are `unknown` even when the namespace number, PID and start time match, and so is a nested namespace of the same start.
