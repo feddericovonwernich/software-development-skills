@@ -370,10 +370,13 @@ class FindingDispositionTest(_Reviews):
         step = self.status()['next']
         self.assertEqual((step['action'], step['command']), ('reconcile', ['retry', 'inspect', str(self.record), REVIEW_B]))
         self.retry(REVIEW_B, 'fresh-b-3', 3, 'resolved')
-        # Then B's halted budget offers its remaining capability step.
+        # Then B's rereview follows that resolution as verified progress (#187, ADR-041): the strategy worked, so the
+        # rereview is not another equivalent stalled launch, and the round's capability step stays unspent.
         step = self.status()['next']
-        self.assertEqual((step['action'], step['command'][:2]), ('retry', ['retry', 'inspect']))
-        self.assertIn('upgrade', self.status()['budgets']['fresh-b']['retry']['actions'])
+        self.assertEqual((step['action'], step['command'][:2]), ('rereview', ['dispatch', 'prepare']))
+        budget = self.status()['budgets']['fresh-b']['retry']
+        self.assertEqual((budget['haltEquivalent'], budget['resolvedProgress']), (True, True))
+        self.assertIn('upgrade', budget['actions'])
 
     def test_a_round_with_an_interrupted_preparation_is_not_superseded(self):
         # Astra rounds 8 to 10: the retry ledger records B's preparation at its canonical dispatch, and the round never

@@ -5,7 +5,7 @@ Other packages use this API, never the modules behind it.
 from .records import parse_retry_request, read_retry_record
 from .model import (
     DISPOSITIONS, MODEL_ID, STALL_LIMIT, admit_dispatch, budget, check_ledger_path, check_ledger_record,
-    check_record_request, next_record, seat_model,
+    check_record_request, next_record, review_resolution, seat_model,
 )
 from .reset import (
     applied_reset, check_request_digest, check_request_key, check_reset_event, check_reset_fresh,

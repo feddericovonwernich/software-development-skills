@@ -55,7 +55,7 @@ Options considered:
 
 ## Consequences
 
-- B's stalls never halt A, and the reverse. A failing continuation spends its own budget: two stalls, the strategy, then the owner.
+- B's stalls never halt A, and the reverse. A failing continuation spends its own budget: two stalls, the strategy, then the owner. A resolution with an accepted verdict in between admits the lane's next review as verified progress ([ADR-041](ADR-041-a-review-lane-whose-strategy-worked-takes-its-next-review-as-verified-progress.md)).
 - Every full review needs two review prerequisites per decision, and each decision its own. Gates, guides and the verifier's scenarios name one per lane; a lane that reuses another's, or changes its own, is refused before anything is created.
 - Deliveries started before this rule keep their shared review prerequisites, and with them the shared budget and its dead end, until their decisions close; the owner path is their exit.
 - An exhausted review lane is never renewed in this delivery: the owner-approved reset still covers only implementation objectives, and extending it to review lanes is a follow-up. Before ADR-035, a coordinator could carry on under a new review prerequisite without the owner; that path is closed. Superseded by [ADR-040](ADR-040-a-ticket-stops-where-the-review-its-work-waits-on-stops.md): the owner-approved reset renews a review lane its review stops on, and work that waits on that review no longer holds the ticket.

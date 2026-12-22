@@ -11,9 +11,9 @@ from ..core import Failure, component
 from ..delivery.retry import (
     DISPOSITIONS as _DISPOSITIONS, RESERVATIONS, admit_dispatch, budget, check_ledger_path, check_ledger_record,
     check_governs, check_record_request, check_registered, check_reserved_seat, governed, governed_rows,
-    interrupted_preparation, next_record, read_retry_record, registration, seat_model,
+    interrupted_preparation, next_record, read_retry_record, registration, review_resolution, seat_model,
 )
-from ..delivery.assignment import lane_seat
+from ..delivery.assignment import REVIEW_LANES, lane_seat
 from . import _lanes
 from .round import locked
 
@@ -72,8 +72,10 @@ def reserved_model(state, seat):
 
 @contextmanager
 def dispatch_slot(root, prerequisite, assignment, attempt, dispatch, seat, *, preparing=True, progress=False,
-                  continuation=False):
-    """Admit verified progress only at prepare; bind it for subsequent inspection/reservation.
+                  continuation=False, verdicts=None):
+    """Admit verified progress only at prepare; bind it for subsequent inspection/reservation. For a review lane,
+    verdicts are its accepted verdicts under the prerequisite (lane_verdicts): a resolution among them is its verified
+    progress, read under the ledger's lock (review_resolution, #187).
 
     Yields the model a dispatch of `seat` must run, or None for its configured one: a reservation binds its seat.
     A continuation keeps its live session and the model it runs, so it never takes a retry model; admit_dispatch
@@ -90,7 +92,8 @@ def dispatch_slot(root, prerequisite, assignment, attempt, dispatch, seat, *, pr
             _lanes.lane(seat, model=model)
         fields = admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch,
                                 preparing=preparing, progress=progress, seat=seat, model=model,
-                                continuation=continuation)
+                                continuation=continuation,
+                                resolution=review_resolution(state, verdicts) if verdicts is not None else None)
         if fields:
             publish(directory / f"record-{fields['sequence']:06}.md", render(fields, "# Retry dispatch\n"))
         yield model
@@ -157,6 +160,12 @@ def registrations(opened, *, prerequisite=None, assignment=None):
                              prerequisite=item.get("prerequisite"), dispatch=item.get("dispatch"),
                              accepted=bool(item.get("outcome_sha256"))))
     return rows
+
+
+def lane_verdicts(opened, prerequisite, lane):
+    """The (assignment, attempt) identities of one review lane's accepted verdicts under prerequisite (#187)."""
+    return {(row["assignment"], row["attempt"]) for row in registrations(opened, prerequisite=prerequisite)
+            if (row["gate"], row["scope"], row["role"]) == tuple(lane) and row["accepted"]}
 
 
 def lane_reservable(ask, gate, scope, role):
@@ -263,6 +272,11 @@ def inspect(args):
     rows = registrations(opened)
     current = governed_rows(state["prerequisite"], rows)
     result = {**state, **governed(current)}
+    lanes = {(row["gate"], row["scope"], row["role"]) for row in current}
+    if len(lanes) == 1 and next(iter(lanes))[2] in REVIEW_LANES:
+        # Whether the lane's next dispatch follows its round's resolution as verified progress (#187).
+        lane, = lanes
+        result["resolvedProgress"] = bool(review_resolution(state, lane_verdicts(opened, state["prerequisite"], lane)))
     if not current and any(row.get("prerequisite") == state["prerequisite"] for row in rows):
         # Every lane it governed is dispatched under another now: it takes no new reservation (ADR-035).
         result["superseded"] = True

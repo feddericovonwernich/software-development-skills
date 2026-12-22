@@ -254,6 +254,20 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
             self.factory('execution', 'activate', launch['dispatch'])
         return launch
 
+    def approve_continuation(self, launch, attempt=1):
+        """Reviewer A's continuation approves the review round it continues on (new_review)."""
+        path = self.start.parent / 'review-first.1.next.json'
+        assignment = json.loads(path.read_bytes())
+        with patch.dict(os.environ, self.actor):
+            verdict = self.factory('artifact', 'verdict', launch['dispatch'], '--verdict', 'APPROVED',
+                                   '--body', self.body, '--evidence-ref', self.evidence['path'])
+            self.factory('execution', 'release', launch['dispatch'])
+        receipt = dict(json.loads(self.host.read_bytes()), assignment=assignment, turn='another-turn',
+                       hostDigest=digest(self.host), reservationDigest=digest(path), verdictDigest=verdict['sha256'])
+        (path.parent / f'review-again.{attempt}.settled.json').write_bytes(_native(receipt))
+        self.factory('handoff', 'accept', self.new_review, 'review-again', str(attempt), '--writer', 'context',
+                     '--digest', verdict['sha256'])
+
     def _blocked(self):
         f = self.journal
         # ADR-017: an untriaged rejection is not a blocker; the owner question it waits on is.

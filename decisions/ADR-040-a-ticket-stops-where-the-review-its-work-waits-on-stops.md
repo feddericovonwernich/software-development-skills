@@ -6,6 +6,8 @@ Accepted
 
 Amends [ADR-035](ADR-035-each-review-seat-has-its-own-retry-budget.md): an exhausted review lane can be renewed by the owner-approved reset, which ADR-035 left to a follow-up.
 
+Amended by [ADR-041](ADR-041-a-review-lane-whose-strategy-worked-takes-its-next-review-as-verified-progress.md): a lane whose strategy attempt resolved with an accepted verdict takes its next review as verified progress, so the owner's stop applies once it stalls again.
+
 ## Date
 
 2026-12-21

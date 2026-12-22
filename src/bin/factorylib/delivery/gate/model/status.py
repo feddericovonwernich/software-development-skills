@@ -99,6 +99,8 @@ def lane_stop(retry):
     """Whether a review lane's budget is the owner's (ADR-035): 'exhausted' when its round spent every reservation,
     'unreachable' when it spent its strategy and its capability slot cannot reach the continuing original reviewer,
     else None. The review status escalates by it, and an owner-approved reset renews only such a lane (#185)."""
+    if retry.get('resolvedProgress'):
+        return None  # Its next dispatch follows the round's resolution as verified progress (#187).
     if retry['exhausted']:
         return 'exhausted'
     if (retry['haltEquivalent'] and not retry['held'] and retry.get('reservable') is False
@@ -169,6 +171,8 @@ def _budget(candidate, facts):
     if stop == 'unreachable':
         return _owner(f'The review prerequisite {prerequisite} of {role} has spent its strategy, and its capability '
                       'slot cannot reach the continuing original reviewer', facts, role, prerequisite, stop)
+    if retry.get('resolvedProgress'):
+        return candidate
     if retry['haltEquivalent'] and not retry['held']:
         return _next('retry', 'coordinator', f'The review prerequisite {prerequisite} of {role} is halted; reserve one '
                      f"of {', '.join(retry['actions'])} with retry record before another {role} dispatch.",
