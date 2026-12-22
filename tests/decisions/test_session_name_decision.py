@@ -189,7 +189,9 @@ class PreparedNameTest(rounds.RoundFixture):
         result = factory_process.run([FACTORY, '--root', self.root, 'dispatch', 'prepare', self.round, role,
                                       '--assignment', assignment, '--attempt', str(attempt), '--body', body,
                                       '--prerequisite', 'ac1'], cwd=self.root, capture_output=True, text=True, timeout=10)
-        violation, = json.loads(result.stdout)['violations']
+        payload = json.loads(result.stdout)
+        self.assertEqual((result.returncode, payload['ok']), (1, False), result.stdout + result.stderr)
+        violation, = payload['violations']
         return violation['code'], violation['message']
 
     def test_a_link_among_a_lanes_attempts_is_refused_whichever_attempt_is_prepared(self):
@@ -218,6 +220,17 @@ class PreparedNameTest(rounds.RoundFixture):
                 self.assertEqual(code, 'invalid_round', (target, attempt))
                 self.assertIn(str(lane / 'attempt-03'), message)
             (lane / 'attempt-03').unlink()
+        # Inside a real attempt-03, a linked dispatch (to a file or dangling) or outcome is refused the same way.
+        (lane / 'attempt-03').mkdir()
+        for name, target in (('dispatch.md', elsewhere / 'dispatch.md'), ('dispatch.md', self.delivery / 'missing'),
+                             ('outcome.md', elsewhere / 'dispatch.md')):
+            (lane / 'attempt-03' / name).symlink_to(target)
+            for assignment, attempt in (('author-2', 2), ('author-3', 3)):
+                code, message = self.refusal('author', assignment, attempt)
+                self.assertEqual(code, 'invalid_round', (name, target, attempt))
+                self.assertIn(str(lane / 'attempt-03' / name), message)
+            (lane / 'attempt-03' / name).unlink()
+        (lane / 'attempt-03').rmdir()
         self.assertEqual(self.prepare('author', 'author-2', 2)['writer'], 'dem-t-001-arch-author-2')
 
     def test_a_malformed_brief_is_refused_before_names_are_gathered(self):

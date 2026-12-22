@@ -85,7 +85,8 @@ def _writers(brief, root, record):
 
 def _lane_attempt(args, ledger, record, role, entry):
     """[(gate, scope, lane, writer)] for the dispatch at entry, a lane's attempt-* entry, when the layout gives it an
-    attempt: an attempt directory with no dispatch gives none, and one that is a link, dangling or not, is refused."""
+    attempt: an attempt directory with no dispatch gives none, and a link at or inside one, dangling or not, is
+    refused naming it."""
     match = ATTEMPT.fullmatch(entry.name)
     number = int(match.group(1)) if match else 0
     if not number:
@@ -93,8 +94,11 @@ def _lane_attempt(args, ledger, record, role, entry):
     try:
         expected = layout(*args, '--role', role, '--attempt', str(number))
     except Failure:
-        if entry.is_symlink():  # The layout refuses a linked attempt; the factory never links a lane's records.
-            raise Failure('invalid_round', f'The attempt path {entry} is a link, not a published attempt') from None
+        # The layout refuses a link at or inside an attempt; the factory never links a lane's records, so name it.
+        inside = () if entry.is_symlink() or not entry.is_dir() else sorted(entry.iterdir())
+        linked = next((path for path in (entry, *inside) if path.is_symlink()), None)
+        if linked:
+            raise Failure('invalid_round', f'The attempt path {linked} is a link, not a published record') from None
         raise
     path = Path(expected['dispatch'])
     if path.parent != entry or not os.path.lexists(path):
