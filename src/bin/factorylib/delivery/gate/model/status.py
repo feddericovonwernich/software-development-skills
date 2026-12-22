@@ -110,10 +110,14 @@ def lane_stop(retry):
 def _owner(reason, facts, role, prerequisite, stop):
     """The owner's step for a lane whose budget stops (lane_stop): block with the decision; the owner may then renew the
     lane's budget, as for an exhausted implementation objective (#185). Not a lane whose decision the active route
-    no longer has (onRoute): it is never dispatched again."""
+    no longer has (onRoute): it is never dispatched again; nor one its budget's renewable says a reset cannot renew
+    alone (RetryBudget's reset_scope)."""
     command = ['retry', 'inspect', facts['record'], prerequisite]
     if facts.get('onRoute') is False:
         return _next('exhausted', 'owner', f'{reason}; block with the specific owner decision.', command, can_block=True)
+    if ((facts.get('budgets') or {}).get(role) or {}).get('renewable') is False:
+        return _next('exhausted', 'owner', f'{reason}; block with the specific owner decision. Its prerequisite also '
+                     'governs another lane, shared before ADR-035, so no reset renews it.', command, can_block=True)
     return dict(_next('exhausted', 'owner', f'{reason}; block with the specific owner decision. The owner may then renew '
                       "the lane's budget (retry reset-request).", command, can_block=True),
                 resetAction='request_reset', lane=dict(role=role, prerequisite=prerequisite, stop=stop))

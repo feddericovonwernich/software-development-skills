@@ -113,6 +113,13 @@ class ReviewStatusModelTest(unittest.TestCase):
         off = review_status(self.facts(exhausted, onRoute=False))['next']
         self.assertEqual((off['action'], off['canBlock']), ('exhausted', True))
         self.assertFalse({'resetAction', 'lane'} & off.keys())
+        # Nor a lane whose prerequisite, shared before ADR-035, governs another lane: no reset renews it alone.
+        facts = self.facts(exhausted)
+        facts['budgets']['contextual-a']['renewable'] = False
+        shared = review_status(facts)['next']
+        self.assertEqual((shared['action'], shared['canBlock']), ('exhausted', True))
+        self.assertFalse({'resetAction', 'lane'} & shared.keys())
+        self.assertIn('no reset renews it', shared['reason'])
         unknown = dict(exhausted=False, haltEquivalent=False, held=True, unknown=True, actions=['hold'])
         self.assertEqual(review_status(self.facts(unknown, 'fresh-b'))['next']['action'], 'reconcile')
         self.assertEqual(review_status(self.facts())['next']['action'], 'prepare')

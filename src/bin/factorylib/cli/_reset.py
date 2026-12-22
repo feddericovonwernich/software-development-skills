@@ -17,7 +17,7 @@ from ..core import Failure, component
 from ..delivery.assignment import read_dispatch
 from ..delivery.retry import (
     applied_reset, check_request_digest, check_request_key, check_reset_event, check_reset_fresh,
-    check_reset_handoff, check_reset_scope, governed_rows, lane_subject, parse_retry_request, reset_event, reset_lane,
+    check_reset_handoff, check_reset_scope, lane_subject, parse_retry_request, reset_event, reset_lane,
     reset_pin, reset_subject, reset_target, reset_text,
 )
 from ..delivery.ticket import read_brief, require_resumable_status
@@ -85,7 +85,7 @@ def _state(opened, owner, entry, key, snapshot):
     brief, _ = read_brief(Path(opened['ticket_run']))
     _require_resumable(opened, brief)
     objectives = objective.project(opened, brief)
-    lanes = {(row['gate'], row['scope'], row['role']) for row in governed_rows(key, retry.registrations(opened))}
+    lanes = retry.lanes(opened, key)
     if any(o['prerequisite'] == key for o in objectives):
         target = reset_target(objectives, key, lanes)
         state, subject = target['retry'], reset_subject(key, target)

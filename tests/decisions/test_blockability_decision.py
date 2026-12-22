@@ -108,8 +108,9 @@ class WaitingObjectiveDecisionTest(unittest.TestCase):
                                         ROUTE)['gate'], 'architecture')
 
     def test_a_predecessor_at_a_producer_round_is_waited_on_by_its_producer(self):
-        # Architecture's latest round is a producer round: admission refuses on it first, and renewing the later
-        # review would not unblock the code objective (Opus review of #186).
+        # Architecture's latest round is a producer round, or a review round a renewal superseded (not reviewed):
+        # admission refuses on it first, and renewing the later review would not unblock the code objective (Opus
+        # and Astra reviews of #186).
         code, tests = objective('code'), review('tests', OWNER)
         route = dict(ROUTE, reviewed=frozenset(ORDER[1:]))
         self.assertIsNone(awaited_review(code, [tests], route))

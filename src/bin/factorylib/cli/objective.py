@@ -4,7 +4,7 @@ from pathlib import Path
 
 from ..delivery.assignment import incomplete, read_dispatch
 from ..delivery.gate import contextual_recommendation, latest_seats
-from ..delivery.retry import check_objective_settlement
+from ..delivery.retry import check_objective_settlement, reset_scope
 from ..delivery.ticket import (
     admit_recovery, check_blockable, check_continuation, check_plan_request, checkpoint_fields, close_objectives, closed,
     current_children, decomposition_reserved, effects_unknown, evidenced, implementation_objective, launched_history,
@@ -205,7 +205,8 @@ def _decision(attempts, state, opened, brief):
         attempts, state, holds=lambda: holds_at(Path(opened['delivery_root'])),
         current_children=lambda: _current_children(attempts, latest, tree),
         current_partial=lambda: _current_partial(latest, tree),
-        rejection=lambda: next(_rejections(opened, brief, latest), None))
+        rejection=lambda: next(_rejections(opened, brief, latest), None),
+        renewable=lambda: reset_scope(retry.lanes(opened, latest['prerequisite'])))
 
 
 def is_closed(opened, brief):

@@ -9,6 +9,7 @@ its original, but A's lane has spent its strategy and its capability slot cannot
 import json
 import os
 from pathlib import Path
+import sys
 from unittest.mock import patch
 
 from support import factory_process
@@ -17,6 +18,11 @@ from support.continuity import bind
 from support.handoff import digest, metadata
 from support.review import ReviewFixture, _native
 
+sys.path.insert(0, str(FACTORY.parent))
+from factorylib._layout import layout
+from factorylib.cli.gate import delivery_route
+from factorylib.delivery.ticket import read_brief
+
 DECISION = 'Renew reviewer A of the architecture decision, or clarify the contract?'
 DEPENDENCY = dict(category='dependency', operation='Load the plan fixture', observation='Cannot import fixture',
                   impact='Cannot write the plan', resolution='Restore the local fixture')
@@ -24,7 +30,7 @@ DEPENDENCY = dict(category='dependency', operation='Load the plan fixture', obse
 
 class ExhaustedReviewHandoffTest(ReviewFixture):
     def test_the_ticket_waits_on_the_review_and_the_owner_renews_its_lane(self):
-        self.exhausted()
+        self.exhausted(renewal=True)
         data = self.factory('objective', 'inspect', self.record)
         review, = data['reviews']
         planner, = [o for o in data['objectives'] if o['prerequisite'] == 'plan-fix']
@@ -97,16 +103,28 @@ class ExhaustedReviewHandoffTest(ReviewFixture):
         self.assertEqual((planner['actions'], planner['dispatches'], planner['waitsFor']), (['repair', 'ask'], False, None))
         self.assertEqual(self.held(), [('plan-fix', 'repair, ask')])
 
-    def exhausted(self, *, extra=False, impediment=False):
-        """The #185 sequence up to Reviewer A's owner stop."""
+    def exhausted(self, *, extra=False, impediment=False, renewal=False):
+        """The #185 sequence up to Reviewer A's owner stop. The stalls are recorded on A's prerequisite before its
+        dispatch, as an unstructured ledger has them: the issue's retry state, not its exact launch history."""
         self.predecessor(live=True, journal=True, prerequisite='review', prior_stalls=2, strategy=True,
                          verdict='APPROVED')
         self._retry('review-first', 1, 'resolved', '--reason', 'Verdict accepted')
         self.publish(self.review, 'fresh-b', self.evidence, prerequisite='review-b', reserve=True)
         self.route('Stage the tests')
-        self.stop(self.plan_round(1), 'author', 'plan-fix', 'plan-1', 'plan-author', impediment)
+        plan = self.plan_round(1)
+        self.stop(plan, 'author', 'plan-fix', 'plan-1', 'plan-author', impediment)
         self.route('Clarify the upstream contract', '--architecture-drift')
+        if renewal:
+            # The drift supersedes architecture's approval before its replacement round exists. Admission refuses the
+            # plan producer on it, and nothing waits: no review of it is pending (Opus and Astra reviews of #186).
+            self.dispatch(plan, status=1, violation='invalid_gate')
+            self.assertNotIn(('architecture', 'ticket'), self.reviewed())
+            planner, = [o for o in self.factory('objective', 'inspect', self.record)['objectives']
+                        if o['prerequisite'] == 'plan-fix']
+            self.assertIsNone(planner['waitsFor'])
         self.renewed(extra)
+        if renewal:
+            self.assertIn(('architecture', 'ticket'), self.reviewed())
         self.publish(self.new_review, 'fresh-b', self.evidence, prerequisite='review-b', attempt=2, reserve=True)
 
     def route(self, reason, *flags):
@@ -119,6 +137,11 @@ class ExhaustedReviewHandoffTest(ReviewFixture):
     def dispatch(self, plan, **expected):
         return self.factory('dispatch', 'prepare', plan, 'author', '--prerequisite', 'plan-fix', '--assignment', 'plan-2',
                             '--attempt', '2', '--writer', 'plan-author-2', '--body', self.body, **expected)
+
+    def reviewed(self):
+        """The decisions whose latest round is a review round no renewal has superseded, as waiting reads them."""
+        opened = layout('open', str(self.record), '--worktree', str(self.root))
+        return delivery_route(opened, read_brief(Path(opened['ticket_run']))[0])['reviewed']
 
     def held(self):
         """The rows that hold a decision-bound block, as block-ticket refuses it."""

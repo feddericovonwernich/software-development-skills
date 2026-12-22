@@ -52,16 +52,17 @@ def _approved_inputs(opened, fields, path, brief):
         ledgers[prior['gate'], prior['scope']] = link, prior
     refs = production_inputs(ledgers, fields, root)
     require_after_prerequisites(refs, brief['rounds'], str(path))
-    last = next(reversed(refs))
-    key = next(key for key, (link, _) in ledgers.items() if link == last)
-    verify(opened, 'full', 'full', key, None, None, producing=True, slot=fields['prerequisite'])
+    # #185: the decisions GateRound's production_prefix requires approved first, as awaited_review waits on them.
+    verify(opened, 'full', 'full', None, None, None, producing=True, slot=fields['prerequisite'],
+           producer=(fields['gate'], fields['scope']))
     return refs
 
 
 def _implementation_inputs(opened, fields, path, brief):
     from .gate import verify
     key = 'tests', fields['scope']
-    tests = verify(opened, 'full', 'full', key, None, None, producing=True, slot=fields['prerequisite'])[key]
+    tests = verify(opened, 'full', 'full', None, None, None, producing=True, slot=fields['prerequisite'],
+                   producer=('code', fields['scope']))[key]
     require_after_tests(tests, brief['rounds'], str(path))
     return {'path': tests['path'], **accepted_inputs(tests)}
 

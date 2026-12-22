@@ -1,14 +1,14 @@
 """Which decisions must be approved before a producer of this decision may dispatch?
 
-Dispatch admission answers it for a producer round: production_inputs names the decisions the round consumes, and
-verify checks the active gate sequence up to the last of them (cli/dispatch.py: _approved_inputs, and
-_implementation_inputs for code). Whether an objective waits on a review asks GateRound's production_prefix (#185).
-Both reviews of #186 found the waiting rule re-sliced the order on its own; these pin the two answers together on
-every producer decision of a whole-ticket and a staged route.
+GateRound's production_prefix answers it (#185). Dispatch admission verifies the active gate sequence up to its last
+decision (verify with producer, from cli/dispatch.py), and awaited_review waits on the same decisions. Both reviews of
+#186 found the waiting rule had re-sliced the order on its own. production_inputs names the approvals the round
+consumes; these pin them to the prefix on every producer decision of a whole-ticket and a staged route, so the
+decisions admission verifies cover what the producer consumes.
 
 When the staged plan cannot order the slices yet (its latest round is a producer round), the losing input was a
-plan producer that waited on nothing, so the ticket could not stop: architecture and the plan, the decisions known to
-come first, are the prefix then.
+plan producer that waited on nothing, so the ticket could not stop. Architecture and the plan, the decisions known to
+come first, are the prefix then for waiting (known), never for admission.
 """
 import sys
 import unittest
@@ -36,8 +36,8 @@ def _unreadable(key):
 
 
 class ProductionPrefixDecisionTest(unittest.TestCase):
-    def admission(self, keys, target, staged):
-        """The decisions admission verifies before a producer of target: the gate sequence up to its last input."""
+    def consumed(self, keys, target, staged):
+        """The gate sequence up to the last decision a producer of target consumes (production_inputs)."""
         rounds = {key: (f'{key[0]}-{key[1]}.md', dict(manifest='m', binding='b', assignments=[])) for key in keys}
         if target[0] == 'code':
             last = ('tests', target[1])
@@ -55,7 +55,7 @@ class ProductionPrefixDecisionTest(unittest.TestCase):
                     continue  # Reviewed only: no producer round dispatches on it.
                 with self.subTest(target=target):
                     self.assertEqual(production_prefix(dict.fromkeys(keys), 'full', target, staged, True, _plan),
-                                     self.admission(keys, target, staged))
+                                     self.consumed(keys, target, staged))
             self.assertEqual(production_prefix(dict.fromkeys(keys), 'full', ARCHITECTURE, staged, True, _plan), [])
 
     def test_an_unordered_staged_plan_leaves_the_decisions_known_to_come_first(self):
@@ -63,11 +63,15 @@ class ProductionPrefixDecisionTest(unittest.TestCase):
         self.assertEqual(production_prefix(latest, 'full', PLAN, True, True, _unreadable), [ARCHITECTURE])
         for target in STAGED[2:]:
             with self.subTest(target=target):
-                self.assertEqual(production_prefix(latest, 'full', target, True, True, _unreadable), [ARCHITECTURE, PLAN])
+                self.assertEqual(production_prefix(latest, 'full', target, True, True, _unreadable, known=True),
+                                 [ARCHITECTURE, PLAN])
+                # Admission takes no partial prefix: the plan must order the slices.
+                with self.assertRaises(Failure):
+                    production_prefix(latest, 'full', target, True, True, _unreadable)
         # Not a decision the staged route does not have, nor documentation it does not require.
         for target, docs in ((('tests', 'ticket'), True), (('documentation', 'ticket'), False)):
             with self.subTest(target=target), self.assertRaises(Failure):
-                production_prefix(latest, 'full', target, True, docs, _unreadable)
+                production_prefix(latest, 'full', target, True, docs, _unreadable, known=True)
 
     def test_a_decision_off_the_route_has_no_prefix(self):
         self.assertEqual(production_prefix({}, 'light', ('final', 'ticket')), [])

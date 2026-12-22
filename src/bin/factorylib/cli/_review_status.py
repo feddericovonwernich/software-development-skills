@@ -8,6 +8,7 @@ from ..delivery.gate import (
     latest_seats, read_disposition, rejection_route, review_status, technical_digest,
 )
 from ..delivery.assignment import REVIEW_SEATS, require_on_route
+from ..delivery.retry import reset_scope
 from ..delivery.ticket import effects_unknown
 from .handoff import _validate, retained_inputs, writer_ledger
 from .hold import holds_at
@@ -107,9 +108,16 @@ def _budgets(opened, root, ledgers, fields, link):
     budgets = {}
     accepted = {item['dispatch'] for item in fields['assignments'] if item.get('outcome_sha256')}
     for role, prerequisite in lane_prerequisites(ledgers, sorted(REVIEW_SEATS.get(fields['mode'], ()))).items():
-        budgets[role] = dict(prerequisite=prerequisite, retry=_retry(
-            opened, root, prerequisite, (fields['gate'], fields['scope'], role), link, accepted))
+        lane = fields['gate'], fields['scope'], role
+        budgets[role] = dict(prerequisite=prerequisite, retry=_retry(opened, root, prerequisite, lane, link, accepted),
+                             renewable=_renewable(opened, prerequisite, lane))
     return budgets
+
+
+def _renewable(opened, prerequisite, lane):
+    """Whether a reset could renew this lane alone (RetryBudget's reset_scope), as reset-request admits it (#185)."""
+    from . import retry
+    return reset_scope(retry.lanes(opened, prerequisite), lane)
 
 
 def _preflight(opened, link):

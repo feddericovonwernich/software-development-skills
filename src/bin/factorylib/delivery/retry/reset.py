@@ -3,6 +3,7 @@ import re
 
 from ...core import Failure
 from ..assignment import REVIEW_LANES
+from .model import contextual_lane
 
 
 RESET_BINDING = ('prerequisite', 'assignment', 'attempt', 'round', 'blocked_outcome_sha256')
@@ -71,12 +72,19 @@ def check_reset_handoff(entry):
 _HELD = 'Only a single demonstrated exhausted implementation objective or review lane may be renewed'
 
 
+def reset_scope(lanes, lane=None):
+    """Whether a reset of a prerequisite renews only what it is for (ADR-035, #185). lanes: the (gate, scope, role)
+    lanes the prerequisite governs. An objective's reset: no review lane shares the prerequisite. A review lane's: the
+    prerequisite governs that lane alone. Inspection offers a reset, and a reset request is admitted, by this."""
+    if lane is None:
+        return not any(role in REVIEW_LANES for _, _, role in lanes)
+    return set(lanes) == {tuple(lane)}
+
+
 def reset_target(objectives, key, lanes):
-    """The one objective of prerequisite key that a reset may renew. lanes: the (gate, scope, role) lanes key governs;
-    a prerequisite shared with a review lane before ADR-035 is not renewed, since that would renew the lane too."""
+    """The one objective of prerequisite key that a reset may renew. lanes: the lanes key governs (reset_scope)."""
     matches = [o for o in objectives if o['prerequisite'] == key]
-    if (len(matches) != 1 or not matches[0].get('resetAvailable')
-            or any(role in REVIEW_LANES for _, _, role in lanes)):
+    if len(matches) != 1 or not matches[0].get('resetAvailable') or not reset_scope(lanes):
         raise Failure('reset_held', _HELD)
     return matches[0]
 
@@ -86,7 +94,8 @@ def reset_lane(statuses, key, lanes):
     budget for the owner (lane_stop), and the prerequisite governs no other lane. lanes: the (gate, scope, role) lanes
     key governs."""
     matches = [s for s in statuses if (s['next'].get('lane') or {}).get('prerequisite') == key]
-    if len(matches) != 1 or lanes != {(matches[0]['gate'], matches[0]['scope'], matches[0]['next']['lane']['role'])}:
+    if len(matches) != 1 or not reset_scope(lanes, (matches[0]['gate'], matches[0]['scope'],
+                                                    matches[0]['next']['lane']['role'])):
         raise Failure('reset_held', _HELD)
     return matches[0]
 
@@ -103,6 +112,8 @@ def lane_subject(key, status, state):
                    stalls=state['totalStalls'], lane=dict(gate=status['gate'], scope=status['scope'], role=lane['role']),
                    review=dict(round=status['round'], binding=status['binding']))
     if lane['stop'] == 'unreachable':
+        if not contextual_lane(subject['lane']):
+            raise Failure('reset_held', _HELD)
         subject['capability'] = 'unreachable'
     return subject
 

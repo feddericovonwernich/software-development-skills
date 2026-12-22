@@ -185,12 +185,14 @@ def sequence_prefix(keys, target):
 _STAGED_HEAD = [('architecture', 'ticket'), ('tests', 'plan')]
 
 
-def production_prefix(latest, mode, target, staged=False, docs=False, plan=None):
-    """The decisions before target on the active route, in order: dispatching its producer requires each approved on
-    its latest round (production_inputs and verify; #185). invalid_gate when target is not on the route.
+def production_prefix(latest, mode, target, staged=False, docs=False, plan=None, *, known=False):
+    """The decisions before target on the active route, in order: dispatch admission verifies each approved on its
+    latest round before a producer of target (verify), and awaited_review waits on them (#185). invalid_gate when
+    target is not on the route.
 
-    On a staged route architecture and the plan come first. When plan(key) cannot order the slices yet, those two are
-    the decisions known to precede a slice, the cumulative review and documentation: the prefix is that head.
+    On a staged route architecture and the plan come first. With known, when plan(key) cannot order the slices yet,
+    those two are the decisions known to precede a slice, the cumulative review and documentation, and the prefix is
+    that head; admission never takes it.
     """
     if not staged or mode != 'full':
         return sequence_prefix(gate_sequence(latest, mode, target, staged, docs, plan), target)
@@ -201,7 +203,7 @@ def production_prefix(latest, mode, target, staged=False, docs=False, plan=None)
     except Failure as exc:
         ordered = target[1].startswith('slice-') or target == ('code', 'cumulative') or (
             docs and target == ('documentation', 'ticket'))
-        if exc.code != 'invalid_gate' or not ordered:
+        if not known or exc.code != 'invalid_gate' or not ordered:
             raise
         return list(_STAGED_HEAD)
     return sequence_prefix(keys, target)

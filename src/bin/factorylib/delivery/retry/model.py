@@ -2,12 +2,20 @@
 import re
 
 from ...core import Failure
-from ..assignment import REVIEW_LANES
+from ..assignment import REVIEW_LANES, REVIEW_MODES
 
 STALL_LIMIT = 2
 DISPOSITIONS = ("stalled", "resolved", "upgraded", "retained", "unknown", "strategy")
 # An exact model id: OMP's `provider/model`, or a Claude Code id (runtime/_claude.MODEL; ADR-034).
 MODEL_ID = re.compile(r'[a-zA-Z0-9_.-]+/[^\s\x00-\x1f\x7f\ufeff]+|claude-[a-z0-9]+(?:[-.][a-z0-9]+)*')
+
+
+def contextual_lane(lane):
+    """Whether lane names one contextual review lane, {gate, scope, role}: the only lane whose capability slot can be
+    out of reach, of its continuing original reviewer (ADR-035), so its reset may record capability: unreachable."""
+    return (isinstance(lane, dict) and lane.keys() == {"gate", "scope", "role"}
+            and all(isinstance(value, str) and value for value in lane.values())
+            and REVIEW_MODES.get(lane["role"]) == "contextual")
 
 
 def budget(records, configured_model):
@@ -38,9 +46,7 @@ def budget(records, configured_model):
         if disposition == "reset":
             # A review lane whose capability slot cannot reach its continuing original reviewer is exhausted once its
             # strategy is spent: its reset names the lane and records so, as the owner approved it (#185).
-            lane = item.get("lane")
-            spent = upgrades or (item.get("capability") == "unreachable" and isinstance(lane, dict)
-                                 and lane.get("role") in REVIEW_LANES)
+            spent = upgrades or (item.get("capability") == "unreachable" and contextual_lane(item.get("lane")))
             if not (halted and spent and strategies and not pending and item.get("round") == current + 1):
                 raise Failure("retry_invalid", "A reset must follow a settled exhausted round")
             current += 1

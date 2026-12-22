@@ -206,6 +206,10 @@ class ObjectiveTest(unittest.TestCase):
         blocked = decide([attempt(1, 'NO_PROGRESS')], exhausted, **observers)
         self.assertEqual((blocked['actions'], blocked['canBlock'], blocked['resetAvailable'], blocked['resetAction']),
                          (['exhausted'], True, True, 'request_reset'))
+        # #185: a prerequisite shared with a review lane before ADR-035 cannot be renewed alone: no reset is offered.
+        shared = decide([attempt(1, 'NO_PROGRESS')], exhausted, **observers, renewable=lambda: False)
+        self.assertEqual((shared['actions'], shared['canBlock'], shared['resetAvailable']), (['exhausted'], True, False))
+        self.assertNotIn('resetAction', shared)
         recovered = attempt(1, 'IMPEDIMENT', impediment=dict(category='defect'))
         refuses(self, 'objective_inconsistent', decide, [recovered],
                 state(records=[resolved], haltEquivalent=True, actions=[]), **observers)

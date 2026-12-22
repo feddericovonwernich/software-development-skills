@@ -346,7 +346,8 @@ def check_continuation(fields, holds, attempts, *, recheck_after, current_childr
 DISPATCHES = frozenset(('repair', 'narrow', 'continue', 'replace', 'upgrade', 'retain', 'implement', 'ask'))
 
 
-def objective_decision(attempts, state, *, holds, current_children, current_partial, rejection):
+def objective_decision(attempts, state, *, holds, current_children, current_partial, rejection,
+                       renewable=lambda: True):
     """The next actions on one objective, whether it may block the ticket, and what a recovery binds.
 
     dispatches: whether every next action starts another producer dispatch, or asks the owner instead. Then dispatch
@@ -356,7 +357,8 @@ def objective_decision(attempts, state, *, holds, current_children, current_part
     It composes the attempts' progress (Assignment) with the prerequisite's retry budget and settlement
     (RetryBudget) and the ticket's holds. holds() lists the effect holds; current_children() and
     current_partial() observe whether the latest attempt's product is still in place; rejection() is
-    the current review's rejection of the latest original, or None.
+    the current review's rejection of the latest original, or None; renewable() is RetryBudget's reset_scope for the
+    objective's prerequisite.
     """
     latest = attempts[-1]
     disposition = latest['disposition']
@@ -438,7 +440,7 @@ def objective_decision(attempts, state, *, holds, current_children, current_part
             or state['exhausted'] and 'continue' in actions and not decision.get('progress_from')):
         raise Failure('objective_inconsistent', 'Recovery must allow a verified next action or a supported escalation')
     decision['dispatches'] = not repairs and set(actions) <= DISPATCHES
-    decision['resetAvailable'] = actions == ['exhausted'] and latest['gate'] in ('code', 'final')
+    decision['resetAvailable'] = actions == ['exhausted'] and latest['gate'] in ('code', 'final') and renewable()
     if decision['resetAvailable']:
         decision['resetAction'] = 'request_reset'
     elif resumed and actions not in (['reconcile'], ['settle']):

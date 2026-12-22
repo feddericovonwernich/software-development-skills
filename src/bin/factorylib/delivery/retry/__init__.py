@@ -10,7 +10,7 @@ from .model import (
 from .reset import (
     applied_reset, check_request_digest, check_request_key, check_reset_event, check_reset_fresh,
     check_reset_handoff, check_reset_scope, lane_subject, reset_binding, reset_event, reset_lane, reset_pin,
-    reset_subject, reset_target, reset_text,
+    reset_scope, reset_subject, reset_target, reset_text,
 )
 from .model import DISPOSITIONS, MODEL_ID, STALL_LIMIT, budget
 from .model import attempt_settlement, check_objective_settlement, partial_consumed  # Moved from cli/objective.py

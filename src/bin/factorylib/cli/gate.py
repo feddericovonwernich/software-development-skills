@@ -63,18 +63,24 @@ def current_rounds(opened, *, producing=False):
     return latest, active, renewals
 
 
-def sequence(latest, mode, target, verified, staged=False, docs=False):
+def _plan(latest, verified):
+    """The staged plan's reviewed round, checked and kept in verified, as the gate sequence orders slices by it."""
     def plan(key):
         _, path, _, binding = latest[key]
         verified[key] = check_round(Path(path), binding)
         return verified[key]
-    return gate_sequence(latest, mode, target, staged, docs, plan)
+    return plan
+
+
+def sequence(latest, mode, target, verified, staged=False, docs=False):
+    return gate_sequence(latest, mode, target, staged, docs, _plan(latest, verified))
 
 
 def delivery_route(opened, brief):
     """What awaited_review reads of the active route (#185), or None without one: prefixes, for each decision with a
-    round, the decisions its producer's dispatch requires approved first (GateRound's production_prefix), and
-    reviewed, the decisions whose latest round is a review round.
+    round, the decisions its producer's dispatch requires approved first (GateRound's production_prefix, with the
+    decisions known to come first while the staged plan cannot order the slices), and reviewed, the decisions whose
+    latest round is a review round no renewal has superseded.
 
     Ordering approves nothing, so it reads the brief's latest rounds without verifying them: a staged route's slices
     come from its plan's latest review round. A decision off the route has no prefix.
@@ -82,10 +88,14 @@ def delivery_route(opened, brief):
     if not brief.get('routes'):
         return None
     root = Path(opened['delivery_root'])
-    latest = {}
-    for link in brief['rounds']:
+    superseded = superseded_decisions(brief)
+    latest, renewals = {}, {}
+    for index, link in enumerate(brief['rounds']):
         fields = writer_ledger(link, root, opened['record'])
-        latest[fields['gate'], fields['scope']] = fields
+        key = fields['gate'], fields['scope']
+        if link in superseded:
+            renewals.setdefault(key, []).append((fields, superseded[link]))
+        latest[key] = dict(fields, index=index)
     active = brief['routes'][-1]
     plans = {}
 
@@ -102,11 +112,13 @@ def delivery_route(opened, brief):
     for key in latest:
         try:
             prefixes[key] = production_prefix(latest, 'checklist' if active['checklist'] else active['mode'], key,
-                                              active['staged'], active['docs_required'], plan)
+                                              active['staged'], active['docs_required'], plan, known=True)
         except Failure as exc:
             if exc.code != 'invalid_gate':
                 raise
-    return dict(prefixes=prefixes, reviewed=frozenset(key for key, fields in latest.items() if 'manifest' in fields))
+    return dict(prefixes=prefixes, reviewed=frozenset(
+        key for key, fields in latest.items()
+        if 'manifest' in fields and fields['index'] >= renewal_start(renewals, key)))
 
 
 def _test_approval(opened, key, renewals):
@@ -275,12 +287,20 @@ def review_readiness(opened, link):
 
 @validation_pass()
 def verify(opened, mode, review_mode, target, path, binding, *, producing=False, slot=None, reports=None,
-           preflight=False):
+           preflight=False, producer=None):
     """Verify the active sequence up to the target round. With preflight, the target's binding must
-    first pass GateRound's review_preflight, as it did before its review (ADR-018)."""
+    first pass GateRound's review_preflight, as it did before its review (ADR-018). With producer, the decision a
+    producer dispatches on, the target is the last decision GateRound's production_prefix requires approved first
+    (#185): no decision, nothing to verify."""
     latest, active, renewals = current_rounds(opened, producing=producing)
     check_active_path(active, mode, review_mode)
     verified = {}
+    if producer is not None:
+        prefix = production_prefix(latest, mode, producer, active['staged'], active['docs_required'],
+                                   _plan(latest, verified))
+        if not prefix:
+            return {}
+        target = prefix[-1]
     keys = current_target(sequence(latest, mode, target, verified, active['staged'], active['docs_required']),
                           latest, target, path, binding, producing=producing)
     if producing:
