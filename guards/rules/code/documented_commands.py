@@ -15,7 +15,27 @@ SPAN = re.compile(r'```[^\n]*\n(.*?)```|`([^`\n]+)`', re.S)
 # A shell word: unquoted characters and quoted strings, so a quoted value such as --reason 'drop --writer' is one word.
 WORD = re.compile(r'''(?:[^\s"']+|"[^"]*"|'[^']*')+''')
 # Where a shell command ends: what follows belongs to another program. A | inside [..] separates alternatives.
-ENDS = ('|', ';', '&&', '||', '>', '<', '2>&1')
+ENDS = ('|', ';', '&', '>', '<')
+
+
+def _joins(char):
+    return not char.isspace() and char not in '"\'|'
+
+
+def _words(text):
+    """The shell words of text. A quoted string stays whole; ; & < > always stand apart, and so does | unless it joins
+    two unquoted words, as the guides write alternatives (plan|slice-NN)."""
+    spaced, quote = [], None
+    for index, char in enumerate(text):
+        if quote:
+            quote = None if char == quote else quote
+        elif char in '"\'':
+            quote = char
+        elif char in ';&<>' or char == '|' and not (0 < index < len(text) - 1 and _joins(text[index - 1])
+                                                     and _joins(text[index + 1])):
+            char = f' {char} '
+        spaced.append(char)
+    return WORD.findall(''.join(spaced))
 
 
 def command_options(root):
@@ -39,7 +59,7 @@ def _shell_lines(lines):
     for offset, line in enumerate(lines):
         text = line.rstrip()
         continued = text.endswith('\\')
-        words += [(match.group(), offset) for match in WORD.finditer(text[:-1] if continued else text)]
+        words += [(word, offset) for word in _words(text[:-1] if continued else text)]
         if not continued:
             yield words
             words = []
@@ -59,7 +79,7 @@ def _unknown_options(words, commands):
         if command is None:
             continue
         depth += word.count('[') - word.count(']')
-        if depth <= 0 and (word in ENDS or word.startswith(('>', '|'))):
+        if depth <= 0 and word in ENDS:
             command = None
             continue
         option = word.lstrip('[(').split('=')[0].rstrip('])|,.;:')

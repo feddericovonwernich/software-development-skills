@@ -44,7 +44,9 @@ class DocumentedCommandsRuleTest(unittest.TestCase):
                 '`factory runtime coordinator | jq --raw-output .data.name`, `herdr pane run --no-focus`, '
                 '`--writer` alone, with no command, in prose, and a quoted value: '
                 "`factory run route RECORD --mode full --reason 'Remove --writer from examples'`.\n"
-                '```sh\nfactory run route RECORD \\\n  --reason="drop --writer" --mode full\n```\n')
+                '```sh\nfactory run route RECORD \\\n  --reason="drop --writer" --mode full\n'
+                'factory dispatch inspect "$DISPATCH"|jq --raw-output .data.name\n'
+                'factory dispatch inspect "$DISPATCH">"$OUT" 2>&1 && jq --raw-output . "$OUT"\n```\n')
         self.assertEqual(self.breaches(text), [])
 
 

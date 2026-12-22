@@ -3,6 +3,7 @@
 Assignment's naming decides every name: the coordinator's, each ticket owner's and each worker's. Before, models chose
 them, so two factories named the same seats differently and the Herdr name carried a hash to stay unique.
 """
+from pathlib import Path
 import re
 import sys
 import unittest
@@ -160,6 +161,33 @@ class PreparedNameTest(rounds.RoundFixture):
             self.prepare_refused('author', 'author-2', 2, violation)
         (lane / 'attempt-03/dispatch.md').write_text('---\n' + yaml.safe_dump(published) + '---\n')
         self.assertEqual(self.prepare('author', 'author-2', 2)['writer'], 'dem-t-001-arch-author-3')
+
+    def test_a_damaged_interrupted_preparation_is_refused_by_its_replay_and_by_others(self):
+        # Replaying it and preparing another attempt read the same published dispatch, so both refuse it alike and
+        # leave the round as it was; restored, it replays under its own name.
+        (self.root / 'author-2-2.md').write_text('Implement AC1.\n')  # The checkout both preparations start from.
+        before = self.round.read_bytes()
+        held = self.prepare('author', 'author-1', 1)
+        self.round.write_bytes(before)
+        dispatch = Path(held['dispatch'])
+        saved = dispatch.read_bytes()
+        self.assertEqual(saved.count(b'\nattempt: 1\n'), 1)
+        dispatch.chmod(0o600)
+        dispatch.write_bytes(saved.replace(b'\nattempt: 1\n', b'\nattempt: true\n'))
+        self.prepare_refused('author', 'author-1', 1, 'invalid_dispatch')
+        self.prepare_refused('author', 'author-2', 2, 'invalid_dispatch')
+        self.assertEqual(self.round.read_bytes(), before)
+        dispatch.write_bytes(saved)
+        self.assertEqual(self.prepare('author', 'author-1', 1)['writer'], held['writer'])
+
+    def test_a_symlink_among_a_lanes_attempts_is_refused(self):
+        target = self.delivery / 'scratch/notes/elsewhere'
+        target.mkdir(parents=True)
+        (target / 'dispatch.md').write_text('Not a dispatch.\n')
+        lane = self.round.parent / 'author'
+        lane.mkdir(parents=True)
+        (lane / 'attempt-03').symlink_to(target, target_is_directory=True)
+        self.prepare_refused('author', 'author-1', 1, 'invalid_round')
 
     def test_a_malformed_brief_is_refused_before_names_are_gathered(self):
         brief = self.delivery / 'ticket-run.md'

@@ -1,5 +1,6 @@
 """The names the factory gives the sessions it starts (ADR-044): the writer `dispatch prepare` names, and the owner of
 a ticket's next attempt. They gather the names the delivery's records hold and ask the Assignment's naming."""
+import os
 from pathlib import Path
 import re
 
@@ -43,7 +44,10 @@ IDENTITY = ('record', 'gate', 'scope', 'round', 'role', 'attempt', 'assignment',
 
 def _published_writer(path, pinned):
     """The writer of the dispatch published at path, the layout's path for pinned's lane and attempt; a dispatch there
-    whose identity is malformed (check_dispatch_identity) or names another location is a damaged record, refused."""
+    whose identity is malformed (check_dispatch_identity) or names another location is a damaged record, refused, as
+    is a symlink or anything but a file there."""
+    if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
+        raise Failure('invalid_round', f'The dispatch path {path} is not a published dispatch file')
     fields = read_dispatch(path)[0]
     check_dispatch_identity({key: fields.get(key) for key in IDENTITY})
     if any(fields.get(key) != value for key, value in pinned.items()):
@@ -74,14 +78,22 @@ def _writers(brief, root, record):
             for path in sorted(lane.glob('attempt-*/dispatch.md')):
                 match = ATTEMPT.fullmatch(path.parent.name)
                 number = int(match.group(1)) if match else 0
-                expected = layout(*args, '--role', role, '--attempt', str(number)) if number else None
-                if (not expected or Path(expected['dispatch']) != path or path.parent.is_symlink() or path.is_symlink()
-                        or not path.is_file()):
-                    continue  # Not the layout's path for any attempt: never a published dispatch.
-                pinned = dict(record=record, gate=ledger['gate'], scope=ledger['scope'], round=ledger['round'], role=role,
-                              attempt=number, outcome=expected['outcome'])
-                found.append((ledger['gate'], ledger['scope'], role, _published_writer(path, pinned)))
+                if not number:
+                    continue  # Not an attempt the layout numbers: never a published dispatch.
+                if path.parent.is_symlink() or path.is_symlink():  # The factory never links a lane's records.
+                    raise Failure('invalid_round', f'The dispatch path {path} is not a published dispatch file')
+                expected = layout(*args, '--role', role, '--attempt', str(number))
+                if Path(expected['dispatch']) != path:
+                    continue  # Not the layout's path for this attempt.
+                found.append((ledger['gate'], ledger['scope'], role,
+                              _published_writer(path, _pinned(ledger, record, role, number, expected['outcome']))))
     return found
+
+
+def _pinned(round_fields, record, role, attempt, outcome):
+    """The location a dispatch for role and attempt in this round must name."""
+    return dict(record=record, gate=round_fields['gate'], scope=round_fields['scope'], round=round_fields['round'],
+                role=role, attempt=attempt, outcome=outcome)
 
 
 def prepared_writer(opened, fields, role, attempt, worktree):
@@ -89,12 +101,13 @@ def prepared_writer(opened, fields, role, attempt, worktree):
     published there, the contextual original while it continues, or the lane's next session in its decision."""
     try:
         args = layout_args(Path(fields['record']), fields['gate'], fields['round'], fields['scope'])
-        dispatch = Path(layout(*args, '--role', role, '--attempt', str(attempt), '--worktree', str(worktree))['dispatch'])
+        target = layout(*args, '--role', role, '--attempt', str(attempt), '--worktree', str(worktree))
     except (KeyError, TypeError) as exc:
         raise Failure('invalid_round', 'Round is missing required fields') from exc
-    recorded = _published(dispatch, read_dispatch, 'writer')
-    if recorded:
-        return recorded  # An interrupted preparation resumes as it was prepared.
+    dispatch = Path(target['dispatch'])
+    if dispatch.parent.is_symlink() or os.path.lexists(dispatch):
+        # An interrupted preparation resumes as it was prepared, if its dispatch is the one this location holds.
+        return _published_writer(dispatch, _pinned(fields, fields['record'], role, attempt, target['outcome']))
     brief = _brief(Path(opened['ticket_run']))
     writers = _writers(brief, Path(opened['delivery_root']), opened['record'])
     original = continuing_writer(opened, brief, fields['gate'], fields['scope']) if role == 'contextual-a' else None
