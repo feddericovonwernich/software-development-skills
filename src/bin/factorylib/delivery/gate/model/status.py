@@ -95,6 +95,50 @@ def _role(step, facts):
     return None
 
 
+def lane_stop(retry):
+    """Whether a review lane's budget is the owner's (ADR-035): 'exhausted' when its round spent every reservation,
+    'unreachable' when it spent its strategy and its capability slot cannot reach the continuing original reviewer,
+    else None. The review status escalates by it, and an owner-approved reset renews only such a lane (#185)."""
+    if retry['exhausted']:
+        return 'exhausted'
+    if (retry['haltEquivalent'] and not retry['held'] and retry.get('reservable') is False
+            and retry.get('strategiesUsed') and not retry.get('staleAttempt') and not retry.get('seriesHeld')):
+        return 'unreachable'
+    return None
+
+
+def _owner(reason, facts, role, prerequisite, stop):
+    """The owner's step for a lane whose budget stops (lane_stop): block with the decision; the owner may then renew the
+    lane's budget, as for an exhausted implementation objective (#185). Not a lane whose decision the active route
+    no longer has (onRoute): it is never dispatched again; nor one its budget's renewable says a reset cannot renew
+    alone (RetryBudget's reset_scope). Another seat's attempt still to settle comes first: it is the coordinator's
+    reconciliation, and a reset waits on it."""
+    for peer, budget in sorted((facts.get('budgets') or {}).items()):
+        stale = (budget.get('retry') or {}).get('staleAttempt')
+        if peer != role and stale:
+            return _settle(peer, budget.get('prerequisite'), stale, facts)
+    command = ['retry', 'inspect', facts['record'], prerequisite]
+    if facts.get('onRoute') is False:
+        return _next('exhausted', 'owner', f'{reason}; block with the specific owner decision.', command, can_block=True)
+    if ((facts.get('budgets') or {}).get(role) or {}).get('renewable') is False:
+        return _next('exhausted', 'owner', f'{reason}; block with the specific owner decision. Its prerequisite also '
+                     'governs another lane, shared before ADR-035, so no reset renews it.', command, can_block=True)
+    return dict(_next('exhausted', 'owner', f'{reason}; block with the specific owner decision. The owner may then renew '
+                      "the lane's budget (retry reset-request).", command, can_block=True),
+                resetAction='request_reset', lane=dict(role=role, prerequisite=prerequisite, stop=stop))
+
+
+def _settle(role, prerequisite, stale, facts):
+    """The coordinator's step for a seat's attempt prepared in an earlier round, or already settled or accepted."""
+    return _next('reconcile', 'coordinator', f"The review prerequisite {prerequisite} of {role} holds attempt "
+                 f"{stale['attempt']} of {stale['assignment']}, prepared in an earlier round, or already settled or accepted: "
+                 "reconcile its round and settle the dispatch where it is eligible (dispatch settle); a "
+                 "preparation the round never registered never launched. Then record the attempt's outcome "
+                 "(retry record) before another dispatch of the lane.",
+                 ['assignment', 'reconcile', stale['round']] if stale['round'] else ['retry', 'inspect', facts['record'],
+                                                                                     prerequisite])
+
+
 def _budget(candidate, facts):
     """A dispatching action under its reviewer's exhausted or halted budget becomes its escalation.
 
@@ -109,19 +153,11 @@ def _budget(candidate, facts):
     retry, prerequisite = budget.get('retry'), budget.get('prerequisite')
     if not retry:
         return candidate
-    if retry['exhausted']:
-        return _next('exhausted', 'owner', f'The review prerequisite {prerequisite} of {role} is exhausted; '
-                     'block with the specific owner decision.', ['retry', 'inspect', facts['record'], prerequisite],
-                     can_block=True)
+    stop = lane_stop(retry)
+    if stop == 'exhausted':
+        return _owner(f'The review prerequisite {prerequisite} of {role} is exhausted', facts, role, prerequisite, stop)
     if retry.get('staleAttempt'):
-        stale = retry['staleAttempt']
-        return _next('reconcile', 'coordinator', f"The review prerequisite {prerequisite} of {role} holds attempt "
-                     f"{stale['attempt']} of {stale['assignment']}, prepared in an earlier round, or already settled or accepted: "
-                     "reconcile its round and settle the dispatch where it is eligible (dispatch settle); a "
-                     "preparation the round never registered never launched. Then record the attempt's outcome "
-                     "(retry record) before another dispatch of the lane.",
-                     ['assignment', 'reconcile', stale['round']] if stale['round'] else ['retry', 'inspect', facts['record'],
-                                                                                         prerequisite])
+        return _settle(role, prerequisite, retry['staleAttempt'], facts)
     if retry.get('seriesHeld'):
         return _next('reconcile', 'coordinator', f'The review prerequisite {prerequisite} of {role} is halted, and its '
                      f"contextual series cannot be walked ({retry['seriesHeld']}): reconcile the series before "
@@ -130,11 +166,9 @@ def _budget(candidate, facts):
         return _next('reconcile', 'coordinator', f'The review prerequisite {prerequisite} of {role} is halted, and its '
                      'contextual series is held: reconcile the series before another dispatch.',
                      ['retry', 'inspect', facts['record'], prerequisite])
-    if (retry['haltEquivalent'] and not retry['held'] and retry.get('reservable') is False
-            and retry.get('strategiesUsed')):
-        return _next('exhausted', 'owner', f'The review prerequisite {prerequisite} of {role} has spent its strategy, '
-                     'and its capability slot cannot reach the continuing original reviewer; block with the specific '
-                     'owner decision.', ['retry', 'inspect', facts['record'], prerequisite], can_block=True)
+    if stop == 'unreachable':
+        return _owner(f'The review prerequisite {prerequisite} of {role} has spent its strategy, and its capability '
+                      'slot cannot reach the continuing original reviewer', facts, role, prerequisite, stop)
     if retry['haltEquivalent'] and not retry['held']:
         return _next('retry', 'coordinator', f'The review prerequisite {prerequisite} of {role} is halted; reserve one '
                      f"of {', '.join(retry['actions'])} with retry record before another {role} dispatch.",
@@ -150,7 +184,8 @@ def review_status(facts):
     findings, or error); prerequisite and retry, the latest reviewer's budget, and budgets, each required review
     seat's own {prerequisite, retry} (ADR-035);
     route, the contextual recommendation for this round; rejection, rejection_route's answer for its
-    current rejection (ADR-017); effects_unknown. Returns the facts with next = {action, actor, canBlock, reason, command}.
+    current rejection (ADR-017); effects_unknown; onRoute, whether the active route still has the decision. Returns
+    the facts with next = {action, actor, canBlock, reason, command}.
     """
     record, link = facts['record'], facts['round']
     budgets = facts.get('budgets') or {}

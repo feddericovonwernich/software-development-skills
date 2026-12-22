@@ -18,13 +18,13 @@ from .model import (
     check_successor, check_unregistered, code_boundaries, contextual_route, current_target, evidence_start,
     executable, expected_reservation, fingerprint, first_route, frozen_keys, gate_folder, gate_sequence,
     held_prerequisites, historical_inputs, is_digest, latest_seats, link_producers, manifest_shape_valid,
-    matches_baseline, owner_approved, path_mode, posix_path, proof_findings, proof_outputs, proven_evidence,
-    record_decision,
+    matches_baseline, owner_approved, path_mode, posix_path, production_prefix, proof_findings, proof_outputs,
+    proven_evidence, record_decision,
     renewal_boundary, renewal_findings, renewal_start, renewed, require_superseded, review_preflight, review_seats,
     round_approval, round_matches, round_pinned, round_shape_valid, route_change, safe_relative, sequence_prefix,
     series_decision, slice_green_findings, slice_predecessor, snapshot_revision, staged_test_findings,
-    superseded_decisions, technical_artifact, technical_digest, tests_correction, unstarted, valid_host,
-    valid_revision, validate_history, verify_sequence,
+    superseded_decisions, technical_artifact, technical_digest, tests_correction, unsatisfied_predecessor, unstarted,
+    valid_host, valid_revision, validate_history, verify_sequence,
 )
 from .records import (
     parse_binding_manifest, parse_contextual_record, parse_review_approval, parse_review_request, read_round,

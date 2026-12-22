@@ -85,6 +85,14 @@ class DispatchPreparationTest(ModelTest):
         with self.refused('invalid_round', 'checklist'):
             model.require_assignable({'gate': 'final', 'checklist': True}, 'fixer')
 
+    def test_no_producer_dispatches_on_the_cumulative_review(self):
+        # It approves the last GREEN slice candidate (ADR-026); before #186 admission refused it as a missing tests
+        # decision (Astra review of #186).
+        model.require_assignable({'gate': 'code', 'scope': 'cumulative'}, 'verifier')
+        for role in ('author', 'fixer'):
+            with self.subTest(role=role), self.refused('invalid_round', 'cumulative'):
+                model.require_assignable({'gate': 'code', 'scope': 'cumulative'}, role)
+
     def test_ledger_entries_are_well_formed(self):
         entry = {'assignment': 'a1', 'writer': 'w1', 'role': 'author', 'attempt': 1, 'sha256': SHA}
         model.check_ledger_entry(entry)

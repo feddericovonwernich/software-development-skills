@@ -9,8 +9,8 @@ from ..delivery.gate import (
     active_route, affected_keys, check_active_path, check_brief_pin, check_correctable,
     check_correction_complete, check_history_settled, check_lane_may_proceed, check_predecessor_approvals,
     check_renewable, check_review_ready, check_round_record, current_target, frozen_keys, gate_sequence,
-    matches_baseline, path_mode, read_round, renewal_start, renewed, review_preflight, sequence_prefix,
-    slice_predecessor, superseded_decisions, verify_sequence,
+    matches_baseline, path_mode, production_prefix, read_round, renewal_start, renewed, review_preflight,
+    sequence_prefix, slice_predecessor, superseded_decisions, unsatisfied_predecessor, verify_sequence,
 )
 from ..delivery.ticket import read_brief
 from ..runtime import revision as commit_revision
@@ -63,12 +63,114 @@ def current_rounds(opened, *, producing=False):
     return latest, active, renewals
 
 
-def sequence(latest, mode, target, verified, staged=False, docs=False):
+def _plan(latest, verified):
+    """The staged plan's reviewed round, checked once and kept in verified, as the gate sequence orders slices by it."""
     def plan(key):
-        _, path, _, binding = latest[key]
-        verified[key] = check_round(Path(path), binding)
+        if key not in verified:
+            _, path, _, binding = latest[key]
+            verified[key] = check_round(Path(path), binding)
         return verified[key]
-    return gate_sequence(latest, mode, target, staged, docs, plan)
+    return plan
+
+
+def sequence(latest, mode, target, verified, staged=False, docs=False):
+    return gate_sequence(latest, mode, target, staged, docs, _plan(latest, verified))
+
+
+def delivery_route(opened, brief, reviews):
+    """What awaited_review reads of the active route (#185), or None without one: for each decision with a round,
+    the first decision its producer's admission refuses on, and whether approving a pending review can satisfy it.
+
+    GateRound's unsatisfied_predecessor walks the producer's prefix (production_prefix, with the decisions known to come
+    first while the staged plan cannot order the slices) over the brief's latest rounds. Admission's own checks confirm
+    a pending review it stops at (_awaitable), and that no pending retry holds the producer (_lane_check). Where a
+    record cannot be read, nothing waits: the reviews report its reconciliation, and admission refuses as before.
+    reviews: the pending review statuses. A decision off the route has no entry.
+    """
+    if not brief.get('routes'):
+        return None
+    try:
+        return _delivery_route(opened, brief, reviews)
+    except (Failure, *_INVALID):
+        return None
+
+
+_INVALID = (OSError, ValueError, TypeError, KeyError, IndexError)
+
+
+def _delivery_route(opened, brief, reviews):
+    root = Path(opened['delivery_root'])
+    superseded = superseded_decisions(brief)
+    latest, renewals = {}, {}
+    for index, link in enumerate(brief['rounds']):
+        fields = writer_ledger(link, root, opened['record'])
+        key = fields['gate'], fields['scope']
+        if link in superseded:
+            renewals.setdefault(key, []).append((fields, superseded[link]))
+        latest[key] = dict(fields, index=index)
+    active = brief['routes'][-1]
+    mode = 'checklist' if active['checklist'] else active['mode']
+    plans = {}
+
+    def plan(key):
+        if key not in plans:
+            try:
+                plans[key] = retained_inputs(latest[key], root)
+            except (Failure, OSError, ValueError) as exc:
+                fail(f'The staged plan cannot be read: {exc}')
+        if plans[key] is None:
+            fail('The staged plan has no review round yet')
+        return {'inspection': plans[key]}
+    rounds = {key: dict(index=fields['index'], review='manifest' in fields,
+                        superseded=fields['index'] < renewal_start(renewals, key)) for key, fields in latest.items()}
+    pending = {(review['gate'], review['scope']) for review in reviews}
+    route, prefixes = {}, {}
+    for key in latest:
+        try:
+            prefixes[key] = production_prefix(latest, mode, key, active['staged'], active['docs_required'], plan,
+                                              known=True)
+        except Failure as exc:
+            if exc.code != 'invalid_gate':
+                raise
+            continue
+        route[key] = unsatisfied_predecessor(prefixes[key], rounds, pending)
+    awaited = {found[0] for found in route.values() if found and found[1]}
+    if not awaited:
+        return route
+    current, _, renewed_rounds = current_rounds(opened, producing=True)
+    verified = {}
+    refused = {key for key in awaited
+               if not _awaitable(opened, (current, renewed_rounds, active, mode), key, latest[key], verified)}
+    check = _lane_check(opened)
+    for key, found in route.items():
+        if found and found[1] and (found[0] in refused or not _proceeds(check, prefixes[key])):
+            route[key] = found[0], False
+    return route
+
+
+def _awaitable(opened, rounds, key, fields, verified):
+    """Whether approving the pending review of a decision can satisfy admission (#185): the decisions before it verify
+    as admission verifies them (verify_sequence), and its round binds their current accepted verdicts, as staffing the
+    review requires (verify_predecessors). Where they do not, an earlier decision comes first, and its own work."""
+    latest, renewals, active, mode = rounds
+    try:
+        keys = production_prefix(latest, mode, key, active['staged'], active['docs_required'], _plan(latest, verified))
+        _verify_sequence(opened, latest, renewals, keys, verified, mode, active['mode'])
+        if keys:
+            check_predecessor_approvals(fields, verified[keys[-1]])
+    except (Failure, *_INVALID):
+        return False
+    return True
+
+
+def _proceeds(check, keys):
+    """Whether no pending retry holds a producer on these decisions, as its admission checks (_check_dependencies). A
+    waiting objective's own retry holds nothing: its budget holds no attempt."""
+    try:
+        check(keys)
+    except Failure:
+        return False
+    return True
 
 
 def _test_approval(opened, key, renewals):
@@ -143,25 +245,39 @@ def completed_renewals(brief, active):
 
 def _check_dependencies(opened, keys, review=None, slot=None):
     """A pending retry holds consumers of its decision, not unrelated lanes (GateRound's check_lane_may_proceed)."""
+    _lane_check(opened)(keys, review, slot)
+
+
+def _lane_check(opened):
+    """GateRound's check_lane_may_proceed over this delivery's retry ledgers, read once: check(keys, review, slot)
+    refuses a lane a pending retry of a decision it depends on holds. Round ledgers are read as they are asked for."""
     root = Path(opened['delivery_root'])
     violations = []
     states = _retry_status(root, [], violations)
+    ledgers = {}
 
-    def dependencies():
-        brief, _ = read_brief(Path(opened['ticket_run']))
-        decisions = [{'gate': gate, 'scope': scope} for gate, scope in keys]
-        if review:
-            decisions.append(review)
-        for link in brief['rounds']:
-            prior = writer_ledger(link, root, opened['record'])
-            if 'manifest' in prior:
-                relevant = (prior['gate'], prior['scope']) in keys
-            else:
-                relevant = any(contributes(prior, decision) for decision in decisions)
-            if relevant:
-                yield from (item.get('prerequisite') for item in prior['assignments'])
+    def ledger(link):
+        if link not in ledgers:
+            ledgers[link] = writer_ledger(link, root, opened['record'])
+        return ledgers[link]
 
-    check_lane_may_proceed(states, violations, dependencies, slot)
+    def check(keys, review=None, slot=None):
+        def dependencies():
+            brief, _ = read_brief(Path(opened['ticket_run']))
+            decisions = [{'gate': gate, 'scope': scope} for gate, scope in keys]
+            if review:
+                decisions.append(review)
+            for link in brief['rounds']:
+                prior = ledger(link)
+                if 'manifest' in prior:
+                    relevant = (prior['gate'], prior['scope']) in keys
+                else:
+                    relevant = any(contributes(prior, decision) for decision in decisions)
+                if relevant:
+                    yield from (item.get('prerequisite') for item in prior['assignments'])
+
+        check_lane_may_proceed(states, violations, dependencies, slot)
+    return check
 
 
 def verify_predecessors(opened, fields, slot=None, *, preflight=None):
@@ -237,12 +353,20 @@ def review_readiness(opened, link):
 
 @validation_pass()
 def verify(opened, mode, review_mode, target, path, binding, *, producing=False, slot=None, reports=None,
-           preflight=False):
+           preflight=False, producer=None):
     """Verify the active sequence up to the target round. With preflight, the target's binding must
-    first pass GateRound's review_preflight, as it did before its review (ADR-018)."""
+    first pass GateRound's review_preflight, as it did before its review (ADR-018). With producer, the decision a
+    producer dispatches on, the target is the last decision GateRound's production_prefix requires approved first
+    (#185): no decision, nothing to verify."""
     latest, active, renewals = current_rounds(opened, producing=producing)
     check_active_path(active, mode, review_mode)
     verified = {}
+    if producer is not None:
+        prefix = production_prefix(latest, mode, producer, active['staged'], active['docs_required'],
+                                   _plan(latest, verified))
+        if not prefix:
+            return {}
+        target = prefix[-1]
     keys = current_target(sequence(latest, mode, target, verified, active['staged'], active['docs_required']),
                           latest, target, path, binding, producing=producing)
     if producing:

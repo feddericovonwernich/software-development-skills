@@ -215,13 +215,17 @@ class RouteTest(unittest.TestCase):
 
     def test_the_budget_names_what_comes_first(self):
         halted = {'haltEquivalent': True}
-        exhausted = {'canBlock': True, 'actions': ['exhausted']}
+        exhausted = {'canBlock': True, 'actions': ['exhausted'], 'resetAvailable': True}
         cases = {
             'not halted': (dict(), (True, None, None)),
             'halted': (dict(budget=halted), (True, None, 'strategy')),
             'reserved': (dict(budget={**halted, 'pending': {'disposition': 'strategy'}}), (True, None, None)),
             'strategy spent': (dict(budget={**halted, 'strategiesUsed': 1}), (False, 'objective_held', None)),
             'exhausted': (dict(budget=halted, decision=exhausted), (False, 'objective_held', 'reset_decision')),
+            # A prerequisite shared with another lane: the objective offers no reset, so neither does verification
+            # (Astra review of #186).
+            'exhausted, no reset renews it': (dict(budget=halted, decision={**exhausted, 'resetAvailable': False}),
+                                              (False, 'objective_held', None)),
             'exhausted and drifted': (dict(budget=halted, decision=exhausted, drift=['counts.py']),
                                       (False, 'objective_held', None)),
             'settle first': (dict(decision={'canBlock': False, 'actions': ['settle']}), (False, 'objective_held', None)),

@@ -7,7 +7,8 @@ from ..delivery.gate import (
     DISPUTED, REJECTING, REVIEWERS, check_dispute_bound, current_disposition, dispute_bound_reached, equivalence_key, open_disputes,
     latest_seats, read_disposition, rejection_route, review_status, technical_digest,
 )
-from ..delivery.assignment import REVIEW_SEATS
+from ..delivery.assignment import REVIEW_SEATS, require_on_route
+from ..delivery.retry import governed_rows, reset_scope
 from ..delivery.ticket import effects_unknown
 from .handoff import _validate, retained_inputs, writer_ledger
 from .hold import holds_at
@@ -106,9 +107,16 @@ def _budgets(opened, root, ledgers, fields, link):
     """Each required review lane's own budget (ADR-035)."""
     budgets = {}
     accepted = {item['dispatch'] for item in fields['assignments'] if item.get('outcome_sha256')}
+    rows = []
     for role, prerequisite in lane_prerequisites(ledgers, sorted(REVIEW_SEATS.get(fields['mode'], ()))).items():
-        budgets[role] = dict(prerequisite=prerequisite, retry=_retry(
-            opened, root, prerequisite, (fields['gate'], fields['scope'], role), link, accepted))
+        lane = fields['gate'], fields['scope'], role
+        budgets[role] = dict(prerequisite=prerequisite, retry=_retry(opened, root, prerequisite, lane, link, accepted))
+        if prerequisite:
+            # Whether a reset could renew this lane alone (RetryBudget's reset_scope), as reset-request admits it.
+            from . import retry
+            rows = rows or retry.registrations(opened)
+            governed = {(row['gate'], row['scope'], row['role']) for row in governed_rows(prerequisite, rows)}
+            budgets[role]['renewable'] = reset_scope(governed, lane)
     return budgets
 
 
@@ -211,7 +219,16 @@ def facts(opened, brief, link, fields, ledgers, route, unknown):
                 approved=decision['approved'], preflight=_preflight(opened, link), prerequisite=prerequisite,
                 retry=retry, budgets=budgets,
                 route=route, disposition=disposition, rejection=rejection, disputeBound=bound,
-                effects_unknown=unknown)
+                effects_unknown=unknown, onRoute=_on_route(fields, brief))
+
+
+def _on_route(fields, brief):
+    """Whether the active route still has the round's decision, as dispatch admission asks it (require_on_route)."""
+    try:
+        require_on_route(fields, brief['routes'][-1])
+    except (Failure, IndexError):
+        return False
+    return True
 
 
 def reviews(opened, brief):

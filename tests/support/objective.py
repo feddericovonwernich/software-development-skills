@@ -197,8 +197,10 @@ class ObjectiveFixture(unittest.TestCase):
         return decision
 
     def check_decision_matrix(self, state):
+        from factorylib._layout import layout
         from factorylib.cli.objective import _decision
-        opened = {'delivery_root': self.f.delivery, 'worktree': self.f.root}
+        # The opened delivery, as objective inspect has it: an exhausted objective's reset asks its lanes (#185).
+        opened = layout('open', self.f.record, '--worktree', self.f.root)
         attempts = state['attempts']
         for exhausted in (False, True):
             for unknown in (False, True):

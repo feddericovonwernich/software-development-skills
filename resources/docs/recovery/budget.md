@@ -2,7 +2,7 @@
 
 For the scheduling owner, with the human owner's decision. Examples write `$F` for the factory CLI: `.software-factory/bin/factory` in an installation, `src/bin/factory` in a source checkout ([CLI](../factory-records.md#cli)).
 
-A reset renews the ordinary attempts, strategy and capability reservation for **one** exhausted implementation prerequisite. The scheduling owner must first accept and reconcile the current managed `BLOCKED` handoff, establish writer inactivity and clear uncertain effects. Keep scheduling ownership for the decision. From the planning checkout:
+A reset renews the ordinary attempts, strategy and capability reservation for **one** exhausted implementation prerequisite, or for **one** review lane whose review status hands it to the owner (`next.action: exhausted` with `lane` and `resetAction: request_reset`; give `lane.prerequisite`). A review lane's reset names the lane and binds the review it renews, and the live original reviewer continues on it once the ticket resumes. A prerequisite shared with another review lane before ADR-035 is renewed neither for an objective nor for a lane. The scheduling owner must first accept and reconcile the current managed `BLOCKED` handoff, establish writer inactivity and clear uncertain effects. Keep scheduling ownership for the decision. From the planning checkout:
 
 ```sh
 "$F" --root "$PLANNING" retry reset-request "$RECORD" "$PREREQUISITE" --reason "$REASON_FILE" --recovery-plan "$PLAN_FILE"

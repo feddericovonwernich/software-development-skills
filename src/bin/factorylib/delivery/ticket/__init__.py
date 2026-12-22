@@ -45,7 +45,7 @@ from .model import (
     # Assigned units
     assignment_brief, dispatch_body,
     # Blockage
-    bears_on_blockage, blockage_rows, delivery_next,
+    awaited_review, bears_on_blockage, blockage_rows, delivery_next, waiting_objectives,
     # How a BLOCKED handoff pairs with its planning status (ADR-036)
     PREFLIGHT, STARTED, blocked_pairing, blocked_status_repair, handoff_identity, linked_handoff, paired,
     preflight_copy, recorded_pairing, replay_pairing, require_generic_report, require_no_handoff,

@@ -58,7 +58,7 @@ Options considered:
 - B's stalls never halt A, and the reverse. A failing continuation spends its own budget: two stalls, the strategy, then the owner.
 - Every full review needs two review prerequisites per decision, and each decision its own. Gates, guides and the verifier's scenarios name one per lane; a lane that reuses another's, or changes its own, is refused before anything is created.
 - Deliveries started before this rule keep their shared review prerequisites, and with them the shared budget and its dead end, until their decisions close; the owner path is their exit.
-- An exhausted review lane is never renewed in this delivery: the owner-approved reset still covers only implementation objectives, and extending it to review lanes is a follow-up. Before ADR-035, a coordinator could carry on under a new review prerequisite without the owner; that path is closed.
+- An exhausted review lane is never renewed in this delivery: the owner-approved reset still covers only implementation objectives, and extending it to review lanes is a follow-up. Before ADR-035, a coordinator could carry on under a new review prerequisite without the owner; that path is closed. Superseded by [ADR-040](ADR-040-a-ticket-stops-where-the-review-its-work-waits-on-stops.md): the owner-approved reset renews a review lane its review stops on, and work that waits on that review no longer holds the ticket.
 - A reviewer started on a retained or upgraded model continues on it, and its continuation names no model.
 - `retry record` and `objective inspect` for a contextual lane observe the original's runtime, as `review resolve` does.
 - `objective inspect` still does not know which seat a pending reservation is bound to (ADR-034, second known limit).

@@ -239,12 +239,16 @@ def eligible(state, reservable):
     return [action for action in state["actions"] if action not in ("upgrade", "retain")]
 
 
+def lanes(opened, prerequisite):
+    """The (gate, scope, role) lanes prerequisite governs now (governed_rows)."""
+    return {(row["gate"], row["scope"], row["role"]) for row in governed_rows(prerequisite, registrations(opened))}
+
+
 def reservable_seats(opened, prerequisite):
     """The seats a capability reservation under prerequisite may name now, as check_reserved_seat answers for each
     lane it governs (ADR-035), and the seats only a held contextual series governs: neither reservable nor refused."""
     ask, answers = _original_continues(opened), {}
-    lanes = {(row["gate"], row["scope"], row["role"]) for row in governed_rows(prerequisite, registrations(opened))}
-    for gate, scope, role in sorted(lanes):
+    for gate, scope, role in sorted(lanes(opened, prerequisite)):
         answers.setdefault(lane_seat(gate, role), set()).add(lane_reservable(ask, gate, scope, role))
     found = sorted(seat for seat, answer in answers.items() if True in answer)
     held = sorted(seat for seat, answer in answers.items() if None in answer and True not in answer)

@@ -181,6 +181,53 @@ def sequence_prefix(keys, target):
     return keys[:keys.index(target)]
 
 
+# On a staged route these come first, and the plan orders every decision after them.
+_STAGED_HEAD = [('architecture', 'ticket'), ('tests', 'plan')]
+
+
+def production_prefix(latest, mode, target, staged=False, docs=False, plan=None, *, known=False):
+    """The decisions before target on the active route, in order: dispatch admission verifies each approved on its
+    latest round before a producer of target (verify), and awaited_review waits on them (#185). invalid_gate when
+    target is not on the route.
+
+    On a staged route architecture and the plan come first. With known, when plan(key) cannot order the slices yet,
+    those two are the decisions known to precede a slice, the cumulative review and documentation, and the prefix is
+    that head; admission never takes it.
+    """
+    if not staged or mode != 'full':
+        return sequence_prefix(gate_sequence(latest, mode, target, staged, docs, plan), target)
+    if target in _STAGED_HEAD:
+        return _STAGED_HEAD[:_STAGED_HEAD.index(target)]
+    try:
+        keys = gate_sequence(latest, mode, target, staged, docs, plan)
+    except Failure as exc:
+        ordered = target[1].startswith('slice-') or target == ('code', 'cumulative') or (
+            docs and target == ('documentation', 'ticket'))
+        if not known or exc.code != 'invalid_gate' or not ordered:
+            raise
+        return list(_STAGED_HEAD)
+    return sequence_prefix(keys, target)
+
+
+def unsatisfied_predecessor(prefix, rounds, pending):
+    """The first decision of a producer's prefix (production_prefix) that admission refuses on, and whether a review
+    pending now can satisfy it (#185): (decision, awaitable), or None when every one is current.
+
+    rounds: each decision's latest round, {index, review, superseded}; pending: the decisions whose latest review round
+    is not approved. As verify_sequence checks them, in order: no review now satisfies a latest round that predates the
+    one before it, a producer round or none, or a review round a renewal superseded; approving a pending review can.
+    """
+    previous = -1
+    for key in prefix:
+        latest = rounds.get(key)
+        if latest is None or latest['index'] <= previous or not latest['review'] or latest['superseded']:
+            return key, False
+        if key in pending:
+            return key, True
+        previous = latest['index']
+    return None
+
+
 def check_predecessor_approvals(fields, previous):
     """Refuse a review not bound to its predecessor's current accepted inputs."""
     if fields['prerequisites'].get(previous['path']) != accepted_inputs(previous):

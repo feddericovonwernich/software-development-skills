@@ -43,3 +43,4 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-037](ADR-037-one-check-of-a-delivery-history-reads-and-verifies-each-earlier-round-once.md): One check of a delivery history reads and verifies each earlier round once
 - [ADR-038](ADR-038-project-formatters-leave-the-factory-s-files-alone.md): Project formatters leave the factory's files alone
 - [ADR-039](ADR-039-a-ticket-cannot-be-blocked-or-finished-with-patch-text-in-its-body.md): A ticket cannot be blocked or finished with patch text in its body
+- [ADR-040](ADR-040-a-ticket-stops-where-the-review-its-work-waits-on-stops.md): A ticket stops where the review its work waits on stops, and the owner can renew that review lane

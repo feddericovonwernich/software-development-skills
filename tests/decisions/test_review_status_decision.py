@@ -106,6 +106,20 @@ class ReviewStatusModelTest(unittest.TestCase):
         self.assertEqual((status['next']['action'], status['next']['actor'], status['next']['canBlock']),
                          ('exhausted', 'owner', True))
         self.assertIn('slice-01-review-a', status['next']['reason'])
+        # #185: the owner may renew that lane's budget, and the step names it.
+        self.assertEqual((status['next']['resetAction'], status['next']['lane']),
+                         ('request_reset', dict(role='contextual-a', prerequisite='slice-01-review-a', stop='exhausted')))
+        # Not a lane whose decision the active route no longer has: it is never dispatched again (Astra review of #186).
+        off = review_status(self.facts(exhausted, onRoute=False))['next']
+        self.assertEqual((off['action'], off['canBlock']), ('exhausted', True))
+        self.assertFalse({'resetAction', 'lane'} & off.keys())
+        # Nor a lane whose prerequisite, shared before ADR-035, governs another lane: no reset renews it alone.
+        facts = self.facts(exhausted)
+        facts['budgets']['contextual-a']['renewable'] = False
+        shared = review_status(facts)['next']
+        self.assertEqual((shared['action'], shared['canBlock']), ('exhausted', True))
+        self.assertFalse({'resetAction', 'lane'} & shared.keys())
+        self.assertIn('no reset renews it', shared['reason'])
         unknown = dict(exhausted=False, haltEquivalent=False, held=True, unknown=True, actions=['hold'])
         self.assertEqual(review_status(self.facts(unknown, 'fresh-b'))['next']['action'], 'reconcile')
         self.assertEqual(review_status(self.facts())['next']['action'], 'prepare')
@@ -132,6 +146,7 @@ class ReviewStatusModelTest(unittest.TestCase):
                      actions=['repair', 'ask'], reservable=False, strategiesUsed=1)
         step = review_status(self.facts(spent, route=route))['next']
         self.assertEqual((step['action'], step['actor'], step['canBlock']), ('exhausted', 'owner', True))
+        self.assertEqual((step['resetAction'], step['lane']['stop']), ('request_reset', 'unreachable'))
         self.assertEqual(review_status(self.facts(dict(spent, reservable=True), route=route))['next']['action'], 'retry')
         # Before the strategy is spent, the strategy is still the coordinator's step.
         self.assertEqual(review_status(self.facts(dict(spent, strategiesUsed=0), route=route))['next']['action'], 'retry')
@@ -139,6 +154,16 @@ class ReviewStatusModelTest(unittest.TestCase):
         held = dict(dispatch='round-02/b/dispatch.md', round='round-02/round.md', assignment='b-3', attempt=3)
         stale = review_status(self.facts(dict(spent, staleAttempt=held), route=route))['next']
         self.assertEqual((stale['action'], stale['command']), ('reconcile', ['assignment', 'reconcile', 'round-02/round.md']))
+        # So is B's accepted attempt still to record: the owner's stop on A would hide it, and the reset waits on it
+        # (Astra review of #186).
+        facts = self.facts(spent, route=route)
+        facts['budgets']['fresh-b'] = dict(facts['budgets']['fresh-b'], retry=dict(facts['retry'], staleAttempt=dict(
+            stale_b := dict(dispatch='b/dispatch.md', round=None, assignment='b-2', attempt=2))))
+        peer = review_status(facts)['next']
+        self.assertEqual((peer['action'], peer['actor'], peer['canBlock'], peer['command']),
+                         ('reconcile', 'coordinator', False, ['retry', 'inspect', 'layout.json', 'slice-01-review-b']))
+        self.assertIn(f"attempt 2 of {stale_b['assignment']}", peer['reason'])
+        self.assertNotIn('resetAction', peer)
         # A held series is reconciled before either.
         held = review_status(self.facts(dict(spent, reservable=None), route=route))['next']
         self.assertEqual((held['action'], held['canBlock']), ('reconcile', False))

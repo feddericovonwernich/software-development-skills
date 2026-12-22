@@ -104,7 +104,8 @@ def verification_route(source, *, drift, rejection, holds, attempts, decision, b
     Returns {eligible, cause, reason, requires, revision, source}. `requires` is None when a verification can
     be prepared now; 'strategy' when the halted budget first needs the round's one different strategy
     (`retry record --disposition strategy`); 'reset_decision' when the budget is exhausted and only the
-    owner's reset decision (`request_reset`) can renew it. No counter or original changes.
+    owner's reset decision (`request_reset`) can renew it, as the objective offers it (resetAvailable). No counter or
+    original changes.
     """
     facts = dict(drift=drift, rejection=rejection, holds=holds, attempts=attempts)
     admitted = admit_verification(source, decision=decision, **facts)
@@ -121,9 +122,15 @@ def verification_route(source, *, drift, rejection, holds, attempts, decision, b
                       '--disposition strategy, then prepare that attempt with --verify-retained.')
     elif (admitted['cause'] == 'objective_held' and decision is not None and decision['actions'] == ['exhausted']
           and admit_verification(source, decision=None, **facts)['eligible']):
-        requires = 'reset_decision'
-        reason = ("The retry budget is exhausted: only the owner's reset decision (request_reset) renews it; "
-                  'then prepare a verification.')
+        if decision.get('resetAvailable'):
+            requires = 'reset_decision'
+            reason = ("The retry budget is exhausted: only the owner's reset decision (request_reset) renews it; "
+                      'then prepare a verification.')
+        else:
+            # RetryBudget's reset_scope: the objective offers no reset, so none is advised here either (#185).
+            reason = ('The retry budget is exhausted, and no reset renews it alone: its prerequisite, shared before '
+                      'ADR-035, also governs another lane. Escalate the shared budget to the owner; the objective keeps '
+                      'its prerequisite.')
     return {'eligible': admitted['eligible'], 'cause': admitted['cause'], 'reason': reason, 'requires': requires,
             'revision': source['revision'], 'source': source['source']}
 

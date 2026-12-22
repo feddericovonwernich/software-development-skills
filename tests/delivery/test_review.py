@@ -60,36 +60,6 @@ class ReviewTest(ReviewFixture):
         self.reserve(before, status=1)
         self.reserve(decision)
 
-    def _retry(self, assignment, n, disposition, *fields, **expected):
-        return self.factory('retry', 'record', self.record, 'review', '--assignment', assignment, '--attempt', str(n),
-                            '--disposition', disposition, *fields, **expected)
-
-    def _reserve_a(self, n, **expected):
-        opus = 'claude-opus-5-5'
-        return self._retry(f'retry-{n}', n, 'retained', '--model', opus, '--prior-model', opus,
-                           '--seat', 'architectureReviewerA', '--authorizer', 'owner', '--policy', 'approved',
-                           '--reason', 'Two stalls', '--expected', 'A verdict', **expected)
-
-    def _status(self):
-        status, = [status for status in self.factory('objective', 'inspect', self.record)['reviews']
-                   if status['round'] == str(self.new_review)]
-        return status
-
-    def _continuation(self, assignment, attempt, prerequisite='review', **expected):
-        if not hasattr(self, 'new_review'):
-            self._successor_round()
-        return self.factory('dispatch', 'prepare', self.new_review, 'contextual-a', '--assignment', assignment,
-                            '--writer', 'context', '--attempt', str(attempt), '--body', self.body,
-                            '--prerequisite', prerequisite, **expected)
-
-    def _stalls(self, *names, prerequisite='review'):
-        # Continuations of the live original that are never launched and stall: Reviewer A's own stalls.
-        for n, name in enumerate(names, 1):
-            dispatch = self._continuation(name, n, prerequisite)['dispatch']
-            self.factory('dispatch', 'settle', dispatch, '--authorized', '--never-launched', '--reason', 'Host failed')
-            self.factory('retry', 'record', self.record, prerequisite, '--assignment', name, '--attempt', str(n),
-                         '--disposition', 'stalled')
-
     def test_reviewer_bs_stalls_never_halt_reviewer_a(self):
         # ADR-035: each review seat has its own budget. B's two stalls halt B's, not A's.
         self.predecessor(live=True, prerequisite='review')

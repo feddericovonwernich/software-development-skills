@@ -342,13 +342,23 @@ def check_continuation(fields, holds, attempts, *, recheck_after, current_childr
         raise Failure('dispatch_stale', 'Partial progress changed before launch')
 
 
-def objective_decision(attempts, state, *, holds, current_children, current_partial, rejection):
+# The actions that each start another producer dispatch of the objective, or ask the owner instead of one.
+DISPATCHES = frozenset(('repair', 'narrow', 'continue', 'replace', 'upgrade', 'retain', 'implement', 'ask'))
+
+
+def objective_decision(attempts, state, *, holds, current_children, current_partial, rejection,
+                       renewable=lambda: True):
     """The next actions on one objective, whether it may block the ticket, and what a recovery binds.
+
+    dispatches: whether every next action starts another producer dispatch, or asks the owner instead. Then dispatch
+    admission decides when it may run, and the ticket waits on what admission waits on (#185). The repair of an
+    unsettled impediment is the coordinator's own, verified and settled before any dispatch: it does not.
 
     It composes the attempts' progress (Assignment) with the prerequisite's retry budget and settlement
     (RetryBudget) and the ticket's holds. holds() lists the effect holds; current_children() and
     current_partial() observe whether the latest attempt's product is still in place; rejection() is
-    the current review's rejection of the latest original, or None.
+    the current review's rejection of the latest original, or None; renewable() is RetryBudget's reset_scope for the
+    objective's prerequisite.
     """
     latest = attempts[-1]
     disposition = latest['disposition']
@@ -366,6 +376,7 @@ def objective_decision(attempts, state, *, holds, current_children, current_part
     resumed = reset and (reset['assignment'], reset['attempt']) == (latest['assignment'], latest['attempt'])
     settlement = attempt_settlement(state['records'], latest)
     pending = state['pending']
+    repairs = False
     if disposition == 'PENDING' or state['unknown']:
         actions = ['reconcile']
     elif effects_unknown(holds()):
@@ -378,6 +389,7 @@ def objective_decision(attempts, state, *, holds, current_children, current_part
             decision['canBlock'] = True
         else:
             actions = ['repair', 'ask']
+            repairs = True
     elif ((disposition in ('PARTIAL', 'NO_PROGRESS') and not settlement)
           or pending and (pending['assignment'], pending['attempt']) == (latest['assignment'], latest['attempt'])):
         actions = ['settle']
@@ -427,7 +439,8 @@ def objective_decision(attempts, state, *, holds, current_children, current_part
             or decision['canBlock'] and 'continue' in actions
             or state['exhausted'] and 'continue' in actions and not decision.get('progress_from')):
         raise Failure('objective_inconsistent', 'Recovery must allow a verified next action or a supported escalation')
-    decision['resetAvailable'] = actions == ['exhausted'] and latest['gate'] in ('code', 'final')
+    decision['dispatches'] = not repairs and set(actions) <= DISPATCHES
+    decision['resetAvailable'] = actions == ['exhausted'] and latest['gate'] in ('code', 'final') and renewable()
     if decision['resetAvailable']:
         decision['resetAction'] = 'request_reset'
     elif resumed and actions not in (['reconcile'], ['settle']):
@@ -437,5 +450,6 @@ def objective_decision(attempts, state, *, holds, current_children, current_part
 
 def close_objectives(objectives):
     """A closed ticket's objectives: nothing is left to do until a new round reopens it (ADR-008)."""
-    return [dict(o, actions=[], canBlock=False, **({'verifyRetained': None} if 'verifyRetained' in o else {}))
+    return [dict(o, actions=[], canBlock=False, dispatches=False,
+                 **({'verifyRetained': None} if 'verifyRetained' in o else {}))
             for o in objectives]
