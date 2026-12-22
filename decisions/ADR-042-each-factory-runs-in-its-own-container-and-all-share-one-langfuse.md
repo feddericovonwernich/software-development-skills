@@ -4,7 +4,7 @@
 
 Proposed
 
-The identity rule in [A restarted container](#a-restarted-container) changes recovery, so it needs an independent [decision ownership review](../.agent/skills/decision-ownership-review/SKILL.md) before this record is accepted. The container runtime is accepted only once the pilot passes ([Before acceptance](#before-acceptance)).
+The identity rule and the coordinator's lock in [A restarted container](#a-restarted-container) change recovery, so they need an independent [decision ownership review](../.agent/skills/decision-ownership-review/SKILL.md) before this record is accepted. The container runtime is accepted only once the pilot passes ([Before acceptance](#before-acceptance)).
 
 ## Date
 
@@ -102,7 +102,7 @@ What the tools do, from their documentation, source and issue trackers; the pull
 
 ### A restarted container
 
-The question is: **may the recorded process still be running?** `process` in `runtime/_herdr.py` remains its only owner. An earlier start of the same container gets the answer an earlier boot of the machine gets today, `different_boot`, so its callers and the rules behind them do not change.
+The question is: **may the recorded process still be running?** `process` in `runtime/_herdr.py` remains its only owner. An earlier start of the same container gets the answer an earlier boot of the machine gets today, `different_boot`, so its callers and the rules behind them do not change, except that a restart of the host no longer releases what another factory recorded.
 
 - **The proof.** Docker reports a container as exited only after its first process has been reaped, and the kernel lets that happen only once every process in the PID namespace has ended. Each factory has one container, and `factory-sandbox` creates another on its volume only after removing the exited one. So every start comes after the end of all earlier ones. SSH sessions, `docker exec` and the tests' containers run in that namespace or below it, so they end with it.
 - **A lock guards against a stray container.** The first process holds an exclusive lock on the root directory of the data volume, and a container that cannot take it does not start. The lock is not the proof: Linux releases a dying process's files before it ends the rest of the namespace.
@@ -111,18 +111,25 @@ The question is: **may the recorded process still be running?** `process` in `ru
 
 | Recorded process, compared with the caller | Today | Decided |
 |---|---|---|
+| Another factory, on this boot or another | `different_boot` after a reboot; otherwise `unknown`, or by PID if the namespace number was reused | `unknown` |
 | Another boot of the machine | `different_boot` | `different_boot` |
 | One side recorded outside a container | `unknown`, or by PID if the namespace number was reused | `unknown` |
-| Another factory | The same | `unknown` |
 | Same factory, earlier start of its container | The same | `different_boot` |
 | Same start, or both outside a container, with another namespace | `unknown` | `unknown` |
 | Same start, or both outside a container, with the same namespace | `live` or `gone`, by PID and start time | The same |
 
 - **Why not `gone`.** It would be true, but it grants more: for an execution from before execution records, `classify_writer` accepts `gone` as observed inactivity, while `different_boot` asks the owner to confirm. A restart of a container should not decide what a reboot does not.
 - **What it does not grant.** A transfer still needs the pane to be missing, which the start itself now brings about, and the execution closed, and a run still resumes through `--resume-run`.
+- **The coordinator's lock.** The question is: **may a fresh coordinator of this run take the lock an ended one left?** Today nothing can answer it: the lock (`owner.lock`) names a pane and a session but no process, so `schedule acquire` refuses and the fresh coordinator has to ask the owner to move the lock aside. In the pilot that question stopped the run until the owner answered it, which is K by another door. `schedule acquire` becomes its owner. The lock also records the harness process of its coordinator, which the lane launcher supplies. (The process a contextual reviewer's host record names is the lane host's, which on Claude Code is not the harness.) A fresh coordinator session of the same run takes the lock only when `process` answers `gone` or `different_boot` for that process and `locate` answers `missing` for its session. It asks both, and replaces the lock, under the file lock that already serializes every acquisition. The old lock is kept as an original in a sibling directory with a name of its own for each takeover.
+  - **Everything else is refused as today**, and the owner decides: a process that is `live` or `unknown`, a session that is still seen, another run, a copy of the volume, and a lock from before this rule, which records no process.
+  - **It gives scheduling only.** The tickets and lanes of the ended coordinator are reconciled by the rules they already have.
+  - **It holds outside a container too**, after a crash of the coordinator or a reboot, once the coordinator's old pane is closed. A run copied to another machine without a container also reads as another boot there; replacing a contextual reviewer already has that limit. Taking a lock discards no work and settles nothing, so here `different_boot` is enough without the owner, unlike for an execution without records.
+  - **A coordinator that reopens its own session keeps its lock**, as today, in the same pane or another. Adopting it compares the session and not the process, and then records the new process under the same file lock. Otherwise the lock would go on naming a dead process while its coordinator works. A lock without a process is still accepted from its own session. `schedule acquire` from the lock's own session adopts the lock too, instead of refusing it, so a coordinator can ask again after a compaction or a restart. A lock that names no session stays refused, as today. In a copy, a lock that another factory recorded is not adopted either.
+  - **What reads the lock** changes with it: `require_owner_shape`, which refuses a field it does not know, and the comparison in `_ownership`.
+  - **The instructions stop deciding it.** The orchestrator skill and `resources/docs/recovery/upgrades.md` tell a coordinator to stop at any existing lock. They change to running `schedule acquire`, which decides, and each refusal names its cause and the next step: end the live process, close the pane, or ask the owner.
 - **What else reads or writes the scope** changes with it: the pattern `process` accepts, `processInstance` in `core/continuation.ts`, and the verifier and test code that compares or builds a scope of two parts (`src/verification/scenarios/interruption.py`, `src/verification/fixtures/`, `tests/support/review.py`, `tests/delivery/test_review_approval.py` and `core/standalone.test.ts`). Otherwise the tests and the verifier would hold when run inside a factory's container.
 - **A restored backup** keeps the factory's id only when no container of that factory exists on this host and the owner confirms that the original does not run on another. A copy that runs beside the original gets a new id, and what the original recorded stays `unknown` to it.
-- **Runs do not move into a container.** A run started outside one finishes there: inside, its recorded reviewers would stay `unknown` and hold until the host reboots. The same holds for the unfinished runs of a copy with a new id.
+- **Runs do not move into a container.** A run started outside one finishes there: inside, its recorded reviewers would stay `unknown` and hold until the host reboots. The unfinished runs of a copy with a new id finish in the original: in the copy they hold even after a reboot, because the original may have resumed them. The copy takes only tickets the original has not started. When the original is lost, its runs come back with a restored backup that keeps its id. The hold in `delivery/gate/model/series.py` that tells the owner to wait until the machine restarts changes with this, since a restart no longer releases a copy.
 
 ## Consequences
 
@@ -148,10 +155,10 @@ The pilot runs on the target host and records its evidence in the pull request. 
 3. After a stop, a kill and a restart of the host's Docker, no process of the earlier start is alive when the next one begins. The lock refuses a second container on the volume.
 4. A second project appears in the running Langfuse with its own keys, which cannot read the first project. Traces from a running factory still arrive after `factory-sandbox` recreates Langfuse's web service.
 5. Two factories work at once, and neither reaches the other, the host's Docker or Langfuse's databases.
-6. A container restarted in the middle of a ticket resumes, without a second writer. This includes a contextual review in progress, and one stopped after its verdict was published but before its settlement was written, which [ADR-043](ADR-043-an-accepted-verdict-stands-without-its-turn-settlement-once-its-reviewer-is-gone.md) lets a fresh reviewer replace.
+6. A container restarted in the middle of a ticket resumes, without a second writer and without a question for the owner. This includes a contextual review in progress, and one stopped after its verdict was published but before its settlement was written, which [ADR-043](ADR-043-an-accepted-verdict-stands-without-its-turn-settlement-once-its-reviewer-is-gone.md) lets a fresh reviewer replace.
 7. After that restart, and once the container's start has closed the panes that are not plain shells, every old lane is `missing` on both harnesses, and no new pane takes an old lane's pane id. A copy of the volume under another id closes none.
 8. Both harnesses answer through the [model logins](#model-logins) above with the exact models of the map, start their lanes and pass the factory's own checks inside the container. A map with a model outside the client's list, a replaced token and a copy each stop or work as that section says.
 
 If the first or second point fails, E is piloted with the same list, and this record is amended before it is accepted. If the third fails, the restart rule is not adopted: an earlier start stays `unknown`, and K is designed instead.
 
-The table needs regressions for the new answer and for its refusals. An earlier start of the same factory is `different_boot`, and an execution from before execution records then still asks the owner. Another factory and a record without an identity are `unknown` even when the namespace number, PID and start time match, and so is a nested namespace of the same start.
+The table needs regressions for the new answer and for its refusals. An earlier start of the same factory is `different_boot`, and an execution from before execution records then still asks the owner. Another factory is `unknown` even on another boot. Another factory and a record without an identity are `unknown` even when the namespace number, PID and start time match, and so is a nested namespace of the same start. The coordinator's lock needs one for each refusal it names, a copy on another boot included, and for these: of two fresh coordinators that ask at once, only one takes it; after a coordinator reopens its own session, in the same pane or another, a fresh one is refused; the lock's own session can ask again, with its process alive or replaced; and the own session of a lock without a process can still use and release it.
