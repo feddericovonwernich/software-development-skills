@@ -16,7 +16,7 @@ from support.cli import FACTORY
 sys.path.insert(0, str(FACTORY.parent))
 from factorylib.core import Failure
 from factorylib.delivery.gate import review_status
-from factorylib.delivery.retry import admit_dispatch, budget, review_resolution
+from factorylib.delivery.retry import admit_dispatch, budget, check_ledger_record, review_resolution
 
 
 def item(disposition, assignment, attempt, **fields):
@@ -45,11 +45,11 @@ def progress(resolution=FIRST, **fields):
 
 class ReviewResolutionTest(unittest.TestCase):
     def admit(self, records, assignment='review-again', attempt=1, dispatch='round-08/a.md', accepted=ACCEPTED,
-              preparing=True, reused=False):
+              preparing=True, registered=None):
         state = budget(records, unexpected)
         return admit_dispatch('review', records, state, assignment, attempt, dispatch, preparing=preparing,
                               progress=False, seat='reviewerA', continuation=True,
-                              resolution=review_resolution(state, accepted), reused=reused)
+                              resolution=review_resolution(state, accepted), registered=registered)
 
     def refused(self, code, call, *args, **kwargs):
         with self.assertRaises(Failure) as caught:
@@ -65,7 +65,8 @@ class ReviewResolutionTest(unittest.TestCase):
                           fields['continuation']), ('prepared', True, FIRST, True))
         # The prepared attempt holds the slot: its reservation is admitted, another preparation is not.
         # Like a reservation, it takes an identity no round registered.
-        self.refused('assignment_reused', self.admit, RESOLVED, reused=True)
+        self.refused('assignment_reused', self.admit, RESOLVED, registered=lambda: True)
+        self.assertEqual(self.admit(RESOLVED, registered=lambda: False)['resolution'], FIRST)
         prepared = [*RESOLVED, fields]
         self.assertIsNone(self.admit(prepared, preparing=False))
         self.refused('retry_held', self.admit, prepared, 'review-other', 2, 'round-08/other.md')
@@ -106,6 +107,12 @@ class ReviewResolutionTest(unittest.TestCase):
                               ('after a stall', [*STALLS, *STRATEGY, item('stalled', 'review-first', 1), progress()])):
             with self.subTest(name):
                 self.refused('retry_invalid', budget, records, unexpected)
+
+    def test_a_malformed_seat_is_an_invalid_record(self):
+        # The ledger refuses a seat that is not a name before replay asks whether it is a reviewer's.
+        fields = {**progress(), 'sequence': 1, 'prerequisite': 'review', 'seat': ['reviewerA']}
+        self.refused('retry_invalid', check_ledger_record, fields, 'review', 1)
+        check_ledger_record({**fields, 'seat': 'reviewerA'}, 'review', 1)
 
     def test_an_objectives_progress_names_no_resolution(self):
         # An implementation objective's verified progress follows its accepted outcome (progress_from), not a review

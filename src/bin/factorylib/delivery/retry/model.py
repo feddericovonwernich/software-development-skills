@@ -230,12 +230,12 @@ def check_ledger_record(fields, prerequisite, sequence):
         raise Failure("retry_invalid", "Retry ledger sequence or prerequisite is inconsistent")
     if (fields.get("disposition") not in (*DISPOSITIONS, "prepared", "reset") or
             not isinstance(fields.get("assignment"), str) or type(fields.get("attempt")) is not int or
-            fields["attempt"] < 1):
+            fields["attempt"] < 1 or not isinstance(fields.get("seat", ""), (str, type(None)))):
         raise Failure("retry_invalid", "Retry ledger contains an invalid record")
 
 
 def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, *, preparing, progress, seat,
-                   model=None, continuation=False, resolution=None, reused=False):
+                   model=None, continuation=False, resolution=None, registered=None):
     """Whether this dispatch may take the attempt's retry slot, and the prepared record to append (None if none).
 
     state is the budget of records. Verified progress is admitted only while preparing a halted
@@ -249,7 +249,7 @@ def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, 
 
     resolution is review_resolution's answer for a review lane: like an objective's verified progress, it admits the
     preparation of a halted prerequisite, and the prepared record names it, so replay checks it (#187). Like a
-    reservation, it names an attempt no round registered (check_new_identity; reused: whether one did).
+    reservation, it names an attempt no round registered (check_new_identity; registered() says whether one did).
     """
     pending = state["pending"]
     verified_progress = False
@@ -283,7 +283,7 @@ def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, 
         if not (preparing and (progress is True or resolution)):
             raise Failure("retry_halted", "Prerequisite halted; reserve another strategy or verify progress")
         if progress is not True:
-            check_new_identity(reused, "Prepare verified progress for a new assignment or attempt")
+            check_new_identity(registered, "Prepare verified progress for a new assignment or attempt")
         verified_progress = True
     if verified_progress or (pending and "dispatch" not in pending):
         fields = dict(sequence=len(records) + 1, prerequisite=prerequisite, assignment=assignment,
@@ -302,10 +302,10 @@ def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, 
 RESERVATIONS = ("upgraded", "retained", "strategy")
 
 
-def check_new_identity(reused, message):
+def check_new_identity(registered, message):
     """A reservation, or a review's verified progress, takes a new attempt: an identity some round already registered
-    (reused) would let that registration settle it (ADR-035, ADR-041)."""
-    if reused:
+    would let that registration settle it (ADR-035, ADR-041). registered() reads whether one did, only when asked."""
+    if registered is not None and registered():
         raise Failure("assignment_reused", message)
 
 
@@ -393,12 +393,12 @@ def check_record_request(attempt, disposition, reason, expected, authorizer, mod
 
 
 def next_record(records, prerequisite, assignment, attempt, disposition, *, reason, expected, authorizer, model,
-                prior_model, policy, actual_model, configured_model, seat=None, runs_on=None, reused=False):
+                prior_model, policy, actual_model, configured_model, seat=None, runs_on=None, registered=None):
     """The retry record `retry record` appends to records; an upgrade must continue the model its seat retained
     from the previous round.
 
-    reason and expected are already stripped; the request passed check_record_request. reused: whether some round
-    registered this assignment and attempt.
+    reason and expected are already stripped; the request passed check_record_request. registered() reads whether
+    some round registered this assignment and attempt.
     """
     fields = {
         "sequence": len(records) + 1, "prerequisite": prerequisite,
@@ -418,7 +418,7 @@ def next_record(records, prerequisite, assignment, attempt, disposition, *, reas
     if actual_model and actual_model.strip():
         fields["actual_model"] = actual_model.strip()
     if disposition in RESERVATIONS:
-        check_new_identity(reused, "Reserve the retry for a new assignment or attempt")
+        check_new_identity(registered, "Reserve the retry for a new assignment or attempt")
     return fields
 
 

@@ -90,14 +90,14 @@ def dispatch_slot(root, prerequisite, assignment, attempt, dispatch, seat, *, pr
             # The seat may have moved to another harness since the reservation: refuse before anything is published
             # or claimed (ADR-034).
             _lanes.lane(seat, model=model)
-        resolution, reused = None, False
+        resolution = registered = None
         if review is not None:
             opened, lane = review
             resolution = review_resolution(state, lane_verdicts(opened, prerequisite, lane))
-            reused = bool(registrations(opened, assignment=(assignment, attempt)))
+            registered = lambda: bool(registrations(opened, assignment=(assignment, attempt)))
         fields = admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch,
                                 preparing=preparing, progress=progress, seat=seat, model=model,
-                                continuation=continuation, resolution=resolution, reused=reused)
+                                continuation=continuation, resolution=resolution, registered=registered)
         if fields:
             publish(directory / f"record-{fields['sequence']:06}.md", render(fields, "# Retry dispatch\n"))
         yield model
@@ -358,7 +358,7 @@ def record(args):
                              expected=expected, authorizer=args.authorizer, model=args.model,
                              prior_model=args.prior_model, policy=args.policy, actual_model=args.actual_model,
                              configured_model=_lanes.projected_upgrade, seat=args.seat, runs_on=_lanes.runs_on,
-                             reused=bool(registrations(opened, assignment=(assignment, args.attempt))))
+                             registered=lambda: bool(registrations(opened, assignment=(assignment, args.attempt))))
         if disposition in ("upgraded", "retained"):
             check_reserved_seat(args.seat, prerequisite, registrations(opened), lane_seat, reachable(opened))
         elif disposition in RESERVATIONS:
