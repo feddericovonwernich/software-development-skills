@@ -91,7 +91,7 @@ def _prove(work, n, owner_number):
 def create_incident(project_dir: Path, run_id: str):
     """VF-127: the incident's stalled history on its own build, its owner active with a pending question."""
     build = project(project_dir, run_id, INCIDENT)
-    with offline(project_dir, run_id, build, INCIDENT) as work:
+    with offline(project_dir, run_id, build, INCIDENT, chosen=True) as work:  # Before ADR-044.
         try:
             source, tests = _slices(work)
             work.code = work.produce('code', 'slice-02')

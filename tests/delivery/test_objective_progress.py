@@ -75,7 +75,7 @@ class ObjectiveProgressTest(ObjectiveFixture):
         self.assertEqual(self.no_progress(), 'NO_PROGRESS')
         self.record(2, 'stalled')
         prepared = self.call('dispatch', 'prepare', self.f.round, 'author', '--prerequisite', 'counts',
-                             '--assignment', 'counts-3', '--attempt', '3', '--writer', 'author-3', '--body', self.body)
+                             '--assignment', 'counts-3', '--attempt', '3', '--body', self.body)
         dispatch = Path(prepared['dispatch'])
         self.assertEqual(metadata(dispatch)['recheck']['after'], source)
         self.assertNotIn('progress_from', metadata(dispatch))
@@ -152,8 +152,7 @@ class ObjectiveProgressTest(ObjectiveFixture):
         self.partial_storage()
         self.settled(4)
         prepared = self.call('dispatch', 'prepare', self.f.round, 'author', '--prerequisite', 'counts',
-                             '--assignment', 'counts-5', '--attempt', '5', '--writer', 'author-5',
-                             '--body', self.body)
+                             '--assignment', 'counts-5', '--attempt', '5', '--body', self.body)
         reserve = ('dispatch', 'reserve', prepared['dispatch'], '--digest', prepared['sha256'])
         original = self.product.read_bytes()
         self.product.unlink()

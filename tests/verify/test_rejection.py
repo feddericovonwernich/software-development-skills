@@ -56,7 +56,7 @@ class RejectionTest(unittest.TestCase):
             entry = f.review('code', number=number, inputs=(inputs, log), role=role, approve=False, reserve=True)
             path = Path(entry['path'])
             f.publish(path, 'contextual-a', log, reserve=True, verdict=verdict)
-            f.publish(path, 'fresh-b', log, reserve=True, writer='fresh-b')
+            f.publish(path, 'fresh-b', log, reserve=True)
             dispatch = rejection.review_seats(note(path))['fresh-b']['dispatch']
             Path(dispatch + '.launch.host.json').write_text(json.dumps(dict(
                 id=str(UUID(int=number)), pane=f'w1:p{number}', workspace='w1',

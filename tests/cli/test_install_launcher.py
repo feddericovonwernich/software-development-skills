@@ -9,6 +9,7 @@ import shlex
 import subprocess
 import unittest
 
+from support.cli import project
 from support.install import InstallFixture, SKILL, start_factory
 
 
@@ -38,6 +39,20 @@ class InstallLauncherTest(InstallFixture):
 
         self.assertIn('SOFTWARE_FACTORY_RUN_ID=0123456789abcdef0123456789abcdef', calls[1])
         self.assertNotIn('never run journal init', ' '.join(shlex.split(calls[2])))
+        # A checkout with no project key leaves the coordinator unnamed under the plain label (ADR-044).
+        self.assertIn('--label Software Factory --env', calls[1])
+        self.assertFalse([call for call in calls if call.startswith('agent')])
+
+    def test_the_coordinator_is_named_after_its_project(self):
+        # ADR-044: the workspace label and the coordinator's Herdr name come from the planning checkout's key.
+        planning = self.root / 'planning'
+        project(planning)
+        result, calls = self.launch(cwd=planning)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        create, = [call for call in calls if call.startswith('workspace create')]
+        self.assertIn('--label Software Factory - DEM --env', create)
+        # Then the launcher attaches to Herdr, with no arguments.
+        self.assertEqual(calls[-3:], ['agent get dem-factory', 'agent rename test:pane dem-factory', ''])
 
     def test_a_fresh_coordinator_resumes_an_existing_run(self):
         # A fresh session reconciles the run whose journal pins its tickets, never another run (ADR-036).

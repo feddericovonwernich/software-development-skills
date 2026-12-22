@@ -24,7 +24,7 @@ class PreflightCase(ClosureFixture):
         """An accepted production on its own producer round; return its original outcome."""
         producer = Path(self.factory('round', 'create', self.record, gate, str(number), '--scope', scope,
                                      '--decision', 'Produce', '--binding', 'a' * 64)['round'])
-        original = self.publish(producer, role, evidence, writer=writer)
+        original = self.publish(producer, role, evidence)
         self.originals.setdefault((gate, scope), []).append(original)
         return original
 
@@ -146,7 +146,7 @@ class MetadataRebindTest(PreflightCase):
         producer = self.factory('round', 'create', self.record, 'code', '5', '--scope', 'slice-02',
                                 '--decision', 'Implement slice', '--binding', 'a' * 64)['round']
         downstream = self.factory('dispatch', 'prepare', producer, 'author', '--assignment', 'implement-2',
-                                  '--writer', 'worker', '--attempt', '1', '--body', self.root / 'body.md',
+                                  '--attempt', '1', '--body', self.root / 'body.md',
                                   '--prerequisite', 'implement-slice-02')
         self.factory('run', 'route', self.record, '--mode', 'full', '--reason', 'Second assertion', '--test-correction',
                      '--correction-scope', 'slice-02')
@@ -172,7 +172,7 @@ class MetadataRebindTest(PreflightCase):
         self.publish(rebound, 'contextual-a', fresh)
         self.gate(entry, 1)
         b = self.factory('dispatch', 'prepare', rebound, 'fresh-b', '--assignment', 'fresh-b-1', '--attempt', '1',
-                         '--writer', 'worker-fresh-b', '--body', self.root / 'body.md')
+                         '--body', self.root / 'body.md')
         packet = json.loads(Path(b['dispatch'] + '.audit.json').read_text())
         self.assertFalse({s['source_ref'] for s in packet['sources']} & verdicts)
         self.assertEqual({s['source_kind'] for s in packet['sources']} - {'dispatch', 'lifecycle_policy'},

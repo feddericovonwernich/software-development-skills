@@ -19,7 +19,7 @@ class WorkerContinuityTest(StructuredHerdr, HandoffFixture):
         body = self.root / 'dispatch-body.md'
         body.write_text('Produce AC1.')
         prepared = self.factory('dispatch', 'prepare', self.round, 'author', '--assignment', 'ac1',
-                                '--attempt', '1', '--writer', 'author', '--body', body)
+                                '--attempt', '1', '--body', body)
         dispatch, outcome = (prepared[key] for key in ('dispatch', 'outcome'))
         reserve = ('dispatch', 'reserve', dispatch, '--digest', prepared['sha256'])
         self.factory(*reserve)
@@ -66,7 +66,7 @@ class WorkerContinuityTest(StructuredHerdr, HandoffFixture):
         body = self.delivery / 'assignment.md'
         body.write_text('Implement the zero count for an empty run list.')
         prepared = self.factory('dispatch', 'prepare', self.round, 'author', '--assignment', 'count',
-                                '--attempt', '1', '--writer', 'counter', '--body', body)
+                                '--attempt', '1', '--body', body)
         dispatch, outcome = prepared['dispatch'], prepared['outcome']
         self.factory('dispatch', 'reserve', dispatch, '--digest', prepared['sha256'])
         claim, host = bind(dispatch, 'w1:p2', 'worker-session')
@@ -115,17 +115,18 @@ class WorkerContinuityTest(StructuredHerdr, HandoffFixture):
         self.enterContext(patch.dict(os.environ, SOFTWARE_FACTORY_DELIVERY_RECORD=str(self.record), HERDR_PANE_ID='w1:p1'))
         evidence = self.capture_evidence(self.round)
         fields, body = self.root / 'fields.json', self.root / 'body.md'
-        fields.write_text(json.dumps(dict(writer='worker-author', status='COMPLETE', evidence=[evidence])))
         body.write_text('Implemented the zero count for an empty run list.')
         prepared = self.factory('dispatch', 'prepare', self.round, 'author', '--assignment', 'author-1',
-                                '--attempt', '1', '--writer', 'worker-author', '--body', body)
+                                '--attempt', '1', '--body', body)
+        writer = prepared['writer']  # The factory names the session (ADR-044).
+        fields.write_text(json.dumps(dict(writer=writer, status='COMPLETE', evidence=[evidence])))
         dispatch, outcome = prepared['dispatch'], Path(prepared['outcome'])
         self.factory('dispatch', 'reserve', dispatch, '--digest', prepared['sha256'])
         bind(dispatch, 'w1:p2', 'worker-session')
         (self.root / 'summary.py').write_text('def summary(runs):\n    return len(runs)\n')
         self.factory('artifact', 'publish', self.record, outcome.relative_to(self.delivery), '--fields', fields, '--body', body)
         own = agent('w1:p1', 'owner-session', 'orchestrator', 'idle', self.root)
-        sender = agent('w1:p2', 'worker-session', 'worker-author', 'done', self.root)
+        sender = agent('w1:p2', 'worker-session', writer, 'done', self.root)
         read = ('continuity', 'delivery', self.record)
         self.observe(own)
         observed = self.factory(*read)['workers'][0]
@@ -140,7 +141,7 @@ class WorkerContinuityTest(StructuredHerdr, HandoffFixture):
         receipt.unlink()
         self.assertEqual(self.factory(*read)['workers'][0]['publication'], 'invalid')
         receipt.write_bytes(original)
-        self.factory('handoff', 'accept', self.round, 'author-1', '1', '--digest', digest(outcome), '--writer', 'worker-author')
+        self.factory('handoff', 'accept', self.round, 'author-1', '1', '--digest', digest(outcome), '--writer', writer)
         self.assertEqual(self.factory(*read)['workers'][0]['publication'], 'accepted')
 
 
@@ -156,7 +157,7 @@ class ReviewerContinuityTest(TestCase):
             if role == 'fresh-b':
                 f.predecessor(managed=True, live=True, finish=continued)
                 if continued:
-                    f.successor(writer='context')
+                    f.successor()
                     contextual = f.continue_active()
                     f.review = f.new_review
             else:
@@ -165,7 +166,7 @@ class ReviewerContinuityTest(TestCase):
                 f.review = f.review_round()
                 f.body = f.root / 'body.md'
             prepared = f.factory('dispatch', 'prepare', f.review, role, '--assignment', 'review',
-                                 '--attempt', '1', '--writer', 'reviewer', '--body', f.body)
+                                 '--attempt', '1', '--body', f.body)
             with patch.dict(os.environ, SOFTWARE_FACTORY_EXECUTION_PROTOCOL='1'):
                 launch = f.factory('dispatch', 'reserve', prepared['dispatch'], '--digest', prepared['sha256'])
             session = 'reviewer-session'
@@ -212,7 +213,7 @@ class ReviewerContinuityTest(TestCase):
                   '--reason', 'Verdict accepted')
         f.factory(*retry, '--assignment', 'review-again', '--disposition', 'strategy', '--reason', 'Re-review',
                   '--expected', 'A verdict')
-        f.successor('context', '--prerequisite', 'review')
+        f.successor('--prerequisite', 'review')
         contextual = f.continue_active()
         self.assertNotIn('model', contextual)
         f.observe(f.producer, f.reviewer)
@@ -227,11 +228,11 @@ class ReviewerContinuityTest(TestCase):
         self.addCleanup(f.doCleanups)
         f.setUp()
         f.predecessor(managed=True, live=True, prerequisite='review', prior_stalls=1)
-        f.successor('context', '--prerequisite', 'review')
+        f.successor('--prerequisite', 'review')
         contextual = f.continue_active()
         for n in (1, 2):
-            b = f.factory('dispatch', 'prepare', f.new_review, 'fresh-b', '--assignment', f'b-{n}', '--writer',
-                          f'b-{n}', '--attempt', str(n), '--body', f.body, '--prerequisite', 'review-b')
+            b = f.factory('dispatch', 'prepare', f.new_review, 'fresh-b', '--assignment', f'b-{n}', '--attempt', str(n),
+                          '--body', f.body, '--prerequisite', 'review-b')
             f.factory('dispatch', 'settle', b['dispatch'], '--authorized', '--never-launched', '--reason', 'Failed')
             f.factory('retry', 'record', f.record, 'review-b', '--assignment', f'b-{n}', '--attempt', str(n),
                       '--disposition', 'stalled')
@@ -310,7 +311,7 @@ class TicketContinuityTest(StructuredHerdr, HandoffFixture):
                  '--attempt', '1', '--digest', prepared['sha256'])
         bind(pin['dispatch'], 'w2:p1', 'ticket-session')
         with patch.object(self, 'root', self.worktree):
-            self.cli('run', 'init', RUN, self.ticket, '--factory-run', self.factory, '--owner', 'original')
+            self.cli('run', 'init', RUN, self.ticket, '--factory-run', self.factory, '--owner', self.orchestrator)
             self.cli('run', 'route', pin['record'], '--mode', 'light', '--predecessor', 'present',
                      '--reason', 'Count records using the original baseline')
         self.cli('ticket', 'transition', 'demo', self.ticket, '--to', 'In Progress', '--authorize',
@@ -319,12 +320,12 @@ class TicketContinuityTest(StructuredHerdr, HandoffFixture):
             ledger = self.cli('round', 'create', pin['record'], 'final', '1', '--mode', 'light',
                               '--binding', 'a' * 64, '--decision', 'Verify the count')['round']
             worker = self.cli('dispatch', 'prepare', ledger, 'author', '--assignment', 'count',
-                              '--attempt', '1', '--writer', 'counter', '--body', self.body)
+                              '--attempt', '1', '--body', self.body)
             dispatch = worker['dispatch']
             self.cli('dispatch', 'reserve', dispatch, '--digest', worker['sha256'])
             bind(dispatch, 'w2:p2', 'worker-session')
             live = agent('w2:p2', 'worker-session', 'counter', 'idle', self.worktree)
-            owner = agent('w2:p1', 'ticket-session', 'original', 'idle', self.worktree)
+            owner = agent('w2:p1', 'ticket-session', self.orchestrator, 'idle', self.worktree)
             self.observe(live)
             self.cli('continuity', 'worker', dispatch, status=1, violation='continuity_held')
             self.observe(live, owner)
@@ -332,7 +333,7 @@ class TicketContinuityTest(StructuredHerdr, HandoffFixture):
             self.assertEqual(ready['action'], 'continue_current_assignment')
         identity = (self.factory, RUN, self.ticket)
         self.cli('question', 'create', *identity, '--assignment', pin['assignment'],
-                 '--writer', 'original', '--body', self.body)
+                 '--writer', self.orchestrator, '--body', self.body)
         with patch.object(self, 'root', self.worktree):
             self.cli('continuity', 'worker', dispatch, status=1, violation='continuity_held')
         self.cli('question', 'answer', *identity, '1', '--assignment', pin['assignment'],
@@ -359,7 +360,7 @@ class TicketContinuityTest(StructuredHerdr, HandoffFixture):
         claim, host = bind(pin['dispatch'], 'w2:p1', 'ticket-session')
         self.assertEqual(self.cli(*command)['tickets'][0]['state'], 'unknown')
         with patch.object(self, 'root', self.worktree):
-            opened = self.cli('run', 'init', RUN, self.ticket, '--factory-run', self.factory, '--owner', 'original')
+            opened = self.cli('run', 'init', RUN, self.ticket, '--factory-run', self.factory, '--owner', self.orchestrator)
         self.cli('ticket', 'transition', 'demo', self.ticket, '--to', 'In Progress', '--authorize',
                  '--preflight', '--reason', 'Approved summary design')
         delivery = Path(opened['delivery_root'])
@@ -369,7 +370,7 @@ class TicketContinuityTest(StructuredHerdr, HandoffFixture):
             round_file = Path(self.cli('round', 'create', record, 'architecture', '1',
                                        '--binding', 'a' * 64, '--decision', 'Design summary counts')['round'])
             worker = self.cli('dispatch', 'prepare', round_file, 'author', '--assignment', 'design',
-                              '--attempt', '1', '--writer', 'designer', '--body', self.body)
+                              '--attempt', '1', '--body', self.body)
             launch = ('dispatch', 'reserve', worker['dispatch'], '--digest', worker['sha256'])
             self.cli(*launch)
             worker_claim, worker_host = bind(worker['dispatch'], 'w2:p2', 'design-session')
@@ -378,16 +379,17 @@ class TicketContinuityTest(StructuredHerdr, HandoffFixture):
             destination = (round_file.parent / 'evidence/design.md').relative_to(delivery)
             evidence = self.cli('evidence', 'capture', record, design, destination)
             fields = self.root / 'fields.json'
-            fields.write_text(json.dumps(dict(writer='designer', status='COMPLETE', evidence=[evidence])))
+            fields.write_text(json.dumps(dict(writer=worker['writer'], status='COMPLETE', evidence=[evidence])))
             outcome = Path(worker['outcome'])
             self.cli('artifact', 'publish', record, outcome.relative_to(delivery), '--fields', fields, '--body', design)
-        sender = agent('w2:p2', 'design-session', 'designer', 'done', self.worktree)
+        sender = agent('w2:p2', 'design-session', worker['writer'], 'done', self.worktree)
         originals = {p: p.read_bytes() for p in (claim, host, record, self.factory, worker_claim, worker_host,
                                                 Path(worker['dispatch']), outcome, Path(str(outcome) + '.receipt.json'),
                                                 delivery / destination)}
 
         def observe(status):
-            self.observe(own, sender, *([agent('w2:p1', 'ticket-session', 'original', status, self.worktree)] if status else []))
+            self.observe(own, sender, *([agent('w2:p1', 'ticket-session', self.orchestrator, status, self.worktree)]
+                                        if status else []))
             data = self.cli(*command)
             self.assertEqual(data['coordinator'], 'idle')
             for path, before in originals.items():
@@ -408,7 +410,7 @@ class TicketContinuityTest(StructuredHerdr, HandoffFixture):
         with patch.object(self, 'root', self.worktree):
             self.cli(*launch, status=1)
             resumed = self.cli('run', 'resume-check', record, status=1, violation='outcome_missing')
-            self.assertEqual((resumed['record'], resumed['owner']), (str(record), 'original'))
+            self.assertEqual((resumed['record'], resumed['owner']), (str(record), self.orchestrator))
             inspection = self.cli('continuity', 'delivery', record)
             self.assertEqual((inspection['coordinator_pane'], inspection['coordinator_session']),
                              ('w2:p1', {'id': 'ticket-session'}))
@@ -433,7 +435,7 @@ class TicketContinuityTest(StructuredHerdr, HandoffFixture):
 
         identity = (self.factory, RUN, self.ticket)
         self.cli('question', 'create', *identity, '--assignment', pin['assignment'],
-                 '--writer', 'original', '--body', self.body)
+                 '--writer', self.orchestrator, '--body', self.body)
         waiting = observe('idle')
         self.assertEqual((waiting['state'], waiting['delivery']['questions']), ('blocked', [1]))
         self.assertNotIn('action', waiting)

@@ -28,12 +28,11 @@ class ObjectiveFixture(unittest.TestCase):
         self.product = f.root / 'counts.py'
 
     def prepare(self, number, *options, prerequisite='counts', violation=None, role='author'):
-        assignment, writer = f'counts-{number}', f'author-{number}'
+        assignment = f'counts-{number}'
         prepared = self.call('dispatch', 'prepare', self.f.round, role, '--prerequisite', prerequisite,
-                             '--assignment', assignment, '--attempt', str(number), '--writer', writer,
-                             '--body', self.body, *options, status=int(bool(violation)), violation=violation)
+                             '--assignment', assignment, '--attempt', str(number), '--body', self.body, *options, status=int(bool(violation)), violation=violation)
         if not violation:
-            self.number, self.assignment, self.writer = str(number), assignment, writer
+            self.number, self.assignment, self.writer = str(number), assignment, prepared['writer']
             self.dispatch = prepared['dispatch']
             self.original = Path(prepared['outcome'])
             return self.call('dispatch', 'reserve', self.dispatch, '--digest', prepared['sha256'])

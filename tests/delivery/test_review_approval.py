@@ -64,7 +64,13 @@ class ReviewTransitionTest(ReviewFixture):
 
     def legacy_second_turn(self, history):
         same = history == 'continued'
-        self.successor(writer='context' if same else 'other-context')
+        if same:
+            # The second turn continued the original: prepared while the original's runtime held its route, the
+            # dispatch kept the original's name (ADR-044). A restarted turn was prepared once it was lost, afresh.
+            self.observe(*self.coordinators, self.producer, self.reviewer)
+        self.successor()
+        self.observe(*self.coordinators, self.producer)
+        self.assertEqual(self.current['writer'] == self.launch['name'], same)
         dispatch = self.current['dispatch']
         launch = self.factory('dispatch', 'inspect', dispatch)
         Path(dispatch + '.launch.json').write_bytes(_native(dict(dispatch=dispatch, outcome=launch['outcome'],
@@ -93,7 +99,7 @@ class ReviewTransitionTest(ReviewFixture):
         originals = [self.delivery / item['path'] for item in inputs.pop('producers')]
         self.new_review = self.bound_review('architecture', 'ticket', 5, 'full', inputs, originals)
         self.current = self.factory('dispatch', 'prepare', self.new_review, 'contextual-a', '--assignment', 'review-third',
-                                    '--writer', 'successor', '--attempt', '1', '--body', self.body)
+                                    '--attempt', '1', '--body', self.body)
 
     def approved_restart(self, *, history=None):
         self.pending(history=history)
@@ -145,7 +151,7 @@ class ReviewTransitionTest(ReviewFixture):
     def test_restart_approval_covers_peer_continuation_not_ticket_transfer(self):
         launch, live, _, assignment, path, host = self.approved_restart()
         prepared = self.factory('dispatch', 'prepare', self.new_review, 'fresh-b', '--assignment', 'other',
-                                '--writer', 'independent-b', '--attempt', '1', '--body', self.body)
+                                '--attempt', '1', '--body', self.body)
         with patch.dict(os.environ, SOFTWARE_FACTORY_EXECUTION_PROTOCOL='1'):
             peer = self.factory('dispatch', 'reserve', prepared['dispatch'], '--digest', prepared['sha256'])
         bind(peer['dispatch'], 'w2:p9', 'other-session')
@@ -254,7 +260,7 @@ class ReviewTransitionTest(ReviewFixture):
     def test_active_ticket_with_only_b_requires_preparing_a_before_escalation(self):
         self._journal()
         review = self.review_round('architecture', 'full')
-        verdict = self.publish(review, 'fresh-b', self.evidence, writer='independent-b')
+        verdict = self.publish(review, 'fresh-b', self.evidence)
         before = digest(verdict)
         view = self.factory('execution', 'reconcile', self.record)
         self.assertEqual(view['action'], 'active_delivery', view)
@@ -266,7 +272,7 @@ class ReviewTransitionTest(ReviewFixture):
         self.factory('assignment', 'block-ticket', self.record, '--attempt', '1', '--body', body,
                      '--decision', 'Confirm historical reviewer inactivity', status=1, violation='review_recovery')
         self.current = self.factory('dispatch', 'prepare', review, 'contextual-a', '--assignment', 'review-current',
-                                    '--writer', 'context', '--attempt', '1', '--body', body)
+                                    '--attempt', '1', '--body', body)
         self.resolve('start')
         self.factory('dispatch', 'settle', self.current['dispatch'], '--authorized', '--never-launched',
                      '--reason', 'Withdrawn before submission')
@@ -276,7 +282,7 @@ class ReviewTransitionTest(ReviewFixture):
 
     def test_vf103(self):
         args = self.replacement()
-        verdict = self.publish(self.new_review, 'fresh-b', self.evidence, writer='independent-b')
+        verdict = self.publish(self.new_review, 'fresh-b', self.evidence)
         original = verdict.read_bytes()
         self.factory(*args)
         self.assertEqual(verdict.read_bytes(), original)
@@ -286,7 +292,7 @@ class ReviewTransitionTest(ReviewFixture):
 
     def test_vf104(self):
         args = self.replacement()
-        verdict = self.publish(self.new_review, 'fresh-b', self.evidence, writer='independent-b')
+        verdict = self.publish(self.new_review, 'fresh-b', self.evidence)
         before = digest(verdict)
         manifest = json.loads(Path(metadata(self.new_review)['manifest']).read_bytes())
         artifact = self.delivery / manifest['artifact'][0]['path']

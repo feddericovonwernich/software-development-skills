@@ -7,7 +7,7 @@ import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-ho
 import { context, trace } from '@opentelemetry/api';
 import { TracerProvider } from '@opentelemetry/sdk-trace';
 import factory from '../index';
-import { acquireSchedule, idleAgent, layoutProcess, removeScratch, setupLayout, writeTicketDispatch } from './launch-fixture.test';
+import { acquireSchedule, idleAgent, layoutProcess, removeScratch, setupLayout, unheldName, writeTicketDispatch } from './launch-fixture.test';
 
 const saved = { ...process.env };
 afterEach(() => {
@@ -31,6 +31,7 @@ test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'wrong-repository', '
     }
     if (args[0] === 'python3') return layoutProcess(args, options);
     calls.push(args);
+    if (unheldName(args)) return unheldName(args)!;
     const cmd = args.slice(1, 3).join(' ');
     if (cmd === 'pane split' && calls.filter(call => call[2] === 'split').length === 1) {
       if (scenario === 'split-failure') return { stdout: '', stderr: 'split failed', exited: Promise.resolve(1) };

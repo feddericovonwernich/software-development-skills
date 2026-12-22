@@ -44,12 +44,11 @@ def original_continues(opened, brief, gate, scope):
     return route['action'] in ('continue', 'wait')
 
 
-def continuing_assignment(opened, brief, gate, scope):
-    """The assignment a continuation of the (gate, scope) series' original must differ from while the original
-    continues, from the same series facts as preparation (any prerequisite, never-launched dispatches skipped), or
-    None when it does not continue (ADR-035). A series whose ledger cannot be walked raises review_held: preparation
-    refuses it too (admit_preparation). One held only by its original's runtime is walked: preparation admits it and
-    review resolve holds the dispatch, so the original may still continue and its assignment is returned."""
+def _continuing(opened, brief, gate, scope):
+    """The (gate, scope) series' ledger facts while its original continues, else None (ADR-035). A series whose
+    ledger cannot be walked raises review_held: preparation refuses it too (admit_preparation). One held only by its
+    original's runtime is walked: preparation admits it and review resolve holds the dispatch, so the original may
+    still continue."""
     from ._review_recovery import _decide
     target = dict(run=opened['run'], ticket=opened['ticket'], gate=gate, scope=scope, round=float('inf'),
                   attempt=float('inf'), dispatch=None)
@@ -59,8 +58,23 @@ def continuing_assignment(opened, brief, gate, scope):
     try:
         route = _decide(opened, dict(target, active=False), facts)
     except (Failure, *_INVALID):
-        return facts['assignment']
-    return facts['assignment'] if route['action'] in ('continue', 'wait', 'hold') else None
+        return facts
+    return facts if route['action'] in ('continue', 'wait', 'hold') else None
+
+
+def continuing_assignment(opened, brief, gate, scope):
+    """The assignment a continuation of the (gate, scope) series' original must differ from while the original
+    continues, from the same series facts as preparation (any prerequisite, never-launched dispatches skipped), or
+    None when it does not continue (ADR-035)."""
+    facts = _continuing(opened, brief, gate, scope)
+    return facts['assignment'] if facts else None
+
+
+def continuing_writer(opened, brief, gate, scope):
+    """The name of the (gate, scope) series' original contextual reviewer while it continues, or None: the next
+    contextual dispatch of the series keeps it (ADR-044). The same walk as continuing_assignment."""
+    facts = _continuing(opened, brief, gate, scope)
+    return facts['previous']['predecessor_name'] if facts and facts.get('previous') else None
 
 
 def series_ledger(opened, brief, gate, scope, *, round=float('inf'), writer=None):

@@ -18,28 +18,31 @@ class ClosureOwnership(ClosureReviews):
         path = Path(review['path'])
         brief = self.delivery / 'ticket-run.md'
         owner = metadata(brief)['owner']
-        prepare = ('dispatch', 'prepare', path, role, '--writer', owner, '--assignment', 'owner',
+        prepare = ('dispatch', 'prepare', path, role, '--assignment', 'owner',
                    '--attempt', '1', '--body', self.root / 'body.md')
-        self.factory(*prepare, status=1, violation='review_independence')
-
-        # Reconstruct a pre-fix dispatch and original with authentic identity and digests.
-        pinned = brief.read_bytes()
-        alternate = pinned.replace(b'owner: orchestrator\n', b'owner: coordinator\n')
-        brief.write_bytes(alternate)
         pending = self.factory(*prepare)
-        brief.write_bytes(pinned)
+        self.assertNotEqual(pending['writer'], owner)  # ADR-044: the factory never names the owner as a writer.
+
+        # A dispatch a former release prepared for the owner itself: name the brief's owner after its writer.
+        pinned = brief.read_bytes()
+
+        def conflicting(writer):
+            brief.write_bytes(pinned.replace(f'owner: {owner}\n'.encode(), f'owner: {writer}\n'.encode()))
+        conflicting(pending['writer'])
         self.factory('dispatch', 'reserve', pending['dispatch'], '--digest', pending['sha256'],
                      status=1, violation='review_independence')
         self.assertFalse(Path(pending['dispatch'] + '.launch.json').exists())
+        brief.write_bytes(pinned)
         self.factory('dispatch', 'settle', pending['dispatch'], '--authorized', '--never-launched', '--reason', 'Conflict')
-        brief.write_bytes(alternate)
-        original = self.publish(path, role, self.final[1], attempt=2, writer=owner, accept=False, reserve=True)
-        brief.write_bytes(pinned)
-        accept = ('handoff', 'accept', path, role + '-2', '2', '--writer', owner, '--digest', digest(original))
+        original = self.publish(path, role, self.final[1], attempt=2, accept=False, reserve=True)
+        writer = metadata(original.with_name('dispatch.md'))['writer']
+        accept = ('handoff', 'accept', path, role + '-2', '2', '--writer', writer, '--digest', digest(original))
+        conflicting(writer)
         self.factory(*accept, status=1, violation='review_independence')
-        brief.write_bytes(alternate)
-        self.factory(*accept)
         brief.write_bytes(pinned)
+        self.factory(*accept)
+        conflicting(writer)
+        self.owner = writer  # Only the owner the brief names writes its report.
         self.factory('review', 'check', path, '--binding', review['binding'], status=1, violation='review_independence')
         self.gate(review, 1)
         self.check(mode, rounds, replay_required=False, status=1, **options)

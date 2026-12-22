@@ -29,7 +29,7 @@ class ReplacementTest(unittest.TestCase):
         self.body.write_text('Resume baseline verification on the approved checkout.\n')
         self.next = self.original.with_name('ticket-dispatch-02.md')
         self.args = ('assignment', 'prepare-replacement', 'DEM-T-001', '--manifest', self.manifest,
-                     '--reconciliation', self.saved, '--body', self.body, '--orchestrator', 'second')
+                     '--reconciliation', self.saved, '--body', self.body)
         env = patch.dict(os.environ, SOFTWARE_FACTORY_COMPONENT='factory_orchestrator',
                          SOFTWARE_FACTORY_RUN_ID='run-2', SOFTWARE_FACTORY_TICKET_ID='', SOFTWARE_FACTORY_WORKER_NAME='',
                          HERDR_ENV='1', HERDR_PANE_ID='w1T:pA', HERDR_WORKSPACE_ID='w1T')
@@ -53,14 +53,15 @@ class ReplacementTest(unittest.TestCase):
         f = self.fixture
         self.cli(*self.args, status=1, violation='schedule_owner')
         self.cli('schedule', 'acquire')
-        self.cli(*self.args[:-1], 'original', status=1, violation='dispatch_identity')
         prepared = self.cli(*self.args)
         fields = metadata(self.next)
         for key in ('factory_run', 'record', 'repository', 'branch', 'base', 'writer'):
             self.assertEqual(fields[key], metadata(self.original)[key])
         self.assertEqual(fields['resume_outcome_sha256'], digest(self.outcome))
-        self.assertEqual((prepared['attempt'], prepared['assignment'], prepared['sha256']),
-                         (2, 'second-02', digest(self.next)))
+        # ADR-044: the factory names the replacement owner, a new session the replaced one never was.
+        self.assertEqual((prepared['attempt'], prepared['orchestrator'], prepared['assignment'], prepared['sha256']),
+                         (2, 'dem-t-001-owner-2', 'dem-t-001-owner-2', digest(self.next)))
+        self.assertNotEqual(prepared['orchestrator'], metadata(self.original)['orchestrator'])
         self.assertEqual(self.cli('assignment', 'inspect-ticket', self.index, 'run-2', 'DEM-T-001',
                                   '--attempt', '2', '--launch'), prepared)
         inode = self.next.stat().st_ino
@@ -70,14 +71,36 @@ class ReplacementTest(unittest.TestCase):
         self.cli(*self.args, status=1, violation='original_mismatch')
         self.assertEqual(digest(self.next), prepared['sha256'])
         self.assertEqual(metadata(f.delivery / 'ticket-run.md')['ownership'][-1]['owner'], 'original')
-        f.factory('run', 'handover', f.record, '--attempt', '2', '--owner', 'second',
+        f.factory('run', 'handover', f.record, '--attempt', '2', '--owner', prepared['orchestrator'],
                   '--dispatch-sha256', prepared['sha256'], '--reserve')
         self.cli(*self.args, status=1, violation='launch_conflict')
         handoff = f.factory(*f.block[:4], '2', *f.block[5:])
         self.reconcile(self.next, handoff)
-        third = self.cli(*self.args[:-1], 'third')
-        self.assertEqual((third['attempt'], third['outcome']), (3, str(self.next.with_name('outcome-03.md'))))
+        third = self.cli(*self.args)
+        self.assertEqual((third['attempt'], third['orchestrator'], third['outcome']),
+                         (3, 'dem-t-001-owner-3', str(self.next.with_name('outcome-03.md'))))
         self.assertEqual(metadata(Path(third['dispatch']))['resume_outcome_sha256'], handoff['outcome_sha256'])
+
+    def test_a_replacement_never_reuses_the_owner_an_earlier_release_named(self):
+        # A record an earlier release wrote keeps the owner its coordinator chose (ADR-044). One that gave the
+        # replaced owner the name the factory now gives the next attempt still refuses that replacement.
+        f = self.fixture
+        self.cli('schedule', 'acquire')
+        prepared = self.cli(*self.args)
+        chosen = 'dem-t-001-owner-3'
+        self.next.chmod(0o600)
+        self.next.write_bytes(self.next.read_bytes().replace(
+            f"orchestrator: {prepared['orchestrator']}\n".encode(), f'orchestrator: {chosen}\n'.encode()))
+        self.assertEqual(metadata(self.next)['orchestrator'], chosen)
+        f.factory('run', 'handover', f.record, '--attempt', '2', '--owner', chosen,
+                  '--dispatch-sha256', digest(self.next), '--reserve')
+        self.reconcile(self.next, f.factory(*f.block[:4], '2', *f.block[5:]))
+        refused = factory_process.run([rounds.FACTORY, '--root', self.root, *self.args], cwd=self.root,
+                                      capture_output=True, text=True, timeout=10)
+        violation, = json.loads(refused.stdout)['violations']
+        self.assertEqual(violation['code'], 'dispatch_identity')
+        self.assertIn('distinct replacement', violation['message'])
+        self.assertFalse(self.next.with_name('ticket-dispatch-03.md').exists())
 
     def test_reject_drift_holds_and_uncertain_launch(self):
         self.cli('schedule', 'acquire')

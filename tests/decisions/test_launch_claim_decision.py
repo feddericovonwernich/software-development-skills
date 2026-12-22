@@ -26,10 +26,10 @@ class LaunchClaimDecisionTest(unittest.TestCase):
         body = self.root / 'instructions.md'
         body.write_text('Implement AC1.\n')
         prepared = self.factory('dispatch', 'prepare', self.round, 'author', '--assignment', 'author-1',
-                                '--attempt', '1', '--writer', 'implementer', '--body', body)
+                                '--attempt', '1', '--body', body)
         dispatch = prepared['dispatch']
         claim = Path(dispatch + '.launch.json')
-        identity = dict(dispatch=dispatch, outcome=prepared['outcome'], assignment='author-1', name='implementer')
+        identity = dict(dispatch=dispatch, outcome=prepared['outcome'], assignment='author-1', name=prepared['writer'])
         claim.write_text(json.dumps(identity))
         self.assertEqual(self.factory('execution', 'inspect', dispatch)['state'], 'legacy')
         for changed in ({'name': 'other'}, {'outcome': str(self.root / 'other.md')}, {'assignment': 'author-2'}):

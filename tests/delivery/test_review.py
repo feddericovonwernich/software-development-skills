@@ -17,7 +17,9 @@ class ReviewTest(ReviewFixture):
         decision = self.resolve('replace')
         self.assertEqual(decision['preceding_verdict_digest'], originals[Path(self.launch['verdict'])])
         self.assertEqual(decision['restart_from'], str(self.start))
-        self.assertEqual(decision['name'], 'successor')
+        # ADR-044: the replacement runs under the name the factory gave its dispatch, the lane's next.
+        self.assertEqual(decision['name'], self.current['writer'])
+        self.assertEqual(self.current['writer'], 'dem-t-001-arch-a-2')
         with patch.dict(os.environ, SOFTWARE_FACTORY_EXECUTION_PROTOCOL='1'):
             launch = self.reserve(decision)
         self.assertNotEqual(launch['execution_id'], self.launch['execution_id'])
@@ -51,7 +53,7 @@ class ReviewTest(ReviewFixture):
 
     def test_vf091(self):
         self.predecessor(live=True)
-        self.successor(writer='context')
+        self.successor()
         before = self.resolve('continue')
         moved = dict(self.reviewer, pane_id='w3:p1', workspace_id='w3', name=None)
         self.observe(self.producer, moved)
@@ -65,8 +67,8 @@ class ReviewTest(ReviewFixture):
         self.predecessor(live=True, prerequisite='review')
         self._successor_round()
         for n in (1, 2):
-            b = self.factory('dispatch', 'prepare', self.new_review, 'fresh-b', '--assignment', f'b-{n}', '--writer',
-                             f'b-{n}', '--attempt', str(n), '--body', self.body, '--prerequisite', 'review-b')
+            b = self.factory('dispatch', 'prepare', self.new_review, 'fresh-b', '--assignment', f'b-{n}', '--attempt',
+                             str(n), '--body', self.body, '--prerequisite', 'review-b')
             self.factory('dispatch', 'settle', b['dispatch'], '--authorized', '--never-launched', '--reason', 'Failed')
             self.factory('retry', 'record', self.record, 'review-b', '--assignment', f'b-{n}', '--attempt', str(n),
                          '--disposition', 'stalled')
@@ -106,7 +108,7 @@ class ReviewTest(ReviewFixture):
         # The claimed continuation was retired before its native reservation: the series skips it, so the original
         # still continues and its seat is not reserved; its next continuation needs the strategy.
         self.predecessor(live=True, prerequisite='review', prior_stalls=1)
-        self.successor('context', '--prerequisite', 'review')
+        self.successor('--prerequisite', 'review')
         decision = self.resolve('continue')
         with patch.dict(os.environ, SOFTWARE_FACTORY_EXECUTION_PROTOCOL='1'):
             launch = self.reserve(decision)
@@ -126,14 +128,14 @@ class ReviewTest(ReviewFixture):
         # The ledger still says the accepted original could continue, but its process is gone: the series route is
         # replace, so its seat takes the reservation and a fresh writer runs on it (ADR-035).
         self.predecessor(prerequisite='review', prior_stalls=1)
-        self.successor('successor', '--prerequisite', 'review', attempt='2')
+        self.successor('--prerequisite', 'review', attempt='2')
         self.resolve('replace')
         self.factory('dispatch', 'settle', self.current['dispatch'], '--authorized', '--never-launched',
                      '--reason', 'Host failed')
         self._retry('review-again', 2, 'stalled')
         self._reserve_a(3)
         self.current = self.factory('dispatch', 'prepare', self.new_review, 'contextual-a', '--assignment', 'retry-3',
-                                    '--writer', 'fresh-3', '--attempt', '3', '--body', self.body,
+                                    '--attempt', '3', '--body', self.body,
                                     '--prerequisite', 'review')
         self.assertEqual(self.factory('dispatch', 'inspect', self.current['dispatch'])['model'], 'claude-opus-5-5')
         self.resolve('replace')
@@ -148,7 +150,7 @@ class ReviewTest(ReviewFixture):
                      '--disposition', 'resolved', '--actual-model', opus, '--reason', 'Verdict accepted')
         self.factory('retry', 'record', self.record, 'review', '--assignment', 'review-again', '--attempt', '1',
                      '--disposition', 'strategy', '--reason', 'Re-review the correction', '--expected', 'A verdict')
-        self.successor('context', '--prerequisite', 'review')
+        self.successor('--prerequisite', 'review')
         inspected = self.factory('dispatch', 'inspect', self.current['dispatch'])
         self.assertNotIn('model', inspected)
         self.resolve('continue')
@@ -181,7 +183,7 @@ class ReviewTest(ReviewFixture):
                      *strategy[8:], status=1, violation='assignment_reused')
         self.observe(self.producer, self.reviewer)
         self.factory(*strategy)
-        self.successor('context', '--prerequisite', 'review')
+        self.successor('--prerequisite', 'review')
         self.resolve('continue')
 
     def test_a_continuation_cannot_leave_its_lanes_budget(self):
@@ -199,7 +201,7 @@ class ReviewTest(ReviewFixture):
 
     def test_vf092(self):
         self.predecessor(live=True)
-        self.successor(writer='context')
+        self.successor()
         self.observe(self.producer, self.reviewer, dict(self.reviewer, pane_id='w2:p9'))
         self.resolve('hold')
         self.observe(self.producer, dict(self.reviewer, agent_status='working'))
@@ -250,16 +252,17 @@ class ReviewTest(ReviewFixture):
         self.predecessor()
         self.successor()
         self.factory('dispatch', 'prepare', self.new_review, 'contextual-a', '--assignment', 'review-newest',
-                     '--writer', 'latest', '--attempt', '2', '--body', self.body)
+                     '--attempt', '2', '--body', self.body)
         self.resolve('hold')
         self.factory('dispatch', 'inspect', self.current['dispatch'], status=1, violation='dispatch_stale')
 
     def test_relocated_continuation_checks_the_last_verified_pane(self):
         self.predecessor(live=True)
-        self.successor(writer='context')
+        self.successor()
         moved = dict(self.reviewer, pane_id='w3:p1', workspace_id='w3')
         self.observe(self.producer, moved)
         launch = self.continue_active()
+        self.assertEqual(launch['name'], self.launch['name'])  # A continuation keeps the original's name (ADR-044).
         path = self.start.parent / 'review-first.1.next.json'
         assignment = json.loads(path.read_bytes())
         with patch.dict(os.environ, self.actor):
@@ -269,20 +272,23 @@ class ReviewTest(ReviewFixture):
         receipt = dict(json.loads(self.host.read_bytes()), assignment=assignment, turn='another-turn',
                        hostDigest=digest(self.host), reservationDigest=digest(path), verdictDigest=verdict['sha256'])
         (path.parent / 'review-again.1.settled.json').write_bytes(_native(receipt))
-        self.factory('handoff', 'accept', self.new_review, 'review-again', '1', '--writer', 'context',
+        self.factory('handoff', 'accept', self.new_review, 'review-again', '1', '--writer', launch['name'],
                      '--digest', verdict['sha256'])
         inputs = json.loads(Path(metadata(self.new_review)['manifest']).read_bytes())
         originals = [self.delivery / item['path'] for item in inputs.pop('producers')]
         latest = self.bound_review('architecture', 'ticket', 5, 'full', inputs, originals)
-        self.current = self.factory('dispatch', 'prepare', latest, 'contextual-a', '--assignment', 'review-final',
-                                    '--writer', 'successor', '--attempt', '1', '--body', self.body)
+        # The original is gone before its replacement is prepared, so the factory names it afresh (ADR-044).
         self.process.communicate(timeout=5)
+        self.observe(self.producer, agent(self.pane, 'other', 'stranger', 'idle', self.root))
+        self.current = self.factory('dispatch', 'prepare', latest, 'contextual-a', '--assignment', 'review-final',
+                                    '--attempt', '1', '--body', self.body)
+        self.assertNotEqual(self.current['writer'], self.launch['name'])
         self.observe(self.producer, agent('w3:p1', 'other', 'stranger', 'idle', self.root))
         self.resolve('hold')
         self.observe(self.producer, agent(self.pane, 'other', 'stranger', 'idle', self.root))
         self.assertEqual(self.resolve('replace')['restart_from'], str(path))
         workers = self.factory('continuity', 'delivery', self.record)['workers']
-        self.assertEqual([(w['pane'], w['runtime']) for w in workers if w['writer'] == 'context'],
+        self.assertEqual([(w['pane'], w['runtime']) for w in workers if w['writer'] == self.launch['name']],
                          [('w3:p1', 'missing'), ('w3:p1', 'missing')])
 
     def test_missing_native_settlement_cannot_downgrade_to_launch_only(self):
@@ -304,19 +310,19 @@ class ReviewTest(ReviewFixture):
 
     def test_native_series_can_follow_offline_standalone_review(self):
         self.predecessor(live=True, offline=True)
-        self.successor(writer='context')
+        self.successor()
         self.resolve('continue')
 
     def test_revoked_unstarted_claim_does_not_create_a_host(self):
         HandoffFixture.setUp(self)
         review = self.review_round('architecture', 'full')
         prior = self.factory('dispatch', 'prepare', review, 'contextual-a', '--assignment', 'interrupted',
-                             '--writer', 'context', '--attempt', '1', '--body', self.root / 'body.md')
+                             '--attempt', '1', '--body', self.root / 'body.md')
         dispatch = prior['dispatch']
         with patch.dict(os.environ, SOFTWARE_FACTORY_EXECUTION_PROTOCOL='1'):
             launch = self.factory('dispatch', 'reserve', dispatch, '--digest', prior['sha256'])
         retry = ('dispatch', 'prepare', review, 'contextual-a', '--assignment', 'retry',
-                 '--writer', 'other', '--attempt', '2', '--body', self.root / 'body.md')
+                 '--attempt', '2', '--body', self.root / 'body.md')
         # ADR-019: the unreconciled reservation holds the series, so no other dispatch is prepared.
         self.factory(*retry, status=1, violation='review_held')
         self.factory('execution', 'retire', dispatch, '--execution-id', launch['execution_id'], '--generation', '1',
@@ -333,7 +339,7 @@ class ReviewTest(ReviewFixture):
                      '--generation', str(launch['generation']), '--authorized', '--writer-inactive', '--reason', 'Stopped')
         self.factory('dispatch', 'settle', dispatch, '--authorized', '--writer-inactive', '--reason', 'No publication')
         self.current = self.factory('dispatch', 'prepare', self.review, 'contextual-a', '--assignment', f'retry-{attempt}',
-                                    '--writer', f'other-{attempt}', '--attempt', str(attempt), '--body', self.body,
+                                    '--attempt', str(attempt), '--body', self.body,
                                     **expected)
 
     def test_retired_hostless_start_and_replacement_keep_the_original_chain(self):
@@ -367,7 +373,7 @@ class ReviewTest(ReviewFixture):
         originals = {p: digest(p) for p in (self.start, path)}
         self._retire_without_host(launch, 3)
         workers = self.factory('continuity', 'delivery', self.record)['workers']
-        self.assertEqual([w['publication'] for w in workers if w['writer'] in ('context', launch['name'])],
+        self.assertEqual([w['publication'] for w in workers if w['writer'] in (self.launch['name'], launch['name'])],
                          ['retired', 'retired'])
         replacement = self.resolve('replace')
         self.assertEqual(replacement['restart_from'], str(path))
@@ -394,8 +400,10 @@ class ReviewTest(ReviewFixture):
         retry('retry-2', 2, 'retained', *reserve, '--seat', 'architectureReviewerA')
         prepare = ('dispatch', 'prepare', self.review, 'contextual-a', '--assignment', 'retry-2', '--attempt', '2',
                    '--body', self.body, '--prerequisite', 'review')
-        self.factory(*prepare, '--writer', 'context', status=1, violation='writer_mismatch')
-        self.current = self.factory(*prepare, '--writer', 'fresh')
+        # ADR-044: the factory names the replacement after the lane's sessions, never the stalled original.
+        self.current = self.factory(*prepare)
+        self.assertEqual(self.current['writer'], 'dem-t-001-arch-a-2')
+        self.assertNotEqual(self.current['writer'], self.launch['name'])
         self.assertEqual(self.factory('dispatch', 'inspect', self.current['dispatch'])['model'], opus)
         self.resolve('replace')
 
@@ -415,7 +423,7 @@ class ReviewTest(ReviewFixture):
         retirement = self.factory('dispatch', 'settle', dispatch, '--authorized', '--writer-inactive',
                                   '--reason', 'Independent coordinator confirmed no publication')
         self.current = self.factory('dispatch', 'prepare', self.review, 'contextual-a', '--assignment', 'retry-first',
-                                    '--writer', 'successor', '--attempt', '2', '--body', self.body)
+                                    '--attempt', '2', '--body', self.body)
         self.observe(self.producer, dict(self.reviewer, agent_status='working'))
         self.resolve('wait')
         self.observe(self.producer, self.reviewer)

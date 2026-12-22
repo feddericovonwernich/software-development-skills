@@ -22,8 +22,8 @@ class PersistenceTest(HandoffFixture):
 
     def prepare(self):
         prepared = self.factory('dispatch', 'prepare', self.round, 'author', '--assignment', 'gateway',
-                                '--attempt', '1', '--writer', 'implementer', '--steps', self.plan, '--body', self.body)
-        self.dispatch = prepared['dispatch']
+                                '--attempt', '1', '--steps', self.plan, '--body', self.body)
+        self.dispatch, self.writer = prepared['dispatch'], prepared['writer']
         self.original = Path(prepared['outcome'])
         self.factory('dispatch', 'reserve', self.dispatch, '--digest', prepared['sha256'])
         scratch = Path(prepared['scratch_dir'])
@@ -47,7 +47,7 @@ class PersistenceTest(HandoffFixture):
 
     def submit(self, operation, *args):
         self.factory('assignment', operation, self.dispatch, '--body', self.body, *args)
-        self.factory('handoff', 'accept', self.round, 'gateway', '1', '--writer', 'implementer',
+        self.factory('handoff', 'accept', self.round, 'gateway', '1', '--writer', self.writer,
                      '--digest', digest(self.original))
         return metadata(self.original)
 
@@ -76,7 +76,7 @@ class PersistenceTest(HandoffFixture):
         self.reject('complete', '--evidence', self.product, '--evidence', self.log)
         captured = self.factory('assignment', 'capture', self.dispatch, '--evidence', self.log)
         fields = self.root / 'src/fields.json'
-        fields.write_text(json.dumps(dict(writer='implementer', status='COMPLETE', evidence=[captured],
+        fields.write_text(json.dumps(dict(writer=self.writer, status='COMPLETE', evidence=[captured],
                                           progress={'changed_paths': {'src/fake': True}})))
         self.factory('artifact', 'publish', self.record, self.original.relative_to(self.delivery),
                      '--fields', fields, '--body', self.body, status=1, violation='continuation_required')
@@ -125,7 +125,7 @@ class PersistenceTest(HandoffFixture):
         self.reject('block', '--disposition', 'NO_PROGRESS', '--authored-evidence', note)
         self.submit('complete', '--evidence', self.log)
         prepared = self.factory('dispatch', 'prepare', self.round, 'author', '--assignment', 'integrate',
-                                '--attempt', '2', '--writer', 'integrator', '--body', self.body)
+                                '--attempt', '2', '--body', self.body)
         dispatch = prepared['dispatch']
         self.factory('dispatch', 'reserve', dispatch, '--digest', prepared['sha256'])
         cli = self.root / 'cli/run.ts'
@@ -141,7 +141,7 @@ class PersistenceTest(HandoffFixture):
         result = self.factory(*complete, '--evidence-ref', captured['path'], '--evidence', self.log)
         self.assertEqual(result['progress']['execution_proof'], [digest(self.log)])
         integrated = Path(prepared['outcome'])
-        self.factory('handoff', 'accept', self.round, 'integrate', '2', '--writer', 'integrator',
+        self.factory('handoff', 'accept', self.round, 'integrate', '2', '--writer', prepared['writer'],
                      '--digest', digest(integrated))
         inputs = self.design_inputs(self.round, captured)
         originals = [self.original, integrated]

@@ -28,6 +28,7 @@ EARLIER = '8992f0b4bbc54aefe97cbee1b3b856949c9d3026'
 class BlockedUpgradeTest(ResetFixture):
     handoff = False  # The earlier build publishes it, without the transition.
     run_id = '5f0c8e2a9d41b7364e2f1a0c9b8d7e65'  # The form lane launchers accept.
+    chosen = True  # Until its update, the earlier build takes each session's name from its caller (before ADR-044).
 
     def start(self):
         home = self.base / 'home'
@@ -43,6 +44,17 @@ class BlockedUpgradeTest(ResetFixture):
             self.enterContext(patch.object(module, 'FACTORY', self.factory_cli))
         self.enterContext(patch.object(journal, 'ticket_project', project))
         return super().start()
+
+    def save(self, destination, *args):
+        if self.chosen and args[:2] == ('assignment', 'prepare-ticket'):
+            args += ('--writer', 'factory', '--orchestrator', 'original')
+        return super().save(destination, *args)
+
+    def delivery(self, *args, **kwargs):
+        if self.chosen and args[:2] == ('dispatch', 'prepare'):  # Its result does not name the writer either.
+            writer = 'writer-' + args[args.index('--attempt') + 1]
+            return dict(super().delivery(*args, '--writer', writer, **kwargs), writer=writer)
+        return super().delivery(*args, **kwargs)
 
     def report(self, *args):
         """The whole CLI report, for the message a refusal names."""
@@ -91,6 +103,7 @@ class BlockedUpgradeTest(ResetFixture):
         # The supported update, in place. The stopped coordinator has not yet released its scheduling lock.
         revision = worktree.revision()
         updated = upgrade(self.root, revision)
+        self.chosen = False
         self.assertNotEqual(updated, earlier)
         self.assertEqual(self.originals(), before)
         self.enterContext(patch.dict(os.environ, SOFTWARE_FACTORY_BUILD=updated,
@@ -150,21 +163,25 @@ class BlockedUpgradeTest(ResetFixture):
         self.schedule('Blocked')
         self.assertEqual(self.cli(*resume)['resumed'][self.ticket]['outcome'], handoff['outcome'])
         prepared = self.save(self.prepared, 'assignment', 'prepare-replacement', self.ticket, '--reconciliation', saved,
-                             '--manifest', self.manifest, '--orchestrator', 'second', '--body', self.body)
+                             '--manifest', self.manifest, '--body', self.body)
         replacement = self.cli(*self.pin)
         self.assertEqual((replacement['attempt'], Path(replacement['record'])), (2, self.record))
         self.assertEqual(self.cli(*self.pin), replacement)
-        # Exactly one launch: no second replacement, and one transfer that reserves its claim.
-        self.cli('assignment', 'prepare-replacement', self.ticket, '--reconciliation', saved, '--manifest', self.manifest,
-                 '--orchestrator', 'third', '--body', self.body, status=1, violation='original_mismatch')
-        transfer = ('run', 'handover', self.record, '--attempt', '2', '--owner', 'second',
+        # Exactly one launch: no second replacement, and one transfer that reserves its claim. The factory names the
+        # owner (ADR-044), so asking again prepares the same one, and a different replacement is refused.
+        replace = ('assignment', 'prepare-replacement', self.ticket, '--reconciliation', saved, '--manifest', self.manifest)
+        self.assertEqual(self.cli(*replace, '--body', self.body), prepared)
+        changed = self.base / 'changed-scope.md'
+        changed.write_text('Resume with a different scope.\n')
+        self.cli(*replace, '--body', changed, status=1, violation='original_mismatch')
+        transfer = ('run', 'handover', self.record, '--attempt', '2', '--owner', prepared['orchestrator'],
                     '--dispatch-sha256', prepared['sha256'], '--reserve')
         self.delivery(*transfer)
         self.delivery(*transfer, status=1, violation='dispatch_identity')
         self.assertEqual([entry['attempt'] for entry in metadata(self.factory)['attempts']], [1, 2])
         # The new owner checks that it may resume, repeats preflight and starts the ticket.
         owner = dict(SOFTWARE_FACTORY_COMPONENT='ticket_orchestrator', SOFTWARE_FACTORY_TICKET_ID=self.ticket,
-                     SOFTWARE_FACTORY_DELIVERY_RECORD=str(self.record), SOFTWARE_FACTORY_WORKER_NAME='second')
+                     SOFTWARE_FACTORY_DELIVERY_RECORD=str(self.record), SOFTWARE_FACTORY_WORKER_NAME=prepared['orchestrator'])
         with patch.dict(os.environ, owner):
             self.delivery('run', 'resume-check', self.record)
             self.transition('In Progress', '--preflight')

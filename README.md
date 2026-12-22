@@ -13,7 +13,7 @@ cd /absolute/path/to/project
 ./.software-factory/bin/start-software-factory
 ```
 
-Select the **Software Factory** Herdr workspace and describe the work to the factory orchestrator.
+Select the **Software Factory - KEY** Herdr workspace (your project key; **Software Factory** before a project exists) and describe the work to the factory orchestrator.
 
 ## Documentation
 

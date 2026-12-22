@@ -38,7 +38,7 @@ class FactoryRetryTest(unittest.TestCase):
         body.write_text('Resolve compilation error')
         return self.factory('dispatch', 'prepare', self.round, 'author', '--prerequisite', 'compile',
                             '--assignment', assignment or f'worker-{number}', '--attempt', str(number),
-                            '--writer', 'worker', '--body', body, status=status)
+                            '--body', body, status=status)
 
     def test_stalls_and_upgrade_survive_repairs_and_strategy_uses_retained_model(self):
         self.attempt(1, 'stalled')
@@ -223,13 +223,13 @@ class FactoryRetryTest(unittest.TestCase):
         instructions.write_text('Implement AC1 and report the compile result.\n')
         prepared = self.factory('dispatch', 'prepare', self.round, 'author',
                                 '--assignment', 'worker-reserved', '--attempt', '1',
-                                '--writer', 'implementer', '--body', instructions)
+                                '--body', instructions)
         dispatch = Path(prepared['dispatch'])
         outcome = Path(prepared['outcome'])
         launch = Path(f'{dispatch}.launch.json')
         launch.write_text(json.dumps({
             'dispatch': str(dispatch), 'outcome': str(outcome),
-            'name': 'author-worker', 'assignment': 'worker-reserved',
+            'name': prepared['writer'], 'assignment': 'worker-reserved',
         }))
         self.assertFalse(outcome.exists())
         originals = {path: path.read_bytes() for path in (self.round, dispatch, launch)}
@@ -245,7 +245,7 @@ class FactoryRetryTest(unittest.TestCase):
         instructions.write_text('Implement AC1 and report the compile result.\n')
         prepared = self.factory('dispatch', 'prepare', self.round, 'author',
                                 '--assignment', 'worker-hash', '--attempt', '1',
-                                '--writer', 'implementer', '--body', instructions)
+                                '--body', instructions)
         dispatch = Path(prepared['dispatch'])
         dispatch_bytes = dispatch.read_bytes()
         round_text = self.round.read_text()
@@ -264,7 +264,7 @@ class FactoryRetryTest(unittest.TestCase):
         body.write_text('Implement AC1 and report the compile result.\n')
         prepared = self.factory('dispatch', 'prepare', self.round, 'author',
                                 '--assignment', 'worker-1', '--attempt', '1',
-                                '--writer', 'implementer', '--body', body)
+                                '--body', body)
         dispatch = Path(prepared['dispatch'])
         outcome = Path(prepared['outcome'])
         evidence = 'architecture/round-01/evidence/compile.txt'
@@ -272,12 +272,12 @@ class FactoryRetryTest(unittest.TestCase):
         self.factory('evidence', 'capture', self.record, body, evidence)
         fields = self.root / 'fields.json'
         fields.write_text(json.dumps({
-            'writer': 'implementer', 'status': 'COMPLETE',
+            'writer': prepared['writer'], 'status': 'COMPLETE',
             'evidence': [{'path': evidence, 'sha256': hashlib.sha256(body.read_bytes()).hexdigest()}],
         }))
         self.factory('artifact', 'publish', self.record, outcome.relative_to(self.delivery),
                      '--fields', fields, '--body', body)
-        self.factory('handoff', 'accept', self.round, 'worker-1', '1', '--writer', 'implementer',
+        self.factory('handoff', 'accept', self.round, 'worker-1', '1', '--writer', prepared['writer'],
                      '--digest', hashlib.sha256(outcome.read_bytes()).hexdigest())
         ledger = self.round.read_bytes()
         self.factory('run', 'resume-check', self.record)

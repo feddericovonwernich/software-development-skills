@@ -19,7 +19,7 @@ class LegacyFixture(unittest.TestCase):
                 if number != 1:
                     return stall(number)
                 extra = f.delivery('dispatch', 'prepare', f.round_file, 'author', '--prerequisite', 'counts',
-                                   '--assignment', 'count-1', '--writer', 'writer-1', '--attempt', '1', '--body', f.body)
+                                   '--assignment', 'count-1', '--attempt', '1', '--body', f.body)
                 dispatch = extra['dispatch']
                 f.delivery('dispatch', 'reserve', dispatch, '--digest', extra['sha256'])
                 _, self.host = bind(dispatch, 'w2:p2', 'worker-1')

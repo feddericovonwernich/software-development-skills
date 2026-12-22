@@ -41,7 +41,7 @@ class UnfinishedTest(StructuredHerdr, unittest.TestCase):
                         f.worktree, '--factory-run', f.factory], check=True, capture_output=True, timeout=10)
         self.actor = dict(authority(self.launch), SOFTWARE_FACTORY_COMPONENT='ticket_orchestrator',
                           SOFTWARE_FACTORY_TICKET_ID=f.ticket, SOFTWARE_FACTORY_DELIVERY_RECORD=self.record,
-                          SOFTWARE_FACTORY_ASSIGNMENT_ID=pin['assignment'], SOFTWARE_FACTORY_WORKER_NAME='original',
+                          SOFTWARE_FACTORY_ASSIGNMENT_ID=pin['assignment'], SOFTWARE_FACTORY_WORKER_NAME=f.orchestrator,
                           HERDR_PANE_ID='w2:p1', HERDR_WORKSPACE_ID='w2')
         self.session = str(uuid4())
         self.transcript = f.base / f'{self.session}.jsonl'
@@ -50,7 +50,7 @@ class UnfinishedTest(StructuredHerdr, unittest.TestCase):
         host.write_text(json.dumps(dict(json.loads(host.read_bytes()), path=str(self.transcript))))
         with patch.object(f, 'root', f.worktree), patch.dict(os.environ, self.actor):
             f.cli('execution', 'activate', self.dispatch)
-            f.cli('run', 'init', RUN, f.ticket, '--record', self.record, '--owner', 'original')
+            f.cli('run', 'init', RUN, f.ticket, '--record', self.record, '--owner', f.orchestrator)
             self.before = f.cli('run', 'resume-check', self.record)
         originals = [Path(self.record), Path(self.dispatch), claim, host, f.factory,
                      *Path(self.dispatch).parent.glob('*.execution.*.json')]
@@ -66,8 +66,8 @@ class UnfinishedTest(StructuredHerdr, unittest.TestCase):
     @process_policy.real_processes('concurrency')
     def test_vf105(self):
         f = self.f
-        original = agent('w2:p1', self.session, 'original', 'idle', f.worktree)
-        moved = agent('w2:p5', self.session, 'original', 'idle', f.worktree)
+        original = agent('w2:p1', self.session, f.orchestrator, 'idle', f.worktree)
+        moved = agent('w2:p5', self.session, f.orchestrator, 'idle', f.worktree)
         for hosts, action in [([original], 'stop_required'), ([moved], 'stop_required'),
                               ([dict(original, agent_status='working')], 'wait'), ([original, moved], 'hold'),
                               ([agent('w2:p1', 'different', 'unrelated', 'idle', f.worktree)], 'hold')]:
@@ -93,7 +93,7 @@ class UnfinishedTest(StructuredHerdr, unittest.TestCase):
             f.cli(*self.guard, status=1, violation='execution_stale')
         resumed = dict(self.actor, HERDR_PANE_ID=launch['pane'], HERDR_WORKSPACE_ID='w3',
                        SOFTWARE_FACTORY_UPGRADE=launch['upgrade_sha256'], SOFTWARE_FACTORY_UPGRADE_INSTANCE=str(uuid4()))
-        host = agent(launch['pane'], self.session, 'original', 'idle', f.worktree)
+        host = agent(launch['pane'], self.session, f.orchestrator, 'idle', f.worktree)
         self.observe(self.owner, host)
         f.cli(*self.prompt, status=1)
         with patch.object(f, 'root', f.worktree), patch.dict(os.environ, resumed):
@@ -131,7 +131,7 @@ class UnfinishedTest(StructuredHerdr, unittest.TestCase):
         f = self.f
         brief = Path(json.loads(Path(self.record).read_bytes())['delivery_root']) / 'ticket-run.md'
         brief.rename(f.base / 'saved-brief.md')
-        idle = agent('w2:p1', self.session, 'original', 'idle', f.worktree)
+        idle = agent('w2:p1', self.session, f.orchestrator, 'idle', f.worktree)
         for hosts in ([idle], []):
             self.observe(self.owner, *hosts, extra_panes=[self.shell])
             self.assertEqual(f.cli(*self.inspect)['action'], 'hold')
@@ -142,7 +142,7 @@ class UnfinishedTest(StructuredHerdr, unittest.TestCase):
         f = self.f
         self.observe(self.owner, extra_panes=[self.shell])
         first = f.cli(*self.resume)
-        host = agent(first['pane'], self.session, 'original', 'idle', f.worktree)
+        host = agent(first['pane'], self.session, f.orchestrator, 'idle', f.worktree)
         self.observe(self.owner, host)
         actor = dict(self.actor, HERDR_PANE_ID=first['pane'], HERDR_WORKSPACE_ID='w3',
                      SOFTWARE_FACTORY_UPGRADE=first['upgrade_sha256'], SOFTWARE_FACTORY_UPGRADE_INSTANCE=str(uuid4()))
@@ -166,5 +166,5 @@ class UnfinishedTest(StructuredHerdr, unittest.TestCase):
             with patch.dict(os.environ, HERDR_PANE_ID=second['pane'], SOFTWARE_FACTORY_UPGRADE=second['upgrade_sha256'],
                             SOFTWARE_FACTORY_UPGRADE_INSTANCE=str(uuid4())):
                 self.assertEqual(f.cli(*attach)['build'], updated)
-        self.observe(self.owner, agent(second['pane'], self.session, 'original', 'idle', f.worktree))
+        self.observe(self.owner, agent(second['pane'], self.session, f.orchestrator, 'idle', f.worktree))
         self.assertEqual(f.cli(*self.prompt)['pane'], second['pane'])

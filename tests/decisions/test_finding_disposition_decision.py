@@ -40,9 +40,9 @@ class FindingDispositionDecisionTest(ReviewFixture):
         return self.factory('assignment', 'block-ticket', self.record, '--attempt', '1', '--body', self.body,
                             *decision, **expected)
 
-    def prepare(self, review, role, writer, assignment, attempt, **expected):
-        return self.factory('dispatch', 'prepare', review, role, '--assignment', assignment, '--writer', writer,
-                            '--attempt', str(attempt), '--body', self.body, **expected)
+    def prepare(self, review, role, assignment, attempt, **expected):
+        return self.factory('dispatch', 'prepare', review, role, '--assignment', assignment, '--attempt', str(attempt),
+                            '--body', self.body, **expected)
 
     def test_vf116(self):
         self.predecessor(live=True, journal=True)
@@ -57,21 +57,22 @@ class FindingDispositionDecisionTest(ReviewFixture):
         # Disputed, with the original A live: a later round on the same binding, never the same round.
         disputed = self.surfaces()
         self.assertEqual((disputed['next']['action'], disputed['next']['nextRound'], disputed['next']['writer']),
-                         ('open_round', 4, 'context'))
-        self.prepare(self.review, 'contextual-a', 'context', 'reassess', 2, status=1, violation='round_order')
+                         ('open_round', 4, self.launch['name']))
+        self.prepare(self.review, 'contextual-a', 'reassess', 2, status=1, violation='round_order')
         self.block('--decision', 'Owner decides', status=1, violation='review_recovery')
 
         inputs = json.loads(Path(metadata(self.review)['manifest']).read_bytes())
         originals = [self.delivery / item['path'] for item in inputs.pop('producers')]
         following = self.bound_review('architecture', 'ticket', 4, 'full', inputs, originals)
-        self.current = self.prepare(following, 'contextual-a', 'context', 'review-again', 1)
+        self.current = self.prepare(following, 'contextual-a', 'review-again', 1)
+        self.assertEqual(self.current['writer'], self.launch['name'])  # ADR-044: the live original keeps its name.
         before = self.resolve('continue')
         # The fresh seat rejects the same artifact and binding again: the dispute is exhausted.
         self.publish(following, 'fresh-b', self.evidence, verdict='REQUEST_CHANGES')
         exhausted = self.surfaces()
         self.assertEqual((exhausted['next']['action'], exhausted['next']['actor'], exhausted['next']['canBlock']),
                          ('adjudicate', 'owner', True))
-        self.prepare(following, 'fresh-b', 'another', 'fresh-again', 2, status=1, violation='dispute_bound')
+        self.prepare(following, 'fresh-b', 'fresh-again', 2, status=1, violation='dispute_bound')
         held = self.resolve('hold')
         self.assertEqual((held['cause'], held['required_action']), ('dispute_bound', 'adjudicate'))
         with patch.dict(os.environ, SOFTWARE_FACTORY_EXECUTION_PROTOCOL='1'):

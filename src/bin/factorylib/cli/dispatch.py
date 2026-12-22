@@ -108,7 +108,6 @@ def _review_packet(paths, root, *, create_inputs=None):
 
 def prepare(args):
     component(args.assignment)
-    component(args.writer)
     require_attempt(args.attempt)
     path = Path(args.round_file).absolute()
     body_path = Path(args.body).absolute()
@@ -118,6 +117,8 @@ def prepare(args):
     _, _, opened, _ = _round(path, args.root)
     with locked(Path(opened['delivery_root'])), locked(path.parent):
         fields, round_body, opened, _ = _round(path, args.root)
+        from ._session_names import prepared_writer
+        args.writer = prepared_writer(opened, fields, args.role, args.attempt, args.root)  # The factory names it.
         brief, verified, observations = _active_brief(opened, fields, path, args.role, args.writer, args.prerequisite)
         try:
             require_assignable(fields, args.role)
@@ -206,7 +207,8 @@ def prepare(args):
                                 'outcome': target['outcome'], 'sha256': digest})
             replace(path, fields, round_body)
     return {'dispatch': target['dispatch'], 'outcome': target['outcome'], 'sha256': assignments[-1]['sha256'],
-            'scratch_dir': str(Path(opened['delivery_root']) / 'scratch' / args.assignment), 'assignment': assignment,
+            'writer': args.writer, 'assignment': assignment,
+            'scratch_dir': str(Path(opened['delivery_root']) / 'scratch' / args.assignment),
             'completion': completion_requirement(metadata), 'check': metadata.get('check')}
 
 
@@ -462,7 +464,6 @@ def register(parser):
     action.add_argument('--assignment', required=True)
     action.add_argument('--prerequisite', required=True)
     action.add_argument('--attempt', type=int, required=True)
-    action.add_argument('--writer', required=True)
     action.add_argument('--body', required=True)
     action.add_argument('--steps', type=Path, help='Ordered JSON checkpoints on the first decomposed implementation attempt')
     action.add_argument('--milestones', type=Path, help='Split the current checkpoint once into 2–6 ordered JSON obligations')

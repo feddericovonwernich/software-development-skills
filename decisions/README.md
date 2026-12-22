@@ -45,3 +45,4 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-039](ADR-039-a-ticket-cannot-be-blocked-or-finished-with-patch-text-in-its-body.md): A ticket cannot be blocked or finished with patch text in its body
 - [ADR-040](ADR-040-a-ticket-stops-where-the-review-its-work-waits-on-stops.md): A ticket stops where the review its work waits on stops, and the owner can renew that review lane
 - [ADR-041](ADR-041-a-review-lane-whose-strategy-worked-takes-its-next-review-as-verified-progress.md): A review lane whose strategy worked takes its next review as verified progress
+- [ADR-044](ADR-044-the-factory-names-every-session-it-starts.md): The factory names every session it starts

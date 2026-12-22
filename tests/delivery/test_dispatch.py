@@ -49,7 +49,7 @@ class FactoryDispatchTest(HandoffFixture):
         body = self.root / 'instructions.md'
         body.write_text('Inspect the selected requirement.')
         args = ('dispatch', 'prepare', producer['round'], 'author', '--assignment', 'design',
-                '--attempt', '1', '--writer', 'designer', '--body', body)
+                '--attempt', '1', '--body', body)
         original.write_text('Changed requirement')
         self.factory(*args, status=1, violation='digest_mismatch')
         original.write_bytes(content)
@@ -91,10 +91,12 @@ class FactoryDispatchTest(HandoffFixture):
         body.write_text('Review AC1 against the supplied diff.\n')
         prepared = self.factory('dispatch', 'prepare', self.round, 'contextual-a',
                                 '--assignment', 'code-review-a', '--attempt', '2',
-                                '--writer', 'reviewer-a', '--body', body)
+                                '--body', body)
+        # ADR-044: the factory names Reviewer A from the ticket, the decision and the seat.
+        self.assertEqual(prepared['writer'], 'dem-t-001-arch-a-1')
         data = self.factory('dispatch', 'inspect', prepared['dispatch'])
         expected = {
-            'name': 'reviewer-a', 'assignment_id': 'code-review-a', 'gate': 'architecture',
+            'name': prepared['writer'], 'assignment_id': 'code-review-a', 'gate': 'architecture',
             'round': '3', 'attempt': '2', 'dispatch': prepared['dispatch'],
             'assignment_role': 'reviewer', 'role': 'review', 'workflow_mode': 'full',
             'review_mode': 'contextual', 'review_scope': 'ticket', 'seat': 'architectureReviewerA', 'harness': 'claude',
@@ -143,7 +145,7 @@ class FactoryDispatchTest(HandoffFixture):
                 originals = []
             for lane, role in [('author', 'planner'), ('fixer', 'fixer')]:
                 prepared = self.factory('dispatch', 'prepare', record['round'], lane, '--assignment', lane,
-                                        '--attempt', '1', '--writer', 'alice', '--body', body)
+                                        '--attempt', '1', '--body', body)
                 data = self.factory('dispatch', 'inspect', prepared['dispatch'])
                 self.assertEqual((data['assignment_role'], data['role']), (role, 'planning'))
                 if gate == 'architecture':
@@ -157,8 +159,8 @@ class FactoryDispatchTest(HandoffFixture):
         self.round = self.review_round('architecture', 'full')
         body = self.root / 'body.md'
         body.write_text('Review AC1')
-        prepared = self.factory('dispatch', 'prepare', self.round, 'fresh-b', '--writer', 'alice',
-                                '--assignment', 'review', '--attempt', '1', '--body', body)
+        prepared = self.factory('dispatch', 'prepare', self.round, 'fresh-b', '--assignment', 'review', '--attempt', '1',
+                                '--body', body)
         dispatch = prepared['dispatch']
         settle = ('dispatch', 'settle', dispatch, '--authorized', '--never-launched', '--reason', 'Withdrawn')
         raw = self.round.read_bytes()
@@ -186,7 +188,7 @@ class FactoryDispatchTest(HandoffFixture):
         unassigned = self.round.read_bytes()
         prepared = self.factory('dispatch', 'prepare', self.round, 'author',
                                 '--assignment', 'code-author', '--attempt', '1',
-                                '--writer', 'implementer', '--body', body)
+                                '--body', body)
         dispatch = Path(prepared['dispatch'])
         self.assertNotIn('artifact verdict', dispatch.read_text())
         self.factory('artifact', 'verdict', dispatch, '--verdict', 'BLOCKED', '--body', body,
@@ -200,7 +202,7 @@ class FactoryDispatchTest(HandoffFixture):
         self.round.write_bytes(unassigned)
         self.factory('dispatch', 'inspect', dispatch, status=1)
         self.round.write_bytes(registered)
-        self.assertEqual(self.factory('dispatch', 'inspect', dispatch)['name'], 'implementer')
+        self.assertEqual(self.factory('dispatch', 'inspect', dispatch)['name'], prepared['writer'])
         with dispatch.open('a') as output:
             output.write('Changed instructions.\n')
         self.factory('dispatch', 'inspect', dispatch, status=1)

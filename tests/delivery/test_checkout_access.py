@@ -71,7 +71,7 @@ class CheckoutAccessTest(CheckoutAccessFixture):
         body = self.root / 'scope.md'
         body.write_text('Implement the approved local summary and verify it offline.')
         args = ('assignment', 'prepare-ticket', 'demo', 'DEM-T-001', '--manifest', manifest, '--body', body,
-                '--writer', 'factory', '--orchestrator', 'owner', '--branch', 'delivery', '--base', 'HEAD')
+                '--branch', 'delivery', '--base', 'HEAD')
         owner = dict(SOFTWARE_FACTORY_RUN_ID=layout.RUN, SOFTWARE_FACTORY_COMPONENT='factory_orchestrator',
                      HERDR_ENV='1', HERDR_WORKSPACE_ID='w1T', HERDR_PANE_ID='w1T:pA',
                      SOFTWARE_FACTORY_TICKET_ID='', SOFTWARE_FACTORY_WORKER_NAME='')

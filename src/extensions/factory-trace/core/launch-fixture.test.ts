@@ -80,6 +80,12 @@ export function writeTicketDispatch(fixture: TicketFixture, name: string, overri
   '---', 'Implement the assigned ticket.', ''].join('\n'));
 }
 
+// Herdr refuses `agent get NAME` for a name no live agent holds; a launch asks it first (ADR-044).
+export function unheldName(args: string[]) {
+  if (args[0] !== 'herdr' || args[1] !== 'agent' || args[2] !== 'get' || /^w[^:]+:p[^:]+$/.test(args[3]!)) return undefined;
+  return { stdout: '', stderr: JSON.stringify({ error: { code: 'agent_not_found' } }), exited: Promise.resolve(1) };
+}
+
 export function idleAgent(calls: string[][], pane: string) {
   const command = calls.findLast(call => call[2] === 'run' && call[3] === pane)![4];
   const value = /--session-id=([a-f0-9-]+)/.exec(command)![1];

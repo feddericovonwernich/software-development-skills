@@ -1,5 +1,4 @@
 import { FACTORY, runProgram } from './cli';
-import { agentName } from './records';
 
 
 type Agent = {
@@ -71,7 +70,8 @@ export async function startAgent(cwd: string, pane: string, name: string, comman
     if (agent?.agent_status === 'blocked') throw new Error('Worker is blocked during startup');
     if (agent && ['idle', 'done'].includes(agent.agent_status)) {
       const route = session ? agent.pane_id : pane;
-      await herdr(['agent', 'rename', route, agentName(name, route)]);
+      // The session's Herdr name is the name the factory gave it, its writer identity (ADR-044).
+      await herdr(['agent', 'rename', route, name]);
       return agent;
     }
     await Bun.sleep(250);
@@ -89,8 +89,21 @@ export async function promptAgent(cwd: string, pane: string, session: string, me
   return agent;
 }
 
-export function promptLegacy(name: string, pane: string, message: string) {
-  return herdr(['agent', 'prompt', agentName(name, pane), message]);
+export function promptLegacy(name: string, message: string) {
+  return herdr(['agent', 'prompt', name, message]);
+}
+
+// Refuse a name another live Herdr agent holds, before anything is claimed or started: the factory never renames a
+// session to make room for another (ADR-044).
+export async function requireUnusedName(name: string) {
+  let holder: Agent | undefined;
+  try {
+    holder = JSON.parse(await herdr(['agent', 'get', name])).result.agent;
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('agent_not_found')) return;
+    throw error;
+  }
+  throw new Error(`Herdr agent ${name} is already live in pane ${holder?.pane_id ?? 'unknown'}; stop that session before starting another under its name`);
 }
 
 export async function closeUnsubmitted(cwd: string, pane: string, session?: string, harness?: string) {
@@ -103,9 +116,10 @@ export function waitForAgent(pane: string, timeout: number, signal: AbortSignal)
     { stdout: 'ignore', stderr: 'ignore', signal }).exited;
 }
 
-export async function createDelivery(params: { repository: string; branch: string; base: string; name: string }) {
+// A ticket's workspace is labelled with its ticket ID (ADR-044).
+export async function createDelivery(params: { repository: string; branch: string; base: string; ticket: string }) {
   const { result } = JSON.parse(await herdr(['worktree', 'create', '--cwd', params.repository,
-    '--branch', params.branch, '--base', params.base, '--label', params.name, '--no-focus']));
+    '--branch', params.branch, '--base', params.base, '--label', params.ticket, '--no-focus']));
   return { workspace: result.workspace.workspace_id, pane: result.root_pane.pane_id, worktree: result.worktree.path };
 }
 

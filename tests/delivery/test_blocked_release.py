@@ -70,14 +70,14 @@ class BlockedReleaseTest(unittest.TestCase):
         self.record = self.pin['record']
         self.actor = dict(authority(self.claim), SOFTWARE_FACTORY_COMPONENT='ticket_orchestrator',
                           SOFTWARE_FACTORY_TICKET_ID=f.ticket, SOFTWARE_FACTORY_DELIVERY_RECORD=self.record,
-                          SOFTWARE_FACTORY_ASSIGNMENT_ID=self.pin['assignment'], SOFTWARE_FACTORY_WORKER_NAME='original')
+                          SOFTWARE_FACTORY_ASSIGNMENT_ID=self.pin['assignment'], SOFTWARE_FACTORY_WORKER_NAME=f.orchestrator)
         self.note = f.root / 'obsidian-vault/tickets-system/demo/tickets/DEM-T-001-run-summary.md'
         self.block = ('assignment', 'block-ticket', self.record, '--attempt', '1', '--body', f.body)
         self.repair = ('ticket', 'reconcile-blocked', 'demo', f.ticket, '--authorize', '--reason', 'Missing baseline')
         with patch.object(f, 'root', f.worktree), patch.dict(os.environ, authority(self.claim)):
             f.cli('execution', 'activate', self.claim['dispatch'])
         with patch.dict(os.environ, self.actor), patch.object(f, 'root', f.worktree):
-            f.cli('run', 'init', RUN, f.ticket, '--record', self.record, '--owner', 'original')
+            f.cli('run', 'init', RUN, f.ticket, '--record', self.record, '--owner', f.orchestrator)
             f.cli('run', 'route', self.record, '--mode', 'light', '--predecessor', 'present',
                   '--replay-required', '--reason', 'Replay owner')
         return f
@@ -110,7 +110,7 @@ class BlockedReleaseTest(unittest.TestCase):
         f.manifest.write_text(json.dumps(dict(limit=1, tickets=[item], holds=[])))
         f.cli('schedule', 'check', f.manifest, '--ticket', f.ticket, '--resume-journal', f.ticket)
         prepared = f.save(f.prepared, 'assignment', 'prepare-replacement', f.ticket, '--reconciliation',
-                          self.reconciled, '--manifest', f.manifest, '--orchestrator', 'second', '--body', f.body)
+                          self.reconciled, '--manifest', f.manifest, '--body', f.body)
         replacement = f.cli(*f.pin)
         self.assertEqual((replacement['attempt'], replacement['dispatch_sha256']), (2, prepared['sha256']))
         self.assertEqual(Path(replacement['record']), Path(self.record))  # The same pin and worktree.
@@ -130,7 +130,7 @@ class BlockedReleaseTest(unittest.TestCase):
         fields, body = f.root / 'report.json', f.root / 'report.md'
         body.write_text('Still blocked.\n')
         for extra in (dict(outcome=self.pin['outcome']), dict(dispatch=self.pin['dispatch'])):
-            fields.write_text(json.dumps(dict(writer='original', status='BLOCKED', **extra)))
+            fields.write_text(json.dumps(dict(writer=f.orchestrator, status='BLOCKED', **extra)))
             self.owner('artifact', 'publish', self.record, 'final-verification-report.md', '--fields', fields,
                        '--body', body, status=1, violation='invalid_report')
         handoff = self.owner(*self.block)
@@ -138,7 +138,7 @@ class BlockedReleaseTest(unittest.TestCase):
         # The published handoff keeps its Blocked ticket: its owner may not resume it, only a replacement, and
         # publishes no later report revision that would hide the handoff (review of #179).
         self.transition('In Progress', env=self.actor, status=1, violation='blocked_status')
-        fields.write_text(json.dumps(dict(writer='original', status='BLOCKED')))
+        fields.write_text(json.dumps(dict(writer=f.orchestrator, status='BLOCKED')))
         self.owner('artifact', 'publish', self.record, 'final-verification-report-02.md', '--fields', fields,
                    '--body', body, status=1, violation='blocked_status')
         rounds = brief.read_bytes()
@@ -203,10 +203,10 @@ class BlockedReleaseTest(unittest.TestCase):
         prepared = self.resume('Ready')
         self.assertEqual(self.note.read_bytes(), ready)
         with patch.object(f, 'root', f.worktree):
-            launch = f.cli('run', 'handover', self.record, '--attempt', '2', '--owner', 'second', '--dispatch-sha256',
-                           prepared['sha256'], '--reserve')
+            launch = f.cli('run', 'handover', self.record, '--attempt', '2', '--owner', prepared['orchestrator'],
+                           '--dispatch-sha256', prepared['sha256'], '--reserve')
         second = dict(authority(launch), SOFTWARE_FACTORY_COMPONENT='ticket_orchestrator', SOFTWARE_FACTORY_TICKET_ID=f.ticket,
-                      SOFTWARE_FACTORY_DELIVERY_RECORD=self.record, SOFTWARE_FACTORY_WORKER_NAME='second',
+                      SOFTWARE_FACTORY_DELIVERY_RECORD=self.record, SOFTWARE_FACTORY_WORKER_NAME=prepared['orchestrator'],
                       SOFTWARE_FACTORY_ASSIGNMENT_ID=metadata(Path(launch['dispatch']))['assignment'])
         with patch.dict(os.environ, second), patch.object(f, 'root', f.worktree):
             f.cli('execution', 'activate', launch['dispatch'])

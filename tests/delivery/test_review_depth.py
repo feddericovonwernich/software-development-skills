@@ -77,8 +77,8 @@ class ReviewHistoryDepthTest(ClosureFixture):
         red[0].update(artifact=[test], technical_artifact=test['path'])
         role = 'author' if number == 1 else 'fixer'
         # Each review requests changes; each fix brings a new fixer, changed tests and a fresh baseline.
-        return red, self.review('tests', 'slice-01', inputs=red, number=number, role=role,
-                                writer=f'tests-{role}-{number}', approve=not pending, verdict='REQUEST_CHANGES')
+        return red, self.review('tests', 'slice-01', inputs=red, number=number, role=role, approve=not pending,
+                                verdict='REQUEST_CHANGES')
 
     def test_round_16_preflight_grows_with_the_history(self):
         self.review('architecture')
@@ -106,7 +106,7 @@ class ReviewHistoryDepthTest(ClosureFixture):
         retained = verdict.read_bytes()
         for seat in ('contextual-a', 'fresh-b'):
             prepared, stats = self.launch('dispatch', 'prepare', path, seat, '--assignment', f'{seat}-1',
-                                          '--attempt', '1', '--writer', f'worker-{seat}', '--body', body,
+                                          '--attempt', '1', '--body', body,
                                           '--prerequisite', default_prerequisite(path, seat))
             if self.profiled:
                 self.assertGreater(checks(stats)[1], 0)  # The changed tests ask whether earlier reviews approved.
@@ -123,7 +123,7 @@ class ReviewHistoryDepthTest(ClosureFixture):
             self.launch('dispatch', 'reserve', dispatch, '--digest', prepared['sha256'])
             self.launch('artifact', 'verdict', dispatch, '--verdict', 'APPROVED', '--body', body, '--evidence', evidence)
             self.launch('handoff', 'accept', path, f'{seat}-1', '1', '--digest', digest(Path(prepared['outcome'])),
-                       '--writer', f'worker-{seat}')
+                       '--writer', prepared['writer'])
         self.launch('gate', 'check', path, '--binding', entry['binding'])
 
     def test_a_malformed_earlier_history_is_refused_as_before(self):
@@ -136,7 +136,7 @@ class ReviewHistoryDepthTest(ClosureFixture):
         body = self.root / 'verdict.md'
         body.write_text('The changed matrix covers AC1.\n')
         prepared = self.factory('dispatch', 'prepare', path, 'contextual-a', '--assignment', 'contextual-a-1',
-                                '--attempt', '1', '--writer', 'worker-contextual-a', '--body', body)
+                                '--attempt', '1', '--body', body)
         brief = self.delivery / 'ticket-run.md'
         linked = brief.read_text()
         _, front, text = linked.split('---\n', 2)

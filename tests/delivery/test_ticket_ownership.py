@@ -21,8 +21,6 @@ class OwnershipTest(unittest.TestCase):
         self.assertEqual(model.ticket_dispatch_attempt('ticket-dispatch-03.md'), 3)
         self.assertIsNone(model.ticket_dispatch_attempt('ticket-dispatch-3.md'))
         refuses(self, 'dispatch_identity', model.require_dispatch_pin, dict(run='r', ticket='T', attempt=2), 'r', 'T', 1)
-        model.require_orchestrator_name('ticket-1')
-        refuses(self, 'dispatch_identity', model.require_orchestrator_name, 'Ticket')
         model.check_dispatch_refs(dict(branch='b', base='main'))
         refuses(self, 'dispatch_identity', model.check_dispatch_refs, dict(branch=' b', base='main'))
         identity = dict(run='r', attempt=1)

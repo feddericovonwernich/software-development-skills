@@ -7,7 +7,7 @@ import { lstatSync } from 'node:fs';
 import { recordLaunchHost } from './continuity';
 import { executionCommand, reservedExecution } from './execution';
 import type { Host } from './host';
-import { createDelivery, nonDefault, promptAgent, splitDelivery, startAgent } from './runtime';
+import { createDelivery, nonDefault, promptAgent, requireUnusedName, splitDelivery, startAgent } from './runtime';
 import { components, launchClaim } from './vocabulary';
 import { assignmentEnv, checkTicketModel, detail, harnessEnv, layout, modelArg, modelId, observeLaunch, prompt, quote, reviewPath, skill,
   ticketCommand, wrapper, type LayoutNavigation } from './launch';
@@ -82,6 +82,7 @@ export function installTicketSpawn(host: Host) {
           `SOFTWARE_FACTORY_TICKET_ID=${params.ticket}`,
           ...assignmentEnv(params, components.ticket_orchestrator),
         ];
+        await requireUnusedName(params.name);
         let workspace: string;
         let pane: string;
         let worktree: string;

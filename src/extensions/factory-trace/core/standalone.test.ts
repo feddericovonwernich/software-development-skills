@@ -8,8 +8,7 @@ import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-ho
 import { context, trace } from '@opentelemetry/api';
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 import factory from '../index';
-import { agentName } from './records';
-import { layoutProcess, removeScratch, setupLayout } from './launch-fixture.test';
+import { layoutProcess, removeScratch, setupLayout, unheldName } from './launch-fixture.test';
 
 const saved = { ...process.env };
 afterEach(() => {
@@ -59,6 +58,7 @@ test.each(['missing', 'mismatched', 'matched', 'ambiguous-create'])('standalone 
     if (args[4] === 'execution' && args[5] === 'activate') return ok({});
     if (args[0] === 'python3') return layoutProcess(args, options);
     calls.push(args);
+    if (unheldName(args)) return unheldName(args)!;
     const cmd = args.slice(1, 3).join(' ');
     if (cmd === 'tab list' && failTabLookup) {
       failTabLookup = false;
@@ -81,7 +81,7 @@ test.each(['missing', 'mismatched', 'matched', 'ambiguous-create'])('standalone 
       }));
     }
     const result = cmd === 'tab list' ? { tabs: [] } : cmd === 'tab create' ? { root_pane: { pane_id: 'w7:p2' } }
-      : cmd === 'agent get' ? { agent: { name: agentName('reviewer_a', 'w7:p2'), agent_status: 'idle', pane_id: 'w7:p2', workspace_id: 'w7',
+      : cmd === 'agent get' ? { agent: { name: 'reviewer_a', agent_status: 'idle', pane_id: 'w7:p2', workspace_id: 'w7',
         agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: session } } } : {};
     return { stdout: JSON.stringify({ result }), stderr: '', exited: Promise.resolve(0) };
   }) as typeof Bun.spawn);
@@ -135,7 +135,7 @@ test.each(['missing', 'mismatched', 'matched', 'ambiguous-create'])('standalone 
     expect(calls).toHaveLength(0);
     decision = initial;
     await expect(resolve()).rejects.toThrow('inventory unavailable');
-    expect(calls.map(call => call.slice(1, 3))).toEqual([['tab', 'list']]);
+    expect(calls.map(call => call.slice(1, 3))).toEqual([['agent', 'get'], ['tab', 'list']]);
     expect(existsSync(`${dispatch}.launch.json`)).toBe(false);
     // The exact assignment can start once inventory becomes available.
   }
@@ -145,7 +145,8 @@ test.each(['missing', 'mismatched', 'matched', 'ambiguous-create'])('standalone 
     expect(existsSync(`${dispatch}.launch.json`)).toBe(true);
     expect(existsSync(`${start}.not-submitted.json`)).toBe(false);
     await expect(resolve()).rejects.toThrow('reservation already exists');
-    expect(calls.map(call => call.slice(1, 3))).toEqual([['tab', 'list'], ['tab', 'create'], ['tab', 'list']]);
+    expect(calls.map(call => call.slice(1, 3))).toEqual([['agent', 'get'], ['tab', 'list'], ['tab', 'create'],
+      ['agent', 'get'], ['tab', 'list']]);
     span.end();
     await provider.shutdown();
     return;

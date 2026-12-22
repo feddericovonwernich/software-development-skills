@@ -6,20 +6,29 @@ import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-ho
 import { context, trace } from '@opentelemetry/api';
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 import factory from '../index';
-import { agentName } from './records';
-import { acquireSchedule, idleAgent, layoutProcess, removeScratch, setupLayout, writeTicketDispatch } from './launch-fixture.test';
+import { requireUnusedName } from './runtime';
+import { acquireSchedule, idleAgent, layoutProcess, removeScratch, setupLayout, unheldName, writeTicketDispatch } from './launch-fixture.test';
 import { reviewerB, ticketOrchestrator, worker } from '../../../../resources/factory-models.json';
-
-test('concurrent projects can use the same writer without sharing a live Herdr name', () => {
-  const writer = 'a'.repeat(32);
-  expect(agentName(writer, 'wY:p3')).toMatch(/^[a-z][a-z0-9_-]{0,31}$/);
-  expect(agentName(writer, 'wY:p3')).not.toBe(agentName(writer, 'wy:p3'));
-});
 
 const saved = { ...process.env };
 afterEach(() => {
   mock.restore(); context.disable(); trace.disable(); process.env = { ...saved };
   removeScratch();
+});
+
+// ADR-044: a session's Herdr name is its factory name, so a live holder refuses the launch instead of a renamed twin.
+test.each(['free', 'held', 'unreachable'])('a launch asks Herdr whether its name is free: %s', async state => {
+  const calls: string[][] = [];
+  spyOn(Bun, 'spawn').mockImplementation(((args: string[]) => {
+    calls.push(args);
+    if (state === 'free') return unheldName(args)!;
+    if (state === 'unreachable') return { stdout: '', stderr: 'server not running', exited: Promise.resolve(1) };
+    return { stdout: JSON.stringify({ result: { agent: { pane_id: 'w3:p4' } } }), stderr: '', exited: Promise.resolve(0) };
+  }) as typeof Bun.spawn);
+  const checked = requireUnusedName('dem-t-001-code-s01-a-1');
+  if (state === 'free') await expect(checked).resolves.toBeUndefined();
+  else await expect(checked).rejects.toThrow(state === 'held' ? 'already live in pane w3:p4' : 'server not running');
+  expect(calls).toEqual([['herdr', 'agent', 'get', 'dem-t-001-code-s01-a-1']]);
 });
 
 test.each([
@@ -61,6 +70,7 @@ test.each([
   spyOn(Bun, 'spawn').mockImplementation(((args: string[], options?: { env?: typeof process.env }) => {
     if (args[0] === 'python3') return layoutProcess(args, options);
     calls.push(args);
+    if (unheldName(args)) return unheldName(args)!;
     const cmd = args.slice(1, 3).join(' ');
     const result = cmd === 'worktree create' ? { workspace: { workspace_id: 'w7' }, root_pane: { pane_id: 'w7:p1' }, worktree: { path: fixture.worktree } }
       : cmd === 'tab list' ? { tabs: role ? [{ label: 'Review', tab_id: 'w7:t1', pane_count: reviewPanes, workspace_id: 'w7' }] : [] }
@@ -154,7 +164,7 @@ test.each([
     expect(command).toContain(`'--model=${model}'`);
     if (name === 'herdr_ticket_spawn') {
       const launch = JSON.parse(response.content[0].text);
-      expect(calls.find(call => call[2] === 'rename')!.slice(3)).toEqual([launch.pane, agentName(launch.name, launch.pane)]);
+      expect(calls.find(call => call[2] === 'rename')!.slice(3)).toEqual([launch.pane, launch.name]);
       expect(calls.find(call => call[2] === 'prompt')![3]).toBe(launch.pane);
       expect(launch).toMatchObject({ name: 'ticket_a', ticket: params.ticket, workspace: 'w7',
         pane: 'w7:p1', worktree: fixture!.worktree, delivery: { record: fixture!.record, delivery_root: fixture!.root,
@@ -166,7 +176,8 @@ test.each([
       });
       expect(command).toContain(JSON.stringify(launch.delivery.access));
       expect(command).toContain('Never initialize or bind standalone');
-      expect(calls[0]).toEqual(['herdr', 'worktree', 'create', '--cwd', params.repository, '--branch', params.branch, '--base', params.base, '--label', params.name, '--no-focus']);
+      expect(calls[0]).toEqual(['herdr', 'agent', 'get', params.name]);
+      expect(calls[1]).toEqual(['herdr', 'worktree', 'create', '--cwd', params.repository, '--branch', params.branch, '--base', params.base, '--label', params.ticket, '--no-focus']);
       expect(command).toContain("/state with '\\''quote");
       expect(command).toContain(`SOFTWARE_FACTORY_DELIVERY_RECORD=${fixture!.record}`);
       const claim = JSON.parse(readFileSync(`${fixture.dispatch}.launch.json`, 'utf8'));

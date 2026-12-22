@@ -23,6 +23,8 @@ class CodeRulesTest(unittest.TestCase):
                         ignore=shutil.ignore_patterns('node_modules', '__pycache__'))
         for script in boundaries.SCRIPTS:
             shutil.copy2(rules.ROOT / script, root / script)
+        # The naming rule imports the CLI's modules, which load the run-layout program beside factorylib.
+        shutil.copy2(rules.ROOT / 'src/bin/factory-run-layout', root / 'src/bin/factory-run-layout')
         self.context = rules.Context(root=root)
         self.lib = self.context.factorylib
 

@@ -44,7 +44,7 @@ class ExecutionTest(ExecutionFixture):
             released = self.cli('execution', 'release', self.dispatch)
         host.unlink()
         with patch.dict(os.environ, HERDR_ENV='0'):
-            accepted = self.cli('handoff', 'accept', self.round, 'counts', '1', '--writer', 'counter',
+            accepted = self.cli('handoff', 'accept', self.round, 'counts', '1', '--writer', self.launch['name'],
                                 '--digest', result['sha256'])
             self.assertEqual(accepted['outcome_sha256'], released['outcome_sha256'])
             self.assertEqual(self.cli('execution', 'inspect', self.dispatch), released)
@@ -125,14 +125,14 @@ class ExecutionTest(ExecutionFixture):
         record = pin['record']
         actor = dict(authority(launch), SOFTWARE_FACTORY_COMPONENT='ticket_orchestrator',
                      SOFTWARE_FACTORY_TICKET_ID=f.ticket, SOFTWARE_FACTORY_DELIVERY_RECORD=record,
-                     SOFTWARE_FACTORY_ASSIGNMENT_ID=pin['assignment'], SOFTWARE_FACTORY_WORKER_NAME='original')
+                     SOFTWARE_FACTORY_ASSIGNMENT_ID=pin['assignment'], SOFTWARE_FACTORY_WORKER_NAME=f.orchestrator)
         with patch.object(f, 'root', f.worktree):
             with patch.dict(os.environ, authority(launch)):
                 active = f.cli('execution', 'activate', launch['dispatch'])
                 self.assertEqual(active['worktree'], str(f.worktree))
             block = ('assignment', 'block-ticket', record, '--attempt', '1', '--body', f.body)
             with patch.dict(os.environ, actor):
-                f.cli('run', 'init', RUN, f.ticket, '--record', record, '--owner', 'original')
+                f.cli('run', 'init', RUN, f.ticket, '--record', record, '--owner', f.orchestrator)
                 f.cli('run', 'route', record, '--mode', 'light', '--predecessor', 'present',
                       '--replay-required', '--reason', 'Replay owner')
             f.cli(*block, status=1, violation='execution_stale')
@@ -148,9 +148,9 @@ class ExecutionTest(ExecutionFixture):
         item = dict(f.item, status='Ready', queue=None, confirmed=True, planning_verified=True)
         f.manifest.write_text(json.dumps(dict(limit=1, tickets=[item], holds=[])))
         prepared = f.save(f.prepared, 'assignment', 'prepare-replacement', f.ticket, '--reconciliation', saved,
-                          '--manifest', f.manifest, '--orchestrator', 'second', '--body', f.body)
+                          '--manifest', f.manifest, '--body', f.body)
         f.cli(*f.pin)
-        transfer = ('run', 'handover', record, '--attempt', '2', '--owner', 'second',
+        transfer = ('run', 'handover', record, '--attempt', '2', '--owner', prepared['orchestrator'],
                     '--dispatch-sha256', prepared['sha256'], '--reserve')
         procs = [subprocess.Popen([cli.FACTORY, '--root', f.worktree, *transfer],
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
@@ -214,7 +214,8 @@ class ExecutionTest(ExecutionFixture):
         original = self.outcome.read_bytes()
         worker, = self.cli('continuity', 'delivery', self.record)['workers']
         self.assertEqual((worker['action'], worker['execution_state']), ('await_release', 'active'))
-        accept = ('handoff', 'accept', self.round, 'counts', '1', '--writer', 'counter', '--digest', published['sha256'])
+        accept = ('handoff', 'accept', self.round, 'counts', '1', '--writer', self.launch['name'],
+                  '--digest', published['sha256'])
         self.cli(*accept, status=1, violation='execution_held')
         retire = ('execution', 'retire', self.dispatch, '--execution-id', self.launch['execution_id'],
                   '--generation', '1', '--authorized', '--writer-inactive', '--reason', 'Writer gone after publication')

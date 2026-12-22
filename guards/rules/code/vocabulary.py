@@ -1,37 +1,21 @@
 """The extension's vocabulary.json is the output of `factory vocabulary` (ADR-007)."""
 import importlib
-import importlib.util
-import itertools
 import json
-import sys
 
 from .._rule import Rule
+from ._loaded import loaded_factorylib
 from .boundaries import CORE, EXTENSION, native_sources
 
 VOCABULARY = f'{EXTENSION}/vocabulary.json'
 # The one native module that reads it; the core, and every registration through the core, use this module.
 READER = f'{EXTENSION}/{CORE}/vocabulary.ts'
 REGENERATE = f'src/bin/factory vocabulary | jq .data > {VOCABULARY}'
-_loads = itertools.count()
 
 
 def generated(root):
     """What `factory vocabulary` prints as data for the factorylib under root, as the committed file holds it."""
-    # Load that factorylib under a name of its own, so a copy never reuses the modules of another.
-    name = f'_vocabulary_factorylib_{next(_loads)}'
-    lib = root / 'src/bin/factorylib'
-    spec = importlib.util.spec_from_file_location(name, lib / '__init__.py', submodule_search_locations=[str(lib)])
-    package = importlib.util.module_from_spec(spec)
-    sys.modules[name] = package
-    dont_write = sys.dont_write_bytecode
-    sys.dont_write_bytecode = True
-    try:
-        spec.loader.exec_module(package)
+    with loaded_factorylib(root) as name:
         data = importlib.import_module(f'{name}.cli.vocabulary').vocabulary()
-    finally:
-        sys.dont_write_bytecode = dont_write
-        for module in [m for m in sys.modules if m == name or m.startswith(name + '.')]:
-            del sys.modules[module]
     return json.dumps(data, indent=2) + '\n'
 
 

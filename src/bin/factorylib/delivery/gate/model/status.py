@@ -227,7 +227,7 @@ def review_status(facts):
         step = _next('prepare', 'coordinator', f"Prepare {', '.join(roles)} on this round.",
                      ['dispatch', 'prepare', link, roles[0], '--prerequisite',
                       budgets.get(roles[0], {}).get('prerequisite') or 'PREREQUISITE',
-                      '--assignment', 'ASSIGNMENT', '--attempt', 'ATTEMPT', '--writer', 'WRITER', '--body', 'BODY'])
+                      '--assignment', 'ASSIGNMENT', '--attempt', 'ATTEMPT', '--body', 'BODY'])
     elif pending:
         seats = facts['seats']
         role = pending[0]

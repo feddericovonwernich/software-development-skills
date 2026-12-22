@@ -14,7 +14,7 @@ class PublicationTest(HandoffFixture):
         self.dispatch = self.outcome.with_name('dispatch.md')
         self.retry = ('artifact', 'publish', self.record, self.outcome.relative_to(self.delivery),
                       '--fields', self.root / 'fields.json', '--body', self.root / 'body.md')
-        self.accept = ('handoff', 'accept', self.round, 'author-1', '1', '--writer', 'worker-author',
+        self.accept = ('handoff', 'accept', self.round, 'author-1', '1', '--writer', metadata(self.dispatch)['writer'],
                        '--digest', digest(self.outcome))
         self.settle = ('dispatch', 'settle', self.dispatch, '--authorized', '--reason', 'Writer exited')
 
@@ -104,7 +104,7 @@ class PublicationTest(HandoffFixture):
         inode = verdict.stat().st_ino
         self.factory(*retry)
         self.assertEqual(verdict.stat().st_ino, inode)
-        accept = ('handoff', 'accept', review, 'independent-1', '1', '--writer', 'worker-independent',
+        accept = ('handoff', 'accept', review, 'independent-1', '1', '--writer', metadata(verdict)['writer'],
                   '--digest', digest(verdict))
         self.factory(*accept)
         gate = ('gate', 'check', review, '--binding', metadata(review)['binding'])

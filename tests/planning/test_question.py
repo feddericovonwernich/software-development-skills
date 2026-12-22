@@ -17,7 +17,7 @@ class FactoryReconcileTest(handoff.HandoffFixture):
         body = self.root / 'instructions.md'
         body.write_text('Implement AC1.\n')
         prepared = self.factory('dispatch', 'prepare', self.round, 'author', '--assignment', 'author-1',
-                                '--attempt', '1', '--writer', 'implementer', '--body', body)
+                                '--attempt', '1', '--body', body)
         dispatch = Path(prepared['dispatch'])
         claim = Path(f'{dispatch}.launch.json')
         claim.write_text(json.dumps({'dispatch': str(dispatch), 'outcome': prepared['outcome'],

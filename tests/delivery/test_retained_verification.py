@@ -46,7 +46,9 @@ class RetainedVerificationTest(RetainedFixture):
                                  behavior_evidence=log['path']))
         review = f.bound_review('code', 'slice-02', 2, 'full', inputs, [self.original])
         entry = {'path': str(review), 'binding': metadata(review)['binding']}
-        f.publish(review, 'contextual-a', log, writer=self.slice_01_writer)
+        # The factory never names a reviewer after the retained candidate's writer (ADR-044); review checks refuse
+        # one an earlier release named so.
+        f.publish(review, 'contextual-a', log, legacy_writer=self.slice_01_writer)
         f.publish(review, 'fresh-b', log)
         for command in ('review', 'gate'):
             violation = self.violation(command, 'check', entry['path'], '--binding', entry['binding'])
@@ -107,7 +109,7 @@ class NoEditContractTest(RetainedFixture):
         found = self.verify(2, violation='verification_refuted')
         self.assertEqual((found['code'], found['action']), ('verification_refuted', 'implement'))
         prepared = self.call('dispatch', 'prepare', self.f.round, 'author', '--prerequisite', 'implement-slice-02',
-                             '--assignment', 'implement-2', '--attempt', '2', '--writer', 'author-2', '--body',
+                             '--assignment', 'implement-2', '--attempt', '2', '--body',
                              self.body)
         self.assertEqual(prepared['completion']['kind'], 'implement')
         self.assertIn(IMPLEMENTATION_DUTY, Path(prepared['dispatch']).read_text())

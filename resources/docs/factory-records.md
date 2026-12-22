@@ -1,6 +1,6 @@
 # Factory records
 
-The contracts every factory role shares: the record format, the CLI, owner decisions, the coordination history and publication. The [guide index](README.md) says which guide to read for a task.
+The contracts every factory role shares: the record format, the CLI, session names, owner decisions, the coordination history and publication. The [guide index](README.md) says which guide to read for a task.
 
 New machine-readable handoffs are Markdown with YAML mapping frontmatter between `---` delimiters and a human-readable body. Fields are case-sensitive. The shared codec uses PyYAML.
 
@@ -22,6 +22,20 @@ New machine-readable handoffs are Markdown with YAML mapping frontmatter between
 From the project root, invoke `.software-factory/bin/factory`; from a source checkout, use `src/bin/factory`. Always put `--root ROOT` before the domain. Commands return JSON `{ok, violations, judgment_required, data}` with exit 0 (no violations), 1 (validation/runtime failure), or 2 (usage error). A clean result does not establish approval or authorization.
 
 Examples write `$F` for the factory CLI: `.software-factory/bin/factory` in an installation, `src/bin/factory` in a source checkout.
+
+## Session names
+
+The factory names every session it starts, and the name is both its Herdr agent name and its `writer` in the records. Never choose one: the CLI returns it, and the launch tools use it as recorded.
+
+| Session | Name | Example |
+|---|---|---|
+| Coordinator | `<key>-factory`, for the project key; it is also the `writer` of the project's ticket dispatches | `dem-factory` |
+| Ticket owner | `<ticket>-owner-<attempt>`, returned by `assignment prepare-ticket` and `prepare-replacement` as `orchestrator` | `dem-t-002-owner-1` |
+| Worker | `<ticket>-<decision>-<lane>-<n>`, returned by `dispatch prepare` as `writer` | `dem-t-002-code-s01-a-1` |
+
+A worker's decision is its gate and scope (`arch`, `plan` for the tests plan, `tests-s01`, `code-s01`, `code-all`, `docs`, `final`) and its lane is `author`, `fixer`, `verifier`, `a`, `b` or `review` (an independent reviewer). `n` counts the lane's sessions in that decision: a contextual Reviewer A that continues keeps its name, and every new session, a replacement included, takes the next number. A replayed preparation keeps the name its published dispatch records. A long project key is shortened to fit Herdr's 32 characters. The coordinator's workspace is labelled `Software Factory - <KEY>` and each ticket's workspace with its ticket ID.
+
+A launch refuses a name another live Herdr agent holds, before it claims anything; stop that session first. Sessions started before this release keep the names they recorded.
 
 ## Owner decisions through the native ask
 

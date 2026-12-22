@@ -52,7 +52,7 @@ class StagedProofDecisionTest(ClosureFixture):
         incident = {key: value for key, value in inputs.items() if key != 'revision'}
         producer = self.factory('round', 'create', self.record, 'tests', '3', '--scope', 'slice-01',
                                 '--decision', 'Produce slice tests', '--binding', 'a' * 64)['round']
-        original = self.publish(producer, 'author', evidence, writer='tests-author')
+        original = self.publish(producer, 'author', evidence)
         create = self.slice_review(incident, original, 4)
         brief = self.delivery / 'ticket-run.md'
         before = brief.read_bytes()
@@ -80,7 +80,7 @@ class StagedProofDecisionTest(ClosureFixture):
         renewals = fields.pop('renewals')
         brief.write_text('---\n' + yaml.safe_dump({**fields, 'renewals': []}) + '---\n')
         path = self.bound_review('tests', 'ticket', 5, 'full', inputs, self.originals['tests', 'ticket'])
-        prepare = ('dispatch', 'prepare', path, 'fresh-b', '--writer', 'another', '--body', self.root / 'body.md',
+        prepare = ('dispatch', 'prepare', path, 'fresh-b', '--body', self.root / 'body.md',
                    '--prerequisite', default_prerequisite(path, 'fresh-b'))
         pending = self.factory(*prepare, '--assignment', 'pending', '--attempt', '1')
         self.approve_round(path, self.final[1], attempt=2)

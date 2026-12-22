@@ -136,7 +136,11 @@ if [[ -n $resume_run ]]; then
 else
   run_id=$(openssl rand -hex 16)
 fi
-workspace=$(herdr workspace create --cwd "$workdir" --label 'Software Factory' --env "XDG_STATE_HOME=${XDG_STATE_HOME:-$HOME/.local/state}" --env "SOFTWARE_FACTORY_RUN_ID=$run_id" --env "SOFTWARE_FACTORY_COMPONENT=factory_orchestrator" --env "SOFTWARE_FACTORY_PARENT_BUILD=" --env "SOFTWARE_FACTORY_PARENT_SOURCE_REVISION=" --env "SOFTWARE_FACTORY_TRACEPARENT=" --env "SOFTWARE_FACTORY_WORKER_NAME=" --env "SOFTWARE_FACTORY_TICKET_ID=" --focus) || fail 'Could not create Herdr workspace'
+# The factory names its coordinator after the planning checkout's project key (ADR-044).
+coordinator=$("$root/bin/factory" --root "$workdir" runtime coordinator) || fail 'Could not read the coordinator name'
+label=$(printf '%s' "$coordinator" | jq -er '.data.label') || fail 'The factory did not return a workspace label'
+name=$(printf '%s' "$coordinator" | jq -er '.data.name') || name=
+workspace=$(herdr workspace create --cwd "$workdir" --label "$label" --env "XDG_STATE_HOME=${XDG_STATE_HOME:-$HOME/.local/state}" --env "SOFTWARE_FACTORY_RUN_ID=$run_id" --env "SOFTWARE_FACTORY_COMPONENT=factory_orchestrator" --env "SOFTWARE_FACTORY_PARENT_BUILD=" --env "SOFTWARE_FACTORY_PARENT_SOURCE_REVISION=" --env "SOFTWARE_FACTORY_TRACEPARENT=" --env "SOFTWARE_FACTORY_WORKER_NAME=" --env "SOFTWARE_FACTORY_TICKET_ID=" --focus) || fail 'Could not create Herdr workspace'
 pane=$(printf '%s' "$workspace" | jq -er '.result.root_pane.pane_id') || fail 'Herdr did not return a pane ID'
 prompt="Use the software-factory-orchestrator skill. Read its instructions at $resources/skills/software-development/software-factory-orchestrator/SKILL.md and follow them for this session."
 if [[ -n $resume_run ]]; then
@@ -144,6 +148,19 @@ if [[ -n $resume_run ]]; then
 fi
 printf -v command 'exec %q --append-system-prompt %q' "$wrapper" "$prompt"
 herdr pane run "$pane" "$command" >/dev/null || fail 'Could not launch the factory orchestrator in Herdr'
+# Herdr names an agent only once it recognizes it in its pane. The name is a label, so a coordinator that is slow
+# to appear, or one whose name another live session holds, runs unnamed with a warning.
+if [[ -n $name ]]; then
+  if herdr agent get "$name" >/dev/null 2>&1; then
+    printf 'software-factory: another live Herdr agent is named %s; this coordinator runs unnamed\n' "$name" >&2
+  else
+    for ((i=0; i<40; i++)); do
+      herdr agent rename "$pane" "$name" >/dev/null 2>&1 && break
+      sleep 0.5
+    done
+    (( i < 40 )) || printf 'software-factory: Herdr did not recognize the coordinator in time to name it %s\n' "$name" >&2
+  fi
+fi
 flock -u 9
 exec 9>&-
 exec herdr

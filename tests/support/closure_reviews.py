@@ -87,8 +87,8 @@ class ClosureReviews(HandoffFixture):
                     baseline_evidence=evidence['path'], baseline_setup_evidence=evidence['path'])
 
     def review(self, gate, scope='ticket', *, mode='full', number=2, inputs=None, revision=None, approve=True,
-               verdict='APPROVED', role='author', checklist=False, writer=None, reserve=False, violation=None,
-               prerequisite='ac1'):
+               verdict='APPROVED', role='author', checklist=False, reserve=False, violation=None,
+               prerequisite='ac1', legacy_writer=None):
         brief = metadata(self.delivery / 'ticket-run.md')
         if not brief['routes']:
             flags = ['--checklist'] if checklist else ['--predecessor', 'present'] if brief['planning'] else []
@@ -110,10 +110,8 @@ class ClosureReviews(HandoffFixture):
         if not checklist and scope != 'cumulative':
             producer = Path(self.factory('round', 'create', self.record, gate, str(2 * number - 1), '--scope', scope,
                                          '--mode', mode, '--decision', 'Produce inputs', '--binding', 'a' * 64)['round'])
-            if gate == 'tests' and not writer:
-                writer = 'tests-' + role
-            originals.append(self.publish(producer, role, evidence, writer=writer, reserve=reserve,
-                                          prerequisite=prerequisite))
+            originals.append(self.publish(producer, role, evidence, reserve=reserve,
+                                          prerequisite=prerequisite, legacy_writer=legacy_writer))
         if gate == 'code':
             if scope != 'ticket':
                 originals = self.originals.get(('code', 'ticket'), []) + originals

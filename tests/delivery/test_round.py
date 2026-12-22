@@ -61,9 +61,11 @@ class FactoryRoundTest(RoundFixture):
                                        '--decision', 'Design AC1', '--binding', 'a' * 64)['round'])
         instructions = self.root / 'retry-instructions.md'
         instructions.write_text('Implement AC1.\\n')
+        different = self.root / 'different-instructions.md'
+        different.write_text('Implement AC2.\\n')
         before = self.round.read_bytes()
         args = ('dispatch', 'prepare', self.round, 'author', '--assignment', 'code-01-author',
-                '--attempt', '1', '--writer', 'implementer', '--body', instructions)
+                '--attempt', '1', '--body', instructions)
         build = 'sha256:' + '1' * 64
         revision = '1' * 40
         with patch.dict(os.environ, {'SOFTWARE_FACTORY_BUILD': build, 'SOFTWARE_FACTORY_SOURCE_REVISION': revision}):
@@ -76,9 +78,10 @@ class FactoryRoundTest(RoundFixture):
         self.assertIn(revision.encode(), original)
 
         self.round.write_bytes(before)
+        # A replay whose dispatch would differ (the writer no longer can: ADR-044) is refused.
         mismatched = ('dispatch', 'prepare', self.round, 'author', '--assignment', 'code-01-author',
-                      '--attempt', '1', '--writer', 'different-writer', '--body', instructions)
-        self.factory(*mismatched, status=1)
+                      '--attempt', '1', '--body', different)
+        self.factory(*mismatched, status=1, violation='original_mismatch')
         self.assertEqual(self.round.read_bytes(), before)
         self.assertEqual(dispatch.read_bytes(), original)
         self.assertEqual(dispatch.stat().st_ino, inode)
@@ -87,7 +90,7 @@ class FactoryRoundTest(RoundFixture):
             'SOFTWARE_FACTORY_BUILD': 'sha256:' + '2' * 64,
             'SOFTWARE_FACTORY_SOURCE_REVISION': '2' * 40,
         }):
-            self.factory(*args)
+            self.assertEqual(self.factory(*args)['writer'], prepared['writer'])
         self.assertEqual(dispatch.read_bytes(), original)
         self.assertEqual(dispatch.stat().st_ino, inode)
         repaired_round = self.round.read_bytes()
