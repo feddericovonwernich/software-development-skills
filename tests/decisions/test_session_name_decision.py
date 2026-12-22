@@ -3,7 +3,6 @@
 Assignment's naming decides every name: the coordinator's, each ticket owner's and each worker's. Before, models chose
 them, so two factories named the same seats differently and the Herdr name carried a hash to stay unique.
 """
-import inspect
 import re
 import sys
 import unittest
@@ -78,18 +77,18 @@ class SessionNameDecisionTest(unittest.TestCase):
         self.assertEqual(owner_name('DEM-T-001', 2, {'dem-t-001-owner-2', 'dem-t-001-owner-2-2'}),
                          'dem-t-001-owner-2-3')
 
-    def test_both_replacement_paths_ask_one_owner_decision(self):
-        # prepare-replacement and question bind-answer publish the next attempt's dispatch; both ask
-        # replacement_owner, which skips a name the ticket's dispatches hold and keeps one already published.
-        from factorylib.cli import _session_names, assignment, question
-        for module in (assignment, question):
-            self.assertIn('replacement_owner(', inspect.getsource(module))
+    def test_the_next_owner_skips_every_name_the_ticket_dispatches_hold(self):
+        # prepare-replacement and question bind-answer both ask replacement_owner (each command's own test hands over
+        # under the suffixed name): it skips an earlier attempt's owner, assignment and factory writer, and keeps the
+        # owner an interrupted preparation of the attempt already published.
+        from factorylib.cli import _session_names
         opened = dict(ticket_run='/nonexistent/ticket-run.md', delivery_root='/nonexistent', record='/nonexistent/r')
-        rows = [(1, None, dict(orchestrator='dem-t-001-owner-1'), 'dem-t-001-owner-1', 'dem-t-001-owner-1'),
-                (2, None, dict(orchestrator='dem-t-001-owner-3'), 'ticket-2', 'dem-t-001-owner-3')]
+        rows = [(1, None, dict(orchestrator='original', writer='dem-t-001-owner-2'), 'original-01', 'original'),
+                (2, None, dict(orchestrator='dem-t-001-owner-3', writer='f'), 'dem-t-001-owner-2-2', 'dem-t-001-owner-3')]
         decide = _session_names.replacement_owner
         self.assertEqual(decide(opened, 'DEM-T-001', 3, rows), 'dem-t-001-owner-3-2')
         self.assertEqual(decide(opened, 'DEM-T-001', 2, rows), 'dem-t-001-owner-3')
+        self.assertEqual(decide(opened, 'DEM-T-001', 2, rows[:1]), 'dem-t-001-owner-2-2')
 
     def test_a_long_project_key_is_shortened_and_a_name_that_cannot_fit_is_refused(self):
         name = session_name('ABCDEFGHIJ-T-002', 'tests', 'slice-01', 'verifier', [])
@@ -130,6 +129,32 @@ class PreparedNameTest(rounds.RoundFixture):
         self.assertEqual(held['writer'], 'dem-t-001-arch-author-1')
         self.assertEqual(self.prepare('author', 'author-1', 1)['writer'], 'dem-t-001-arch-author-2')
         self.assertEqual(self.prepare('author', 'author-2', 2)['writer'], held['writer'])
+
+    def test_a_dispatch_outside_the_lanes_of_a_registered_round_is_not_evidence(self):
+        # A worker's scratch may hold anything, even a copy shaped like a published dispatch; only a lane's canonical
+        # attempt path in a registered round holds a name.
+        scratch = self.delivery / 'scratch/notes/round-01/author/attempt-01'
+        scratch.mkdir(parents=True)
+        (scratch / 'dispatch.md').write_text('Not a dispatch.\n')
+        (scratch.parent / 'attempt-02').mkdir()
+        (scratch.parent / 'attempt-02/dispatch.md').write_text(
+            f'---\nrecord: {self.record}\nrole: author\nwriter: dem-t-001-arch-author-1\n---\nCopied.\n')
+        self.assertEqual(self.prepare('author', 'author-1', 1)['writer'], 'dem-t-001-arch-author-1')
+
+    def test_a_malformed_brief_is_refused_before_names_are_gathered(self):
+        brief = self.delivery / 'ticket-run.md'
+        _, frontmatter, body = brief.read_text().split('---\n', 2)
+        for rounds in (None, 'round.md'):
+            fields = yaml.safe_load(frontmatter)
+            fields['rounds'] = rounds
+            brief.write_text('---\n' + yaml.safe_dump(fields) + '---\n' + body)
+            self.prepare_refused('author', 'author-1', 1, 'invalid_route')
+
+    def prepare_refused(self, role, assignment, attempt, violation):
+        body = self.root / f'{assignment}-{attempt}.md'
+        body.write_text('Implement AC1.\n')
+        self.factory('dispatch', 'prepare', self.round, role, '--assignment', assignment, '--attempt', str(attempt),
+                     '--body', body, status=1, violation=violation)
 
     def test_a_malformed_writer_history_is_refused_not_raised(self):
         self.prepare('author', 'author-1', 1)

@@ -65,7 +65,7 @@ class ReviewRouteDecisionTest(ReviewFixture):
     def test_a_retired_reviewer_still_observed_working_is_never_named_again(self):
         # A retired original can only be replaced, whatever its runtime shows while it winds down: the factory names a
         # fresh session, not the retired one a route that waits on it would point at (ADR-044).
-        self.predecessor(finish=False)
+        self.predecessor(live=True, finish=False)
         launch = self.launch
         self.factory('execution', 'retire', launch['dispatch'], '--execution-id', launch['execution_id'],
                      '--generation', str(launch['generation']), '--authorized', '--writer-inactive', '--reason', 'Stopped')
@@ -73,6 +73,17 @@ class ReviewRouteDecisionTest(ReviewFixture):
                      '--reason', 'No publication')
         self.publish(self.review, 'fresh-b', self.evidence)
         self.observe(*self.coordinators, self.producer, agent(self.pane, self.session, launch['name'], 'working', self.root))
+        # Every consumer of the series asks the same continuability: retry reservation and status see a fresh session
+        # (original_continues), the reservation check no continuing assignment, and preparation names a fresh one.
+        from factorylib._layout import layout
+        from factorylib.cli import _review_continuation as series
+        from factorylib.delivery.ticket import read_brief
+        opened = layout('open', str(self.record))
+        brief, _ = read_brief(Path(opened['ticket_run']))
+        answers = [series.original_continues(opened, brief, 'architecture', 'ticket'),
+                   series.continuing_assignment(opened, brief, 'architecture', 'ticket'),
+                   series.continuing_writer(opened, brief, 'architecture', 'ticket')]
+        self.assertEqual(answers, [False, None, None])
         self.current = self.prepare(2)
         self.assertEqual(self.current['writer'], 'dem-t-001-arch-a-2')
 

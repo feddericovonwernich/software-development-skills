@@ -33,19 +33,25 @@ def original_continues(opened, brief, gate, scope):
     would take for its next assignment, from the ledger and the original's runtime (ADR-035). A lost or retired
     original is replaced by a fresh session; an unreconciled one is held."""
     from ._review_recovery import _series
+    from ._review_recovery import _decide
     target = dict(run=opened['run'], ticket=opened['ticket'], gate=gate, scope=scope, round=float('inf'),
                   attempt=float('inf'), dispatch=None)
     try:
-        route = _series(opened, target, _assignments(opened, brief, target))
+        facts = series_facts(opened, target, _assignments(opened, brief, target))
+        route = _decide(opened, dict(target, active=False), facts)
     except (Failure, *_INVALID) as exc:
         raise Failure('review_held', f'Reconcile the contextual series before reserving: {exc}') from exc
     if route['action'] == 'hold':
         raise Failure('review_held', f"Reconcile the contextual series before reserving: {route['reason']}")
-    return route['action'] in ('continue', 'wait')
+    # GateRound's ledger decides first: a retired or never-started original is replaced whatever its runtime shows.
+    ledger = _facts(facts)
+    return route['action'] in ('continue', 'wait') and bool(ledger) and ledger['continuable']
 
 
 def _continuing(opened, brief, gate, scope):
-    """The (gate, scope) series' ledger facts while its original continues, else None (ADR-035). A series whose
+    """The (gate, scope) series' ledger facts while its original continues, else None (ADR-035). Only an original
+    GateRound's ledger finds continuable can (impossible_contextual): a retired or never-started one never does, whatever
+    its runtime shows. A series whose
     ledger cannot be walked raises review_held: preparation refuses it too (admit_preparation). One held only by its
     original's runtime is walked: preparation admits it and review resolve holds the dispatch, so the original may
     still continue."""
@@ -53,8 +59,8 @@ def _continuing(opened, brief, gate, scope):
     target = dict(run=opened['run'], ticket=opened['ticket'], gate=gate, scope=scope, round=float('inf'),
                   attempt=float('inf'), dispatch=None)
     facts = series_ledger(opened, brief, gate, scope)
-    if not facts:
-        return None
+    if not facts or not _facts(facts)['continuable']:
+        return None  # GateRound's ledger alone: a retired or never-started original can only be replaced.
     try:
         route = _decide(opened, dict(target, active=False), facts)
     except (Failure, *_INVALID):
@@ -72,11 +78,9 @@ def continuing_assignment(opened, brief, gate, scope):
 
 def continuing_writer(opened, brief, gate, scope):
     """The name of the (gate, scope) series' original contextual reviewer while it continues, or None: the next
-    contextual dispatch of the series keeps it (ADR-044). The same walk as continuing_assignment, and only an original
-    GateRound's ledger facts find continuable: a retired or never-started one is replaced whatever its runtime shows
-    (impossible_contextual)."""
+    contextual dispatch of the series keeps it (ADR-044). The same walk as continuing_assignment and original_continues."""
     ledger = _facts(_continuing(opened, brief, gate, scope))
-    return ledger['predecessor'] if ledger and ledger['continuable'] else None
+    return ledger['predecessor'] if ledger else None
 
 
 def series_ledger(opened, brief, gate, scope, *, round=float('inf'), writer=None):

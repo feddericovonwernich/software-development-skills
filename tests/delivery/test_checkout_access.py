@@ -1,4 +1,5 @@
 import json
+from operator import itemgetter
 import os
 from pathlib import Path
 from unittest.mock import patch
@@ -90,6 +91,15 @@ class CheckoutAccessTest(CheckoutAccessFixture):
             ticket.write_text(TICKET)
             prepared = self.cli(*args)
             self.assertEqual(prepared, self.cli(*args))
+            # An earlier release's preparation replays under the names it recorded, never new ones (ADR-044).
+            dispatch = Path(prepared['dispatch'])
+            saved, mode = dispatch.read_bytes(), dispatch.stat().st_mode
+            dispatch.chmod(0o600)
+            dispatch.write_bytes(saved.replace(f"orchestrator: {prepared['orchestrator']}\n".encode(), b'orchestrator: original\n')
+                                 .replace(f"assignment: {prepared['assignment']}\n".encode(), b'assignment: original-01\n'))
+            self.assertEqual(itemgetter('orchestrator', 'assignment')(self.cli(*args)), ('original', 'original-01'))
+            dispatch.write_bytes(saved)
+            dispatch.chmod(mode)
             body.write_text('Different scope')
             self.cli(*args, status=1, violation='original_mismatch')
         self.root = self.worktree

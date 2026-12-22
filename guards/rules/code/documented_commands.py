@@ -12,6 +12,8 @@ from ._loaded import loaded_factorylib
 GUIDES = ('resources/**/*.md', 'handbook/**/*.md', '.agent/skills/**/*.md', 'src/**/README.md', 'README.md',
           'AGENTS.md', 'tests/README.md')
 SPAN = re.compile(r'```[^\n]*\n(.*?)```|`([^`\n]+)`', re.S)
+# A shell word: unquoted characters and quoted strings, so a quoted value such as --reason 'drop --writer' is one word.
+WORD = re.compile(r'''(?:[^\s"']+|"[^"]*"|'[^']*')+''')
 # Where a shell command ends: what follows belongs to another program. A | inside [..] separates alternatives.
 ENDS = ('|', ';', '&&', '||', '>', '<', '2>&1')
 
@@ -31,23 +33,38 @@ def command_options(root):
         return found
 
 
-def _unknown_options(line, commands):
-    """(command, option) for each option the line shows for a factory command that the command does not take."""
-    tokens = line.replace('"', ' ').replace("'", ' ').split()
+def _shell_lines(lines):
+    """Each shell line in lines as [(word, offset)]: a line that ends in a backslash continues onto the next."""
+    words = []
+    for offset, line in enumerate(lines):
+        text = line.rstrip()
+        continued = text.endswith('\\')
+        words += [(match.group(), offset) for match in WORD.finditer(text[:-1] if continued else text)]
+        if not continued:
+            yield words
+            words = []
+    if words:
+        yield words
+
+
+def _unknown_options(words, commands):
+    """(command, option, offset) for each option a shell line shows for a factory command that it does not take."""
     command, depth = None, 0
-    for index, token in enumerate(tokens):
-        if index + 1 < len(tokens) and (token, tokens[index + 1]) in commands:
-            command, depth = (token, tokens[index + 1]), 0
+    for index, (word, offset) in enumerate(words):
+        if word[0] in '"\'':
+            continue  # A quoted value is never a command or an option.
+        if index + 1 < len(words) and (word, words[index + 1][0]) in commands:
+            command, depth = (word, words[index + 1][0]), 0
             continue
         if command is None:
             continue
-        depth += token.count('[') - token.count(']')
-        if depth <= 0 and (token in ENDS or token.startswith(('>', '|'))):
+        depth += word.count('[') - word.count(']')
+        if depth <= 0 and (word in ENDS or word.startswith(('>', '|'))):
             command = None
             continue
-        option = token.lstrip('[(').split('=')[0].rstrip('])|,.;:')
+        option = word.lstrip('[(').split('=')[0].rstrip('])|,.;:')
         if option.startswith('--') and len(option) > 2 and option not in commands[command]:
-            yield command, option
+            yield command, option, offset
 
 
 def documented_commands_take_real_options(context):
@@ -57,8 +74,8 @@ def documented_commands_take_real_options(context):
         for match in SPAN.finditer(text):
             fenced = match.group(1) is not None
             start = match.start(1 if fenced else 2)
-            for offset, line in enumerate(match.group(1 if fenced else 2).split('\n')):
-                for (domain, action), option in _unknown_options(line, commands):
+            for words in _shell_lines(match.group(1 if fenced else 2).split('\n')):
+                for (domain, action), option, offset in _unknown_options(words, commands):
                     yield path, text.count('\n', 0, start) + 1 + offset, (
                         f'`factory {domain} {action}` takes no {option}: show the command as its parser defines it '
                         f'(`factory {domain} {action} --help`), or say in prose why the guide names the option')

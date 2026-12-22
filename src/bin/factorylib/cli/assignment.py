@@ -93,10 +93,12 @@ def prepare_ticket(args):
     if not body.strip():
         raise Failure('invalid_source', 'Describe the approved scope, authority and required proof')
     from ._session_names import published_ticket
-    owner = owner_name(args.ticket, 1)  # ADR-044: the factory names the owner and writes as the project's coordinator.
     # An interrupted preparation, perhaps by an earlier release, is published again under the names it recorded.
-    names = published_ticket(Path(paths['dispatch'])) or dict(orchestrator=owner, assignment=owner,
-                                                                writer=factory_writer(args.ticket))
+    # Otherwise the factory names the owner and writes as the project's coordinator (ADR-044).
+    names = published_ticket(Path(paths['dispatch']))
+    if not names:
+        owner = owner_name(args.ticket, 1)
+        names = dict(orchestrator=owner, assignment=owner, writer=factory_writer(args.ticket))
     fields = dict(run=run, ticket=args.ticket, attempt=1, **names, factory_run=factory_run,
                   record=paths['record'], outcome=paths['outcome'], repository=args.repository or str(args.root),
                   branch=args.branch, base=args.base)

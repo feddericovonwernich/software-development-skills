@@ -103,6 +103,24 @@ class ReplacementTest(unittest.TestCase):
         f.factory('run', 'handover', f.record, '--attempt', '3', '--owner', third['orchestrator'],
                   '--dispatch-sha256', third['sha256'], '--reserve')
 
+    def test_a_replacement_skips_the_factory_writer_an_earlier_release_named(self):
+        # An owner never writes its own dispatch: one whose factory writer an earlier release gave the next owner's name
+        # makes the replacement skip that name too, and the delivery still hands over (ADR-044).
+        f = self.fixture
+        self.cli('schedule', 'acquire')
+        prepared = self.cli(*self.args)
+        writer = metadata(self.next)['writer']
+        self.next.chmod(0o600)
+        self.next.write_bytes(self.next.read_bytes().replace(f'writer: {writer}\n'.encode(), b'writer: dem-t-001-owner-3\n'))
+        f.factory('run', 'handover', f.record, '--attempt', '2', '--owner', prepared['orchestrator'],
+                  '--dispatch-sha256', digest(self.next), '--reserve')
+        self.reconcile(self.next, f.factory(*f.block[:4], '2', *f.block[5:]))
+        third = self.cli(*self.args)
+        self.assertEqual((third['orchestrator'], metadata(Path(third['dispatch']))['writer']),
+                         ('dem-t-001-owner-3-2', 'dem-t-001-owner-3'))
+        f.factory('run', 'handover', f.record, '--attempt', '3', '--owner', third['orchestrator'],
+                  '--dispatch-sha256', third['sha256'], '--reserve')
+
     def test_reject_drift_holds_and_uncertain_launch(self):
         self.cli('schedule', 'acquire')
         self.schedule(active=True)

@@ -102,6 +102,22 @@ class FactoryQuestionTest(QuestionFixture):
         source.symlink_to(saved)
         self.cli(*inspect, status=1)
 
+    def test_bind_skips_an_owner_name_an_earlier_release_gave_the_factory_writer(self):
+        # An owner never writes its own dispatch: the replacement skips the earlier factory writer's name, as
+        # prepare-replacement does, and the delivery hands over under the suffixed name (ADR-044).
+        source = self.dispatch(2, writer='pay-1-owner-3')
+        self.root = self.worktree
+        self.cli('run', 'handover', self.record, '--owner', 'worker-2', '--attempt', '2',
+                 '--dispatch-sha256', handoff.digest(source))
+        self.root = self.planning
+        self.exchange(2, writer='pay-1-owner-3')
+        bound = self.cli('question', 'bind-answer', self.record, '1', '--dispatch-draft',
+                         self.dispatch(3, draft=True, writer='pay-1-owner-3'))
+        self.assertEqual(bound['orchestrator'], 'pay-1-owner-3-2')
+        self.root = self.worktree
+        self.cli('run', 'handover', self.record, '--owner', bound['orchestrator'], '--attempt', '3',
+                 '--dispatch-sha256', bound['file_sha256'])
+
     def test_bind_rejects_tampering_and_wrong_source_writer_before_publication(self):
         question, answer = self.exchange()
         draft = self.dispatch(2, draft=True)

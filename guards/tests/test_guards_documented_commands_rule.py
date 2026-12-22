@@ -33,11 +33,18 @@ class DocumentedCommandsRuleTest(unittest.TestCase):
         self.assertEqual(self.breaches(text),
                          [('resources/docs/guide.md', 5, '`factory dispatch prepare` takes no --writer'),
                           ('resources/docs/guide.md', 8, '`factory assignment prepare-ticket` takes no --orchestrator')])
+        # The guides' own layout: a command continued over lines with a backslash.
+        text = ('```sh\n"$F" --root "$PWD" dispatch prepare ROUND_FILE author \\\n'
+                '  --prerequisite compile --assignment author-1 --attempt 1 \\\n'
+                '  --writer invented --body dispatch.md\n```\n')
+        self.assertEqual(self.breaches(text), [('resources/docs/guide.md', 4, '`factory dispatch prepare` takes no --writer')])
 
     def test_real_options_alternatives_and_other_programs_are_accepted(self):
         text = ('`layout paths RECORD GATE ROUND [--scope plan|slice-NN] --role ROLE --attempt N [--worktree W]`, '
-                '`factory runtime coordinator | jq --raw-output .data.name`, `herdr pane run --no-focus` and '
-                '`--writer` alone, with no command, in prose.\n')
+                '`factory runtime coordinator | jq --raw-output .data.name`, `herdr pane run --no-focus`, '
+                '`--writer` alone, with no command, in prose, and a quoted value: '
+                "`factory run route RECORD --mode full --reason 'Remove --writer from examples'`.\n"
+                '```sh\nfactory run route RECORD \\\n  --reason="drop --writer" --mode full\n```\n')
         self.assertEqual(self.breaches(text), [])
 
 
