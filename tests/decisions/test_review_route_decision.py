@@ -13,17 +13,23 @@ import sys
 
 from support.cli import FACTORY
 from support.handoff import metadata
-from support.review import ReviewFixture
+from support.review import ReviewFixture, agent
 
 sys.path.insert(0, str(FACTORY.parent))
 from factorylib.delivery.gate import contextual_recommendation as _contextual_recommendation
 
 
 class ReviewRouteDecisionTest(ReviewFixture):
-    def prepare(self, writer, attempt, *, review=None, assignment=None, **expected):
-        return self.factory('dispatch', 'prepare', review or self.review, 'contextual-a',
-                            '--assignment', assignment or f'review-{attempt}', '--writer', writer,
-                            '--attempt', str(attempt), '--body', self.body, **expected)
+    def prepare(self, attempt, *, review=None, assignment=None, **expected):
+        return self.factory('dispatch', 'prepare', review or self.review, 'contextual-a', '--assignment',
+                            assignment or f'review-{attempt}', '--attempt', str(attempt), '--body', self.body,
+                            **expected)
+
+    def named(self, writer, attempt, *, review=None, assignment=None, **expected):
+        """A contextual dispatch an earlier release prepared under a writer its caller chose (prepare_named)."""
+        return self.prepare_named(('dispatch', 'prepare', review or self.review, 'contextual-a', '--assignment',
+                                   assignment or f'review-{attempt}', '--attempt', str(attempt), '--body', self.body),
+                                  writer, **expected)
 
     def assignments(self, review):
         return [(item['assignment'], item['attempt']) for item in metadata(review)['assignments']
@@ -44,13 +50,42 @@ class ReviewRouteDecisionTest(ReviewFixture):
                          (str(self.review), 'prepare', 2, None))
         self.assertEqual(recovery['excludeWriters'], [launch['name']])
 
-        # A dispatch against the recommendation is refused before it exists (ADR-019).
+        # A dispatch an earlier release prepared against the recommendation, for the retired original, is refused before
+        # the round registers it (ADR-019).
         before = self.assignments(self.review)
-        self.prepare(launch['name'], 2, status=1, violation='writer_mismatch')
+        self.named(launch['name'], 2, status=1, violation='writer_mismatch')
         self.assertEqual(self.assignments(self.review), before)
-        # Following the recommendation starts the replacement.
-        self.current = self.prepare('other', 2)
+        # Preparation follows the recommendation: the factory names the replacement after the lane's sessions, never
+        # the retired original (ADR-044), and the resolver starts it.
+        self.current = self.prepare(2)
+        self.assertEqual(self.current['writer'], 'dem-t-001-arch-a-2')
+        self.assertNotIn(self.current['writer'], recovery['excludeWriters'])
         self.resolve('replace')
+
+    def test_a_retired_reviewer_still_observed_working_is_never_named_again(self):
+        # A retired original can only be replaced, whatever its runtime shows while it winds down: the factory names a
+        # fresh session, not the retired one a route that waits on it would point at (ADR-044).
+        self.predecessor(live=True, finish=False)
+        launch = self.launch
+        self.factory('execution', 'retire', launch['dispatch'], '--execution-id', launch['execution_id'],
+                     '--generation', str(launch['generation']), '--authorized', '--writer-inactive', '--reason', 'Stopped')
+        self.factory('dispatch', 'settle', launch['dispatch'], '--authorized', '--writer-inactive',
+                     '--reason', 'No publication')
+        self.publish(self.review, 'fresh-b', self.evidence)
+        self.observe(*self.coordinators, self.producer, agent(self.pane, self.session, launch['name'], 'working', self.root))
+        # Every consumer of the series asks the same continuability: retry reservation and status see a fresh session
+        # (original_continues), the reservation check no continuing assignment, and preparation names a fresh one.
+        from factorylib._layout import layout
+        from factorylib.cli import _review_continuation as series
+        from factorylib.delivery.ticket import read_brief
+        opened = layout('open', str(self.record))
+        brief, _ = read_brief(Path(opened['ticket_run']))
+        answers = [series.original_continues(opened, brief, 'architecture', 'ticket'),
+                   series.continuing_assignment(opened, brief, 'architecture', 'ticket'),
+                   series.continuing_writer(opened, brief, 'architecture', 'ticket')]
+        self.assertEqual(answers, [False, None, None])
+        self.current = self.prepare(2)
+        self.assertEqual(self.current['writer'], 'dem-t-001-arch-a-2')
 
     def test_a_live_original_reviewer_reassesses_in_the_next_round(self):
         route = dict(action='continue', writer='original', round='later', reason='Verified the settled contextual session',
@@ -66,26 +101,30 @@ class ReviewRouteDecisionTest(ReviewFixture):
         """#63 item 3: a same-round attempt for a healthy A is refused, and the next round continues it."""
         self.predecessor(live=True)
         self.publish(self.review, 'fresh-b', self.evidence)
-        # The original writer cannot continue on its own round: refused before the dispatch exists.
-        self.prepare('context', 2, status=1, violation='round_order')
-        # A fresh writer could replace A if it were gone, so prepare admits it; the live A holds it.
-        self.current = self.prepare('other', 2)
-        held = self.resolve('hold')
-        self.assertEqual((held['cause'], held['required_action']), ('round_order', 'open_round'))
-        self.assertNotIn('reconcile', held['reason'])
-        self.assertTrue(held['settlement']['eligible'], held)
-        self.factory('dispatch', 'settle', self.current['dispatch'], '--authorized', '--never-launched',
-                     '--reason', 'Prepared on the wrong round')
-
-        recovery, = self.factory('objective', 'inspect', self.record, 'ac1')['reviewRecovery']
-        binding = metadata(self.review)['binding']
-        self.assertEqual((recovery['action'], recovery['nextRound'], recovery['writer'], recovery['binding']),
-                         ('open_round', 4, 'context', binding))
+        # The original cannot continue on its own round, and while it continues the factory names A's next dispatch
+        # after it (ADR-044): an attempt there is refused before the dispatch exists, under any assignment, so no
+        # contextual seat is left outstanding to recover.
+        before = self.assignments(self.review)
+        self.prepare(2, status=1, violation='round_order')
+        self.prepare(2, assignment='review-other', status=1, violation='round_order')
+        self.assertEqual(self.assignments(self.review), before)
+        # So no contextual seat is left outstanding to recover. (A fresh writer an earlier release prepared on this round
+        # is held as round_order by the same admit_contextual: tests/delivery/test_gate_series.py.)
+        self.assertEqual(self.factory('objective', 'inspect', self.record, 'ac1')['reviewRecovery'], [])
+        # A's disputed rejection is reassessed by the live original: the objective names the next round (ADR-017).
+        self.factory('review', 'dispose', self.review, '--assignment', 'review-first', '--attempt', '1',
+                     '--disposition', 'disputed_scope', '--reason', 'Belongs to the code gate', '--finding', 'F1')
+        review, = self.factory('objective', 'inspect', self.record, 'ac1')['reviews']
+        recovery, binding = review['next'], metadata(self.review)['binding']
+        self.assertEqual((recovery['action'], recovery['nextRound'], recovery['writer'], recovery['binding'],
+                          recovery['excludeAssignments']),
+                         ('open_round', 4, self.launch['name'], binding, ['review-first']))
         # Following it: the next round on the same binding, the original writer, a distinct assignment.
         inputs = json.loads(Path(metadata(self.review)['manifest']).read_bytes())
         originals = [self.delivery / item['path'] for item in inputs.pop('producers')]
         following = self.bound_review('architecture', 'ticket', recovery['nextRound'], 'full', inputs, originals)
         self.assertEqual(metadata(following)['binding'], binding)
-        self.prepare('context', 1, review=following, assignment='review-first', status=1, violation='assignment_reused')
-        self.current = self.prepare('context', 1, review=following, assignment='review-again')
+        self.prepare(1, review=following, assignment='review-first', status=1, violation='assignment_reused')
+        self.current = self.prepare(1, review=following, assignment='review-again')
+        self.assertEqual(self.current['writer'], recovery['writer'])
         self.resolve('continue')

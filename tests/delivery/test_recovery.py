@@ -35,8 +35,7 @@ class RecoveryTest(unittest.TestCase):
         self.manifest.write_text(json.dumps(dict(limit=1, tickets=[item], holds=[])))
         self.check = ('schedule', 'check', self.manifest, '--ticket', self.ticket)
         self.prepare = ('assignment', 'prepare-ticket', 'demo', self.ticket, '--manifest', self.manifest,
-                        '--body', self.body, '--writer', 'factory', '--orchestrator', 'next-owner',
-                        '--branch', 'next-delivery', '--base', 'HEAD')
+                        '--body', self.body, '--branch', 'next-delivery', '--base', 'HEAD')
         self.old = self.base / 'temporary plan'
         self.git('worktree', 'add', '-q', '--detach', self.old)
         brief = self.old / layout.RUNS / 'lost/factory/factory-run.md'
@@ -101,8 +100,8 @@ class RecoveryTest(unittest.TestCase):
         successor = self.base / 'new delivery'
         self.git('worktree', 'add', '-qb', 'next-delivery', successor)
         with patch.object(self, 'root', successor):
-            self.cli('run', 'init', layout.RUN, self.ticket, '--factory-run', self.factory, '--owner', 'next-owner',
-                     status=1, violation='recovery_drift')
+            self.cli('run', 'init', layout.RUN, self.ticket, '--factory-run', self.factory,
+                     '--owner', prepared['orchestrator'], status=1, violation='recovery_drift')
         self.assertFalse(Path(prepared['record']).exists())
         self.candidate.write_text('print(42)\n')
         project = self.note.parents[1] / 'project.md'

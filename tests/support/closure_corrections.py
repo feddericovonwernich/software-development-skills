@@ -13,8 +13,10 @@ class ClosureCorrections(ClosureReviews):
         ticket, _ = self.tracked('Delivery', 'DEM-T-002')
         self.factory('run', 'route', self.record, '--mode', 'light', '--predecessor', 'present', '--reason', 'Local')
         snapshot = self.snapshot
-        old = self.review('final', mode='light', writer='impl', reserve=True, verdict=verdict,
+        old = self.review('final', mode='light', reserve=True, verdict=verdict,
                           inputs=snapshot(self.test_file, self.final[1]))
+        # An earlier release let its implementer fix the tests under its own name (ADR-044).
+        implementer = metadata(self.originals['final', 'ticket'][-1])['writer']
         if legacy:
             # Reconstruct the former CLI's accepted rejection with its actual undesignated binding.
             path, manifest = Path(old['path']), Path(old['manifest'])
@@ -37,29 +39,29 @@ class ClosureCorrections(ClosureReviews):
             path.write_text('---\n' + yaml.safe_dump(fields) + '---\n')
             retained = path.read_bytes()
             self.factory('handoff', 'validate', path, item['assignment'], '1')
-            self.factory('dispatch', 'prepare', path, 'independent', '--writer', 'other', '--attempt', '2',
+            self.factory('dispatch', 'prepare', path, 'independent', '--attempt', '2',
                          '--assignment', 'retry', '--body', self.root / 'body.md', status=1, violation='invalid_gate')
             self.factory('gate', 'check', path, '--binding', binding, status=1, violation='invalid_gate')
         weak = self.retain('weak.py', 'assert summary([]) >= 0\n')
         rerun = self.retain('weak.log', 'New baseline and GREEN observations')
-        self.review('final', mode='light', number=3, role='fixer', writer='impl', reserve=True,
+        self.review('final', mode='light', number=3, role='fixer', reserve=True, legacy_writer=implementer,
                     inputs=snapshot(weak, rerun), violation='invalid_gate' if verdict == 'APPROVED' else 'review_independence')
         self.check('light', [old], revision=old['revision'], replay_required=False, status=1)
         self.done(ticket, 1)
         flags = dict(replay_required=False)
         if verdict == 'APPROVED':
             # Restore the original test and approve an ordinary implementation fix.
-            same = self.review('final', mode='light', number=4, role='fixer', writer='impl',
+            same = self.review('final', mode='light', number=4, role='fixer', legacy_writer=implementer,
                                inputs=snapshot(self.test_file, rerun))
             self.gate(same)
             self.factory('run', 'route', self.record, '--mode', 'light', '--test-correction', '--reason', 'Bad assertion')
             flags.update(test_correction=True, superseded_rounds=[dict(path=same['path'], binding=same['binding'])])
         else:
-            self.review('final', mode='light', number=4, role='fixer', writer='test-fixer',
+            self.review('final', mode='light', number=4, role='fixer',
                         inputs=snapshot(weak, self.final[1]), violation='invalid_gate')
         fixed = self.retain('fixed.py', 'assert summary([]) == 0 and summary([1]) == 1\n')
         log = self.retain('fixed.log', 'Clean setup; expected baseline RED; candidate GREEN')
-        final = self.review('final', mode='light', number=5, role='fixer', writer='independent-fixer',
+        final = self.review('final', mode='light', number=5, role='fixer',
                             reserve=True, inputs=snapshot(fixed, log))
         self.gate(final)
         self.factory('run', 'resume-check', self.record)
@@ -88,14 +90,16 @@ class ClosureCorrections(ClosureReviews):
         ticket, _ = self.tracked('Delivery', 'DEM-T-002')
         route = ('run', 'route', self.record, '--mode', 'light', '--predecessor', 'present', '--reason', 'Check empty count')
         self.factory(*route)
-        first = self.review('final', mode='light', writer='impl', reserve=True,
+        first = self.review('final', mode='light', reserve=True,
                             verdict='APPROVED' if approved else 'REQUEST_CHANGES',
                             inputs=self.snapshot(self.test_file, self.final[1]))
+        # The implementer keeps the name an earlier release let it choose for each of its sessions (ADR-044).
+        implementer = metadata(self.originals['final', 'ticket'][-1])['writer']
         flags = dict(replay_required=False)
         implementation = self.retain('off-by-one', 'Count includes the header\n')
         if approved:
             off = self.retain('off.log', 'Count incorrect')
-            rejected = self.review('final', mode='light', writer='impl', role='fixer', number=3,
+            rejected = self.review('final', mode='light', role='fixer', number=3, legacy_writer=implementer,
                                    inputs=self.snapshot(self.test_file, off, implementation), verdict='REQUEST_CHANGES')
             extra = self.retain('rejected.log', 'Reviewer observed incorrect count')
             self.publish(Path(rejected['path']), 'independent', extra, attempt=2, verdict='REQUEST_CHANGES')
@@ -107,8 +111,9 @@ class ClosureCorrections(ClosureReviews):
             flags.update(test_correction=True, superseded_rounds=[dict(path=first['path'], binding=first['binding'])])
             producer = self.factory('round', 'create', self.record, 'final', '7', '--mode', 'light',
                                     '--decision', 'Repair test', '--binding', first['binding'])['round']
-            self.factory('dispatch', 'prepare', producer, 'fixer', '--writer', 'impl', '--assignment', 'wrong',
-                         '--attempt', '1', '--body', self.root / 'body.md', status=1, violation='review_independence')
+            wrong = ('dispatch', 'prepare', producer, 'fixer', '--assignment', 'wrong', '--attempt', '1',
+                     '--body', self.root / 'body.md')
+            self.prepare_named(wrong, implementer, status=1, violation='review_independence')
         fixed = self.retain('empty.py', 'assert summary([]) == 0 and summary([1]) == 1\n')
         baseline = self.retain('red.log', f'{self.base}: setup passed, empty count missing\n')
         if approved:
@@ -116,27 +121,27 @@ class ClosureCorrections(ClosureReviews):
             pre_fix = self.retain('old-assertion.log', 'Old assertion setup passed')
             for number, stale in enumerate((off, pre_fix, copied), 5):
                 # Stale evidence is refused before a review is spent on it.
-                self.review('final', mode='light', writer=f'fixer-{number}', role='fixer', number=number,
+                self.review('final', mode='light', role='fixer', number=number,
                             inputs=self.snapshot(fixed, stale, implementation), violation='review_preflight')
                 self.done(ticket, 1)
             # A later, genuine GREEN cannot make the rejected fixer's old baseline fresh.
             rerun = self.retain('new-green.log', 'Current implementation passed setup and behavior')
             candidate, _ = self.snapshot(fixed, rerun)
             candidate.update(proof=self.baseline_proof(copied), evidence=[copied, rerun])
-            self.review('final', mode='light', writer='fixer-8', role='fixer', number=8,
+            self.review('final', mode='light', role='fixer', number=8,
                         inputs=(candidate, rerun), violation='review_preflight')
             self.done(ticket, 1)
-        corrected = self.review('final', mode='light', writer='test-fixer', role='fixer', number=9, reserve=True,
+        corrected = self.review('final', mode='light', role='fixer', number=9, reserve=True,
                                 inputs=self.snapshot(fixed, baseline, implementation), verdict='REQUEST_CHANGES')
         self.gate(corrected, 1)
         wrong = self.retain('wrong.py', 'assert summary([]) >= 0\n')
-        self.review('final', mode='light', writer='impl', role='fixer', number=10,
+        self.review('final', mode='light', role='fixer', number=10, legacy_writer=implementer,
                     inputs=self.snapshot(wrong, self.retain('wrong.log', 'New baseline and GREEN')),
                     violation='review_independence')
         green = self.retain('green.log', 'Setup passed, empty and nonempty counts correct\n')
         inputs, _ = self.snapshot(fixed, green)
         inputs.update(proof=self.baseline_proof(baseline), evidence=[baseline, green])
-        final = self.review('final', mode='light', writer='impl', role='fixer', number=11, reserve=True,
+        final = self.review('final', mode='light', role='fixer', number=11, reserve=True, legacy_writer=implementer,
                             inputs=(inputs, green))
         self.assertNotEqual(corrected['revision'], final['revision'])
         self.gate(final)
@@ -157,7 +162,7 @@ class ClosureCorrections(ClosureReviews):
         rounds = [] if mode == 'light' else [self.review('architecture'), self.review('tests')]
         bad = self.retain('bad.log', 'Header counted as a run')
         old = self.snapshot(self.test_file, bad, self.retain('bad.txt', 'Count includes header'))
-        rejected = self.review(gate, mode=mode, inputs=old, writer='impl', reserve=True, verdict='REQUEST_CHANGES')
+        rejected = self.review(gate, mode=mode, inputs=old, reserve=True, verdict='REQUEST_CHANGES')
         self.gate(rejected, 1)
         historical = self.retain('demo-old.log', 'Rejected summary displayed one')
         self.report(status='BLOCKED', revision=rejected['revision'], evidence=[historical],
@@ -177,14 +182,13 @@ class ClosureCorrections(ClosureReviews):
                                  evidence=verified['path'])])
         recaptured = self.retain('verified-again.log', (self.delivery / verified['path']).read_text())
         copied = self.retain('recaptured.log', (self.delivery / bad['path']).read_text())
-        stale = self.review(gate, mode=mode, inputs=self.snapshot(self.test_file, copied),
-                            writer='impl', role='fixer', number=4)
+        stale = self.review(gate, mode=mode, inputs=self.snapshot(self.test_file, copied), role='fixer', number=4)
         self.gate(stale, 1)
         log = self.retain('new.log', 'Header excluded; setup and empty count passed')
         inputs, _ = self.snapshot(self.test_file, log)
         replay = self.retain('replay.log', 'Corrected summary on demo target: empty run displayed zero')
         inputs['evidence'].extend([bad, copied, historical, check_only, verified, recaptured, replay])
-        final = self.review(gate, mode=mode, inputs=(inputs, log), writer='impl', role='fixer', number=5)
+        final = self.review(gate, mode=mode, inputs=(inputs, log), role='fixer', number=5)
         self.assertNotEqual(rejected['revision'], final['revision'])
         self.gate(final)
         self.factory('run', 'resume-check', self.record)
@@ -204,7 +208,7 @@ class ClosureCorrections(ClosureReviews):
         extra = self.retain('extra.log', 'Additional boundary verified')
         inputs['evidence'].append(extra)
         self.report(status='BLOCKED', revision=final['revision'], checks=checks, evidence=[log, replay])
-        same = self.review(gate, mode=mode, inputs=(inputs, extra), writer='impl', role='fixer', number=6)
+        same = self.review(gate, mode=mode, inputs=(inputs, extra), role='fixer', number=6)
         self.assertEqual(same['revision'], final['revision'])
         self.check(mode, [*rounds, same], revision=same['revision'], checks=checks)
         self.done(ticket, 0)

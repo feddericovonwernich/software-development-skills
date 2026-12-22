@@ -8,6 +8,7 @@ import { context, trace } from '@opentelemetry/api';
 import { TracerProvider } from '@opentelemetry/sdk-trace';
 import factory from '../index';
 import { installExecutionGuard } from './execution';
+import { unheldName } from './launch-fixture.test';
 import { architectureReviewerA, architectureReviewerB, retryUpgradeModel as upgrades } from '../../../../resources/factory-models.json';
 
 // The upgrade target of an OMP lane: the shipped map names one per harness (ADR-034).
@@ -47,8 +48,9 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   data('run', 'init', run, ticket);
   const production = ['--mode', 'full', '--decision', 'Does the change satisfy AC1?', '--binding', 'a'.repeat(64)];
   const round_record = data('round', 'create', record, 'architecture', '1', ...production).round;
-  const { dispatch, outcome } = data('dispatch', 'prepare', round_record, 'author', '--assignment', 'code-author',
-    '--attempt', '1', '--writer', 'implementer', '--body', instructions, '--prerequisite', 'compile');
+  const { dispatch, outcome, writer } = data('dispatch', 'prepare', round_record, 'author', '--assignment', 'code-author',
+    '--attempt', '1', '--body', instructions, '--prerequisite', 'compile');
+  expect(writer).toBe('dem-t-001-arch-author-1');
 
   Object.assign(process.env, { HERDR_ENV: '1', HERDR_WORKSPACE_ID: 'w7', SOFTWARE_FACTORY_RUN_ID: run,
     SOFTWARE_FACTORY_TICKET_ID: ticket, SOFTWARE_FACTORY_DELIVERY_RECORD: record });
@@ -66,11 +68,12 @@ test('herdr_spawn checks structured identity and round before reserving a worker
       undefined, undefined, { cwd }));
 
   const stale = data('dispatch', 'prepare', round_record, 'fixer', '--assignment', 'obsolete',
-    '--attempt', '1', '--writer', 'fixer', '--body', instructions, '--prerequisite', 'repair');
+    '--attempt', '1', '--body', instructions, '--prerequisite', 'repair');
   const held = data('dispatch', 'prepare', round_record, 'verifier', '--assignment', 'r2',
-    '--attempt', '2', '--writer', 'second', '--body', instructions, '--prerequisite', 'check');
+    '--attempt', '2', '--body', instructions, '--prerequisite', 'check');
   data('retry', 'record', record, 'check', '--assignment', 'r2', '--attempt', '2', '--disposition', 'unknown');
   const external: string[][] = [];
+  const asked: string[] = [];
   let session = '';
   const spawn = Bun.spawn;
   spyOn(Bun, 'spawn').mockImplementation(((args: string[], options: Bun.SpawnOptions) => {
@@ -83,6 +86,11 @@ test('herdr_spawn checks structured identity and round before reserving a worker
       return { stdout: JSON.stringify({ ok: true, data: { pane, status: 'idle', agent } }), stderr: '', exited: Promise.resolve(0) };
     }
     if (args[0] === cli || (args[0] === 'python3' && [cli, layout].includes(args[1]))) return spawn(args, options);
+    const free = unheldName(args);
+    if (free) {
+      asked.push(args[3]!);
+      return free;
+    }
     external.push(args);
     if (args[0] !== 'herdr') throw new Error('Unexpected external operation');
     const cmd = args.slice(1, 3).join(' ');
@@ -94,9 +102,9 @@ test('herdr_spawn checks structured identity and round before reserving a worker
     const result = cmd === 'tab list' ? { tabs: [] } : cmd === 'tab create' ? { root_pane: { pane_id: 'w7:p2' } } : {};
     return { stdout: JSON.stringify({ result }), stderr: '', exited: Promise.resolve(0) };
   }) as typeof Bun.spawn);
-  const identity = { name: 'implementer', assignment_id: 'code-author', gate: 'architecture', round: '1',
+  const identity = { name: writer, assignment_id: 'code-author', gate: 'architecture', round: '1',
     attempt: '1', assignment_role: 'planner' };
-  await expect(execute({ name: 'second', dispatch: held.dispatch, round_record })).rejects.toThrow('retry_held');
+  await expect(execute({ name: held.writer, dispatch: held.dispatch, round_record })).rejects.toThrow('retry_held');
   expect(existsSync(`${held.dispatch}.launch.json`)).toBe(false);
   await expect(execute({ ...identity, round_record, assignment_id: 'another-author' })).rejects.toThrow();
   await expect(execute({ ...identity, round_record: record })).rejects.toThrow();
@@ -106,6 +114,7 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   expect(existsSync(`${dispatch}.launch.json`)).toBe(false);
   expect(external).toEqual([]);
   await execute({ ...identity, round_record, role: 'planning' });
+  expect(asked.at(-1)).toBe(writer);
   const launched = external.length;
   const claim = JSON.parse(readFileSync(`${dispatch}.launch.json`, 'utf8'));
   const execution = { SOFTWARE_FACTORY_EXECUTION_ID: claim.execution_id, SOFTWARE_FACTORY_EXECUTION_GENERATION: '1',
@@ -114,10 +123,10 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   for (const [key, value] of Object.entries(execution)) expect(creation).toContain(`${key}=${value}`);
   const otherRound = data('round', 'create', record, 'architecture', '2', ...production).round;
   const competing = data('dispatch', 'prepare', otherRound, 'author', '--assignment', 'duplicate',
-    '--attempt', '1', '--writer', 'other', '--body', instructions, '--prerequisite', 'compile');
-  await expect(execute({ name: 'fixer', dispatch: stale.dispatch, round_record })).rejects.toThrow('dispatch_stale');
+    '--attempt', '1', '--body', instructions, '--prerequisite', 'compile');
+  await expect(execute({ name: stale.writer, dispatch: stale.dispatch, round_record })).rejects.toThrow('dispatch_stale');
   expect(existsSync(`${stale.dispatch}.launch.json`)).toBe(false);
-  await expect(execute({ name: 'other', dispatch: competing.dispatch, round_record: otherRound })).rejects.toThrow('execution_held');
+  await expect(execute({ name: competing.writer, dispatch: competing.dispatch, round_record: otherRound })).rejects.toThrow('execution_held');
   expect(external.length).toBe(launched);
   expect(existsSync(`${competing.dispatch}.launch.json`)).toBe(false);
   for (const attempt of [stale, competing, held]) {
@@ -136,7 +145,7 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   const parent = { ...process.env };
   try {
     Object.assign(process.env, { ...execution, SOFTWARE_FACTORY_COMPONENT: 'worker', SOFTWARE_FACTORY_DISPATCH: dispatch,
-      SOFTWARE_FACTORY_WORKER_NAME: 'implementer', SOFTWARE_FACTORY_ASSIGNMENT_ID: 'code-author',
+      SOFTWARE_FACTORY_WORKER_NAME: writer, SOFTWARE_FACTORY_ASSIGNMENT_ID: 'code-author',
       SOFTWARE_FACTORY_ASSIGNMENT_ROLE: 'planner', SOFTWARE_FACTORY_ATTEMPT: '1',
       SOFTWARE_FACTORY_TRACEPARENT: '00-1234567890abcdef1234567890abcdef-1234567890abcdef-01' });
     const assigned = new Map<string, Tool>();
@@ -184,7 +193,7 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   }
   const { sha256, outcome: validated } = data('handoff', 'validate', round_record, 'code-author', '1');
   expect(validated.evidence).toEqual([design]);
-  data('handoff', 'accept', round_record, 'code-author', '1', '--writer', 'implementer', '--digest', sha256);
+  data('handoff', 'accept', round_record, 'code-author', '1', '--writer', writer, '--digest', sha256);
   const manifest = join(dirname(record), 'design.json');
   writeFileSync(manifest, JSON.stringify({ requirements: [requirement], artifact: [design], technical_artifact: design.path,
     evidence: [], producers: [{ path, sha256 }] }));
@@ -202,13 +211,18 @@ test('herdr_spawn checks structured identity and round before reserving a worker
     '--model', retryUpgradeModel, '--prior-model', architectureReviewerB, '--seat', 'architectureReviewerB', '--authorizer',
     'owner', '--policy', 'approved', '--reason', 'Two inconclusive reviews', '--expected', 'Identify the missing criterion');
   const reviewer = data('dispatch', 'prepare', review.round, 'fresh-b', '--assignment', 'code-b',
-    '--attempt', '1', '--writer', 'reviewer-b', '--body', instructions, '--prerequisite', 'review');
-  const seat = { round_record: review.round, name: 'reviewer-b', dispatch: reviewer.dispatch };
+    '--attempt', '1', '--body', instructions, '--prerequisite', 'review');
+  expect(reviewer.writer).toBe('dem-t-001-arch-b-1');
+  // The factory named the session when it prepared the dispatch: the launch takes that name, and refuses another.
+  const seat = { round_record: review.round, dispatch: reviewer.dispatch };
+  await expect(execute({ ...seat, name: 'chosen' })).rejects.toThrow('conflicts with name');
   await expect(execute({ ...seat, review_pair_id: 'b'.repeat(64) })).rejects.toThrow('generated review pair');
   expect(existsSync(`${reviewer.dispatch}.launch.json`)).toBe(false);
   const packet = data('dispatch', 'inspect', reviewer.dispatch);
   await execute(seat);
+  expect(asked.at(-1)).toBe(reviewer.writer);
   const environment = external.flat();
+  expect(environment).toContain(`SOFTWARE_FACTORY_WORKER_NAME=${reviewer.writer}`);
   expect(environment).toContain(`SOFTWARE_FACTORY_AUDIT_MANIFEST=${packet.audit_manifest}`);
   expect(environment).toContain(`SOFTWARE_FACTORY_AUDIT_SHA256=${packet.audit_sha256}`);
   const commands = external.filter(args => args[2] === 'run');
@@ -228,14 +242,15 @@ test('herdr_spawn checks structured identity and round before reserving a worker
     '--model', upgrades.claude, '--prior-model', architectureReviewerA.model, '--seat', 'architectureReviewerA',
     '--authorizer', 'owner', '--policy', 'approved', '--reason', 'Two inconclusive reviews', '--expected', 'Name the gap');
   const contextual = data('dispatch', 'prepare', review.round, 'contextual-a', '--assignment', 'code-a',
-    '--attempt', '1', '--writer', 'reviewer-a', '--body', instructions, '--prerequisite', 'review-a');
+    '--attempt', '1', '--body', instructions, '--prerequisite', 'review-a');
+  expect(contextual.writer).toBe('dem-t-001-arch-a-1');
   const resume = tools.get('herdr_review_continue')!;
   const intent = { dispatch: contextual.dispatch };
-  await expect(execute({ ...intent, round_record: review.round, name: 'reviewer-a' })).rejects.toThrow('herdr_review_continue');
+  await expect(execute({ ...intent, round_record: review.round, name: contextual.writer })).rejects.toThrow('herdr_review_continue');
   expect(existsSync(`${contextual.dispatch}.launch.json`)).toBe(false);
   for (const key of ['restart_from', 'restart_approval', 'preceding_verdict_digest']) {
     expect(() => resume.parameters.parse({ ...intent, [key]: 'forged' })).toThrow();
-    expect(() => tool.parameters.parse({ ...intent, name: 'reviewer-a', [key]: 'forged' })).toThrow();
+    expect(() => tool.parameters.parse({ ...intent, name: contextual.writer, [key]: 'forged' })).toThrow();
   }
   expect(data('dispatch', 'inspect', contextual.dispatch)).toMatchObject({ harness: 'claude', model: upgrades.claude });
   const launch = context.with(trace.setSpan(context.active(), span), () =>

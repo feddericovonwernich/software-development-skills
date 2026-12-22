@@ -29,16 +29,15 @@ class HistoricalNoProgressTest(RetainedFixture):
 
     def stall(self, number, *settlement):
         """An ordinary author that changed nothing, recorded NO_PROGRESS and settled as a stall."""
-        assignment, writer = f'implement-{number}', f'author-{number}'
+        assignment = f'implement-{number}'
         prepared = self.call('dispatch', 'prepare', self.f.round, 'author', '--prerequisite', PREREQUISITE,
-                             '--assignment', assignment, '--attempt', str(number), '--writer', writer,
-                             '--body', self.body)
+                             '--assignment', assignment, '--attempt', str(number), '--body', self.body)
         self.call('dispatch', 'reserve', prepared['dispatch'], '--digest', prepared['sha256'])
         self.log.write_text(f'Attempt {number}: the approved test already passes; nothing to change.\n')
         self.call('assignment', 'block', prepared['dispatch'], '--body', self.body, '--disposition', 'NO_PROGRESS',
                   '--evidence', self.log)
         original = Path(prepared['outcome'])
-        self.call('handoff', 'accept', self.f.round, assignment, str(number), '--writer', writer,
+        self.call('handoff', 'accept', self.f.round, assignment, str(number), '--writer', prepared['writer'],
                   '--digest', digest(original))
         self.assertEqual((metadata(original)['disposition'], metadata(original)['progress']['changed_paths']),
                          ('NO_PROGRESS', {}))

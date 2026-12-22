@@ -5,7 +5,6 @@ from ....core import Failure, component
 from .blocked_status import paired
 
 
-ORCHESTRATOR_NAME = re.compile(r'[a-z][a-z0-9_-]{0,31}')
 TICKET_DISPATCH = re.compile(r'ticket-dispatch(?:-([0-9]{2,}))?\.md')
 
 
@@ -49,12 +48,6 @@ def launch_claim(data, expected=None):
     return bool(data.keys() - expected.keys() - {'feedback', 'execution_id', 'generation'}) or any(
         data.get(k) != v or type(data[k]) is not type(v) for k, v in expected.items()
         if k not in ('assignment', 'attempt', 'dispatch_sha256', 'feedback') or k in data)
-
-
-def require_orchestrator_name(name):
-    """Refuse a ticket orchestrator that is not a valid Herdr name."""
-    if not ORCHESTRATOR_NAME.fullmatch(name):
-        raise Failure('dispatch_identity', 'Expected a valid Herdr orchestrator name')
 
 
 def require_markdown(body, message, code='invalid_body'):
@@ -134,6 +127,15 @@ def recorded_ownership(brief):
     if not history:
         return [{'owner': brief['owner'], 'after_reports': 0}], True
     return history, False
+
+
+def recorded_owners(brief):
+    """Every owner the brief records, its original one first; Failure('invalid_brief') for a malformed entry."""
+    history, _ = recorded_ownership(brief)
+    owners = [brief['owner'], *(entry.get('owner') if isinstance(entry, dict) else None for entry in history)]
+    if any(not isinstance(owner, str) or not owner.strip() for owner in owners):
+        raise Failure('invalid_brief', 'Invalid ownership or report history')
+    return owners
 
 
 def ownership_step(entry, attempt, boundary, reports, factory_run):

@@ -104,7 +104,7 @@ def _verification_row(prerequisite, verify):
     else:
         action = 'verify_retained'
         command = ['dispatch', 'prepare', 'ROUND', 'author', '--prerequisite', prerequisite, '--assignment',
-                   'ASSIGNMENT', '--attempt', 'N', '--writer', 'WRITER', '--body', 'BODY', '--verify-retained',
+                   'ASSIGNMENT', '--attempt', 'N', '--body', 'BODY', '--verify-retained',
                    '--check', 'FILE']
     return dict(kind='objective', target=prerequisite, action=action, actor='coordinator', canBlock=False,
                 reason=f"Objective {prerequisite} can verify the retained candidate {verify['revision']}: "

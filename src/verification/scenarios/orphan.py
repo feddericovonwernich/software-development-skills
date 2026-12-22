@@ -152,11 +152,10 @@ def seed(run, manifest, build):
     factory(plan, 'schedule', 'acquire')
     try:
         journal = factory(plan, 'journal', 'init', '--body', body)['factory_run']
-        factory(plan, 'assignment', 'prepare-ticket', SLUG, ticket['id'], '--manifest', selection,
-                '--writer', 'csv-planning', '--orchestrator', 'csv-delivery', '--branch', branch,
-                '--base', head, '--body', body, save=prepared)
+        owner = factory(plan, 'assignment', 'prepare-ticket', SLUG, ticket['id'], '--manifest', selection,
+                        '--branch', branch, '--base', head, '--body', body, save=prepared)['orchestrator']
         factory(plan, 'journal', 'pin', prepared)
-        factory(worktree, 'run', 'init', old, ticket['id'], '--factory-run', journal, '--owner', 'csv-delivery')
+        factory(worktree, 'run', 'init', old, ticket['id'], '--factory-run', journal, '--owner', owner)
     finally:
         factory(plan, 'schedule', 'release')
     # A customer-supplied working edit, not a worker outcome, commitment or approval.

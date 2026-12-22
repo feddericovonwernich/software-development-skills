@@ -10,7 +10,8 @@ import { workerPrompt } from './retirement';
 import { recordLaunchHost } from './continuity';
 import { executionCommand, reservedExecution, type Execution } from './execution';
 import type { Host, ToolContext } from './host';
-import { closeUnsubmitted, idleHost, locate, nonDefault, ownHarness, promptAgent, promptLegacy, reserveWorkerPane, startAgent } from './runtime';
+import { closeUnsubmitted, idleHost, locate, nonDefault, ownHarness, promptAgent, promptLegacy, requireUnusedName, reserveWorkerPane,
+  startAgent } from './runtime';
 import { components, expectedReviewModes, laneFor, launchClaim, roles } from './vocabulary';
 import { assignmentEnv, assignmentFields, checkModel, detail, harnessEnv, launchEnv, layout, modelArg, modelId, observeLaunch, prompt,
   quote, reviewPath, ticketCommand, wrapper } from './launch';
@@ -106,7 +107,7 @@ export function installWorkerSpawn(host: Host) {
   });
 
   const workerParameters = z.object({
-    name: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),
+    name: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/).optional(),
     dispatch: z.string().min(1),
     round_record: z.string().regex(reviewPath).optional(),
     model: z.string().regex(modelId).optional(),
@@ -164,6 +165,10 @@ export function installWorkerSpawn(host: Host) {
         throw new Error('Only a reviewer assignment names a review mode');
       }
     }
+    // A structured dispatch records the session's name, from the factory (ADR-044); only an unstructured one takes the
+    // caller's.
+    const name = params.name;
+    if (!name) throw new Error('Name the session of an unstructured dispatch; a structured one runs under the name it records');
     if (!params.round_record && params.model !== undefined) {
       // An unstructured attempt has no retry reservation to verify: it runs its seat's configured model, checked
       // before the attempt is claimed (ADR-034).
@@ -181,13 +186,13 @@ export function installWorkerSpawn(host: Host) {
     }
     if (contextual && (!dispatchDigest || params.role !== 'review' || !params.review_scope || !params.verdict ||
         !params.review_pair_id || !params.review_binding_id)) throw new Error('Incomplete contextual review dispatch');
-    const decision = contextual ? reviewDecision(await ticketCommand(ctx.cwd, 'review', 'resolve', dispatch), params.name) : undefined;
+    const decision = contextual ? reviewDecision(await ticketCommand(ctx.cwd, 'review', 'resolve', dispatch), name) : undefined;
     const fields = Object.fromEntries(assignmentFields.flatMap(key => params[key] ? [[key, key === 'round' || key === 'attempt' ? Number(params[key]) : params[key]]] : []));
     const ticket = process.env.SOFTWARE_FACTORY_TICKET_ID;
     if (ticket) fields['ticket.id'] = ticket;
     let execution: Execution | undefined;
     const claim = async () => {
-      if (!dispatchDigest) return reserveAttempt(expected, params.name, params.assignment_id);
+      if (!dispatchDigest) return reserveAttempt(expected, name, params.assignment_id);
       await inspectDispatch(ctx.cwd, dispatch, dispatchDigest, decision?.token);
       execution = reservedExecution(dispatch);
     };
@@ -206,15 +211,16 @@ export function installWorkerSpawn(host: Host) {
         try {
           await promptAgent(ctx.cwd, pane, session, reviewPrompt(retained.assignment), { pane, path }, recorded);
         } catch (error) {
-          throw new Error(`Contextual reviewer ${params.name}: ${detail(error)}; inspect before retrying`);
+          throw new Error(`Contextual reviewer ${name}: ${detail(error)}; inspect before retrying`);
         }
-        return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, pane, host_session_id: session,
+        return { content: [{ type: 'text', text: JSON.stringify({ name, pane, host_session_id: session,
           review_series_id: retained.assignment.series, review_pair_id: params.review_pair_id, review_reservation: retained.path }) }] };
       }
+      await requireUnusedName(name);
       const session = randomUUID();
       const command = `exec ${quote(wrapper)}${modelArg(params.model)} ${quote(`--session-id=${session}`)}`;
       const state = process.env.XDG_STATE_HOME || `${process.env.HOME}/.local/state`;
-      const env = ['--env', `XDG_STATE_HOME=${state}`, '--env', `SOFTWARE_FACTORY_RUN_ID=${process.env.SOFTWARE_FACTORY_RUN_ID}`, '--env', `SOFTWARE_FACTORY_TRACEPARENT=${traceparent}`, '--env', `SOFTWARE_FACTORY_WORKER_NAME=${params.name}`];
+      const env = ['--env', `XDG_STATE_HOME=${state}`, '--env', `SOFTWARE_FACTORY_RUN_ID=${process.env.SOFTWARE_FACTORY_RUN_ID}`, '--env', `SOFTWARE_FACTORY_TRACEPARENT=${traceparent}`, '--env', `SOFTWARE_FACTORY_WORKER_NAME=${name}`];
       if (ticket) env.push('--env', `SOFTWARE_FACTORY_TICKET_ID=${ticket}`);
       for (const value of assignmentEnv(params, components.worker)) env.push('--env', value);
       if (dispatchDigest) env.push('--env', `SOFTWARE_FACTORY_DISPATCH=${dispatch}`, '--env', harnessEnv(harness));
@@ -242,11 +248,11 @@ export function installWorkerSpawn(host: Host) {
         }
         return env;
       });
-      const target = { name: params.name, pane, session, workspace };
+      const target = { name, pane, session, workspace };
       let promptAttempted = false;
       let closeOnFailure = !execution;
       try {
-        const agent = await startAgent(ctx.cwd, pane, params.name, command, execution ? session : undefined, lane);
+        const agent = await startAgent(ctx.cwd, pane, name, command, execution ? session : undefined, lane);
         if (execution) recordLaunchHost(dispatch, agent.pane_id, agent.workspace_id, agent, session, lane);
         let sessionFile: string | undefined;
         if (review) {
@@ -262,8 +268,8 @@ export function installWorkerSpawn(host: Host) {
           dispatchDigest ? workerPrompt(dispatch, params.assignment_role === roles.reviewer) : prompt(dispatch);
         const routed = execution
           ? await promptAgent(ctx.cwd, pane, session, message, review ? { pane, path: sessionFile } : undefined, lane) : undefined;
-        if (!execution) await promptLegacy(params.name, pane, message);
-        return { content: [{ type: 'text', text: JSON.stringify({ name: params.name, pane: routed?.pane_id ?? pane,
+        if (!execution) await promptLegacy(name, message);
+        return { content: [{ type: 'text', text: JSON.stringify({ name, pane: routed?.pane_id ?? pane,
           ...(params.review_pair_id ? { review_pair_id: params.review_pair_id } : {}),
           ...(review ? { host_session_id: session, review_series_id: review.assignment.series, review_reservation: review.path } : {}) }) }] };
       } catch (error) {
@@ -273,7 +279,7 @@ export function installWorkerSpawn(host: Host) {
             if (review) recordReviewNotSubmitted(review, target);
           } catch { /* Without confirmed closure keep writer availability unknown. */ }
         }
-        throw new Error(`Worker ${params.name} in pane ${pane}: ${detail(error)}${promptAttempted || execution ? '; inspect before retrying' : ''}`);
+        throw new Error(`Worker ${name} in pane ${pane}: ${detail(error)}${promptAttempted || execution ? '; inspect before retrying' : ''}`);
       }
     });
   }
@@ -281,7 +287,7 @@ export function installWorkerSpawn(host: Host) {
   host.registerTool({
     name: 'herdr_spawn',
     label: 'Start traced Herdr worker',
-    description: 'Start a traced worker for an attempt in the pinned ticket delivery worktree. For contextual Reviewer A use herdr_review_continue with just the dispatch.',
+    description: 'Start a traced worker for an attempt in the pinned ticket delivery worktree. A structured dispatch runs under the name the factory recorded in it: omit name. For contextual Reviewer A use herdr_review_continue with just the dispatch.',
     parameters: workerParameters,
     execute(params, ctx) { return launchWorker(params, ctx); },
   });

@@ -7,11 +7,10 @@ from types import SimpleNamespace
 from . import execution
 from .._layout import layout
 from ..core import Failure, component, result
-from ..delivery.assignment import require_accepted_digest
+from ..delivery.assignment import factory_writer, owner_name, require_accepted_digest
 from ..delivery.gate import read_round
 from ..delivery.ticket import (
-    blocked_reconciliation, require_distinct_replacement, require_orchestrator_name, require_reconciled_ticket,
-    ticket_claim,
+    blocked_reconciliation, require_distinct_replacement, require_reconciled_ticket, ticket_claim,
 )
 from .handoff import validate_one
 from .run import resume_check
@@ -83,7 +82,6 @@ def prepare_ticket(args):
     factory_run = str(schedule.require_owner(args.root))
     run = component(os.environ.get('SOFTWARE_FACTORY_RUN_ID'))
     paths = layout('factory', run, args.ticket, factory_run)
-    require_orchestrator_name(args.orchestrator)
     readiness = ticket.validate(SimpleNamespace(root=args.root, slug=args.slug, id=args.ticket, allow_pi=args.allow_pi))
     if readiness['violations']:
         return readiness
@@ -94,8 +92,14 @@ def prepare_ticket(args):
     body = _read_body(args.body)
     if not body.strip():
         raise Failure('invalid_source', 'Describe the approved scope, authority and required proof')
-    fields = dict(run=run, ticket=args.ticket, attempt=1, assignment=f'{args.orchestrator}-01',
-                  writer=args.writer, orchestrator=args.orchestrator, factory_run=factory_run,
+    from ._session_names import published_ticket
+    # An interrupted preparation, perhaps by an earlier release, is published again under the names it recorded.
+    # Otherwise the factory names the owner and writes as the project's coordinator (ADR-044).
+    names = published_ticket(Path(paths['dispatch']))
+    if not names:
+        owner = owner_name(args.ticket, 1)
+        names = dict(orchestrator=owner, assignment=owner, writer=factory_writer(args.ticket))
+    fields = dict(run=run, ticket=args.ticket, attempt=1, **names, factory_run=factory_run,
                   record=paths['record'], outcome=paths['outcome'], repository=args.repository or str(args.root),
                   branch=args.branch, base=args.base)
     from .recovery import require_access
@@ -121,7 +125,6 @@ def _prepare_replacement(args):
 
     prior = blocked_reconciliation(_read_json(args.reconciliation))
     body = _handoff_body(args.body)
-    require_orchestrator_name(args.orchestrator)
 
     with schedule._ownership(args.root) as (owner, _, _):
         run, factory_run = owner['run'], owner['factory_run']
@@ -130,22 +133,26 @@ def _prepare_replacement(args):
         require_reconciled_ticket(prior, run, args.ticket, paths['record'])
         dispatch = Path(paths['dispatch'])
         with locked(dispatch.parent), locked(Path(opened['delivery_root'])):
+            from ._session_names import replacement_owner
+            dispatches = _dispatches(factory_run, run, args.ticket)
+            # ADR-044: each attempt's owner is a new, named session; an interrupted preparation keeps its names.
+            owner = replacement_owner(opened, args.ticket, attempt, dispatches)
+            assignment = next((row[3] for row in dispatches if row[0] == attempt), owner)
             for path in (Path(str(dispatch) + '.launch.json'), Path(paths['outcome'])):
                 if path.is_symlink() or path.exists():
                     raise Failure('launch_conflict', 'Replacement already claimed or settled; reconcile it')
-            retry = dict(attempt=attempt, orchestrator=args.orchestrator) if dispatch.exists() else None
+            retry = dict(attempt=attempt, orchestrator=owner) if dispatch.exists() else None
             resume = (paths['record'], str(prior['attempt']), prior['dispatch_sha256'], prior['outcome_sha256'])
             selection = schedule.check(SimpleNamespace(root=args.root, manifest=args.manifest, ticket=[args.ticket],
                                                        resume_blocked=[resume], replacement=retry, reconciliation=prior))
             if not selection['ok']:
                 return selection
             previous = selection['data']['resumed'][args.ticket]
-            assignment = f'{args.orchestrator}-{attempt:02}'
-            require_distinct_replacement(args.orchestrator, previous, assignment, attempt,
+            require_distinct_replacement(owner, previous, assignment, attempt,
                                          lambda: _dispatches(factory_run, run, args.ticket))
             fields = {key: previous[key] for key in ('run', 'ticket', 'factory_run', 'record', 'writer',
                                                      'repository', 'branch', 'base')}
-            fields.update(attempt=attempt, assignment=assignment, orchestrator=args.orchestrator,
+            fields.update(attempt=attempt, assignment=assignment, orchestrator=owner,
                           outcome=paths['outcome'], resume_outcome_sha256=prior['outcome_sha256'])
             from .recovery import require_access
             recovery = require_access(args.root, args.ticket, run)
@@ -220,12 +227,12 @@ def register(parser):
     action.add_argument('ticket')
     action.add_argument('--repository')
     action.add_argument('--allow-pi', action='store_true')
-    for field in ('writer', 'orchestrator', 'branch', 'base', 'manifest', 'body'):
+    for field in ('branch', 'base', 'manifest', 'body'):
         action.add_argument('--' + field, required=True)
     action.set_defaults(handler=prepare_ticket)
     action = actions.add_parser('prepare-replacement')
     action.add_argument('ticket')
-    for field in ('reconciliation', 'manifest', 'orchestrator', 'body'):
+    for field in ('reconciliation', 'manifest', 'body'):
         action.add_argument('--' + field, required=True)
     action.set_defaults(handler=_prepare_replacement)
     for name in ('inspect-ticket', 'reserve-ticket'):

@@ -17,7 +17,7 @@ class RuntimeTest(StructuredHerdr, HandoffFixture):
         body = self.root / 'work.md'
         body.write_text('Count records')
         work = self.factory('dispatch', 'prepare', self.round, 'author', '--assignment', 'count', '--attempt', '1',
-                            '--writer', 'counter', '--body', body)
+                            '--body', body)
         self.dispatch = work['dispatch']
         self.reserve = ('dispatch', 'reserve', self.dispatch, '--digest', work['sha256'])
         self.factory(*self.reserve)

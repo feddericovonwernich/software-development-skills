@@ -49,7 +49,7 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
         owner['agent_session'].update(kind='path', value=str(f.session))
         self.coordinators = [owner, agent('w2:p1', 'ticket-session', 'original', 'done', self.root)]
         self.observe(*self.coordinators)
-        opened = self.factory('run', 'init', f.run_id, f.ticket, '--factory-run', f.factory, '--owner', 'original')
+        opened = self.factory('run', 'init', f.run_id, f.ticket, '--factory-run', f.factory, '--owner', f.orchestrator)
         self.delivery = Path(opened['delivery_root'])
         self.factory('run', 'route', self.record, '--mode', 'full', '--predecessor', 'present', '--reason', 'Review design')
         self._transition('In Progress', '--preflight')
@@ -83,7 +83,7 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
             self.inventory = self._approve_history()
             self._handover()
         if offline:
-            self.publish(self.review, 'contextual-a', self.evidence, writer='offline', reserve=True, verdict='REQUEST_CHANGES')
+            self.publish(self.review, 'contextual-a', self.evidence, reserve=True, verdict='REQUEST_CHANGES')
         options = ('--prerequisite', prerequisite) if prerequisite else ()
         for n in range(1, prior_stalls + 1):
             # Stalls recorded before any dispatch under the prerequisite, as an unstructured ledger has them.
@@ -106,7 +106,7 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
                          '--reason', 'Two stalls', '--expected', 'A verdict')
             options = ('--prerequisite', 'review')
         prior = self.factory('dispatch', 'prepare', self.review, 'contextual-a', '--assignment', 'review-first',
-                             '--writer', 'context', '--attempt', '2' if offline else '1', '--body', self.body, *options)
+                             '--attempt', '2' if offline else '1', '--body', self.body, *options)
         dispatch = prior['dispatch']
         first = self.factory('review', 'resolve', dispatch)
         self.assertEqual(first['action'], 'start', first)
@@ -174,11 +174,11 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
         self.factory('handoff', 'accept', self.review, launch['assignment_id'], launch['attempt'],
                      '--writer', launch['name'], '--digest', verdict['sha256'])
 
-    def successor(self, writer='successor', *options, attempt='1', **expected):
+    def successor(self, *options, attempt='1', **expected):
         if not hasattr(self, 'new_review'):
             self._successor_round()
         prepared = self.factory('dispatch', 'prepare', self.new_review, 'contextual-a', '--assignment', 'review-again',
-                                '--writer', writer, '--attempt', attempt, '--body', self.body, *options, **expected)
+                                '--attempt', attempt, '--body', self.body, *options, **expected)
         if not expected:
             self.current = prepared
         return prepared
@@ -212,7 +212,7 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
         if not hasattr(self, 'new_review'):
             self._successor_round()
         return self.factory('dispatch', 'prepare', self.new_review, 'contextual-a', '--assignment', assignment,
-                            '--writer', 'context', '--attempt', str(attempt), '--body', self.body,
+                            '--attempt', str(attempt), '--body', self.body,
                             '--prerequisite', prerequisite, **expected)
 
     def _stalls(self, *names, prerequisite='review'):
@@ -268,7 +268,7 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
         receipt = dict(json.loads(self.host.read_bytes()), assignment=assignment, turn='another-turn',
                        hostDigest=digest(self.host), reservationDigest=digest(path), verdictDigest=verdict['sha256'])
         (path.parent / f'review-again.{attempt}.settled.json').write_bytes(_native(receipt))
-        self.factory('handoff', 'accept', self.new_review, 'review-again', str(attempt), '--writer', 'context',
+        self.factory('handoff', 'accept', self.new_review, 'review-again', str(attempt), '--writer', launch['name'],
                      '--digest', verdict['sha256'])
 
     def _blocked(self):
@@ -302,8 +302,8 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
         item = dict(f.item, status='Blocked', queue=None, confirmed=True, planning_verified=True)
         f.manifest.write_bytes(_native(dict(limit=1, tickets=[item], holds=[])))
         prepared = f.save(f.prepared, 'assignment', 'prepare-replacement', f.ticket, '--reconciliation', saved,
-                          '--manifest', f.manifest, '--orchestrator', 'second', '--body', f.body)
+                          '--manifest', f.manifest, '--body', f.body)
         f.cli(*f.pin)
-        self.factory('run', 'handover', self.record, '--attempt', '2', '--owner', 'second',
+        self.factory('run', 'handover', self.record, '--attempt', '2', '--owner', prepared['orchestrator'],
                      '--dispatch-sha256', prepared['sha256'], '--reserve')
         self._transition('In Progress', '--preflight')

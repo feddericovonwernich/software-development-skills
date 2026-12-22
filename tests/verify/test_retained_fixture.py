@@ -49,12 +49,12 @@ class RetainedFixtureTest(unittest.TestCase):
             legacy.originals(pin)
             work.cli('schedule', 'acquire')
             try:
-                work.handover('second')
+                work.handover()
                 ledger = work.produce('code', 'slice-02')
                 if broken:
                     with self.assertRaisesRegex(ValueError, 'no_retained_candidate'):
                         work.work('dispatch', 'prepare', ledger, 'author', '--prerequisite', pin['prerequisite'],
-                                  '--assignment', 'verify-1', '--writer', 'verifier', '--attempt', '1',
+                                  '--assignment', 'verify-1', '--attempt', '1',
                                   '--body', work.scope, *self.check(work))
                     return
 

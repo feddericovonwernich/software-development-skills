@@ -30,7 +30,7 @@ class ExecutionFixture(unittest.TestCase):
         self.body = f.delivery / 'instructions.md'
         self.body.write_text('Report the missing implementation input.\n')
         prepared = self.cli('dispatch', 'prepare', self.round, 'author', '--assignment', 'counts',
-                            '--writer', 'counter', '--attempt', '1', '--body', self.body)
+                            '--attempt', '1', '--body', self.body)
         self.dispatch = prepared['dispatch']
         self.outcome = Path(prepared['outcome'])
         self.reserve = ('dispatch', 'reserve', self.dispatch, '--digest', prepared['sha256'])
@@ -38,7 +38,7 @@ class ExecutionFixture(unittest.TestCase):
         if activate:
             self.launch = self.cli(*self.reserve)
             self.actor = dict(authority(self.launch), SOFTWARE_FACTORY_COMPONENT='worker',
-                              SOFTWARE_FACTORY_ASSIGNMENT_ID='counts', SOFTWARE_FACTORY_WORKER_NAME='counter')
+                              SOFTWARE_FACTORY_ASSIGNMENT_ID='counts', SOFTWARE_FACTORY_WORKER_NAME=self.launch['name'])
             with patch.dict(os.environ, self.actor):
                 self.cli('execution', 'activate', self.dispatch)
 

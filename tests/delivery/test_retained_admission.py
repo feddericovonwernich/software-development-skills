@@ -12,8 +12,7 @@ class SubstituteTest(RetainedFixture):
 
     def ordinary(self, number=1, *options):
         prepared = self.call('dispatch', 'prepare', self.f.round, 'author', '--prerequisite', 'implement-slice-02',
-                             '--assignment', f'implement-{number}', '--attempt', str(number), '--writer',
-                             f'author-{number}', '--body', self.body, '--check', self.check(), *options)
+                             '--assignment', f'implement-{number}', '--attempt', str(number), '--body', self.body, '--check', self.check(), *options)
         self.number, self.assignment, self.writer = str(number), f'implement-{number}', f'author-{number}'
         self.dispatch, self.original, self.prepared = prepared['dispatch'], Path(prepared['outcome']), prepared
         self.reserve()
@@ -51,12 +50,10 @@ class SubstituteTest(RetainedFixture):
         for options, role, round_file in refused:
             with self.subTest(options=options, role=role):
                 found = self.violation('dispatch', 'prepare', round_file, role, '--prerequisite', 'implement-slice-02',
-                                       '--assignment', 'verify-x', '--attempt', '9', '--writer', 'verifier-x',
-                                       '--body', self.body, '--verify-retained', '--check', self.check(), *options)
+                                       '--assignment', 'verify-x', '--attempt', '9', '--body', self.body, '--verify-retained', '--check', self.check(), *options)
                 self.assertIn(found['code'], ('invalid_verification', 'invalid_round'), found)
         found = self.violation('dispatch', 'prepare', self.f.round, 'author', '--prerequisite', 'implement-slice-02',
-                               '--assignment', 'verify-x', '--attempt', '9', '--writer', 'verifier-x',
-                               '--body', self.body, '--verify-retained')
+                               '--assignment', 'verify-x', '--attempt', '9', '--body', self.body, '--verify-retained')
         self.assertEqual(found['code'], 'invalid_verification')
         self.assertFalse(metadata(self.f.round)['assignments'])
 
@@ -68,8 +65,7 @@ class AdmissionTest(RetainedFixture):
         first = Path(self.call('round', 'create', self.f.record, 'code', '5', '--scope', 'slice-01',
                                '--decision', 'Verify slice 01', '--binding', 'a' * 64)['round'])
         found = self.violation('dispatch', 'prepare', first, 'author', '--prerequisite', 'implement-slice-01',
-                               '--assignment', 'verify-1', '--attempt', '1', '--writer', 'verifier-1',
-                               '--body', self.body, '--verify-retained', '--check', self.check())
+                               '--assignment', 'verify-1', '--attempt', '1', '--body', self.body, '--verify-retained', '--check', self.check())
         self.assertEqual(found['code'], 'no_retained_candidate')
 
     def test_drift_before_preparation(self):
@@ -141,7 +137,7 @@ class AdmissionTest(RetainedFixture):
 
     def again(self):
         return self.violation('dispatch', 'prepare', self.f.round, 'author', '--prerequisite', 'implement-slice-02',
-                              '--assignment', 'verify-2', '--attempt', '2', '--writer', 'verifier-2', '--body',
+                              '--assignment', 'verify-2', '--attempt', '2', '--body',
                               self.body, '--verify-retained', '--check', self.check())
 
     def dispose(self, disposition):
@@ -158,6 +154,6 @@ class AdmissionTest(RetainedFixture):
         self.rejected()
         self.dispose('disputed_scope')
         prepared = self.call('dispatch', 'prepare', self.f.round, 'author', '--prerequisite', 'implement-slice-02',
-                             '--assignment', 'verify-2', '--attempt', '2', '--writer', 'verifier-2', '--body',
+                             '--assignment', 'verify-2', '--attempt', '2', '--body',
                              self.body, '--verify-retained', '--check', self.check())
         self.assertEqual(prepared['completion']['kind'], 'verify')

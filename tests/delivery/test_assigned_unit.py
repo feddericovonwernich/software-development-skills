@@ -65,11 +65,10 @@ class AssignedUnitTest(ObjectiveFixture):
 
     def prepared(self, number, *options, role='author'):
         """Prepare through the CLI and return its assignment, as the coordinator receives it."""
-        assignment, writer = f'counts-{number}', f'author-{number}'
+        assignment = f'counts-{number}'
         result = self.call('dispatch', 'prepare', self.f.round, role, '--prerequisite', 'counts',
-                           '--assignment', assignment, '--attempt', str(number), '--writer', writer,
-                           '--body', self.body, *options)
-        self.number, self.assignment, self.writer = str(number), assignment, writer
+                           '--assignment', assignment, '--attempt', str(number), '--body', self.body, *options)
+        self.number, self.assignment, self.writer = str(number), assignment, result['writer']
         self.dispatch, self.original = result['dispatch'], Path(result['outcome'])
         self.completion = result['completion']
         self.call('dispatch', 'reserve', self.dispatch, '--digest', result['sha256'])

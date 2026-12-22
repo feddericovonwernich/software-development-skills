@@ -50,7 +50,7 @@ class ClosureRouteTest(ClosureFixture):
         self.factory(*route, '--checklist')
         final = self.review('final', checklist=True, approve=False)
         self.factory('dispatch', 'prepare', final['path'], 'independent', '--assignment', 'invalid',
-                     '--writer', 'reader', '--attempt', '1', '--body', self.root / 'summary',
+                     '--attempt', '1', '--body', self.root / 'summary',
                      status=1, violation='review_seats')
         self.approve_round(final['path'], self.final[1], reserve=True)
         self.check('checklist', [final], review_mode='full', replay_required=False)
@@ -128,7 +128,7 @@ class ClosureRouteTest(ClosureFixture):
                 self.review('architecture')
             path = self.factory('round', 'create', self.record, gate, '1', '--mode', mode,
                                 '--decision', 'Produce', '--binding', 'a' * 64)['round']
-            prepare = ('dispatch', 'prepare', path, 'author', '--writer', 'worker', '--body', body)
+            prepare = ('dispatch', 'prepare', path, 'author', '--body', body)
             d = self.factory(*prepare, '--assignment', gate, '--attempt', '1')
             self.factory('dispatch', 'inspect', d['dispatch'])
             self.factory('run', 'route', self.record, '--mode', 'full', '--reason', 'New risk', *flags)

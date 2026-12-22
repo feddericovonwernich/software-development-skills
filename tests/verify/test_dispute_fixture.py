@@ -44,14 +44,15 @@ class DisputeFixtureTest(unittest.TestCase):
         cli('schedule', 'acquire')
         prepared = scratch / 'second.json'
         second = cli('assignment', 'prepare-replacement', pin['ticket'], '--reconciliation', scratch / 'reconciled.json',
-                     '--manifest', scratch / 'selection.json', '--orchestrator', 'second', '--body', scratch / 'scope.md',
+                     '--manifest', scratch / 'selection.json', '--body', scratch / 'scope.md',
                      save=prepared)
         cli('journal', 'pin', prepared)
-        launch = delivery.factory(tree, 'run', 'handover', record, '--attempt', '2', '--owner', 'second',
+        launch = delivery.factory(tree, 'run', 'handover', record, '--attempt', '2', '--owner', second['orchestrator'],
                                   '--dispatch-sha256', second['sha256'], '--reserve', env=env)
         actor = dict(env, **authority(launch), SOFTWARE_FACTORY_COMPONENT='ticket_orchestrator',
                      SOFTWARE_FACTORY_TICKET_ID=pin['ticket'], SOFTWARE_FACTORY_DELIVERY_RECORD=record,
-                     SOFTWARE_FACTORY_WORKER_NAME='second', SOFTWARE_FACTORY_ATTEMPT='2', HERDR_PANE_ID='wOffline:pTicket2',
+                     SOFTWARE_FACTORY_WORKER_NAME=second['orchestrator'], SOFTWARE_FACTORY_ATTEMPT='2',
+                     HERDR_PANE_ID='wOffline:pTicket2',
                      SOFTWARE_FACTORY_ASSIGNMENT_ID=delivery.note(launch['dispatch'])['assignment'])
         work = partial(delivery.factory, tree, env=actor)
         work('execution', 'activate', launch['dispatch'])

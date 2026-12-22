@@ -16,6 +16,24 @@ class FactoryHandoffTest(HandoffFixture):
             with self.subTest(command=command):
                 self.factory(command, 'check', round_file, '--binding', binding or metadata(round_file)['binding'], status=status)
 
+    @staticmethod
+    def producer_writers(review):
+        """The writers of the producer round that review_round bound into review."""
+        return [item['writer'] for item in metadata(review.parent.parent / 'round-02/round.md')['assignments']]
+
+    def refuse_conflicting_replay(self, round_file, role, assignment, attempt, *writers):
+        """For each conflicting writer, refuse a preparation an earlier release left under that name (prepare_named);
+        then prepare role under the factory's own name and leave it unregistered, as an interrupted preparation."""
+        args = ('dispatch', 'prepare', round_file, role, '--assignment', assignment, '--attempt', str(attempt),
+                '--body', self.root / 'body.md')
+        for writer in writers:
+            with self.subTest(writer=writer):
+                self.prepare_named(args, writer, status=1, violation='review_independence')
+        before = round_file.read_bytes()
+        pending = self.factory(*args)
+        round_file.write_bytes(before)
+        return pending
+
     def test_light_rejects_full_seats_before_dispatch(self):
         self.check_seats(self.review_round(), 'contextual-a', 'fresh-b')
 
@@ -27,7 +45,7 @@ class FactoryHandoffTest(HandoffFixture):
         for wrong in incompatible:
             dispatch = review.parent / 'review' / wrong / 'attempt-01/dispatch.md'
             self.factory('dispatch', 'prepare', review, wrong, '--assignment', 'wrong', '--attempt', '1',
-                         '--writer', 'other', '--body', self.root / 'body.md', status=1, violation='review_seats')
+                         '--body', self.root / 'body.md', status=1, violation='review_seats')
             self.assertFalse(dispatch.exists())
             self.assertEqual(review.read_bytes(), before)
         self.approve_round(review, self.evidence, reserve=True)
@@ -58,7 +76,7 @@ class FactoryHandoffTest(HandoffFixture):
         originals = {}
         for role in ('contextual-a', 'fresh-b'):
             args = ('dispatch', 'prepare', review, role, '--assignment', f'design-{role}',
-                    '--attempt', '1', '--writer', f'reviewer-{role}', '--body', body)
+                    '--attempt', '1', '--body', body)
             self.factory(*args)
             attempt = review.parent / 'review' / role / 'attempt-01'
             dispatch = attempt / 'dispatch.md'
@@ -81,7 +99,7 @@ class FactoryHandoffTest(HandoffFixture):
         instructions.write_text('Review the bound artifact.\n')
         prepared = self.factory('dispatch', 'prepare', review, 'contextual-a',
                                 '--assignment', 'design-review', '--attempt', '1',
-                                '--writer', 'reviewer-a', '--body', instructions)
+                                '--body', instructions)
         self.assertEqual(digest(Path(prepared['dispatch'])), prepared['sha256'])
         output = review.parent / 'review/contextual-a/attempt-01/verdict.md'
         destination = str(output.relative_to(self.delivery))
@@ -90,9 +108,10 @@ class FactoryHandoffTest(HandoffFixture):
         body.write_text('Approved on the bound revision.\n')
         args = ('artifact', 'publish', self.record, destination, '--fields', fields, '--body', body)
         assigned = metadata(review)
-        valid = dict(writer='reviewer-a', verdict='APPROVED', status='COMPLETE', evidence=[self.evidence],
+        writer = prepared['writer']
+        valid = dict(writer=writer, verdict='APPROVED', status='COMPLETE', evidence=[self.evidence],
                      approved_binding=assigned['binding'], approved_decision=assigned['decision'])
-        fields.write_text(json.dumps({'writer': 'reviewer-a'}))
+        fields.write_text(json.dumps({'writer': writer}))
         self.factory(*args, status=1)
         for key, value in [('writer', 'someone-else'), ('status', 'BLOCKED'), ('verdict', 'REQUEST_CHANGES'),
                            ('approved_binding', 'a' * 64), ('approved_decision', 'Approve something else?'),
@@ -104,7 +123,7 @@ class FactoryHandoffTest(HandoffFixture):
         fields.write_text(json.dumps(valid))
         self.assertEqual(self.factory(*args)['path'], destination)
         original = output.read_bytes()
-        self.assertIn(b'writer: reviewer-a', original)
+        self.assertIn(f'writer: {writer}'.encode(), original)
         self.assertIn(b'Approved on the bound revision.', original)
         self.factory(*args, status=1)
         self.assertEqual(output.read_bytes(), original)
@@ -113,7 +132,7 @@ class FactoryHandoffTest(HandoffFixture):
         review = self.review_round()
         body = self.root / 'body.md'
         prepared = self.factory('dispatch', 'prepare', review, 'independent', '--assignment', 'review',
-                                '--attempt', '1', '--writer', 'reviewer', '--body', body)
+                                '--attempt', '1', '--body', body)
         dispatch, output = Path(prepared['dispatch']), Path(prepared['outcome'])
         args = ('artifact', 'verdict', dispatch, '--body', body)
         self.factory(*args, status=2, violation='usage')
@@ -159,10 +178,11 @@ class FactoryHandoffTest(HandoffFixture):
     def test_full_needs_both_reviews_accepted_for_the_current_binding(self):
         self.round = self.review_round('architecture', 'full')
         evidence = self.evidence
-        self.publish(self.round, 'contextual-a', evidence)
+        contextual = metadata(self.publish(self.round, 'contextual-a', evidence))['writer']
         self.check_round(self.round, status=1)
 
         outcome = self.publish(self.round, 'fresh-b', evidence, accept=False)
+        fresh = metadata(outcome)['writer']
         args = (self.round, 'fresh-b-1', '1')
         before = self.round.read_bytes()
         validated = self.factory('handoff', 'validate', *args)
@@ -170,17 +190,16 @@ class FactoryHandoffTest(HandoffFixture):
         self.assertEqual(validated['sha256'], sha)
         self.assertEqual(validated['outcome']['evidence'], [evidence])
         self.check_round(self.round, status=1)
-        for writer, observed in [('worker-contextual-a', sha), ('worker-fresh-b', '0' * 64)]:
+        for writer, observed in [(contextual, sha), (fresh, '0' * 64)]:
             with self.subTest(writer=writer, digest=observed):
                 self.factory('handoff', 'accept', *args, '--writer', writer, '--digest', observed, status=1)
                 self.assertEqual(self.round.read_bytes(), before)
-        self.factory('handoff', 'accept', *args, '--writer', 'worker-fresh-b', '--digest', sha)
+        self.factory('handoff', 'accept', *args, '--writer', fresh, '--digest', sha)
         self.assertEqual(metadata(self.round)['assignments'][-1]['outcome_sha256'], sha)
         self.check_round(self.round)
         self.check_round(self.round, binding='b' * 64, status=1)
-        self.factory('dispatch', 'prepare', self.round, 'fresh-b', '--writer', 'worker-contextual-a',
-                     '--assignment', 'duplicate', '--attempt', '2', '--body', self.root / 'body.md',
-                     status=1, violation='review_independence')
+        # Fresh B never shares Reviewer A's name; one an earlier release prepared under it is refused.
+        self.refuse_conflicting_replay(self.round, 'fresh-b', 'duplicate', 2, contextual)
         self.check_round(self.round)
 
     def save_validation(self, round_file, assignment):
@@ -194,15 +213,16 @@ class FactoryHandoffTest(HandoffFixture):
     def test_saved_validation_requires_observed_writer_and_does_not_approve(self):
         review = self.review_round()
         verdict = self.publish(review, 'independent', self.evidence, verdict='REQUEST_CHANGES', accept=False)
+        writer = metadata(verdict)['writer']
         before = review.read_bytes()
         file = self.save_validation(review, 'independent-1')
         accept = ('handoff', 'accept', review, 'independent-1', '1', '--validation', file)
         self.factory(*accept, status=2, violation='usage')
         self.factory(*accept, '--writer', 'other', status=1, violation='attestation_mismatch')
-        self.factory(*accept, '--writer', 'worker-independent', '--digest', digest(verdict),
+        self.factory(*accept, '--writer', writer, '--digest', digest(verdict),
                      status=2, violation='usage')
         self.assertEqual(review.read_bytes(), before)
-        accepted = self.factory(*accept, '--writer', 'worker-independent')
+        accepted = self.factory(*accept, '--writer', writer)
         self.assertEqual(accepted['outcome_sha256'], digest(verdict))
         self.assertEqual(metadata(review)['assignments'][0]['outcome_sha256'], digest(verdict))
         self.check_round(review, status=1)
@@ -212,7 +232,8 @@ class FactoryHandoffTest(HandoffFixture):
         outcome = self.publish(self.round, 'author', evidence, accept=False)
         before = self.round.read_bytes()
         file = self.save_validation(self.round, 'author-1')
-        accept = ('handoff', 'accept', self.round, 'author-1', '1', '--writer', 'worker-author', '--validation')
+        accept = ('handoff', 'accept', self.round, 'author-1', '1', '--writer', metadata(outcome)['writer'],
+                  '--validation')
         original = file.read_bytes()
         outside = file.parent.parent / 'other.json'
         outside.write_bytes(original)
@@ -267,18 +288,19 @@ class FactoryHandoffTest(HandoffFixture):
 
     def test_author_cannot_supply_independent_approval(self):
         light = self.review_round()
-        evidence = self.evidence
-        self.factory('dispatch', 'prepare', light, 'independent', '--writer', 'worker-author', '--assignment',
-                     'self', '--attempt', '1', '--body', self.root / 'body.md', status=1, violation='review_independence')
+        # The reviewer is never named after the author; a review an earlier release prepared under it is refused.
+        self.refuse_conflicting_replay(light, 'independent', 'self', 1, *self.producer_writers(light))
         self.check_round(light, status=1)
 
     def test_post_author_pair_cannot_include_author_or_fixer(self):
         review = self.review_round('architecture', 'full', fixer=True)
         self.publish(review, 'fresh-b', self.evidence)
-        for writer in ('worker-author', 'worker-fixer'):
-            self.factory('dispatch', 'prepare', review, 'contextual-a', '--writer', writer, '--assignment',
-                         'self', '--attempt', '1', '--body', self.root / 'body.md', status=1, violation='review_independence')
-        self.publish(review, 'contextual-a', self.evidence, writer='alice')
+        producers = self.producer_writers(review)
+        self.assertEqual(len(producers), 2)
+        # Reviewer A is never named after the author or fixer; one an earlier release prepared under either is refused.
+        pending = self.refuse_conflicting_replay(review, 'contextual-a', 'contextual-a-1', 1, *producers)
+        # Its interrupted preparation replays under the name its published dispatch holds.
+        self.assertEqual(metadata(self.publish(review, 'contextual-a', self.evidence))['writer'], pending['writer'])
         self.check_round(review)
 
     def test_unaccepted_original_is_not_a_producer(self):
@@ -288,18 +310,18 @@ class FactoryHandoffTest(HandoffFixture):
         inputs['snapshot'] = {'design.md': {'mode': '100644', 'artifact': inputs['technical_artifact']}}
         args = ('final', 'ticket', 2, 'light', inputs, [original])
         self.bound_review(*args, violation='outcome_missing')
-        self.factory('dispatch', 'prepare', self.round, 'independent', '--writer', 'reviewer',
-                     '--assignment', 'early', '--attempt', '1', '--body', self.root / 'body.md',
-                     status=1, violation='invalid_round')
+        self.factory('dispatch', 'prepare', self.round, 'independent', '--assignment', 'early', '--attempt', '1',
+                     '--body', self.root / 'body.md', status=1, violation='invalid_round')
         before = self.round.read_bytes()
-        accept = ('handoff', 'accept', self.round, 'author-1', '1', '--writer', 'worker-author', '--digest', digest(original))
+        accept = ('handoff', 'accept', self.round, 'author-1', '1', '--writer', metadata(original)['writer'],
+                  '--digest', digest(original))
         self.factory(*accept)
         review = self.bound_review(*args)
         verdict = self.publish(review, 'independent', evidence, accept=False)
-        pending = self.factory('dispatch', 'prepare', review, 'independent', '--writer', 'reviewer',
-                               '--assignment', 'retry', '--attempt', '2', '--body', self.root / 'body.md')
+        pending = self.factory('dispatch', 'prepare', review, 'independent', '--assignment', 'retry', '--attempt', '2',
+                               '--body', self.root / 'body.md')
         self.round.write_bytes(before)
-        self.factory('handoff', 'accept', review, 'independent-1', '1', '--writer', 'worker-independent',
+        self.factory('handoff', 'accept', review, 'independent-1', '1', '--writer', metadata(verdict)['writer'],
                      '--digest', digest(verdict), status=1, violation='outcome_missing')
         self.factory('dispatch', 'reserve', pending['dispatch'], '--digest', pending['sha256'],
                      status=1, violation='outcome_missing')
@@ -341,7 +363,7 @@ class FactoryHandoffTest(HandoffFixture):
                               '--mode', 'full', '--decision', 'Produce staged plan', '--binding', 'a' * 64)['round'])
         invalid = self.publish(p, 'author', None, accept=False, reserve=True, reason='Plan only; execution not applicable')
         raw = invalid.read_bytes()
-        self.factory('handoff', 'accept', p, 'author-1', '1', '--writer', 'worker-author',
+        self.factory('handoff', 'accept', p, 'author-1', '1', '--writer', metadata(invalid)['writer'],
                      '--digest', digest(invalid), status=1)
         dispatch = invalid.with_name('dispatch.md')
         retired = self.factory('dispatch', 'settle', dispatch, '--authorized', '--reason', 'Exited; invalid evidence')
@@ -367,7 +389,7 @@ class FactoryHandoffTest(HandoffFixture):
         self.check_round(review)
         body = self.root / 'body.md'
         prepared = self.factory('dispatch', 'prepare', review, 'fresh-b', '--attempt', '2',
-                                '--assignment', 'fresh-b-2', '--writer', 'worker-fresh-b', '--body', body)
+                                '--assignment', 'fresh-b-2', '--body', body)
         self.factory('artifact', 'verdict', prepared['dispatch'], '--verdict', 'APPROVED', '--body', body,
                      status=1, violation='invalid_evidence')
         self.assertFalse(Path(prepared['outcome']).exists())
@@ -382,7 +404,7 @@ class FactoryHandoffTest(HandoffFixture):
             dispatch = invalid.with_name('dispatch.md')
             settle = ('dispatch', 'settle', dispatch, '--authorized', '--reason', 'Writer exited')
             self.factory('handoff', 'accept', self.round, f'author-{attempt}', str(attempt),
-                         '--writer', 'worker-author', '--digest', digest(invalid), status=1)
+                         '--writer', metadata(invalid)['writer'], '--digest', digest(invalid), status=1)
             self.factory(*settle, '--never-launched', status=1)
             for original in (invalid, dispatch, Path(str(dispatch) + '.launch.json')):
                 saved = original.rename(original.with_suffix('.saved'))
@@ -427,13 +449,14 @@ class FactoryHandoffTest(HandoffFixture):
                 outcome.write_text('---\n' + yaml.safe_dump({**fields, key: value}) + '---\n' + body)
                 self.factory('handoff', 'validate', *args, status=1)
                 if key == 'evidence':
-                    self.factory('handoff', 'accept', *args, '--writer', 'worker-contextual-a',
+                    self.factory('handoff', 'accept', *args, '--writer', fields['writer'],
                                  '--digest', digest(outcome), status=1)
 
     def test_retained_changes_invalidate_approval_and_cannot_be_reaccepted(self):
         light = self.review_round()
         evidence = self.evidence
         verdict = self.approve_round(light, evidence)['independent']
+        writer = metadata(verdict)['writer']
         args = (light, 'independent-1', '1')
         before = light.read_bytes()
         for original in (self.delivery / evidence['path'], verdict.with_name('dispatch.md'), verdict):
@@ -443,7 +466,7 @@ class FactoryHandoffTest(HandoffFixture):
                 self.factory('handoff', 'validate', *args, status=1)
                 self.factory('gate', 'check', light, '--binding', metadata(light)['binding'], status=1)
                 if original == verdict:
-                    self.factory('handoff', 'accept', *args, '--writer', 'worker-independent',
+                    self.factory('handoff', 'accept', *args, '--writer', writer,
                                  '--digest', digest(verdict), status=1)
                     self.assertEqual(light.read_bytes(), before)
                 original.write_bytes(raw)

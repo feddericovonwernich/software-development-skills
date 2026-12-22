@@ -7,7 +7,7 @@ import shutil
 from . import _lanes, _runtime
 from .. import runtime
 from ..core import HOME, Failure
-from ..delivery.assignment import COMPONENTS, REVIEW_MODES, process_seat
+from ..delivery.assignment import COMPONENTS, REVIEW_MODES, coordinator_label, coordinator_name, process_seat
 
 _SESSION = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
 
@@ -40,6 +40,22 @@ def lane(args):
 def harnesses(args):
     """The harnesses the model map uses, so that startup requires only their programs."""
     return dict(harnesses=_lanes.harnesses())
+
+
+def coordinator(args):
+    """The coordinator's Herdr name and workspace label, from the planning checkout's project key (ADR-044). A
+    checkout without exactly one valid project leaves the coordinator unnamed under the plain label."""
+    from ..planning import read_note, validate_project
+    base = Path(args.root) / 'obsidian-vault' / 'tickets-system'
+    keys = set()
+    for note in base.glob('*/project.md') if base.is_dir() and not base.is_symlink() else ():
+        if note.is_file() and not note.is_symlink() and not note.parent.is_symlink():
+            try:
+                keys.add(validate_project(read_note(note)[0]))
+            except (Failure, OSError, ValueError):
+                continue
+    key = next(iter(keys)) if len(keys) == 1 else None
+    return dict(name=coordinator_name(key) if key else None, label=coordinator_label(key))
 
 
 def _private(directory):
@@ -95,6 +111,8 @@ def register(parser):
     action.set_defaults(handler=lane)
     action = actions.add_parser('harnesses')
     action.set_defaults(handler=harnesses)
+    action = actions.add_parser('coordinator', help="the coordinator's Herdr name and workspace label")
+    action.set_defaults(handler=coordinator)
     action = actions.add_parser('locate')
     action.add_argument('pane')
     action.add_argument('--id')

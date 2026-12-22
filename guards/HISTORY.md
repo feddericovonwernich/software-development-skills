@@ -269,6 +269,20 @@ Each entry gives:
 - **Incident:** #183. A project's formatter indented `Scope and ownership:` in the ticket and process-improvement templates under the `- ...` above it, showing that both templates had rendered it inside that bullet all along.
 - **Comply:** put a blank line before the label. Lines in fenced code blocks are not read.
 
+### commands-take-no-session-name
+- **Scope:** code
+- **Added:** #191, 2026-12-22
+- **Prevents:** a `factory` command option that lets its caller name a session (`--writer`, `--orchestrator`, `--owner`), unless the command only checks the name against one the factory already gave. Those are listed, each with its check, in `ATTESTING` (`guards/rules/code/naming.py`), and an entry whose command no longer takes the option is reported as stale.
+- **Incident:** two factories running side by side named the same seats differently, because the coordinator and each ticket owner chose every writer name (`dispatch prepare --writer`, `prepare-ticket --writer --orchestrator`). One owner wrote `p002s1testa`, another `proj-tests-a16`, and Herdr showed each with a hash. Since ADR-044 the Assignment's naming builds every name; this rule keeps a command from taking one back from a model.
+- **Comply:** build the name in `delivery/assignment/model/naming.py` and return it from the command. A command that takes a name only to check it against the dispatch or ticket record goes in `ATTESTING`, with the check that holds it.
+
+### documented-commands-take-real-options
+- **Scope:** code
+- **Added:** #191, 2026-12-22
+- **Prevents:** a shipped guide (`resources/`, the handbook, the repository's skills and READMEs) showing a `factory DOMAIN ACTION` command, in a code span or block, with an option that command's parser does not define. A line ending in `\` continues the command and a quoted value is one word. Options after a pipe, redirection or command separator belong to another program, even with no space before it (`"$X"|jq`); a `|` between two unquoted words, or inside `[...]`, separates alternatives (`plan|slice-NN`), and `<PLACEHOLDER>` is a word, not a redirection. Decision records and this history are not read: they describe options as they were.
+- **Incident:** ADR-044 removed `dispatch prepare --writer`, and review found two guides (`run-layout.md`, `artifact-provenance.md`) still teaching it, so a lane following them would fail at the first preparation.
+- **Comply:** write the command as `factory DOMAIN ACTION --help` shows it. When a guide must name an option a command no longer takes, say so in prose outside the command.
+
 ## Retired
 
 None yet.

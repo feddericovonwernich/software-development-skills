@@ -34,25 +34,26 @@ class DurableCoordinationTest(unittest.TestCase):
         self.factory.parent.mkdir(parents=True)
         self.factory.touch()
         self.prepared = self.root / 'prepared.json'
-        self.start()
+        prepared = self.start()
         initial = self.factory.read_bytes()
         pin = self.cli('journal', 'pin', self.prepared)
         record = Path(pin['record'])
         self.cli('assignment', 'inspect-ticket', self.factory, layout.RUN, self.ticket, '--attempt', '1', '--launch')
         self.assertFalse(Path(pin['dispatch'] + '.launch.json').exists())
         with patch.object(self, 'root', self.worktree):
-            opened = self.cli('run', 'init', layout.RUN, self.ticket, '--factory-run', self.factory, '--owner', 'original')
+            opened = self.cli('run', 'init', layout.RUN, self.ticket, '--factory-run', self.factory,
+                              '--owner', self.orchestrator)
             self.cli('hold', 'record', record, 'replay1', '--effect', 'external')
         with patch.dict(os.environ, SOFTWARE_FACTORY_COMPONENT='ticket_orchestrator',
                         SOFTWARE_FACTORY_DELIVERY_RECORD=str(record), SOFTWARE_FACTORY_TICKET_ID=self.ticket,
-                        SOFTWARE_FACTORY_WORKER_NAME='original', SOFTWARE_FACTORY_ASSIGNMENT_ID=pin['assignment']):
+                        SOFTWARE_FACTORY_WORKER_NAME=self.orchestrator, SOFTWARE_FACTORY_ASSIGNMENT_ID=pin['assignment']):
             question = self.cli('question', 'create', self.factory, layout.RUN, self.ticket, '--assignment',
-                                pin['assignment'], '--writer', 'original', '--body', self.body)
+                                pin['assignment'], '--writer', self.orchestrator, '--body', self.body)
             transition = self.cli('ticket', 'transition', 'demo', self.ticket, '--authorize', '--preflight',
                                   '--reason', 'Approved this scope', '--to', 'In Progress')
             self.cli(*self.history, status=1, violation='dispatch_identity')
         answer = self.cli('question', 'answer', self.factory, layout.RUN, self.ticket, '1', '--assignment',
-                          pin['assignment'], '--writer', 'factory', '--body', self.body)
+                          pin['assignment'], '--writer', prepared['writer'], '--body', self.body)
         self.cli('schedule', 'release')
         originals = [self.factory, self.manifest, Path(pin['dispatch']), record, Path(opened['ticket_run']),
                      Path(opened['delivery_root']) / 'holds/event-000001.md', Path(question['question']),

@@ -9,13 +9,13 @@ class ClosureDispatch(ClosureReviews):
         body = self.root / 'test-task.md'
         body.write_text('Check empty counts against approved design.')
         return self.factory('dispatch', 'prepare', path, role, '--assignment', f'matrix-{number}',
-                            '--attempt', '1', '--writer', 'test-worker', '--body', body, status=status)
+                            '--attempt', '1', '--body', body, status=status)
 
-    def code_dispatch(self, number, writer='worker', status=0, prerequisite='compile', role='author', violation=None):
+    def code_dispatch(self, number, status=0, prerequisite='compile', role='author', violation=None):
         path = self.factory('round', 'create', self.record, 'code', str(number),
                             '--decision', 'Implement', '--binding', 'a' * 64)['round']
         return self.factory('dispatch', 'prepare', path, role, '--assignment', f'writer-{number}',
-                            '--attempt', str(number), '--writer', writer, '--body', self.root / 'body.md',
+                            '--attempt', str(number), '--body', self.root / 'body.md',
                             '--prerequisite', prerequisite, status=int(bool(status or violation)),
                             violation=violation)
 
@@ -29,11 +29,6 @@ class ClosureDispatch(ClosureReviews):
                                     else 'assert count([1]) == 1\n')
             before[0].update(artifact=[assertion], technical_artifact=assertion['path'])
             rounds.append(self.review('tests', scope, inputs=before))
-            if scope == 'slice-01':
-                producer = self.factory('round', 'create', self.record, 'code', '1', '--scope', scope,
-                                        '--decision', 'Implement slice', '--binding', 'a' * 64)['round']
-                self.factory('dispatch', 'prepare', producer, 'fixer', '--assignment', 'bad-owner',
-                             '--writer', 'orchestrator', '--attempt', '1', '--body', self.root / 'body.md', status=1)
             after[0]['baseline_revision'] = base
             rounds.append(self.review('code', scope, inputs=after, revision=head, prerequisite='implement-' + scope))
             proofs[scope] = {

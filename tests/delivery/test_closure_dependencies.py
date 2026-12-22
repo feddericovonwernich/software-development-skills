@@ -14,7 +14,7 @@ class ClosureDependencyTest(ClosureFixture):
         architecture = self.review('architecture')
         tests = self.review('tests', prerequisite='test-matrix')
         code = self.review('code', approve=False, prerequisite='implement')
-        prepare = ('dispatch', 'prepare', code['path'], 'fresh-b', '--writer', 'reader', '--assignment', 'review',
+        prepare = ('dispatch', 'prepare', code['path'], 'fresh-b', '--assignment', 'review',
                    '--attempt', '1', '--body', self.root / 'body.md')
         pending = self.factory(*prepare)
         def retry(key, state, assignment='author-1'):
@@ -48,8 +48,7 @@ class ClosureDependencyTest(ClosureFixture):
         self.review('architecture')
         self.review('tests')
         code = self.review('code', approve=False)
-        prepare = ('dispatch', 'prepare', code['path'], 'fresh-b', '--writer', 'reader',
-                   '--assignment', 'review', '--attempt', '1', '--body', self.root / 'body.md')
+        prepare = ('dispatch', 'prepare', code['path'], 'fresh-b', '--assignment', 'review', '--attempt', '1', '--body', self.root / 'body.md')
         pending = self.factory(*prepare)
         self.factory('dispatch', 'inspect', pending['dispatch'])
         self.factory('run', 'route', self.record, '--mode', 'full', '--test-correction', '--reason', 'Bad assertion')
@@ -71,7 +70,7 @@ class ClosureDependencyTest(ClosureFixture):
         # The lane's own budget (ADR-035).
         check = 'ac1-architecture-ticket-fresh-b'
         d = self.factory('dispatch', 'prepare', c['path'], 'fresh-b', '--attempt', '2',
-                         '--assignment', 'r2', '--writer', 'second', '--body', self.root / 'body.md',
+                         '--assignment', 'r2', '--body', self.root / 'body.md',
                          '--prerequisite', check)
         self.factory('dispatch', 'inspect', d['dispatch'])
         self.factory('retry', 'record', self.record, check, '--assignment', 'r2',
@@ -116,7 +115,6 @@ class ClosureDependencyTest(ClosureFixture):
         t = self.review('tests', approve=False)
         self.code_dispatch(2, status=1)
         self.approve_round(t['path'], self.final[1])
-        self.code_dispatch(3, writer='orchestrator', status=1)
         d = self.code_dispatch(4)
         ref = metadata(Path(d['dispatch']))['approved_tests']
         self.assertEqual(ref['path'], t['path'])
@@ -143,8 +141,7 @@ class ClosureDependencyTest(ClosureFixture):
         self.review('tests')
         author = self.code_dispatch(1)
         producer = Path(author['dispatch']).parents[2] / 'round.md'
-        fixer = self.factory('dispatch', 'prepare', producer, 'fixer', '--writer', 'second',
-                             '--assignment', 'fix', '--attempt', '1', '--prerequisite', 'compile',
+        fixer = self.factory('dispatch', 'prepare', producer, 'fixer', '--assignment', 'fix', '--attempt', '1', '--prerequisite', 'compile',
                              '--body', self.root / 'body.md')
         dispatches = [author, fixer]
         def reserve(d):
@@ -165,6 +162,5 @@ class ClosureDependencyTest(ClosureFixture):
         self.factory(*reserve(self.code_dispatch(5)))
         for seat in ('fresh-b', 'contextual-a'):
             d = self.factory('dispatch', 'prepare', architecture['path'], seat,
-                             '--assignment', seat, '--attempt', '2', '--writer', seat,
-                             '--body', self.root / 'body.md')
+                             '--assignment', seat, '--attempt', '2', '--body', self.root / 'body.md')
             self.factory(*reserve(d))

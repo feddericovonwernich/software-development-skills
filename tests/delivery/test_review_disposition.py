@@ -48,7 +48,7 @@ class _Reviews(HandoffFixture):
     def spend(self, round_file, role, prerequisite, prefix, number):
         """A dispatch that launched and stopped without publishing."""
         prepared = self.factory('dispatch', 'prepare', round_file, role, '--assignment', f'{prefix}-{number}',
-                                '--attempt', str(number), '--writer', f'{prefix}-writer', '--body', self.body,
+                                '--attempt', str(number), '--body', self.body,
                                 '--prerequisite', prerequisite)
         self.factory('dispatch', 'reserve', prepared['dispatch'], '--digest', prepared['sha256'])
         self.factory('dispatch', 'settle', prepared['dispatch'], '--authorized', '--writer-inactive',
@@ -72,7 +72,7 @@ class SeatBoundUpgradeTest(_Reviews):
 
     def prepare(self, round_file, role, prefix, number, **expected):
         return self.factory('dispatch', 'prepare', round_file, role, '--assignment', f'{prefix}-{number}',
-                            '--attempt', str(number), '--writer', f'{prefix}-writer', '--body', self.body,
+                            '--attempt', str(number), '--body', self.body,
                             '--prerequisite', REVIEW, **expected)
 
     def test_an_upgrade_reaches_only_the_seat_it_was_reserved_for(self):
@@ -100,7 +100,7 @@ class SeatBoundUpgradeTest(_Reviews):
         self.retry(REVIEW, 'reader-3', 3, 'retained', *reserve)
         # Reviewer A has its own budget: it is never dispatched under B's (ADR-035).
         self.factory('dispatch', 'prepare', self.review, 'contextual-a', '--assignment', 'reader-3', '--attempt', '3',
-                     '--writer', 'critic', '--body', self.body, '--prerequisite', REVIEW,
+                     '--body', self.body, '--prerequisite', REVIEW,
                      status=1, violation='prerequisite_shared')
         reviewer = self.prepare(self.review, 'fresh-b', 'reader', 3)
         self.assertEqual(self.factory('dispatch', 'inspect', reviewer['dispatch'])['model'], UPGRADE)
@@ -113,7 +113,7 @@ class SeatBoundUpgradeTest(_Reviews):
         self.assertEqual((state['retainedModel'], state['retainedSeat']), (UPGRADE, 'architectureReviewerB'))
         # Reviewer A, under its own budget, runs its own seat (on Claude Code) with no retry model.
         other = self.factory('dispatch', 'prepare', self.review, 'contextual-a', '--assignment', 'mender-4',
-                             '--attempt', '4', '--writer', 'mender-writer', '--body', self.body,
+                             '--attempt', '4', '--body', self.body,
                              '--prerequisite', 'ac1-review-a')
         inspected = self.factory('dispatch', 'inspect', other['dispatch'])
         self.assertEqual((inspected['seat'], inspected['harness']), ('architectureReviewerA', 'claude'))
@@ -135,8 +135,7 @@ class ReviewBudgetTest(_Reviews):
         self.assertEqual((status['prerequisite'], status['retry']['exhausted']), (REVIEW, False))
         self.assertEqual((status['next']['action'], status['next']['canBlock']), ('prepare', False))
         # A rejected review is not a producer stall, and a review attempt is not the fixer's.
-        rejected = self.publish(self.review, 'fresh-b', self.evidence, attempt=2, verdict='REQUEST_CHANGES',
-                                writer='reader-two', prerequisite=REVIEW)
+        rejected = self.publish(self.review, 'fresh-b', self.evidence, attempt=2, verdict='REQUEST_CHANGES', prerequisite=REVIEW)
         self.retry(REVIEW, 'fresh-b-2', 2, 'stalled', status=1, violation='review_not_stall')
         self.retry(FIX, 'fresh-b-2', 2, 'resolved', status=1, violation='retry_unregistered')
         self.retry(REVIEW, 'elsewhere-1', 1, 'resolved', status=1, violation='retry_unregistered')
@@ -209,7 +208,7 @@ class FindingDispositionTest(_Reviews):
         self.assertEqual((bound['next']['action'], bound['next']['actor'], bound['next']['canBlock']),
                          ('adjudicate', 'owner', True))
         self.factory('dispatch', 'prepare', self.review, 'fresh-b', '--assignment', 'fresh-b-3', '--attempt', '3',
-                     '--writer', 'reader-three', '--body', self.body, '--prerequisite', REVIEW_B,
+                     '--body', self.body, '--prerequisite', REVIEW_B,
                      status=1, violation='dispute_bound')
         same = json.loads(Path(metadata(self.review)['manifest']).read_bytes())
         originals = [self.delivery / item['path'] for item in same.pop('producers')]
@@ -218,7 +217,7 @@ class FindingDispositionTest(_Reviews):
         step = self.status()['next']
         self.assertEqual((step['action'], step['actor'], step['canBlock']), ('adjudicate', 'owner', True))
         self.factory('dispatch', 'prepare', following, 'fresh-b', '--assignment', 'fresh-b-4', '--attempt', '1',
-                     '--writer', 'reader-four', '--body', self.body, '--prerequisite', REVIEW_B,
+                     '--body', self.body, '--prerequisite', REVIEW_B,
                      status=1, violation='dispute_bound')
 
         # The corrected artifact is a new decision, with its own disputes.
@@ -231,7 +230,7 @@ class FindingDispositionTest(_Reviews):
         # The corrected binding is prepared as usual.
         self.assertEqual(self.status()['next']['action'], 'prepare')
         self.factory('dispatch', 'prepare', fixed, 'fresh-b', '--assignment', 'fresh-b-5', '--attempt', '1',
-                     '--writer', 'reader-five', '--body', self.body, '--prerequisite', REVIEW_B)
+                     '--body', self.body, '--prerequisite', REVIEW_B)
 
     def test_a_two_seat_dispute_rereviews_a_under_its_own_budget(self):
         # B registered before A; both reject and both are disputed. The rereview dispatches the first role in order,
@@ -245,7 +244,7 @@ class FindingDispositionTest(_Reviews):
         self.assertEqual((step['action'], step['command'][3]), ('rereview', 'contextual-a'))
         self.assertEqual(step['command'][step['command'].index('--prerequisite') + 1], REVIEW)
         self.assertEqual(status['budgets']['contextual-a']['prerequisite'], REVIEW)
-        self.factory(*step['command'], '--assignment', 'contextual-a-2', '--writer', 'context-two', '--body', self.body)
+        self.factory(*step['command'], '--assignment', 'contextual-a-2', '--body', self.body)
 
     def _two_disputes(self):
         self.publish(self.review, 'fresh-b', self.evidence, verdict='REQUEST_CHANGES', prerequisite=REVIEW_B)
@@ -261,7 +260,7 @@ class FindingDispositionTest(_Reviews):
         step = self.status()['next']
         self.assertEqual((step['action'], step['actor'], step['canBlock']), ('adjudicate', 'owner', True))
         self.factory('dispatch', 'prepare', self.review, 'fresh-b', '--assignment', 'fresh-b-2', '--attempt', '2',
-                     '--writer', 'reader-two', '--body', self.body, '--prerequisite', REVIEW_B,
+                     '--body', self.body, '--prerequisite', REVIEW_B,
                      status=1, violation='dispute_bound')
 
     def test_an_approving_rereview_leaves_the_peers_first_rereview(self):
@@ -271,7 +270,7 @@ class FindingDispositionTest(_Reviews):
         step = self.status()['next']
         self.assertEqual((step['action'], step['command'][3]), ('rereview', 'fresh-b'))
         self.assertEqual(step['command'][step['command'].index('--prerequisite') + 1], REVIEW_B)
-        self.factory(*step['command'], '--assignment', 'fresh-b-2', '--writer', 'reader-two', '--body', self.body)
+        self.factory(*step['command'], '--assignment', 'fresh-b-2', '--body', self.body)
 
     def test_an_exhausted_lane_is_the_owners_for_the_whole_decision(self):
         # B's lane spends its budget. Neither its own prerequisite nor a new one admits another B, on this binding or
@@ -281,7 +280,7 @@ class FindingDispositionTest(_Reviews):
         step = self.status()['next']
         self.assertEqual((step['action'], step['actor'], step['canBlock']), ('exhausted', 'owner', True))
         prepare = ('dispatch', 'prepare', self.review, 'fresh-b', '--assignment', 'reader-9', '--attempt', '9',
-                   '--writer', 'reader-nine', '--body', self.body)
+                   '--body', self.body)
         self.factory(*prepare, '--prerequisite', REVIEW_B, status=1, violation='retry_halted')
         self.factory(*prepare, '--prerequisite', f'{REVIEW_B}-2', status=1, violation='prerequisite_switched')
         same = json.loads(Path(metadata(self.review)['manifest']).read_bytes())
@@ -299,7 +298,7 @@ class FindingDispositionTest(_Reviews):
         self.assertEqual(status['budgets']['fresh-b']['prerequisite'], REVIEW_B)
         self.assertEqual((status['next']['action'], status['next']['actor']), ('exhausted', 'owner'))
         self.factory('dispatch', 'prepare', fixed, 'fresh-b', '--assignment', 'reader-new', '--attempt', '1',
-                     '--writer', 'reader-new', '--body', self.body, '--prerequisite', f'{REVIEW_B}-2',
+                     '--body', self.body, '--prerequisite', f'{REVIEW_B}-2',
                      status=1, violation='prerequisite_switched')
 
     def _corrected(self):
@@ -327,7 +326,7 @@ class FindingDispositionTest(_Reviews):
         self.retry(REVIEW_B, 'reader-3', 3, 'stalled', status=1, violation='retry_unregistered')
         self.retry(REVIEW_B, 'reader-2', 2, 'strategy', *STRATEGY, status=1, violation='assignment_reused')
         earlier = self.factory('dispatch', 'prepare', self.review, 'fresh-b', '--assignment', 'reader-3', '--attempt',
-                               '3', '--writer', 'reader-writer', '--body', self.body, '--prerequisite', REVIEW_B)
+                               '3', '--body', self.body, '--prerequisite', REVIEW_B)
         self.publish(self.review, 'contextual-a', self.evidence, prerequisite=REVIEW)
         fixed = self.bound_review('architecture', 'ticket', 4, 'full', *self._corrected())
         self.publish(fixed, 'contextual-a', self.evidence, attempt=2, prerequisite=REVIEW)
@@ -349,7 +348,7 @@ class FindingDispositionTest(_Reviews):
         # Astra round 12: B's strategy dispatch is settled unlaunched in the current round; its budget still holds it.
         self._halt_b()
         prepared = self.factory('dispatch', 'prepare', self.review, 'fresh-b', '--assignment', 'reader-3', '--attempt',
-                                '3', '--writer', 'reader-writer', '--body', self.body, '--prerequisite', REVIEW_B)
+                                '3', '--body', self.body, '--prerequisite', REVIEW_B)
         self.publish(self.review, 'contextual-a', self.evidence, prerequisite=REVIEW)
         self.factory('dispatch', 'settle', prepared['dispatch'], '--authorized', '--never-launched', '--reason', 'Not run')
         step = self.status()['next']

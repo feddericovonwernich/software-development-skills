@@ -70,12 +70,12 @@ After success and independent authorization, use the scheduling owner's pane and
 
 ```sh
 "$F" --root "$PLANNING" assignment prepare-replacement "$ID" \
-  --reconciliation "$RECONCILIATION" --manifest "$MANIFEST" --orchestrator "$NEW_OWNER" --body "$BODY"
+  --reconciliation "$RECONCILIATION" --manifest "$MANIFEST" --body "$BODY"
 ```
 
-The command repeats the selected ticket's scheduling and blocked checks against the saved reconciliation and linked `block-ticket` report. It preserves the factory writer, pin, repository, branch and base, and publishes the next assignment with the verified predecessor outcome digest. Retain the returned dispatch digest before launch. Publication neither claims the launch nor transfers ownership. After interruption retry identical inputs only while unclaimed; a conflicting original, claim, outcome or drift requires reconciliation. Inspection and handover recheck the predecessor. Only resume In Progress after the Blocked Gate and preflight pass; never relabel Ready.
+The command repeats the selected ticket's scheduling and blocked checks against the saved reconciliation and linked `block-ticket` report. It preserves the factory writer, pin, repository, branch and base, names the new owner after its attempt (`<ticket>-owner-<attempt>`, returned as `orchestrator`), and publishes the next assignment with the verified predecessor outcome digest. Retain the returned dispatch digest before launch. Publication neither claims the launch nor transfers ownership. After interruption retry identical inputs only while unclaimed; a conflicting original, claim, outcome or drift requires reconciliation. Inspection and handover recheck the predecessor. Only resume In Progress after the Blocked Gate and preflight pass; never relabel Ready.
 
-**Prior-answer exception only:** Instead of `prepare-replacement`, select the exact authorized prior question/answer sequence that still applies, not simply the newest answer. For a Blocked replacement include `resume_outcome_sha256` from the retained index (and `pi_authorized: true` only for separately authorized PI work). Do not copy question or answer digests into the draft. Publish the complete replacement Markdown draft **once** via:
+**Prior-answer exception only:** Instead of `prepare-replacement`, select the exact authorized prior question/answer sequence that still applies, not simply the newest answer. For a Blocked replacement include `resume_outcome_sha256` from the retained index (and `pi_authorized: true` only for separately authorized PI work). Leave out `orchestrator` and `assignment`: the factory names the new owner as `prepare-replacement` would and returns it as `orchestrator`; a draft that names another is refused. Do not copy question or answer digests into the draft. Publish the complete replacement Markdown draft **once** via:
 
 ```sh
 "$F" --root "$PLANNING" question bind-answer "$RECORD" "$SEQUENCE" --dispatch-draft replacement.md

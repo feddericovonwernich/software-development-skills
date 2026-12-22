@@ -139,14 +139,14 @@ class RoundQualificationTest(unittest.TestCase):
             storage = step == 'storage'
             role = 'author' if storage else 'fixer'
             assignment = 'store' if storage else f'count-{number}'
-            writer = f'{role}-{number}'
+            session = f'{role}-{number}'
             options = ('--steps', steps(fixture.directory)) if storage else ()
             prepared = fixture.delivery('dispatch', 'prepare', fixture.round_file, role, '--prerequisite', 'counts',
-                                        '--assignment', assignment, '--writer', writer, '--attempt', str(number),
+                                        '--assignment', assignment, '--attempt', str(number),
                                         '--body', fixture.body, *options)
             dispatch = prepared['dispatch']
             fixture.delivery('dispatch', 'reserve', dispatch, '--digest', prepared['sha256'])
-            bind(dispatch, f'w2:p{10 if storage else number + 1}', writer)
+            bind(dispatch, f'w2:p{10 if storage else number + 1}', session)
             command = [sys.executable, '-B']
             if storage:
                 (tree / 'counts.py').write_text('def count(items): return len(items)\n')
@@ -169,8 +169,8 @@ class RoundQualificationTest(unittest.TestCase):
             fixture.log.write_bytes(result.stdout)
             operation = ('block', dispatch, '--disposition', 'NO_PROGRESS') if failed else ('complete', dispatch)
             fixture.delivery('assignment', *operation, '--body', fixture.body, '--evidence', fixture.log)
-            fixture.delivery('handoff', 'accept', fixture.round_file, assignment, str(number), '--writer', writer,
-                             '--digest', delivery.digest(prepared['outcome']))
+            fixture.delivery('handoff', 'accept', fixture.round_file, assignment, str(number),
+                             '--writer', prepared['writer'], '--digest', delivery.digest(prepared['outcome']))
             if failed:
                 fixture.record_retry(number, 'stalled', *(['--actual-model', UPGRADE] if number >= 3 else []))
 

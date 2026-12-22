@@ -27,24 +27,26 @@ class QuestionFixture(unittest.TestCase):
         self.body = self.root / 'body.md'
         self.body.write_text('Which base should we use?\n')
 
-    def dispatch(self, attempt, draft=False):
+    def dispatch(self, attempt, draft=False, writer='factory'):
         paths = layout.RunLayoutFixture.layout(
             self, 'factory', self.run_id, layout.TICKET, self.factory, '--attempt', str(attempt))
         identity = {'run': self.run_id, 'ticket': layout.TICKET, 'assignment': f'ticket-{attempt}',
-                    'attempt': attempt, 'orchestrator': f'worker-{attempt}', 'writer': 'factory',
+                    'attempt': attempt, 'orchestrator': f'worker-{attempt}', 'writer': writer,
                     'repository': str(self.planning), 'base': 'HEAD', 'branch': 'delivery',
                     'factory_run': str(self.factory), 'record': paths['record'], 'outcome': paths['outcome']}
+        if draft:  # ADR-044: the factory names the replacement owner and its assignment.
+            del identity['assignment'], identity['orchestrator']
         path = self.planning / 'draft.md' if draft else Path(paths['dispatch'])
         path.write_text('---\n' + yaml.safe_dump(identity) + '---\nDeliver AC1.\n')
         return path
 
-    def exchange(self, attempt=1):
+    def exchange(self, attempt=1, writer='factory'):
         self.body.write_bytes(b'Which base?\r\nFor AC1.\r\n')
         question = self.cli('question', 'create', *self.scope, '--assignment', f'ticket-{attempt}',
                             '--writer', f'worker-{attempt}', '--body', self.body)
         self.assertEqual(question['body_sha256'], handoff.digest(self.body))
         self.body.write_bytes(b'Use the original base.\r\nOnly for AC1.\r\n')
         answer = self.cli('question', 'answer', *self.scope, str(question['sequence']),
-                          '--assignment', f'ticket-{attempt}', '--writer', 'factory', '--body', self.body)
+                          '--assignment', f'ticket-{attempt}', '--writer', writer, '--body', self.body)
         self.assertEqual(answer['body_sha256'], handoff.digest(self.body))
         return question, answer

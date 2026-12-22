@@ -48,6 +48,8 @@ from .model import (
     NOT_OUTPUT, authored_twin, evidence_directory, execution_output,
     # Feedback
     authorized_assignments, entry_ids, feedback_entries, sanitized,
+    # Session names (ADR-044)
+    coordinator_label, coordinator_name, factory_writer, owner_name, session_name,
 )
 from .records import (
     CHECK_RECEIPT, CHECK_RECEIPT_FIELDS, check_receipt_path, check_receipt_sequences, check_receipt_text,

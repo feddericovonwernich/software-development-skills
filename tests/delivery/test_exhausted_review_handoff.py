@@ -115,7 +115,7 @@ class ExhaustedReviewHandoffTest(ReviewFixture):
         producer = Path(self.factory('round', 'create', self.record, 'architecture', '6', '--mode', 'full', '--scope',
                                      'ticket', '--decision', 'Extend the design', '--binding', 'a' * 64)['round'])
         self.factory('dispatch', 'prepare', producer, 'fixer', '--prerequisite', 'design-extra', '--assignment',
-                     'design-extra-2', '--attempt', '2', '--writer', 'design-extra', '--body', self.body)
+                     'design-extra-2', '--attempt', '2', '--body', self.body)
 
     def test_an_unsettled_impediment_still_holds_the_ticket(self):
         # The plan author's impediment is the coordinator's to repair and settle first: it waits on no review.
@@ -134,7 +134,7 @@ class ExhaustedReviewHandoffTest(ReviewFixture):
         self.publish(self.review, 'fresh-b', self.evidence, prerequisite='review-b', reserve=True)
         self.route('Stage the tests')
         plan = self.plan_round(1)
-        self.stop(plan, 'author', 'plan-fix', 'plan-1', 'plan-author', impediment)
+        self.stop(plan, 'author', 'plan-fix', 'plan-1', impediment)
         self.route('Clarify the upstream contract', '--architecture-drift')
         if renewal:
             # The drift supersedes architecture's approval before its replacement round exists. Admission refuses the
@@ -163,7 +163,7 @@ class ExhaustedReviewHandoffTest(ReviewFixture):
 
     def dispatch(self, plan, **expected):
         return self.factory('dispatch', 'prepare', plan, 'author', '--prerequisite', 'plan-fix', '--assignment', 'plan-2',
-                            '--attempt', '2', '--writer', 'plan-author-2', '--body', self.body, **expected)
+                            '--attempt', '2', '--body', self.body, **expected)
 
     def waits(self):
         """What the plan's producer waits on while architecture's review is pending: the first decision admission
@@ -185,15 +185,15 @@ class ExhaustedReviewHandoffTest(ReviewFixture):
         self.assertEqual(violation['code'], code)
         return [(row['target'], row['action']) for row in violation['rows']]
 
-    def stop(self, round_file, role, prerequisite, assignment, writer, impediment=False):
+    def stop(self, round_file, role, prerequisite, assignment, impediment=False):
         prepared = self.factory('dispatch', 'prepare', round_file, role, '--prerequisite', prerequisite, '--assignment',
-                                assignment, '--attempt', '1', '--writer', writer, '--body', self.body)
+                                assignment, '--attempt', '1', '--body', self.body)
         self.factory('dispatch', 'reserve', prepared['dispatch'], '--digest', prepared['sha256'])
         log = self.root / f'{assignment}.log'
         log.write_text('The upstream contract is unclear; nothing written.')
         outcome = (('--impediment', json.dumps(DEPENDENCY)) if impediment else ('--disposition', 'NO_PROGRESS'))
         self.factory('assignment', 'block', prepared['dispatch'], '--body', self.body, *outcome, '--evidence', log)
-        self.factory('handoff', 'accept', round_file, assignment, '1', '--writer', writer,
+        self.factory('handoff', 'accept', round_file, assignment, '1', '--writer', prepared['writer'],
                      '--digest', digest(Path(prepared['outcome'])))
         if not impediment:
             self.factory('retry', 'record', self.record, prerequisite, '--assignment', assignment, '--attempt', '1',
@@ -208,7 +208,7 @@ class ExhaustedReviewHandoffTest(ReviewFixture):
         evidence = self.factory('evidence', 'capture', self.record, source,
                                 (producer.parent / 'evidence/clarified.log').relative_to(self.delivery))
         if extra:
-            self.stop(producer, 'fixer', 'design-extra', 'design-extra-1', 'design-extra')
+            self.stop(producer, 'fixer', 'design-extra', 'design-extra-1')
         fixer = self.publish(producer, 'fixer', evidence, attempt=2 if extra else 1, reserve=True)
         inputs = json.loads(Path(metadata(self.review)['manifest']).read_bytes())
         originals = [self.delivery / item['path'] for item in inputs.pop('producers')]

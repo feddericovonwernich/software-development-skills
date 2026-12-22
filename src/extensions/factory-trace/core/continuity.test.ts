@@ -11,6 +11,7 @@ import { reviewPrompt } from './continuation';
 import { workerPrompt } from './retirement';
 import extension from '../index';
 import { ompHost } from '../omp/host';
+import { unheldName } from './launch-fixture.test';
 
 const env = { ...process.env };
 afterEach(() => {
@@ -449,6 +450,7 @@ test.each(['inspect-ticket', 'reserve-ticket'])('ticket %s gets 60 seconds and n
     return calls.length === (operation === 'inspect-ticket' ? 0 : 1) ? AbortSignal.abort() : new AbortController().signal;
   });
   spyOn(Bun, 'spawn').mockImplementation(((args: string[], options: { signal: AbortSignal }) => {
+    if (unheldName(args)) return unheldName(args)!;
     expect(args.slice(0, 1)).toEqual(['python3']);
     calls.push(args[5]);
     const data = { orchestrator: 'ticket_a', repository: '/repo', branch: 'branch', base: 'base', sha256: 'sha',
@@ -465,5 +467,6 @@ test.each(['inspect-ticket', 'reserve-ticket'])('ticket %s gets 60 seconds and n
     { ticket: 'test', factory_run: '/index' }, undefined, undefined, { cwd: '/planning' }))).rejects.toThrow(
       operation === 'inspect-ticket' ? 'did not reserve or transfer' : 'ownership transfer uncertain');
   expect(calls).toEqual(operation === 'inspect-ticket' ? ['inspect-ticket'] : ['inspect-ticket', 'reserve-ticket']);
-  expect(durations).toEqual(calls.map(() => 60_000));
+  // Between inspection and reservation the launch asks Herdr, for 30 seconds, whether the owner's name is free (ADR-044).
+  expect(durations).toEqual(operation === 'inspect-ticket' ? [60_000] : [60_000, 30_000, 60_000]);
 });

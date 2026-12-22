@@ -56,9 +56,10 @@ class JournalFixture(unittest.TestCase):
         self.manifest = self.root / 'selection.json'
         self.item = dict(id=self.ticket, active=False, pi_authorized=False, dependencies=[], writes=[], effects=[])
         self.manifest.write_text(json.dumps(dict(limit=1, tickets=[dict(self.item, project='demo')], holds=[])))
-        return self.save(self.prepared, 'assignment', 'prepare-ticket', 'demo', self.ticket,
-                         '--manifest', self.manifest, '--body', self.body, '--writer', 'factory',
-                         '--orchestrator', 'original', '--branch', 'delivery', '--base', 'HEAD')
+        prepared = self.save(self.prepared, 'assignment', 'prepare-ticket', 'demo', self.ticket,
+                             '--manifest', self.manifest, '--body', self.body, '--branch', 'delivery', '--base', 'HEAD')
+        self.orchestrator = prepared['orchestrator']  # The factory names the ticket's owner (ADR-044).
+        return prepared
 
     def launch(self, attempt, **kwargs):
         return self.cli('assignment', 'inspect-ticket', self.factory, self.run_id, self.ticket,
@@ -72,11 +73,11 @@ class JournalFixture(unittest.TestCase):
         pin = self.cli(*self.pin)
         record = Path(pin['record'])
         claim = Path(pin['dispatch'] + '.launch.json')
-        claim.write_text(json.dumps(dict(dispatch=pin['dispatch'], record=str(record), name='original',
+        claim.write_text(json.dumps(dict(dispatch=pin['dispatch'], record=str(record), name=self.orchestrator,
                                          outcome=pin['outcome'], dispatch_sha256=prepared['sha256'])))
         bind(pin['dispatch'], 'w2:p1', 'ticket-session')
         with patch.object(self, 'root', self.worktree):
-            self.cli('run', 'init', self.run_id, self.ticket, '--factory-run', self.factory, '--owner', 'original')
+            self.cli('run', 'init', self.run_id, self.ticket, '--factory-run', self.factory, '--owner', self.orchestrator)
             self.cli('run', 'route', record, '--mode', 'light', '--predecessor', 'present',
                      '--replay-required', '--reason', 'Replay owner')
         for target in (() if preflight else ('In Progress', 'Blocked')):
@@ -136,7 +137,7 @@ class JournalFixture(unittest.TestCase):
         selection = self.cli('schedule', 'check', self.manifest, '--ticket', self.ticket, '--resume-journal', self.ticket)
         self.assertEqual(selection['resumed'][self.ticket]['sha256'], pin['dispatch_sha256'])
         prepared = self.save(self.prepared, 'assignment', 'prepare-replacement', self.ticket, '--reconciliation', saved,
-                             '--manifest', self.manifest, '--orchestrator', 'second', '--body', self.body)
+                             '--manifest', self.manifest, '--body', self.body)
         if preflight:
             dispatch = Path(prepared['dispatch'])
             original = dispatch.read_bytes()
@@ -146,7 +147,7 @@ class JournalFixture(unittest.TestCase):
                      status=1, violation='invalid_resume')
             dispatch.write_bytes(original)
         self.launch(2, status=1, violation='journal_conflict')
-        transfer = ('run', 'handover', record, '--attempt', '2', '--owner', 'second',
+        transfer = ('run', 'handover', record, '--attempt', '2', '--owner', prepared['orchestrator'],
                     '--dispatch-sha256', prepared['sha256'], '--reserve')
         with patch.object(self, 'root', self.worktree):
             brief = self.root / '.sdlc/orchestrations' / self.run_id / 'ticket-run.md'
@@ -164,6 +165,6 @@ class JournalFixture(unittest.TestCase):
         self.launch(2, status=1, violation='dispatch_digest')
         dispatch.write_bytes(original)
         with patch.object(self, 'root', self.worktree):
-            self.assertEqual(self.cli(*transfer)['owner'], 'second')
+            self.assertEqual(self.cli(*transfer)['owner'], prepared['orchestrator'])
         self.assertEqual(metadata(self.factory)['attempts'], [dict(pin, handoff=retained), replacement])
         self.cli(*self.reconcile, status=1, violation='journal_conflict')

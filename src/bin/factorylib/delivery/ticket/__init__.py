@@ -3,7 +3,7 @@
 Other packages use this API, never the modules behind it.
 """
 from .model import (
-    COORDINATION_SCHEMA, DELIVERY_OPERATIONS, LEGACY_JOURNALS, NEXT_RECOVERY, ORCHESTRATOR_NAME,
+    COORDINATION_SCHEMA, DELIVERY_OPERATIONS, LEGACY_JOURNALS, NEXT_RECOVERY,
     PLANNING_OPERATIONS, RECOGNIZED_OUTCOMES, RECOVERY_STEPS, SECRET_NAMES, TICKET_DISPATCH, accepts_outcome,
     admit_recovery, approved_matrix, assigned_attempt, assignment_identity, attempt_number, blocked_fields,
     blocked_reconciliation, check_blockable, check_blocked_link, check_closure_checks, check_continuation,
@@ -15,7 +15,7 @@ from .model import (
     hold_evidence_path, hold_resolution, holds_extend, implementation_objective, initial_ownership, journal_attempt,
     journal_histories, launch_claim, ticket_claim, launched_history, legacy_journal, legacy_writers, milestone_plans,
     next_milestone, next_step, objective_decision, obstructed, offers_wakes, orchestrator, owner_approval,
-    owner_assigned, owner_entry, ownership_step, pin_appends, project_holds, recheck_after, recorded_ownership,
+    owner_assigned, owner_entry, ownership_step, pin_appends, project_holds, recheck_after, recorded_owners, recorded_ownership,
     recovery_authorization, recovery_event_valid, recovery_step, registered_plan, report_attempt_valid,
     report_closes, report_final, report_index_valid, report_link_valid, report_omits_handoff, report_owner,
     report_valid, require_active_ticket, require_advancing, require_assigned_closure, require_assigned_owner,
@@ -26,7 +26,7 @@ from .model import (
     require_done_ticket, require_historical_closure, require_hold_authorization, require_independent,
     require_initial_successor, require_integration, require_latest_assignment, require_markdown,
     require_matched_blocked, require_narrative, require_new_hold, require_new_run, require_next_attempt,
-    require_no_answer_binding, require_orchestrator_name, require_original_owner, require_orphan_pin,
+    require_no_answer_binding, require_original_owner, require_orphan_pin,
     require_owner_attempt, require_owner_dispatch, require_owner_process, require_owner_report, require_owner_ticket, require_pinned_brief,
     require_pinned_run, require_pinned_ticket_dispatch, require_preserved_refs, require_ready_successor,
     require_reconciled_ticket, require_replacement_owner, require_replacement_resume, require_report_fields,

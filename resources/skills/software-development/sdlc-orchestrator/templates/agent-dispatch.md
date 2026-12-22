@@ -4,10 +4,10 @@ Prepare this body, then use the factory CLI to generate the immutable dispatch a
 
 ```sh
 factory --root "$WORKTREE" dispatch prepare "$ROUND_FILE" ROLE \
-  --prerequisite "$PREREQUISITE" --assignment "$ASSIGNMENT" --attempt N --writer "$ASSIGNED_WRITER" --body "$BODY_FILE"
+  --prerequisite "$PREREQUISITE" --assignment "$ASSIGNMENT" --attempt N --body "$BODY_FILE"
 ```
 
-The command derives frontmatter identity (`record`, `run`, `ticket`, `gate`, `scope`, `round`, `decision`, `binding`, `mode`, `role`, `writer`, `assignment`, `attempt`, `outcome`) from the round and its assignment arguments. It adds `factoryBuild` and `factorySourceRevision` from the dispatch author's session. Do not hand-write or copy these fields or legacy build-label prose. Use the returned dispatch path and digest; inspect with `factory --root "$WORKTREE" dispatch inspect "$DISPATCH"` before launch.
+The command derives frontmatter identity (`record`, `run`, `ticket`, `gate`, `scope`, `round`, `decision`, `binding`, `mode`, `role`, `writer`, `assignment`, `attempt`, `outcome`) from the round and its assignment arguments. The factory names the session (`writer`); never choose one. It adds `factoryBuild` and `factorySourceRevision` from the dispatch author's session. Do not hand-write or copy these fields or legacy build-label prose. Use the returned dispatch path and digest; inspect with `factory --root "$WORKTREE" dispatch inspect "$DISPATCH"` before launch.
 
 Workers use `factory_assignment_context` and submit their own [outcome](agent-outcome.md) or [verdict](review-verdict.md) through the assigned native tool or dispatch-bound CLI. Give workers authorized source and scratch paths, not permission to edit original handoffs. The factory derives capture records and publishes the receipt.
 

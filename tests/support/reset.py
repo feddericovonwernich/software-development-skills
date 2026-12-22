@@ -33,7 +33,7 @@ class ResetFixture(StructuredHerdr, unittest.TestCase):
         self.owner['agent_session'].update(kind='path', value=str(self.session))
         self.ticket_owner = agent('w2:p1', 'ticket-session', 'original', 'done', self.worktree)
         self.observe(self.owner, self.ticket_owner)
-        pin = self.delivery('run', 'init', self.run_id, self.ticket, '--factory-run', self.factory, '--owner', 'original')
+        pin = self.delivery('run', 'init', self.run_id, self.ticket, '--factory-run', self.factory, '--owner', self.orchestrator)
         self.directory = Path(pin['delivery_root'])
         self.delivery('run', 'route', self.record, '--mode', 'light', '--predecessor', 'present',
                       '--reason', 'Count records on the original baseline')
@@ -85,9 +85,10 @@ class ResetFixture(StructuredHerdr, unittest.TestCase):
                              '--attempt', str(number), '--disposition', disposition, *options, **kwargs)
 
     def stall(self, number):
-        assignment, writer = f'count-{number}', f'writer-{number}'
+        assignment = f'count-{number}'
         prepared = self.delivery('dispatch', 'prepare', self.round_file, 'author', '--prerequisite', 'counts',
-                                 '--assignment', assignment, '--writer', writer, '--attempt', str(number), '--body', self.body)
+                                 '--assignment', assignment, '--attempt', str(number), '--body', self.body)
+        writer = prepared['writer']
         self.delivery('dispatch', 'reserve', prepared['dispatch'], '--digest', prepared['sha256'])
         bind(prepared['dispatch'], f'w2:p{number + 1}', f'worker-{number}')
         self.log.write_text(f'Attempt {number}: count exceeded the limit')
@@ -123,9 +124,9 @@ class ResetFixture(StructuredHerdr, unittest.TestCase):
         item = dict(self.item, status='Blocked', queue=None, confirmed=True, planning_verified=True)
         self.manifest.write_text(json.dumps(dict(limit=1, tickets=[item], holds=[])))
         prepared = self.save(self.prepared, 'assignment', 'prepare-replacement', self.ticket, '--reconciliation', saved,
-                             '--manifest', self.manifest, '--orchestrator', 'second', '--body', self.body)
+                             '--manifest', self.manifest, '--body', self.body)
         self.cli(*self.pin)
-        self.delivery('run', 'handover', self.record, '--attempt', '2', '--owner', 'second',
+        self.delivery('run', 'handover', self.record, '--attempt', '2', '--owner', prepared['orchestrator'],
                       '--dispatch-sha256', prepared['sha256'], '--reserve')
         self.transition('In Progress', '--preflight')
         self.round_file = self.new_round(2)

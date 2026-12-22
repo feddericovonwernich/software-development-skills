@@ -25,7 +25,7 @@ class ClosureAttemptTest(ClosureFixture):
             stale = self.review(gate)
             self.gate(stale)
             self.factory('handoff', 'accept', path, 'contextual-a-1', '1',
-                         '--writer', 'worker-contextual-a', '--digest', digest(early))
+                         '--writer', metadata(early)['writer'], '--digest', digest(early))
             self.factory('run', 'resume-check', self.record)
             self.gate(stale, 1)
             self.bound_review(gate, 'ticket', 5, 'full', json.loads(Path(stale['manifest']).read_text()),
@@ -80,10 +80,10 @@ class ClosureAttemptTest(ClosureFixture):
         light = self.review('final', mode='light')
         p = Path(light['path'])
         d = self.factory('dispatch', 'prepare', p, 'independent', '--attempt', '2',
-                         '--assignment', 'r2', '--writer', 'second', '--body', self.root / 'body.md')
+                         '--assignment', 'r2', '--body', self.root / 'body.md')
         claim = Path(d['dispatch'] + '.launch.json')
         claim.write_text(json.dumps({'dispatch': d['dispatch'], 'outcome': d['outcome'],
-                                     'name': 'second', 'assignment': 'r2'}))
+                                     'name': d['writer'], 'assignment': 'r2'}))
         self.publish(p, 'independent', self.final[1], attempt=3)
         self.gate(light, 1)
         self.factory('run', 'resume-check', self.record, status=1)
@@ -101,8 +101,8 @@ class ClosureAttemptTest(ClosureFixture):
                                      '--decision', 'Implement', '--binding', binding * 64)['round'])
 
         def prepare(path, role, attempt='1'):
-            return ('dispatch', 'prepare', path, role, '--assignment', role + attempt, '--writer', 'worker-' + role,
-                    '--attempt', attempt, '--body', self.root / 'summary', '--prerequisite', 'ac1')
+            return ('dispatch', 'prepare', path, role, '--assignment', role + attempt, '--attempt', attempt,
+                    '--body', self.root / 'summary', '--prerequisite', 'ac1')
 
         first = production(1, 'a')
         pending = [self.factory(*prepare(first, role)) for role in ('author', 'fixer', 'verifier')]
@@ -133,7 +133,7 @@ class ClosureAttemptTest(ClosureFixture):
         original = self.publish(first, 'author', self.final[1], accept=False, reserve=True)
         self.factory('round', 'create', self.record, 'architecture', '2',
                      '--decision', 'Refine design', '--binding', 'b' * 64)
-        self.factory('handoff', 'accept', first, 'author-1', '1', '--writer', 'worker-author',
+        self.factory('handoff', 'accept', first, 'author-1', '1', '--writer', metadata(original)['writer'],
                      '--digest', digest(original))
         self.originals['architecture', 'ticket'] = [original]
         self.gate(self.review('architecture', reserve=True))
@@ -142,8 +142,8 @@ class ClosureAttemptTest(ClosureFixture):
     def test_superseded_review_cannot_launch_or_disrupt_current_claim_and_approval(self):
         old = self.review('final', mode='light', approve=False)
         def prepare(path, writer):
-            return ('dispatch', 'prepare', path, 'independent', '--assignment', writer, '--writer', writer,
-                    '--attempt', '1', '--body', self.root / 'body.md')
+            return ('dispatch', 'prepare', path, 'independent', '--assignment', writer, '--attempt', '1',
+                    '--body', self.root / 'body.md')
         stale = self.factory(*prepare(old['path'], 'early'))
         current = self.review('final', mode='light', number=3, approve=False)
         self.factory(*prepare(old['path'], 'obsolete'), status=1, violation='dispatch_stale')
@@ -165,10 +165,9 @@ class ClosureAttemptTest(ClosureFixture):
         old = self.review('architecture', approve=False)
         original = self.publish(Path(old['path']), 'fresh-b', self.final[1], reserve=True, accept=False)
         current = self.review('architecture', number=3, approve=False)
-        self.factory('dispatch', 'prepare', current['path'], 'fresh-b', '--writer', 'reader',
-                     '--assignment', 'new', '--attempt', '1', '--body', self.root / 'body.md',
-                     status=1, violation='outcome_missing')
-        self.factory('handoff', 'accept', old['path'], 'fresh-b-1', '1', '--writer', 'worker-fresh-b',
+        self.factory('dispatch', 'prepare', current['path'], 'fresh-b', '--assignment', 'new', '--attempt', '1',
+                     '--body', self.root / 'body.md', status=1, violation='outcome_missing')
+        self.factory('handoff', 'accept', old['path'], 'fresh-b-1', '1', '--writer', metadata(original)['writer'],
                      '--digest', digest(original))
         self.approve_round(current['path'], self.final[1], reserve=True)
         self.factory('run', 'resume-check', self.record)
@@ -185,7 +184,7 @@ class ClosureAttemptTest(ClosureFixture):
         path = self.bound_review('tests', 'ticket', 4, 'full', inputs, [original])
         old = {'path': str(path), 'binding': metadata(path)['binding']}
         pending = self.publish(path, 'fresh-b', self.final[1], accept=False)
-        prepare = ('dispatch', 'prepare', path, 'fresh-b', '--writer', 'another', '--body', self.root / 'body.md')
+        prepare = ('dispatch', 'prepare', path, 'fresh-b', '--body', self.root / 'body.md')
         prepared = self.factory(*prepare, '--assignment', 'pending', '--attempt', '2')
         self.approve_round(path, self.final[1], attempt=3)
         self.factory('run', 'route', self.record, '--mode', 'full', '--reason', 'Bad assertion', '--test-correction')
@@ -196,11 +195,11 @@ class ClosureAttemptTest(ClosureFixture):
         self.check('full', rounds, **flags)
         producer_before = producer.read_bytes()
         self.factory('dispatch', 'prepare', producer, 'fixer', '--assignment', 'late-fix', '--attempt', '1',
-                     '--writer', 'late', '--body', self.root / 'body.md', status=1, violation='invalid_route')
+                     '--body', self.root / 'body.md', status=1, violation='invalid_route')
         dispatch = late.with_name('dispatch.md')
         self.factory('dispatch', 'inspect', dispatch, status=1, violation='invalid_route')
         self.factory('dispatch', 'reserve', dispatch, '--digest', digest(dispatch), status=1, violation='invalid_route')
-        self.factory('handoff', 'accept', producer, 'author-1', '1', '--writer', 'worker-author',
+        self.factory('handoff', 'accept', producer, 'author-1', '1', '--writer', metadata(late)['writer'],
                      '--digest', digest(late), status=1, violation='invalid_route')
         self.assertEqual(producer.read_bytes(), producer_before)
         self.factory('review', 'check', path, '--binding', old['binding'])
@@ -210,7 +209,7 @@ class ClosureAttemptTest(ClosureFixture):
         self.factory('dispatch', 'reserve', prepared['dispatch'], '--digest', prepared['sha256'],
                      status=1, violation='invalid_route')
         self.assertFalse(Path(prepared['dispatch'] + '.launch.json').exists())
-        self.factory('handoff', 'accept', path, 'fresh-b-1', '1', '--writer', 'worker-fresh-b',
+        self.factory('handoff', 'accept', path, 'fresh-b-1', '1', '--writer', metadata(pending)['writer'],
                      '--digest', digest(pending), status=1, violation='invalid_route')
         self.assertEqual(path.read_bytes(), before)
         self.factory('run', 'resume-check', self.record)
@@ -255,20 +254,26 @@ class ClosureAttemptTest(ClosureFixture):
         self.factory('run', 'route', self.record, '--mode', 'light', '--predecessor', 'present', '--reason', 'Local')
         producer = self.factory('round', 'create', self.record, 'final', '1', '--mode', 'light',
                                 '--decision', 'Implement', '--binding', 'a' * 64)['round']
-        for attempt, writer in enumerate(('worker-independent', 'exited'), 1):
-            d = self.factory('dispatch', 'prepare', producer, 'author', '--assignment', writer,
-                             '--attempt', str(attempt), '--writer', writer, '--body', self.root / 'summary')
-            if writer == 'exited':
+        writers = []
+        for attempt, assignment in enumerate(('never-launched', 'exited'), 1):
+            d = self.factory('dispatch', 'prepare', producer, 'author', '--assignment', assignment,
+                             '--attempt', str(attempt), '--body', self.root / 'summary')
+            writers.append(d['writer'])
+            if assignment == 'exited':
                 self.factory('dispatch', 'reserve', d['dispatch'], '--digest', d['sha256'])
             self.factory('dispatch', 'settle', d['dispatch'], '--authorized', '--reason', 'Verified inactive',
-                         *(['--never-launched'] if writer != 'exited' else []))
-        final = self.review('final', mode='light', writer='impl', reserve=True, approve=False)
-        for writer in ('exited', 'impl'):
-            self.factory('dispatch', 'prepare', final['path'], 'independent', '--assignment', 'review',
-                         '--attempt', '1', '--writer', writer, '--body', self.root / 'summary',
-                         status=1, violation='review_independence')
-        self.approve_round(final['path'], self.final[1], reserve=True)
-        self.assertEqual(self.gate(final)['producer_writers'], ['exited', 'impl'])
+                         *(['--never-launched'] if assignment != 'exited' else []))
+        never_launched, exited = writers
+        final = self.review('final', mode='light', reserve=True, approve=False)
+        implementer = metadata(self.originals['final', 'ticket'][-1])['writer']
+        # The factory never names a reviewer after a producer (ADR-044); one an earlier release prepared is refused.
+        review = ('dispatch', 'prepare', final['path'], 'independent', '--assignment', 'review',
+                  '--attempt', '1', '--body', self.root / 'summary')
+        for writer in (exited, implementer):
+            self.prepare_named(review, writer, status=1, violation='review_independence')
+        # Only the name of a producer that verifiably never launched is free to review.
+        self.approve_round(final['path'], self.final[1], reserve=True, legacy_writer=never_launched)
+        self.assertEqual(self.gate(final)['producer_writers'], sorted([exited, implementer]))
         self.factory('run', 'resume-check', self.record)
         self.check('light', [final], replay_required=False)
         self.done(ticket, 0)
@@ -281,7 +286,8 @@ class ClosureAttemptTest(ClosureFixture):
         self.factory('dispatch', 'settle', invalid.with_name('dispatch.md'), '--authorized', '--reason', 'Exited')
         valid = self.publish(producer, 'author', self.final[1], attempt=2, reserve=True, accept=False)
         self.factory('dispatch', 'settle', valid.with_name('dispatch.md'), '--authorized', '--reason', 'Exited', status=1)
-        self.factory('handoff', 'accept', producer, 'author-2', '2', '--writer', 'worker-author', '--digest', digest(valid))
+        self.factory('handoff', 'accept', producer, 'author-2', '2', '--writer', metadata(valid)['writer'],
+                     '--digest', digest(valid))
         review = self.bound_review('final', 'ticket', 2, 'light', self.final[0], [valid])
         self.approve_round(review, self.final[1], reserve=True)
         final = dict(path=str(review), manifest=metadata(review)['manifest'], binding=metadata(review)['binding'],
@@ -318,8 +324,8 @@ class ClosureAttemptTest(ClosureFixture):
         light = self.review('final', mode='light')
         path = Path(light['path'])
         first = Path(metadata(path)['assignments'][0]['outcome'])
-        second = self.publish(path, 'independent', self.final[1], attempt=2, writer='second', reserve=True)
-        self.publish(path, 'independent', self.final[1], attempt=3, writer='third')
+        second = self.publish(path, 'independent', self.final[1], attempt=2, reserve=True)
+        self.publish(path, 'independent', self.final[1], attempt=3)
         self.check('light', [light])
         for old in (first, second):
             original = old.read_bytes()

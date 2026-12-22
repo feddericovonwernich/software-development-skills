@@ -180,6 +180,13 @@ def bind_answer(args):
     scope = {key: opened[key] for key in ('factory_run', 'run', 'ticket')}
     with _locked(_questions(opened)):
         attempts = _dispatches(**scope)
+        from ._session_names import replacement_owner
+        number = max((row[0] for row in attempts), default=0) + 1
+        owner = replacement_owner(opened, opened['ticket'], number, attempts)  # ADR-044: the factory names it.
+        if any(fields.get(key, owner) != owner for key in ('orchestrator', 'assignment')):
+            raise Failure('dispatch_identity', f'The factory names the replacement owner {owner}: '
+                          'omit orchestrator and assignment from the draft')
+        fields.update(orchestrator=owner, assignment=owner)
         latest = latest_attempt(attempts, fields)
         brief_path = Path(opened['ticket_run'])
         if brief_path.is_symlink():
@@ -196,7 +203,8 @@ def bind_answer(args):
             raise Failure('dispatch_exists', 'Replacement dispatch, claim or outcome already exists')
         fields['answer_binding'] = _answer_binding(fields, opened, args.sequence)
         file_digest = _publish(path, fields, body)
-    return result({'dispatch': str(path), 'file_sha256': file_digest, 'answer_binding': fields['answer_binding']},
+    return result({'dispatch': str(path), 'file_sha256': file_digest, 'answer_binding': fields['answer_binding'],
+                   'orchestrator': owner},
                   judgment_required=('Verify authority and applicability independently; binding an answer does not authorize implementation or transfer ownership.',))
 
 

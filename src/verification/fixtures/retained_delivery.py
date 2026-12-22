@@ -171,14 +171,18 @@ def contextual(root, launch):
 
 
 class Delivery:
-    """The scripted owner and workers of one staged delivery, through the installed CLI."""
+    """The scripted owner and workers of one staged delivery, through the installed CLI.
 
-    def __init__(self, project_dir, run_id, env, sessions=None):
+    A build from before ADR-044, such as the incident's, takes each session's name from its caller (`chosen`); a
+    later one names every session itself.
+    """
+
+    def __init__(self, project_dir, run_id, env, sessions=None, *, chosen=False):
         from verification.exercise import git
         self.git = git
         self.project, self.run_id, self.env = project_dir, run_id, env
         self.cli = partial(delivery.factory, project_dir, env=env)
-        self.sessions = sessions
+        self.sessions, self.chosen = sessions, chosen
 
     def plan(self):
         plan = legacy_fixture.plan_project(self.project, self.cli)
@@ -206,9 +210,9 @@ class Delivery:
         retain_original(selection, dict(limit=1, tickets=[item], holds=[]))
         self.journal = self.cli('journal', 'init', '--body', self.scope)['factory_run']
         prepared = self.scratch / 'first.json'
+        names = ('--writer', 'factory', '--orchestrator', 'original') if self.chosen else ()
         first = self.cli('assignment', 'prepare-ticket', 'demo', self.ticket, '--manifest', selection,
-                         '--body', self.brief, '--writer', 'factory', '--orchestrator', 'original',
-                         '--branch', 'delivery', '--base', self.baseline, save=prepared)
+                         '--body', self.brief, *names, '--branch', 'delivery', '--base', self.baseline, save=prepared)
         pin = self.cli('journal', 'pin', prepared)
         self.record = pin['record']
         launch = self.cli('assignment', 'reserve-ticket', self.journal, self.run_id, self.ticket, '--attempt', '1',
@@ -216,8 +220,8 @@ class Delivery:
         subprocess.run([self.project / '.software-factory/bin/factory-run-layout', 'pin', self.run_id, self.ticket,
                         self.tree, '--factory-run', self.journal], check=True, capture_output=True, timeout=10,
                        env=self.env)
-        self.activate(launch, 1, 'original')
-        self.work('run', 'init', self.run_id, self.ticket, '--record', self.record, '--owner', 'original')
+        self.activate(launch, 1, first['orchestrator'])
+        self.work('run', 'init', self.run_id, self.ticket, '--record', self.record, '--owner', first['orchestrator'])
         self.work('run', 'route', self.record, '--mode', 'full', '--predecessor', 'present', '--replay-required',
                   '--reason', 'Stage list and generator counting; review each slice independently.')
         return launch
@@ -261,14 +265,15 @@ class Delivery:
         """
         body = self.scratch / f'{name}-{attempt}.md'
         body.write_text(task + '\n')
-        prepared = self.work('dispatch', 'prepare', ledger, role, '--assignment', name, '--writer', name,
+        prepared = self.work('dispatch', 'prepare', ledger, role, '--assignment', name,
+                             *(('--writer', name) if self.chosen else ()),
                              '--prerequisite', prerequisite or name, '--attempt', str(attempt), '--body', body,
                              *options)
-        dispatch = prepared['dispatch']
+        dispatch, writer = prepared['dispatch'], name if self.chosen else prepared['writer']
         launch = self.work('dispatch', 'reserve', dispatch, '--digest', prepared['sha256'])
         worker = dict(self.env, SOFTWARE_FACTORY_COMPONENT='worker', SOFTWARE_FACTORY_TICKET_ID=self.ticket,
                       SOFTWARE_FACTORY_DELIVERY_RECORD=self.record, SOFTWARE_FACTORY_DISPATCH=dispatch,
-                      SOFTWARE_FACTORY_WORKER_NAME=name, SOFTWARE_FACTORY_ASSIGNMENT_ID=name,
+                      SOFTWARE_FACTORY_WORKER_NAME=writer, SOFTWARE_FACTORY_ASSIGNMENT_ID=name,
                       SOFTWARE_FACTORY_ATTEMPT=str(attempt), HERDR_ENV='0')
         managed = 'execution_id' in launch
         if managed:
@@ -291,7 +296,7 @@ class Delivery:
         outcome = prepared['outcome']
         if settle:
             settle(outcome)
-        self.work('handoff', 'accept', ledger, name, str(attempt), '--writer', name,
+        self.work('handoff', 'accept', ledger, name, str(attempt), '--writer', writer,
                   '--digest', delivery.digest(outcome))
         return outcome
 
@@ -396,7 +401,7 @@ class Delivery:
                      behavior_evidence=evidence)
         result = self.review('code', scope, original, f'The {scope} counter passes {name} at {revision}.',
                              revision=revision, baseline_revision=self.baseline, proof=proof)
-        return dict(result, revision=revision, writer=f'code-{scope}',
+        return dict(result, revision=revision, writer=delivery.note(original)['writer'],
                     product_sha256=delivery.digest(self.tree / 'counts.py'))
 
     def block(self, decision):
@@ -421,12 +426,14 @@ class Delivery:
         self.cli('journal', 'reconcile', self.ticket, '--attempt', str(self.attempt), save=self.reconciled)
         return outcome['outcome']
 
-    def handover(self, owner):
-        """Replace the blocked ticket owner on the same pin, as a resumed run does."""
+    def handover(self, owner=None):
+        """Replace the blocked ticket owner on the same pin, as a resumed run does; owner names it on a chosen build."""
         self.attempt += 1
         prepared = self.scratch / f'replacement-{self.attempt}.json'
+        named = ('--orchestrator', owner) if self.chosen else ()
         second = self.cli('assignment', 'prepare-replacement', self.ticket, '--reconciliation', self.reconciled,
-                          '--manifest', self.selection, '--orchestrator', owner, '--body', self.brief, save=prepared)
+                          '--manifest', self.selection, *named, '--body', self.brief, save=prepared)
+        owner = second['orchestrator']
         self.cli('journal', 'pin', prepared)
         launch = delivery.factory(self.tree, 'run', 'handover', self.record, '--attempt', str(self.attempt),
                                   '--owner', owner, '--dispatch-sha256', second['sha256'], '--reserve', env=self.env)
@@ -437,7 +444,7 @@ class Delivery:
 
 
 @contextmanager
-def offline(project_dir, run_id, build, revision):
+def offline(project_dir, run_id, build, revision, *, chosen=False):
     """A synthetic scheduling owner observed by a stand-in multiplexer; never a machine runtime."""
     from verification.exercise import ROOT
     with patch.object(sys, 'path', [str(ROOT / 'tests'), *sys.path]):
@@ -459,7 +466,7 @@ def offline(project_dir, run_id, build, revision):
                        SOFTWARE_FACTORY_BUILD=build, SOFTWARE_FACTORY_SOURCE_REVISION=revision,
                        SOFTWARE_FACTORY_EXECUTION_PROTOCOL='1', SOFTWARE_FACTORY_OWNER_SESSION=str(owner),
                        HERDR_ENV='1', HERDR_PANE_ID='wOffline:pOwner', HERDR_WORKSPACE_ID='wOffline')
-            work = Delivery(project_dir, run_id, env, sessions)
+            work = Delivery(project_dir, run_id, env, sessions, chosen=chosen)
             work.owner, work.fixture = owner, fixture
             yield work
         finally:

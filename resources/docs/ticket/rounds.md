@@ -29,11 +29,11 @@ F="$PWD/.software-factory/bin/factory" # source checkout: src/bin/factory
 "$F" --root "$PWD" round create RECORD code 1 --scope ticket --mode full \
   --decision 'Does the implementation satisfy the agreed criteria?' --binding BINDING_SHA
 "$F" --root "$PWD" dispatch prepare ROUND_FILE author \
-  --prerequisite compile --assignment author-1 --attempt 1 --writer AUTHOR --body dispatch.md
+  --prerequisite compile --assignment author-1 --attempt 1 --body dispatch.md
 "$F" --root "$PWD" dispatch inspect DISPATCH.md
 ```
 
-Use the returned pinned record, round and dispatch paths. `round create` records a decision and digest; it does not decide whether either is adequate. `dispatch prepare` immutably registers the assignment and exact outcome destination. `dispatch inspect` verifies identity against the round ledger. For post-author review pass `--manifest MANIFEST` to `round create` with the accepted `producers` references; see [gates](gates.md) for snapshot and staged proof contracts and [closure](../factory-closure.md) for the report.
+Use the returned pinned record, round and dispatch paths. `round create` records a decision and digest; it does not decide whether either is adequate. `dispatch prepare` immutably registers the assignment and exact outcome destination, and names the session that runs it (`writer`, see [session names](../factory-records.md#session-names)). `dispatch inspect` verifies identity against the round ledger. For post-author review pass `--manifest MANIFEST` to `round create` with the accepted `producers` references; see [gates](gates.md) for snapshot and staged proof contracts and [closure](../factory-closure.md) for the report.
 
 Increase round numbers within each gate and scope, including producer rounds. Gaps are allowed; backfilling is not. A review's `prerequisites` maps each earlier review path to its binding and ordered verdict digests at creation. A later acceptance does not rewrite this snapshot; renew stale dependent reviews. Malformed references or decreasing ordinals stop resume with `invalid_round`. Decisions pinned by correction or drift and replacement approvals pinned at escalation are frozen: no new assignment, reservation or acceptance.
 

@@ -34,7 +34,7 @@ class ClosureCheckTest(ClosureFixture):
             path = self.factory('round', 'create', self.record, 'documentation', str(number),
                                 '--decision', 'Operator policy', '--binding', 'a' * 64)['round']
             return self.factory('dispatch', 'prepare', path, role, '--assignment', f'docs-{number}',
-                                '--attempt', '1', '--writer', 'docs', '--body', body, status=status)
+                                '--attempt', '1', '--body', body, status=status)
         prepare(1, 'author', 1)
         rounds = [self.review(g) for g in ('architecture', 'tests')]
         prepare(2, 'fixer', 1)

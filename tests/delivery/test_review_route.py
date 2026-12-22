@@ -13,9 +13,14 @@ from support.review import ReviewFixture
 
 
 class _Route(ReviewFixture):
-    def prepare(self, review, writer, assignment, attempt, **expected):
-        return self.factory('dispatch', 'prepare', review, 'contextual-a', '--assignment', assignment, '--writer', writer,
+    def prepare(self, review, assignment, attempt, **expected):
+        return self.factory('dispatch', 'prepare', review, 'contextual-a', '--assignment', assignment,
                             '--attempt', str(attempt), '--body', self.body, **expected)
+
+    def named(self, review, writer, assignment, attempt, **expected):
+        """A contextual dispatch an earlier release prepared under a writer its caller chose (prepare_named)."""
+        return self.prepare_named(('dispatch', 'prepare', review, 'contextual-a', '--assignment', assignment,
+                                   '--attempt', str(attempt), '--body', self.body), writer, **expected)
 
     def contextual(self, review):
         return [(item['assignment'], item['attempt']) for item in metadata(review)['assignments']
@@ -30,30 +35,52 @@ class _Route(ReviewFixture):
 
 class ImpossibleDispatchTest(_Route):
     def test_vf112(self):
-        """Settled live A: same-round request, duplicate id and writer mismatch; the later round continues once."""
+        """Settled live A: same-round request, duplicate id and writer mismatch; the later round continues once, as A."""
         self.predecessor(live=True)
         before = self.contextual(self.review)
-        self.prepare(self.review, 'context', 'reassess', 2, status=1, violation='round_order')
+        self.prepare(self.review, 'reassess', 2, status=1, violation='round_order')
         self.assertEqual(self.contextual(self.review), before)
 
         following = self.next_round()
-        self.prepare(following, 'context', 'review-first', 1, status=1, violation='assignment_reused')
+        self.prepare(following, 'review-first', 1, status=1, violation='assignment_reused')
         self.assertEqual(self.contextual(following), [])
-        # A fresh writer may replace a lost A, so prepare admits it; the live A holds it as the wrong writer.
-        self.current = self.prepare(following, 'other', 'review-other', 1)
+        # While A continues the factory names its next dispatch after A (ADR-044). An earlier release let its caller name
+        # a fresh writer: a fresh writer may replace a lost A, so prepare admits it; the live A holds it as the wrong writer.
+        self.current = self.named(following, 'other', 'review-other', 1)
         held = self.resolve('hold')
         self.assertEqual((held['cause'], held['required_action']), ('writer_mismatch', 'continue'))
         self.reserve(held, status=1)
         self.factory('dispatch', 'settle', self.current['dispatch'], '--authorized', '--never-launched',
                      '--reason', 'Prepared for the wrong writer')
 
-        self.current = self.prepare(following, 'context', 'review-again', 2)
+        self.current = self.prepare(following, 'review-again', 2)
+        self.assertEqual(self.current['writer'], self.launch['name'])
         launch = self.continue_active()
-        self.assertEqual((launch['name'], launch['round']), ('context', '4'))
+        self.assertEqual((launch['name'], launch['round']), (self.launch['name'], '4'))
         # Continued once: neither the same dispatch nor another continuation can start while it runs.
         self.resolve('hold')
         self.factory('dispatch', 'reserve', launch['dispatch'], '--digest', launch['sha256'], status=1)
-        self.prepare(following, 'context', 'review-later', 3, status=1, violation='review_held')
+        self.prepare(following, 'review-later', 3, status=1, violation='review_held')
+
+    def test_a_lost_original_holds_the_continuation_prepared_for_it(self):
+        """The route changes between preparation and launch: the dispatch keeps the writer it was prepared for, so the
+        resolver holds it as the wrong writer (ADR-019, ADR-044); prepared again, the replacement takes a fresh name."""
+        self.predecessor(live=True)
+        following = self.next_round()
+        self.current = self.prepare(following, 'review-again', 1)
+        self.assertEqual(self.current['writer'], self.launch['name'])
+        self.resolve('continue')
+        self.process.communicate(timeout=5)
+        self.observe(self.producer)
+        held = self.resolve('hold')
+        self.assertEqual((held['cause'], held['required_action']), ('writer_mismatch', 'replace'))
+        self.assertTrue(held['settlement']['eligible'], held)
+        self.reserve(held, status=1)
+        self.factory('dispatch', 'settle', self.current['dispatch'], '--authorized', '--never-launched',
+                     '--reason', 'Prepared for the lost original')
+        self.current = self.prepare(following, 'review-other', 2)
+        self.assertEqual(self.current['writer'], 'dem-t-001-arch-a-2')
+        self.resolve('replace')
 
 
 class SettlementTest(_Route):
@@ -62,14 +89,17 @@ class SettlementTest(_Route):
     @process_policy.real_processes('concurrency')
     def test_unlaunched_is_eligible_and_a_claim_is_not(self):
         self.predecessor(live=True)
-        unlaunched = self.current = self.prepare(self.review, 'other', 'review-other', 2)
+        following = self.next_round()
+        # A's runtime is ambiguous (two panes claim its session): the dispatch keeps A's name and the resolver holds it.
+        self.observe(self.producer, self.reviewer, dict(self.reviewer, pane_id='w2:p9'))
+        unlaunched = self.current = self.prepare(following, 'review-other', 1)
         held = self.resolve('hold')
         self.assertEqual(held['settlement'], dict(eligible=True, observed=dict(
             claim=False, host=False, launch_state=None, outcome=False, receipt=False, settled=False,
             execution=held['settlement']['observed']['execution'])))
 
-        following = self.next_round()
-        self.current = self.prepare(following, 'context', 'review-again', 1)
+        self.observe(self.producer, self.reviewer)
+        self.current = self.prepare(following, 'review-again', 2)
         decision = self.resolve('continue')
         command = [FACTORY, '--root', self.root, 'dispatch', 'reserve', self.current['dispatch'],
                    '--digest', self.current['sha256'], '--review-token', decision['token']]
@@ -84,17 +114,17 @@ class SettlementTest(_Route):
                      '--reason', 'Ambiguous', status=1, violation='execution_held')
         self.current = unlaunched
         self.factory('dispatch', 'settle', unlaunched['dispatch'], '--authorized', '--never-launched',
-                     '--reason', 'Prepared on the wrong round')
+                     '--reason', 'Held on an ambiguous runtime')
 
     def test_late_publication_refuses_the_old_token(self):
         self.predecessor(live=True, finish=False)
         dispatch = self.launch['dispatch']
         # While A's execution is open the series is unreconciled: nothing else is prepared.
-        self.prepare(self.review, 'successor', 'retry-first', 2, status=1, violation='review_held')
+        self.prepare(self.review, 'retry-first', 2, status=1, violation='review_held')
         self.factory('execution', 'retire', dispatch, '--execution-id', self.launch['execution_id'], '--generation', '1',
                      '--authorized', '--writer-inactive', '--reason', 'Verified stopped without verdict')
         self.factory('dispatch', 'settle', dispatch, '--authorized', '--writer-inactive', '--reason', 'No publication')
-        self.current = self.prepare(self.review, 'successor', 'retry-first', 2)
+        self.current = self.prepare(self.review, 'retry-first', 2)
         before = self.resolve('replace')
         # A's last turn is recorded late: the route changes and the earlier token no longer reserves.
         receipt = dict(json.loads(self.host.read_bytes()), assignment=json.loads(self.start.read_bytes()),

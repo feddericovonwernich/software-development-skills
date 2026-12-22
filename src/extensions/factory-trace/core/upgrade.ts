@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { runProgram } from './cli';
 import { reservedExecution } from './execution';
 import type { Host } from './host';
-import { nonDefault, ownHarness, promptAgent, reserveWorkerPane, startAgent } from './runtime';
+import { nonDefault, ownHarness, promptAgent, requireUnusedName, reserveWorkerPane, startAgent } from './runtime';
 import { components } from './vocabulary';
 
 async function upgrade(factory: string, cwd: string, ...args: string[]) {
@@ -49,6 +49,7 @@ export function installUpgrade(host: Host, factory: string, parentTrace: () => s
       }
       const trace = parentTrace();
       if (plan.action === 'resume') {
+        await requireUnusedName(plan.writer); // The resumed session takes its recorded name back (ADR-044).
         const pane = await reserveWorkerPane('planning', plan.worktree, process.env.HERDR_WORKSPACE_ID!, async () => []);
         const launch = await command('resume', '--pane', pane);
         if (launch.worktree !== plan.worktree || launch.pane !== pane) throw new Error('Ticket startup target changed');

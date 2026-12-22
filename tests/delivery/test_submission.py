@@ -13,8 +13,8 @@ class FactorySubmissionTest(HandoffFixture):
         self.body = self.delivery / 'findings.md'
         self.body.write_text('Inspect AC1.\n')
         prepared = self.factory('dispatch', 'prepare', review or self.round, role, '--assignment', 'inspect',
-                                '--attempt', '1', '--writer', 'inspector', '--body', self.body, *options)
-        self.outcome = Path(prepared['outcome'])
+                                '--attempt', '1', '--body', self.body, *options)
+        self.outcome, self.writer = Path(prepared['outcome']), prepared['writer']
         self.body.write_text('AC1 observations.\n')
         return prepared['dispatch']
 
@@ -22,7 +22,7 @@ class FactorySubmissionTest(HandoffFixture):
         dispatch = self.prepare()
         context = self.factory('assignment', 'context', dispatch)
         self.assertEqual((context['writer'], context['outcome']),
-                         ('inspector', str(self.outcome)))
+                         (self.writer, str(self.outcome)))
         self.assertTrue(context['body'].startswith('Inspect AC1.\n'))
         (self.root / 'summary.py').write_text('def summary(): return 0\n')
         log = self.delivery / 'check.log'
@@ -54,7 +54,7 @@ class FactorySubmissionTest(HandoffFixture):
             with self.subTest(key=key), patch.dict(os.environ, {'SOFTWARE_FACTORY_' + key: 'wrong'}):
                 self.factory(*args, status=1, violation='worker_mismatch')
         self.assertFalse(self.outcome.exists())
-        with patch.dict(os.environ, SOFTWARE_FACTORY_RUN_ID='run-1', SOFTWARE_FACTORY_WORKER_NAME='inspector',
+        with patch.dict(os.environ, SOFTWARE_FACTORY_RUN_ID='run-1', SOFTWARE_FACTORY_WORKER_NAME=self.writer,
                         SOFTWARE_FACTORY_ASSIGNMENT_ID='inspect'):
             result = self.factory(*args)
             self.assertEqual(self.factory(*args), result)
@@ -78,7 +78,7 @@ class FactorySubmissionTest(HandoffFixture):
         log.write_text('Command completed without producing the required behavior\n')
         proof = self.factory('assignment', 'capture', dispatch, '--evidence', log)
         fields = self.root / 'src/fields.json'
-        fields.write_text(json.dumps(dict(writer='inspector', status='COMPLETE', disposition='COMPLETE',
+        fields.write_text(json.dumps(dict(writer=self.writer, status='COMPLETE', disposition='COMPLETE',
                                           evidence=[proof], progress={'changed_paths': {'invented.py': 'fake'}})))
         self.factory('artifact', 'publish', self.record, self.outcome.relative_to(self.delivery),
                      '--fields', fields, '--body', self.body, status=1, violation='continuation_required')
@@ -112,7 +112,7 @@ class FactorySubmissionTest(HandoffFixture):
         sha = result['sha256']
         receipt = Path(str(self.outcome) + '.receipt.json')
         receipt_sha = digest(receipt)
-        self.factory('handoff', 'accept', self.round, 'inspect', '1', '--writer', 'inspector',
+        self.factory('handoff', 'accept', self.round, 'inspect', '1', '--writer', self.writer,
                      '--digest', sha, status=1, violation='progress_mismatch')
         settle = ('dispatch', 'settle', dispatch, '--authorized', '--reason', 'Submitted product disappeared')
         for extra in ((), ('--digest', sha), ('--writer-inactive',), ('--writer-inactive', '--digest', '0' * 64)):
@@ -122,7 +122,7 @@ class FactorySubmissionTest(HandoffFixture):
         self.assertEqual((record['violation'], record['rejected_sha256'], record['receipt_sha256']),
                          ('progress_mismatch', sha, receipt_sha))
         self.factory('dispatch', 'prepare', self.round, 'author', '--assignment', 'replace', '--attempt', '2',
-                     '--writer', 'replacement', '--body', self.body, '--write-scope', 'src')
+                     '--body', self.body, '--write-scope', 'src')
         self.assertEqual((digest(self.outcome), digest(receipt)), (sha, receipt_sha))
 
     def test_structured_safety_stop_without_evidence(self):

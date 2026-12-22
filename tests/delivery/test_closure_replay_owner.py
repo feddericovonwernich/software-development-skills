@@ -67,7 +67,7 @@ class ClosureReplayOwnerTest(ClosureFixture):
         rounds.append(self.review('code', 'cumulative', approve=False))
         cumulative = Path(rounds[-1]['path'])
         self.factory('dispatch', 'prepare', cumulative, 'independent', '--assignment', 'invalid',
-                     '--writer', 'reader', '--attempt', '1', '--body', self.root / 'body.md',
+                     '--attempt', '1', '--body', self.root / 'body.md',
                      status=1, violation='review_seats')
         self.approve_round(cumulative, self.final[1], reserve=True)
         self.gate(rounds[-1])
@@ -106,15 +106,18 @@ class ClosureReplayOwnerTest(ClosureFixture):
 
     def test_preserved_light_author_cannot_review_full_code(self):
         self.review('final', mode='light', approve=False)
+        light_author = metadata(self.originals['final', 'ticket'][-1])['writer']
         a, t = self.review('architecture'), self.review('tests')
         c = self.review('code', role='fixer', approve=False)
         path = Path(c['path'])
-        self.factory('dispatch', 'prepare', path, 'contextual-a', '--writer', 'worker-author', '--assignment',
-                     'carried', '--attempt', '1', '--body', self.root / 'body.md', status=1, violation='review_independence')
+        # The factory never names Reviewer A after the light author (ADR-044); one an earlier release did is refused.
+        carried = ('dispatch', 'prepare', path, 'contextual-a', '--assignment', 'carried', '--attempt', '1',
+                   '--body', self.root / 'body.md')
+        self.prepare_named(carried, light_author, status=1, violation='review_independence')
         self.publish(path, 'fresh-b', self.final[1])
         self.factory('review', 'check', path, '--binding', c['binding'], status=1)
         self.check('full', [a, t, c], status=1)
-        self.publish(path, 'contextual-a', self.final[1], attempt=2, writer='another-reviewer')
+        self.publish(path, 'contextual-a', self.final[1], attempt=2)
         self.check('full', [a, t, c])
 
     def test_tracked_light_owner_cannot_accept_own_work_or_carry_it_into_full(self):
@@ -122,18 +125,20 @@ class ClosureReplayOwnerTest(ClosureFixture):
         self.factory('run', 'route', self.record, '--mode', 'light', '--predecessor', 'present', '--reason', 'Local')
         path = Path(self.factory('round', 'create', self.record, 'final', '3', '--mode', 'light',
                                  '--decision', 'Implement', '--binding', 'a' * 64)['round'])
-        for role in ('author', 'fixer', 'verifier'):
-            self.factory('dispatch', 'prepare', path, role, '--writer', 'orchestrator', '--assignment', role,
-                         '--attempt', '1', '--body', self.root / 'summary', status=1, violation='review_independence')
         brief = self.delivery / 'ticket-run.md'
+        owner = metadata(brief)['owner']
+        # The factory never names the owner as a writer (ADR-044); work an earlier release prepared for it is refused.
+        for role in ('author', 'fixer', 'verifier'):
+            self.prepare_named(('dispatch', 'prepare', path, role, '--assignment', role, '--attempt', '1',
+                                '--body', self.root / 'summary'), owner, status=1, violation='review_independence')
         pinned = brief.read_bytes()
         alternate = pinned.replace(b'owner: orchestrator\n', b'owner: coordinator\n')
         brief.write_bytes(alternate)
-        original = self.publish(path, 'author', self.final[1], writer='orchestrator', accept=False)
+        original = self.publish(path, 'author', self.final[1], accept=False, legacy_writer=owner)
         brief.write_bytes(pinned)
         dispatch = original.with_name('dispatch.md')
         self.factory('dispatch', 'reserve', dispatch, '--digest', digest(dispatch), status=1, violation='review_independence')
-        accept = ('handoff', 'accept', path, 'author-1', '1', '--writer', 'orchestrator', '--digest', digest(original))
+        accept = ('handoff', 'accept', path, 'author-1', '1', '--writer', owner, '--digest', digest(original))
         self.factory(*accept, status=1, violation='review_independence')
         brief.write_bytes(alternate)
         self.factory(*accept)
@@ -156,6 +161,7 @@ class ClosureReplayOwnerTest(ClosureFixture):
         self.factory('dispatch', 'settle', original.with_name('dispatch.md'), '--authorized', '--reject-incomplete',
                      '--writer-inactive', '--digest', digest(original), '--reason', 'Missing replay')
         self.block_for_unconfirmed_replay(transition)
-        replacement = assignment(2, 'worker-author', resume_outcome_sha256=digest(outcome))
-        self.factory('run', 'handover', self.record, '--attempt', '2', '--owner', 'worker-author',
+        producer = metadata(original)['writer']
+        replacement = assignment(2, producer, resume_outcome_sha256=digest(outcome))
+        self.factory('run', 'handover', self.record, '--attempt', '2', '--owner', producer,
                      '--dispatch-sha256', digest(replacement), status=1, violation='review_independence')

@@ -136,7 +136,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     def test_schedule_blocked_requires_current_reconciled_pin_and_normal_gates(self):
         planning, ticket, original, blocked, outcome, assignment, transition = self.blocked_factory()
         pending = self.factory('dispatch', 'prepare', self.round, 'author', '--assignment', 'pending',
-                               '--writer', 'worker', '--attempt', '1', '--body', self.block_body)
+                               '--attempt', '1', '--body', self.block_body)
         self.factory('dispatch', 'reserve', pending['dispatch'], '--digest', pending['sha256'])
         handoff = self.block_for_unconfirmed_replay(transition)
         manifest = planning / 'schedule.json'
@@ -245,10 +245,11 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                            for name in ('baseline', 'setup', 'behavior', 'replay')]
             return entry
         rejected = candidate('Incorrect counts', 2, 'author', 'REQUEST_CHANGES')
+        # The factory never names an owner to review (ADR-044); a review an earlier release prepared for one is refused.
+        conflict = ('dispatch', 'prepare', rejected['path'], 'independent', '--attempt', '2',
+                    '--assignment', 'conflict', '--body', self.root / 'body.md')
         for owner in ('original', 'replacement'):
-            self.factory('dispatch', 'prepare', rejected['path'], 'independent', '--writer', owner,
-                         '--attempt', '2', '--assignment', 'conflict', '--body', self.root / 'body.md',
-                         status=1, violation='review_independence')
+            self.prepare_named(conflict, owner, status=1, violation='review_independence')
         self.gate(rejected, 1)
         final = candidate('All counts', 3, 'fixer', 'APPROVED')
         self.gate(final)

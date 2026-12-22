@@ -100,7 +100,7 @@ class ProofEvidenceDecisionTest(ClosureFixture):
         path = Path(self.factory(*create, '--binding', good_binding, '--manifest', good)['round'])
         self.assertEqual(metadata(path)['proof_rule'], 2)
         self.stamp(path, binding=binding, manifest=str(manifest), proof_rule=None)
-        prepare = ('dispatch', 'prepare', path, 'fresh-b', '--writer', 'another', '--body', self.root / 'body.md',
+        prepare = ('dispatch', 'prepare', path, 'fresh-b', '--body', self.root / 'body.md',
                    '--prerequisite', default_prerequisite(path, 'fresh-b'))
         pending = self.factory(*prepare, '--assignment', 'pending', '--attempt', '1')
         self.approve_round(path, log, attempt=2)

@@ -64,7 +64,7 @@ class ReviewStatusDecisionTest(HandoffFixture):
     def test_the_packet_states_the_gate_obligations_and_the_artifact_by_digest(self):
         review = self.review_round('architecture', 'full')
         dispatch = Path(self.factory('dispatch', 'prepare', review, 'fresh-b', '--assignment', 'b-1', '--attempt', '1',
-                                     '--writer', 'reviewer-b', '--body', self.root / 'body.md')['dispatch'])
+                                     '--body', self.root / 'body.md')['dispatch'])
         text = dispatch.read_text()
         self.assertIn('## Review obligations', text)
         self.assertIn('Tests and implementation: their own gates decide them.', text)

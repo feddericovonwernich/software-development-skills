@@ -35,33 +35,60 @@ class HandoffFixture(unittest.TestCase):
         self.assertEqual((entry['factoryBuild'], entry['factorySourceRevision']), (build, revision))
         return entry
 
-    def publish(self, round_file, role, evidence, *, attempt=1, writer=None, verdict='APPROVED', accept=True,
-                reason=None, reserve=False, prerequisite=None):
-        writer = writer or f'worker-{role}'
+    def prepare_named(self, args, writer, **expected):
+        """`dispatch prepare` args for a dispatch an earlier release prepared under a writer its caller chose.
+
+        The factory names every session itself (ADR-044), never writer. Replay the preparation as that release left
+        it: the round as it was, the dispatch published under writer and no review packet yet. Preparing resumes an
+        interrupted preparation under the writer its dispatch names, so this returns what the factory answers for
+        writer. A refused one leaves the round and the lane's attempt as they were before.
+        """
+        round_file = Path(args[2])
+        before = round_file.read_bytes()
+        named = self.factory(*args)
+        self.assertNotEqual(named['writer'], writer)
+        dispatch, packet = Path(named['dispatch']), Path(named['dispatch'] + '.audit.json')
+        line = f"writer: {named['writer']}\n".encode()
+        self.assertEqual(dispatch.read_bytes().count(line), 1)
+        round_file.write_bytes(before)
+        dispatch.write_bytes(dispatch.read_bytes().replace(line, f'writer: {writer}\n'.encode()))
+        packet.unlink(missing_ok=True)
+        result = self.factory(*args, **expected)
+        if expected.get('status'):
+            self.assertEqual(round_file.read_bytes(), before)
+            dispatch.unlink()
+        else:
+            self.assertEqual(result['writer'], writer)
+        return result
+
+    def publish(self, round_file, role, evidence, *, attempt=1, verdict='APPROVED', accept=True,
+                reason=None, reserve=False, prerequisite=None, legacy_writer=None):
+        """Prepare, publish and accept role's handoff; legacy_writer replays an earlier release's (prepare_named)."""
         assignment = f'{role}-{attempt}'
         body = self.root / 'body.md'
         body.write_text('AC1 verified.\n' if verdict == 'APPROVED' else 'AC1 needs correction.\n')
         source = self.root / 'fields.json'
         reviewer = role in ('independent', 'contextual-a', 'fresh-b')
         product = None
+        if not reviewer and role in ('author', 'fixer') and metadata(Path(round_file))['gate'] in ('code', 'final'):
+            product = self.root / 'summary'
+            if hasattr(self, 'base'):
+                candidate = product.read_bytes()
+                before = subprocess.check_output(['git', 'show', f'{self.base}:summary'], cwd=self.root)
+                product.write_bytes(before if before != candidate else b'No count yet\n')
+        prerequisite = prerequisite or rounds.default_prerequisite(round_file, role)
+        prepare = ('dispatch', 'prepare', round_file, role, '--assignment', assignment, '--attempt', str(attempt),
+                   '--body', body, '--prerequisite', prerequisite)
+        prepared = self.prepare_named(prepare, legacy_writer) if legacy_writer else self.factory(*prepare)
+        writer = prepared['writer']  # The factory names the session (ADR-044).
         if not reviewer:
             refs = evidence if isinstance(evidence, list) else [evidence] if evidence else []
             fields = {'writer': writer, 'status': 'COMPLETE', 'evidence': refs}
             if reason:
                 fields['evidence_not_applicable'] = reason
             source.write_text(json.dumps(fields))
-            if role in ('author', 'fixer') and metadata(Path(round_file))['gate'] in ('code', 'final'):
-                product = self.root / 'summary'
-                if hasattr(self, 'base'):
-                    candidate = product.read_bytes()
-                    before = subprocess.check_output(['git', 'show', f'{self.base}:summary'], cwd=self.root)
-                    product.write_bytes(before if before != candidate else b'No count yet\n')
-                else:
-                    candidate = f'Definite AC1 count for {Path(round_file).parent.name}/{assignment} from {writer}\n'.encode()
-        prerequisite = prerequisite or rounds.default_prerequisite(round_file, role)
-        prepared = self.factory('dispatch', 'prepare', round_file, role, '--assignment', assignment,
-                                '--attempt', str(attempt), '--writer', writer, '--body', body,
-                                '--prerequisite', prerequisite)
+            if product is not None and not hasattr(self, 'base'):
+                candidate = f'Definite AC1 count for {Path(round_file).parent.name}/{assignment} from {writer}\n'.encode()
         if reserve:
             self.factory('dispatch', 'reserve', prepared['dispatch'], '--digest', prepared['sha256'])
         outcome = Path(prepared['outcome'])

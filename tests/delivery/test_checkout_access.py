@@ -1,4 +1,5 @@
 import json
+from operator import itemgetter
 import os
 from pathlib import Path
 from unittest.mock import patch
@@ -71,7 +72,7 @@ class CheckoutAccessTest(CheckoutAccessFixture):
         body = self.root / 'scope.md'
         body.write_text('Implement the approved local summary and verify it offline.')
         args = ('assignment', 'prepare-ticket', 'demo', 'DEM-T-001', '--manifest', manifest, '--body', body,
-                '--writer', 'factory', '--orchestrator', 'owner', '--branch', 'delivery', '--base', 'HEAD')
+                '--branch', 'delivery', '--base', 'HEAD')
         owner = dict(SOFTWARE_FACTORY_RUN_ID=layout.RUN, SOFTWARE_FACTORY_COMPONENT='factory_orchestrator',
                      HERDR_ENV='1', HERDR_WORKSPACE_ID='w1T', HERDR_PANE_ID='w1T:pA',
                      SOFTWARE_FACTORY_TICKET_ID='', SOFTWARE_FACTORY_WORKER_NAME='')
@@ -90,6 +91,15 @@ class CheckoutAccessTest(CheckoutAccessFixture):
             ticket.write_text(TICKET)
             prepared = self.cli(*args)
             self.assertEqual(prepared, self.cli(*args))
+            # An earlier release's preparation replays under the names it recorded, never new ones (ADR-044).
+            dispatch = Path(prepared['dispatch'])
+            saved, mode = dispatch.read_bytes(), dispatch.stat().st_mode
+            dispatch.chmod(0o600)
+            dispatch.write_bytes(saved.replace(f"orchestrator: {prepared['orchestrator']}\n".encode(), b'orchestrator: original\n')
+                                 .replace(f"assignment: {prepared['assignment']}\n".encode(), b'assignment: original-01\n'))
+            self.assertEqual(itemgetter('orchestrator', 'assignment')(self.cli(*args)), ('original', 'original-01'))
+            dispatch.write_bytes(saved)
+            dispatch.chmod(mode)
             body.write_text('Different scope')
             self.cli(*args, status=1, violation='original_mismatch')
         self.root = self.worktree

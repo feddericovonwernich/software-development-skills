@@ -53,15 +53,15 @@ class ClosureSliceTest(ClosureFixture):
             self.factory('gate', 'check', path, '--binding', old['binding'])
         producer = self.factory('round', 'create', self.record, 'code', '1', '--scope', 'slice-01',
                                 '--decision', 'Implement slice', '--binding', 'a' * 64)['round']
-        self.factory('dispatch', 'prepare', producer, 'author', '--assignment', 'premature', '--writer', 'worker',
-                     '--attempt', '1', '--body', self.root / 'body.md', status=1, violation='invalid_gate')
+        self.factory('dispatch', 'prepare', producer, 'author', '--assignment', 'premature', '--attempt', '1',
+                     '--body', self.root / 'body.md', status=1, violation='invalid_gate')
 
     def test_corrected_whole_ticket_can_switch_to_staged(self):
         architecture = self.review('architecture')
         old = [self.review(g) for g in ('tests', 'code')]
         self.factory('run', 'route', self.record, '--mode', 'full', '--reason', 'Bad assertion', '--test-correction')
         for gate in ('tests', 'code'):
-            self.review(gate, number=3, role='fixer', inputs=self.corrected(gate), writer=gate + '-fixer')
+            self.review(gate, number=3, role='fixer', inputs=self.corrected(gate))
         self.factory('run', 'route', self.record, '--mode', 'full', '--staged', '--reason', 'Isolated baseline')
         rounds, staged = self.staged_rounds(architecture)
         rounds.append(self.review('code', 'cumulative', number=5))
@@ -111,7 +111,7 @@ class ClosureSliceTest(ClosureFixture):
         revised.update(artifact=[matrix], technical_artifact=matrix['path'])
         producer = Path(self.factory('round', 'create', self.record, 'tests', '5', '--scope', 'plan',
                                      '--decision', 'Revise plan', '--binding', plan['binding'])['round'])
-        self.originals['tests', 'plan'].append(self.publish(producer, 'fixer', matrix, writer='planner'))
+        self.originals['tests', 'plan'].append(self.publish(producer, 'fixer', matrix))
         path = self.bound_review('tests', 'plan', 6, 'full', revised, self.originals['tests', 'plan'])
         self.approve_round(path, None, reason='Reordered independent proof')
         self.matrix_dispatch(1, scope='slice-03')
@@ -218,8 +218,8 @@ class ClosureSliceTest(ClosureFixture):
         # approved here (Astra review of #186).
         producer = self.factory('round', 'create', self.record, 'code', '20', '--scope', 'cumulative',
                                 '--decision', 'Rework the cumulative candidate', '--binding', 'a' * 64)['round']
-        self.factory('dispatch', 'prepare', producer, 'fixer', '--assignment', 'cumulative-fix', '--writer', 'worker',
-                     '--attempt', '1', '--body', self.root / 'body.md', status=1, violation='invalid_round')
+        self.factory('dispatch', 'prepare', producer, 'fixer', '--assignment', 'cumulative-fix', '--attempt', '1',
+                     '--body', self.root / 'body.md', status=1, violation='invalid_round')
 
     def check_waiting_route(self):
         """The decision an objective waits on (#185): the gate sequence before its own, with the plan's slices, as

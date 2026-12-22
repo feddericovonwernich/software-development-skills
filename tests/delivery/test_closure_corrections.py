@@ -122,8 +122,8 @@ class ClosureCorrectionTest(ClosureFixture):
         producer = Path(self.factory('round', 'create', self.record, 'tests', '5', '--decision', 'Recheck',
                                      '--binding', 'a' * 64)['round'])
         originals = self.originals['tests', 'ticket']
-        originals.append(self.publish(producer, 'author', orphan, writer='tests-author'))
-        originals.append(self.publish(producer, 'author', self.final[1], writer='tests-author', attempt=2))
+        originals.append(self.publish(producer, 'author', orphan))
+        originals.append(self.publish(producer, 'author', self.final[1], attempt=2))
         inputs = {**self.final[0], 'proof': self.baseline_proof(self.final[1])}
         rejected = self.bound_review('tests', 'ticket', 6, 'full', inputs, originals)
         self.approve_round(rejected, self.final[1], verdict='REQUEST_CHANGES')
@@ -195,18 +195,21 @@ class ClosureCorrectionTest(ClosureFixture):
 
     def test_implementer_cannot_fix_tests_after_approval(self):
         architecture, tests = self.review('architecture'), self.review('tests')
-        code = self.review('code', writer='impl', inputs=self.bind('old-green', self.head, 'Previous GREEN'))
+        code = self.review('code', inputs=self.bind('old-green', self.head, 'Previous GREEN'))
+        implementer = metadata(self.originals['code', 'ticket'][-1])['writer']
         self.check('full', [architecture, tests, code], checks=[
             {**c, 'evidence': json.loads(Path(code['manifest']).read_text())['evidence'][0]['path']} for c in self.checks])
         self.factory('run', 'route', self.record, '--mode', 'full', '--reason', 'Wrong test', '--test-correction')
         producer = self.factory('round', 'create', self.record, 'tests', '5', '--decision', 'Fix',
                                 '--binding', tests['binding'])['round']
+        # The factory never names the implementer to fix tests (ADR-044); a fix an earlier release prepared is refused.
         for role in ('author', 'fixer'):
-            self.factory('dispatch', 'prepare', producer, role, '--assignment', 'prohibited', '--writer', 'impl',
-                         '--attempt', '1', '--body', self.root / 'body.md', status=1, violation='review_independence')
+            prepare = ('dispatch', 'prepare', producer, role, '--assignment', 'prohibited', '--attempt', '1',
+                       '--body', self.root / 'body.md')
+            self.prepare_named(prepare, implementer, status=1, violation='review_independence')
         fixed = self.review('tests', number=4, role='fixer', inputs=self.corrected('independent'), reserve=True)
         self.rerun('after-independent')
-        green = self.review('code', number=3, writer='impl')
+        green = self.review('code', number=3, legacy_writer=implementer)
         self.check('full', [architecture, fixed, green], test_correction=True,
                    superseded_rounds=[{'path': r['path'], 'binding': r['binding']} for r in (tests, code)])
         brief = self.delivery / 'ticket-run.md'
@@ -221,8 +224,10 @@ class ClosureCorrectionTest(ClosureFixture):
         rejected = self.review('final', mode='light', verdict='REQUEST_CHANGES')
         producer = Path(self.factory('round', 'create', self.record, 'final', '5', '--mode', 'light',
                                      '--decision', 'Fix', '--binding', rejected['binding'])['round'])
-        self.factory('dispatch', 'prepare', producer, 'fixer', '--assignment', 'self', '--writer', 'worker-independent',
-                     '--attempt', '1', '--body', self.root / 'body.md', status=1, violation='review_independence')
+        reviewer = metadata(Path(rejected['path']))['assignments'][-1]['writer']
+        # The factory never names the rejecting reviewer to fix (ADR-044); a fix an earlier release prepared is refused.
+        self.prepare_named(('dispatch', 'prepare', producer, 'fixer', '--assignment', 'self', '--attempt', '1',
+                            '--body', self.root / 'body.md'), reviewer, status=1, violation='review_independence')
         # Reconstruct a legacy dispatch while its round is current, without the rejection in view.
         empty = producer.read_bytes()
         prior = Path(rejected['path'])
@@ -231,7 +236,7 @@ class ClosureCorrectionTest(ClosureFixture):
         ledger['assignments'] = []
         hidden = '---\n' + yaml.safe_dump(ledger) + '---\n'
         prior.write_text(hidden)
-        late = self.publish(producer, 'fixer', self.final[1], writer='worker-independent', accept=False)
+        late = self.publish(producer, 'fixer', self.final[1], accept=False, legacy_writer=reviewer)
         prior.write_bytes(raw)
         dispatch = late.with_name('dispatch.md')
         self.factory('dispatch', 'reserve', dispatch, '--digest', digest(dispatch), status=1, violation='review_independence')
@@ -239,12 +244,12 @@ class ClosureCorrectionTest(ClosureFixture):
         # Restore the hidden assignment only after a different fixer and reviewer have passed.
         legacy = producer.read_bytes()
         producer.write_bytes(empty)
-        fixed = self.review('final', mode='light', number=4, role='fixer', writer='other', approve=False)
-        self.publish(Path(fixed['path']), 'independent', self.final[1], writer='new-reviewer')
+        fixed = self.review('final', mode='light', number=4, role='fixer', approve=False)
+        self.publish(Path(fixed['path']), 'independent', self.final[1])
         self.check('light', [fixed])
         producer.write_bytes(legacy)
         self.factory('dispatch', 'reserve', dispatch, '--digest', digest(dispatch), status=1, violation='dispatch_stale')
-        accept = ('handoff', 'accept', producer, 'fixer-1', '1', '--writer', 'worker-independent', '--digest', digest(late))
+        accept = ('handoff', 'accept', producer, 'fixer-1', '1', '--writer', reviewer, '--digest', digest(late))
         self.factory(*accept, status=1, violation='review_independence')
         prior.write_text(hidden)
         self.factory(*accept)

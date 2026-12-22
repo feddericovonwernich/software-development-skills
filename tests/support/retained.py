@@ -48,7 +48,7 @@ class RetainedFixture(ObjectiveFixture):
         green[0]['baseline_revision'] = f.base
         self.slice_01 = f.review('code', 'slice-01', inputs=green, revision=self.retained,
                                  prerequisite='implement-slice-01')
-        self.slice_01_writer = 'worker-author'
+        self.slice_01_writer = metadata(f.originals['code', 'slice-01'][-1])['writer']
         self.tests = self.approve_tests()
         f.round = Path(self.call('round', 'create', f.record, 'code', '1', '--scope', 'slice-02',
                                  '--decision', 'Implement slice 02', '--binding', 'a' * 64)['round'])
@@ -88,16 +88,15 @@ class RetainedFixture(ObjectiveFixture):
 
     def verify(self, number=1, *options, mode='', violation=None, role='author'):
         """Prepare and reserve a verification of the retained candidate; return the prepared result."""
-        assignment, writer = f'verify-{number}', f'verifier-{number}'
+        assignment = f'verify-{number}'
         args = ('dispatch', 'prepare', self.f.round, role, '--prerequisite', 'implement-slice-02',
-                '--assignment', assignment, '--attempt', str(number), '--writer', writer,
-                '--body', self.body, '--verify-retained', '--check', self.check(mode), *options)
+                '--assignment', assignment, '--attempt', str(number), '--body', self.body, '--verify-retained', '--check', self.check(mode), *options)
         if violation:
             found = self.violation(*args)
             self.assertEqual(found['code'], violation, found)
             return found
         prepared = self.call(*args)
-        self.number, self.assignment, self.writer = str(number), assignment, writer
+        self.number, self.assignment, self.writer = str(number), assignment, prepared['writer']
         self.dispatch, self.original = prepared['dispatch'], Path(prepared['outcome'])
         self.prepared = prepared
         return prepared
