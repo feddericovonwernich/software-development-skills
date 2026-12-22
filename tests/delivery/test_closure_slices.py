@@ -2,9 +2,16 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 
+from support.cli import FACTORY
 from support.closure import ClosureFixture
 from support.handoff import metadata
+
+sys.path.insert(0, str(FACTORY.parent))
+from factorylib._layout import layout
+from factorylib.cli.gate import delivery_order
+from factorylib.delivery.ticket import read_brief
 
 
 class ClosureSliceTest(ClosureFixture):
@@ -186,6 +193,11 @@ class ClosureSliceTest(ClosureFixture):
         self.review('code', 'cumulative', number=3, violation='invalid_gate')
         self.factory(*retry, 'resolved')
         rounds.append(self.review('code', 'cumulative', number=3))
+        # The order an objective waits by (#185) is the gate sequence, with the plan's slices.
+        opened = layout('open', str(self.record), '--worktree', str(self.root))
+        self.assertEqual(delivery_order(opened, read_brief(Path(opened['ticket_run']))[0]), [
+            ('architecture', 'ticket'), ('tests', 'plan'), ('tests', 'slice-01'), ('code', 'slice-01'),
+            ('tests', 'slice-02'), ('code', 'slice-02'), ('code', 'cumulative')])
         result = self.check('full', rounds, **staged)
         self.assertEqual({(r['gate'], r['scope']) for r in result['rounds']}, {
             ('architecture', 'ticket'), ('tests', 'plan'), ('code', 'cumulative'),

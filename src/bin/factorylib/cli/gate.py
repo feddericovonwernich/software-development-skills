@@ -71,6 +71,39 @@ def sequence(latest, mode, target, verified, staged=False, docs=False):
     return gate_sequence(latest, mode, target, staged, docs, plan)
 
 
+def delivery_order(opened, brief):
+    """The active route's decisions in order (GateRound's gate_sequence), or None when it cannot be established yet.
+
+    It orders decisions and approves none, so it reads the brief's latest rounds without verifying them: a staged
+    route's slices come from its plan's latest review round, approved or not. Waiting on the plan orders every slice
+    after it either way (#185).
+    """
+    if not brief.get('routes'):
+        return None
+    root = Path(opened['delivery_root'])
+    latest = {}
+    for link in brief['rounds']:
+        fields = writer_ledger(link, root, opened['record'])
+        latest[fields['gate'], fields['scope']] = fields
+    active = brief['routes'][-1]
+
+    def plan(key):
+        try:
+            inspection = retained_inputs(latest[key], root)
+        except (Failure, OSError, ValueError) as exc:
+            fail(f'The staged plan cannot be read: {exc}')
+        if inspection is None:
+            fail('The staged plan has no review round yet')
+        return {'inspection': inspection}
+    try:
+        return gate_sequence(latest, 'checklist' if active['checklist'] else active['mode'], None, active['staged'],
+                             active['docs_required'], plan)
+    except Failure as exc:
+        if exc.code != 'invalid_gate':
+            raise
+        return None
+
+
 def _test_approval(opened, key, renewals):
     """Find the approval protecting these bytes, not an approval for the latest implementation."""
     brief, _ = read_brief(Path(opened['ticket_run']))

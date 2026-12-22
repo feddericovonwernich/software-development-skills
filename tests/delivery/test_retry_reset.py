@@ -7,9 +7,9 @@ from support.cli import FACTORY
 sys.path.insert(0, str(FACTORY.parent))
 from factorylib.core import Failure
 from factorylib.delivery.retry import (
-    applied_reset, check_request_digest, check_request_key, check_reset_event, check_reset_fresh,
-    check_reset_handoff, check_reset_scope, reset_binding, reset_event, reset_pin, reset_subject, reset_target,
-    reset_text,
+    applied_reset, budget, check_request_digest, check_request_key, check_reset_event, check_reset_fresh,
+    check_reset_handoff, check_reset_scope, lane_subject, reset_binding, reset_event, reset_lane, reset_pin,
+    reset_subject, reset_target, reset_text,
 )
 
 KEY = 'a' * 64
@@ -70,6 +70,43 @@ class ResetRequestTest(Refusal, unittest.TestCase):
         target['attempts'][-1]['step'] = 'final'
         self.assertEqual(reset_subject('ac1', target)['step'], 'final')
 
+    def test_one_review_lane_its_review_stops_on_is_renewed(self):
+        # #185: a review lane whose budget the review status hands to the owner, under a key that governs only it.
+        lane = dict(role='contextual-a', prerequisite='ac1-review', stop='unreachable')
+        status = dict(gate='architecture', scope='ticket', round='round-05.md', binding='b' * 64,
+                      next=dict(action='exhausted', lane=lane))
+        other = dict(status, round='round-09.md', next=dict(action='prepare'))
+        lanes = {('architecture', 'ticket', 'contextual-a')}
+        self.assertIs(reset_lane([other, status], 'ac1-review', lanes), status)
+        self.refused('reset_held', reset_lane, [other], 'ac1-review', lanes)
+        self.refused('reset_held', reset_lane, [status, status], 'ac1-review', lanes)
+        self.refused('reset_held', reset_lane, [status], 'ac1-review-b', lanes)
+        # A key shared before ADR-035 governs other lanes too: renewing it would renew them.
+        self.refused('reset_held', reset_lane, [status], 'ac1-review', {*lanes, ('architecture', 'ticket', 'author')})
+        state = dict(round=1, totalStalls=3, records=[item('stalled', 2), item('strategy', 3), item('stalled', 3)])
+        self.assertEqual(lane_subject('ac1-review', status, state), dict(
+            prerequisite='ac1-review', step='architecture/ticket contextual-a', assignment='fixer-3', attempt=3, round=2,
+            stalls=3, review=dict(round='round-05.md', binding='b' * 64), capability='unreachable'))
+        exhausted = dict(status, next=dict(action='exhausted', lane=dict(lane, stop='exhausted')))
+        self.assertNotIn('capability', lane_subject('ac1-review', exhausted, state))
+
+    def test_a_reset_renews_a_lane_whose_capability_slot_cannot_be_spent_only_as_recorded(self):
+        # #185: two stalls and a stalled strategy, no capability reservation: a continuing original reviewer cannot take
+        # one. Replay admits the reset only when its record says so, as the owner approved it.
+        spent = [item('stalled', 1), item('stalled', 2), item('strategy', 3, reason='New turn', expected='A verdict'),
+                 item('prepared', 3, dispatch='d'), item('stalled', 3)]
+        reset = dict(disposition='reset', round=2, objective_history=True, assignment='fixer-3', attempt=3)
+        with self.assertRaises(Failure) as caught:
+            budget([*spent, reset], lambda model: None)
+        self.assertEqual(caught.exception.code, 'retry_invalid')
+        state = budget([*spent, dict(reset, capability='unreachable')], lambda model: None)
+        self.assertEqual((state['round'], state['haltEquivalent'], state['totalStalls'], state['historicalStrategies']),
+                         (2, False, 3, 1))
+        # Not before the strategy is spent, nor while an attempt is pending.
+        for records in (spent[:2], spent[:4]):
+            with self.subTest(records=len(records)), self.assertRaises(Failure):
+                budget([*records, dict(reset, capability='unreachable')], lambda model: None)
+
     def test_a_request_goes_stale_when_any_bound_state_changes(self):
         check_reset_fresh(dict(a=1, b=2, reason='r'), dict(a=1, b=2))
         self.refused('reset_stale', check_reset_fresh, dict(a=1), dict(a=1, b=2))
@@ -87,6 +124,16 @@ class ResetEventTest(Refusal, unittest.TestCase):
         self.assertEqual(list(reset_binding(self.request)),
                          ['prerequisite', 'assignment', 'attempt', 'round', 'blocked_outcome_sha256'])
         check_reset_event(event, self.request, 'c' * 64, '/run')
+
+    def test_a_lane_event_repeats_its_capability(self):
+        # #185: the capability a lane's reset records is the request's, neither dropped nor added.
+        request = dict(self.request, capability='unreachable')
+        event = reset_event(request, 9, KEY, self.approval)
+        self.assertEqual(event['capability'], 'unreachable')
+        check_reset_event(event, request, 'c' * 64, '/run')
+        without = {key: value for key, value in event.items() if key != 'capability'}
+        self.refused('retry_invalid', check_reset_event, without, request, 'c' * 64, '/run')
+        self.refused('retry_invalid', check_reset_event, event, self.request, 'c' * 64, '/run')
 
     def test_an_event_that_differs_from_its_request_or_ledger_is_invalid(self):
         event = reset_event(self.request, 9, KEY, self.approval)

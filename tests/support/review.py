@@ -69,7 +69,7 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
 
     def predecessor(self, *, managed=True, live=False, finish=True, prior_boot=False, journal=False,
                     other_namespace=False, reused=False, attest_producer=False, offline=False, unstarted=False,
-                    retained=None, prerequisite=None, prior_stalls=0):
+                    retained=None, prerequisite=None, prior_stalls=0, verdict='REQUEST_CHANGES'):
         if journal:
             self._journal()
         else:
@@ -161,7 +161,7 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
                 self.factory('execution', 'activate', dispatch)
             if not finish:
                 return
-            verdict = self.factory('artifact', 'verdict', dispatch, '--verdict', 'REQUEST_CHANGES', '--body', self.body,
+            verdict = self.factory('artifact', 'verdict', dispatch, '--verdict', verdict, '--body', self.body,
                                    '--evidence-ref', self.evidence['path'])
             self.settled.write_bytes(_native(dict(host, assignment=assignment, turn='review-turn',
                                                  hostDigest=digest(self.host), verdictDigest=verdict['sha256'])))
@@ -188,6 +188,36 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
         captured = self.factory('evidence', 'capture', self.record, source, dest)
         inputs.update(technical_artifact=captured['path'], artifact=[{k: captured[k] for k in ('path', 'sha256')}])
         self.new_review = self.bound_review('architecture', 'ticket', 4, 'full', inputs, originals)
+
+    def _retry(self, assignment, n, disposition, *fields, **expected):
+        return self.factory('retry', 'record', self.record, 'review', '--assignment', assignment, '--attempt', str(n),
+                            '--disposition', disposition, *fields, **expected)
+
+    def _reserve_a(self, n, **expected):
+        opus = 'claude-opus-5-5'
+        return self._retry(f'retry-{n}', n, 'retained', '--model', opus, '--prior-model', opus,
+                           '--seat', 'architectureReviewerA', '--authorizer', 'owner', '--policy', 'approved',
+                           '--reason', 'Two stalls', '--expected', 'A verdict', **expected)
+
+    def _status(self):
+        status, = [status for status in self.factory('objective', 'inspect', self.record)['reviews']
+                   if status['round'] == str(self.new_review)]
+        return status
+
+    def _continuation(self, assignment, attempt, prerequisite='review', **expected):
+        if not hasattr(self, 'new_review'):
+            self._successor_round()
+        return self.factory('dispatch', 'prepare', self.new_review, 'contextual-a', '--assignment', assignment,
+                            '--writer', 'context', '--attempt', str(attempt), '--body', self.body,
+                            '--prerequisite', prerequisite, **expected)
+
+    def _stalls(self, *names, prerequisite='review'):
+        # Continuations of the live original that are never launched and stall: Reviewer A's own stalls.
+        for n, name in enumerate(names, 1):
+            dispatch = self._continuation(name, n, prerequisite)['dispatch']
+            self.factory('dispatch', 'settle', dispatch, '--authorized', '--never-launched', '--reason', 'Host failed')
+            self.factory('retry', 'record', self.record, prerequisite, '--assignment', name, '--attempt', str(n),
+                         '--disposition', 'stalled')
 
     def resolve(self, action):
         decision = self.factory('review', 'resolve', self.current['dispatch'])

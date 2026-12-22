@@ -106,6 +106,9 @@ class ReviewStatusModelTest(unittest.TestCase):
         self.assertEqual((status['next']['action'], status['next']['actor'], status['next']['canBlock']),
                          ('exhausted', 'owner', True))
         self.assertIn('slice-01-review-a', status['next']['reason'])
+        # #185: the owner may renew that lane's budget, and the step names it.
+        self.assertEqual((status['next']['resetAction'], status['next']['lane']),
+                         ('request_reset', dict(role='contextual-a', prerequisite='slice-01-review-a', stop='exhausted')))
         unknown = dict(exhausted=False, haltEquivalent=False, held=True, unknown=True, actions=['hold'])
         self.assertEqual(review_status(self.facts(unknown, 'fresh-b'))['next']['action'], 'reconcile')
         self.assertEqual(review_status(self.facts())['next']['action'], 'prepare')
@@ -132,6 +135,7 @@ class ReviewStatusModelTest(unittest.TestCase):
                      actions=['repair', 'ask'], reservable=False, strategiesUsed=1)
         step = review_status(self.facts(spent, route=route))['next']
         self.assertEqual((step['action'], step['actor'], step['canBlock']), ('exhausted', 'owner', True))
+        self.assertEqual((step['resetAction'], step['lane']['stop']), ('request_reset', 'unreachable'))
         self.assertEqual(review_status(self.facts(dict(spent, reservable=True), route=route))['next']['action'], 'retry')
         # Before the strategy is spent, the strategy is still the coordinator's step.
         self.assertEqual(review_status(self.facts(dict(spent, strategiesUsed=0), route=route))['next']['action'], 'retry')

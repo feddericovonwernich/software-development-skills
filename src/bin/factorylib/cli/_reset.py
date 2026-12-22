@@ -17,8 +17,8 @@ from ..core import Failure, component
 from ..delivery.assignment import read_dispatch
 from ..delivery.retry import (
     applied_reset, check_request_digest, check_request_key, check_reset_event, check_reset_fresh,
-    check_reset_handoff, check_reset_scope, parse_retry_request, reset_event, reset_pin,
-    reset_subject, reset_target, reset_text,
+    check_reset_handoff, check_reset_scope, governed_rows, lane_subject, parse_retry_request, reset_event, reset_lane,
+    reset_pin, reset_subject, reset_target, reset_text,
 )
 from ..delivery.ticket import read_brief, require_resumable_status
 from ..planning import read_note
@@ -73,18 +73,30 @@ def _state(opened, owner, entry, key, snapshot):
         raise Failure('reset_held', str(exc)) from exc
     brief, _ = read_brief(Path(opened['ticket_run']))
     _require_resumable(opened, brief)
-    target = reset_target(objective.project(opened, brief), key)
-    state = target['retry']
-    last = target['attempts'][-1]
-    dispatch, _ = read_dispatch(Path(last['dispatch']))
-    _progress.baseline(Path(opened['worktree']), dispatch, dispatch.get('progress_baseline', {}).get('writes', []))
+    objectives = objective.project(opened, brief)
+    if any(o['prerequisite'] == key for o in objectives):
+        target = reset_target(objectives, key)
+        state, subject = target['retry'], reset_subject(key, target)
+        last = target['attempts'][-1]
+        dispatch, _ = read_dispatch(Path(last['dispatch']))
+        _progress.baseline(Path(opened['worktree']), dispatch, dispatch.get('progress_baseline', {}).get('writes', []))
+        product = dispatch['progress_baseline']
+    else:
+        # #185: a review lane its decision's review stops on for the owner. A reviewer writes no product: the reset binds
+        # the review it renews instead.
+        from ._review_status import reviews
+        lanes = {(row['gate'], row['scope'], row['role']) for row in governed_rows(key, retry.registrations(opened))}
+        status = reset_lane(reviews(opened, brief), key, lanes)
+        state = retry.project(Path(opened['delivery_root']), key)
+        subject = lane_subject(key, status, state)
+        product = subject['review']
     holds = Path(opened['delivery_root']) / 'holds'
     events = [_digest(_durable._read(path)) for path in sorted(holds.glob('event-*.md'))]
     return dict(run=opened['run'], ticket=opened['ticket'], ticket_attempt=entry['attempt'],
                 blocked_outcome_sha256=handoff['outcome_sha256'], pin=_digest(_encode(entry)),
-                delivery_root=opened['delivery_root'], **reset_subject(key, target),
+                delivery_root=opened['delivery_root'], **subject,
                 ledger=_digest(_encode(state['records'])), holds=_digest(_encode(events)),
-                product=_digest(_encode(dispatch['progress_baseline'])), session=str(_approval.session(snapshot, owner, planning)))
+                product=_digest(_encode(product)), session=str(_approval.session(snapshot, owner, planning)))
 
 
 def _require_resumable(opened, brief):
