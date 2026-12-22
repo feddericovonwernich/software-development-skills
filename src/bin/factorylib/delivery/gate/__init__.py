@@ -23,8 +23,8 @@ from .model import (
     renewal_boundary, renewal_findings, renewal_start, renewed, require_superseded, review_preflight, review_seats,
     round_approval, round_matches, round_pinned, round_shape_valid, route_change, safe_relative, sequence_prefix,
     series_decision, slice_green_findings, slice_predecessor, snapshot_revision, staged_test_findings,
-    superseded_decisions, technical_artifact, technical_digest, tests_correction, unstarted, valid_host,
-    valid_revision, validate_history, verify_sequence,
+    superseded_decisions, technical_artifact, technical_digest, tests_correction, unsatisfied_predecessor, unstarted,
+    valid_host, valid_revision, validate_history, verify_sequence,
 )
 from .records import (
     parse_binding_manifest, parse_contextual_record, parse_review_approval, parse_review_request, read_round,

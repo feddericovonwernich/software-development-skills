@@ -118,13 +118,13 @@ class ExhaustedReviewHandoffTest(ReviewFixture):
             # The drift supersedes architecture's approval before its replacement round exists. Admission refuses the
             # plan producer on it, and nothing waits: no review of it is pending (Opus and Astra reviews of #186).
             self.dispatch(plan, status=1, violation='invalid_gate')
-            self.assertNotIn(('architecture', 'ticket'), self.reviewed())
+            self.assertEqual(self.waits(), (('architecture', 'ticket'), False))
             planner, = [o for o in self.factory('objective', 'inspect', self.record)['objectives']
                         if o['prerequisite'] == 'plan-fix']
             self.assertIsNone(planner['waitsFor'])
         self.renewed(extra)
         if renewal:
-            self.assertIn(('architecture', 'ticket'), self.reviewed())
+            self.assertEqual(self.waits(), (('architecture', 'ticket'), True))
         self.publish(self.new_review, 'fresh-b', self.evidence, prerequisite='review-b', attempt=2, reserve=True)
 
     def route(self, reason, *flags):
@@ -138,10 +138,12 @@ class ExhaustedReviewHandoffTest(ReviewFixture):
         return self.factory('dispatch', 'prepare', plan, 'author', '--prerequisite', 'plan-fix', '--assignment', 'plan-2',
                             '--attempt', '2', '--writer', 'plan-author-2', '--body', self.body, **expected)
 
-    def reviewed(self):
-        """The decisions whose latest round is a review round no renewal has superseded, as waiting reads them."""
+    def waits(self):
+        """What the plan's producer waits on while architecture's review is pending: the first decision admission
+        refuses on, and whether approving that review can satisfy admission."""
         opened = layout('open', str(self.record), '--worktree', str(self.root))
-        return delivery_route(opened, read_brief(Path(opened['ticket_run']))[0])['reviewed']
+        pending = [dict(gate='architecture', scope='ticket')]
+        return delivery_route(opened, read_brief(Path(opened['ticket_run']))[0], pending)[('tests', 'plan')]
 
     def held(self):
         """The rows that hold a decision-bound block, as block-ticket refuses it."""

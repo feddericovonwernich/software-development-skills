@@ -38,7 +38,7 @@ from .sequence import (
     check_correction_complete, check_history_settled, check_lane_may_proceed, check_predecessor_approvals,
     check_proof, check_renewable, check_round_record, current_target, frozen_keys, gate_sequence,
     held_prerequisites, path_mode, production_prefix, renewal_start, renewed, sequence_prefix,
-    superseded_decisions, verify_sequence,
+    superseded_decisions, unsatisfied_predecessor, verify_sequence,
 )
 from .preflight import (
     PROOF_RULE, REMEDIES, check_review_ready, matches_baseline, proof_findings, proof_outputs, renewal_findings,

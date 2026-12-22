@@ -277,7 +277,7 @@ def require_blockable(opened, brief, decision=None, *, closure=False):
     from .gate import delivery_route
     check_blockable(project(opened, brief), holds_at(Path(opened['delivery_root'])),
                     lambda: reviews(opened, brief), decision, closure=closure,
-                    route=lambda: delivery_route(opened, brief))
+                    route=lambda listed: delivery_route(opened, brief, listed))
 
 
 def inspect(args):
@@ -297,7 +297,8 @@ def inspect(args):
         from .gate import delivery_route
         statuses = reviews(opened, brief)
         # #185: an objective that waits on an earlier decision's review names it, as block-ticket decides by it.
-        objectives = waiting_objectives(objectives, statuses, None if done else delivery_route(opened, brief))
+        route = None if done else delivery_route(opened, brief, statuses)
+        objectives = waiting_objectives(objectives, statuses, route)
         return result({'closed': done, 'objectives': objectives, 'reviews': statuses,
                        'reviewRecovery': recovery(statuses)}, judgment_required=(
             'Verify actual progress, diagnose impediments, choose a safe distinct strategy or ask for a decision.',))

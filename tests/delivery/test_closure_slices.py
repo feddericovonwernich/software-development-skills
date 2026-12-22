@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from unittest import mock
 
 from support.cli import FACTORY
 from support.closure import ClosureFixture
@@ -11,6 +12,7 @@ from support.handoff import metadata
 sys.path.insert(0, str(FACTORY.parent))
 from factorylib._layout import layout
 from factorylib.cli.gate import delivery_route
+from factorylib.core import Failure
 from factorylib.delivery.ticket import read_brief
 
 
@@ -193,12 +195,7 @@ class ClosureSliceTest(ClosureFixture):
         self.review('code', 'cumulative', number=3, violation='invalid_gate')
         self.factory(*retry, 'resolved')
         rounds.append(self.review('code', 'cumulative', number=3))
-        # The decisions an objective waits by (#185) are the gate sequence before its own, with the plan's slices.
-        opened = layout('open', str(self.record), '--worktree', str(self.root))
-        prefixes = delivery_route(opened, read_brief(Path(opened['ticket_run']))[0])['prefixes']
-        order = [('architecture', 'ticket'), ('tests', 'plan'), ('tests', 'slice-01'), ('code', 'slice-01'),
-                 ('tests', 'slice-02'), ('code', 'slice-02'), ('code', 'cumulative')]
-        self.assertEqual(prefixes, {key: order[:order.index(key)] for key in order})
+        self.check_waiting_route()
         result = self.check('full', rounds, **staged)
         self.assertEqual({(r['gate'], r['scope']) for r in result['rounds']}, {
             ('architecture', 'ticket'), ('tests', 'plan'), ('code', 'cumulative'),
@@ -217,3 +214,28 @@ class ClosureSliceTest(ClosureFixture):
         original = self.originals['documentation', 'ticket'][0]
         self.assertEqual(list(metadata(original)['approved_inputs']), [rounds[-1]['path']])
         self.gate(docs)
+        # No producer dispatches on the cumulative review: admission refuses one before it verifies the slices, all
+        # approved here (Astra review of #186).
+        producer = self.factory('round', 'create', self.record, 'code', '20', '--scope', 'cumulative',
+                                '--decision', 'Rework the cumulative candidate', '--binding', 'a' * 64)['round']
+        self.factory('dispatch', 'prepare', producer, 'fixer', '--assignment', 'cumulative-fix', '--writer', 'worker',
+                     '--attempt', '1', '--body', self.root / 'body.md', status=1, violation='invalid_round')
+
+    def check_waiting_route(self):
+        """The decision an objective waits on (#185): the gate sequence before its own, with the plan's slices, as
+        GateRound's production_prefix orders it, and admission's own checks find the decisions before it current."""
+        opened = layout('open', str(self.record), '--worktree', str(self.root))
+        brief = read_brief(Path(opened['ticket_run']))[0]
+        order = [('architecture', 'ticket'), ('tests', 'plan'), ('tests', 'slice-01'), ('code', 'slice-01'),
+                 ('tests', 'slice-02'), ('code', 'slice-02'), ('code', 'cumulative')]
+        for pending in (('tests', 'plan'), ('code', 'slice-01'), ('tests', 'slice-02')):
+            with self.subTest(pending=pending):
+                route = delivery_route(opened, brief, [dict(gate=pending[0], scope=pending[1])])
+                self.assertEqual(route, {key: (pending, True) if order.index(pending) < order.index(key) else None
+                                         for key in order})
+        # Where admission refuses the review's binding to its predecessors' current verdicts, the earlier decision
+        # comes first, so nothing waits on the review (Astra review of #186).
+        refused = Failure('invalid_gate', 'Review requires current predecessor approvals')
+        with mock.patch('factorylib.cli.gate.check_predecessor_approvals', side_effect=refused):
+            route = delivery_route(opened, brief, [dict(gate='code', scope='slice-01')])
+        self.assertEqual(route[('code', 'cumulative')], (('code', 'slice-01'), False))

@@ -10,7 +10,7 @@ from ..delivery.gate import (
     check_correction_complete, check_history_settled, check_lane_may_proceed, check_predecessor_approvals,
     check_renewable, check_review_ready, check_round_record, current_target, frozen_keys, gate_sequence,
     matches_baseline, path_mode, production_prefix, read_round, renewal_start, renewed, review_preflight,
-    sequence_prefix, slice_predecessor, superseded_decisions, verify_sequence,
+    sequence_prefix, slice_predecessor, superseded_decisions, unsatisfied_predecessor, verify_sequence,
 )
 from ..delivery.ticket import read_brief
 from ..runtime import revision as commit_revision
@@ -64,10 +64,11 @@ def current_rounds(opened, *, producing=False):
 
 
 def _plan(latest, verified):
-    """The staged plan's reviewed round, checked and kept in verified, as the gate sequence orders slices by it."""
+    """The staged plan's reviewed round, checked once and kept in verified, as the gate sequence orders slices by it."""
     def plan(key):
-        _, path, _, binding = latest[key]
-        verified[key] = check_round(Path(path), binding)
+        if key not in verified:
+            _, path, _, binding = latest[key]
+            verified[key] = check_round(Path(path), binding)
         return verified[key]
     return plan
 
@@ -76,14 +77,13 @@ def sequence(latest, mode, target, verified, staged=False, docs=False):
     return gate_sequence(latest, mode, target, staged, docs, _plan(latest, verified))
 
 
-def delivery_route(opened, brief):
-    """What awaited_review reads of the active route (#185), or None without one: prefixes, for each decision with a
-    round, the decisions its producer's dispatch requires approved first (GateRound's production_prefix, with the
-    decisions known to come first while the staged plan cannot order the slices), and reviewed, the decisions whose
-    latest round is a review round no renewal has superseded.
+def delivery_route(opened, brief, reviews):
+    """What awaited_review reads of the active route (#185), or None without one: for each decision with a round,
+    GateRound's unsatisfied_predecessor of its producer's prefix (production_prefix, with the decisions known to come
+    first while the staged plan cannot order the slices). reviews: the pending review statuses.
 
     Ordering approves nothing, so it reads the brief's latest rounds without verifying them: a staged route's slices
-    come from its plan's latest review round. A decision off the route has no prefix.
+    come from its plan's latest review round. A decision off the route has no entry.
     """
     if not brief.get('routes'):
         return None
@@ -108,17 +108,43 @@ def delivery_route(opened, brief):
         if plans[key] is None:
             fail('The staged plan has no review round yet')
         return {'inspection': plans[key]}
-    prefixes = {}
+    rounds = {key: dict(index=fields['index'], review='manifest' in fields,
+                        superseded=fields['index'] < renewal_start(renewals, key)) for key, fields in latest.items()}
+    pending = {(review['gate'], review['scope']) for review in reviews}
+    route = {}
     for key in latest:
         try:
-            prefixes[key] = production_prefix(latest, 'checklist' if active['checklist'] else active['mode'], key,
-                                              active['staged'], active['docs_required'], plan, known=True)
+            prefix = production_prefix(latest, 'checklist' if active['checklist'] else active['mode'], key,
+                                       active['staged'], active['docs_required'], plan, known=True)
         except Failure as exc:
             if exc.code != 'invalid_gate':
                 raise
-    return dict(prefixes=prefixes, reviewed=frozenset(
-        key for key, fields in latest.items()
-        if 'manifest' in fields and fields['index'] >= renewal_start(renewals, key)))
+            continue
+        route[key] = unsatisfied_predecessor(prefix, rounds, pending)
+    awaited = {found[0] for found in route.values() if found and found[1]}
+    if awaited:
+        current, _, renewed_rounds = current_rounds(opened, producing=True)
+        mode = 'checklist' if active['checklist'] else active['mode']
+        verified = {}
+        refused = {key for key in awaited
+                   if not _awaitable(opened, (current, renewed_rounds, active, mode), key, latest[key], verified)}
+        route = {key: (found[0], False) if found and found[0] in refused else found for key, found in route.items()}
+    return route
+
+
+def _awaitable(opened, rounds, key, fields, verified):
+    """Whether approving the pending review of a decision can satisfy admission (#185): the decisions before it verify
+    as admission verifies them (verify_sequence), and its round binds their current accepted verdicts, as staffing the
+    review requires (verify_predecessors). Where they do not, an earlier decision comes first, and its own work."""
+    latest, renewals, active, mode = rounds
+    try:
+        keys = production_prefix(latest, mode, key, active['staged'], active['docs_required'], _plan(latest, verified))
+        _verify_sequence(opened, latest, renewals, keys, verified, mode, active['mode'])
+        if keys:
+            check_predecessor_approvals(fields, verified[keys[-1]])
+    except Failure:
+        return False
+    return True
 
 
 def _test_approval(opened, key, renewals):

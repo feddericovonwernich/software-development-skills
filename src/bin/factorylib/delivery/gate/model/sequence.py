@@ -209,6 +209,25 @@ def production_prefix(latest, mode, target, staged=False, docs=False, plan=None,
     return sequence_prefix(keys, target)
 
 
+def unsatisfied_predecessor(prefix, rounds, pending):
+    """The first decision of a producer's prefix (production_prefix) that admission refuses on, and whether a review
+    pending now can satisfy it (#185): (decision, awaitable), or None when every one is current.
+
+    rounds: each decision's latest round, {index, review, superseded}; pending: the decisions whose latest review round
+    is not approved. As verify_sequence checks them, in order: no review now satisfies a latest round that predates the
+    one before it, a producer round or none, or a review round a renewal superseded; approving a pending review can.
+    """
+    previous = -1
+    for key in prefix:
+        latest = rounds.get(key)
+        if latest is None or latest['index'] <= previous or not latest['review'] or latest['superseded']:
+            return key, False
+        if key in pending:
+            return key, True
+        previous = latest['index']
+    return None
+
+
 def check_predecessor_approvals(fields, previous):
     """Refuse a review not bound to its predecessor's current accepted inputs."""
     if fields['prerequisites'].get(previous['path']) != accepted_inputs(previous):

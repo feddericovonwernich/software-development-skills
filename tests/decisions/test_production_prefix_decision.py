@@ -18,7 +18,7 @@ from support.cli import FACTORY
 sys.path.insert(0, str(FACTORY.parent))
 from factorylib.cli.handoff import production_inputs
 from factorylib.core import Failure
-from factorylib.delivery.gate import gate_sequence, production_prefix
+from factorylib.delivery.gate import gate_sequence, production_prefix, unsatisfied_predecessor
 
 SLICES = ['slice-01', 'slice-02']
 ARCHITECTURE, PLAN = ('architecture', 'ticket'), ('tests', 'plan')
@@ -52,7 +52,11 @@ class ProductionPrefixDecisionTest(unittest.TestCase):
         for keys, staged in ((WHOLE, False), (STAGED, True)):
             for target in keys[1:]:
                 if target == ('code', 'cumulative'):
-                    continue  # Reviewed only: no producer round dispatches on it.
+                    # Reviewed only: assignment admission refuses its producer (Astra review of #186). Waiting still
+                    # reads the decisions before its review.
+                    self.assertEqual(production_prefix(dict.fromkeys(keys), 'full', target, staged, True, _plan),
+                                     keys[:keys.index(target)])
+                    continue
                 with self.subTest(target=target):
                     self.assertEqual(production_prefix(dict.fromkeys(keys), 'full', target, staged, True, _plan),
                                      self.consumed(keys, target, staged))
@@ -72,6 +76,21 @@ class ProductionPrefixDecisionTest(unittest.TestCase):
         for target, docs in ((('tests', 'ticket'), True), (('documentation', 'ticket'), False)):
             with self.subTest(target=target), self.assertRaises(Failure):
                 production_prefix(latest, 'full', target, True, docs, _unreadable, known=True)
+
+    def test_the_first_predecessor_admission_refuses_on_and_whether_a_review_can_satisfy_it(self):
+        prefix = WHOLE[:3]
+        current = {key: dict(index=n, review=True, superseded=False) for n, key in enumerate(prefix)}
+        self.assertIsNone(unsatisfied_predecessor(prefix, current, set()))
+        # The first pending review in order decides, and approving it can satisfy admission.
+        self.assertEqual(unsatisfied_predecessor(prefix, current, {prefix[1], prefix[0]}), (prefix[0], True))
+        # No review now satisfies a producer round, a superseded review round, a missing round, or a latest round
+        # that predates the one before it (verify_sequence), even while a later review is pending.
+        for name, rounds in (('producer', {**current, prefix[1]: dict(current[prefix[1]], review=False)}),
+                             ('superseded', {**current, prefix[1]: dict(current[prefix[1]], superseded=True)}),
+                             ('missing', {key: value for key, value in current.items() if key != prefix[1]}),
+                             ('predates', {**current, prefix[1]: dict(current[prefix[1]], index=0)})):
+            with self.subTest(name):
+                self.assertEqual(unsatisfied_predecessor(prefix, rounds, {prefix[1], prefix[2]}), (prefix[1], False))
 
     def test_a_decision_off_the_route_has_no_prefix(self):
         self.assertEqual(production_prefix({}, 'light', ('final', 'ticket')), [])

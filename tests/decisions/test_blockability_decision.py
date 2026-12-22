@@ -50,18 +50,18 @@ class BlockabilityDecisionTest(ObjectiveFixture):
         self.assertEqual((objective['actions'], objective['dispatches']), (['repair', 'ask'], False))
         # Even after a decision at the owner's stop it does not wait: the coordinator's repair is still to do.
         earlier = review('architecture', OWNER)
-        route = dict(prefixes={(objective['gate'], objective['scope']): [('architecture', 'ticket')]},
-                     reviewed=frozenset([('architecture', 'ticket')]))
+        route = {(objective['gate'], objective['scope']): (('architecture', 'ticket'), True)}
         self.assertIsNone(awaited_review(objective, [earlier], route))
         with self.assertRaises(Failure) as caught:
-            check_blockable([objective], [], lambda: [earlier], 'Renew reviewer A?', route=lambda: route)
+            check_blockable([objective], [], lambda: [earlier], 'Renew reviewer A?', route=lambda listed: route)
         self.assertEqual(caught.exception.code, 'recovery_required')
         self.record(1, 'resolved', '--reason', 'Local fixture restored', '--expected', 'Empty count is zero')
         self.assertTrue(self.inspect()['dispatches'])
 
 
-ORDER = [('architecture', 'ticket'), ('tests', 'ticket'), ('code', 'ticket')]
-ROUTE = dict(prefixes={key: ORDER[:n] for n, key in enumerate(ORDER)}, reviewed=frozenset(ORDER))
+ARCHITECTURE = ('architecture', 'ticket')
+# GateRound's unsatisfied_predecessor for each decision's producer: architecture's review is pending.
+ROUTE = {ARCHITECTURE: None, ('tests', 'ticket'): (ARCHITECTURE, True), ('code', 'ticket'): (ARCHITECTURE, True)}
 OWNER = dict(action='exhausted', actor='owner', canBlock=True, reason='A spent its strategy.', command=['retry'])
 PREPARE = dict(action='prepare', actor='coordinator', canBlock=False, reason='Prepare fresh-b.', command=['dispatch'])
 
@@ -78,7 +78,7 @@ def objective(gate, actions=('repair', 'narrow', 'continue', 'replace', 'ask'), 
 
 class WaitingObjectiveDecisionTest(unittest.TestCase):
     def blocked(self, objectives, reviews, decision=None, route=ROUTE):
-        check_blockable(objectives, [], lambda: reviews, decision, route=lambda: route)
+        check_blockable(objectives, [], lambda: reviews, decision, route=lambda listed: route)
 
     def refused(self, code, *args, **kwargs):
         with self.assertRaises(Failure) as caught:
@@ -103,29 +103,27 @@ class WaitingObjectiveDecisionTest(unittest.TestCase):
     def test_waiting_on_a_review_in_progress_still_holds_the_ticket(self):
         failure = self.refused('recovery_required', [objective('code')], [review('architecture', PREPARE)])
         self.assertIn('objective code-fix: waits for architecture/ticket', str(failure))
-        # The first unapproved decision decides: code waits on architecture before tests.
-        self.assertEqual(awaited_review(objective('code'), [review('tests', OWNER), review('architecture', PREPARE)],
-                                        ROUTE)['gate'], 'architecture')
 
-    def test_a_predecessor_at_a_producer_round_is_waited_on_by_its_producer(self):
-        # Architecture's latest round is a producer round, or a review round a renewal superseded (not reviewed):
-        # admission refuses on it first, and renewing the later review would not unblock the code objective (Opus
-        # and Astra reviews of #186).
+    def test_a_predecessor_no_review_can_satisfy_now_is_waited_on_by_its_own_work(self):
+        # Architecture's latest round is a producer round, a review round a renewal superseded, or one that predates
+        # the decision before it: admission refuses on it, and no pending review satisfies it, so renewing a later
+        # review would not unblock the code objective (Opus and Astra reviews of #186).
         code, tests = objective('code'), review('tests', OWNER)
-        route = dict(ROUTE, reviewed=frozenset(ORDER[1:]))
+        route = {**ROUTE, ('code', 'ticket'): (ARCHITECTURE, False)}
         self.assertIsNone(awaited_review(code, [tests], route))
         self.refused('recovery_required', [code], [tests], 'Renew reviewer A?', route=route)
-        # Every predecessor approved: admission admits the dispatch, so nothing waits.
-        self.assertIsNone(awaited_review(code, [], ROUTE))
+        # Every predecessor current: admission admits the dispatch, so nothing waits.
+        self.assertIsNone(awaited_review(code, [], {**ROUTE, ('code', 'ticket'): None}))
 
     def test_independent_actionable_work_still_holds_the_ticket(self):
         # Work on the stopped decision itself, or before it, does not wait on it.
         architecture = review('architecture', OWNER)
         for independent in (objective('architecture'), objective('tests')):
             reviews = [architecture] if independent['gate'] == 'architecture' else [review('code', OWNER)]
+            route = {**ROUTE, ('tests', 'ticket'): None}
             with self.subTest(gate=independent['gate']):
-                self.assertIsNone(awaited_review(independent, reviews, ROUTE))
-                failure = self.refused('recovery_required', [independent], reviews, 'Renew reviewer A?')
+                self.assertIsNone(awaited_review(independent, reviews, route))
+                failure = self.refused('recovery_required', [independent], reviews, 'Renew reviewer A?', route=route)
                 self.assertIn(f"objective {independent['prerequisite']}: repair", str(failure))
 
     def test_only_an_objective_whose_every_action_dispatches_waits(self):
@@ -140,9 +138,9 @@ class WaitingObjectiveDecisionTest(unittest.TestCase):
         self.assertIsNone(awaited_review(stopped, [architecture], ROUTE))
         self.blocked([stopped], [architecture], 'Renew reviewer A?')
 
-    def test_nothing_waits_without_its_decisions_prefix(self):
+    def test_nothing_waits_without_its_decisions_route(self):
         tests, architecture = objective('tests'), review('architecture', OWNER)
-        for route in (None, dict(prefixes={('final', 'ticket'): []}, reviewed=frozenset())):
+        for route in (None, {('final', 'ticket'): None}):
             with self.subTest(route=route):
                 self.assertIsNone(awaited_review(tests, [architecture], route))
                 self.refused('recovery_required', [tests], [architecture], 'Renew reviewer A?', route=route)

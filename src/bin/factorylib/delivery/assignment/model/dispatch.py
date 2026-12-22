@@ -135,6 +135,10 @@ def require_assignable(fields, role):
         raise Failure('invalid_round', 'Preflight inputs cannot receive assignments')
     if fields.get('checklist') and role in PRODUCER_LANES:
         raise Failure('invalid_round', 'A checklist permits verification, not implementation')
+    if (fields['gate'], fields.get('scope')) == ('code', 'cumulative') and role in PRODUCER_LANES:
+        # No author or fixer produces it: the cumulative review approves the last GREEN slice candidate (ADR-026).
+        raise Failure('invalid_round', 'The cumulative review approves the last GREEN slice candidate; '
+                                       'dispatch the correction on its slice')
 
 
 def check_ledger_entry(item):
