@@ -16,6 +16,11 @@ from ..core import Failure, component, parse_input, result
 from ..delivery import schedule as model
 
 
+# What the lock itself keeps in the factory's folder: the lock, those of ended coordinators and unfinished writes.
+LOCK_NAMES = ('owner.lock', 'ended-owners')
+STAGING = '.owner-'
+
+
 def _publish_lock(parent, staging, name=b'owner.lock'):
     # Plain rename can silently replace an empty directory created outside our flock.
     import ctypes
@@ -30,6 +35,13 @@ def _publish_lock(parent, staging, name=b'owner.lock'):
         if error == errno.EEXIST and name == b'owner.lock':
             raise Failure('schedule_locked', 'Existing owner.lock; reconcile ownership before scheduling')
         raise OSError(error, os.strerror(error))
+
+
+def _persist(output, content):
+    """Write the owner through to the disk: an empty one after a power loss would need the human owner."""
+    output.write(content)
+    output.flush()
+    os.fsync(output.fileno())
 
 
 def _own_process(env):
@@ -61,8 +73,7 @@ def _read_lock(lock, stack, refuse):
 def _adopts(pinned, owner, root):
     """Whether the lock is this caller's own session, still running in this pane if it moved."""
     try:
-        recorded = pinned.get('process') if isinstance(pinned, dict) else None
-        if not model.may_adopt_owner(pinned, owner, None if recorded is None else _runtime.same_factory(recorded)):
+        if not model.own_session(pinned, owner) or not model.may_adopt_owner(pinned, owner, _recorded_process(pinned)):
             return False
         if not model.adoption_moves(pinned, owner):
             return True
@@ -72,11 +83,15 @@ def _adopts(pinned, owner, root):
         return False
 
 
+def _recorded_process(pinned):
+    """Whether the process a lock records may still run, or None when it records none."""
+    return _runtime.process(pinned['process']) if 'process' in pinned else None
+
+
 def _require_ended(pinned, owner, root):
     """Refuse to take the lock unless its coordinator of this run is proven ended."""
     model.require_owner_shape(pinned, owner['run'], owner['factory_run'])
-    instance = _runtime.process(pinned['process']) if 'process' in pinned else None
-    model.require_ended_owner(pinned, owner, instance, lambda: _runtime.owner(_runtime.snapshot(), pinned, root))
+    model.require_ended_owner(pinned, owner, _recorded_process(pinned), lambda: _runtime.owner(_runtime.snapshot(), pinned, root))
 
 
 @contextmanager
@@ -107,7 +122,7 @@ def _ownership(root, *, acquire=False):
             return fd
 
         def publish():
-            staging = '.owner-' + secrets.token_hex(12)
+            staging = STAGING + secrets.token_hex(12)
             os.mkdir(staging, mode=0o700, dir_fd=parent)
             lock = open_dir(staging, parent)
             with ExitStack() as cleanup:
@@ -115,7 +130,7 @@ def _ownership(root, *, acquire=False):
                 fd = os.open('owner.json', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=lock)
                 cleanup.callback(os.unlink, 'owner.json', dir_fd=lock)
                 with os.fdopen(fd, 'wb') as output:
-                    output.write(content)
+                    _persist(output, content)
                 _publish_lock(parent, staging)
                 cleanup.pop_all()
             return lock
@@ -170,11 +185,11 @@ def _ownership(root, *, acquire=False):
 
 def _rewrite(parent, lock, content):
     """Record this session's pane and process in its own lock, whole or not at all."""
-    staging = '.owner-' + secrets.token_hex(12)
+    staging = STAGING + secrets.token_hex(12)
     fd = os.open(staging, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=parent)
     try:
         with os.fdopen(fd, 'wb') as output:
-            output.write(content)
+            _persist(output, content)
         os.replace(staging, 'owner.json', src_dir_fd=parent, dst_dir_fd=lock)
     except BaseException:
         os.unlink(staging, dir_fd=parent)

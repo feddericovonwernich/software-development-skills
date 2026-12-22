@@ -9,6 +9,16 @@ user=factory
 uuid='^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
 [[ ${FACTORY_ID:-} =~ $uuid ]] || fail 'FACTORY_ID must be the UUID of this factory'
 
+# As the first process, a signal without a handler would be ignored and the container killed after its grace period.
+services=() herdr=
+stop() {
+    trap '' TERM INT
+    kill ${herdr:+"$herdr"} "${services[@]}" 2> /dev/null || true
+    wait
+    exit 143
+}
+trap stop TERM INT
+
 # A guard against a second container on this volume, not the proof that an earlier start ended.
 exec 9<"$volume"
 flock -n 9 || fail 'another container holds the data volume of this factory'
@@ -22,11 +32,8 @@ printf '%s/%s\n' "$FACTORY_ID" "$(cat /proc/sys/kernel/random/uuid)" > "$identit
 chmod 444 "$identity.new"
 mv "$identity.new" "$identity"
 
-# The volume names the factory it was created for, and nothing changes that. Any other answer means a copy.
-if [[ ! -e $volume/home && ! -e $volume/factory-id ]]; then
-    printf '%s\n' "$FACTORY_ID" > "$volume/factory-id"
-    chmod 444 "$volume/factory-id"
-fi
+# Whoever creates the volume writes there, once, the id of the factory it is for. Any other answer, or none, means a
+# copy. It is not written here: a new volume and one that lost its id look the same from inside.
 original=no
 [[ -f $volume/factory-id && ! -L $volume/factory-id && $(cat "$volume/factory-id") == "$FACTORY_ID" ]] && original=yes
 
@@ -35,27 +42,26 @@ install -d -o "$user" -g "$user" "$volume/home" "$volume/work"
 runtime=/run/user/$(id -u "$user")
 install -d -m 755 /run/user
 install -d -o "$user" -g "$user" -m 700 "$runtime"
-as_user() {
-    setpriv --reuid "$user" --regid "$user" --init-groups env -i HOME="$volume/home" USER="$user" LOGNAME="$user" \
-        SHELL=/bin/bash LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR="$runtime" "$@"
-}
+as_user=(setpriv --reuid "$user" --regid "$user" --init-groups env -i HOME="$volume/home" USER="$user" LOGNAME="$user"
+    SHELL=/bin/bash LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR="$runtime")
 
 rm -f /var/run/docker.pid
 dockerd > /var/log/dockerd.log 2>&1 9<&- &
-services=($!)
+services+=($!)
 
 cd "$volume/work"
-as_user herdr server > /var/log/herdr-server.log 2>&1 9<&- &
+"${as_user[@]}" herdr server > /var/log/herdr-server.log 2>&1 9<&- &
+herdr=$!
 for ((i = 0; i < 100; i++)); do
-    as_user herdr workspace list > /dev/null 2>&1 && break
+    "${as_user[@]}" herdr workspace list > /dev/null 2>&1 && break
     sleep 0.1
 done
 ((i < 100)) || fail 'the Herdr server did not start'
 if [[ $original == yes ]]; then
-    as_user HERDR_ENV=1 PYTHONPATH=/usr/local/lib/factory-start \
+    "${as_user[@]}" HERDR_ENV=1 PYTHONPATH=/usr/local/lib/factory-start \
         python3 -B /usr/local/lib/factory-start/close_panes.py || fail 'a pane of an earlier start could not be closed'
 else
-    echo 'factory-start: this volume is a copy of another factory; its panes stay until the owner closes them' >&2
+    echo 'factory-start: this volume does not name this factory, so it is taken for a copy; its panes stay until the owner closes them' >&2
 fi
 
 install -d -m 700 "$volume/ssh"
@@ -64,6 +70,21 @@ install -d -m 755 /run/sshd
 /usr/sbin/sshd -D -e -h "$volume/ssh/ssh_host_ed25519_key" -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no \
     -o PermitRootLogin=no -o AllowUsers="$user" -o SetEnv="XDG_RUNTIME_DIR=$runtime" > /var/log/sshd.log 2>&1 9<&- &
 services+=($!)
+running() {
+    local service
+    for service in "${services[@]}"; do kill -0 "$service" 2> /dev/null || return 1; done
+}
+for ((i = 0; i < 300; i++)); do
+    docker info > /dev/null 2>&1 && break
+    running || fail 'Docker or SSH did not start'
+    sleep 0.2
+done
+((i < 300)) || fail 'Docker did not answer'
 echo "factory-start: ready $(cat "$identity")"
-wait -n "${services[@]}" || true
+# Herdr is not watched: its server may be stopped and start-software-factory starts it again. `wait -n` would miss a
+# service that ended before it, and only an interruptible wait lets the signal handler run at once.
+while running; do
+    sleep 2 &
+    wait $!
+done
 fail 'Docker or SSH ended'

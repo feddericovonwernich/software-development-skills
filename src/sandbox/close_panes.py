@@ -30,20 +30,28 @@ def restored():
         time.sleep(0.2)
 
 
+def _herdr(*args):
+    done = subprocess.run(['herdr', *args], capture_output=True, text=True, timeout=10)
+    if done.returncode:
+        raise SystemExit(f'close-panes: herdr {" ".join(args)}: {(done.stderr or done.stdout).strip() or "refused"}')
+
+
 def close():
-    """Close every restored pane. Herdr refuses a project's last pane while its worktrees are open, so those go first."""
+    """Close every restored pane, after giving each of their workspaces a new shell.
+
+    That shell keeps the workspace open, so Herdr neither refuses the last pane of a project whose worktrees are open
+    nor forgets the highest number it gave: after another start it numbers new panes from the highest still open, and
+    one that took a recorded lane's id would keep that lane from ever reading as missing.
+    """
     left = restored()
-    while left:
-        refused = {}
-        for pane in left:
-            done = subprocess.run(['herdr', 'pane', 'close', pane], capture_output=True, text=True, timeout=10)
-            if done.returncode:
-                refused[pane] = (done.stderr or done.stdout).strip()
-            else:
-                print(f'close-panes: closed {pane}', flush=True)
-        if len(refused) == len(left):
-            raise SystemExit('close-panes: ' + '; '.join(f'{pane}: {reason}' for pane, reason in refused.items()))
-        left = restored()
+    for workspace in sorted({pane.partition(':')[0] for pane in left}):
+        _herdr('tab', 'create', '--workspace', workspace, '--no-focus')
+    for pane in left:
+        _herdr('pane', 'close', pane)
+        print(f'close-panes: closed {pane}', flush=True)
+    # Only the panes it meant to close: a new shell does not read as plain while the user's startup files still run.
+    if stuck := [pane for pane in restored() if pane in left]:
+        raise SystemExit(f'close-panes: still open: {", ".join(stuck)}')
 
 
 if __name__ == '__main__':

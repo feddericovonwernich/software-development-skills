@@ -78,14 +78,6 @@ class ProcessIdentityTest(unittest.TestCase):
         with self.assertRaises(Failure):
             runtime.instance(child.pid)
 
-    def test_a_factory_is_the_same_only_under_its_own_id(self):
-        for recorded, caller, same in (((A, FIRST), (A, SECOND), True), ((None, None), (None, None), True),
-                                       ((B, FIRST), (A, FIRST), False), ((None, None), (A, FIRST), False),
-                                       ((A, FIRST), (None, None), False)):
-            instance = self.record(*recorded)
-            self.here(*caller)
-            self.assertEqual(runtime.same_factory(instance), same, (recorded, caller))
-
     def test_a_malformed_identity_or_record_is_refused(self):
         instance = self.record(A, FIRST)
         for text in ('', A, f'{A}/', f'{A}/{FIRST}/{SECOND}', f'a {FIRST}'):

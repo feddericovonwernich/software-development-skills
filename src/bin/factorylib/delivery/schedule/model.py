@@ -25,6 +25,8 @@ def require_coordinator(component_name, worker, ticket):
 
 # What identifies the owner itself. Its pane and process change when its session is moved or reopened.
 _LOCATION = ('pane', 'process')
+# What `process` answers for one that can no longer act.
+_ENDED = ('gone', 'different_boot')
 
 
 def owner_record(run, pane, factory_run, env, session_path, harness=None, process=None):
@@ -58,17 +60,23 @@ def names_session(owner):
     return 'session' in owner or 'session_id' in owner
 
 
-def may_adopt_owner(pinned, owner, same_factory):
-    """Whether a pinned owner is this caller's own session, pending its runtime when `adoption_moves` it.
-
-    `same_factory` says whether the process it records is this factory's, or None when it records none. A copy of a
-    factory holds the same sessions as its original, which may still run, so it adopts nothing the original recorded.
-    A caller without a process cannot adopt a lock that records one: the lock would go on naming an ended process.
-    """
+def own_session(pinned, owner):
+    """Whether a pinned owner names this caller's own session, wherever it ran when it was recorded."""
     def itself(value):
         return {key: item for key, item in value.items() if key not in _LOCATION}
-    return (isinstance(pinned, dict) and names_session(owner) and itself(pinned) == itself(owner)
-            and same_factory is not False and ('process' in owner or 'process' not in pinned))
+    return isinstance(pinned, dict) and names_session(owner) and itself(pinned) == itself(owner)
+
+
+def may_adopt_owner(pinned, owner, instance):
+    """Whether this caller may use the lock of its own session, pending its runtime when `adoption_moves` it.
+
+    `instance` is what `process` answers for the recorded process, or None when the lock records none. Unless it is
+    this caller's own, it must have ended: one session open in two processes is two coordinators, and a copy of a
+    factory holds the sessions of an original that may still run. A caller without a process cannot adopt a lock that
+    records one, since the lock would go on naming the ended process.
+    """
+    return own_session(pinned, owner) and (
+        'process' not in pinned or 'process' in owner and (pinned['process'] == owner['process'] or instance in _ENDED))
 
 
 def adoption_moves(pinned, owner):
@@ -86,27 +94,42 @@ def require_ended_owner(pinned, owner, instance, locate):
     """Whether a fresh coordinator session may take the lock an ended coordinator of its run left (ADR-042).
 
     `instance` is what `process` answers for the recorded process, or None when the lock records none. `locate()`
-    returns the status and pane of its session now, and is asked only once that process ended. Taking the lock gives scheduling only: the ended coordinator's tickets and
-    lanes are reconciled by their own rules. Each refusal names its cause and who can resolve it.
+    returns the status and pane of its session now, and is asked only once that process ended. Taking the lock gives
+    scheduling only: the ended coordinator's tickets and lanes are reconciled by their own rules. Each refusal names
+    its cause and who can resolve it.
     """
     def refuse(cause, step):
         raise Failure('schedule_locked', f'Existing owner.lock: {cause}. {step}')
+    own = own_session(pinned, owner)
     ask = 'Ask the owner, who checks that no other coordinator works on this run and decides; never move the lock yourself'
+    again = 'Acquire again in a moment; if it repeats, ask the owner to check which panes show this session or cannot be identified'
     if not names_session(pinned):
         refuse('it names no session, so its coordinator cannot be recognized', ask)
     if not names_session(owner) or 'process' not in owner:
         refuse('this session records no process of its own', 'Start the coordinator with start-software-factory --resume-run')
     if instance is None:
         refuse('it records no process, so nothing here proves that its coordinator ended', ask)
+    if own and pinned['process'] == owner['process']:
+        refuse("it is this session's own, and Herdr does not show this session at work in this pane", again)
+    if instance == 'live' and own:
+        refuse(f"this session is also open in process {pinned['process']['pid']}, which holds it",
+               'Continue there, or have the owner end that process, then acquire again')
     if instance == 'live':
         refuse(f"its coordinator's process {pinned['process']['pid']} is still running",
                'Continue in that session, or have the owner end that process, then acquire again')
-    if instance not in ('gone', 'different_boot'):
+    if instance not in _ENDED:
         refuse('its process cannot be observed from here: another factory, container or PID namespace recorded it', ask)
     status, pane = locate()
+    if own and status != 'missing':
+        refuse("it is this session's own, and Herdr does not show this session at work in this pane", again)
+    if status == 'unknown' and pinned['pane'] == owner['pane']:
+        refuse('its process ended, but this session runs in the pane it names, so Herdr cannot tell whether its session is '
+               'still open', 'Have the owner start the coordinator again with start-software-factory --resume-run while this '
+               'pane is open, and then close this one')
     if status == 'unknown':
-        refuse(f'its process ended, but Herdr cannot tell whether its session is still open; it was in pane {pane}',
-               'Have the owner check that pane and close it if it is what the ended coordinator left, then acquire again')
+        refuse('its process ended, but Herdr cannot identify every pane, so its session may still be open; it was last in '
+               f'pane {pinned["pane"]}', 'Have the owner find the pane it cannot identify and close it if the ended '
+               'coordinator left it, then acquire again')
     if status != 'missing':
         refuse(f'its session is still open in pane {pane}',
                'Continue in that session, or have the owner close that pane, then acquire again')

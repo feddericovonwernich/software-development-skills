@@ -167,11 +167,6 @@ def _recorded(instance):
     return pid, start, match
 
 
-def same_factory(instance):
-    """Whether the recorded process belongs to this caller's factory: one container's, or no container's."""
-    return _recorded(instance)[2]['factory'] == _SCOPE.fullmatch(_scope())['factory']
-
-
 def process(instance):
     """Whether the recorded Linux process may still run; never the next occupant of its PID.
 

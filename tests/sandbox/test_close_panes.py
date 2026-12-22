@@ -23,9 +23,15 @@ elif action == 'process-info':
     group = 7 if panes[pane].get('shell') else 8
     print(json.dumps({'result': {'process_info': dict(pane_id=pane, shell_pid=7, foreground_process_group_id=group,
                                                        foreground_processes=[dict(pid=group)])}}))
+elif (kind, action) == ('tab', 'create'):
+    workspace = rest[rest.index('--workspace') + 1]
+    number = 1 + max(int(k.split(':p')[1]) for k in panes if k.startswith(workspace + ':'))
+    panes[f'{workspace}:p{number}'] = dict(shell=not any(v.get('slow_startup') for v in panes.values()))
+    state.write_text(json.dumps(panes))
 elif action == 'close':
     pane, = rest
-    if panes[pane].get('stuck') or any(k in panes for k in panes[pane].get('after', [])):
+    last = sum(k.split(':')[0] == pane.split(':')[0] for k in panes) == 1
+    if panes[pane].get('stuck') or last and any(k.startswith(panes[pane].get('worktree', 'none')) for k in panes):
         sys.exit('refused')
     del panes[pane]
     state.write_text(json.dumps(panes))
@@ -44,17 +50,22 @@ class ClosePanesTest(unittest.TestCase):
                                                        PATH=f'{folder}:{os.environ["PATH"]}'))
             return done, sorted(json.loads(state.read_text()))
 
-    def test_only_plain_shells_stay_and_worktrees_close_before_their_project(self):
+    def test_only_shells_stay_and_every_workspace_keeps_one_numbered_after_its_closed_panes(self):
         lane = dict(session={'source': 'herdr:omp'}, shell=True)
-        done, left = self.close(w1_p1=dict(lane, after=['w2:p1', 'w2:p2']), w1_p2=dict(shell=True), w2_p1=lane,
-                                w2_p2=dict(agent='claude'))
-        self.assertEqual((done.returncode, left), (0, ['w1:p2']), done.stderr)
+        # Herdr restores a Claude Code lane without its agent or session, as a plain shell: w2:p1 here.
+        done, left = self.close(w1_p1=dict(lane, worktree='w2'), w2_p1=dict(shell=True), w2_p2=lane, w3_p1=dict(agent='claude'),
+                                w4_p1=dict(shell=True))
+        self.assertEqual((done.returncode, left), (0, ['w1:p2', 'w2:p1', 'w2:p3', 'w3:p2', 'w4:p1']), done.stderr)
 
     def test_a_pane_that_cannot_be_closed_fails_and_is_named(self):
-        done, left = self.close(w1_p1=dict(session={'source': 'herdr:omp'}, stuck=True), w1_p2=dict(agent='omp'))
-        self.assertEqual(left, ['w1:p1'])
+        done, left = self.close(w1_p1=dict(session={'source': 'herdr:omp'}, stuck=True))
+        self.assertIn('w1:p1', left)
         self.assertNotEqual(done.returncode, 0)
-        self.assertIn('w1:p1: refused', done.stderr)
+        self.assertIn('pane close w1:p1: refused', done.stderr)
+
+    def test_a_new_shell_whose_startup_files_still_run_does_not_fail_the_start(self):
+        done, left = self.close(w1_p1=dict(session={'source': 'herdr:omp'}), w2_p1=dict(shell=True, slow_startup=True))
+        self.assertEqual((done.returncode, left), (0, ['w1:p2', 'w2:p1']), done.stderr)
 
     def test_nothing_restored_closes_nothing(self):
         done, left = self.close(w1_p1=dict(shell=True))

@@ -54,13 +54,14 @@ class OwnershipTest(unittest.TestCase):
         process = dict(pid=1, start='2', scope='here')
         owner = dict(run='r', pane='w1:p2', factory_run='/f', session_id='s', process=process)
         legacy = {key: value for key, value in owner.items() if key != 'process'}
-        for pinned, same in ((owner, True), (dict(owner, pane='w1:p1'), True), (dict(owner, process=dict(process, pid=9)), True),
-                             (legacy, None)):
-            self.assertTrue(schedule.may_adopt_owner(pinned, owner, same), pinned)
-        for pinned, same in ((owner, False), (dict(owner, run='other'), True), (dict(owner, session_id='t'), True),
-                             (dict(owner, extra=1), True), ([], None)):
-            self.assertFalse(schedule.may_adopt_owner(pinned, owner, same), pinned)
-        self.assertFalse(schedule.may_adopt_owner(owner, legacy, True))
+        earlier = dict(owner, process=dict(process, pid=9))
+        for pinned, instance in ((owner, 'live'), (dict(owner, pane='w1:p1'), 'live'), (earlier, 'gone'),
+                                 (earlier, 'different_boot'), (legacy, None)):
+            self.assertTrue(schedule.may_adopt_owner(pinned, owner, instance), pinned)
+        for pinned, instance in ((earlier, 'live'), (earlier, 'unknown'), (dict(owner, run='other'), 'live'),
+                                 (dict(owner, session_id='t'), 'gone'), (dict(owner, extra=1), 'live'), ([], None)):
+            self.assertFalse(schedule.may_adopt_owner(pinned, owner, instance), pinned)
+        self.assertFalse(schedule.may_adopt_owner(owner, legacy, 'gone'))
         unsessioned = dict(run='r', pane='w1:p2', factory_run='/f')
         self.assertFalse(schedule.may_adopt_owner(dict(unsessioned, pane='w1:p1'), unsessioned, None))
 
@@ -89,9 +90,17 @@ class OwnershipTest(unittest.TestCase):
         refused('it records no process', pinned=without(pinned, 'process'), instance=None)
         refused('process 7 is still running', instance='live')
         refused('cannot be observed from here', instance='unknown')
-        refused('cannot tell whether its session is still open', status='unknown')
+        refused('cannot identify every pane', status='unknown')
+        refused('runs in the pane it names', owner=dict(fresh, pane='w1:p1'), status='unknown')
         for status in ('idle', 'done', 'working', 'blocked'):
             refused('still open in pane w1:p1', status=status)
+        # Its own session is never told to close its own pane or end its own process.
+        own = dict(pinned, pane='w1:p2')
+        refused("this session's own", owner=own, instance='live')
+        own['process'] = dict(process, pid=8)
+        refused('also open in process 7', owner=own, instance='live')
+        for status in ('unknown', 'blocked'):
+            refused("this session's own", owner=own, status=status)
 
     def test_adopted_owner_must_be_live_in_this_pane(self):
         settled = ('idle', 'done')

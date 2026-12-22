@@ -8,7 +8,7 @@ from ..core import Failure
 from ..delivery.assignment import parse_launch_host
 from ..runtime import (
     PANE as _PANE, SETTLED, HARNESSES, caller, harness, instance, launched, locate, qualified, session_matches as _matches,
-    process, reference, same_factory, shell_only as _shell_only, snapshot,
+    process, reference, shell_only as _shell_only, snapshot,
 )
 
 

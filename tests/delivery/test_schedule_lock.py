@@ -104,9 +104,19 @@ class CoordinatorLockTest(StructuredHerdr, unittest.TestCase):
         self.held(fresh, 'still open in pane w1:p7')
         # A restored pane that is not a plain shell may still be the coordinator's.
         self.observe(agent('w1:p1', 'other', 'owner', 'idle', self.root))
-        self.held(fresh, 'cannot tell whether its session is still open')
+        self.held(fresh, 'cannot identify every pane')
         with patch.object(schedule._runtime, 'snapshot', return_value=None):
-            self.held(fresh, 'cannot tell whether its session is still open')
+            self.held(fresh, 'cannot identify every pane')
+
+    def test_a_session_open_in_two_processes_has_one_coordinator(self):
+        first = self.session('old', 'w1:p1')
+        self.run_as(first)
+        second = self.session('old', 'w1:p2')
+        # Herdr shows only the second pane, as a second server or a missed detection would.
+        self.observe(agent('w1:p2', 'old', 'owner', 'working', self.root))
+        self.held(second, 'also open in process')
+        self.run_as(second, schedule.release, violation='schedule_owner')
+        self.run_as(first)
 
     def test_a_copy_takes_and_adopts_nothing_even_after_a_reboot(self):
         self.identity.write_text(f'{A}/{FIRST}')

@@ -17,7 +17,7 @@ from ..delivery.ticket import (
     require_owner_report, require_replacement_resume, require_same_handoff, saved_attempt,
 )
 from .round import locked, replace
-from .schedule import _ownership
+from .schedule import LOCK_NAMES, STAGING, _ownership
 
 
 def resumable(args):
@@ -151,7 +151,7 @@ def _journal(args):
                 if _open(path, owner)[1] != body:
                     raise Failure('journal_conflict', 'Existing scope or authority differs')
             else:
-                if any(item.name != 'owner.lock' for item in path.parent.iterdir()):
+                if any(item.name not in LOCK_NAMES and not item.name.startswith(STAGING) for item in path.parent.iterdir()):
                     raise Failure('journal_conflict', 'Existing factory records without an index; reconcile before proceeding')
                 fields = dict(journal='factory-v1', run=owner['run'], factory_run=str(path), attempts=[])
                 # An unnamed inode dies with the process until linked, then has exactly one name.
