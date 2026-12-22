@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -30,6 +31,7 @@ if args[0] == 'compose' and 'version' not in args:
             state['pending'][values['LANGFUSE_INIT_PROJECT_PUBLIC_KEY']] = [project, state.get('delay', 0)]
         if 'run' in args:
             state['once'] = not state.get('broken')
+            state['database'] = values['POSTGRES_PASSWORD']
             state['issued'] = ' '.join(values[f'LANGFUSE_INIT_PROJECT_{{kind}}_KEY'] for kind in ('PUBLIC', 'SECRET'))
     elif 'psql' in args:
         key = re.search("public_key = '(.*)'", args[-1])[1]
@@ -47,7 +49,9 @@ elif args[:2] == ['network', 'connect']:
     code = int(args[-2] in state.get('gone', []))
     state['attached'] += [] if code else [args[-2]]
 elif args[0] == 'logs':
-    out = 'initialization failed with ' + state['issued']
+    out = 'initialization failed with ' + state['issued'] + ' at ' + state['database']
+elif args[0] == 'ps':
+    out = state.get('stuck', '') if state.get('issued') else ''
 elif args[0] == 'inspect' and args[-1] == 'web':
     out = ' '.join(state['attached'])
 elif args[0] == 'inspect':
@@ -152,6 +156,7 @@ class LangfuseTest(unittest.TestCase):
         self.assertEqual(self.docker()['pending'][public][0], 'factory-x')
         self.assertNotIn(secret, json.dumps(self.docker()['calls']))
         self.assertNotIn(secret, ''.join(path.read_text() for path in self.state.iterdir()))
+        self.assertTrue(runpy.run_path(str(ROOT / 'src/sandbox/factory-sandbox'))['CONFIGURATION'].fullmatch(issued))
         # The file has the shape of this machine's own, which is what the launchers check.
         self.assertEqual(issued.replace(issued.split('Basic%20')[1].split(',')[0], ''),
                          re.sub('(?<=Basic%20)[^,]+', '', (self.state / 'telemetry.env').read_text()))
@@ -161,10 +166,15 @@ class LangfuseTest(unittest.TestCase):
         done = subprocess.run([ROOT / 'src/bin/software-factory-langfuse', 'issue', 'factory-x', 'Factory X'],
                               capture_output=True, text=True, timeout=30, env=self.environment())
         self.assertEqual((done.returncode, done.stdout), (1, ''))
-        self.assertIn('initialization failed with PUBLIC SECRET', done.stderr)
+        self.assertIn('initialization failed with PUBLIC SECRET at POSTGRES_PASSWORD', done.stderr)
         self.assertIn('did not confirm the keys of project factory-x', done.stderr)
         # The one-off container held them in its configuration.
-        self.assertEqual(self.docker()['calls'][-1], ['rm', '--force', 'software-factory-langfuse-issue'])
+        self.assertEqual([call for call in self.docker()['calls'] if call[0] in ('compose', 'rm')][-1],
+                         ['rm', '--force', 'software-factory-langfuse-issue'])
+
+    def test_no_keys_are_given_out_while_a_container_still_holds_them(self):
+        self.docker(stuck='the-container')
+        self.assertEqual(self.run_program('issue', 'factory-x', 'Factory X', fails='docker rm --force software-factory-langfuse-issue'), '')
 
     def test_the_caller_s_environment_names_no_project(self):
         self.run_program(LANGFUSE_INIT_PROJECT_ID='other', LANGFUSE_INIT_PROJECT_PUBLIC_KEY='pk-lf-other')

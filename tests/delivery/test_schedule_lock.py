@@ -193,8 +193,9 @@ class CoordinatorLockTest(StructuredHerdr, unittest.TestCase):
         # A container killed here left an empty owner.lock, which no session could take or adopt.
         old = self.session('old', 'w1:p1')
         self.run_as(old)
-        with patch.object(schedule.os, 'unlink', side_effect=OSError('interrupted')), self.assertRaises(OSError):
+        with patch.object(schedule.os, 'rmdir', side_effect=OSError('interrupted')), self.assertRaises(OSError):
             self.run_as(old, schedule.release)
+        self.assertFalse(self.metadata.parent.exists())
         self.end()
         self.assertEqual(self.run_as(self.session('fresh', 'w1:p2'))['session_id'], 'fresh')
 

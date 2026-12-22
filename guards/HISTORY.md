@@ -77,6 +77,13 @@ Each entry gives:
 - **Incident:** the longest test, a legacy history across two upgrades, makes about 280 calls and sets the suite's wall time. Long tests hide what they check and slow every run.
 - **Comply:** test less per case, or declare `@process_policy.cli_budget(calls, reason=...)`.
 
+### no-inherited-state
+- **Scope:** runtime
+- **Added:** #190, 2026-12-22
+- **Prevents:** tests that reach `software-factory/` in the state folder of whoever runs the suite, which holds a real Langfuse's credentials and locks.
+- **Incident:** the tests of `factory-sandbox` replaced Docker and Langfuse but inherited `XDG_STATE_HOME`. On a machine with a factory they took its real lock; on a clean one, such as CI, there was no folder to open.
+- **Comply:** give the program under test an `XDG_STATE_HOME` in a temporary directory. The runner sets it to a path that cannot exist, so a test without its own fails.
+
 ### no-sleep
 - **Scope:** tests
 - **Added:** #68, 2026-12-16

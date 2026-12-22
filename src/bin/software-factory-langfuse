@@ -2,8 +2,8 @@
 # This machine's Langfuse. The only program that runs its Compose file, creates its credentials and adds projects.
 #   software-factory-langfuse                  start it, with the credentials of this machine's own project
 #   software-factory-langfuse issue ID NAME    start it, give project ID new keys and print that factory's telemetry.env
-# The second is for a factory in a container (ADR-042), whose credentials only it keeps. Only the web service joins their networks: those with the
-# label software-factory.factory, where it is called langfuse.
+# The second is for a factory in a container (ADR-042), whose credentials only it keeps. Only the web service joins
+# their networks: those with the label software-factory.factory, where it is called langfuse.
 set -euo pipefail
 umask 077
 
@@ -98,10 +98,16 @@ fi
 # Langfuse adds a project only through its own initialization, so a second web process runs it once with these values.
 public=pk-lf-$(random); secret=sk-lf-$(random)
 once=software-factory-langfuse-issue
-# Its configuration holds the new keys, so it never outlives this program.
-drop() { docker rm --force "$once" >/dev/null 2>&1 || true; }
+# Its configuration holds the new keys, so it must not outlive this program, and nobody gets the keys if it does.
+drop() {
+  local left
+  docker rm --force "$once" >/dev/null 2>&1 || true
+  left=$(docker ps --all --quiet --filter "name=^/$once\$") && [[ -z $left ]] && return
+  printf 'software-factory-langfuse: container %s may still hold the keys of a project; remove it with: docker rm --force %s\n' "$once" "$once" >&2
+  return 1
+}
+drop || exit 1
 trap drop EXIT
-drop
 LANGFUSE_INIT_PROJECT_ID=$2 LANGFUSE_INIT_PROJECT_NAME=$3 LANGFUSE_INIT_PROJECT_PUBLIC_KEY=$public LANGFUSE_INIT_PROJECT_SECRET_KEY=$secret \
   compose run --detach --no-deps --name "$once" langfuse-web >/dev/null || fail 'Could not run the initialization of Langfuse'
 created=
@@ -113,7 +119,13 @@ done
 if [[ $created != "$2" ]]; then
   logs=$(docker logs --tail 20 "$once" 2>&1) || true
   logs=${logs//$secret/SECRET}
-  printf '%s\n' "${logs//$public/PUBLIC}" >&2
+  logs=${logs//$public/PUBLIC}
+  while IFS='=' read -r name value; do
+    [[ -z $value ]] || logs=${logs//"$value"/$name}
+  done < "$config"
+  printf '%s\n' "$logs" >&2
   fail "Langfuse did not confirm the keys of project $2. If its project shows a new key, remove it there; nobody has it"
 fi
+trap - EXIT
+drop || fail "The new keys of project $2 were not delivered; remove them in Langfuse"
 telemetry_env "$public" "$secret"

@@ -30,10 +30,10 @@ def source_path(installed):
     return Path(installed)
 
 
-def start_factory(launcher, home, *args, cwd=None, env=None, without=()):
+def start_factory(launcher, home, *args, cwd=None, env=None, without=(), damaged=False):
     """Run a start-software-factory against stubbed tools under `home`; its result and the Herdr calls it made.
 
-    `without` names the credential files its state directory lacks.
+    `without` names the credential files its state directory lacks; `damaged` breaks a line of telemetry.env.
     """
     home = Path(home)
     state = home / 'state'
@@ -51,6 +51,9 @@ def start_factory(launcher, home, *args, cwd=None, env=None, without=()):
         "OTEL_LOGS_EXPORTER='none'\n"
         "OTEL_METRICS_EXPORTER='none'\n"
     )
+    if damaged:
+        telemetry = config_dir / 'telemetry.env'
+        telemetry.write_text(telemetry.read_text().replace('http/protobuf', 'grpc'))
     for name in without:
         (config_dir / name).unlink()
     for path in config_dir.iterdir():
@@ -67,7 +70,8 @@ def start_factory(launcher, home, *args, cwd=None, env=None, without=()):
         'omp': '#!/bin/sh\nexit 0\n',
         'claude': '#!/bin/sh\nexit 0\n',
         'bun': '#!/bin/sh\nexit 0\n',
-        'curl': '#!/bin/sh\nprintf \'{"data": [{"id": "%s"}]}\' "$LANGFUSE_PROJECT"\n',
+        # A proxy of the caller's must not receive the credentials.
+        'curl': '#!/bin/sh\ncase "$*" in *"--noproxy * "*) printf \'{"data": [{"id": "%s"}]}\' "$LANGFUSE_PROJECT" ;; *) echo "{}" ;; esac\n',
         'flock': '#!/bin/sh\nexit 0\n',
         'openssl': '#!/bin/sh\nprintf "%s" 0123456789abcdef0123456789abcdef\n',
         # Reads its input, as jq does (no SIGPIPE race), and answers the plain paths the launcher asks for.
@@ -79,7 +83,8 @@ def start_factory(launcher, home, *args, cwd=None, env=None, without=()):
 printf '%s\n' "$*" >> "{log}"
 env > "{home}/herdr.env"
 case "$1 $2" in
-  "workspace list") exit 0 ;;
+  "server ") [ ! -e /proc/$$/fd/9 ] || echo 'server holds the launch lock' >> "{log}"; : > "{home}/herdr.up" ;;
+  "workspace list") [ -z "$HERDR_STOPPED" ] || [ -e "{home}/herdr.up" ] || exit 1 ;;
   "workspace create") printf '%s\n' '{{"result":{{"root_pane":{{"pane_id":"test:pane"}}}}}}' ;;
   "agent get") exit 1 ;;
 esac

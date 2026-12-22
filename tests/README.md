@@ -28,6 +28,7 @@ CI (`.github/workflows/tests.yml`) runs the same checks on every pull request an
 
 - No real `src/bin/factory` processes. Call the CLI through `tests/support/factory_process.py`: `factory_process.run` behaves like `subprocess.run` but runs `src/bin/factory` (or an installed copy) inside the test process, several times faster, and `factory_process.routed(module)` sends a helper module's calls through it. Calls from other threads already use real processes. Where the process is the subject, declare it with `@process_policy.real_processes(reason)`, for `entry-point`, `concurrency`, `crash-injection` or `equivalence`.
 - No installed `herdr`, `omp`, `docker`, `gh` or `curl`: put a stub first on `PATH` in a temporary directory, or declare `@process_policy.external_tools(name, reason=...)`.
+- No state of the machine's own factory: give the program under test an `XDG_STATE_HOME` in a temporary directory. The runner sets it to a path that cannot exist.
 - At most 200 CLI calls per test, or a declared `@process_policy.cli_budget(calls, reason=...)`.
 
 Declarations go on the test method or its class (`from guards.rules.tests import process_policy`). `FACTORY_TESTS_SUBPROCESS=1 python3 guards/run.py` runs every call as a real process to cross-check both modes.

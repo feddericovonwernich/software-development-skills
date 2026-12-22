@@ -72,28 +72,29 @@ done
 docker info >/dev/null 2>&1 || fail 'Docker daemon is unavailable'
 bun install --cwd "$root/extensions/factory-trace" --frozen-lockfile --ignore-scripts >/dev/null || fail 'Could not install tracing dependencies'
 # A factory in a container uses the host's Langfuse, through a port that its container forwards (ADR-042).
-project=
+project= repair=
 if [[ -e /run/software-factory/identity ]]; then
   project=factory-$(cut -d/ -f1 /run/software-factory/identity)
   telemetry_step='on the host, run factory-sandbox telemetry with this container'
+  repair=": $telemetry_step and --replace"
 else
   telemetry_step='see the error of software-factory-langfuse, or the logs of its containers'
   "$root/bin/software-factory-langfuse" || fail 'Could not prepare Langfuse'
 fi
 telemetry=$state/telemetry.env
 [[ -d $state && ! -L $state && -O $state && -e $telemetry ]] || fail "This factory has no telemetry credentials: $telemetry_step"
-[[ -f $telemetry && ! -L $telemetry && -O $telemetry && $(stat -c '%a' "$telemetry") == 600 ]] || fail "Unsafe permissions or ownership: $telemetry (expected 600)"
+[[ -f $telemetry && ! -L $telemetry && -O $telemetry && $(stat -c '%a' "$telemetry") == 600 ]] || fail "Unsafe permissions or ownership: $telemetry (expected 600)$repair"
 exec 9>"$state/launch.lock"
 flock -x 9
 source "$telemetry"
-[[ ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-} == 'http://localhost:3037/api/public/otel/v1/traces' && ${OTEL_EXPORTER_OTLP_TRACES_PROTOCOL:-} == http/protobuf && ${OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT:-} == full && ${OTEL_LOGS_EXPORTER:-} == none && ${OTEL_METRICS_EXPORTER:-} == none ]] || fail 'Invalid telemetry configuration'
-[[ ${OTEL_EXPORTER_OTLP_TRACES_HEADERS:-} =~ ^Authorization=Basic%20([A-Za-z0-9+/=]+),x-langfuse-ingestion-version=4$ ]] || fail 'Invalid telemetry credentials'
-keys=$(printf '%s' "${BASH_REMATCH[1]}" | base64 -d) || fail 'Invalid telemetry credentials'
+[[ ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-} == 'http://localhost:3037/api/public/otel/v1/traces' && ${OTEL_EXPORTER_OTLP_TRACES_PROTOCOL:-} == http/protobuf && ${OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT:-} == full && ${OTEL_LOGS_EXPORTER:-} == none && ${OTEL_METRICS_EXPORTER:-} == none ]] || fail "Invalid telemetry configuration$repair"
+[[ ${OTEL_EXPORTER_OTLP_TRACES_HEADERS:-} =~ ^Authorization=Basic%20([A-Za-z0-9+/=]+),x-langfuse-ingestion-version=4$ ]] || fail "Invalid telemetry credentials$repair"
+keys=$(printf '%s' "${BASH_REMATCH[1]}" | base64 -d) || fail "Invalid telemetry credentials$repair"
 # Authentication verifies both readiness and that these keys are the ones Langfuse holds.
 answer=
 ready=false
 for ((i=0; i<120; i++)); do
-  if answer=$(printf 'user = "%s"\n' "$keys" | curl -q --config - --silent --fail --max-time 2 http://localhost:3037/api/public/projects); then
+  if answer=$(printf 'user = "%s"\n' "$keys" | curl -q --config - --noproxy '*' --silent --fail --max-time 2 http://localhost:3037/api/public/projects); then
     ready=true; break
   fi
   sleep 2
@@ -102,7 +103,7 @@ unset keys
 [[ $ready == true ]] || fail "Langfuse did not answer with this factory's credentials: $telemetry_step"
 # A copied volume holds the credentials of the original, which are good for the original's project.
 [[ -z $project || $(printf '%s' "$answer" | jq -er '.data[0].id') == "$project" ]] ||
-  fail "These telemetry credentials belong to another factory's project: $telemetry_step and --replace"
+  fail "These telemetry credentials belong to another factory's project$repair"
 # None of Langfuse's own settings may reach Herdr's server and its lanes, wherever the caller got them.
 unset POSTGRES_PASSWORD CLICKHOUSE_PASSWORD MINIO_ROOT_PASSWORD REDIS_AUTH SALT ENCRYPTION_KEY NEXTAUTH_SECRET LANGFUSE_INIT_USER_PASSWORD LANGFUSE_INIT_PROJECT_ID LANGFUSE_INIT_PROJECT_NAME LANGFUSE_INIT_PROJECT_PUBLIC_KEY LANGFUSE_INIT_PROJECT_SECRET_KEY
 unset OTEL_EXPORTER_OTLP_TRACES_ENDPOINT OTEL_EXPORTER_OTLP_TRACES_HEADERS OTEL_EXPORTER_OTLP_TRACES_PROTOCOL OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT OTEL_LOGS_EXPORTER OTEL_METRICS_EXPORTER

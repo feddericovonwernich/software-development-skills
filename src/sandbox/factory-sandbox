@@ -18,11 +18,31 @@ LANGFUSE = Path(__file__).resolve().parents[1] / 'bin/software-factory-langfuse'
 LABEL = 'software-factory.factory'
 UUID = re.compile(r'[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}')
 FOLDER = '/factory/home/.local/state/software-factory'
-KEYS = re.compile(r'Authorization=Basic%20([A-Za-z0-9+/=]+),')
-# Into a new private file first, so that neither a leftover nor a link receives the keys.
-PUBLISH = f'''set -e
+# The whole file as software-factory-langfuse writes it: a start needs every line, not only the keys.
+CONFIGURATION = re.compile(r'''export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:3037/api/public/otel/v1/traces
+export OTEL_EXPORTER_OTLP_TRACES_HEADERS=Authorization=Basic%20([A-Za-z0-9+/=]+),x-langfuse-ingestion-version=4
+export OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf
+export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=full
+export OTEL_LOGS_EXPORTER=none
+export OTEL_METRICS_EXPORTER=none
+''')
+OWN_FOLDER = f'''set -e
 umask 077
-mkdir -p {FOLDER}
+mkdir -p {FOLDER} || true
+if [ -L {FOLDER} ] || [ ! -d {FOLDER} ] || [ ! -O {FOLDER} ]; then
+    echo "{FOLDER} must be a folder of the factory's user and not a link; move it away" >&2
+    exit 1
+fi
+'''
+# Nothing when there is no file. Otherwise a line break, after the contents if a start would accept the file itself.
+HELD = f'''{OWN_FOLDER}
+file={FOLDER}/telemetry.env
+if [ ! -e "$file" ] && [ ! -L "$file" ]; then exit 0; fi
+if [ -f "$file" ] && [ ! -L "$file" ] && [ -O "$file" ] && [ "$(stat -c %a "$file")" = 600 ]; then cat "$file"; fi
+echo
+'''
+# Into a new private file first, so that neither a leftover nor a link receives the keys.
+PUBLISH = f'''{OWN_FOLDER}
 chmod 700 {FOLDER}
 new=$(mktemp {FOLDER}/telemetry.XXXXXX)
 trap 'rm -f "$new"' EXIT
@@ -67,11 +87,11 @@ def factory_of(name):
 
 def held_project(container, credentials):
     """The project whose keys these credentials hold, asked from inside the factory as its lanes will; None when refused."""
-    found = KEYS.search(credentials)
+    found = CONFIGURATION.fullmatch(credentials)
     if not found:
         return None
     for _ in range(ATTEMPTS):
-        answer = in_factory(container, "curl -q --config - --silent --max-time 5 --write-out '\\n%{http_code}' "
+        answer = in_factory(container, "curl -q --config - --noproxy '*' --silent --max-time 5 --write-out '\\n%{http_code}' "
                             'http://localhost:3037/api/public/projects || true', input=f'header = "Authorization: Basic {found[1]}"\n')
         body, _, status = answer.rpartition('\n')
         if status == '200':
@@ -89,16 +109,16 @@ def telemetry(name, replace):
     state = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'software-factory'
     with (state / 'sandbox.lock').open('w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        current = in_factory(container, f'! test -e {FOLDER}/telemetry.env || cat {FOLDER}/telemetry.env', errors='replace')
+        current = in_factory(container, HELD, errors='replace')
         if current and not replace:
-            if held_project(container, current) == project:
+            if held_project(container, current[:-1]) == project:
                 return f'{name} already sends its telemetry to its own project, {project}'
-            raise Refused(f'{name} has credentials that are not of its own project in this Langfuse. While no lane of it works, '
+            raise Refused(f'{name} has credentials that are damaged or not of its own project. While no lane of it works, '
                           'repeat this with --replace')
         credentials = run(LANGFUSE, 'issue', project, name)
+        if held_project(container, credentials) != project:
+            raise Refused(f'Langfuse does not accept the new credentials of {name}, so it keeps what it had')
         in_factory(container, PUBLISH, input=credentials)
-    if held_project(container, credentials) != project:
-        raise Refused(f'Langfuse does not accept the new credentials of {name}')
     return f'{name} now sends its telemetry to its own project, {project}'
 
 

@@ -65,13 +65,21 @@ class InstallLauncherTest(InstallFixture):
                 self.assertIn(reason or '', result.stderr)
                 self.assertEqual(any(call.startswith('workspace create') for call in calls), not reason)
                 self.assertNotIn('compose', docker.read_text())
+        result, _ = start_factory(launcher, self.root, env=dict(LANGFUSE_PROJECT='factory-0000000a'), damaged=True)
+        self.assertIn(f'Invalid telemetry configuration: {step} with this container and --replace', result.stderr)
 
     def test_herdr_receives_none_of_langfuse_s_settings(self):
         secret = 'inherited-secret'
-        result, _ = start_factory(self.src('bin/start-software-factory'), self.root,
-                                  env=dict(POSTGRES_PASSWORD=secret, NEXTAUTH_SECRET=secret, LANGFUSE_INIT_PROJECT_SECRET_KEY=secret))
+        result, calls = start_factory(self.src('bin/start-software-factory'), self.root,
+                                      env=dict(POSTGRES_PASSWORD=secret, NEXTAUTH_SECRET=secret,
+                                               LANGFUSE_INIT_PROJECT_SECRET_KEY=secret, HERDR_STOPPED='1'))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn(secret, (self.root / 'herdr.env').read_text())
+        # Only names: the file holds the whole environment of whoever runs the tests.
+        received = [line.split('=')[0] for line in (self.root / 'herdr.env').read_text().splitlines() if secret in line]
+        self.assertEqual(received, [])
+        # Its server outlives the start, so it must not keep the lock of the next one either.
+        self.assertIn('server', calls)
+        self.assertNotIn('server holds the launch lock', calls)
 
     def test_the_coordinator_is_named_after_its_project(self):
         # ADR-044: the workspace label and the coordinator's Herdr name come from the planning checkout's key.

@@ -46,10 +46,16 @@ as_user=(setpriv --reuid "$user" --regid "$user" --init-groups env -i HOME="$vol
     SHELL=/bin/bash LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR="$runtime")
 
 # Every check in the factory names localhost:3037. The host's Langfuse answers there: its web service joins this
-# container's network as `langfuse`, now or later. It takes the port before Docker, which could give it to
-# a container of an earlier start. A lane cannot name another destination in the factory's settings.
+# container's network as `langfuse`, now or later. It holds the port before Docker starts, which
+# could give it to a container of an earlier start. A lane cannot name another destination in the factory's settings.
 socat TCP-LISTEN:3037,bind=127.0.0.1,reuseaddr,fork TCP:langfuse:3000 > /var/log/langfuse-forward.log 2>&1 9<&- &
 services+=($!)
+for ((i = 0; i < 100; i++)); do
+    (: < /dev/tcp/127.0.0.1/3037) 2> /dev/null && break
+    kill -0 "${services[0]}" 2> /dev/null || fail 'the port of Langfuse could not be forwarded'
+    sleep 0.1
+done
+((i < 100)) || fail 'the port of Langfuse did not open'
 
 rm -f /var/run/docker.pid
 dockerd > /var/log/dockerd.log 2>&1 9<&- &
@@ -86,6 +92,7 @@ for ((i = 0; i < 300; i++)); do
     sleep 0.2
 done
 ((i < 300)) || fail 'Docker did not answer'
+running || fail 'Docker, SSH or the port of Langfuse did not start'
 echo "factory-start: ready $(cat "$identity")"
 # Herdr is not watched: its server may be stopped and start-software-factory starts it again. `wait -n` would miss a
 # service that ended before it, and only an interruptible wait lets the signal handler run at once.

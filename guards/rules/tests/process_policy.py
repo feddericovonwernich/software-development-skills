@@ -1,7 +1,7 @@
 """What a test may start, checked by guards/run.py for every test.
 
-The suite stays fast and safe only while tests follow three rules. Each is a
-count of what the test did, so the verdict is the same on every machine:
+The suite stays fast and safe only while tests follow four rules. The first three
+count what the test did, so the verdict is the same on every machine:
 
 1. No real `bin/factory` processes. Use `factory_process.run`, which runs the
    CLI in this process (installed copies too); `factory_process.routed` sends a
@@ -13,6 +13,8 @@ count of what the test did, so the verdict is the same on every machine:
    `@external_tools(*names, reason=...)`.
 3. At most CLI_BUDGET CLI calls. A test that needs a longer history declares
    `@cli_budget(calls, reason=...)`.
+4. No factory state of whoever runs the suite. `XDG_STATE_HOME` names a folder
+   that cannot exist, so a test that forgets its own fails on every machine.
 
 Declarations go on the test method or its class, next to the code they excuse.
 """
@@ -24,6 +26,7 @@ from .._rule import Rule
 
 CLI_BUDGET = 200
 EXTERNAL_TOOLS = ('herdr', 'omp', 'claude', 'docker', 'gh', 'curl')
+NO_STATE = '/dev/null/state-of-the-test'
 REASONS = {
     'entry-point': 'the test checks the executable itself: argv, exit status or installation',
     'concurrency': 'the test races separate processes against a lock or a publication',
@@ -109,4 +112,5 @@ RULES = (
     Rule('no-real-factory-processes', 'runtime', 'tests that start real bin/factory processes without a declared reason'),
     Rule('no-installed-tools', 'runtime', 'tests that run an installed herdr, omp, docker, gh or curl instead of a stub'),
     Rule('cli-call-budget', 'runtime', f'tests that make more than {CLI_BUDGET} CLI calls without a declared budget'),
+    Rule('no-inherited-state', 'runtime', "tests that use the Langfuse credentials and locks of whoever runs them"),
 )

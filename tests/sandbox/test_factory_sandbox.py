@@ -34,6 +34,8 @@ elif args[0] == 'exec':
 CURL = f'''#!{sys.executable}
 import base64, json, pathlib, re, sys
 state = json.loads(pathlib.Path(__file__).with_name('state.json').read_text())
+if '--noproxy * ' not in ' '.join(sys.argv):
+    sys.exit('a proxy could receive the credentials')
 try:
     keys = base64.b64decode(re.search('Basic ([^"]*)', sys.stdin.read())[1]).decode()
 except ValueError:
@@ -56,8 +58,13 @@ if sys.argv[1:2] == ['issue']:
 
 
 def credentials(keys):
+    """What software-factory-langfuse issues; its own test checks that factory-sandbox takes that."""
     encoded = base64.b64encode(keys.encode()).decode()
-    return f'export OTEL_EXPORTER_OTLP_TRACES_HEADERS=Authorization=Basic%20{encoded},x-langfuse-ingestion-version=4\n'
+    return ('export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:3037/api/public/otel/v1/traces\n'
+            f'export OTEL_EXPORTER_OTLP_TRACES_HEADERS=Authorization=Basic%20{encoded},x-langfuse-ingestion-version=4\n'
+            'export OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf\n'
+            'export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=full\n'
+            'export OTEL_LOGS_EXPORTER=none\nexport OTEL_METRICS_EXPORTER=none\n')
 
 
 NEW, HELD = credentials('pk-new:sk-new'), credentials('pk-held:sk-held')
@@ -75,20 +82,23 @@ class FactorySandboxTest(unittest.TestCase):
             path.write_text(body)
             path.chmod(0o755)
         (self.root / 'src/sandbox').mkdir()
+        (self.root / 'state/software-factory').mkdir(parents=True)
         shutil.copy(ROOT / 'src/sandbox/factory-sandbox', self.root / 'src/sandbox')
         self.file = self.root / 'volume/home/.local/state/software-factory/telemetry.env'
 
-    def telemetry(self, *options, fails=None, held=None, **changes):
+    def telemetry(self, *options, fails=None, held=None, mode=0o600, **changes):
         if held is not None:
             self.file.parent.mkdir(parents=True, exist_ok=True)
             self.file.write_text(held)
+            self.file.chmod(mode)
         projects = {'pk-new:sk-new': OWN, **changes.pop('projects', {})}
         state = dict(env=['PATH=/bin', f'FACTORY_ID={FACTORY}'], running=True, projects=projects, new=NEW,
                      networks={'own': {'software-factory.factory': FACTORY}})
         (self.root / 'state.json').write_text(json.dumps({**state, **changes}))
         (self.root / 'langfuse.log').write_text('')
         done = subprocess.run([self.root / 'src/sandbox/factory-sandbox', 'telemetry', 'box', *options], capture_output=True,
-                              text=True, timeout=30, env={**os.environ, 'PATH': f'{self.root}:{os.environ["PATH"]}'})
+                              text=True, timeout=30, env={**os.environ, 'XDG_STATE_HOME': str(self.root / 'state'),
+                                                               'PATH': f'{self.root}:{os.environ["PATH"]}'})
         self.assertEqual(done.returncode != 0, bool(fails), done.stderr)
         if fails:
             self.assertIn(fails, done.stderr)
@@ -109,7 +119,9 @@ class FactorySandboxTest(unittest.TestCase):
         # A copied volume holds the original's keys, and a damaged secret keeps the right public key.
         damaged = credentials('pk-held:sk-damaged')
         for held, projects in ((HELD, {'pk-held:sk-held': 'factory-original'}), (HELD, {}), (damaged, {'pk-held:sk-held': OWN}),
-                               (HELD.replace('Basic%20', 'Basic%20AAA'), {}), ('unreadable\n', {})):
+                               (HELD.replace('Basic%20', 'Basic%20AAA'), {}), ('unreadable\n', {}), ('', {}),
+                               (HELD.replace('http/protobuf', 'grpc'), {'pk-held:sk-held': OWN}),
+                               (HELD + damaged, {'pk-held:sk-held': OWN})):
             with self.subTest(held=held, projects=projects):
                 self.telemetry(held=held, projects=projects, fails='--replace')
                 self.assertEqual(self.file.read_text(), held)
@@ -121,15 +133,30 @@ class FactorySandboxTest(unittest.TestCase):
         outside.write_text('')
         self.file.parent.mkdir(parents=True)
         self.file.symlink_to(outside)
-        self.telemetry()
+        self.telemetry(fails='--replace')
+        self.telemetry('--replace')
         self.assertEqual((outside.read_text(), self.file.is_symlink(), self.file.read_text()), ('', False, NEW))
+
+    def test_a_file_that_others_can_read_is_replaced_only_when_asked(self):
+        self.telemetry(held=HELD, projects={'pk-held:sk-held': OWN}, mode=0o644, fails='--replace')
+        self.telemetry('--replace')
+        self.assertEqual((self.file.read_text(), self.file.stat().st_mode & 0o777), (NEW, 0o600))
+
+    def test_a_folder_that_is_a_link_is_refused_and_left_as_it_is(self):
+        outside = self.root / 'outside'
+        outside.mkdir(mode=0o755)
+        self.file.parent.parent.mkdir(parents=True)
+        self.file.parent.symlink_to(outside)
+        self.assertEqual(self.telemetry('--replace', fails='and not a link'), [[]])
+        self.assertEqual((list(outside.iterdir()), outside.stat().st_mode & 0o777), ([], 0o755))
 
     def test_nothing_is_written_when_langfuse_issues_no_keys(self):
         self.telemetry('--replace', held=HELD, broken=True, fails='software-factory-langfuse issue failed')
         self.assertEqual(self.file.read_text(), HELD)
 
-    def test_new_keys_that_do_not_work_from_the_factory_are_no_success(self):
-        self.telemetry(projects={'pk-new:sk-new': None}, fails='does not accept the new credentials')
+    def test_new_keys_that_do_not_work_from_the_factory_do_not_replace_its_own(self):
+        self.telemetry('--replace', held=HELD, projects={'pk-new:sk-new': None}, fails='does not accept the new credentials')
+        self.assertEqual(self.file.read_text(), HELD)
 
     def test_only_a_running_factory_alone_in_its_labelled_network_is_connected(self):
         own = {'software-factory.factory': FACTORY}
