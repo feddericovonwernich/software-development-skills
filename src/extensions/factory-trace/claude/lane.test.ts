@@ -184,6 +184,36 @@ test("a shell's cd never moves the lane's working directory, so the factory root
   expect(cwds).toEqual(['/work/lane', '/work/lane']);
 });
 
+// Recorded live with Claude Code 2.1.354: one reply calls two tools at once. The second call follows the first, but each
+// result hangs from its own call, so the newest entry leaves the other call or its result off the branch.
+test('parallel tool calls are no rewind, and a rewind past their prompt still is', async () => {
+  const { host, handle, dir } = lane();
+  const seen: string[] = [];
+  host.on('sessionTree', (() => { seen.push('tree'); }) as never);
+  const file = join(dir, 'transcript.jsonl');
+  const prompt = (uuid: string, parentUuid: string | null) =>
+    ({ type: 'user', uuid, parentUuid, message: { role: 'user', content: uuid } });
+  const call = (uuid: string, parentUuid: string) =>
+    ({ type: 'assistant', uuid, parentUuid, message: { role: 'assistant', content: [{ type: 'tool_use', id: uuid }] } });
+  const result = (uuid: string, parentUuid: string) =>
+    ({ type: 'user', uuid, parentUuid, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: parentUuid }] } });
+  const at = (name: string) => ({ ...sample(name), transcript_path: file });
+  const rows: object[] = [prompt('u1', null)];
+  const hook = async (name: string, ...more: object[]) => {
+    rows.push(...more);
+    writeFileSync(file, rows.map(row => JSON.stringify(row)).join('\n') + '\n');
+    await handle(name, at(name));
+  };
+  await hook('SessionStart');
+  await hook('PreToolUse', call('c1', 'u1'), call('c2', 'c1'));
+  await hook('PostToolUse', result('r1', 'c1')); // c2 is off the branch.
+  await hook('PostToolUse', result('r2', 'c2')); // r1 is off the branch.
+  await hook('PreToolUse', call('c3', 'r2'));
+  expect(seen).toEqual([]);
+  await hook('PreToolUse', prompt('u2', null));
+  expect(seen).toEqual(['tree']);
+});
+
 // Recorded live in #130: /rewind fires no hook and keeps the session and transcript; the next message forks the chain.
 test('a rewind, seen as a fork of the transcript, reaches the core as session tree navigation once; compaction does not', async () => {
   const { host, handle, dir } = lane();
