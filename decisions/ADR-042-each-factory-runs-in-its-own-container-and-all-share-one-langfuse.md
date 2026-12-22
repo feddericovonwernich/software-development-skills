@@ -27,6 +27,8 @@ What the tools do, from their documentation, source and issue trackers; the pull
 - **Herdr** attaches over SSH (`herdr --remote`). From 0.9.0 it shows several saved SSH machines in one window (`herdr machine`); the host where this was designed has 0.8.2. By default it resumes agents itself after a server restart, with the harness's own command and not the factory's lane launcher. With that turned off, a restored pane runs only a shell but still reports its ended session, so `locate` answers `unknown` for it, not `missing`.
 - **Langfuse 4.0.0** creates the organization, project and keys named by `LANGFUSE_INIT_*` when they are missing, and does not change an existing organization or project (`web/src/initialize.ts`). A public key that already belongs to another project is moved, so each project needs its own generated keys. Its API to create projects needs an Enterprise license. A project's keys both write and read that project.
 - **Sysbox 0.7.2** runs Docker inside an unprivileged container whose root is an unprivileged user of the host. It supports Ubuntu 24.04. With Docker 29.5 or later it needs `"features": {"time-namespaces": false}` in the host's `daemon.json` (nestybox/sysbox#1011). An inner Docker on the containerd snapshotter loses its data when the outer container is recreated; users there report that `overlay2` does not (nestybox/sysbox#1021).
+- **OMP 19.8.9** has a gateway (`omp auth-gateway`) that makes the model calls with the host's login. A client names it in `models.yml` with `transport: pi-native` and keeps the provider and model names. Each client has its own token, limited to a list of models, and never receives a provider credential. OMP's broker, which the gateway needs, instead hands its clients working access tokens for every stored login.
+- **Claude Code 2.1.354** has `claude setup-token`, which creates a token for one year once the owner approves it in the browser. It prints the token and does not save it; `CLAUDE_CODE_OAUTH_TOKEN` supplies it to a session. Anthropic's documentation says not to copy the login file between machines.
 - **Docker's own images for Docker in Docker** need `--privileged`, the rootless one included.
 
 ## Options
@@ -52,9 +54,16 @@ What the tools do, from their documentation, source and issue trackers; the pull
 - **K: Ask the owner after every restart.** Safe, but every restart needs a person for a fact the machine can prove.
 - **L: Give each start of a container an identity, start one only after the previous one ended, and treat an earlier start as an earlier boot.**
 
+**Logins**
+
+- **M: Log in by hand inside each factory.** Every new factory needs the owner twice, and OMP's full login sits where its lanes can read it.
+- **N: Copy or mount the host's login files.** Any lane could take the owner's whole account, and copies that renew the same login can invalidate each other.
+- **O: Connect each factory to OMP's broker.** One login, but a factory would receive access tokens for every account in it.
+- **P: Send OMP through a gateway on the host, and give each factory its own Claude Code token.** The host keeps OMP's login. Claude Code has no such gateway, and one of our own would handle the owner's Claude login on others' behalf, which Anthropic's terms do not clearly allow.
+
 ## Decision
 
-**D, G with I, and L.** E is the replacement if the pilot rejects D. Only [the restart rule](#a-restarted-container) would change with it: each Kata virtual machine has its own boot id, so an earlier start already reads as another boot, and what E must prove is that two of them never run on one volume.
+**D, G with I, L, and P.** E is the replacement if the pilot rejects D. Only [the restart rule](#a-restarted-container) would change with it: each Kata virtual machine has its own boot id, so an earlier start already reads as another boot, and what E must prove is that two of them never run on one volume.
 
 ### One container per factory
 
@@ -68,7 +77,16 @@ What the tools do, from their documentation, source and issue trackers; the pull
 - **Herdr's own resume is off** in the image (`resume_agents_on_restore = false`): a lane starts only through `software-factory-lane` ([ADR-030](ADR-030-each-seat-names-its-harness-and-every-lane-starts-through-one-entry-point.md)).
 - **Each start of the container closes the restored panes that are not plain shells** (those `shell_only` rejects). It does so after taking the lock and writing its identity, once Herdr's server runs. Nobody can connect and no factory starts until it is done, and if a pane cannot be closed the container exits. Their processes ended with the earlier start, and a pane that is gone is `missing`, so `locate` does not change. Deleting Herdr's saved state instead would let a new pane take an old lane's pane id, and `herdr pane release-agent` does not clear the session.
 - **A copy closes none.** The data volume records the id of the factory it was created for and never changes it. When that is missing, unreadable or differs from the container's own id, the volume is a copy whose original may still run, so its panes stay and what they held stays `unknown`. The owner closes the ones they have verified. This also holds for the copy's own lanes after each of its restarts.
-- **Each factory has its own logins**, made once inside it, and a GitHub token limited to its repositories and to reading this one for updates. No credential is copied from the host or stored in the image.
+- **Each factory has a GitHub token** limited to its repositories and to reading this one for updates. How it signs in to the models is [below](#model-logins). No login of the host is copied into a factory, and the image holds no credential.
+
+### Model logins
+
+- **OMP uses the host's login through a gateway.** `factory-sandbox` runs one `omp auth-gateway` for all factories, and the broker behind it, on the host's `127.0.0.1`. Each factory has its own client token, which allows only the OMP models of its model map. Removing the client stops that factory and no other.
+- **The factory reaches the gateway through its SSH connection**: `factory-sandbox` keeps a reverse forward from the container's `127.0.0.1:3038` to the gateway, and opens it again when it drops. The port is an unusual one, so that it does not collide with a project's services. Nothing listens on another address and the host's firewall does not change.
+- **`factory-sandbox` writes OMP's configuration** in the factory's home: the `openai-codex` provider with the gateway's address and the client token; `setupVersion`, without which the first lane stops at OMP's own setup; and `providers.deltaTunnel: false`. With that tunnel on, OMP ends the turn when the connection drops. Over plain HTTP it retries.
+- **Claude Code uses a token of its own per factory.** `factory-sandbox` runs `claude setup-token` on the host, the owner approves it in the browser, and the program stores the token in the factory's data volume with mode 0600, without showing it, logging it or keeping it on the host. It records the date and warns before the year ends.
+- **`software-factory-claude` reads that token** from its file and passes it as `CLAUDE_CODE_OAUTH_TOKEN`. Without the file it behaves as today.
+- **The owner still trusts the project once** in Claude Code, as [the handbook](../handbook/harnesses.md) asks today. `factory-sandbox` does not answer that question for them.
 
 ### One Langfuse, one project per factory
 
@@ -107,7 +125,9 @@ The question is: **may the recorded process still be running?** `process` in `ru
 - A lane can no longer read another factory's repository, logins or traces, and the tests' containers cannot reach the host's Docker.
 - **Containers share the host's kernel.** This isolates factories from mistakes and from ordinary misbehaviour of the code they run. It is not a boundary against an attack on the kernel or on Sysbox; E would be.
 - **A lane that can use Docker is root in its own container.** It could rewrite the identity file, as it can already rewrite records in its worktree. The identity protects recovery from accidents, not from a hostile lane.
-- **Credentials inside a container are readable by its lanes**, and outgoing network access is not limited. Limiting it is separate work.
+- **Credentials inside a container are readable by its lanes**, and outgoing network access is not limited. Limiting it is separate work. A lane could take the factory's gateway token, which works only through that forward or on the host, and only for its models, and its Claude Code token, which works anywhere until it is revoked or expires.
+- **All factories spend the same subscriptions**, so one can exhaust the limits of the others and of the host.
+- **While the gateway or its forward is down, OMP lanes make no progress.** Short cuts are retried; after a long one the lane's turn ends with an error.
 - **The host's Docker configuration changes for every container on it**, and applying it restarts Docker. Upgrading Docker or the kernel now has to wait for Sysbox.
 - Langfuse is shared: while it is down no factory starts, and its upgrades affect all of them. In exchange, each factory avoids a stack of its own, which took 1.7 to 2.4 GiB of memory in the two measured on 2026-12-21.
 - Removing a factory's volume removes its unpushed work, its run records and its logins. Its traces stay in Langfuse.
@@ -124,7 +144,7 @@ The pilot runs on the target host and records its evidence in the pull request. 
 5. Two factories work at once, and neither reaches the other, the host's Docker or Langfuse's databases.
 6. A container restarted in the middle of a ticket resumes, without a second writer. This includes a contextual review in progress, and one stopped after its verdict was published but before its settlement was written, which [ADR-043](ADR-043-an-accepted-verdict-stands-without-its-turn-settlement-once-its-reviewer-is-gone.md) lets a fresh reviewer replace.
 7. After that restart, and once the container's start has closed the panes that are not plain shells, every old lane is `missing` on both harnesses, and no new pane takes an old lane's pane id. A copy of the volume under another id closes none.
-8. Both harnesses log in, start their lanes and pass the factory's own checks inside the container.
+8. Both harnesses answer through the [model logins](#model-logins) above with the exact models of the map, start their lanes and pass the factory's own checks inside the container.
 
 If the first or second point fails, E is piloted with the same list, and this record is amended before it is accepted. If the third fails, the restart rule is not adopted: an earlier start stays `unknown`, and K is designed instead.
 
