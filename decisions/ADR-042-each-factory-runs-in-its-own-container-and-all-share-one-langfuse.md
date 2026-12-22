@@ -24,7 +24,7 @@ What the factory assumes today:
 
 What the tools do, from their documentation, source and issue trackers; the pull request records what the pilot has confirmed so far:
 
-- **Herdr** attaches over SSH (`herdr --remote`). From 0.9.0 it shows several saved SSH machines in one window (`herdr machine`); the host where this was designed has 0.8.2. By default it resumes agents itself after a server restart, with the harness's own command and not the factory's lane launcher.
+- **Herdr** attaches over SSH (`herdr --remote`). From 0.9.0 it shows several saved SSH machines in one window (`herdr machine`); the host where this was designed has 0.8.2. By default it resumes agents itself after a server restart, with the harness's own command and not the factory's lane launcher. With that turned off, a restored pane is a plain shell that still reports its ended session, so `locate` answers `unknown` for it, not `missing`.
 - **Langfuse 4.0.0** creates the organization, project and keys named by `LANGFUSE_INIT_*` when they are missing, and does not change an existing organization or project (`web/src/initialize.ts`). A public key that already belongs to another project is moved, so each project needs its own generated keys. Its API to create projects needs an Enterprise license. A project's keys both write and read that project.
 - **Sysbox 0.7.2** runs Docker inside an unprivileged container whose root is an unprivileged user of the host. It supports Ubuntu 24.04. With Docker 29.5 or later it needs `"features": {"time-namespaces": false}` in the host's `daemon.json` (nestybox/sysbox#1011). An inner Docker on the containerd snapshotter loses its data when the outer container is recreated; users there report that `overlay2` does not (nestybox/sysbox#1021).
 - **Docker's own images for Docker in Docker** need `--privileged`, the rootless one included.
@@ -66,6 +66,7 @@ What the tools do, from their documentation, source and issue trackers; the pull
 - **Each factory has its own network.** Only Langfuse's web service joins them all, so factories reach neither each other nor Langfuse's databases.
 - **The operator connects by SSH** to a port published on the host's `127.0.0.1`, with a key, through `herdr --remote` or a saved machine.
 - **Herdr's own resume is off** in the image (`resume_agents_on_restore = false`): a lane starts only through `software-factory-lane` ([ADR-030](ADR-030-each-seat-names-its-harness-and-every-lane-starts-through-one-entry-point.md)).
+- **Each start of the container closes the restored panes that still report an agent session**, after Herdr's server starts and before anything else can use it. Their processes ended with the earlier start, and a pane that is gone is `missing`, so `locate` does not change. Deleting Herdr's saved state instead would let a new pane take an old lane's pane id, and `herdr pane release-agent` does not clear the session.
 - **Each factory has its own logins**, made once inside it, and a GitHub token limited to its repositories and to reading this one for updates. No credential is copied from the host or stored in the image.
 
 ### One Langfuse, one project per factory
@@ -115,13 +116,13 @@ The question is: **may the recorded process still be running?** `process` in `ru
 
 The pilot runs on the target host and records its evidence in the pull request. It must show:
 
-1. Sysbox works with the host's Docker and kernel, and a project's real test suite passes inside. Kubernetes in Docker (kind) is tried if a project needs it.
+1. Sysbox works with the host's Docker and kernel, and a test suite that uses Docker as the projects' suites do passes inside. The owner chose a stand-in project for this. Kubernetes in Docker (kind) is tried if a project needs it.
 2. The boot id, PID namespace and process start times read inside the container behave as the table assumes: Sysbox emulates parts of `/proc`.
 3. After a stop, a kill and a restart of the host's Docker, no process of the earlier start is alive when the next one begins. The lock refuses a second container on the volume.
 4. A second project appears in the running Langfuse with its own keys, which cannot read the first project. Traces from a running factory still arrive after `factory-sandbox` recreates Langfuse's web service.
 5. Two factories work at once, and neither reaches the other, the host's Docker or Langfuse's databases.
 6. A container restarted in the middle of a ticket resumes, without a second writer. This includes a contextual review in progress, and one stopped after its verdict was published but before its settlement was written: the review of this record found that preparing the next review then fails, after a reboot of the host as well. That defect (#189) needs its own fix before this check can pass.
-7. After that restart, Herdr reports each old pane as absent or as a plain shell. A pane that kept its agent session would not count as missing and would hold recovery until someone closes it.
+7. After that restart, and once the container's start has closed the panes that kept a session, every old lane is `missing` on both harnesses, and no new pane takes an old lane's pane id.
 8. Both harnesses log in, start their lanes and pass the factory's own checks inside the container.
 
 If the first or second point fails, E is piloted with the same list, and this record is amended before it is accepted. If the third fails, the restart rule is not adopted: an earlier start stays `unknown`, and K is designed instead.
