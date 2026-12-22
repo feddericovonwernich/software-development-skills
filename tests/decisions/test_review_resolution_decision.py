@@ -4,7 +4,9 @@ Preparation (admit_dispatch, from dispatch prepare) and the review status (lane_
 objective inspect) ask RetryBudget's review_resolution over the same ledger and the lane's accepted verdicts. Before
 #187 neither asked. A lane whose strategy attempt resolved with an accepted verdict was refused its next required
 review as another equivalent stalled launch (retry_halted), and the status sent it to the owner. The losing input:
-two stalls, the strategy, its attempt resolved and accepted, then a new binding of the same decision.
+two stalls, the strategy, its attempt resolved and accepted, then a new binding of the same decision. Only the attempt
+the halted budget admitted resolves it, at the exact dispatch it was prepared for: an older accepted verdict recorded
+as resolved after the stalls, or the same identity accepted on another round, is no progress.
 """
 import sys
 import unittest
@@ -25,8 +27,10 @@ def unexpected(prior=None):
     raise AssertionError('the configured model is not needed')
 
 
-FIRST = dict(assignment='review-first', attempt=1)
-ACCEPTED = {('review-first', 1)}
+FIRST = dict(assignment='review-first', attempt=1, dispatch='round-07/a.md')
+ACCEPTED = {('review-first', 1, 'round-07/a.md')}
+# A's verdict accepted on an ordinary dispatch before the stalls, recorded as resolved after them.
+STALE = [*[item('stalled', f'earlier-{n}', n) for n in (1, 2)], item('resolved', 'review-old', 1)]
 STALLS = [item('stalled', 'earlier-1', 1), item('stalled', 'earlier-2', 2)]
 STRATEGY = [item('strategy', 'review-first', 1, reason='Serialize the first reads', expected='A verdict'),
             item('prepared', 'review-first', 1, dispatch='round-07/a.md', seat='codeReviewerA', continuation=False)]
@@ -66,13 +70,16 @@ class ReviewResolutionTest(unittest.TestCase):
         # Its resolution keeps the round's counts and history: nothing was renewed.
         state = budget([*prepared, item('resolved', 'review-again', 1)], unexpected)
         self.assertEqual((state['roundStalls'], state['strategiesUsed'], state['haltEquivalent'], state['resolvedAttempt']),
-                         (2, 1, True, dict(assignment='review-again', attempt=1)))
+                         (2, 1, True, dict(assignment='review-again', attempt=1, dispatch='round-08/a.md')))
 
     def test_without_an_accepted_resolution_the_lane_stays_halted(self):
         stalled = [*RESOLVED, progress(), item('stalled', 'review-again', 1)]
         unknown = [*RESOLVED, item('unknown', 'review-again', 1)]
         for name, records, accepted in (('a later stall', stalled, ACCEPTED), ('an unaccepted verdict', RESOLVED, set()),
-                                        ("another lane's verdict", RESOLVED, {('fresh-b-2', 2)}),
+                                        ("another lane's verdict", RESOLVED, {('fresh-b-2', 2, 'round-07/b.md')}),
+                                        ('the identity accepted on another round', RESOLVED,
+                                         {('review-first', 1, 'round-03/a.md')}),
+                                        ('a verdict accepted before the halt', STALE, {('review-old', 1, 'round-03/a.md')}),
                                         ('an ambiguous attempt', unknown, ACCEPTED)):
             with self.subTest(name):
                 self.assertIsNone(review_resolution(budget(records, unexpected), accepted))
@@ -87,7 +94,11 @@ class ReviewResolutionTest(unittest.TestCase):
 
     def test_replay_checks_the_resolution_a_preparation_names(self):
         budget([*RESOLVED, progress()], unexpected)
-        for name, records in (('another attempt', [*RESOLVED, progress(dict(assignment='review-first', attempt=2))]),
+        for name, records in (('another attempt', [*RESOLVED, progress({**FIRST, 'attempt': 2})]),
+                              ('another dispatch', [*RESOLVED, progress({**FIRST, 'dispatch': 'round-03/a.md'})]),
+                              ('no dispatch', [*RESOLVED, progress(dict(assignment='review-first', attempt=1))]),
+                              ('a boolean attempt', [*RESOLVED, progress({**FIRST, 'attempt': True})]),
+                              ('none', [*STALE, progress(None)]),
                               ('after a stall', [*STALLS, *STRATEGY, item('stalled', 'review-first', 1), progress()])):
             with self.subTest(name):
                 self.refused('retry_invalid', budget, records, unexpected)
@@ -95,8 +106,11 @@ class ReviewResolutionTest(unittest.TestCase):
     def test_inspection_and_admission_agree(self):
         # objective inspect's review status and dispatch prepare's admission, on the same ledgers and verdicts.
         stalled = [*RESOLVED, progress(), item('stalled', 'review-again', 1)]
-        for name, records, accepted in (('resolved', RESOLVED, ACCEPTED), ('unaccepted', RESOLVED, set()),
-                                        ('stalled', stalled, ACCEPTED)):
+        # Without the progress, a lane with its strategy spent is the owner's, and one with its strategy left retries.
+        for name, records, accepted, stop in (('resolved', RESOLVED, ACCEPTED, None),
+                                              ('unaccepted', RESOLVED, set(), 'exhausted'),
+                                              ('stale', STALE, {('review-old', 1, 'round-03/a.md')}, 'retry'),
+                                              ('stalled', stalled, ACCEPTED, 'exhausted')):
             with self.subTest(name):
                 state = budget(records, unexpected)
                 try:
@@ -106,7 +120,7 @@ class ReviewResolutionTest(unittest.TestCase):
                     admitted = False
                 step = review_status(self.facts(state, accepted))['next']
                 self.assertEqual(step['action'] == 'prepare', admitted)
-                self.assertEqual(step['action'] == 'exhausted', not admitted)
+                self.assertEqual(step['action'], stop or 'prepare')
 
     def facts(self, state, accepted):
         retry = {key: state[key] for key in ('round', 'roundStalls', 'haltEquivalent', 'exhausted', 'held', 'unknown',

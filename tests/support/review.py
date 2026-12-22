@@ -232,10 +232,13 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
         return self.factory('dispatch', 'reserve', self.current['dispatch'], '--digest', self.current['sha256'],
                             '--review-token', decision['token'], **kwargs)
 
-    def continue_active(self):
+    def continue_active(self, reserved=None):
+        """Continue the live original on self.current; reserved(decision), if given, runs once it is reserved."""
         decision = self.resolve('continue')
         with patch.dict(os.environ, SOFTWARE_FACTORY_EXECUTION_PROTOCOL='1'):
             launch = self.reserve(decision)
+        if reserved:
+            reserved(decision)
         bind(launch['dispatch'], decision['pane'], self.session)
         assignment = json.loads(self.start.read_bytes())
         path = self.start.parent / f"review-first.{assignment['attempt']}.next.json"

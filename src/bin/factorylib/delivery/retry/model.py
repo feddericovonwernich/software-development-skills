@@ -81,7 +81,7 @@ def budget(records, configured_model):
             pending = reservation = item
         elif disposition == "prepared":
             if item.get("verified_progress") is True and not pending and halted and item.get("dispatch"):
-                if "resolution" in item and item["resolution"] != resolved:
+                if "resolution" in item and not _follows(item["resolution"], resolved):
                     raise Failure("retry_invalid", "A review's verified progress follows the resolution it names")
                 pending = reservation = item
             elif pending and pending["disposition"] in ("upgraded", "retained", "strategy") and item.get("dispatch"):
@@ -123,7 +123,10 @@ def budget(records, configured_model):
                 round_stalls += 1
             else:
                 stalls = incident_upgrades = 0
-            resolved = {"assignment": item["assignment"], "attempt": item["attempt"]} if disposition == "resolved" else None
+            # Only an attempt the halted budget admitted resolves it: its reservation or verified progress, with the
+            # dispatch it was prepared for. An attempt dispatched before the halt never does (ADR-041).
+            resolved = ({"assignment": item["assignment"], "attempt": item["attempt"], "dispatch": reservation["dispatch"]}
+                        if disposition == "resolved" and reservation and reservation.get("dispatch") else None)
             settled.add(key)
             pending = reservation = prepared = None
 
@@ -155,16 +158,23 @@ def budget(records, configured_model):
 def review_resolution(state, accepted):
     """The resolution a halted review lane's next dispatch follows as verified progress (#187, ADR-041), or None.
 
-    The round's latest settlement resolved an attempt of this lane, and its verdict was accepted: the lane's next review
-    is a new obligation, after the materially different action worked, not another equivalent stalled launch. accepted:
-    the (assignment, attempt) identities of this lane's accepted verdicts under the prerequisite. The round's counts and
-    reservations stay spent, and each resolution admits one dispatch: that dispatch's settlement replaces it.
+    The round's latest settlement resolved the attempt the halted budget admitted (resolvedAttempt), and that exact
+    dispatch's verdict of this lane was accepted: the lane's next review is a new obligation, after the materially
+    different action worked, not another equivalent stalled launch. accepted: the (assignment, attempt, dispatch) of
+    this lane's accepted verdicts under the prerequisite. The round's counts and reservations stay spent, and each
+    resolution admits one dispatch: that dispatch's settlement replaces it.
     """
     resolved = state.get("resolvedAttempt")
     if (state["haltEquivalent"] and not state["held"] and resolved
-            and (resolved["assignment"], resolved["attempt"]) in accepted):
+            and (resolved["assignment"], resolved["attempt"], resolved["dispatch"]) in accepted):
         return resolved
     return None
+
+
+def _follows(named, resolved):
+    """Whether a preparation's named resolution is exactly the budget's resolved attempt, field for field."""
+    return (resolved is not None and isinstance(named, dict) and set(named) == set(resolved)
+            and type(named.get("attempt")) is int and named == resolved)
 
 
 def _retains(item, current, retained, retained_seat):
@@ -280,7 +290,7 @@ def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, 
         if verified_progress:
             fields.update(objective_history=True, verified_progress=True)
             if resolution and progress is not True:
-                fields["resolution"] = {"assignment": resolution["assignment"], "attempt": resolution["attempt"]}
+                fields["resolution"] = dict(resolution)
         return fields
     return None
 
