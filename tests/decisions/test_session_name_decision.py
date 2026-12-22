@@ -141,14 +141,27 @@ class PreparedNameTest(rounds.RoundFixture):
             f'---\nrecord: {self.record}\nrole: author\nwriter: dem-t-001-arch-author-1\n---\nCopied.\n')
         self.assertEqual(self.prepare('author', 'author-1', 1)['writer'], 'dem-t-001-arch-author-1')
 
+    def test_only_a_path_the_layout_gives_an_attempt_holds_a_name(self):
+        lane = self.round.parent / 'author'
+        for name, text in (('attempt-001', 'Not a dispatch.\n'), ('attempt-00', '---\nwriter: dem-t-001-arch-author-1\n---\n')):
+            (lane / name).mkdir(parents=True)
+            (lane / name / 'dispatch.md').write_text(text)
+        self.assertEqual(self.prepare('author', 'author-1', 1)['writer'], 'dem-t-001-arch-author-1')
+        # One at an attempt's own path that names another lane or attempt is a damaged record, refused.
+        (lane / 'attempt-03').mkdir()
+        (lane / 'attempt-03/dispatch.md').write_text(
+            f'---\nrecord: {self.record}\nrole: fixer\nattempt: 3\nwriter: dem-t-001-arch-author-2\n---\n')
+        self.prepare_refused('author', 'author-2', 2, 'invalid_round')
+
     def test_a_malformed_brief_is_refused_before_names_are_gathered(self):
         brief = self.delivery / 'ticket-run.md'
         _, frontmatter, body = brief.read_text().split('---\n', 2)
-        for rounds in (None, 'round.md'):
+        for key, value, violation in (('rounds', None, 'invalid_route'), ('rounds', 'round.md', 'invalid_route'),
+                                      ('ownership', 1, 'invalid_brief')):
             fields = yaml.safe_load(frontmatter)
-            fields['rounds'] = rounds
+            fields[key] = value
             brief.write_text('---\n' + yaml.safe_dump(fields) + '---\n' + body)
-            self.prepare_refused('author', 'author-1', 1, 'invalid_route')
+            self.prepare_refused('author', 'author-1', 1, violation)
 
     def prepare_refused(self, role, assignment, attempt, violation):
         body = self.root / f'{assignment}-{attempt}.md'

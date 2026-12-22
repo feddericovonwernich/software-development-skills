@@ -7,8 +7,9 @@ from .._layout import layout
 from ..core import Failure
 from ..delivery.assignment import LANES, check_ledger_entry, owner_name, read_dispatch, session_name
 from ..delivery.gate import validate_history
-from ..delivery.ticket import read_brief, read_ticket_dispatch
+from ..delivery.ticket import read_brief, read_ticket_dispatch, recorded_ownership
 from ._review_continuation import continuing_writer
+from ._ticket_dispatches import _dispatches
 from .handoff import writer_ledger
 from .round import layout_args
 
@@ -28,13 +29,23 @@ def _published(path, read, key):
     return value if isinstance(value, str) and value else None
 
 
-def _owners(brief):
-    """The ticket owners the delivery's brief records."""
-    owners = [brief.get('owner'), *(entry.get('owner') for entry in brief.get('ownership') or [] if isinstance(entry, dict))]
-    return {owner for owner in owners if isinstance(owner, str) and owner}
+def _ticket_names(dispatches):
+    """Each ticket dispatch's assignment, owner and factory writer: an earlier attempt's sessions and its author."""
+    return {name for _, _, fields, assignment, owner, *_ in dispatches
+            for name in (assignment, owner, fields.get('writer')) if isinstance(name, str)}
 
 
-ATTEMPT = re.compile(r'attempt-[0-9]{2,6}')
+def _taken(opened, brief, dispatches=None):
+    """The names the delivery's records give sessions other than its workers: the ticket owners its brief records
+    (recorded_ownership) and, for a factory ticket, its dispatches' names (_ticket_names)."""
+    history, _ = recorded_ownership(brief)
+    owners = {brief['owner'], *(entry.get('owner') for entry in history if isinstance(entry, dict))}
+    if dispatches is None:
+        dispatches = _dispatches(opened['factory_run'], opened['run'], opened['ticket']) if opened.get('factory_run') else []
+    return {owner for owner in owners if isinstance(owner, str) and owner} | _ticket_names(dispatches)
+
+
+ATTEMPT = re.compile(r'attempt-([0-9]{2,6})')
 
 
 def _brief(path):
@@ -58,9 +69,15 @@ def _writers(brief, root, record):
         for role in LANES:
             lane = Path(layout(*args, '--role', role, '--attempt', '1')['dispatch']).parent.parent
             for path in sorted(lane.glob('attempt-*/dispatch.md')):
-                if (ATTEMPT.fullmatch(path.parent.name) and not path.parent.is_symlink() and not path.is_symlink()
-                        and path.is_file()):
-                    found.append((ledger['gate'], ledger['scope'], role, _name(read_dispatch(path)[0].get('writer'))))
+                match = ATTEMPT.fullmatch(path.parent.name)
+                number = int(match.group(1)) if match else 0
+                if (number < 1 or path.parent.name != f'attempt-{number:02}' or path.parent.is_symlink()
+                        or path.is_symlink() or not path.is_file()):
+                    continue  # No attempt's layout path: never a published dispatch.
+                fields = read_dispatch(path)[0]
+                if (fields.get('record'), fields.get('role'), fields.get('attempt')) != (record, role, number):
+                    raise Failure('invalid_round', f'The dispatch at {path} does not belong to its lane and attempt')
+                found.append((ledger['gate'], ledger['scope'], role, _name(fields.get('writer'))))
     return found
 
 
@@ -78,7 +95,7 @@ def prepared_writer(opened, fields, role, attempt, worktree):
     brief = _brief(Path(opened['ticket_run']))
     writers = _writers(brief, Path(opened['delivery_root']), opened['record'])
     original = continuing_writer(opened, brief, fields['gate'], fields['scope']) if role == 'contextual-a' else None
-    return session_name(opened['ticket'], fields['gate'], fields['scope'], role, writers, taken=_owners(brief),
+    return session_name(opened['ticket'], fields['gate'], fields['scope'], role, writers, taken=_taken(opened, brief),
                         original=original)
 
 
@@ -90,13 +107,12 @@ def replacement_owner(opened, ticket, attempt, dispatches):
         if number == attempt and isinstance(fields.get('orchestrator'), str):
             return fields['orchestrator']
     # Each earlier attempt's assignment, owner and factory writer: an owner never writes its own dispatch.
-    taken = {name for _, _, fields, assignment, owner, *_ in dispatches
-             for name in (assignment, owner, fields.get('writer')) if isinstance(name, str)}
+    taken = _ticket_names(dispatches)
     brief = Path(opened['ticket_run'])
     if not brief.is_symlink() and brief.is_file():
         recorded = _brief(brief)
-        taken |= _owners(recorded) | {writer for *_, writer in _writers(recorded, Path(opened['delivery_root']),
-                                                                         opened['record'])}
+        taken |= _taken(opened, recorded, dispatches) | {
+            writer for *_, writer in _writers(recorded, Path(opened['delivery_root']), opened['record'])}
     return owner_name(ticket, attempt, taken)
 
 

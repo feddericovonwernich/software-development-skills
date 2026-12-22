@@ -32,7 +32,6 @@ def original_continues(opened, brief, gate, scope):
     """Whether the original contextual reviewer of the (gate, scope) series continues: the route review resolve
     would take for its next assignment, from the ledger and the original's runtime (ADR-035). A lost or retired
     original is replaced by a fresh session; an unreconciled one is held."""
-    from ._review_recovery import _series
     from ._review_recovery import _decide
     target = dict(run=opened['run'], ticket=opened['ticket'], gate=gate, scope=scope, round=float('inf'),
                   attempt=float('inf'), dispatch=None)
@@ -43,7 +42,8 @@ def original_continues(opened, brief, gate, scope):
         raise Failure('review_held', f'Reconcile the contextual series before reserving: {exc}') from exc
     if route['action'] == 'hold':
         raise Failure('review_held', f"Reconcile the contextual series before reserving: {route['reason']}")
-    # GateRound's ledger decides first: a retired or never-started original is replaced whatever its runtime shows.
+    # A runtime hold is reconciled first; then GateRound's ledger decides: a retired or never-started original is
+    # replaced, even while its runtime still shows it working.
     ledger = _facts(facts)
     return route['action'] in ('continue', 'wait') and bool(ledger) and ledger['continuable']
 

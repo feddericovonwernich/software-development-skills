@@ -118,6 +118,20 @@ class FactoryQuestionTest(QuestionFixture):
         self.cli('run', 'handover', self.record, '--owner', bound['orchestrator'], '--attempt', '3',
                  '--dispatch-sha256', bound['file_sha256'])
 
+    def test_a_worker_skips_a_name_an_earlier_release_gave_the_factory_writer(self):
+        # The same earlier factory writer the replacement owner skips: a worker never takes it either (ADR-044).
+        source = self.dispatch(2, writer='pay-1-arch-author-1')
+        self.root = self.worktree
+        self.cli('run', 'handover', self.record, '--owner', 'worker-2', '--attempt', '2',
+                 '--dispatch-sha256', handoff.digest(source))
+        self.cli('run', 'route', self.record, '--mode', 'full', '--predecessor', 'absent', '--reason', 'New behaviour')
+        created = self.cli('round', 'create', self.record, 'architecture', '1', '--mode', 'full',
+                           '--decision', 'Does the change satisfy AC1?', '--binding', 'a' * 64)
+        self.body.write_text('Implement AC1.\n')
+        prepared = self.cli('dispatch', 'prepare', created['round'], 'author', '--assignment', 'author-1',
+                            '--attempt', '1', '--body', self.body, '--prerequisite', 'ac1')
+        self.assertEqual(prepared['writer'], 'pay-1-arch-author-2')
+
     def test_bind_rejects_tampering_and_wrong_source_writer_before_publication(self):
         question, answer = self.exchange()
         draft = self.dispatch(2, draft=True)
