@@ -64,6 +64,11 @@ else
     echo 'factory-start: this volume does not name this factory, so it is taken for a copy; its panes stay until the owner closes them' >&2
 fi
 
+# Every check in the factory names localhost:3037. The host's Langfuse answers there: its web service joins this
+# container's network as `langfuse`, now or later. A lane cannot name another destination in the factory's settings.
+socat TCP-LISTEN:3037,bind=127.0.0.1,reuseaddr,fork TCP:langfuse:3000 > /var/log/langfuse-forward.log 2>&1 9<&- &
+services+=($!)
+
 install -d -m 700 "$volume/ssh"
 [[ -f $volume/ssh/ssh_host_ed25519_key ]] || ssh-keygen -q -t ed25519 -N '' -f "$volume/ssh/ssh_host_ed25519_key"
 install -d -m 755 /run/sshd
@@ -76,7 +81,7 @@ running() {
 }
 for ((i = 0; i < 300; i++)); do
     docker info > /dev/null 2>&1 && break
-    running || fail 'Docker or SSH did not start'
+    running || fail 'Docker, SSH or the port of Langfuse did not start'
     sleep 0.2
 done
 ((i < 300)) || fail 'Docker did not answer'
@@ -87,4 +92,4 @@ while running; do
     sleep 2 &
     wait $!
 done
-fail 'Docker or SSH ended'
+fail 'Docker, SSH or the port of Langfuse ended'

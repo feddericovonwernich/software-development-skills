@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# This machine's Langfuse. The only program that runs its Compose file, creates its credentials and adds projects.
+#   software-factory-langfuse                  start it, with the credentials of this machine's own project
+#   software-factory-langfuse issue ID NAME    start it, give project ID new keys and print that factory's telemetry.env
+#   software-factory-langfuse project-of KEY   print the project a public key belongs to, or nothing
+# The last two are for factories in containers (ADR-042). Only the web service joins their networks: those with the
+# label software-factory.factory, where it is called langfuse.
+set -euo pipefail
+umask 077
+
+fail() { printf 'software-factory-langfuse: %s\n' "$*" >&2; exit 1; }
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+# Shipped resources sit beside the code when installed, and in resources/ beside src/ in a checkout.
+resources=$root
+if [[ ${root##*/} == src && -d $root/../resources ]]; then
+  resources=$(cd -- "$root/../resources" && pwd -P)
+fi
+compose_file=$resources/deploy/langfuse/compose.yml
+state=${XDG_STATE_HOME:-$HOME/.local/state}/software-factory
+config=$state/langfuse.env
+telemetry=$state/telemetry.env
+action=${1:-prepare}
+case $action:$# in
+  prepare:0) ;;
+  issue:3)
+    [[ $2 =~ ^[a-z0-9-]{1,64}$ ]] || fail 'A project ID holds lower-case letters, digits and hyphens'
+    [[ $3 =~ ^[A-Za-z0-9\ ._-]{1,60}$ ]] || fail 'A project name holds letters, digits, spaces, dots, hyphens and underscores' ;;
+  project-of:2) [[ $2 =~ ^pk-lf-[a-f0-9]{64}$ ]] || fail 'Not a public key of a factory' ;;
+  *) fail 'Usage: software-factory-langfuse [issue ID NAME | project-of KEY]' ;;
+esac
+[[ ! -e /run/software-factory/identity ]] || fail 'Langfuse runs on the host, not in the container of a factory'
+for cmd in docker openssl base64 flock stat; do
+  command -v "$cmd" >/dev/null || fail "Missing required command: $cmd"
+done
+docker compose version >/dev/null 2>&1 || fail 'Docker Compose is unavailable'
+docker info >/dev/null 2>&1 || fail 'Docker daemon is unavailable'
+
+# Compose prefers its environment to the file, so none of these may come from the caller's.
+unset POSTGRES_PASSWORD CLICKHOUSE_PASSWORD MINIO_ROOT_PASSWORD REDIS_AUTH SALT ENCRYPTION_KEY NEXTAUTH_SECRET LANGFUSE_INIT_USER_PASSWORD LANGFUSE_INIT_PROJECT_ID LANGFUSE_INIT_PROJECT_NAME LANGFUSE_INIT_PROJECT_PUBLIC_KEY LANGFUSE_INIT_PROJECT_SECRET_KEY
+compose() { docker compose --project-name software-factory-langfuse --env-file "$config" -f "$compose_file" "$@"; }
+project_of() { [[ $1 =~ ^[A-Za-z0-9_-]+$ ]] || return 1; compose exec -T postgres psql -U postgres -tAc "select project_id from api_keys where public_key = '$1'"; }
+random() { openssl rand -hex 32; }
+telemetry_env() {
+  local authorization
+  authorization=$(printf '%s:%s' "$1" "$2" | base64 | tr -d '\n')
+  printf 'export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=%s\nexport OTEL_EXPORTER_OTLP_TRACES_HEADERS=%s\nexport OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf\nexport OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=full\nexport OTEL_LOGS_EXPORTER=none\nexport OTEL_METRICS_EXPORTER=none\n' \
+    'http://localhost:3037/api/public/otel/v1/traces' "Authorization=Basic%20${authorization},x-langfuse-ingestion-version=4"
+}
+
+mkdir -p -m 700 -- "$state"
+[[ -d $state && ! -L $state && -O $state ]] || fail 'State directory must be owned by you and not a symlink'
+chmod 700 -- "$state"
+exec 9>"$state/launch.lock"
+flock -x 9
+if [[ ! -e $config && ! -e $telemetry ]]; then
+  [[ $action != project-of ]] || fail 'This machine has no Langfuse yet'
+  postgres=$(random); clickhouse=$(random); minio=$(random); redis=$(random)
+  salt=$(random); encryption=$(random); nextauth=$(random); password=$(random)
+  public=pk-lf-$(random); secret=sk-lf-$(random)
+  ( set -o noclobber
+    printf 'POSTGRES_PASSWORD=%s\nCLICKHOUSE_PASSWORD=%s\nMINIO_ROOT_PASSWORD=%s\nREDIS_AUTH=%s\nSALT=%s\nENCRYPTION_KEY=%s\nNEXTAUTH_SECRET=%s\nLANGFUSE_INIT_USER_PASSWORD=%s\nLANGFUSE_INIT_PROJECT_PUBLIC_KEY=%s\nLANGFUSE_INIT_PROJECT_SECRET_KEY=%s\n' \
+      "$postgres" "$clickhouse" "$minio" "$redis" "$salt" "$encryption" "$nextauth" "$password" "$public" "$secret" > "$config"
+    telemetry_env "$public" "$secret" > "$telemetry"
+  ) || fail 'Could not initialize private configuration; preserve and inspect state before retrying'
+elif [[ ! -f $config || ! -f $telemetry ]]; then
+  fail 'Incomplete state: both langfuse.env and telemetry.env are required; preserve existing data'
+fi
+for file in "$config" "$telemetry"; do
+  [[ -f $file && ! -L $file && -O $file && $(stat -c '%a' "$file") == 600 ]] || fail "Unsafe permissions or ownership: $file (expected 600)"
+done
+if [[ $action == project-of ]]; then
+  project_of "$2" || fail 'Langfuse does not answer; start it first'
+  exit
+fi
+# This machine's own project: both files were written together and must still hold the same keys.
+own=$(
+  source "$config"
+  source "$telemetry"
+  expected=$(printf '%s:%s' "$LANGFUSE_INIT_PROJECT_PUBLIC_KEY" "$LANGFUSE_INIT_PROJECT_SECRET_KEY" | base64 | tr -d '\n')
+  [[ ${OTEL_EXPORTER_OTLP_TRACES_HEADERS:-} == "Authorization=Basic%20${expected},x-langfuse-ingestion-version=4" ]] || exit 1
+  printf '%s' "$LANGFUSE_INIT_PROJECT_PUBLIC_KEY"
+) || fail 'Telemetry credentials do not match Langfuse initialization'
+
+compose up -d --quiet-pull >&2 || fail 'Could not start Langfuse'
+# Langfuse creates its tables and then this project's keys. Until then nobody may use them, because it remembers a key
+# it did not find, and a second initialization would collide with the first. So the database is asked, not Langfuse.
+for ((i=0; i<240; i++)); do
+  [[ -z $(project_of "$own" 2>/dev/null) ]] || break
+  sleep 1
+done
+((i < 240)) || fail 'Langfuse did not finish its initialization; see the logs of its containers'
+# Recreating the web service drops it from the factories' networks. The low priority keeps the published port on its own.
+networks=$(docker network ls --quiet --no-trunc --filter label=software-factory.factory) || fail 'Could not list the networks of the factories'
+if [[ -n $networks ]]; then
+  web=$(compose ps --quiet langfuse-web) && [[ -n $web ]] || fail 'Could not find the web service of Langfuse'
+  attached=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.NetworkID}} {{end}}' "$web")
+  for network in $networks; do
+    [[ $attached == *"$network"* ]] ||
+      docker network connect --alias langfuse --gw-priority -1 "$network" "$web" || fail "Could not attach Langfuse to network $network"
+  done
+fi
+[[ $action == issue ]] || exit 0
+
+# Langfuse adds a project only through its own initialization, so a second web process runs it once with these values.
+public=pk-lf-$(random); secret=sk-lf-$(random)
+once=software-factory-langfuse-issue
+docker rm --force "$once" >/dev/null 2>&1 || true
+LANGFUSE_INIT_PROJECT_ID=$2 LANGFUSE_INIT_PROJECT_NAME=$3 LANGFUSE_INIT_PROJECT_PUBLIC_KEY=$public LANGFUSE_INIT_PROJECT_SECRET_KEY=$secret \
+  compose run --detach --no-deps --name "$once" langfuse-web >/dev/null || fail 'Could not run the initialization of Langfuse'
+created=
+for ((i=0; i<120; i++)); do
+  created=$(project_of "$public" 2>/dev/null) || true
+  [[ -z $created && $(docker inspect --format '{{.State.Running}}' "$once" 2>/dev/null) == true ]] || break
+  sleep 1
+done
+# On a failure it stays, stopped, for its logs. Its keys were never created.
+[[ $created == "$2" ]] || { docker stop "$once" >/dev/null 2>&1; fail "Langfuse did not create the keys of project $2; see docker logs $once"; }
+docker rm --force "$once" >/dev/null
+telemetry_env "$public" "$secret"

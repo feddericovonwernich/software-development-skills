@@ -10,6 +10,7 @@ From the source root with Python 3.11+ and PyYAML, run the checks relevant to th
 python3 guards/run.py
 python3 guards/run.py delivery.test_closure planning
 bash -n src/bin/start-software-factory
+bash -n src/bin/software-factory-langfuse
 bash -n src/bin/software-factory-omp
 bash -n src/bin/software-factory-claude
 bash -n src/bin/software-factory-lane

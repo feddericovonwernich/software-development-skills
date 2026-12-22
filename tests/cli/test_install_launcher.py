@@ -43,6 +43,27 @@ class InstallLauncherTest(InstallFixture):
         self.assertIn('--label Software Factory --env', calls[1])
         self.assertFalse([call for call in calls if call.startswith('agent')])
 
+    def test_a_factory_in_a_container_uses_the_langfuse_its_container_forwards(self):
+        # ADR-042: the host prepares Langfuse, and its database passwords never enter the container.
+        launcher = self.src('bin/start-software-factory')
+        identity = self.root / 'identity'
+        launcher.write_text(launcher.read_text().replace('/run/software-factory/identity', f'"{identity}"'))
+        self.launch()
+        docker = self.root / 'docker.log'
+        self.assertIn('compose', docker.read_text())
+        identity.write_text('factory/start')
+        state = self.root / 'state/software-factory'
+        for missing, reason in (((), None), (('langfuse.env',), None),
+                                (('langfuse.env', 'telemetry.env'), 'on the host, run factory-sandbox telemetry')):
+            with self.subTest(missing):
+                docker.unlink(missing_ok=True)
+                result, calls = start_factory(launcher, self.root, without=missing)
+                self.assertEqual(result.returncode, 1 if reason else 0, result.stdout + result.stderr)
+                self.assertIn(reason or '', result.stderr)
+                self.assertEqual(any(call.startswith('workspace create') for call in calls), not reason)
+                self.assertNotIn('compose', docker.read_text())
+                self.assertEqual([name for name in missing if (state / name).exists()], [])
+
     def test_the_coordinator_is_named_after_its_project(self):
         # ADR-044: the workspace label and the coordinator's Herdr name come from the planning checkout's key.
         planning = self.root / 'planning'

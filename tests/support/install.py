@@ -30,8 +30,11 @@ def source_path(installed):
     return Path(installed)
 
 
-def start_factory(launcher, home, *args, cwd=None, env=None):
-    """Run a start-software-factory against stubbed tools under `home`; its result and the Herdr calls it made."""
+def start_factory(launcher, home, *args, cwd=None, env=None, without=()):
+    """Run a start-software-factory against stubbed tools under `home`; its result and the Herdr calls it made.
+
+    `without` names the credential files its state directory lacks.
+    """
     home = Path(home)
     state = home / 'state'
     config_dir = state / 'software-factory'
@@ -48,6 +51,8 @@ def start_factory(launcher, home, *args, cwd=None, env=None):
         "OTEL_LOGS_EXPORTER='none'\n"
         "OTEL_METRICS_EXPORTER='none'\n"
     )
+    for name in without:
+        (config_dir / name).unlink()
     for path in config_dir.iterdir():
         path.chmod(0o600)
     log = home / 'herdr.log'
@@ -55,7 +60,8 @@ def start_factory(launcher, home, *args, cwd=None, env=None):
     stub_bin.mkdir(exist_ok=True)
     log.unlink(missing_ok=True)
     for name, body in {
-        'docker': '#!/bin/sh\nexit 0\n',
+        # Langfuse's database answers that the keys exist; everything else succeeds in silence.
+        'docker': f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{home}/docker.log"\ncase "$*" in *" psql "*) echo software-factory ;; esac\n',
         # Both harnesses' programs: the shipped map runs every Reviewer A on Claude Code (ADR-034), and the stubs
         # shadow any real one, so the test never depends on what the runner has installed.
         'omp': '#!/bin/sh\nexit 0\n',

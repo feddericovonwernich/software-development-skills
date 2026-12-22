@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""The host's side of factories that run in containers (ADR-042). Runs from a checkout and is never installed.
+
+telemetry CONTAINER connects a running factory to this machine's Langfuse: it starts Langfuse, joins its web service
+to the factory's network, and gives the factory a project of its own with keys nobody else holds.
+"""
+import argparse
+import base64
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+LANGFUSE = Path(__file__).resolve().parents[1] / 'bin/software-factory-langfuse'
+LABEL = 'software-factory.factory'
+UUID = re.compile(r'[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}')
+FOLDER = '/factory/home/.local/state/software-factory'
+KEYS = re.compile(r'Authorization=Basic%20([A-Za-z0-9+/=]+),')
+
+
+class Refused(Exception):
+    pass
+
+
+def run(*command, **options):
+    """What a command prints. Its own diagnostics go to this program's."""
+    done = subprocess.run([str(part) for part in command], stdout=subprocess.PIPE, text=True, **options)
+    if done.returncode:
+        raise Refused(f'{Path(str(command[0])).name} {command[1] if len(command) > 1 else ""} failed; see its error above')
+    return done.stdout
+
+
+def in_factory(container, script, **options):
+    return run('docker', 'exec', '--interactive', '--user', 'factory', container, 'sh', '-c', script, **options)
+
+
+def factory_of(container):
+    """The id of a running factory, whose own network must be the only one and carry its label."""
+    state = json.loads(run('docker', 'container', 'inspect', container))[0]
+    values = dict(item.split('=', 1) for item in state['Config']['Env'])
+    factory = values.get('FACTORY_ID', '')
+    if not UUID.fullmatch(factory):
+        raise Refused(f'{container} is not the container of a factory: it has no FACTORY_ID')
+    if not state['State']['Running']:
+        raise Refused(f'{container} is not running; start it first')
+    networks = list(state['NetworkSettings']['Networks'])
+    labels = [(json.loads(run('docker', 'network', 'inspect', name))[0].get('Labels') or {}).get(LABEL) for name in networks]
+    if labels != [factory]:
+        raise Refused(f'{container} must be in one network, its own, with the label {LABEL}={factory}')
+    return factory
+
+
+def current_project(container):
+    """Whether the factory has telemetry credentials, and the project of this Langfuse they belong to."""
+    text = in_factory(container, f'! test -e {FOLDER}/telemetry.env || cat {FOLDER}/telemetry.env')
+    if not text:
+        return False, None
+    found = KEYS.search(text)
+    public = base64.b64decode(found[1]).decode().split(':')[0] if found else ''
+    if not re.fullmatch('pk-lf-[a-f0-9]{64}', public):
+        return True, None
+    return True, run(LANGFUSE, 'project-of', public).strip() or None
+
+
+def telemetry(container, replace):
+    factory = factory_of(container)
+    project = f'factory-{factory}'
+    run(LANGFUSE)
+    exists, held = current_project(container)
+    if held == project and not replace:
+        return f'{container} already sends its telemetry to its own project, {project}'
+    if exists and not replace:
+        raise Refused(f'{container} has the credentials of another project or another Langfuse. While no lane of it works, '
+                      'repeat this with --replace')
+    credentials = run(LANGFUSE, 'issue', project, container)
+    in_factory(container, f'umask 077 && mkdir -p {FOLDER} && chmod 700 {FOLDER} && cat > {FOLDER}/telemetry.env.new && '
+                          f'mv {FOLDER}/telemetry.env.new {FOLDER}/telemetry.env', input=credentials)
+    return f'{container} now sends its telemetry to its own project, {project}'
+
+
+def main():
+    parser = argparse.ArgumentParser(prog='factory-sandbox', description=__doc__.split('\n')[0])
+    actions = parser.add_subparsers(dest='action', required=True)
+    command = actions.add_parser('telemetry', help='connect a running factory to this machine\'s Langfuse')
+    command.add_argument('container')
+    command.add_argument('--replace', action='store_true', help='replace the credentials the factory already has')
+    args = parser.parse_args()
+    try:
+        print(telemetry(args.container, args.replace))
+    except Refused as reason:
+        sys.exit(f'factory-sandbox: {reason}')
+
+
+if __name__ == '__main__':
+    main()
