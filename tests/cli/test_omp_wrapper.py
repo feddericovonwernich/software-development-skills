@@ -111,6 +111,16 @@ class WrapperTest(unittest.TestCase):
             ),
         })
 
+    def test_only_a_coordinator_records_its_process(self):
+        self.configure(VALID)
+        omp = Path(self.tmp.name) / 'bin/omp'
+        omp.write_text('#!/usr/bin/env python3\nimport json, os\nrecorded = os.environ.get("SOFTWARE_FACTORY_OWNER_PROCESS")\n'
+                       'print(json.dumps([recorded and json.loads(recorded), os.getpid()]))\n')
+        recorded, pid = json.loads(self.run_wrapper().stdout)
+        self.assertEqual((recorded['pid'], sorted(recorded)), (pid, ['pid', 'scope', 'start']))
+        self.env.update(SOFTWARE_FACTORY_COMPONENT='worker', SOFTWARE_FACTORY_OWNER_PROCESS='inherited-must-not-leak')
+        self.assertIsNone(json.loads(self.run_wrapper().stdout)[0])
+
     def test_structured_fresh_tools_do_not_require_the_shell_bridge(self):
         self.configure(VALID)
         self.env.update(SOFTWARE_FACTORY_COMPONENT='worker', SOFTWARE_FACTORY_DISPATCH='/assigned/dispatch.md',

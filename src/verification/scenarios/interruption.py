@@ -102,8 +102,7 @@ def digest_mismatch(receipt, start, host, dispatch, verdict, origin):
 def _target(receipt, checkout):
     host = receipt['instance']
     pid = host['pid']
-    scope = Path('/proc/sys/kernel/random/boot_id').read_text().strip() + '/' + os.readlink('/proc/self/ns/pid')
-    if host['scope'] != scope or type(pid) is not int or pid <= 1 or pid == os.getpid():
+    if host['scope'] != processes.scope() or type(pid) is not int or pid <= 1 or pid == os.getpid():
         raise ValueError('Unknown reviewer process scope')
     proc = Path('/proc') / str(pid)
     matches = [a['pane_id'] for a in processes.herdr('agent', 'list')['agents']

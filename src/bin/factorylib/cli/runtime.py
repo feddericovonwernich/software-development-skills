@@ -58,6 +58,11 @@ def coordinator(args):
     return dict(name=coordinator_name(key) if key else None, label=coordinator_label(key))
 
 
+def process(args):
+    """The identity of a running process: a launcher records its own before it becomes the harness (ADR-042)."""
+    return _runtime.instance(args.pid)
+
+
 def _private(directory):
     """The lane's directory, created for this user alone; an existing one must already be private."""
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -113,6 +118,9 @@ def register(parser):
     action.set_defaults(handler=harnesses)
     action = actions.add_parser('coordinator', help="the coordinator's Herdr name and workspace label")
     action.set_defaults(handler=coordinator)
+    action = actions.add_parser('process', help='the identity of a running process of this PID namespace')
+    action.add_argument('pid', type=int)
+    action.set_defaults(handler=process)
     action = actions.add_parser('locate')
     action.add_argument('pane')
     action.add_argument('--id')

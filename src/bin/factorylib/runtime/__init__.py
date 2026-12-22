@@ -10,6 +10,6 @@ from ._harness import (
     session_matches,
     transcript, transcript_harness,
 )
-from ._herdr import PANE, SETTLED, caller, locate, process, shell_only, snapshot
+from ._herdr import PANE, SETTLED, caller, instance, locate, process, same_factory, shell_only, snapshot
 from ._process import run_bound
 from ._telemetry import exported_pages, observation_pages, project_page, review_report, trace_export

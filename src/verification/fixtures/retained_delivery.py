@@ -18,7 +18,7 @@ import tempfile
 from unittest.mock import patch
 from uuid import uuid4
 
-from verification import delivery
+from verification import delivery, processes
 from verification.fixtures import legacy_fixture
 from verification.fixtures.review_fixture import retain_original
 
@@ -153,9 +153,8 @@ def contextual(root, launch):
                       audit_digest=launch['audit_sha256'], **({'review_token': token} if token else {}),
                       review_pair_id=_fingerprint(run, ticket, gate, launch['round'], launch['review_binding_id']))
     retain_original(start, assignment)
-    boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
     host = dict(pane='wOffline:p' + gate, name=launch['name'], workspace='wOffline', session=str(uuid4()),
-                instance=dict(pid=2**31 - 1, start='1', scope=boot + '/' + os.readlink('/proc/self/ns/pid')),
+                instance=dict(pid=2**31 - 1, start='1', scope=processes.scope()),
                 reservationDigest=delivery.digest(start))
     host_path = retain_original(directory / 'start.json.host.json', host)
     dispatch = launch['dispatch']

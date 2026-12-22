@@ -109,7 +109,7 @@ Each entry gives:
 ### tests-mirror-domains
 - **Scope:** tests
 - **Added:** #74, 2026-12-16
-- **Prevents:** test modules at the top of `tests/`; test packages that are neither a factorylib domain nor one of `cli`, `harness` or `verify`; packages without `__init__.py`, which discovery skips silently; nested packages, and helpers inside test packages; a `test_<command>.py` outside the package that owns the command in `COMMANDS`.
+- **Prevents:** test modules at the top of `tests/`; test packages that are neither a factorylib domain nor one of `cli`, `decisions`, `harness`, `sandbox` or `verify`; packages without `__init__.py`, which discovery skips silently; nested packages, and helpers inside test packages; a `test_<command>.py` outside the package that owns the command in `COMMANDS`.
 - **Incident:** 60 test modules sat at the top of `tests/` with a `test_factory_` prefix, so neither agents nor people could tell where a test belonged or where to add one. #74 moved them into one package per factorylib domain.
 - **Comply:** put a test module in `tests/<domain>/` for the factorylib package it tests. Name it `test_<command>.py` when it tests one command (a command in `cli/` keeps its test with the domain it exercises), and keep shared code in `tests/support/`. A new top-level package needs an entry in `EXTRA_PACKAGES` with its reason.
 
@@ -282,6 +282,13 @@ Each entry gives:
 - **Prevents:** a shipped guide (`resources/`, the handbook, the repository's skills and READMEs) showing a `factory DOMAIN ACTION` command, in a code span or block, with an option that command's parser does not define. A line ending in `\` continues the command and a quoted value is one word. Options after a pipe, redirection or command separator belong to another program, even with no space before it (`"$X"|jq`); a `|` between two unquoted words, or inside `[...]`, separates alternatives (`plan|slice-NN`), and `<PLACEHOLDER>` is a word, not a redirection. Decision records and this history are not read: they describe options as they were.
 - **Incident:** ADR-044 removed `dispatch prepare --writer`, and review found two guides (`run-layout.md`, `artifact-provenance.md`) still teaching it, so a lane following them would fail at the first preparation.
 - **Comply:** write the command as `factory DOMAIN ACTION --help` shows it. When a guide must name an option a command no longer takes, say so in prose outside the command.
+
+### one-process-scope
+- **Scope:** code
+- **Added:** #190, 2026-12-22
+- **Prevents:** code or tests reading `/proc/self/ns/pid` outside the one composer of a process's scope per language: `runtime/_herdr.py`, `processScope` in `core/continuation.ts` and `scope` in `src/verification/processes.py`. `READERS` (`guards/rules/code/identity.py`) lists them, with one fixture that reproduces what historical builds recorded.
+- **Incident:** seven places built the scope by hand as boot id and PID namespace. [ADR-042](../decisions/ADR-042-each-factory-runs-in-its-own-container-and-all-share-one-langfuse.md) adds the factory and the container's start to it, and any copy left behind would hold or fail only inside a factory's container, where CI does not run.
+- **Comply:** call `runtime.instance(pid)`, `processScope()` or `processes.scope()`.
 
 ## Retired
 

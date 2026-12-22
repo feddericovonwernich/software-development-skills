@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { context, trace } from '@opentelemetry/api';
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
-import { installReviewWorker, prepareReview, reviewDecision, reviewPrompt } from './continuation';
+import { installReviewWorker, prepareReview, processScope, reviewDecision, reviewPrompt } from './continuation';
 import type { Reservation, ReviewDecision, ReviewParams } from './continuation';
 import factory from '../index';
 import { ompHost } from '../omp/host';
@@ -374,4 +374,20 @@ test.each([false, true])('fresh review telemetry marks only terminal settlement,
   const attributes = spans()[0]!.attributes;
   expect(attributes['software_factory.assignment_settled']).toBe(settled ? true : undefined);
   expect(attributes['software_factory.preceding_assignment_id']).toBeUndefined();
+});
+
+test('a scope names the factory and this start only inside its container, and a malformed identity is refused', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'factory-identity-'));
+  const identity = join(dir, 'identity');
+  try {
+    const outside = processScope(identity);
+    expect(outside).toMatch(/^[a-f0-9-]{36}\/pid:\[\d+\]$/);
+    const container = '0000000a-0000-4000-8000-000000000000/00000001-0000-4000-8000-000000000000';
+    writeFileSync(identity, `${container}\n`);
+    expect(processScope(identity)).toBe(`${outside}/${container}`);
+    writeFileSync(identity, 'a 1');
+    expect(() => processScope(identity)).toThrow('Malformed container identity');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

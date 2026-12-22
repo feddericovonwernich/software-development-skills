@@ -1,0 +1,69 @@
+#!/bin/bash
+# The first process of a factory's container (ADR-042). In order: hold the data volume, write this start's identity,
+# start Docker and Herdr, close what Herdr restored from an earlier start, and only then accept connections. Any
+# failure ends the container, so no factory runs on a start that could be confused with an earlier one.
+set -euo pipefail
+fail() { printf 'factory-start: %s\n' "$1" >&2; exit 1; }
+volume=/factory
+user=factory
+uuid='^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+[[ ${FACTORY_ID:-} =~ $uuid ]] || fail 'FACTORY_ID must be the UUID of this factory'
+
+# A guard against a second container on this volume, not the proof that an earlier start ended.
+exec 9<"$volume"
+flock -n 9 || fail 'another container holds the data volume of this factory'
+
+# The identity must not outlive this start, so it lives on a tmpfs, where the factory's user cannot replace it.
+[[ $(stat -f -c %T /run) == tmpfs ]] || fail '/run is not a tmpfs'
+identity=/run/software-factory/identity
+[[ ! -e $identity ]] || fail 'an earlier identity is still in /run'
+mkdir -m 755 -p "${identity%/*}"
+printf '%s/%s\n' "$FACTORY_ID" "$(cat /proc/sys/kernel/random/uuid)" > "$identity.new"
+chmod 444 "$identity.new"
+mv "$identity.new" "$identity"
+
+# The volume names the factory it was created for, and nothing changes that. Any other answer means a copy.
+if [[ ! -e $volume/home && ! -e $volume/factory-id ]]; then
+    printf '%s\n' "$FACTORY_ID" > "$volume/factory-id"
+    chmod 444 "$volume/factory-id"
+fi
+original=no
+[[ -f $volume/factory-id && ! -L $volume/factory-id && $(cat "$volume/factory-id") == "$FACTORY_ID" ]] && original=yes
+
+install -d -o "$user" -g "$user" "$volume/home" "$volume/work"
+# Claude Code lanes put their sockets here: under the home, their paths can be longer than Linux accepts.
+runtime=/run/user/$(id -u "$user")
+install -d -m 755 /run/user
+install -d -o "$user" -g "$user" -m 700 "$runtime"
+as_user() {
+    setpriv --reuid "$user" --regid "$user" --init-groups env -i HOME="$volume/home" USER="$user" LOGNAME="$user" \
+        SHELL=/bin/bash LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR="$runtime" "$@"
+}
+
+rm -f /var/run/docker.pid
+dockerd > /var/log/dockerd.log 2>&1 9<&- &
+services=($!)
+
+cd "$volume/work"
+as_user herdr server > /var/log/herdr-server.log 2>&1 9<&- &
+for ((i = 0; i < 100; i++)); do
+    as_user herdr workspace list > /dev/null 2>&1 && break
+    sleep 0.1
+done
+((i < 100)) || fail 'the Herdr server did not start'
+if [[ $original == yes ]]; then
+    as_user HERDR_ENV=1 PYTHONPATH=/usr/local/lib/factory-start \
+        python3 -B /usr/local/lib/factory-start/close_panes.py || fail 'a pane of an earlier start could not be closed'
+else
+    echo 'factory-start: this volume is a copy of another factory; its panes stay until the owner closes them' >&2
+fi
+
+install -d -m 700 "$volume/ssh"
+[[ -f $volume/ssh/ssh_host_ed25519_key ]] || ssh-keygen -q -t ed25519 -N '' -f "$volume/ssh/ssh_host_ed25519_key"
+install -d -m 755 /run/sshd
+/usr/sbin/sshd -D -e -h "$volume/ssh/ssh_host_ed25519_key" -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no \
+    -o PermitRootLogin=no -o AllowUsers="$user" -o SetEnv="XDG_RUNTIME_DIR=$runtime" > /var/log/sshd.log 2>&1 9<&- &
+services+=($!)
+echo "factory-start: ready $(cat "$identity")"
+wait -n "${services[@]}" || true
+fail 'Docker or SSH ended'

@@ -84,7 +84,7 @@ class InterruptedSettlementTest(ReviewFixture):
 
     def test_an_unknown_process_holds(self):
         self.interrupted(other_namespace=True, gone=False)
-        self.held('resolve from the PID namespace it ran in')
+        self.held('resolve from the container or PID namespace it ran in')
 
     def test_another_agent_in_the_pane_holds(self):
         self.interrupted()

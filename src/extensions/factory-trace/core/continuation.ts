@@ -137,8 +137,19 @@ function processInstance(): ProcessInstance {
   const stat = readFileSync('/proc/self/stat', 'utf8');
   const start = stat.slice(stat.lastIndexOf(') ') + 2).split(' ')[19];
   if (!start || !/^\d+$/.test(start)) throw new Error('Could not identify this reviewer process');
+  return { pid: process.pid, start, scope: processScope() };
+}
+
+// Where this process runs, as `process` in runtime/_herdr.py reads it. In a factory's container the scope also
+// names the factory and this start of its container (ADR-042).
+export function processScope(identity = '/run/software-factory/identity') {
   const scope = `${readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()}/${readlinkSync('/proc/self/ns/pid')}`;
-  return { pid: process.pid, start, scope };
+  if (absent(identity)) return scope;
+  const container = readFileSync(identity, 'utf8').trim();
+  if (!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}\/[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(container)) {
+    throw new Error('Malformed container identity');
+  }
+  return `${scope}/${container}`;
 }
 
 const hostPath = reviewHostPath;

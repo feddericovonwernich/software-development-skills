@@ -1,6 +1,6 @@
 # Tests
 
-The tests of the factory itself, in one package per factorylib domain (`tests/delivery/test_dispatch.py` tests `factorylib/delivery`'s `dispatch` command), plus `cli/` for entry points and the installer, `harness/` for the test harness and `verify/` for `factory-verify`. Shared fixtures and helpers live in `support/`; test modules import from there, never from each other, and resolve repository paths from `support.ROOT`. Extension tests live beside their modules in `src/extensions/factory-trace/`.
+The tests of the factory itself, in one package per factorylib domain (`tests/delivery/test_dispatch.py` tests `factorylib/delivery`'s `dispatch` command), plus `cli/` for entry points and the installer, `harness/` for the test harness, `sandbox/` for a factory's container image and `verify/` for `factory-verify`. Shared fixtures and helpers live in `support/`; test modules import from there, never from each other, and resolve repository paths from `support.ROOT`. Extension tests live beside their modules in `src/extensions/factory-trace/`.
 
 ## Running them
 
@@ -13,6 +13,7 @@ bash -n src/bin/start-software-factory
 bash -n src/bin/software-factory-omp
 bash -n src/bin/software-factory-claude
 bash -n src/bin/software-factory-lane
+bash -n src/sandbox/factory-start
 (cd src/extensions/factory-trace && bun test)
 ```
 

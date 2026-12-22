@@ -74,13 +74,17 @@ def _relocate(run, pin, directory):
         raise ValueError('Relocate during scheduling before any accepted ticket outcome')
     before = delivery.digest(journal)
     original = delivery.digest(lock)
+    # Its next command records the new pane in the lock (ADR-042); the owner itself must stay the same.
+    def identity():
+        return {key: value for key, value in json.loads(lock.read_bytes()).items() if key != 'pane'}
+    expected = identity()
     event(run, 'relocate_intent', pane=pin['pane'], session=pin['session'], owner=original)
     moved = processes.command(['herdr', 'pane', 'move', pin['pane'], '--new-workspace', '--no-focus'])
     if moved.returncode:
         raise ValueError('Relocation unconfirmed; inspect without replay')
     agent = _unique(pin)
     current = dict(pin, pane=agent['pane_id'], terminal=agent['terminal_id'], workspace=agent['workspace_id'])
-    if pin['pane'] == current['pane'] or pin['workspace'] == current['workspace'] or delivery.digest(lock) != original:
+    if pin['pane'] == current['pane'] or pin['workspace'] == current['workspace'] or identity() != expected:
         raise ValueError('Expected the same owner in a different workspace')
     checked = delivery.factory(Path(pin['project']), 'continuity', 'factory', directory.parent.name)
     if checked['coordinator_pane'] != current['pane'] or checked['coordinator'] not in ('idle', 'done', 'working'):

@@ -38,8 +38,9 @@ def unsettled_turn(previous, runtime, instance):
     elif instance == 'live':
         step = 'Its pane is gone but its recorded process still runs: the owner verifies that process and ends it'
     else:
-        step = ('Its pane is gone and its process cannot be observed from here: resolve from the PID namespace it ran in, '
-                'or hold until its machine restarts')
+        step = ('Its pane is gone and its process cannot be observed from here: resolve from the container or PID namespace '
+                'it ran in. A restart of this machine proves it gone only if another factory did not record it; what another '
+                'factory recorded finishes there')
     return (f"The original reviewer's verdict is accepted, but its turn is not settled. {step}. Then inspect the review again: a fresh "
             'reviewer replaces it once it is proven gone')
 
