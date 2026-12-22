@@ -92,9 +92,12 @@ def prepare_ticket(args):
     body = _read_body(args.body)
     if not body.strip():
         raise Failure('invalid_source', 'Describe the approved scope, authority and required proof')
+    from ._session_names import published_ticket
     owner = owner_name(args.ticket, 1)  # ADR-044: the factory names the owner and writes as the project's coordinator.
-    fields = dict(run=run, ticket=args.ticket, attempt=1, assignment=owner,
-                  writer=factory_writer(args.ticket), orchestrator=owner, factory_run=factory_run,
+    # An interrupted preparation, perhaps by an earlier release, is published again under the names it recorded.
+    names = published_ticket(Path(paths['dispatch'])) or dict(orchestrator=owner, assignment=owner,
+                                                                writer=factory_writer(args.ticket))
+    fields = dict(run=run, ticket=args.ticket, attempt=1, **names, factory_run=factory_run,
                   record=paths['record'], outcome=paths['outcome'], repository=args.repository or str(args.root),
                   branch=args.branch, base=args.base)
     from .recovery import require_access
@@ -124,11 +127,15 @@ def _prepare_replacement(args):
     with schedule._ownership(args.root) as (owner, _, _):
         run, factory_run = owner['run'], owner['factory_run']
         attempt = _attempt(prior['attempt'] + 1)
-        owner = owner_name(args.ticket, attempt)  # ADR-044: each attempt's owner is a new, named session.
         paths, opened = _factory_paths(factory_run, run, args.ticket, attempt)
         require_reconciled_ticket(prior, run, args.ticket, paths['record'])
         dispatch = Path(paths['dispatch'])
         with locked(dispatch.parent), locked(Path(opened['delivery_root'])):
+            from ._session_names import replacement_owner
+            dispatches = _dispatches(factory_run, run, args.ticket)
+            # ADR-044: each attempt's owner is a new, named session; an interrupted preparation keeps its names.
+            owner = replacement_owner(opened, args.ticket, attempt, dispatches)
+            assignment = next((row[3] for row in dispatches if row[0] == attempt), owner)
             for path in (Path(str(dispatch) + '.launch.json'), Path(paths['outcome'])):
                 if path.is_symlink() or path.exists():
                     raise Failure('launch_conflict', 'Replacement already claimed or settled; reconcile it')
@@ -139,7 +146,6 @@ def _prepare_replacement(args):
             if not selection['ok']:
                 return selection
             previous = selection['data']['resumed'][args.ticket]
-            assignment = owner
             require_distinct_replacement(owner, previous, assignment, attempt,
                                          lambda: _dispatches(factory_run, run, args.ticket))
             fields = {key: previous[key] for key in ('run', 'ticket', 'factory_run', 'record', 'writer',

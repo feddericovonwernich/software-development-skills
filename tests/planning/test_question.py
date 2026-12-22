@@ -75,7 +75,8 @@ class FactoryQuestionTest(QuestionFixture):
         self.assertEqual(self.cli(*inspect)['sha256'], data['file_sha256'])
         self.root = self.worktree
         self.assertEqual(self.cli('run', 'resume-check', self.record)['owner'], 'worker-1')
-        self.cli('run', 'handover', self.record, '--owner', 'worker-2', '--attempt', '2',
+        self.assertEqual((data['orchestrator'], handoff.metadata(path)['assignment']), ('pay-1-owner-2',) * 2)
+        self.cli('run', 'handover', self.record, '--owner', data['orchestrator'], '--attempt', '2',
                  '--dispatch-sha256', data['file_sha256'])
         self.root = self.planning
         self.dispatch(3, draft=True)
@@ -115,7 +116,8 @@ class FactoryQuestionTest(QuestionFixture):
                 (a, b'attempt: 1', b'attempt: 2'),
                 (a, question['file_sha256'].encode(), question['body_sha256'].encode()),
                 (draft, b'writer: factory', b'writer: another-factory'),
-                (draft, b'assignment: ticket-2', b'assignment: ticket-1'),
+                (draft, b'attempt: 2', b'attempt: 2\nassignment: ticket-1'),
+                (draft, b'attempt: 2', b'attempt: 2\norchestrator: worker-2'),
                 (draft, b'outcome-02.md', b'outcome-01.md'),
                 (draft, b'branch: delivery', b'branch: other'),
                 (draft, b'attempt: 2', b'attempt: 2\nanswer_binding: {}')):

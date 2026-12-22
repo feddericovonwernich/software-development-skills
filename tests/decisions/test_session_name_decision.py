@@ -3,9 +3,12 @@
 Assignment's naming decides every name: the coordinator's, each ticket owner's and each worker's. Before, models chose
 them, so two factories named the same seats differently and the Herdr name carried a hash to stay unique.
 """
+import inspect
 import re
 import sys
 import unittest
+
+import yaml
 
 from support import rounds
 from support.cli import FACTORY
@@ -51,8 +54,11 @@ class SessionNameDecisionTest(unittest.TestCase):
         self.assertEqual(owner_name('DEM-T-002', 3), 'dem-t-002-owner-3')
         self.assertEqual((coordinator_name('DEM'), factory_writer('DEM-T-002')), ('dem-factory', 'dem-factory'))
         self.assertEqual((coordinator_label('DEM'), coordinator_label(None)), ('Software Factory - DEM', 'Software Factory'))
+        # A standalone delivery's ID names its sessions too, from its start; a Herdr name starts with a letter.
+        self.assertEqual(session_name('TASK-42', 'architecture', 'ticket', 'author', []), 'task-42-arch-author-1')
+        self.assertEqual(owner_name('42', 1), 't42-owner-1')
         with self.assertRaises(Failure) as refused:
-            owner_name('dem-t-002', 1)
+            owner_name('no ticket', 1)
         self.assertEqual(refused.exception.code, 'dispatch_identity')
 
     def test_each_new_session_takes_the_next_number_and_a_continuation_keeps_its_name(self):
@@ -66,6 +72,24 @@ class SessionNameDecisionTest(unittest.TestCase):
         # A name an earlier record already holds, under another decision, is skipped rather than shared.
         writers.append(('tests', 'slice-01', 'author', 'dem-t-001-code-s01-author-1'))
         self.assertEqual(session_name('DEM-T-001', 'code', 'slice-01', 'author', writers), 'dem-t-001-code-s01-author-2')
+        # So is one an earlier release gave a ticket owner.
+        self.assertEqual(session_name('DEM-T-001', 'architecture', 'ticket', 'author', [],
+                                      taken={'dem-t-001-arch-author-1'}), 'dem-t-001-arch-author-2')
+        self.assertEqual(owner_name('DEM-T-001', 2, {'dem-t-001-owner-2', 'dem-t-001-owner-2-2'}),
+                         'dem-t-001-owner-2-3')
+
+    def test_both_replacement_paths_ask_one_owner_decision(self):
+        # prepare-replacement and question bind-answer publish the next attempt's dispatch; both ask
+        # replacement_owner, which skips a name the ticket's dispatches hold and keeps one already published.
+        from factorylib.cli import _session_names, assignment, question
+        for module in (assignment, question):
+            self.assertIn('replacement_owner(', inspect.getsource(module))
+        opened = dict(ticket_run='/nonexistent/ticket-run.md', delivery_root='/nonexistent', record='/nonexistent/r')
+        rows = [(1, None, dict(orchestrator='dem-t-001-owner-1'), 'dem-t-001-owner-1', 'dem-t-001-owner-1'),
+                (2, None, dict(orchestrator='dem-t-001-owner-3'), 'ticket-2', 'dem-t-001-owner-3')]
+        decide = _session_names.replacement_owner
+        self.assertEqual(decide(opened, 'DEM-T-001', 3, rows), 'dem-t-001-owner-3-2')
+        self.assertEqual(decide(opened, 'DEM-T-001', 2, rows), 'dem-t-001-owner-3')
 
     def test_a_long_project_key_is_shortened_and_a_name_that_cannot_fit_is_refused(self):
         name = session_name('ABCDEFGHIJ-T-002', 'tests', 'slice-01', 'verifier', [])
@@ -95,6 +119,35 @@ class PreparedNameTest(rounds.RoundFixture):
         self.assertEqual(self.prepare('fixer', 'fixer-1', 1)['writer'], 'dem-t-001-arch-fixer-1')
         self.factory('dispatch', 'prepare', self.round, 'verifier', '--assignment', 'verifier-1', '--attempt', '1',
                      '--writer', 'chosen', '--body', self.root / 'author-1-1.md', status=2, violation='usage')
+
+    def test_an_interrupted_preparation_holds_the_name_it_published(self):
+        # Interrupted after publishing its dispatch and before the round registered it: another preparation
+        # must not take that name, or the replay would register a second session under it.
+        (self.root / 'author-1-1.md').write_text('Implement AC1.\n')  # The checkout both preparations start from.
+        before = self.round.read_bytes()
+        held = self.prepare('author', 'author-2', 2)
+        self.round.write_bytes(before)
+        self.assertEqual(held['writer'], 'dem-t-001-arch-author-1')
+        self.assertEqual(self.prepare('author', 'author-1', 1)['writer'], 'dem-t-001-arch-author-2')
+        self.assertEqual(self.prepare('author', 'author-2', 2)['writer'], held['writer'])
+
+    def test_a_malformed_writer_history_is_refused_not_raised(self):
+        self.prepare('author', 'author-1', 1)
+        _, frontmatter, body = self.round.read_text().split('---\n', 2)
+        for writer in ([], None):
+            fields = yaml.safe_load(frontmatter)
+            fields['assignments'][0]['writer'] = writer
+            self.round.write_text('---\n' + yaml.safe_dump(fields) + '---\n' + body)
+            self.factory('dispatch', 'prepare', self.round, 'fixer', '--assignment', 'fixer-1', '--attempt', '1',
+                         '--body', self.root / 'author-1-1.md', status=1, violation='invalid_round')
+
+    def test_a_name_an_earlier_release_gave_the_ticket_owner_is_skipped(self):
+        brief = self.delivery / 'ticket-run.md'
+        _, frontmatter, body = brief.read_text().split('---\n', 2)
+        fields = yaml.safe_load(frontmatter)
+        fields['owner'] = 'dem-t-001-arch-author-1'
+        brief.write_text('---\n' + yaml.safe_dump(fields) + '---\n' + body)
+        self.assertEqual(self.prepare('author', 'author-1', 1)['writer'], 'dem-t-001-arch-author-2')
 
 
 if __name__ == '__main__':

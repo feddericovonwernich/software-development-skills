@@ -17,6 +17,11 @@ class _Route(ReviewFixture):
         return self.factory('dispatch', 'prepare', review, 'contextual-a', '--assignment', assignment,
                             '--attempt', str(attempt), '--body', self.body, **expected)
 
+    def named(self, review, writer, assignment, attempt, **expected):
+        """A contextual dispatch an earlier release prepared under a writer its caller chose (prepare_named)."""
+        return self.prepare_named(('dispatch', 'prepare', review, 'contextual-a', '--assignment', assignment,
+                                   '--attempt', str(attempt), '--body', self.body), writer, **expected)
+
     def contextual(self, review):
         return [(item['assignment'], item['attempt']) for item in metadata(review)['assignments']
                 if item['role'] == 'contextual-a']
@@ -30,7 +35,7 @@ class _Route(ReviewFixture):
 
 class ImpossibleDispatchTest(_Route):
     def test_vf112(self):
-        """Settled live A: same-round request and duplicate id refused; the later round continues once, as A."""
+        """Settled live A: same-round request, duplicate id and writer mismatch; the later round continues once, as A."""
         self.predecessor(live=True)
         before = self.contextual(self.review)
         self.prepare(self.review, 'reassess', 2, status=1, violation='round_order')
@@ -39,16 +44,23 @@ class ImpossibleDispatchTest(_Route):
         following = self.next_round()
         self.prepare(following, 'review-first', 1, status=1, violation='assignment_reused')
         self.assertEqual(self.contextual(following), [])
-        # ADR-044: while A continues, the factory names its next dispatch after A, so none is prepared for another
-        # writer; a writer mismatch arises only when the route changes before launch (test_a_lost_original_...).
-        self.current = self.prepare(following, 'review-again', 1)
+        # While A continues the factory names its next dispatch after A (ADR-044). An earlier release let its caller name
+        # a fresh writer: a fresh writer may replace a lost A, so prepare admits it; the live A holds it as the wrong writer.
+        self.current = self.named(following, 'other', 'review-other', 1)
+        held = self.resolve('hold')
+        self.assertEqual((held['cause'], held['required_action']), ('writer_mismatch', 'continue'))
+        self.reserve(held, status=1)
+        self.factory('dispatch', 'settle', self.current['dispatch'], '--authorized', '--never-launched',
+                     '--reason', 'Prepared for the wrong writer')
+
+        self.current = self.prepare(following, 'review-again', 2)
         self.assertEqual(self.current['writer'], self.launch['name'])
         launch = self.continue_active()
         self.assertEqual((launch['name'], launch['round']), (self.launch['name'], '4'))
         # Continued once: neither the same dispatch nor another continuation can start while it runs.
         self.resolve('hold')
         self.factory('dispatch', 'reserve', launch['dispatch'], '--digest', launch['sha256'], status=1)
-        self.prepare(following, 'review-later', 2, status=1, violation='review_held')
+        self.prepare(following, 'review-later', 3, status=1, violation='review_held')
 
     def test_a_lost_original_holds_the_continuation_prepared_for_it(self):
         """The route changes between preparation and launch: the dispatch keeps the writer it was prepared for, so the

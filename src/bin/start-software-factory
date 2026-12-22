@@ -148,8 +148,10 @@ if [[ -n $resume_run ]]; then
 fi
 printf -v command 'exec %q --append-system-prompt %q' "$wrapper" "$prompt"
 herdr pane run "$pane" "$command" >/dev/null || fail 'Could not launch the factory orchestrator in Herdr'
-# Herdr names an agent only once it recognizes it in its pane. The name is a label, so a coordinator that is slow
-# to appear, or one whose name another live session holds, runs unnamed with a warning.
+flock -u 9
+exec 9>&-
+# Herdr names an agent only once it recognizes it in its pane, so the launch lock is released first. The name is a
+# label: a coordinator that is slow to appear, or one whose name another live session holds, runs unnamed with a warning.
 if [[ -n $name ]]; then
   if herdr agent get "$name" >/dev/null 2>&1; then
     printf 'software-factory: another live Herdr agent is named %s; this coordinator runs unnamed\n' "$name" >&2
@@ -161,6 +163,4 @@ if [[ -n $name ]]; then
     (( i < 40 )) || printf 'software-factory: Herdr did not recognize the coordinator in time to name it %s\n' "$name" >&2
   fi
 fi
-flock -u 9
-exec 9>&-
 exec herdr

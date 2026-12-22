@@ -81,9 +81,10 @@ class ReplacementTest(unittest.TestCase):
                          (3, 'dem-t-001-owner-3', str(self.next.with_name('outcome-03.md'))))
         self.assertEqual(metadata(Path(third['dispatch']))['resume_outcome_sha256'], handoff['outcome_sha256'])
 
-    def test_a_replacement_never_reuses_the_owner_an_earlier_release_named(self):
+    def test_a_replacement_skips_the_owner_an_earlier_release_named(self):
         # A record an earlier release wrote keeps the owner its coordinator chose (ADR-044). One that gave the
-        # replaced owner the name the factory now gives the next attempt still refuses that replacement.
+        # replaced owner the name the factory now gives the next attempt makes the replacement skip it, so the
+        # delivery still hands over.
         f = self.fixture
         self.cli('schedule', 'acquire')
         prepared = self.cli(*self.args)
@@ -95,12 +96,12 @@ class ReplacementTest(unittest.TestCase):
         f.factory('run', 'handover', f.record, '--attempt', '2', '--owner', chosen,
                   '--dispatch-sha256', digest(self.next), '--reserve')
         self.reconcile(self.next, f.factory(*f.block[:4], '2', *f.block[5:]))
-        refused = factory_process.run([rounds.FACTORY, '--root', self.root, *self.args], cwd=self.root,
-                                      capture_output=True, text=True, timeout=10)
-        violation, = json.loads(refused.stdout)['violations']
-        self.assertEqual(violation['code'], 'dispatch_identity')
-        self.assertIn('distinct replacement', violation['message'])
-        self.assertFalse(self.next.with_name('ticket-dispatch-03.md').exists())
+        third = self.cli(*self.args)
+        self.assertEqual((third['attempt'], third['orchestrator']), (3, 'dem-t-001-owner-3-2'))
+        self.assertEqual(metadata(Path(third['dispatch']))['assignment'], third['orchestrator'])
+        self.assertEqual(self.cli(*self.args)['sha256'], third['sha256'])  # Replayed under the names it published.
+        f.factory('run', 'handover', f.record, '--attempt', '3', '--owner', third['orchestrator'],
+                  '--dispatch-sha256', third['sha256'], '--reserve')
 
     def test_reject_drift_holds_and_uncertain_launch(self):
         self.cli('schedule', 'acquire')

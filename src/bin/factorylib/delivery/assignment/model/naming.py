@@ -8,6 +8,8 @@ identity in the records. It is at most 32 characters of [a-z0-9_-] and starts wi
   `tests-s01`, `code-s01`, `code-all`, `docs`, `final`); the lane is `author`, `fixer`, `verifier`, `a`, `b` or
   `review`; n counts the lane's sessions in that decision. A contextual Reviewer A that continues keeps its name.
 A name longer than 32 characters shortens the project key in its ticket part; one that cannot fit even so is refused.
+A standalone delivery's ticket ID need not be a planning ID: it is lowercased and shortened from its end instead.
+Every new name skips one the delivery's records already hold, so it never takes an earlier session's identity.
 """
 import re
 
@@ -45,13 +47,20 @@ def _ticket_parts(ticket):
 
 
 def _fit(ticket, rest):
-    """The ticket's ID in lowercase followed by rest, its project key shortened when the whole would not fit."""
-    key, code, number = (part.lower() for part in _ticket_parts(ticket))
-    tail = f'-{code}-{number}{rest}'
+    """The ticket's ID in lowercase followed by rest, its project key shortened when the whole would not fit. A
+    standalone delivery's ID, which no planning record names, keeps as much of its start as fits."""
+    if not isinstance(ticket, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,96}', ticket):
+        raise Failure('dispatch_identity', 'Expected a delivery ticket ID to name a session')
+    match = TICKET.fullmatch(ticket)
+    if match:
+        key, code, number = (part.lower() for part in match.groups())
+        head, tail = key, f'-{code}-{number}{rest}'
+    else:
+        head, tail = ('' if ticket[0].isalpha() else 't') + ticket.lower(), rest
     room = LIMIT - len(tail)
     if room < 1:
         raise Failure('name_unavailable', f'No session name of {LIMIT} characters fits {ticket}{rest}')
-    return key[:room] + tail
+    return head[:room] + tail
 
 
 def coordinator_name(key):
@@ -69,15 +78,21 @@ def factory_writer(ticket):
     return coordinator_name(_ticket_parts(ticket)[0])
 
 
-def owner_name(ticket, attempt):
-    """The owner of a ticket's attempt; each attempt is a new session with its own name."""
-    return _fit(ticket, f'-owner-{attempt}')
+def owner_name(ticket, attempt, taken=()):
+    """The owner of a ticket's attempt; each attempt is a new session with its own name. taken holds the names the
+    delivery's records already use: a name an earlier release gave another session there is skipped."""
+    name, number = _fit(ticket, f'-owner-{attempt}'), 1
+    while name in taken:
+        number += 1
+        name = _fit(ticket, f'-owner-{attempt}-{number}')
+    return name
 
 
-def session_name(ticket, gate, scope, lane, writers, *, original=None):
+def session_name(ticket, gate, scope, lane, writers, *, taken=(), original=None):
     """The name of the session a dispatch of lane in the (gate, scope) decision runs.
 
-    writers are (gate, scope, lane, writer) for every assignment the delivery's rounds record. original names the
+    writers are (gate, scope, lane, writer) for every assignment the delivery's rounds record or an interrupted
+    preparation published; taken holds the delivery's other names, such as its ticket owners. original names the
     contextual Reviewer A this dispatch continues, which keeps its name. Any other dispatch starts a session numbered
     after the lane's sessions in the decision, skipping a name the delivery already used.
     """
@@ -86,7 +101,7 @@ def session_name(ticket, gate, scope, lane, writers, *, original=None):
     if lane not in LANE_WORDS:
         raise Failure('invalid_role', f'No session name for lane {lane}')
     used = {writer for g, s, role, writer in writers if (g, s, role) == (gate, scope, lane)}
-    taken = {writer for *_, writer in writers}
+    taken = {*taken, *(writer for *_, writer in writers)}
     number = len(used) + 1
     while (name := _fit(ticket, f'-{decision_word(gate, scope)}-{LANE_WORDS[lane]}-{number}')) in taken:
         number += 1

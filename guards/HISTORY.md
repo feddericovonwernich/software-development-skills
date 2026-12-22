@@ -276,6 +276,13 @@ Each entry gives:
 - **Incident:** two factories running side by side named the same seats differently, because the coordinator and each ticket owner chose every writer name (`dispatch prepare --writer`, `prepare-ticket --writer --orchestrator`). One owner wrote `p002s1testa`, another `proj-tests-a16`, and Herdr showed each with a hash. Since ADR-044 the Assignment's naming builds every name; this rule keeps a command from taking one back from a model.
 - **Comply:** build the name in `delivery/assignment/model/naming.py` and return it from the command. A command that takes a name only to check it against the dispatch or ticket record goes in `ATTESTING`, with the check that holds it.
 
+### documented-commands-take-real-options
+- **Scope:** code
+- **Added:** #191, 2026-12-22
+- **Prevents:** a shipped guide (`resources/`, the handbook, the repository's skills and READMEs) showing a `factory DOMAIN ACTION` command, in a code span or block, with an option that command's parser does not define. Options after a pipe, redirection or command separator belong to another program; a `|` inside `[...]` separates alternatives. Decision records and this history are not read: they describe options as they were.
+- **Incident:** ADR-044 removed `dispatch prepare --writer`, and review found two guides (`run-layout.md`, `artifact-provenance.md`) still teaching it, so a lane following them would fail at the first preparation.
+- **Comply:** write the command as `factory DOMAIN ACTION --help` shows it. When a guide must name an option a command no longer takes, say so in prose outside the command.
+
 ## Retired
 
 None yet.

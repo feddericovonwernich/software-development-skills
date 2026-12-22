@@ -72,9 +72,11 @@ def continuing_assignment(opened, brief, gate, scope):
 
 def continuing_writer(opened, brief, gate, scope):
     """The name of the (gate, scope) series' original contextual reviewer while it continues, or None: the next
-    contextual dispatch of the series keeps it (ADR-044). The same walk as continuing_assignment."""
-    facts = _continuing(opened, brief, gate, scope)
-    return facts['previous']['predecessor_name'] if facts and facts.get('previous') else None
+    contextual dispatch of the series keeps it (ADR-044). The same walk as continuing_assignment, and only an original
+    GateRound's ledger facts find continuable: a retired or never-started one is replaced whatever its runtime shows
+    (impossible_contextual)."""
+    ledger = _facts(_continuing(opened, brief, gate, scope))
+    return ledger['predecessor'] if ledger and ledger['continuable'] else None
 
 
 def series_ledger(opened, brief, gate, scope, *, round=float('inf'), writer=None):

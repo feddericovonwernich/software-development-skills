@@ -43,9 +43,10 @@ class SessionNameRuleTest(unittest.TestCase):
     def test_a_command_that_checks_a_name_is_accepted_and_one_that_no_longer_does_is_stale(self):
         # handoff accept checks the observed writer: an attestation, not a name the caller chooses.
         self.replace('cli/handoff.py', "            action.add_argument('--writer', required=True)\n", '')
-        self.assertEqual([(path, message) for path, _, message in self.breaches()],
-                         [('guards/rules/code/naming.py',
-                           '`factory handoff accept` no longer takes --writer: remove it from ATTESTING')])
+        (path, line, message), = naming.commands_take_no_session_name(self.context)
+        self.assertEqual((path, message), (rules.ROOT / 'guards/rules/code/naming.py',
+                                           '`factory handoff accept` no longer takes --writer: remove it from ATTESTING'))
+        self.assertIn("('handoff', 'accept', '--writer')", path.read_text().splitlines()[line - 1])
 
 
 if __name__ == '__main__':

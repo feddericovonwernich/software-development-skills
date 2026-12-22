@@ -130,7 +130,7 @@ def rejection_route(disposition, facts):
             number = max(facts['number'], live['previous_round']) + 1
             return dict(route('open_round', 'coordinator', (
                 f"Disputed on unchanged inputs, and the original contextual reviewer is live. Create round {number} on "
-                f"the same binding, prepare contextual-a there with {live['predecessor']} and a new assignment, and a "
+                f"the same binding, prepare contextual-a there (the factory names it {live['predecessor']}) with a new assignment, and a "
                 'fresh-b review.'), ['round', 'create', record, 'GATE', str(number), '--binding', facts['binding']]),
                 nextRound=number, binding=facts['binding'], writer=live['predecessor'],
                 excludeAssignments=[live['previous_assignment']], seats=['contextual-a', 'fresh-b'])

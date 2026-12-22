@@ -58,7 +58,7 @@ CASES = {
     'VF-123': 'delivery.test_retained_verification.NoEditContractTest',
     'VF-124': 'delivery.test_retained_submission.RetainedSubmissionTest',
     'VF-125': 'delivery.test_retained_recovery.HistoricalNoProgressTest',
-    'VF-112': 'delivery.test_review_route.ImpossibleDispatchTest.test_vf112',
+    'VF-112': 'delivery.test_review_route.ImpossibleDispatchTest',
     'VF-113': 'delivery.test_review_route.SettlementTest',
     'VF-114': 'delivery.test_review_preflight.StagedFieldPreflightTest',
     'VF-115': 'delivery.test_review_preflight.MetadataRebindTest.test_vf115',

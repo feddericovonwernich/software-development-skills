@@ -2,7 +2,7 @@
 import argparse
 import importlib
 
-from .._rule import Rule
+from .._rule import ROOT, Rule
 from ._loaded import loaded_factorylib
 
 # Options that would let a caller name a session. (`project init --name` names a project, not a session.)
@@ -44,9 +44,10 @@ def commands_take_no_session_name(context):
         yield source, line, (f"`factory {' '.join(key[:-1])}` takes {key[-1]}: the factory names every session it "
                              'starts (ADR-044). Name it in the Assignment\'s naming and return the name; a command '
                              'that only checks a name the factory gave belongs in ATTESTING with the check')
+    here = ROOT / 'guards/rules/code/naming.py'  # ATTESTING lives in this rule, never in the checked copy.
     for key in sorted(set(ATTESTING) - found):
-        yield context.root / 'guards/rules/code/naming.py', 1, (
-            f"`factory {' '.join(key[:-1])}` no longer takes {key[-1]}: remove it from ATTESTING")
+        line = next((n for n, text in enumerate(here.read_text().splitlines(), 1) if repr(key) in text), 1)
+        yield here, line, f"`factory {' '.join(key[:-1])}` no longer takes {key[-1]}: remove it from ATTESTING"
 
 
 RULES = (

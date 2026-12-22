@@ -85,7 +85,7 @@ def impossible_contextual(facts, target):
         return None
     if target['writer'] != facts['predecessor'] or not facts['continuable']:
         return _held('writer_mismatch', 'replace', f"Writer {target['writer']} already reviewed in this series and "
-                     'cannot continue it; prepare with a fresh contextual writer'
+                     'cannot continue it; prepare another attempt, which the factory names for a fresh contextual reviewer'
                      + ('' if not facts['continuable'] else
                         f" or, while {facts['predecessor']} is live, continue it in a later round"))
     return _continuation_fault(target, facts['round'], facts['assignment'])
@@ -107,10 +107,10 @@ def admit_contextual(route, target, previous, *, names, round_number, assignment
             held = _continuation_fault(target, round_number, assignment)
         if not held and target['writer'] != previous['predecessor_name']:
             held = _held('writer_mismatch', 'continue', 'Settle this dispatch as never launched '
-                         'and prepare another attempt with the original contextual writer')
+                         'and prepare another attempt, which the factory names for the original contextual reviewer')
     elif route.get('writer') == 'fresh' and target['writer'] in names:
         held = _held('writer_mismatch', 'replace', 'Settle this dispatch as never launched '
-                     'and prepare another attempt with a fresh contextual writer')
+                     'and prepare another attempt, which the factory names for a fresh contextual reviewer')
     return dict(action='hold', **held) if held else None
 
 
@@ -270,15 +270,15 @@ def contextual_recommendation(link, fields, seat, route):
                     writer=route['predecessor'], excludeAssignments=[route['previous_assignment']],
                     seats=['contextual-a', 'fresh-b'], reason=(
                         'The original contextual reviewer is settled and live, and a continuation needs a later round. '
-                        f"Create round {number} on the same binding, prepare contextual-a there with the original "
-                        f"writer {route['predecessor']} and an assignment other than {route['previous_assignment']}, "
+                        f"Create round {number} on the same binding, prepare contextual-a there, which the factory names for the "
+                        f"original reviewer {route['predecessor']}, with an assignment other than {route['previous_assignment']}, "
                         'and a fresh-b review. Do not retire the live reviewer.'))
     if action in ('start', 'replace', 'continue'):
         writer = route['predecessor'] if action == 'continue' else None
-        who = (f'with the original contextual writer {writer}' if writer else
-               'with a fresh contextual writer' + (f" (not {', '.join(route['used_writers'])})" if route['used_writers'] else ''))
+        who = (f'for the original contextual reviewer {writer}' if writer else
+               'for a fresh contextual reviewer' + (f" (not {', '.join(route['used_writers'])})" if route['used_writers'] else ''))
         return dict(round=link, action='prepare', canBlock=False, attempt=attempt, writer=writer,
                     excludeWriters=route['used_writers'] if not writer else [], reason=(
-                        f"{route['reason']}. Prepare contextual-a on this round {who}, then review resolve DISPATCH. "
+                        f"{route['reason']}. Prepare contextual-a on this round, which the factory names {who}, then review resolve DISPATCH. "
                         'Keep the accepted fresh-b verdict.'))
     return dict(round=link, action=action, canBlock=action == 'request_decision', reason=route['reason'])

@@ -34,6 +34,8 @@ class QuestionFixture(unittest.TestCase):
                     'attempt': attempt, 'orchestrator': f'worker-{attempt}', 'writer': 'factory',
                     'repository': str(self.planning), 'base': 'HEAD', 'branch': 'delivery',
                     'factory_run': str(self.factory), 'record': paths['record'], 'outcome': paths['outcome']}
+        if draft:  # ADR-044: the factory names the replacement owner and its assignment.
+            del identity['assignment'], identity['orchestrator']
         path = self.planning / 'draft.md' if draft else Path(paths['dispatch'])
         path.write_text('---\n' + yaml.safe_dump(identity) + '---\nDeliver AC1.\n')
         return path

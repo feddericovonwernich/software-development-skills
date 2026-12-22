@@ -1,33 +1,93 @@
-"""The writer `dispatch prepare` names for the session it prepares (ADR-044). It walks the delivery's round ledgers
-and the contextual series, and asks the Assignment's naming."""
+"""The names the factory gives the sessions it starts (ADR-044): the writer `dispatch prepare` names, and the owner of
+a ticket's next attempt. They gather the names the delivery's records hold and ask the Assignment's naming."""
 from pathlib import Path
 
 from .._layout import layout
 from ..core import Failure
-from ..delivery.assignment import read_dispatch, session_name
-from ..delivery.ticket import read_brief
+from ..delivery.assignment import check_ledger_entry, owner_name, read_dispatch, session_name
+from ..delivery.ticket import read_brief, read_ticket_dispatch
 from ._review_continuation import continuing_writer
 from .handoff import writer_ledger
 from .round import layout_args
+
+
+def _name(value):
+    """A name a published dispatch records; a malformed one is refused like a malformed ledger entry."""
+    if isinstance(value, str) and value:
+        return value
+    raise Failure('invalid_round', 'Malformed writer history')
+
+
+def _published(path, read, key):
+    """The name an already published original at path records under key, or None."""
+    if path.is_symlink() or not path.is_file():
+        return None
+    value = read(path)[0].get(key)
+    return value if isinstance(value, str) and value else None
+
+
+def _owners(brief):
+    """The ticket owners the delivery's brief records."""
+    owners = [brief.get('owner'), *(entry.get('owner') for entry in brief.get('ownership') or [] if isinstance(entry, dict))]
+    return {owner for owner in owners if isinstance(owner, str) and owner}
+
+
+def _writers(brief, root, record):
+    """(gate, scope, lane, writer) for every assignment the delivery's rounds registered, and for every dispatch
+    their directories hold: an interrupted preparation keeps the name it published until it is replayed or settled."""
+    found = []
+    for link in brief['rounds']:
+        ledger = writer_ledger(link, root, record)
+        for item in ledger['assignments']:
+            check_ledger_entry(item)
+            found.append((ledger['gate'], ledger['scope'], item['role'], item['writer']))
+    for pattern in ('*/round-*', '*/*/round-*'):
+        for directory in root.glob(pattern):
+            for path in (*directory.glob('*/attempt-*/dispatch.md'), *directory.glob('review/*/attempt-*/dispatch.md')):
+                if path.is_symlink() or not path.is_file():
+                    continue
+                fields = read_dispatch(path)[0]
+                if fields.get('record') == record:
+                    found.append((fields.get('gate'), fields.get('scope'), _name(fields.get('role')),
+                                  _name(fields.get('writer'))))
+    return found
 
 
 def prepared_writer(opened, fields, role, attempt, worktree):
     """The writer of the dispatch of role and attempt in this round: the one an interrupted preparation already
     published there, the contextual original while it continues, or the lane's next session in its decision."""
     try:
-        dispatch = Path(layout(*layout_args(Path(fields['record']), fields['gate'], fields['round'], fields['scope']),
-                               '--role', role, '--attempt', str(attempt), '--worktree', str(worktree))['dispatch'])
+        args = layout_args(Path(fields['record']), fields['gate'], fields['round'], fields['scope'])
+        dispatch = Path(layout(*args, '--role', role, '--attempt', str(attempt), '--worktree', str(worktree))['dispatch'])
     except (KeyError, TypeError) as exc:
         raise Failure('invalid_round', 'Round is missing required fields') from exc
-    if dispatch.is_file() and not dispatch.is_symlink():
-        recorded = read_dispatch(dispatch)[0].get('writer')
-        if isinstance(recorded, str) and recorded:
-            return recorded  # An interrupted preparation resumes as it was prepared.
+    recorded = _published(dispatch, read_dispatch, 'writer')
+    if recorded:
+        return recorded  # An interrupted preparation resumes as it was prepared.
     brief, _ = read_brief(Path(opened['ticket_run']))
+    writers = _writers(brief, Path(opened['delivery_root']), opened['record'])
     original = continuing_writer(opened, brief, fields['gate'], fields['scope']) if role == 'contextual-a' else None
-    root = Path(opened['delivery_root'])
-    writers = []
-    for link in brief['rounds']:
-        ledger = writer_ledger(link, root, opened['record'])
-        writers += [(ledger['gate'], ledger['scope'], item['role'], item['writer']) for item in ledger['assignments']]
-    return session_name(opened['ticket'], fields['gate'], fields['scope'], role, writers, original=original)
+    return session_name(opened['ticket'], fields['gate'], fields['scope'], role, writers, taken=_owners(brief),
+                        original=original)
+
+
+def replacement_owner(opened, ticket, attempt, dispatches):
+    """The owner of a ticket's next attempt (`prepare-replacement`, `question bind-answer`): the attempt's name,
+    skipping one the ticket's dispatches or its delivery's records already hold, which `run handover` would refuse.
+    An interrupted preparation of the attempt keeps the owner it published."""
+    for number, path, fields, *_ in dispatches:
+        if number == attempt and isinstance(fields.get('orchestrator'), str):
+            return fields['orchestrator']
+    taken = {name for row in dispatches for name in (row[3], row[4])}
+    brief = Path(opened['ticket_run'])
+    if not brief.is_symlink() and brief.is_file():
+        recorded, _ = read_brief(brief)
+        taken |= _owners(recorded) | {writer for *_, writer in _writers(recorded, Path(opened['delivery_root']),
+                                                                         opened['record'])}
+    return owner_name(ticket, attempt, taken)
+
+
+def published_ticket(path):
+    """The names an interrupted `prepare-ticket` published at path: orchestrator, assignment and writer, or None."""
+    names = {key: _published(path, read_ticket_dispatch, key) for key in ('orchestrator', 'assignment', 'writer')}
+    return names if all(names.values()) else None
