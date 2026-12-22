@@ -95,6 +95,20 @@ def resources_through_resolver(context):
                                      f'resources/: reach them through {RESOLVERS}')
 
 
+SOURCED_FILE = re.compile(r'^\s*(source|\.)\s+"?\$')
+
+
+def sourced_files_are_silent(context):
+    """A script that sources a file named by a variable, which is state and not code, hides all that Bash prints."""
+    for path in sorted((context.root / 'src').glob('*/*')):
+        if not path.is_file() or path.suffix:
+            continue
+        for number, line in enumerate(path.read_text(errors='replace').splitlines(), 1):
+            if SOURCED_FILE.match(line) and '>/dev/null 2>&1' not in line:
+                yield path, number, ('a damaged credential file makes Bash print its lines, or every exported variable: '
+                                     'source it with >/dev/null 2>&1 and refuse with a message of your own')
+
+
 def bin_holds_programs(context):
     """src/bin/ holds executables and factorylib; data and configuration go to resources/."""
     folder = context.root / 'src/bin'
@@ -372,6 +386,8 @@ RULES = (
          'not have', link_anchors_resolve),
     Rule('programs-by-current-path', 'code', 'factory programs named by their old bin/ path in repository '
          'documentation', programs_by_current_path),
+    Rule('sourced-files-are-silent', 'code', 'scripts that source a state file without hiding what Bash prints',
+         sourced_files_are_silent),
     Rule('bin-holds-programs', 'code', 'configuration and other non-executable files in src/bin/', bin_holds_programs),
     Rule('docs-are-installed-guides', 'code', 'documents in resources/docs/ that the installer does not ship',
          docs_are_installed_guides),

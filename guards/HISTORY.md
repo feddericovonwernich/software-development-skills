@@ -297,6 +297,13 @@ Each entry gives:
 - **Incident:** seven places built the scope by hand as boot id and PID namespace. [ADR-042](../decisions/ADR-042-each-factory-runs-in-its-own-container-and-all-share-one-langfuse.md) adds the factory and the container's start to it, and any copy left behind would hold or fail only inside a factory's container, where CI does not run.
 - **Comply:** call `runtime.instance(pid)`, `processScope()` or `processes.scope()`.
 
+### sourced-files-are-silent
+- **Scope:** code
+- **Added:** #190, 2026-12-22
+- **Prevents:** scripts in `src/` that source a file named by a variable without hiding both of Bash's outputs.
+- **Incident:** `start-software-factory` sourced `telemetry.env` in the open. With a stray parenthesis Bash printed the line with the Langfuse keys; hiding only its errors left a line cut after `export`, which prints every exported variable. Both lane launchers already hid both.
+- **Comply:** `source "$file" >/dev/null 2>&1 || fail '...'`, with a message that says what to do.
+
 ## Retired
 
 None yet.

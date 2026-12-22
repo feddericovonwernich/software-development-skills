@@ -157,6 +157,12 @@ class RepositoryRulesTest(unittest.TestCase):
                                          ('src/bin/start-software-factory', 1),
                                          ('src/extensions/factory-trace/index.ts', 1)])
 
+    def test_sourced_files_are_silent(self):
+        program = self.root / 'src/bin/start-software-factory'
+        program.write_text('source "$a" >/dev/null 2>&1 || fail\nsource "$b" 2>/dev/null\n  . "$c" || exit 1\n. ./code.sh\n')
+        self.assertEqual([(path, line) for path, line, _ in repository.sourced_files_are_silent(self.context)],
+                         [(program, 2), (program, 3)])
+
     def test_agent_skills_discoverable(self):
         for name in ('linked', 'unlinked', 'empty'):
             (self.root / '.agent/skills' / name).mkdir()

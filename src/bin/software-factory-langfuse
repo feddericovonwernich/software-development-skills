@@ -67,9 +67,9 @@ for file in "$config" "$telemetry"; do
 done
 # This machine's own project: both files were written together and must still hold the same keys.
 own=$(
-  # Bash would print a line it cannot read, with the credentials.
-  source "$config" 2>/dev/null || exit 1
-  source "$telemetry" 2>/dev/null || exit 1
+  # A damaged line can make Bash print it, or every exported variable: the credentials either way.
+  source "$config" >/dev/null 2>&1 || exit 1
+  source "$telemetry" >/dev/null 2>&1 || exit 1
   expected=$(printf '%s:%s' "$LANGFUSE_INIT_PROJECT_PUBLIC_KEY" "$LANGFUSE_INIT_PROJECT_SECRET_KEY" | base64 | tr -d '\n')
   [[ ${OTEL_EXPORTER_OTLP_TRACES_HEADERS:-} == "Authorization=Basic%20${expected},x-langfuse-ingestion-version=4" ]] || exit 1
   printf '%s' "$LANGFUSE_INIT_PROJECT_PUBLIC_KEY"

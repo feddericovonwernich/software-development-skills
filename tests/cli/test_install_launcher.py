@@ -65,8 +65,9 @@ class InstallLauncherTest(InstallFixture):
                 self.assertIn(reason or '', result.stderr)
                 self.assertEqual(any(call.startswith('workspace create') for call in calls), not reason)
                 self.assertNotIn('compose', docker.read_text())
-        # The second is no shell: Bash names the line it cannot read, which here holds the credentials.
-        for damaged in (('http/protobuf', 'grpc'), ("version=4'", "version=4')")):
+        # Bash prints the line it cannot read, which in the second holds the credentials, and in the third all it exports.
+        for damaged in (('http/protobuf', 'grpc'), ("version=4'", "version=4')"),
+                        ("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL='http/protobuf'", 'export OTEL_EXPORTER_OTLP_TRACES_HEADERS\nexport')):
             with self.subTest(damaged=damaged):
                 result, _ = start_factory(launcher, self.root, env=dict(LANGFUSE_PROJECT='factory-0000000a'), damaged=damaged)
                 self.assertIn(f'Invalid telemetry configuration: {step} with this container and --replace', result.stderr)
