@@ -30,10 +30,8 @@ def revision(root, ref):
 
 
 def repository(root):
-    """The root of the repository of a checkout, the main one for a linked worktree; the folder itself outside Git."""
-    found = git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel', check=False)
-    if found.returncode:
-        return Path(root).resolve()
+    """The root of the repository of a checkout, the main one for a linked worktree."""
+    found = git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel')
     common, top = map(Path, found.stdout.splitlines())
     return (common.parent if common.name == '.git' else top).resolve()
 

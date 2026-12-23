@@ -106,6 +106,8 @@ def claude_trust(args):
     if not runtime.IDENTITY.exists():
         raise Failure('runtime_identity', 'Outside a container of a factory, trust the project yourself: run claude in it')
     repository = runtime.repository(args.root)
+    if repository == Path.home().resolve():
+        raise Failure('runtime_identity', 'Claude Code never keeps its trust of the home: put the project in a folder of its own')
     runtime.claude_trust(repository)
     return dict(trusted=str(repository))
 

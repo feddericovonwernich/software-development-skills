@@ -13,8 +13,9 @@ count what the test did, so the verdict is the same on every machine:
    `@external_tools(*names, reason=...)`.
 3. At most CLI_BUDGET CLI calls. A test that needs a longer history declares
    `@cli_budget(calls, reason=...)`.
-4. No factory state of whoever runs the suite. `XDG_STATE_HOME` names a folder
-   that cannot exist, so a test that forgets its own fails on every machine.
+4. No factory state and no Claude Code configuration of whoever runs the suite.
+   `XDG_STATE_HOME` and `CLAUDE_CONFIG_DIR` name a folder that cannot exist, so
+   a test that forgets its own fails on every machine.
 
 Declarations go on the test method or its class, next to the code they excuse.
 """
@@ -112,5 +113,5 @@ RULES = (
     Rule('no-real-factory-processes', 'runtime', 'tests that start real bin/factory processes without a declared reason'),
     Rule('no-installed-tools', 'runtime', 'tests that run an installed herdr, omp, docker, gh or curl instead of a stub'),
     Rule('cli-call-budget', 'runtime', f'tests that make more than {CLI_BUDGET} CLI calls without a declared budget'),
-    Rule('no-inherited-state', 'runtime', "tests that use the Langfuse credentials and locks of whoever runs them"),
+    Rule('no-inherited-state', 'runtime', "tests that use the Langfuse credentials, locks or Claude Code configuration of whoever runs them"),
 )

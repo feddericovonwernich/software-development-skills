@@ -49,7 +49,7 @@ class LauncherTest(unittest.TestCase):
         self.stub(stubs / 'claude', 'claude')
         # The lane's socket lives here; a Unix socket path is short.
         self.runtime = Path(self.enterContext(tempfile.TemporaryDirectory(dir='/tmp', prefix='sfl-')))
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith(('SOFTWARE_FACTORY_', 'OTEL_', 'CLAUDE_CODE_'))}
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(('SOFTWARE_FACTORY_', 'OTEL_', 'CLAUDE_'))}
         self.env.update(HOME=str(self.tmp), XDG_STATE_HOME=str(self.tmp / 'state'), XDG_RUNTIME_DIR=str(self.runtime),
                         PATH=f"{stubs}:{os.environ['PATH']}", SOFTWARE_FACTORY_RUN_ID='a' * 32,
                         OTEL_EXPORTER_OTLP_ENDPOINT='inherited-must-not-leak', TRACEPARENT='inherited-must-not-leak')
@@ -121,17 +121,17 @@ class LauncherTest(unittest.TestCase):
                         [*git, project, 'worktree', 'add', '-q', worktree]):
             subprocess.run(command, check=True, capture_output=True)
         launcher = [str(self.src / 'bin/software-factory-claude')]
+        identity = self.tmp / 'identity'
+        for program in ('software-factory-claude', 'factorylib/runtime/_herdr.py'):
+            path = self.src / 'bin' / program
+            path.write_text(path.read_text().replace('/run/software-factory/identity', str(identity)))
 
         def start(folder):
             return subprocess.run(launcher, env=self.env, cwd=folder, capture_output=True, text=True)
 
         self.assertEqual(start(worktree).returncode, 0)
         self.assertFalse(config.exists())
-        identity = self.tmp / 'identity'
         identity.write_text(f'{SESSION}/{SESSION}\n')
-        for program in ('software-factory-claude', 'factorylib/runtime/_herdr.py'):
-            path = self.src / 'bin' / program
-            path.write_text(path.read_text().replace('/run/software-factory/identity', str(identity)))
         config.write_text(json.dumps({'numStartups': 3, 'projects': {'/other': {'hasTrustDialogAccepted': False}}}))
         started = start(worktree)
         self.assertEqual(started.returncode, 0, started.stderr)
@@ -141,12 +141,17 @@ class LauncherTest(unittest.TestCase):
         before = config.stat()
         self.assertEqual(start(project).returncode, 0)
         self.assertEqual((config.stat().st_ino, config.stat().st_mode & 0o777), (before.st_ino, 0o600))
+        for folder in (self.tmp, self.src):  # Outside Git, and the home as a repository.
+            with self.subTest(folder):
+                self.assertEqual((start(folder).returncode, config.stat().st_ino), (1, before.st_ino))
+                subprocess.run(['git', 'init', '-q', self.tmp], check=True)
         for damaged in ('{', '[]', '{"projects": []}'):
             with self.subTest(damaged):
                 config.write_text(damaged)
                 refused = start(project)
                 self.assertEqual((refused.returncode, refused.stdout, config.read_text()), (1, '', damaged))
                 self.assertIn('is damaged', refused.stderr)
+        self.assertEqual([path.name for path in self.tmp.glob('.claude.json*')], ['.claude.json'])
 
     def test_the_factory_orchestrator_starts_isolated_with_its_hooks_lane_host_and_owner_session(self):
         argv, env = self.claude('--append-system-prompt', 'Use the skill.')

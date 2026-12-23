@@ -28,9 +28,10 @@ def options(name):
     return [args[i + 1] for i, arg in enumerate(args) if arg == name]
 def listed(kind):
     label = ''.join(options('--filter')).removeprefix('label=')
-    found = [n for n, o in state[kind].items() if o['label'].startswith(label)]
+    found = [n for n, o in state[kind].items() if not label or any(
+        one == label or one.startswith(label + '=') for one in o.get('labels', [o['label']]))]
     if any('.Label' in part for part in args):
-        found = [n + ' ' + state[kind][n]['label'].partition('=')[2] for n in found]
+        found = [state[kind][n]['label'].partition('=')[2] for n in found]
     print('\\n'.join(found))
 def begin(found):
     found['running'] = state['ready'] or 'interrupts' in state
@@ -56,7 +57,8 @@ elif args[0] == 'ps' or args[1] == 'ls':
     listed(objects[args[0]])
 elif args[1] == 'create':
     # Docker gives back a volume that exists, as it is.
-    state[args[0]].setdefault(args[-1], dict(label='' if args[-1] in state.get('taken', []) else options('--label')[0]))
+    made = dict(label=options('--label')[0], labels=options('--label'))
+    state[args[0]].setdefault(args[-1], dict(label='') if args[-1] in state.get('taken', []) else made)
     if args[0] == 'network':
         state['network'][args[-1]]['joined'] = state.get('joins', [])
 elif args[:2] == ['network', 'disconnect']:
@@ -65,14 +67,15 @@ elif args[:2] == ['network', 'rm'] and state['network'][args[2]]['joined']:
     save()
     sys.exit('network in use')
 elif args[1] == 'rm' or args[0] == 'rm':
-    for name in args[2:]:
+    for name in (arg for arg in args[1:] if arg != 'rm' and not arg.startswith('--')):
         del state['container' if args[0] == 'rm' else args[0]][name]
 elif args[0] == 'run' and '--rm' in args:
     pass
 elif args[0] == 'run':
     name = options('--name')[0]
-    state['container'][name] = dict(label=options('--label')[0], port=options('--publish')[0].split(':')[1], image=args[-1],
-                                    env=options('--env'), network=options('--network')[0], starts=[])
+    state['container'][name] = dict(label=options('--label')[0], labels=options('--label'),
+                                    port=options('--publish')[0].split(':')[1],
+                                    image=args[-1], env=options('--env'), network=options('--network')[0], starts=[])
     begin(state['container'][name])
     print(name)
 elif args[0] == 'start':
@@ -319,7 +322,8 @@ class FactoryLifecycleTest(unittest.TestCase):
         whole = self.docker()
         for typed in ('', 'y\n', 'two\n'):
             self.sandbox('delete', 'one', types=typed, fails='one stays as it is')
-        for name in ('three', 'none'):
+        # `one-docker` is only a volume of `one`.
+        for name in ('three', 'none', 'one-docker'):
             self.sandbox('delete', name, types=f'{name}\n', fails=f'no factory called {name}')
         self.assertEqual([self.docker()[kind] for kind in ('container', 'network', 'volume')],
                          [whole[kind] for kind in ('container', 'network', 'volume')])
@@ -330,6 +334,9 @@ class FactoryLifecycleTest(unittest.TestCase):
         state = self.docker()
         self.assertEqual([sorted(state[kind]) for kind in ('container', 'network', 'volume')],
                          [['two'], ['two'], ['three', 'two', 'two-docker']])
+        self.sandbox('create', 'shop-docker')
+        self.sandbox('delete', 'shop', types='shop\n', fails='no factory called shop')
+        self.assertIn('shop-docker', self.docker()['volume'])
         hosts = [path.name for path in (self.root / 'state/software-factory').glob('sandbox-host-*')]
         self.assertEqual(hosts, ['sandbox-host-two'])
 

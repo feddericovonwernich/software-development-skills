@@ -28,6 +28,8 @@ import uuid
 SOURCE = Path(__file__).resolve().parents[1]
 LANGFUSE = SOURCE / 'bin/software-factory-langfuse'
 LABEL = 'software-factory.factory'
+# The operator's name for a factory, on everything of it. Other names can look like it: sales-docker is a volume of sales.
+NAMED = 'software-factory.name'
 UUID = re.compile(r'[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}')
 FOLDER = '/factory/home/.local/state/software-factory'
 # The whole file as software-factory-langfuse writes it: a start needs every line, not only the keys.
@@ -315,7 +317,7 @@ def discard(label):
             print(f'factory-sandbox: something remains, with the label {label}: {reason}', file=sys.stderr)
             return ''
 
-    for listed, remove in ((('ps', '--all'), lambda found: run('docker', 'rm', '--force', found)),
+    for listed, remove in ((('ps', '--all'), lambda found: run('docker', 'rm', '--force', '--volumes', found)),
                            (('network', 'ls'), network), (('volume', 'ls'), lambda found: run('docker', 'volume', 'rm', found))):
         for found in attempt(run, 'docker', *listed, '--quiet', '--filter', f'label={label}').split():
             attempt(remove, found)
@@ -338,16 +340,17 @@ def create(name, own_image, memory, cpus):
                 raise Refused(f'there is already a {kind} called {taken}; choose another name')
         factory = str(uuid.uuid4())
         label = f'{LABEL}={factory}'
+        labels = ('--label', label, '--label', f'{NAMED}={name}')
         port = free_port({port_of(found) for found in containers().values()})
         try:
             for volume in (data, docker):
-                run('docker', 'volume', 'create', '--label', label, volume)
+                run('docker', 'volume', 'create', *labels, volume)
             if {data, docker} - set(run('docker', 'volume', 'ls', '--quiet', '--filter', f'label={label}').split()):
                 raise Refused('somebody else just made a volume of the same name, which stays as it is; choose another name')
-            run('docker', 'network', 'create', '--label', label, name)
+            run('docker', 'network', 'create', *labels, name)
             run('docker', 'run', '--rm', '--label', label, '--pull', 'never', '--runtime', RUNTIME, '--network', 'none', *PROXIES,
                 '--env', f'FACTORY_ID={factory}', '--volume', f'{data}:/factory', '--entrypoint', 'sh', tag, '-c', PREPARE)
-            ready(name, run('docker', 'run', '--detach', '--name', name, '--hostname', name, '--label', label, '--pull', 'never',
+            ready(name, run('docker', 'run', '--detach', '--name', name, '--hostname', name, *labels, '--pull', 'never',
                             '--runtime', RUNTIME, '--memory', memory, '--cpus', cpus, '--pids-limit', PROCESSES,
                             '--tmpfs', '/run', '--network', name, '--publish', f'127.0.0.1:{port}:22', *PROXIES,
                             '--env', f'FACTORY_ID={factory}', '--volume', f'{data}:/factory',
@@ -379,16 +382,13 @@ def stop(name):
 def delete(name):
     """Remove a factory with its data, also what an earlier delete left, once the operator types its name."""
     factories = set()
-    for command, names in ((('ps', '--all'), {name}), (('network', 'ls'), {name}), (('volume', 'ls'), {name, f'{name}-docker'})):
-        shown = '{{.Names}}' if command[0] == 'ps' else '{{.Name}}'
-        for line in run('docker', *command, '--format', f'{shown} {{{{.Label "{LABEL}"}}}}').splitlines():
-            found, _, factory = line.partition(' ')
-            if found in names and factory:
-                factories.add(factory)
+    for command in (('ps', '--all'), ('network', 'ls'), ('volume', 'ls')):
+        shown = run('docker', *command, '--filter', f'label={NAMED}={name}', '--format', f'{{{{.Label "{LABEL}"}}}}')
+        factories |= set(shown.split())
     if not factories:
         raise Refused(f'there is no factory called {name}; see `factory-sandbox list`')
     if len(factories) > 1:
-        raise Refused(f'what is called {name} belongs to several factories: {", ".join(sorted(factories))}')
+        raise Refused(f'several factories are called {name}: {", ".join(sorted(factories))}')
     print(f'This deletes {name} for good, even if it is working: its clone with everything not pushed, its run records, its '
           'logins and its Docker data.\nIts traces stay in Langfuse. Withdraw yourself the tokens you gave it.', file=sys.stderr)
     print('Type its name to delete it: ', end='', file=sys.stderr, flush=True)
