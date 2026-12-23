@@ -49,7 +49,7 @@ It holds the owner's choices for a **project** or for one **ticket**, in two pla
 
 ### One answer
 
-**`factory permission check ACTION SLUG [--ticket ID]`, or `ACTION RECORD` once the delivery is pinned, answers authority:** `{action, answer, scope, reason, next}`, where `answer` is `allowed`, `ask` or `owner`; for `merge` also the checks. Both forms resolve to the same project and ticket in the planning checkout. The first is the coordinator's: a ticket's lane works in a delivery checkout, whose copy of the record is not the project's, so there the command refuses the slug and asks for the delivery record. No skill, tool or script reads the record or the ledger.
+**`factory permission check ACTION SLUG [--ticket ID]`, or `ACTION RECORD` once the delivery is pinned, answers authority:** `{action, answer, scope, reason, next}`, where `answer` is `allowed`, `ask` or `owner`; for `merge` also the checks, and for `next-ticket` the intake it judged (`id` and `sha256`), which the launch compares with the one its dispatch names. Both forms resolve to the same project and ticket in the planning checkout. The first is the coordinator's: a ticket's lane works in a delivery checkout, whose copy of the record is not the project's, so there the command refuses the slug and asks for the delivery record. No skill, tool or script reads the record or the ledger.
 
 Later aggregates compose that answer unchanged with facts they own:
 
