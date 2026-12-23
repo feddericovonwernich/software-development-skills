@@ -76,6 +76,7 @@ case "$*" in
         [ ! -e "$here/signals" ] || { kill -INT $(cat "$here/signals"); sleep 0.3; }
         exit ;;
     'auth token'*)
+        [ ! -e "$here/killed" ] || kill -KILL $$
         sed -n 's/^    oauth_token: //p' "$GH_CONFIG_DIR/hosts.yml" 2> /dev/null
         exit ;;
     *) exit 0 ;;
@@ -223,6 +224,10 @@ class GitHubTest(unittest.TestCase):
         self.assertIn('one uses GitHub', self.login('one', B))
         self.assertIn(B, self.held('one'))
         self.assertEqual(self.server.works, {B, C})
+
+    def test_a_login_that_gh_does_not_say_is_told(self):
+        (self.root / 'killed').touch()
+        self.login('one', A, fails='it may still work (https://github.com/settings/applications)')
 
     def test_a_login_that_cannot_be_noted_is_revoked(self):
         self.login('one', A)

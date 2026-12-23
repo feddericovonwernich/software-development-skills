@@ -1,6 +1,6 @@
 # Factories in containers
 
-Each factory can run in a container of its own, with its own Docker, home, network and Langfuse project, so several can work on different repositories without reaching each other. The design and its limits are in [ADR-042](../decisions/ADR-042-each-factory-runs-in-its-own-container-and-all-share-one-langfuse.md), which is still a proposal.
+Each factory can run in a container of its own, with its own Docker, home, network and Langfuse project, so several can work on different repositories without reaching each other on this machine. On GitHub, [each acts as you](#github-login). The design and its limits are in [ADR-042](../decisions/ADR-042-each-factory-runs-in-its-own-container-and-all-share-one-langfuse.md), which is still a proposal.
 
 **Not ready for unattended work yet.** `factory-sandbox` makes the containers, connects you to them and gives each factory its logins. There are no backups yet ([#194](https://github.com/fvw-development-center/software-development-skills/issues/194)): push what you want to keep.
 

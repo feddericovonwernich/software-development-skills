@@ -72,8 +72,10 @@ def _obtain(note):
         # Without a terminal it asks nothing: it shows the code and the address, and waits.
         stopped = Refused('GitHub gave no login')
         try:
-            subprocess.run(['gh', 'auth', 'login', '--hostname', 'github.com', '--git-protocol', 'https', '--insecure-storage',
-                            '--skip-ssh-key', '--web'], env=environment, stdin=subprocess.DEVNULL, stdout=sys.stderr)
+            done = subprocess.run(['gh', 'auth', 'login', '--hostname', 'github.com', '--git-protocol', 'https', '--insecure-storage',
+                                   '--skip-ssh-key', '--web'], env=environment, stdin=subprocess.DEVNULL, stdout=sys.stderr)
+            if not done.returncode:
+                stopped = Refused(f'gh does not say which login GitHub gave, and it may still work ({APPS})')
         except Interrupted as reason:
             stopped = reason
         with uninterrupted():  # A login that GitHub gave is completed, also when Ctrl-C came just after it.
