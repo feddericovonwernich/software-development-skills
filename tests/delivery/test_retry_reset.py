@@ -62,6 +62,8 @@ class ResetRequestTest(Refusal, unittest.TestCase):
                       retry=dict(round=1, totalStalls=4), attempts=[dict(assignment='fixer-4', attempt=4)])
         lanes = {('code', 'ticket', 'author'), ('code', 'ticket', 'fixer')}
         self.assertIs(reset_target([dict(prerequisite='ac2'), target], 'ac1', lanes), target)
+        # ADR-048: another decision's producer may share the budget; only the objective that offers the reset is renewed.
+        self.assertIs(reset_target([dict(target, gate='architecture', resetAvailable=False), target], 'ac1', lanes), target)
         self.refused('reset_held', reset_target, [target, target], 'ac1', lanes)
         self.refused('reset_held', reset_target, [dict(target, resetAvailable=False)], 'ac1', lanes)
         self.refused('reset_held', reset_target, [], 'ac1', lanes)

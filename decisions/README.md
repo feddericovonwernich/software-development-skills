@@ -49,3 +49,4 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-043](ADR-043-an-accepted-verdict-stands-without-its-turn-settlement-once-its-reviewer-is-gone.md): An accepted verdict stands without its turn settlement once its reviewer is proven gone
 - [ADR-044](ADR-044-the-factory-names-every-session-it-starts.md): The factory names every session it starts
 - [ADR-045](ADR-045-the-owner-s-standing-permissions-are-a-project-record-the-factory-asks.md): The owner's standing permissions are a project record, and the factory asks it before it acts
+- [ADR-048](ADR-048-the-owner-can-renew-any-exhausted-producer-objective.md): The owner can renew any exhausted producer objective
