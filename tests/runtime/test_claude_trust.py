@@ -56,12 +56,14 @@ class ClaudeTrustTest(unittest.TestCase):
             commands.claude_trust(Namespace(root=ROOT))
         self.assertFalse(self.config.exists())
 
-    def test_an_abandoned_lock_does_not_stop_it(self):
+    def test_a_lock_that_nobody_releases_is_named_and_stays(self):
         self.lock.mkdir()
         os.utime(self.lock, (0, 0))
-        with patch.object(_claude.time, 'sleep', side_effect=AssertionError('waited')):
+        with patch.object(_claude.time, 'sleep'), patch.object(_claude.time, 'monotonic', side_effect=(0, 1, 31)), \
+                self.assertRaisesRegex(Failure, 'claude.json.lock has been held'):
             _claude.trust(Path('/a'))
-        self.assertEqual(self.trusted(), ['/a'])
+        self.assertTrue(self.lock.is_dir())
+        self.assertFalse(self.config.exists())
 
     def test_a_write_that_fails_leaves_nothing_behind(self):
         with patch.object(_claude.os, 'replace', side_effect=OSError), self.assertRaises(OSError):

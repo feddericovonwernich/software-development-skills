@@ -30,7 +30,7 @@ _SLUG_LIMIT = 200
 # The entries before the first one with a cwd are a handful of bookkeeping lines.
 _HEADER_LINES = 64
 _LAUNCH = ('--session-id', '--resume')
-_LOCK_SECONDS = 10
+_LOCK_SECONDS = 30
 
 
 # A Claude Code lane (ADR-029): the MCP server Claude Code starts once per session hosts the native core, and
@@ -186,17 +186,18 @@ def transcript(ref, cwd):
 
 @contextlib.contextmanager
 def _alone(config):
-    """Claude Code's own lock on its configuration: a folder beside it, abandoned when it has not changed for 10 s."""
+    """Claude Code's own lock on its configuration: a folder beside it. It is never taken from its holder, who may only
+    be slow. The start of a container removes one that an earlier start left."""
     lock = config.with_name(f'{config.name}.lock')
+    limit = time.monotonic() + _LOCK_SECONDS
     while True:
         try:
             lock.mkdir()
             break
         except FileExistsError:
-            with contextlib.suppress(OSError):  # Somebody else may take the lock away meanwhile.
-                if time.time() - lock.stat().st_mtime > _LOCK_SECONDS:
-                    lock.rmdir()
-                    continue
+            if time.monotonic() > limit:
+                raise Failure('runtime_identity', f'{lock} has been held for {_LOCK_SECONDS} s. If no Claude Code is changing '
+                              'its configuration, remove it and start again') from None
             time.sleep(0.05)
     try:
         yield

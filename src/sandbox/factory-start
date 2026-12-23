@@ -44,6 +44,9 @@ install -d -m 755 /run/user
 install -d -o "$user" -g "$user" -m 700 "$runtime"
 as_user=(setpriv --reuid "$user" --regid "$user" --init-groups env -i HOME="$volume/home" USER="$user" LOGNAME="$user"
     SHELL=/bin/bash LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR="$runtime")
+# Claude Code's lock on its configuration, left by a start that was cut. Nothing of this one runs yet, and lanes never
+# take the lock from its holder.
+"${as_user[@]}" rmdir "$volume/home/.claude.json.lock" 2> /dev/null || true
 
 # Every check in the factory names localhost:3037. The host's Langfuse answers there: its web service joins this
 # container's network as `langfuse`, now or later. It holds the port before Docker starts, which
