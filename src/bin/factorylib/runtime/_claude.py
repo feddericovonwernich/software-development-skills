@@ -16,6 +16,8 @@ import re
 import shlex
 import subprocess
 
+from ..core import Failure
+
 NAME = 'claude'
 # An exact Claude Code model id, as Claude Code reports it to its hooks. Aliases (`sonnet`, `opus`) are refused:
 # the launcher pins the startup model before Claude Code resolves an alias, so only an exact id can match.
@@ -176,6 +178,26 @@ def transcript(ref, cwd):
     if name is None or not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', ref.value):
         return None
     return projects() / name / f'{ref.value}.jsonl'
+
+
+def trust(repository):
+    """Record that this user trusts a repository, by its root, as Claude Code documents doing by hand
+    (https://code.claude.com/docs/en/permissions), and has seen the screens of its first start. An unattended lane can
+    answer neither. Whether to do it is the caller's decision, and callers take turns."""
+    base = os.environ.get('CLAUDE_CONFIG_DIR')
+    config = ((Path(base) if base else Path.home()) / '.claude.json').resolve()
+    try:
+        document = json.loads(config.read_bytes()) if config.exists() else {}
+        entry = document.setdefault('projects', {}).setdefault(str(repository), {})
+        if entry.get('hasTrustDialogAccepted') is True and document.get('hasCompletedOnboarding') is True:
+            return
+        entry['hasTrustDialogAccepted'] = document['hasCompletedOnboarding'] = True
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise Failure('runtime_identity', f'{config} is damaged, so Claude Code cannot be told to trust {repository}') from exc
+    partial = config.with_name(f'{config.name}.{os.getpid()}')
+    with os.fdopen(os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as stream:
+        json.dump(document, stream, indent=2)
+    os.replace(partial, config)
 
 
 def _form(call):

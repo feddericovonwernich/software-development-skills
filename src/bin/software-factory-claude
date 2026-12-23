@@ -178,4 +178,10 @@ if [[ -n $resume ]]; then launch+=(--resume "$session"); else launch+=(--session
 # .claude/skills the installer manages.
 if [ -f "$root/.install-manifest.json" ]; then launch+=("--add-dir=$(cd -- "$root/.." && pwd)"); fi
 [[ -z $prompt ]] || launch+=("--append-system-prompt=$prompt")
+# Nobody is there to answer Claude Code's question about the project. In a container the CLI answers it (ADR-042), one
+# lane at a time, since lanes start together and share the file.
+if [[ -e /run/software-factory/identity ]]; then
+    trust=$(flock "$state/claude-trust.lock" "$root/bin/factory" runtime claude-trust) ||
+        fail "$(jq -r '.violations[0].message // empty' <<< "$trust" 2>/dev/null) (cannot trust the project)"
+fi
 exec claude "${launch[@]}" "${args[@]}" "$@"

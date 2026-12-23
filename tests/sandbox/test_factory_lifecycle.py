@@ -29,6 +29,8 @@ def options(name):
 def listed(kind):
     label = ''.join(options('--filter')).removeprefix('label=')
     found = [n for n, o in state[kind].items() if o['label'].startswith(label)]
+    if any('.Label' in part for part in args):
+        found = [n + ' ' + state[kind][n]['label'].partition('=')[2] for n in found]
     print('\\n'.join(found))
 def begin(found):
     found['running'] = state['ready'] or 'interrupts' in state
@@ -150,8 +152,8 @@ class FactoryLifecycleTest(unittest.TestCase):
         path.write_text(json.dumps(state))
         return state
 
-    def sandbox(self, *args, fails=None):
-        done = subprocess.run([self.program, *args], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
+    def sandbox(self, *args, fails=None, types=''):
+        done = subprocess.run([self.program, *args], capture_output=True, text=True, timeout=30, input=types,
                               env=self.environment)
         self.assertEqual(done.returncode != 0, bool(fails), done.stdout + done.stderr)
         if fails:
@@ -308,6 +310,28 @@ class FactoryLifecycleTest(unittest.TestCase):
         self.assertIn('one', self.docker()['volume'])
         for action in ('start', 'stop', 'attach'):
             self.sandbox(action, 'none', fails='no factory called none')
+
+    def test_delete_takes_one_factory_with_its_data_and_only_when_its_name_is_typed(self):
+        for name in ('one', 'two'):
+            self.sandbox('create', name)
+            self.sandbox('attach', name)
+        self.docker(volume={**self.docker()['volume'], 'three': dict(label='')})
+        whole = self.docker()
+        for typed in ('', 'y\n', 'two\n'):
+            self.sandbox('delete', 'one', types=typed, fails='one stays as it is')
+        for name in ('three', 'none'):
+            self.sandbox('delete', name, types=f'{name}\n', fails=f'no factory called {name}')
+        self.assertEqual([self.docker()[kind] for kind in ('container', 'network', 'volume')],
+                         [whole[kind] for kind in ('container', 'network', 'volume')])
+        self.docker(fails=['volume rm one'])
+        self.sandbox('delete', 'one', types='one\n', fails='repeat `factory-sandbox delete one`')
+        self.docker(fails=[])
+        self.assertIn('one is deleted', self.sandbox('delete', 'one', types='one\n'))
+        state = self.docker()
+        self.assertEqual([sorted(state[kind]) for kind in ('container', 'network', 'volume')],
+                         [['two'], ['two'], ['three', 'two', 'two-docker']])
+        hosts = [path.name for path in (self.root / 'state/software-factory').glob('sandbox-host-*')]
+        self.assertEqual(hosts, ['sandbox-host-two'])
 
     def test_a_container_that_only_prepares_a_volume_is_not_a_factory(self):
         self.docker(container={'busy': dict(label='software-factory.factory=x', port=None, image='i', env=[], network='none',

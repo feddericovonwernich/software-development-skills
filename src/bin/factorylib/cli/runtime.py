@@ -99,6 +99,17 @@ def claude_lane(args):
     return paths
 
 
+def claude_trust(args):
+    """Have Claude Code trust the repository a lane starts in, without asking. Only in a factory's container: its owner
+    chose the repository by putting the factory there, and it holds nothing else to protect (ADR-042). On a machine of
+    the owner's the question stays theirs."""
+    if not runtime.IDENTITY.exists():
+        raise Failure('runtime_identity', 'Outside a container of a factory, trust the project yourself: run claude in it')
+    repository = runtime.repository(args.root)
+    runtime.claude_trust(repository)
+    return dict(trusted=str(repository))
+
+
 def register(parser):
     actions = parser.add_subparsers(required=True)
     action = actions.add_parser('seat')
@@ -127,6 +138,8 @@ def register(parser):
     action.add_argument('--path')
     action.add_argument('--harness', choices=_runtime.HARNESSES, help='the agent harness of the session (default omp)')
     action.set_defaults(handler=locate)
+    action = actions.add_parser('claude-trust', help="in a factory's container, trust the repository for Claude Code")
+    action.set_defaults(handler=claude_trust)
     action = actions.add_parser('claude-lane')
     action.add_argument('directory', help="the lane's private directory")
     action.add_argument('--session-id', required=True, help='the session the launcher starts with --session-id')

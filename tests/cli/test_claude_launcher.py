@@ -113,6 +113,41 @@ class LauncherTest(unittest.TestCase):
         self.assertIn('cannot run on claude', done.stderr)
         self.assertEqual(done.stdout, '')
 
+    def test_only_in_a_container_does_the_launcher_trust_the_repository_of_the_lane(self):
+        # ADR-042: nobody is there to answer Claude Code's question. On the owner's own machine it stays theirs.
+        project, worktree, config = self.tmp / 'project', self.tmp / 'ticket', self.tmp / '.claude.json'
+        git = ['git', '-c', 'user.name=t', '-c', 'user.email=t@localhost', '-C']
+        for command in (['git', 'init', '-q', project], [*git, project, 'commit', '-q', '--allow-empty', '-m', 'x'],
+                        [*git, project, 'worktree', 'add', '-q', worktree]):
+            subprocess.run(command, check=True, capture_output=True)
+        launcher = [str(self.src / 'bin/software-factory-claude')]
+
+        def start(folder):
+            return subprocess.run(launcher, env=self.env, cwd=folder, capture_output=True, text=True)
+
+        self.assertEqual(start(worktree).returncode, 0)
+        self.assertFalse(config.exists())
+        identity = self.tmp / 'identity'
+        identity.write_text(f'{SESSION}/{SESSION}\n')
+        for program in ('software-factory-claude', 'factorylib/runtime/_herdr.py'):
+            path = self.src / 'bin' / program
+            path.write_text(path.read_text().replace('/run/software-factory/identity', str(identity)))
+        config.write_text(json.dumps({'numStartups': 3, 'projects': {'/other': {'hasTrustDialogAccepted': False}}}))
+        started = start(worktree)
+        self.assertEqual(started.returncode, 0, started.stderr)
+        self.assertEqual(json.loads(config.read_text()), {
+            'numStartups': 3, 'hasCompletedOnboarding': True,
+            'projects': {'/other': {'hasTrustDialogAccepted': False}, str(project.resolve()): {'hasTrustDialogAccepted': True}}})
+        before = config.stat()
+        self.assertEqual(start(project).returncode, 0)
+        self.assertEqual((config.stat().st_ino, config.stat().st_mode & 0o777), (before.st_ino, 0o600))
+        for damaged in ('{', '[]', '{"projects": []}'):
+            with self.subTest(damaged):
+                config.write_text(damaged)
+                refused = start(project)
+                self.assertEqual((refused.returncode, refused.stdout, config.read_text()), (1, '', damaged))
+                self.assertIn('is damaged', refused.stderr)
+
     def test_the_factory_orchestrator_starts_isolated_with_its_hooks_lane_host_and_owner_session(self):
         argv, env = self.claude('--append-system-prompt', 'Use the skill.')
         session = argv[argv.index('--session-id') + 1]

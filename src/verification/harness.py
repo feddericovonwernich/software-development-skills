@@ -129,7 +129,10 @@ def _claude_config():
 def trusted(project):
     """Whether the user has trusted the exercise project in Claude Code. The project is its own Git root, which
     Claude Code trusts only by its own entry, never by a trusted parent (ADR-032). An unattended coordinator cannot
-    answer the trust dialog, and the verifier never accepts it for the user: that writes their configuration."""
+    answer the trust dialog, and the verifier never accepts it for the user: that writes their configuration. In a
+    factory's container each lane's launcher records the trust itself (ADR-042)."""
+    if processes.IDENTITY.exists():
+        return True
     base = os.environ.get('CLAUDE_CONFIG_DIR')
     config = Path(base) / '.claude.json' if base else Path.home() / '.claude.json'
     try:

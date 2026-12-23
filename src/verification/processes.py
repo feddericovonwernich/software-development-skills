@@ -4,6 +4,9 @@ import os
 from pathlib import Path
 import subprocess
 
+# Only a factory's container has it (ADR-042).
+IDENTITY = Path('/run/software-factory/identity')
+
 
 def command(args, *, timeout=10, **kwargs):
     try:
@@ -34,9 +37,8 @@ def scope():
     """The scope the factory records with a process of this host: boot, PID namespace and, in a factory's container,
     the factory's id and this start's (ADR-042)."""
     parts = [Path('/proc/sys/kernel/random/boot_id').read_text().strip(), os.readlink('/proc/self/ns/pid')]
-    identity = Path('/run/software-factory/identity')
-    if identity.exists():
-        parts.append(identity.read_text().strip())
+    if IDENTITY.exists():
+        parts.append(IDENTITY.read_text().strip())
     return '/'.join(parts)
 
 

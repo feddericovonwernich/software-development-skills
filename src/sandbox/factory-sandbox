@@ -2,8 +2,8 @@
 """The host's side of factories that run in containers (ADR-042). Runs from a checkout and is never installed.
 
 create NAME makes a factory: a container on Sysbox with its own network, data volume and Docker, connected to Langfuse.
-attach NAME opens its Herdr, or runs a command in it, over SSH. start, stop and list do what they say, and nothing here
-removes a factory's data. telemetry NAME connects a running factory to this machine's Langfuse: it starts Langfuse,
+attach NAME opens its Herdr, or runs a command in it, over SSH. start, stop and list do what they say. Only delete NAME
+removes a factory's data, once you type its name. telemetry NAME connects a running factory to this machine's Langfuse: it starts Langfuse,
 joins its web service to the factory's network, and gives the factory a project of its own with keys nobody else holds.
 image builds the image that create uses, and prints its name.
 """
@@ -296,12 +296,13 @@ def ready(name, container):
 
 
 def discard(label):
-    """Remove what an attempt to create a factory left. The label is of that attempt only, and nothing worked there yet."""
+    """Remove the container, network and volumes with a label, each by itself, and say whether nothing of them is left."""
     for number in INTERRUPTIONS:
         signal.signal(number, signal.SIG_IGN)
+    failures = []
 
     def network(found):
-        # Langfuse may have joined it already, and Docker keeps a network in use.
+        # Langfuse may have joined it, and Docker keeps a network in use.
         for container in json.loads(run('docker', 'network', 'inspect', found))[0].get('Containers') or {}:
             run('docker', 'network', 'disconnect', '--force', found, container)
         run('docker', 'network', 'rm', found)
@@ -310,13 +311,15 @@ def discard(label):
         try:
             return does(*given)
         except Refused as reason:
-            print(f'factory-sandbox: something of the attempt remains, with the label {label}: {reason}', file=sys.stderr)
+            failures.append(reason)
+            print(f'factory-sandbox: something remains, with the label {label}: {reason}', file=sys.stderr)
             return ''
 
     for listed, remove in ((('ps', '--all'), lambda found: run('docker', 'rm', '--force', found)),
                            (('network', 'ls'), network), (('volume', 'ls'), lambda found: run('docker', 'volume', 'rm', found))):
         for found in attempt(run, 'docker', *listed, '--quiet', '--filter', f'label={label}').split():
             attempt(remove, found)
+    return not failures
 
 
 def create(name, own_image, memory, cpus):
@@ -350,7 +353,7 @@ def create(name, own_image, memory, cpus):
                             '--env', f'FACTORY_ID={factory}', '--volume', f'{data}:/factory',
                             '--volume', f'{docker}:/var/lib/docker', tag).strip())
         except BaseException:
-            discard(label)
+            discard(label)  # The label is of this attempt only, and nothing worked there yet.
             raise
     try:
         telemetry(name)
@@ -371,6 +374,31 @@ def stop(name):
     with alone():
         run('docker', 'stop', '--time', '30', container_of(name)['Id'])
     return f'{name} is stopped. Its data stays, and a run continues with start-software-factory --resume-run'
+
+
+def delete(name):
+    """Remove a factory with its data, also what an earlier delete left, once the operator types its name."""
+    factories = set()
+    for command, names in ((('ps', '--all'), {name}), (('network', 'ls'), {name}), (('volume', 'ls'), {name, f'{name}-docker'})):
+        shown = '{{.Names}}' if command[0] == 'ps' else '{{.Name}}'
+        for line in run('docker', *command, '--format', f'{shown} {{{{.Label "{LABEL}"}}}}').splitlines():
+            found, _, factory = line.partition(' ')
+            if found in names and factory:
+                factories.add(factory)
+    if not factories:
+        raise Refused(f'there is no factory called {name}; see `factory-sandbox list`')
+    if len(factories) > 1:
+        raise Refused(f'what is called {name} belongs to several factories: {", ".join(sorted(factories))}')
+    print(f'This deletes {name} for good, even if it is working: its clone with everything not pushed, its run records, its '
+          'logins and its Docker data.\nIts traces stay in Langfuse. Withdraw yourself the tokens you gave it.', file=sys.stderr)
+    print('Type its name to delete it: ', end='', file=sys.stderr, flush=True)
+    if sys.stdin.readline().strip() != name:
+        raise Refused(f'{name} stays as it is')
+    with alone():
+        if not discard(f'{LABEL}={factories.pop()}'):
+            raise Refused(f'not everything of {name} is gone; repeat `factory-sandbox delete {name}`')
+    (state_folder() / f'sandbox-host-{name}').unlink(missing_ok=True)
+    return f'{name} is deleted'
 
 
 def attach(name, command):
@@ -409,7 +437,8 @@ def main():
     command.add_argument('--image', help="an image of the project's own, built FROM the one `image` makes")
     command.add_argument('--memory', default='8g', help='limit for the factory and the containers of its tests (default: 8g)')
     command.add_argument('--cpus', default='4', help='processors for the same (default: 4)')
-    for action, about in (('start', 'start a stopped factory'), ('stop', 'stop a factory and keep its data')):
+    for action, about in (('start', 'start a stopped factory'), ('stop', 'stop a factory and keep its data'),
+                          ('delete', 'delete a factory and its data, after you type its name')):
         actions.add_parser(action, help=about).add_argument('name')
     command = actions.add_parser('attach', help="open a factory's Herdr, or run a command in it")
     command.add_argument('name')
@@ -424,7 +453,7 @@ def main():
         if signal.getsignal(number) != signal.SIG_IGN:  # As under nohup.
             signal.signal(number, interrupted)
     does = {'create': lambda: create(args.name, args.image, args.memory, args.cpus), 'start': lambda: start(args.name),
-            'stop': lambda: stop(args.name), 'attach': lambda: attach(args.name, args.command), 'list': listing, 'image': image,
+            'stop': lambda: stop(args.name), 'delete': lambda: delete(args.name), 'attach': lambda: attach(args.name, args.command), 'list': listing, 'image': image,
             'telemetry': lambda: telemetry(args.name, args.replace)}
     try:
         print(does[args.action]())
