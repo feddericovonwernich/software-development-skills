@@ -91,6 +91,13 @@ def harnesses():
     return used
 
 
+def models():
+    """The exact models of each harness that the map names, for its seats and their upgrades: `{harness: [model]}`."""
+    used = harnesses()
+    named = {_seat(_map(), seat) for seat in SEATS} | {(name, upgrade_target(name)) for name in used}
+    return {name: sorted(model for harness, model in named if harness == name) for name in used}
+
+
 def upgrade_target(harness):
     """The configured upgrade target of a lane on `harness` (ADR-034); a Failure when the map names none."""
     try:

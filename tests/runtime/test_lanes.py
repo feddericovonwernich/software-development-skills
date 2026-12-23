@@ -89,6 +89,17 @@ class LaneTest(unittest.TestCase):
             with self.assertRaisesRegex(Failure, 'Missing model for architectureReviewerA'):
                 _lanes.harnesses()
 
+    def test_models_are_those_of_every_seat_and_of_the_upgrades_of_the_harnesses_in_use(self):
+        with mock.patch.object(_lanes, 'configured_models', return_value=MAP):
+            found = _lanes.models()
+        self.assertEqual(sorted(found), ['claude', 'omp'])
+        self.assertLessEqual({'openai-codex/gpt-6.2-sol', OMP}, set(found['omp']))
+        self.assertIn('claude-opus-5-5', found['claude'])
+        strings = {**{seat: OMP for seat in _lanes.SEATS}, 'retryUpgradeModel': {'omp': 'openai-codex/gpt-6.2-sol',
+                                                                                 'claude': 'claude-opus-5-5'}}
+        with mock.patch.object(_lanes, 'configured_models', return_value=strings):
+            self.assertEqual(_lanes.models(), {'omp': sorted([OMP, 'openai-codex/gpt-6.2-sol'])})
+
     def test_reviewers_have_their_own_seats(self):
         for component, gate, review, seat in (
                 ('worker', 'architecture', None, 'architecture'),  # the architect, and the fixer after drift

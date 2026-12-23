@@ -72,6 +72,13 @@ for ((i = 0; i < 100; i++)); do
     sleep 0.1
 done
 ((i < 100)) || fail 'the Herdr server did not start'
+# Without it Herdr reports no session for an OMP lane, and the factory cannot tell its lanes apart. Every start repeats
+# it, because the file is on the volume and has to match this image's Herdr. Claude Code lanes report their own.
+# Herdr refuses while OMP's folder is missing, as in a new factory, and would write through a link. What a lane left
+# there must not keep the owner out, so a failure only warns; `factory-sandbox` shows it.
+timeout 10 "${as_user[@]}" bash -c 'umask 077 && mkdir -p ~/.omp/agent/extensions \
+    && rm -rf ~/.omp/agent/extensions/herdr-omp-agent-state.ts && herdr integration install omp' > /dev/null \
+    || echo 'factory-start: the Herdr integration for OMP could not be installed, so the factory cannot tell its OMP lanes apart; repair ~/.omp/agent/extensions, then stop the factory and start it' >&2
 if [[ $original == yes ]]; then
     "${as_user[@]}" HERDR_ENV=1 PYTHONPATH=/usr/local/lib/factory-start \
         python3 -B /usr/local/lib/factory-start/close_panes.py || fail 'a pane of an earlier start could not be closed'

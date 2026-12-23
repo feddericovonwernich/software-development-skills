@@ -15,6 +15,8 @@ import unittest
 from support import ROOT
 
 PROGRAM = ROOT / 'src/sandbox/factory-sandbox'
+sys.path.insert(0, str(PROGRAM.parent))  # As when it runs.
+from sandboxlib import ssh
 # A Docker whose containers, networks and volumes are what the calls made of them. A container keeps what each of its
 # starts printed, and one that is not `ready`, now or `later`, has ended. `interrupts` is a signal that arrives then. `taken` volumes appear just before their creation.
 DOCKER = f'''#!{sys.executable}
@@ -35,7 +37,8 @@ def listed(kind):
     print('\\n'.join(found))
 def begin(found):
     found['running'] = state['ready'] or 'interrupts' in state
-    found['starts'].append({{True: 'factory-start: ready id', False: 'factory-start: no luck', 'later': 'closing panes'}}[state['ready']])
+    found['starts'].append({{True: 'factory-start: ready id', False: 'factory-start: no luck\\x1b[2J', 'later': 'closing panes',
+                             'warned': 'factory-start: a \\x1b]52;warning\\nfactory-start: ready id'}}[state['ready']])
 def save():
     fresh = path.with_name('docker.json.new')
     fresh.write_text(json.dumps(state))
@@ -127,6 +130,30 @@ if sys.argv[1:2] == ['issue']:
         signal.pause()
     print({ISSUED!r}, end='')
 '''
+# The models' logins have tests of their own (test_logins).
+LOGINS = '''import contextlib, json, pathlib
+from .host import Refused, alone
+@contextlib.contextmanager
+def approving():
+    with alone():  # Before the deletion takes it itself.
+        pass
+    log.with_name('approving').touch()
+    yield
+    log.with_name('approving').unlink()
+log = pathlib.Path(__file__).with_name('log.json')
+def _does(name):
+    def called(*given):
+        with alone():  # As the real ones: a caller that held it would wait forever.
+            done = json.loads(log.read_text()) if log.exists() else []
+            log.write_text(json.dumps([*done, [name, *given]]))
+        if log.with_name(f'{name}-fails').exists():
+            raise Refused('no such login')
+        return 'logged in'
+    return called
+login, resume, pause, forget, models, withdrawn = map(_does, ('login', 'resume', 'pause', 'forget', 'models', 'withdrawn'))
+def pending():
+    return ['one token waits']
+'''
 
 
 class FactoryLifecycleTest(unittest.TestCase):
@@ -134,6 +161,7 @@ class FactoryLifecycleTest(unittest.TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+        self.library = self.root / 'src/sandbox/sandboxlib'
         for name in ('src/sandbox/Dockerfile', 'src/sandbox/factory-sandbox', 'src/sandbox/factory-start',
                      'src/sandbox/close_panes.py', 'src/bin/factorylib/__init__.py', 'src/bin/factorylib/core.py'):
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
@@ -141,6 +169,8 @@ class FactoryLifecycleTest(unittest.TestCase):
         shutil.copytree(ROOT / 'src/bin/factorylib/runtime', self.root / 'src/bin/factorylib/runtime',
                         ignore=shutil.ignore_patterns('__pycache__'))
         self.program = self.root / 'src/sandbox/factory-sandbox'
+        shutil.copytree(ROOT / 'src/sandbox/sandboxlib', self.library, ignore=shutil.ignore_patterns('__pycache__'))
+        (self.library / 'logins.py').write_text(LOGINS)
         for name, body in (('docker', DOCKER), ('src/bin/software-factory-langfuse', LANGFUSE),
                            ('ssh', f'#!{sys.executable}\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n')):
             (self.root / name).write_text(body)
@@ -273,7 +303,9 @@ class FactoryLifecycleTest(unittest.TestCase):
         tag = self.sandbox('image').strip()
         self.assertEqual(self.sandbox('image').strip(), tag)
         self.assertEqual(len([call for call in self.docker()['calls'] if call[0] == 'build']), 1)
-        context, _ = runpy.run_path(str(self.program))['build_context']()
+        build_context = runpy.run_path(str(self.program))['build_context']
+        build_context.__globals__['SOURCE'] = self.root / 'src'  # Its library is already loaded, from the checkout.
+        context, _ = build_context()
         with tarfile.open(fileobj=io.BytesIO(context)) as archive:
             names = archive.getnames()
             archive.extractall(self.root / 'image', filter='data')
@@ -309,10 +341,32 @@ class FactoryLifecycleTest(unittest.TestCase):
         self.docker(ready=False)
         self.sandbox('stop', 'one')
         for _ in range(2):
-            self.sandbox('start', 'one', fails='did not start: factory-start: no luck')
+            self.sandbox('start', 'one', fails='did not start: factory-start: no luck\\x1b[2J')
         self.assertIn('one', self.docker()['volume'])
         for action in ('start', 'stop', 'attach'):
             self.sandbox(action, 'none', fails='no factory called none')
+
+    def test_the_owner_sees_what_a_start_warns_about(self):
+        self.docker(ready='warned')
+        said = self.sandbox('create', 'one')
+        self.assertIn('factory-start: a \\x1b]52;warning\n', said)  # Told, and harmless to this terminal.
+        self.assertNotIn('ready id', said)
+
+    def test_a_factory_gets_its_logins_when_it_is_made_and_uses_them_only_while_it_runs(self):
+        self.assertIn('logged in\none runs', self.sandbox('create', 'one'))
+        self.sandbox('stop', 'one')
+        self.sandbox('start', 'one')
+        factory = self.docker()['container']['one']['label'].partition('=')[2]
+        self.assertIn('one token waits', self.sandbox('list'))
+        self.assertIn('one token waits', self.sandbox('delete', 'one', types='one\n'))
+        self.assertEqual(json.loads((self.library / 'log.json').read_text()),
+                         [['login', 'one'], ['pause', 'one'], ['resume', 'one'], ['forget', 'one', factory]])
+
+    def test_a_factory_without_its_logins_stays_and_the_refusal_says_how_to_go_on(self):
+        for failing, action, step in (('login', 'create', 'factory-sandbox login one'), ('resume', 'start', 'OMP cannot work in it')):
+            (self.library / f'{failing}-fails').touch()
+            self.sandbox(action, 'one', fails=step)
+            self.assertTrue(self.docker()['container']['one']['running'])
 
     def test_delete_takes_one_factory_with_its_data_and_only_when_its_name_is_typed(self):
         for name in ('one', 'two'):
@@ -373,7 +427,7 @@ class FactoryLifecycleTest(unittest.TestCase):
         accepted = home / '.ssh/authorized_keys'
         accepted.write_text('another key')
         for _ in range(2):
-            subprocess.run(['sh', '-c', runpy.run_path(str(PROGRAM))['AUTHORIZE']], input=public, text=True, check=True,
+            subprocess.run(['sh', '-c', ssh.AUTHORIZE], input=public, text=True, check=True,
                            env={**os.environ, 'HOME': str(home)})
         self.assertEqual(accepted.read_text(), f'another key\n{public}')
 

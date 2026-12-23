@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 from support import ROOT
+from support.claude import REFUSED_TOKENS, TOKEN
 
 SESSION = '11111111-2222-4333-8444-555555555555'
 CLAUDE_MAP = {'factoryOrchestrator': {'harness': 'claude', 'model': 'claude-opus-5-5'},
@@ -30,7 +31,7 @@ TELEMETRY = ('export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:3037/ap
              'export OTEL_LOGS_EXPORTER=none\nexport OTEL_METRICS_EXPORTER=none\n')
 ECHO = ('#!/usr/bin/env python3\nimport json, os, sys\n'
         'print(json.dumps([{name!r}, sys.argv[1:], {{k: v for k, v in os.environ.items() '
-        "if k.startswith(('SOFTWARE_FACTORY_', 'OTEL_', 'ENABLE_TOOL_SEARCH', 'CLAUDE_CODE_', 'TRACE'))}}]))\n")
+        "if k.startswith(('SOFTWARE_FACTORY_', 'OTEL_', 'ENABLE_TOOL_SEARCH', 'CLAUDE_CODE_', 'ANTHROPIC_', 'TRACE'))}}]))\n")
 
 
 class LauncherTest(unittest.TestCase):
@@ -113,6 +114,44 @@ class LauncherTest(unittest.TestCase):
         self.assertIn('cannot run on claude', done.stderr)
         self.assertEqual(done.stdout, '')
 
+    def token(self, text=f'{TOKEN}\n2026-12-22\n', mode=0o600):
+        path = self.tmp / '.config/software-factory/claude.token'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.unlink(missing_ok=True)
+        path.write_text(text)
+        path.chmod(mode)
+        return path
+
+    def test_claude_code_gets_the_token_of_the_factory_and_in_a_container_never_runs_without_one(self):
+        self.assertNotIn('CLAUDE_CODE_OAUTH_TOKEN', self.claude()[1])
+        path = self.token()
+        argv, environment = self.claude()
+        self.assertEqual(environment['CLAUDE_CODE_OAUTH_TOKEN'], TOKEN)
+        self.assertNotIn(TOKEN, ' '.join(argv))
+
+        def refused():
+            done = self.launch('software-factory-claude')
+            self.assertEqual((done.returncode, done.stdout), (1, ''))
+            self.assertIn('use factory-sandbox login', done.stderr)
+            self.assertFalse(TOKEN in done.stderr)
+
+        for name in ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_USE_ANTHROPIC_AWS'):  # Claude Code would prefer it.
+            self.assertNotIn(name, self.claude(**{name: 'inherited'})[1])
+        for text, mode in REFUSED_TOKENS:
+            with self.subTest(text=text, mode=mode):
+                path = self.token(text, mode)
+                refused()
+        path = self.token()
+        path.rename(path.with_name('moved'))
+        path.symlink_to(path.with_name('moved'))
+        refused()
+        path.unlink()
+        launcher, identity = self.src / 'bin/software-factory-claude', self.tmp / 'identity'
+        launcher.write_text(launcher.read_text().replace('/run/software-factory/identity', str(identity)))
+        self.claude()
+        identity.write_text(f'{SESSION}/{SESSION}\n')
+        refused()
+
     def test_only_in_a_container_does_the_launcher_trust_the_repository_of_the_lane(self):
         # ADR-042: nobody is there to answer Claude Code's question. On the owner's own machine it stays theirs.
         project, worktree, config = self.tmp / 'project', self.tmp / 'ticket', self.tmp / '.claude.json'
@@ -132,6 +171,7 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(start(worktree).returncode, 0)
         self.assertFalse(config.exists())
         identity.write_text(f'{SESSION}/{SESSION}\n')
+        self.token()
         config.write_text(json.dumps({'numStartups': 3, 'projects': {'/other': {'hasTrustDialogAccepted': False}}}))
         started = start(worktree)
         self.assertEqual(started.returncode, 0, started.stderr)

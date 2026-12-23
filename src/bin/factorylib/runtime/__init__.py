@@ -11,5 +11,6 @@ from ._harness import (
     transcript, transcript_harness,
 )
 from ._herdr import IDENTITY, PANE, SETTLED, caller, instance, locate, process, shell_only, snapshot
+from ._logins import PROVIDER as GATEWAY_PROVIDER, claude_accepts, claude_token, gateway_models
 from ._process import run_bound
 from ._telemetry import exported_pages, observation_pages, project_page, review_report, trace_export
