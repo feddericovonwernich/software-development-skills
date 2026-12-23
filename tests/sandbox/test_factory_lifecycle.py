@@ -37,7 +37,7 @@ def listed(kind):
     print('\\n'.join(found))
 def begin(found):
     found['running'] = state['ready'] or 'interrupts' in state
-    found['starts'].append({{True: 'factory-start: ready id', False: 'factory-start: no luck', 'later': 'closing panes',
+    found['starts'].append({{True: 'factory-start: ready id', False: 'factory-start: no luck\\x1b[2J', 'later': 'closing panes',
                              'warned': 'factory-start: a \\x1b]52;warning\\nfactory-start: ready id'}}[state['ready']])
 def save():
     fresh = path.with_name('docker.json.new')
@@ -341,7 +341,7 @@ class FactoryLifecycleTest(unittest.TestCase):
         self.docker(ready=False)
         self.sandbox('stop', 'one')
         for _ in range(2):
-            self.sandbox('start', 'one', fails='did not start: factory-start: no luck')
+            self.sandbox('start', 'one', fails='did not start: factory-start: no luck\\x1b[2J')
         self.assertIn('one', self.docker()['volume'])
         for action in ('start', 'stop', 'attach'):
             self.sandbox(action, 'none', fails='no factory called none')
