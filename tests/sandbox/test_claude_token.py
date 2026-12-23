@@ -21,8 +21,8 @@ address = 'https://claude.example/oauth/authorize?code=true&state=' + 's' * 300
 print('\\x1b[2J\\x1b[1mSign in\\x1b[0m ' + address[:60], end='', flush=True)
 time.sleep(0.7)
 print(address[60:], flush=True)
+tty.setcbreak(0)  # Before the prompt, because it discards what was typed.
 print('Paste code here if prompted >', flush=True)
-tty.setcbreak(0)
 code = b''
 while not code.endswith(b'\\r') and not code.endswith(b'\\n'):
     code += os.read(0, 1024)
