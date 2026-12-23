@@ -19,17 +19,18 @@ API, DEVICE = 'https://api.github.com', 'https://github.com/login/device'
 TOKEN = re.compile(r'gho_[A-Za-z0-9_.-]+')
 FOLDER = '/factory/home/.config/gh'
 # The login replaces the earlier one last and whole, so after a failure the factory has one or the other. gh is also what
-# Git asks for a password. The factory's commits carry the owner's name unless the factory already has one.
+# Git asks for a password. The factory's commits carry the owner's name unless the factory already has one. The limits are
+# for a lane that leaves a pipe in the place of a file, which would hold up the logins of every factory.
 STORE = f'''set -e
 umask 077
 IFS= read -r token; IFS= read -r who; IFS= read -r mail
 mkdir -p {FOLDER}
 new=$(mktemp -d {FOLDER}/new.XXXXXX)
 trap 'rm -rf "$new"' EXIT
-printf '%s\\n' "$token" | GH_CONFIG_DIR=$new gh auth login --hostname github.com --git-protocol https --insecure-storage --with-token
-GH_CONFIG_DIR=$new gh auth setup-git --hostname github.com
-git config --global user.name > /dev/null || git config --global user.name "$who"
-git config --global user.email > /dev/null || git config --global user.email "$mail"
+printf '%s\\n' "$token" | GH_CONFIG_DIR=$new timeout 60 gh auth login --hostname github.com --git-protocol https --insecure-storage --with-token
+GH_CONFIG_DIR=$new timeout 10 gh auth setup-git --hostname github.com
+timeout 10 git config --global user.name > /dev/null || timeout 10 git config --global user.name "$who"
+timeout 10 git config --global user.email > /dev/null || timeout 10 git config --global user.email "$mail"
 mv -T "$new/hosts.yml" {FOLDER}/hosts.yml
 '''
 

@@ -56,6 +56,7 @@ Each factory has its own login of `gh`, which Git uses too. `factory-sandbox` ru
 
 - **It opens every repository your account can write to**, not only the project's. GitHub offers no narrower login of this kind. Where you administer a repository or an organization, it can also change their settings, such as webhooks, invitations and the members of teams. It cannot delete repositories.
 - **It acts as you.** Commits and pull requests carry your name, and GitHub does not let you approve them. It can merge and push to any branch, so protect `main` with a [ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) that does not exempt you. That stops mistakes, not a hostile lane: whoever administers the repository can change the ruleset, and the login can too.
+- **A lane can end every login of `gh` you have, on this machine too**, by asking GitHub to revoke its own, and perhaps by publishing it. If your `gh` stops working, log in again and look at what the factories did.
 - **It cannot push new changes to `.github/workflows`**, only files that are already so in another branch. Push those yourself.
 - **GitHub keeps ten logins of `gh` with the same permissions** for each account. An eleventh ends one that was never used or was used longest ago, which can be that of another factory or, if yours has just these permissions, your own.
 
