@@ -27,7 +27,7 @@ The first `create` builds the image, which downloads about 1 GB: the harnesses, 
 
 Then clone the project, in the factory, into a folder of `/factory/work` or of the home, `/factory/home`: only `/factory` survives a new container. Detach from Herdr as usual, and the factory goes on working. After `stop`, a crash or a reboot of the host, use `start`, then `start-software-factory --resume-run RUN_ID` in the project. Containers do not start by themselves with the host.
 
-`delete` removes the container, its network and its data: the clone with everything you have not pushed, the run records, the logins and the Docker data. Its GitHub login is revoked. Its traces stay in Langfuse, and you withdraw its Claude Code token yourself.
+`delete` removes the container, its network and its data: the clone with everything you have not pushed, the run records, the logins and the Docker data. Its traces stay in Langfuse, and you withdraw its Claude Code token yourself. Its [GitHub login](#github-login) is deleted here but stays valid on GitHub.
 
 Nobody has to trust the project in Claude Code: in a container, each lane's launcher records that for the repository it starts in ([harnesses](harnesses.md#claude-code-lanes)). The project's own `.claude/settings.json`, with its hooks, therefore runs without a question, so put a factory only on repositories you trust with the tokens you give it.
 
@@ -38,7 +38,7 @@ The memory and processor limits, and one of 16384 processes, cover the factory a
 ```sh
 src/sandbox/factory-sandbox login sales             # all; or one: login sales omp, claude or github
 src/sandbox/factory-sandbox models sales            # allow the models its map names
-src/sandbox/factory-sandbox withdrawn               # after you withdrew the tokens that `list` names
+src/sandbox/factory-sandbox withdrawn               # after you withdrew old Claude Code tokens
 ```
 
 - **OMP** uses this machine's own login, which never enters a container. `factory-sandbox` runs OMP's credential broker and model gateway on `127.0.0.1:3039` and `127.0.0.1:3038`, as services of your systemd session, and forwards the second into each factory over SSH. Each factory has a client of its own there, limited to a list of models.
@@ -59,7 +59,7 @@ Each factory has its own login of `gh`, which Git uses too. `factory-sandbox` ru
 - **It cannot push new changes to `.github/workflows`**, only files that are already so in another branch. Push those yourself.
 - **GitHub keeps ten logins of `gh` with the same permissions** for each account. An eleventh ends one that was never used or was used longest ago, which can be that of another factory or, if yours has just these permissions, your own.
 
-`factory-sandbox login sales github` replaces it, also while the factory works, and revokes the old one. `delete` revokes it too. GitHub writes to you each time. If GitHub does not confirm that a login ended, `list` names it, or asks you to repeat a login that was cut.
+`factory-sandbox login sales github` replaces it, also while the factory works, and `delete` deletes it with the factory's data. **Neither ends it on GitHub**, which has no way to end one login of `gh` alone. If one may have leaked, revoke **GitHub CLI** in [your authorized applications](https://github.com/settings/applications). That ends the login of every factory and of `gh` on all your machines, so then log in again in each.
 
 ## Add the project's own tools
 

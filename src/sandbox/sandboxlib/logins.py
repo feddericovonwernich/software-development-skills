@@ -327,12 +327,14 @@ def pending():
     return steps
 
 
-def waiting():
-    return _tokens()[1]['withdraw']
-
-
-def noted(gone):
-    """The owner withdrew these."""
+def withdrawn():
+    waiting = _tokens()[1]['withdraw']
+    if not waiting:
+        return 'No Claude Code token waits to be withdrawn'
+    print('\n'.join(pending()), '\nType yes if you have withdrawn all of them: ', end='', file=sys.stderr, flush=True)
+    if sys.stdin.readline().strip() != 'yes':
+        raise Refused('they stay on the list')
     with alone():
         path, tokens = _tokens()
-        record(path, {**tokens, 'withdraw': [given for given in tokens['withdraw'] if given not in gone]})
+        record(path, {**tokens, 'withdraw': [given for given in tokens['withdraw'] if given not in waiting]})
+    return 'Noted'

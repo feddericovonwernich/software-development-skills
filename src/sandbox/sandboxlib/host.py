@@ -29,29 +29,13 @@ def interrupted(number, frame):
     raise Interrupted('interrupted')
 
 
-@contextlib.contextmanager
-def uninterrupted():
-    """For a short step that must not end halfway. What it runs needs a limit (`within`), which also keeps Ctrl-C from it."""
-    handlers = {number: signal.signal(number, signal.SIG_IGN) for number in INTERRUPTIONS}
-    try:
-        yield
-    finally:
-        for number, handler in handlers.items():
-            signal.signal(number, handler)
-
-
-def run(*command, input=None, errors='strict', within=None):
-    """What a command prints, line endings included. Its own diagnostics go to this program's. With a limit in seconds it runs
-    apart from the terminal."""
+def run(*command, input=None, errors='strict'):
+    """What a command prints, line endings included. Its own diagnostics go to this program's."""
     data = input.encode() if isinstance(input, str) else input
     with subprocess.Popen([str(part) for part in command], stdout=subprocess.PIPE,
-                          stdin=subprocess.PIPE if data is not None else subprocess.DEVNULL if within else None,
-                          process_group=0 if within else None) as child:
+                          stdin=None if data is None else subprocess.PIPE) as child:
         try:
-            printed, _ = child.communicate(data, timeout=within)
-        except subprocess.TimeoutExpired:
-            child.kill()
-            raise Refused(f'{Path(str(command[0])).name} {command[1]} took more than {within} seconds') from None
+            printed, _ = child.communicate(data)
         except Interrupted:
             # Let it clean up: while it issues keys, software-factory-langfuse has a container that holds them.
             child.terminate()

@@ -360,7 +360,7 @@ class LoginsTest(unittest.TestCase):
         held = self.home('one', '.config/software-factory/claude.token')
         first, day = held.read_text().split()
         self.assertEqual((held.stat().st_mode & 0o777, len(day)), (0o600, 10))
-        self.assertIn('No token waits', self.sandbox('withdrawn'))
+        self.assertIn('No Claude Code token', self.sandbox('withdrawn'))
         self.assertIn('Withdraw these', self.sandbox('login', 'one', 'claude'))
         self.assertNotEqual(held.read_text().split()[0], first)
         record = self.host('sandbox-claude.json')
