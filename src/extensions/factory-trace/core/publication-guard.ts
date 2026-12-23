@@ -10,6 +10,7 @@ import { components } from './vocabulary';
 export function commands(text: string): string[][] {
   const found: string[][] = [[]];
   const nested: string[] = [];
+  const piped = new Set<string[]>();  // The commands that read what the one before them writes.
   const documents: { end: string; tabs: boolean; quoted: boolean; reader: string[] }[] = [];
   let word: string | undefined;
   const endWord = () => { if (word !== undefined) found.at(-1)!.push(word); word = undefined; };
@@ -60,10 +61,15 @@ export function commands(text: string): string[][] {
         }
         if (!document.quoted) nested.push(...substitutions(lines.join('\n')));
         // The command that opens it can also hand it on: cat <<EOF | bash.
-        const rest = found.slice(found.indexOf(document.reader));
-        if (rest.some(words => SHELLS.includes(name(launched(words)[0])))) nested.push(lines.join('\n'));
+        const after = found.slice(found.indexOf(document.reader) + 1);
+        const other = after.findIndex(words => !piped.has(words));
+        const readers = [document.reader, ...after.slice(0, other < 0 ? undefined : other)];
+        if (readers.some(words => SHELLS.includes(name(launched(words)[0])))) nested.push(lines.join('\n'));
       }
-    } else if (/[;&|()`]/.test(char)) endCommand();
+    } else if (/[;&|()`]/.test(char)) {
+      endCommand();
+      if (char === '|' && text[i + 1] !== '|' && text[i - 1] !== '|') piped.add(found.at(-1)!);
+    }
     else if (/\s/.test(char)) endWord();
     else word = (word ?? '') + char;
   }

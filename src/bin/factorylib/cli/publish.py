@@ -140,8 +140,9 @@ def pull_request(args):
         with _fence(case, 'pull-request'):
             # Read again: somebody may have written there, moved it or closed it while the checks were read.
             now = existing()
-            if now is None or now['merged'] or now['number'] != pull['number']:
-                raise Failure('pull_request_conflict', f"Pull request #{pull['number']} is no longer open; run this command again")
+            if now is None or now['merged'] or (now['number'], now['head']) != (pull['number'], case.head):
+                raise Failure('pull_request_conflict', f"Pull request #{pull['number']} is no longer open at {case.head[:12]}; run "
+                                                       'this command again')
             runtime.edit_pull_request(case.root, where, now['number'], listing(now))
         return result(dict(found, decisions_listed=True))
     if not args.title or not args.body:

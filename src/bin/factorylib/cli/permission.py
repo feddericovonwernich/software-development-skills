@@ -34,11 +34,13 @@ def _form(state, data, key):
             f'<label><input type="radio" name="{PERMISSIONS_FIELD}" value="approve">{APPROVE_PERMISSIONS}</label></fieldset></form>')
 
 
-def _observed(root, slug, owner, events, tickets):
+def _observed(root, slug, owner, events, tickets, names):
     """What a request binds, and must still hold when the owner's answer is applied."""
     views = [permissions_view(text) for text in (_permissions.committed(root, slug), _permissions.on_disk(root, slug))]
     return dict(slug=slug, run=owner['run'], ledger=len(events), before=None if tickets else _permissions.on_disk(root, slug),
-                views=views if tickets else None, launch=[ticket for ticket in tickets if _permissions.answer(
+                views=views if tickets else None,
+                # Only where the form shows it: one that grants the start itself does not rest on an earlier grant.
+                launch=[ticket for ticket in tickets if 'next-ticket' not in names and _permissions.answer(
                     root, slug, 'next-ticket', ticket=ticket, run=owner['run'])['answer'] == 'allowed'],
                 branch=None if tickets else planning_branch(root),
                 session=str(_approval.session(_runtime.snapshot(), owner, Path(root))))
@@ -64,7 +66,7 @@ def request(args):
         ledger = _permissions.directory(args.root, args.slug, create=True)
         with locked(ledger):
             events = _permissions.ledger(args.root, args.slug)
-            data = _observed(args.root, args.slug, owner, events, tickets)
+            data = _observed(args.root, args.slug, owner, events, tickets, names)
             data.update(tickets=tickets, permissions=names, checks=checks, intakes=intakes, nonce=secrets.token_hex(16),
                         offset=Path(data['session']).stat().st_size)
             raw = _permissions.encode(data)
@@ -97,7 +99,7 @@ def apply(args):
         events = _permissions.ledger(args.root, args.slug)
         event = applied_grant(events, args.request)
         if event is None:
-            observed = _observed(args.root, args.slug, owner, events, data['tickets'])
+            observed = _observed(args.root, args.slug, owner, events, data['tickets'], data['permissions'])
             require_fresh_request(data, dict(observed, intakes=_intakes(args.root, args.slug, data['intakes'])))
             approval = _approval.verify(Path(data['session']), _form(permission_state(events), data, args.request),
                                         data['offset'], field=PERMISSIONS_FIELD, label=APPROVE_PERMISSIONS)

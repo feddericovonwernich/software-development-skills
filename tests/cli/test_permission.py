@@ -184,6 +184,18 @@ class PermissionTest(GitHubFixture, PermissionsFixture):
         intake.write_text(original)
         self.apply(request)
 
+    def test_a_form_that_grants_the_start_itself_does_not_rest_on_an_earlier_grant(self):
+        intake = self.root / 'obsidian-vault/tickets-system/demo/intakes/DEM-R-001-run-summary.md'
+        self.grant('next-ticket')
+        intake.write_text(intake.read_text() + '\nMore scope.\n')
+        self.git('commit', '-qam', 'Another text')
+        request = self.request('next-ticket', tickets=[self.ticket])
+        self.reply(request['form'])
+        self.assertEqual(self.verdict('next-ticket', ticket=self.ticket), 'ask')
+        self.install_github(self.root)  # The same text reaches the base: the project's grant now covers it too.
+        self.assertEqual(self.verdict('next-ticket', ticket=self.ticket), 'allowed')
+        self.apply(request)
+
     def test_a_tickets_lane_names_its_delivery_and_not_the_project(self):
         self.grant('push')
         for component in ('ticket_orchestrator', 'worker'):

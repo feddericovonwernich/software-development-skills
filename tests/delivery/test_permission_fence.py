@@ -59,6 +59,24 @@ class LaunchFenceTest(PermissionsFixture):
         self.intake.write_text(original)
         self.cli(*self.reserve)
 
+    def test_an_answer_about_another_text_does_not_launch_this_one(self):
+        original, pinned = self.intake.read_text(), _permissions.pinned
+        self.withdraw('next-ticket', ticket=self.ticket)
+        self.intake.write_text(original + '\nMore scope.\n')
+        self.grant('next-ticket', tickets=[self.ticket])  # The owner allows the other text.
+        self.intake.write_text(original)
+
+        def meanwhile(*args):
+            self.intake.write_text(original + '\nMore scope.\n')
+            try:
+                return pinned(*args)
+            finally:
+                self.intake.write_text(original)
+        with patch.object(_permissions, 'pinned', meanwhile), self.assertRaises(Failure) as caught:
+            self.launch_here()
+        self.assertEqual(caught.exception.code, 'intake_changed')
+        self.assertFalse(os.path.lexists(self.pinned['dispatch'] + '.launch.json'))
+
     def test_a_launch_waits_only_so_long_for_another_command(self):
         fd = os.open(self.root / '.git/software-factory/v1/permissions/demo', os.O_RDONLY | os.O_DIRECTORY)
         self.addCleanup(os.close, fd)

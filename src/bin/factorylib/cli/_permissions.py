@@ -129,6 +129,7 @@ def answer(root, slug, action, *, ticket=None, run=None):
         project = permission_answer(action, without_ticket_grant(state, ticket, action), *views, ticket=ticket, run=run)
         found = start_answer(found, project, (grant.get('intake') or {}).get('sha256'),
                              dict(seen, on_base=lambda: on_planning_base(root, seen)))
+        found['intake'] = {key: seen[key] for key in ('id', 'sha256')}  # The text this answer is about.
     return found
 
 

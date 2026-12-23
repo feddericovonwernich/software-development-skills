@@ -4,6 +4,7 @@ import sys
 import unittest
 
 from support.cli import FACTORY
+from support.github import NAME
 from support.permissions import CHECK
 from support.publishing import PublishingFixture
 
@@ -250,6 +251,12 @@ class PublishTest(PublishingFixture):
             self.set_github(during=dict(request='check-runs', run=[sys.executable, '-c', change, str(self.hub / 'github.json'), field, value]))
             self.publish('pull-request', status=1, violation='pull_request_conflict')
             self.assertEqual(self.github()['pulls'][0]['body'], stale)
+        self.set_pull(1, body=stale, base='main', state='open')
+        remote, other = str(self.hub / f'remotes/{NAME}.git'), self.git('rev-parse', self.reviews.base, cwd=self.worktree).stdout.decode().strip()
+        self.set_github(during=dict(request='check-runs', run=['git', '-C', remote, 'update-ref', 'refs/heads/delivery', other]))
+        self.publish('pull-request', status=1, violation='pull_request_conflict')
+        self.assertEqual(self.github()['pulls'][0]['body'], stale)
+        self.remote('update-ref', 'refs/heads/delivery', self.reviews.head)
         self.set_pull(1, body='<!-- factory: decisions -->\n- Old\nThe owner adds this.', base='main', state='open')
         self.assertEqual(self.problems('pull-request'), ['pull_request_text'])
         self.publish('pull-request', status=1, violation='pull_request_text')
