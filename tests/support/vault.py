@@ -151,6 +151,33 @@ Scenario: Show local count
 '''
 
 
+ADR = '''# ADR-001-zero
+
+## Status
+
+Accepted
+
+## Context
+
+An empty folder shows nothing, and operators read that as a failure.
+
+## Decision
+
+The summary shows zero.
+
+## Alternatives Considered
+
+- Alternative: hide the summary
+  - Pros: less text
+  - Why not chosen: it looks like a failure
+
+## Consequences
+
+- Positive: operators see a count
+- Negative/tradeoff: one more line on an empty screen
+'''
+
+
 def ticket_project(root):
     folder = project(root)
     templates = ROOT / 'resources/obsidian-vault/tickets-system/templates'

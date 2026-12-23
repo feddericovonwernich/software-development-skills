@@ -1,7 +1,7 @@
 """Project docs."""
 import re
 
-from .bodies import section
+from .bodies import meaningful, section
 
 DOC_SECTIONS = {
     "architecture-overview": ("Purpose", "Source Requirements", "Architecture Drivers", "System Context", "Implementation References"),
@@ -18,6 +18,43 @@ def missing_sections(kind, body):
         return None
     present = set(re.findall(r"(?m)^#{1,6}\s+(.+?)\s*#*\s*$", body))
     return [heading for heading in DOC_SECTIONS[kind] if heading not in present]
+
+
+_ADR_TEMPLATE = ('What problem, requirement, constraint, or tradeoff led to this decision.', 'What was decided. Keep this explicit and current.')
+
+
+def _heading(body, name):
+    """The text under a heading that starts with name, down to the next heading of its level or above."""
+    found = re.search(rf"(?im)^(#{{1,6}})[ \t]+{name}[^\n]*\n", body)
+    if not found:
+        return ''
+    tail = body[found.end():]
+    end = re.search(rf"(?m)^#{{1,{len(found[1])}}}[ \t]", tail)
+    return (tail[:end.start()] if end else tail).strip()
+
+
+def _labelled(text, label):
+    """Whether a labelled entry has text of its own, on its line or on the next."""
+    return any(meaningful(found) for found in re.findall(
+        rf"(?im)^[ \t]*(?:[-*][ \t]+)?\**(?:{label})[^:\n]*:\**[ \t]*(?:\n[ \t]+)?([^\s\-*][^\n]*)", text))
+
+
+def adr_gaps(body):
+    """What an ADR lacks to stand as a decision taken: accepted, reasoned, with a rejected alternative and a cost."""
+    gaps = []
+    if not re.match(r'\**Accepted\b', _heading(body, 'Status')):
+        gaps.append('the status Accepted')
+    for name in ('Context', 'Decision'):
+        text = _heading(body, name).partition('Status discipline:')[0]  # The template's own guidance.
+        for sentence in _ADR_TEMPLATE:
+            text = text.replace(sentence, '')
+        if not meaningful(text.strip()):
+            gaps.append(f'a {name} of its own')
+    if not _labelled(_heading(body, 'Alternatives'), 'why not'):
+        gaps.append('an alternative with "Why not chosen:"')
+    if not _labelled(_heading(body, 'Consequences'), 'negative|trade-?offs?|costs?'):
+        gaps.append('a consequence under "Negative/tradeoff:"')
+    return gaps
 
 
 def doc_links(body):

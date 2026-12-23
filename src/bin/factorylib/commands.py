@@ -11,6 +11,7 @@ COMMANDS = {
     'binding': 'cli.binding',
     'closure': 'cli.closure',
     'continuity': 'cli.continuity',
+    'decision': 'cli.decision',
     'dispatch': 'cli.dispatch',
     'docs': 'cli.docs',
     'evidence': 'cli.evidence',

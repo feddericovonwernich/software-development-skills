@@ -1,0 +1,88 @@
+"""Record a decision the factory takes with the owner's standing permission, each in an ADR its reviewers judge (ADR-045)."""
+import hashlib
+from pathlib import Path
+
+from . import _permissions
+from .._layout import layout
+from ..core import Failure
+from ..delivery.ticket import (
+    decision_view, in_force, read_brief, recorded, require_closable_decisions, require_no_handoff, withdrawn,
+)
+from ..planning import adr_gaps, read_note
+from .round import locked, replace, validate_history
+
+
+def adr_bytes(root, adr):
+    """An ADR's bytes in the checkout, or None. A symlink is not the document."""
+    path = Path(root) / adr
+    if path.resolve() != Path(root).resolve() / adr or not path.is_file():
+        return None
+    return path.read_bytes()
+
+
+def view(opened, brief):
+    """The decisions in force with the digest of each ADR as the checkout has it."""
+    entries = in_force(brief.get('decisions', []))
+    raw = {entry['adr']: adr_bytes(opened['worktree'], entry['adr']) for entry in entries}
+    return decision_view(entries, {adr: text and hashlib.sha256(text).hexdigest() for adr, text in raw.items()})
+
+
+def closed_over(opened, brief, *, last, inputs, delivered):
+    """The decisions a closure binds, refused unless its last review judged them. delivered(adr) is an ADR's digest."""
+    found = view(opened, brief)
+    gaps = {entry['adr']: adr_gaps(read_note(Path(entry['adr']), raw=raw)[1] if raw.startswith(b'---\n') else raw.decode('utf-8', 'replace'))
+            for entry in found if (raw := adr_bytes(opened['worktree'], entry['adr'])) is not None}
+    require_closable_decisions(
+        brief.get('decisions', []), found, reviewed_at=brief['rounds'].index(last), bound=bound_digests(inputs),
+        delivered={entry['adr']: delivered(entry['adr']) for entry in found}, gaps=gaps)
+    return found
+
+
+def bound_digests(inputs):
+    return {item['sha256'] for name in ('requirements', 'artifact') for item in inputs[name]}
+
+
+def _change(args, change):
+    from .artifact import owner_reports
+    from .run import _brief_owner
+    opened = layout('open', str(Path(args.record).absolute()), '--worktree', str(args.root))
+    path = Path(opened['ticket_run'])
+    if not opened['factory_run']:
+        raise Failure('permission_required', f"{_permissions.STANDALONE}: ask them for the decision")
+    with locked(Path(opened['record']).parent), locked(path.parent):
+        brief, body = read_brief(path)
+        validate_history(brief)
+        owner = _brief_owner(opened, brief)['owner']
+        require_no_handoff(*owner_reports(opened, brief), 'decision')
+        brief['decisions'] = change(opened, brief.get('decisions', []), owner, len(brief['rounds']))
+        replace(path, brief, body)
+        return dict(decisions=view(opened, brief))
+
+
+def record(args):
+    def change(opened, decisions, owner, rounds):
+        _permissions.require(_permissions.pinned(opened, 'decide'))
+        found = recorded(decisions, args.question, args.adr, owner, rounds, replaces=args.replaces)
+        if adr_bytes(opened['worktree'], found[-1]['adr']) is None:
+            raise Failure('decision_adr_missing', 'Write the ADR in the ticket checkout first')
+        return found
+    return _change(args, change)
+
+
+def withdraw(args):
+    return _change(args, lambda opened, decisions, owner, rounds: withdrawn(decisions, args.number, args.reason, owner, rounds))
+
+
+def register(parser):
+    actions = parser.add_subparsers(required=True)
+    action = actions.add_parser('record', help='record a decision taken with the owner\'s permission `decide`')
+    action.add_argument('record')
+    action.add_argument('--question', required=True)
+    action.add_argument('--adr', required=True, metavar='PATH', help="the ADR's path in the ticket checkout")
+    action.add_argument('--replaces', type=int, metavar='N')
+    action.set_defaults(handler=record)
+    action = actions.add_parser('withdraw', help='drop a decision that no longer applies')
+    action.add_argument('record')
+    action.add_argument('number', type=int)
+    action.add_argument('--reason', required=True)
+    action.set_defaults(handler=withdraw)

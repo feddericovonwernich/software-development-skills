@@ -4,10 +4,11 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 
+from support.github import GitHubFixture
 from support.permissions import CHECK, PermissionsFixture
 
 
-class PermissionTest(PermissionsFixture):
+class PermissionTest(GitHubFixture, PermissionsFixture):
     def test_the_owners_approval_puts_the_set_in_force_and_commits_only_its_record(self):
         self.assertEqual(self.verdict('push'), 'ask')
         (self.root / 'staged.md').write_text('unrelated')
@@ -126,6 +127,33 @@ class PermissionTest(PermissionsFixture):
         self.assertEqual(self.verdict('push', ticket=self.ticket), 'ask')
         self.grant('push')
         self.assertEqual([self.verdict('push', ticket=self.ticket), self.verdict('push')], ['ask', 'allowed'])
+
+    def test_the_next_ticket_starts_only_from_an_intake_the_owner_has_seen(self):
+        intake = self.root / 'obsidian-vault/tickets-system/demo/intakes/DEM-R-001-run-summary.md'
+        self.withdraw('next-ticket', ticket=self.ticket)  # Take back what the fixture granted.
+        request = self.request('next-ticket', tickets=[self.ticket])
+        self.assertIn('DEM-R-001', request['form'])
+        self.reply(request['form'])
+        original = intake.read_text()
+        intake.write_text(original + '\nMore scope.\n')
+        self.apply(request, status=1, violation='permission_stale')  # The form named another text.
+        intake.write_text(original)
+        self.apply(request)
+        self.assertEqual(self.verdict('next-ticket', ticket=self.ticket), 'allowed')
+        intake.write_text(original + '\nMore scope.\n')
+        self.assertEqual(self.verdict('next-ticket', ticket=self.ticket), 'ask')
+        self.grant('commit', tickets=[self.ticket])
+        self.assertEqual(self.verdict('commit', ticket=self.ticket), 'allowed')  # Work under way does not depend on it.
+        intake.write_text(original)
+        # The project's permission reads the planning base from its remote.
+        self.grant('next-ticket')
+        run = dict(SOFTWARE_FACTORY_RUN_ID='another-run')
+        with patch.dict(os.environ, run):
+            self.assertEqual(self.verdict('next-ticket', ticket=self.ticket), 'ask')
+            self.install_github(self.root)
+            self.assertEqual(self.verdict('next-ticket', ticket=self.ticket), 'allowed')
+            intake.write_text(original + '\nMore scope.\n')
+            self.assertEqual(self.verdict('next-ticket', ticket=self.ticket), 'ask')
 
     def test_a_new_clone_asks_the_owner_to_confirm(self):
         self.grant('push')

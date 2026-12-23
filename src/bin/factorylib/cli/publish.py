@@ -9,7 +9,7 @@ from .._layout import layout
 from ..core import Failure, result
 from ..delivery.assignment import FACTORY_ORCHESTRATOR
 from ..delivery.ticket import (
-    branch_name, matching_pull, problem, publication, pull_request_title, read_brief,
+    branch_name, decisions_text, in_force, matching_pull, problem, publication, pull_request_title, read_brief,
     require_destination,
 )
 from ._candidate import candidate, differences, planning_exemption
@@ -125,6 +125,8 @@ def pull_request(args):
     body = args.body.read_text(encoding='utf-8')
     if not body.strip():
         raise Failure('invalid_source', 'Describe the change for whoever reads the pull request')
+    decided = decisions_text(in_force(read_brief(Path(case.opened['ticket_run']))[0].get('decisions', [])))
+    body = body.rstrip() + ('\n\n' + decided if decided else '\n')
     _require_publisher(case)
     _permissions.require(_permission(case, 'pull-request'))
     runtime.open_pull_request(case.root, where, branch=case.branch, base=case.base, title=title, body=body)

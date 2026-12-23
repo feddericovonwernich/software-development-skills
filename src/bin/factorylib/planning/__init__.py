@@ -4,7 +4,7 @@ Other packages use this API, never the modules behind it.
 """
 from .model import (
     DOC_SECTIONS, REPLAY_OWNER, RESUMABLE, ROLES, IssuedIds,
-    admit_planning, admit_transition, advance_counter, allocate_number, allocation_type, answer_source_conflicts,
+    admit_planning, admit_transition, adr_gaps, advance_counter, allocate_number, allocation_type, answer_source_conflicts,
     binding_sequence, blocker_note_additions, blocker_note_drift, blocking_record, bootstrap_types, canonical_epic_violations, canonical_sequence, check_original,
     checklist_violations, default_types, digest, doc_links, epic_parent_violations, field, filed_feedback,
     filename_id, filing_location, fill_pi_evidence, implementation_references, intake_violations,

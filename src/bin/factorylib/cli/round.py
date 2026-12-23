@@ -20,7 +20,7 @@ from ..delivery.gate import (
     check_planned_slice, check_round_request, check_staged_scope, check_unregistered, historical_inputs, record_decision,
     route_change, validate_history,
 )
-from ..delivery.ticket import read_brief
+from ..delivery.ticket import read_brief, require_reviewed_decisions
 
 
 @contextmanager
@@ -157,6 +157,11 @@ def create(args):
                 inputs = inspect_binding(record, manifest, args.binding)['inputs']
             _, _, provenance = producers(fields, brief_fields, brief_fields['rounds'], opened, inputs,
                                          derive=bool(args.review_inputs))
+            from . import decision
+            decisions = decision.view(opened, brief_fields)
+            if decisions:
+                require_reviewed_decisions(decisions, decision.bound_digests(inputs))
+                fields['decisions'] = decisions  # What each review dispatch of this round lists.
             fields['accepted_producers'] = inputs.get('producers', [])
             fields['prerequisites'] = prior
             # A review round created now holds its proof to execution output (ADR-025).

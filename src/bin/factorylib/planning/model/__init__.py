@@ -35,7 +35,7 @@ from .questions import (
     require_plain_draft, sequence_file,
 )
 from .docs import (
-    DOC_SECTIONS, doc_links, implementation_references, missing_sections, placeholder,
+    DOC_SECTIONS, adr_gaps, doc_links, implementation_references, missing_sections, placeholder,
 )
 from .allocation import (
     PI_EVIDENCE, IssuedIds, advance_counter, allocate_number, allocation_type, filed_feedback, filing_location,
