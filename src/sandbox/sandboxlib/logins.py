@@ -279,8 +279,8 @@ def models(name):
         raise Refused(f'the models of {name} stay as they are')
     with alone():
         path, clients, held = _clients(factory)
-        if _own(container, factory) != token:
-            raise Refused(f'the login of {name} changed meanwhile; repeat this')
+        if len(held) != 1 or _own(container, factory) != token:
+            raise Refused(f'the login of {name} changed meanwhile; use `factory-sandbox login {name} omp` or repeat this')
         try:
             record(path, {client: {**entry, 'models': sorted({*entry['models'], *added})} if client in held else entry
                           for client, entry in clients.items()})

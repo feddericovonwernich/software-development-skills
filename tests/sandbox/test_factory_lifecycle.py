@@ -37,7 +37,8 @@ def listed(kind):
     print('\\n'.join(found))
 def begin(found):
     found['running'] = state['ready'] or 'interrupts' in state
-    found['starts'].append({{True: 'factory-start: ready id', False: 'factory-start: no luck', 'later': 'closing panes'}}[state['ready']])
+    found['starts'].append({{True: 'factory-start: ready id', False: 'factory-start: no luck', 'later': 'closing panes',
+                             'warned': 'factory-start: a warning\\nfactory-start: ready id'}}[state['ready']])
 def save():
     fresh = path.with_name('docker.json.new')
     fresh.write_text(json.dumps(state))
@@ -344,6 +345,12 @@ class FactoryLifecycleTest(unittest.TestCase):
         self.assertIn('one', self.docker()['volume'])
         for action in ('start', 'stop', 'attach'):
             self.sandbox(action, 'none', fails='no factory called none')
+
+    def test_the_owner_sees_what_a_start_warns_about(self):
+        self.docker(ready='warned')
+        said = self.sandbox('create', 'one')
+        self.assertIn('factory-start: a warning\n', said)
+        self.assertNotIn('ready id', said)
 
     def test_a_factory_gets_its_logins_when_it_is_made_and_uses_them_only_while_it_runs(self):
         self.assertIn('logged in\none runs', self.sandbox('create', 'one'))

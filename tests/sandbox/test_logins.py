@@ -303,6 +303,22 @@ class LoginsTest(unittest.TestCase):
         self.assertIn(new, self.sandbox('models', 'one', types='yes\n'))
         self.assertEqual(self.clients()[ONE][1], [*SHIPPED, new])  # One that the map no longer names stays.
 
+    def test_a_login_that_is_cut_while_the_owner_decides_gets_no_model_for_its_old_client(self):
+        self.sandbox('login', 'one', 'omp')
+        new = 'openai-codex/gpt-6.3-astra'
+        self.map(*SHIPPED, new)
+        self.state(served=[*SHIPPED, new])
+        path = self.root / 'state/software-factory/sandbox-clients.json'
+        two = {**self.host(path.name), f'{ONE}.new': dict(tokenSha256='0' * 64, models=SHIPPED)}
+        with subprocess.Popen([self.root / 'src/sandbox/factory-sandbox', 'models', 'one'], text=True, stdin=subprocess.PIPE,
+                              stderr=subprocess.PIPE, env={**os.environ, 'XDG_STATE_HOME': str(self.root / 'state'),
+                                                           'PATH': f'{self.root}:{os.environ["PATH"]}'}) as asked:
+            while (line := asked.stderr.readline()) and 'also names' not in line:
+                pass
+            path.write_text(json.dumps(two))
+            self.assertIn('changed meanwhile', asked.communicate('yes\n', timeout=30)[1])
+        self.assertEqual(self.host(path.name), two)
+
     def test_a_model_the_gateway_does_not_offer_is_not_added_and_each_refusal_says_so(self):
         self.sandbox('login', 'one', 'omp')
         self.map(*SHIPPED, 'openai-codex/gpt-9')

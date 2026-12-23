@@ -175,6 +175,9 @@ def ready(name, container):
         if not state['Running']:
             break
         if 'factory-start: ready ' in said:
+            for line in said.splitlines():
+                if line.startswith('factory-start: ') and not line.startswith('factory-start: ready '):
+                    print(line)  # It started, with something for the owner to know.
             return
         time.sleep(1)
     raise Refused(f'{name} did not start: {(said.strip().splitlines() or ["it said nothing"])[-1]}')
