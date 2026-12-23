@@ -300,7 +300,7 @@ def tokens_of(name):
     found = containers().get(name)
     try:
         if found and found['State']['Running']:
-            return in_factory(found['Id'], github.HELD)
+            return in_factory(found['Id'], github.HELD, within=github.LIMIT)
         # Docker would write what it prints to its log.
         return run('docker', 'run', '--rm', '--log-driver', 'none', '--pull', 'never', '--runtime', RUNTIME, '--network', 'none', *PROXIES, '--user', 'factory',
                    '--volume', f'{name}:/factory:ro', '--entrypoint', 'sh', found['Config']['Image'], '-c', github.HELD) if found else ''

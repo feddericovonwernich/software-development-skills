@@ -15,7 +15,7 @@ import time
 import urllib.error
 import urllib.request
 
-from .host import Refused, alone, factory_of, in_factory, record, state_folder, uninterrupted
+from .host import Interrupted, Refused, alone, factory_of, in_factory, record, state_folder, uninterrupted
 from .logins import approving
 
 API, DEVICE, APPS = 'https://api.github.com', 'https://github.com/login/device', 'https://github.com/settings/applications'
@@ -28,16 +28,21 @@ HELD = (f"[ ! -f {FOLDER}/hosts.yml ] || timeout 10 head -c 65536 {FOLDER}/hosts
 # Git asks for a password. The factory's commits carry the owner's name unless the factory already has one.
 STORE = f'''set -e
 umask 077
-IFS= read -r token; IFS= read -r who; IFS= read -r mail
 mkdir -p {FOLDER}
+exec 9> {FOLDER}/.storing
+flock 9
+IFS= read -r token; IFS= read -r who; IFS= read -r mail
 new=$(mktemp -d {FOLDER}/new.XXXXXX)
 trap 'rm -rf "$new"' EXIT
 printf '%s\\n' "$token" | GH_CONFIG_DIR=$new timeout 60 gh auth login --hostname github.com --git-protocol https --insecure-storage --with-token
-timeout 10 gh auth setup-git --hostname github.com --force
+GH_CONFIG_DIR=$new timeout 10 gh auth setup-git --hostname github.com
 timeout 10 git config --global user.name > /dev/null || timeout 10 git config --global user.name "$who"
 timeout 10 git config --global user.email > /dev/null || timeout 10 git config --global user.email "$mail"
 mv -T "$new/hosts.yml" {FOLDER}/hosts.yml
 '''
+# What it holds once no STORE is at work there: one goes on when Docker loses the connection that started it.
+SETTLED = f'exec 9> {FOLDER}/.storing && flock 9 && {{ {HELD}; }}'
+LIMIT = 120  # Seconds, more than STORE's own limits together. A lane can pause anything that runs in its factory.
 
 
 def _records():
@@ -63,12 +68,17 @@ def _obtain():
             subprocess.Popen(['xdg-open', DEVICE], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              start_new_session=True)
         # Without a terminal it asks nothing: it shows the code and the address, and waits.
-        done = subprocess.run(['gh', 'auth', 'login', '--hostname', 'github.com', '--git-protocol', 'https', '--insecure-storage',
-                               '--skip-ssh-key', '--web'], env=environment, stdin=subprocess.DEVNULL, stdout=sys.stderr)
-        token = subprocess.run(['gh', 'auth', 'token', '--hostname', 'github.com'], env=environment, stdin=subprocess.DEVNULL,
-                               capture_output=True, text=True).stdout.strip()
-    if done.returncode or not TOKEN.fullmatch(token):
-        raise Refused('GitHub gave no login')
+        stopped = Refused('GitHub gave no login')
+        try:
+            subprocess.run(['gh', 'auth', 'login', '--hostname', 'github.com', '--git-protocol', 'https', '--insecure-storage',
+                            '--skip-ssh-key', '--web'], env=environment, stdin=subprocess.DEVNULL, stdout=sys.stderr)
+        except Interrupted as reason:
+            stopped = reason
+        with uninterrupted():  # A login that GitHub gave is completed, also when Ctrl-C came just after it.
+            token = subprocess.run(['gh', 'auth', 'token', '--hostname', 'github.com'], env=environment, stdin=subprocess.DEVNULL,
+                                   capture_output=True, text=True, process_group=0).stdout.strip()
+    if not TOKEN.fullmatch(token):
+        raise stopped
     return token
 
 
@@ -121,11 +131,11 @@ def _store(container, token, user):
     who = ' '.join((user.get('name') or user['login']).split())
     with uninterrupted():
         try:
-            in_factory(container, STORE, apart=True,
+            in_factory(container, STORE, within=LIMIT,
                        input=f'{token}\n{who}\n{user["id"]}+{user["login"]}@users.noreply.github.com\n')
             return True
         except Refused:  # Perhaps only its answer was lost.
-            return token in in_factory(container, HELD, apart=True).split()
+            return token in in_factory(container, SETTLED, within=LIMIT).split()
 
 
 def login(name, expected=None):
@@ -142,7 +152,7 @@ def login(name, expected=None):
         try:
             _keep(factory, [*before, {**entry, 'unfinished': True}])  # First, so that no token of a factory is unknown here.
             user, scopes = _user(token)
-            found = in_factory(container, HELD)
+            found = in_factory(container, HELD, within=LIMIT)
             unused = False
             unused = not _store(container, token, user)
             if unused:

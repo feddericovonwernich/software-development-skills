@@ -1,9 +1,12 @@
 """A factory's GitHub login: one of its own, which leaves this machine's alone (src/sandbox/sandboxlib/github.py, ADR-042)."""
+import contextlib
+import fcntl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hashlib
 import json
 import os
 from pathlib import Path
+import pty
 import shutil
 import subprocess
 import sys
@@ -17,7 +20,8 @@ ONE, TWO = '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-2222
 A, B, C = (f'gho_{letter * 36}' for letter in 'ABC')
 # Docker with two factories; what runs in one sees its own folder of `volumes` as /factory.
 DOCKER = f'''#!{sys.executable}
-import json, os, pathlib, subprocess, sys
+import json, os, pathlib, signal, subprocess, sys
+signal.signal(signal.SIGINT, signal.SIG_DFL)  # The real one listens to it even when it was started without.
 here = pathlib.Path(__file__).parent
 factories = dict(one='{ONE}', two='{TWO}')
 args = sys.argv[1:]
@@ -31,8 +35,21 @@ elif args[:2] == ['network', 'inspect']:
     print(json.dumps([dict(Labels={{'software-factory.factory': factories[args[2]]}})]))
 elif args[0] == 'exec':
     volume = here / 'volumes' / args[4]
-    sys.exit(subprocess.run(['sh', '-c', args[-1].replace('/factory/', f'{{volume}}/')],
-                            env={{**os.environ, 'HOME': f'{{volume}}/home', 'INSIDE': '1'}}).returncode)
+    if (here / 'lost').exists() and 'mv -T' in args[-1]:  # The connection, while the command goes on.
+        (here / 'lost').unlink()
+        with open(here / 'sent', 'w+') as sent:
+            sent.write(sys.stdin.read())
+            sent.seek(0)
+            subprocess.Popen(['sh', '-c', args[-1].replace('/factory/', f'{{volume}}/')], stdin=sent, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True, env={{**os.environ, 'HOME': f'{{volume}}/home', 'INSIDE': '1'}})
+        sys.exit(1)
+    given = sys.stdin.read()  # As the real one, which passes it on.
+    # What runs there holds nothing of the host open, and goes on when the client ends.
+    done = subprocess.run(['sh', '-c', args[-1].replace('/factory/', f'{{volume}}/')], input=given, text=True, capture_output=True,
+                          start_new_session=True, env={{**os.environ, 'HOME': f'{{volume}}/home', 'INSIDE': '1'}})
+    print(done.stdout, end='', flush=True)
+    print(done.stderr, end='', file=sys.stderr)
+    sys.exit(done.returncode)
 '''
 # gh, on the host and in a factory. The next login the owner approves is the first line of `approves`.
 GH = '''#!/bin/sh
@@ -48,8 +65,11 @@ case "$*" in
         sed -i 1d "$here/approves" ;;
     *--with-token)
         [ ! -e "$here/gh-fails" ] || exit 1
-        token=$(cat) ;;
+        token=$(cat)
+        [ ! -e "$here/slow" ] || sleep 0.5
+        [ ! -e "$here/paused" ] || cat "$here/paused" ;;
     *setup-git*)
+        cat "${GH_CONFIG_DIR:-$HOME/.config/gh}/hosts.yml" > /dev/null
         [ ! -e "$here/signals" ] || { kill -INT $(cat "$here/signals"); sleep 0.3; }
         exit ;;
     'auth token'*)
@@ -93,7 +113,7 @@ class GitHubTest(unittest.TestCase):
         shutil.copytree(ROOT / 'src/sandbox', self.program.parent, ignore=shutil.ignore_patterns('__pycache__'))
         module = self.program.parent / 'sandboxlib/github.py'
         module.write_text(module.read_text().replace("'https://api.github.com'", f"'http://127.0.0.1:{self.server.server_port}'")
-                          .replace('time.sleep(1)', 'pass'))
+                          .replace('time.sleep(1)', 'pass').replace('LIMIT = 120', 'LIMIT = 3'))
         for name, body in (('docker', DOCKER), ('gh', GH), ('xdg-open', '#!/bin/sh\n')):
             (self.root / name).write_text(body)
             (self.root / name).chmod(0o755)
@@ -136,7 +156,7 @@ class GitHubTest(unittest.TestCase):
         self.assertIn('one uses GitHub as owner, with the permissions gist, read:org, repo', said)
         self.assertIn(f'oauth_token: {A}\n', self.held('one'))
         hosts = self.home('one', '.config/gh/hosts.yml')
-        self.assertEqual((hosts.stat().st_mode & 0o777, [path.name for path in hosts.parent.iterdir()]), (0o600, ['hosts.yml']))
+        self.assertEqual((hosts.stat().st_mode & 0o777, sorted(path.name for path in hosts.parent.iterdir())), (0o600, ['.storing', 'hosts.yml']))
         calls = (self.root / 'gh-calls').read_text()
         self.assertIn('1 auth setup-git --hostname github.com', calls)
         self.assertNotIn('gho_', calls)
@@ -193,12 +213,57 @@ class GitHubTest(unittest.TestCase):
         self.assertNotIn('not finished', self.login('one', C))
         self.assertEqual((self.server.works, len(self.record()['held'][ONE]), len(self.record()['withdraw'])), ({B, C}, 1, 1))
 
-    def test_an_answer_of_docker_that_was_lost_does_not_end_the_login_the_factory_has(self):
+    def test_a_connection_to_docker_that_was_lost_does_not_end_the_login_the_factory_gets(self):
         self.login('one', A)
-        docker = self.root / 'docker'
-        docker.write_text(DOCKER.replace('.returncode)', ".returncode or 'mv -T' in args[-1])"))
+        (self.root / 'slow').touch()
+        (self.root / 'lost').touch()
         self.assertIn('one uses GitHub', self.login('one', B))
+        self.assertIn(B, self.held('one'))
         self.assertEqual(self.server.works, {B, C})
+
+    def test_a_lane_that_pauses_the_store_holds_nothing_up_for_ever(self):
+        self.login('one', A)
+        os.mkfifo(self.root / 'paused')
+        self.login('one', B, fails='docker exec took more than 3 seconds')
+        self.assertIn('has not finished', self.sandbox('list'))
+        self.assertEqual(self.server.works, {A, B, C})  # Nobody can tell yet which one it has.
+        (self.root / 'paused').write_text('')  # It goes on.
+        (self.root / 'paused').unlink()
+        with self.home('one', '.config/gh/.storing').open() as storing:
+            fcntl.flock(storing, fcntl.LOCK_EX)
+        self.assertIn(B, self.held('one'))
+        self.login('one', C)
+        self.assertEqual((self.server.works, len(self.record()['withdraw'])), ({A, C}, 1))
+
+    def test_a_login_for_a_factory_that_was_replaced_meanwhile_does_not_begin(self):
+        code = ('import sys; sys.path.insert(0, sys.argv[1]); from sandboxlib import github, host\n'
+                'try: github.login("one", sys.argv[2])\nexcept host.Refused as reason: print(reason)')
+        done = subprocess.run([sys.executable, '-c', code, self.program.parent, TWO], capture_output=True, text=True, env=self.environment)
+        self.assertIn('one is another factory now', done.stdout, done.stderr)
+        self.assertFalse((self.root / 'gh-calls').exists())
+
+    def test_ctrl_c_just_after_the_approval_completes_the_login(self):
+        gh = (self.root / 'gh').read_text()
+        (self.root / 'gh').write_text(gh.replace(
+            "> \"$GH_CONFIG_DIR/hosts.yml\"\n", "> \"$GH_CONFIG_DIR/hosts.yml\"\n[ \"$INSIDE\" ] || { kill -INT $PPID; sleep 0.3; }\n"))
+        self.login('one', A)
+        self.assertIn(A, self.held('one'))
+
+    def test_a_terminal_does_not_stop_the_second_reading(self):
+        self.login('one', A)
+        (self.root / 'gh-fails').touch()
+        (self.root / 'approves').write_text(f'{B}\n')
+        child, terminal = pty.fork()
+        if not child:
+            os.execve(self.program, [self.program, 'login', 'one', 'github'], self.environment)
+        shown = b''
+        with contextlib.suppress(OSError):  # Its end.
+            while data := os.read(terminal, 65536):
+                shown += data
+        os.close(terminal)
+        self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]), 1)
+        self.assertIn(b'one did not take the login', shown)
+        self.assertEqual(self.server.works, {A, C})
 
     def test_ctrl_c_while_it_is_stored_waits_for_the_end(self):
         self.login('one', A)
