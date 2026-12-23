@@ -57,6 +57,20 @@ class ReplacementProvenanceTest(QuestionFixture):
         self.assertEqual({key: kept[key] for key in self.provenance}, self.provenance)
 
 
+class ReplacementStartTest(QuestionFixture):
+    provenance = dict(base_revision='a' * 40)  # Of a delivery that started over (ADR-047).
+
+    def test_a_replacement_bound_to_an_answer_keeps_the_starting_commit(self):
+        self.exchange()
+        draft = self.dispatch(2, draft=True)
+        original = draft.read_text()
+        draft.write_text(original.replace('---\n', f"---\nbase_revision: {'b' * 40}\n", 1))
+        args = ('question', 'bind-answer', self.record, '1', '--dispatch-draft', draft)
+        self.cli(*args, status=1, violation='dispatch_identity')
+        draft.write_text(original)
+        self.assertEqual(handoff.metadata(Path(self.cli(*args)['dispatch']))['base_revision'], 'a' * 40)
+
+
 class FactoryQuestionTest(QuestionFixture):
     def test_original_digests_and_selected_answer_survive_handover(self):
         question, answer = self.exchange()

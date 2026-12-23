@@ -14,7 +14,7 @@ import urllib.error
 import urllib.request
 
 from . import claude_token, units
-from .host import SOURCE, Interrupted, Refused, alone, ask, factory_of, in_factory, record, run, state_folder
+from .host import AGENTS, SOURCE, Interrupted, Refused, alone, ask, factory_of, in_factory, record, run, state_folder
 from .ssh import reach
 
 GATEWAY, BROKER = '127.0.0.1:3038', '127.0.0.1:3039'  # In a factory, the first is the forward to the same address here.
@@ -52,13 +52,6 @@ MAPS = '''for factory in /factory/work/*/.software-factory/bin/factory /factory/
     if [ -x "$factory" ]; then "$factory" runtime models | jq -c 'if .ok then .data.omp // [] else null end'; fi
 done
 '''
-# Without a Herdr there is no pane, and so no lane. One that does not answer may have some.
-AGENTS = '''pgrep -u "$(id -u)" -x herdr > /dev/null
-case $? in
-    0) herdr agent list ;;
-    1) echo '{"result": {"agents": []}}' ;;
-    *) exit 1 ;;
-esac'''
 
 
 def _file(name, empty):

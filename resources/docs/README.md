@@ -20,6 +20,7 @@ Installed in `.software-factory/docs/`. Read the guide for your task, not all of
 | A ticket started on an earlier factory build | [After an upgrade](recovery/upgrades.md) |
 | A released owner's BLOCKED handoff left its ticket In Progress | [Reconcile a BLOCKED handoff left In Progress](recovery/upgrades.md#reconcile-a-blocked-handoff-left-in-progress) |
 | The planning checkout is gone but a delivery survives | [Orphaned deliveries](recovery/orphans.md) |
+| A ticket's earlier delivery is over, or was left behind in another checkout, and it starts again | [Start a ticket over](recovery/orphans.md#start-a-ticket-over) |
 | A review has not approved, or a reviewer seat needs recovery | [Reviews](ticket/reviews.md) |
 | A ticket is blocked, or a blocked ticket needs a replacement | [Ticket handoffs](factory/tickets.md) |
 | A command reported `archive_failed`: the operation already ran | [Durable coordination history](factory-records.md#durable-coordination-history) |

@@ -50,6 +50,8 @@ Keep the surviving checkout on a dedicated local planning branch before adoption
 
 If a prior planning checkout is gone but a linked delivery survives, **do not dispatch from Ready or fabricate a replacement**. Use [orphan recovery](../../../docs/recovery/orphans.md#orphan-recovery) in a surviving planning checkout of the same repository. After `schedule acquire`, use `recovery inspect`, `hold` and `preserve` for the old run and ticket. A hold is not retirement. Show the owner the snapshot, writer and effect findings. Require explicit decisions to retire the orphan and adopt the candidate in this new run. Never infer clearance from an empty ledger. If uncertain, retain the hold and ask. Adopt before preparing any assignment; use the normal journal and scheduling process, new branch and fresh worktree. Keep historical approvals, side effects and publication permissions out of the successor.
 
+If a ticket is held as left behind, or is `In Progress` or `Blocked` with nothing of its delivery here, resume it where it is if that is possible. Only when the owner says that delivery is over, [start the ticket over](../../../docs/recovery/orphans.md#start-a-ticket-over) with `ticket restart`. Never restore its note by hand.
+
 ## Plan and schedule
 
 Apply the lifecycle demonstrable-increment rule: confirm a Demo contract, exactly one delivery or verification-only checklist replay owner, approved target/effects and only necessary prerequisites. Compare sibling acceptance, existing implementation and ownership; do not duplicate implementations. A checklist collects integrated evidence through the shared verification-only path and waits for required delivery evidence. Do not reopen started scope to fit a new contract.

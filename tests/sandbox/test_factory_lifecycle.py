@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from support import ROOT
+from support.sandbox_docker import copy_run_reader
 
 PROGRAM = ROOT / 'src/sandbox/factory-sandbox'
 sys.path.insert(0, str(PROGRAM.parent))  # As when it runs.
@@ -168,6 +169,7 @@ class FactoryLifecycleTest(unittest.TestCase):
             shutil.copy(ROOT / name, self.root / name)
         shutil.copytree(ROOT / 'src/bin/factorylib/runtime', self.root / 'src/bin/factorylib/runtime',
                         ignore=shutil.ignore_patterns('__pycache__'))
+        copy_run_reader(self.root)
         self.program = self.root / 'src/sandbox/factory-sandbox'
         shutil.copytree(ROOT / 'src/sandbox/sandboxlib', self.library, ignore=shutil.ignore_patterns('__pycache__'))
         (self.library / 'logins.py').write_text(LOGINS)

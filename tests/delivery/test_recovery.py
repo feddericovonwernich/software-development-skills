@@ -123,6 +123,29 @@ class RecoveryTest(unittest.TestCase):
         self.cli('recovery', 'reauthorize', *self.decide, '--previous', renewed['digest'],
                  status=1, violation='launch_conflict')
 
+    def test_a_retired_orphan_whose_note_moved_on_starts_over_and_is_then_adopted(self):
+        ready = self.note.read_bytes()
+        commit = ('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qam', 'Note')
+        self.git('switch', '-qc', 'csv-recovery-plan')
+        self.note.write_bytes(ready.replace(b'status: Ready', b'status: In Progress'))
+        self.git(*commit)
+        restart = ('ticket', 'restart', 'demo', self.ticket, '--authorized-by', 'owner', '--reason', 'Its planning is gone')
+        self.preserve()
+        self.cli(*restart, *self.clear, status=1, violation='recovery_hold')  # Not retired yet.
+        self.cli('recovery', 'retire', *self.decide, *self.clear)
+        self.cli('recovery', 'adopt', *self.decide, status=1)
+        started = self.cli(*restart)
+        self.assertEqual(self.note.read_bytes(), ready)
+        self.git(*commit)
+        self.cli(*self.check, status=1, violation='ticket_not_eligible')  # Held until it is adopted.
+        adopted = self.cli('recovery', 'adopt', *self.decide)
+        self.assertEqual(self.cli(*restart), started)  # The same decision, until its first dispatch.
+        prepared = self.save(self.prepared, *self.prepare)
+        self.cli(*restart, status=1, violation='recovery_hold')
+        fields = metadata(Path(prepared['dispatch']))
+        self.assertEqual((fields['recovery'], fields['restart']), (adopted['digest'], started['restart']))
+        self.assertEqual(self.save(self.prepared, *self.prepare), prepared)
+
     def test_authorized_refresh_keeps_old_snapshot_and_needs_new_decision(self):
         old = self.preserve()
         self.candidate.write_text('final edit\n')

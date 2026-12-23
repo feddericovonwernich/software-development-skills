@@ -16,7 +16,7 @@ factory=./.software-factory/bin/factory
 "$factory" --root /absolute/path/to/implementation closure check /absolute/path/to/closure.json
 ```
 
-Use the planning workspace for vault checks and the exact implementation checkout for closure. The installer and updater copy the factory guides from `resources/docs/` into `.software-factory/docs/`; the [guide index](../resources/docs/README.md) says which one a task needs. Use `"$factory" ticket transition --help` for write options. Only perform writes under the workflow's separate authorization rules. `"$factory" permission check ACTION demo` says whether [the owner's permissions](operations.md#what-the-factory-may-do-without-asking) allow an action.
+Use the planning workspace for vault checks and the exact implementation checkout for closure. The installer and updater copy the factory guides from `resources/docs/` into `.software-factory/docs/`; the [guide index](../resources/docs/README.md) says which one a task needs. Use `"$factory" ticket transition --help` for write options. Only perform writes under the workflow's separate authorization rules. `"$factory" permission check ACTION demo` says whether [the owner's permissions](operations.md#what-the-factory-may-do-without-asking) allow an action. `"$factory" ticket restart` [starts a ticket over](../resources/docs/recovery/orphans.md#start-a-ticket-over) once you say that its earlier delivery is over.
 
 Commands return JSON with `ok`, `violations`, `judgment_required` and `data`. Exit 0 means structural success, 1 a failed check or operation, and 2 a usage error. Resolve violations and independently assess confirmation, evidence and review scope. A pass never grants approval or authorizes a transition, commit, push, PR or merge.
 

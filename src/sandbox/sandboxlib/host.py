@@ -15,6 +15,13 @@ UUID = re.compile(r'[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}')
 ATTEMPTS = 120
 # The terminal closing or a request to end must undo a creation too, as Ctrl-C does.
 INTERRUPTIONS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+# Without a Herdr there is no pane, and so no lane. One that does not answer may have some.
+AGENTS = '''pgrep -u "$(id -u)" -x herdr > /dev/null
+case $? in
+    0) herdr agent list ;;
+    1) echo '{"result": {"agents": []}}' ;;
+    *) exit 1 ;;
+esac'''
 
 
 class Refused(Exception):
@@ -39,6 +46,8 @@ def run(*command, input=None, errors='strict'):
         except Interrupted:
             # Let it clean up: while it issues keys, software-factory-langfuse has a container that holds them.
             child.terminate()
+            if child.stdin:
+                child.stdin.close()  # What it started may read on, and would wait for the rest.
             child.communicate()
             raise
     if child.returncode:

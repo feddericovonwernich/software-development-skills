@@ -11,8 +11,8 @@ from .._layout import RUNS
 from .._records import producer
 from ..core import Failure, component, result
 from ..delivery.ticket import (
-    STATEMENTS, next_restart_state, parse_pin, parse_recovery_event, read_brief, recovery_authorization, require_restarted,
-    restart_basis, restart_event_valid,
+    STATEMENTS, next_restart_state, parse_pin, parse_recovery_event, recovery_authorization, require_restarted,
+    restart_basis, restart_event_valid, run_tickets,
 )
 from ..planning import blocker_note_drift, read_note, ready_version, require_restartable
 from .intake import resolve
@@ -95,27 +95,6 @@ def _worktrees(root):
     return [Path(line[9:]) for line in listed if line.startswith('worktree ')]
 
 
-def _of_ticket(run, ticket):
-    """Whether a run's folder holds anything of a delivery of the ticket, in either layout (factory-run-layout)."""
-    if os.path.lexists(run / 'factory' / ticket):
-        return True
-    index = run / 'factory/factory-run.md'
-    if os.path.lexists(index):
-        from .journal import _open
-        journal = _open(index, dict(run=run.name), allow_legacy=True)
-        if journal is None and ticket in index.read_text() or journal and ticket in journal[2]:
-            return True
-    reservation, pin, brief = (run / name for name in ('factory-record', 'layout.json', 'ticket-run.md'))
-    if os.path.lexists(reservation) and Path(reservation.read_text().strip()).parent.name == ticket:
-        return True
-    if os.path.lexists(pin) and parse_pin(pin.read_bytes())['ticket'] == ticket:
-        return True
-    if not os.path.lexists(brief):
-        return False
-    raw = brief.read_bytes()
-    return read_brief(brief, raw=raw)[0].get('ticket') == ticket if raw.startswith(b'---') else ticket.encode() in raw
-
-
 def traces(root, ticket):
     """Every run of this repository with a dispatch, claim, pin, reservation, brief or archived record of the ticket."""
     found = []
@@ -123,7 +102,7 @@ def traces(root, ticket):
         for worktree in _worktrees(root):
             runs = worktree / RUNS
             for run in sorted(runs.iterdir()) if runs.is_dir() else ():
-                if run.is_dir() and _of_ticket(run, ticket):
+                if run.is_dir() and ticket in run_tickets(run, parse_pin):
                     found.append(f'run {run.name} in {worktree}')
         archive = _durable.store(root) / 'archive'
         for run in sorted(os.listdir(archive)) if archive.is_dir() else ():

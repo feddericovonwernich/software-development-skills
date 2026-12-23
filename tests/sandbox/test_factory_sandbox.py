@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from support import ROOT
+from support.sandbox_docker import copy_run_reader
 
 FACTORY = '0000000a-0000-4000-8000-00000000000a'
 # Docker with one container, whose files live in `volume`. `exec` runs the script there, and only by the container's id:
@@ -87,6 +88,7 @@ class FactorySandboxTest(unittest.TestCase):
         (self.root / 'src/sandbox').mkdir()
         (self.root / 'state/software-factory').mkdir(parents=True)
         shutil.copy(ROOT / 'src/sandbox/factory-sandbox', self.root / 'src/sandbox')
+        copy_run_reader(self.root)
         shutil.copytree(ROOT / 'src/sandbox/sandboxlib', self.root / 'src/sandbox/sandboxlib',
                         ignore=shutil.ignore_patterns('__pycache__'))
         host = self.root / 'src/sandbox/sandboxlib/host.py'

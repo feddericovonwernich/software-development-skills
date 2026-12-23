@@ -1,6 +1,6 @@
 # Orphaned deliveries
 
-For a coordinator whose planning checkout is gone while a delivery survives. The coordinator history it relies on is described in [durable coordination history](../factory-records.md#durable-coordination-history).
+For a coordinator whose planning checkout is gone while a delivery survives, or whose ticket [starts over](#start-a-ticket-over). The coordinator history it relies on is described in [durable coordination history](../factory-records.md#durable-coordination-history).
 
 ## Orphan recovery
 
@@ -33,3 +33,25 @@ Retirement closes the old attempt only, never the ticket. Scheduling stays block
 Use the normal journal, selection, assignment and launch path. The new dispatch binds the adoption and provides the preserved candidate for selective reuse, not its approvals. Use a new branch and linked worktree, re-establish the real predecessor, assess risk, verify each change and obtain fresh reviews and closure. Retain the old worktree and evidence unchanged through recovery.
 
 If the committed planning documents change after adoption but **before launch reservation**, recheck scope and obtain explicit renewed consent. In that same coordinator, use `factory recovery reauthorize TICKET --run OLD --snapshot SHA --previous CURRENT_DECISION_DIGEST --authorized-by OWNER --reason TEXT`. This appends the new ticket, intake and project digests without rewriting the adoption. It cannot replace a launch or approve stale instructions: if existing dispatch instructions no longer apply, stop for reconciliation.
+
+## Start a ticket over
+
+A ticket whose earlier delivery is over, and whose note is not `Ready` or is held as left behind, starts again from its last `Ready` version. **Judge first whether to resume instead**: work that can still go on in its own run is resumed (`start-software-factory --resume-run`), replaced or escalated, never started over. Only the owner says that a delivery is over.
+
+| What is left of the earlier delivery | What the command needs |
+|---|---|
+| Its checkout, with the planning checkout gone | [orphan recovery](#orphan-recovery) up to `recovery retire` |
+| It was left behind where this project was brought from (`recovery status TICKET` shows `restart` as `left`), or nothing of it is here | `--writers-inactive --effects-cleared`: the owner states both for the other place, which the command cannot see |
+| Anything else | It refuses and names what is here. Its planning checkout still exists, so resume that run or ask the owner |
+
+As the scheduling owner, on the planning branch, with the note committed as it is:
+
+```sh
+factory ticket restart SLUG TICKET --authorized-by OWNER --reason TEXT --writers-inactive --effects-cleared
+```
+
+1. `replaced` names each section that differs from the version that came back. A change of scope went away with it: ask the owner whether it returns, and edit the note before you commit it.
+2. Commit the note. For an orphan, run `recovery adopt` now.
+3. Prepare the ticket as usual. The permission to start it is asked as for any new ticket. Give a **new branch name**: one that exists here or on the remote is refused. BASE is the name of the shared branch, and `--base-revision COMMIT` a commit of it to start from, by default its tip. A base that holds the earlier delivery's last commit is refused. If the shared branch rightly holds that work but was not pushed, push it first. Settle each doubt that the command returns with the owner before you launch.
+
+The first dispatch uses the restart up. From there on everything is as in any delivery: an interrupted preparation is repeated, a reservation never is, and a blocked attempt gets a replacement, which keeps the same starting commit. A restart that was cut holds the ticket until the same command is repeated in the same checkout and on the same branch.

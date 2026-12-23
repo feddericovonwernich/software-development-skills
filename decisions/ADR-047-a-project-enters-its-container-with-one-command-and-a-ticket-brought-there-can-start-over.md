@@ -55,7 +55,7 @@ An unresolved recovery or external effect, and a record that cannot be read or s
 1. The branches and tags must be exactly the commits that were listed, or it stops: something moved meanwhile.
 2. `origin` is set when its address is HTTPS, or SSH to GitHub, which becomes HTTPS because the factory's login works there. A user, password or query in it is dropped. Any other address is named and not set. Then the factory fetches, and says which branches the remote really lacks and which is its default branch, so that no run plans on it. If that fails the project is still whole, because the bundle holds every branch, and what is not known is said.
 3. The branch that was checked out is checked out, and the run folder must be ignored.
-4. All this happens beside the final place, and one rename that never replaces anything publishes it. An existing folder of that name is refused. An interrupted run leaves nothing with the project's name, and a repeat starts clean.
+4. All this happens beside the final place, and one rename that never replaces anything publishes it. An existing folder of that name is refused. An interruption leaves nothing with the project's name, and a repeat starts clean; one that comes during the rename lets it finish. A step in the container goes on after an interruption here, so each step waits for the one before it.
 5. **Then, as a step of its own at the final path,** the declared manager installs the dependencies from its lock file (`pnpm install --frozen-lockfile`, `npm ci`). If it fails or is cut, the command fails, says that the project is there without its dependencies, and prints the command that repeats the step.
 
 ### 2. `factory-sandbox image --project PATH`
