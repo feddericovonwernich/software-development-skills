@@ -405,8 +405,9 @@ def objective_decision(attempts, state, *, holds, current_children, current_part
                 # A new authorized round can correct a rejected integration on the same pin.
                 start = 0
                 if reset:
-                    start = next(i + 1 for i, a in enumerate(attempts) if
-                                 (a['assignment'], a['attempt']) == (reset['assignment'], reset['attempt']))
+                    # A reset of another decision's producer on a shared budget names none of these attempts (ADR-048).
+                    start = next((i + 1 for i, a in enumerate(attempts) if
+                                  (a['assignment'], a['attempt']) == (reset['assignment'], reset['attempt'])), 0)
                 used = any(a.get('rejected_by') and a.get('approved_tests') == latest.get('approved_tests')
                            for a in attempts[start:])
                 if not used:
@@ -440,7 +441,7 @@ def objective_decision(attempts, state, *, holds, current_children, current_part
             or state['exhausted'] and 'continue' in actions and not decision.get('progress_from')):
         raise Failure('objective_inconsistent', 'Recovery must allow a verified next action or a supported escalation')
     decision['dispatches'] = not repairs and set(actions) <= DISPATCHES
-    decision['resetAvailable'] = actions == ['exhausted'] and latest['gate'] in ('code', 'final') and renewable()
+    decision['resetAvailable'] = actions == ['exhausted'] and renewable()
     if decision['resetAvailable']:
         decision['resetAction'] = 'request_reset'
     elif resumed and actions not in (['reconcile'], ['settle']):

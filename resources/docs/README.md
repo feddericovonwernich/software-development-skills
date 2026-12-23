@@ -16,7 +16,7 @@ Installed in `.software-factory/docs/`. Read the guide for your task, not all of
 |---|---|
 | A writer stopped, vanished or may still be running; retiring or settling an attempt | [Writers and attempts](recovery/writers.md) |
 | Who may retire a writer | [Retirement authority](recovery/writers.md#retirement-authority) |
-| An implementation objective is exhausted and needs another round | [Renew an exhausted objective](recovery/budget.md) |
+| An objective is exhausted and needs another round | [Renew an exhausted objective](recovery/budget.md) |
 | A ticket started on an earlier factory build | [After an upgrade](recovery/upgrades.md) |
 | A released owner's BLOCKED handoff left its ticket In Progress | [Reconcile a BLOCKED handoff left In Progress](recovery/upgrades.md#reconcile-a-blocked-handoff-left-in-progress) |
 | The planning checkout is gone but a delivery survives | [Orphaned deliveries](recovery/orphans.md) |
