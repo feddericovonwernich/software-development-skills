@@ -244,7 +244,13 @@ class PublishTest(PublishingFixture):
         self.set_github(during=dict(request='check-runs', run=[sys.executable, '-c', write, str(self.hub / 'github.json'), 'The owner adds this.']))
         self.publish('pull-request')
         self.assertEqual(self.github()['pulls'][0]['body'].strip(), 'The owner adds this.')
-        self.set_pull(1, body='<!-- factory: decisions -->\n- Old\nThe owner adds this.')
+        change = 'import json,sys;p=sys.argv[1];s=json.load(open(p));s["pulls"][0][sys.argv[2]]=sys.argv[3];json.dump(s,open(p,"w"))'
+        for field, value in (('base', 'staging'), ('state', 'closed')):
+            self.set_pull(1, body=stale, base='main', state='open')
+            self.set_github(during=dict(request='check-runs', run=[sys.executable, '-c', change, str(self.hub / 'github.json'), field, value]))
+            self.publish('pull-request', status=1, violation='pull_request_conflict')
+            self.assertEqual(self.github()['pulls'][0]['body'], stale)
+        self.set_pull(1, body='<!-- factory: decisions -->\n- Old\nThe owner adds this.', base='main', state='open')
         self.assertEqual(self.problems('pull-request'), ['pull_request_text'])
         self.publish('pull-request', status=1, violation='pull_request_text')
         self.assertIn('The owner adds this.', self.github()['pulls'][0]['body'])

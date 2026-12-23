@@ -138,9 +138,11 @@ def pull_request(args):
     if pull:
         _require_publisher(case)
         with _fence(case, 'pull-request'):
-            # Read again: somebody may have written there while the checks were read.
-            now = runtime.pull_facts(case.root, where, pull['number'])
-            runtime.edit_pull_request(case.root, where, pull['number'], listing(now))
+            # Read again: somebody may have written there, moved it or closed it while the checks were read.
+            now = existing()
+            if now is None or now['merged'] or now['number'] != pull['number']:
+                raise Failure('pull_request_conflict', f"Pull request #{pull['number']} is no longer open; run this command again")
+            runtime.edit_pull_request(case.root, where, now['number'], listing(now))
         return result(dict(found, decisions_listed=True))
     if not args.title or not args.body:
         raise Failure('usage', 'Give --title and --body to open the pull request')
@@ -241,7 +243,7 @@ def _intake(case):
     now = _permissions.source_intake(case.planning, _permissions.project_of(case.opened), case.opened['ticket'])
     if {key: now[key] for key in ('id', 'sha256')} != named[0]:
         return [problem('intake_changed', f"The intake {now['id']} changed after this ticket started, so the delivery does not cover it")]
-    if not _permissions.on_planning_base(case.planning, now['path']):
+    if not _permissions.on_planning_base(case.planning, now):
         return [problem('intake_not_on_base', f"The intake {now['id']} is not on the planning base with this text; the owner first "
                                               'merges the pull request that carries it, which the coordinator opens if there is none')]
     return []

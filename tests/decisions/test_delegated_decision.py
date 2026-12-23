@@ -1,4 +1,5 @@
 """May a decision the factory took stand, and may the ticket close on it? TicketDelivery's and Planning's rules (ADR-045)."""
+import re
 import sys
 import unittest
 
@@ -76,6 +77,11 @@ class DelegatedDecisionTest(unittest.TestCase):
                 self.assertIn(gap, found)
         template = ROOT / 'resources/skills/software-development/project-architecture-design/references/templates/adr.template.md'
         self.assertEqual(len(adr_gaps(template.read_text())), 6)  # Its own text counts for nothing.
+        # The format that the vault's guide suggests: refused as it comes, and accepted once somebody fills it in.
+        guide = (ROOT / 'resources/obsidian-vault/docs/PROJECT-DOCS-GUIDE.md').read_text()
+        suggested = guide.partition('```markdown\n# ADR-001')[2].partition('```')[0]
+        self.assertEqual(len(adr_gaps(suggested)), 5)
+        self.assertEqual(adr_gaps(re.sub(r'<([^>]+)>', r'Here: \1', suggested)), [])
 
 
 if __name__ == '__main__':

@@ -10,7 +10,8 @@ from support.cli import FACTORY
 from support.permissions import PermissionsFixture
 
 sys.path.insert(0, str(FACTORY.parent))
-from factorylib.cli import assignment, execution
+from factorylib.cli import _permissions, assignment, execution
+from factorylib.core import Failure
 
 
 class LaunchFenceTest(PermissionsFixture):
@@ -20,6 +21,12 @@ class LaunchFenceTest(PermissionsFixture):
         self.reserve = ('assignment', 'reserve-ticket', self.factory, self.run_id, self.ticket, '--attempt', '1',
                         '--digest', self.prepared_ticket['sha256'])
         self.intake = self.root / 'obsidian-vault/tickets-system/demo/intakes/DEM-R-001-run-summary.md'
+
+    def launch_here(self):
+        """Reserve the launch in this process."""
+        return assignment.reserve_ticket(SimpleNamespace(root=self.root, factory_run=str(self.factory), run=self.run_id,
+                                                         ticket=self.ticket, attempt=1, digest=self.prepared_ticket['sha256'],
+                                                         worktree=None, launch=True))
 
     def test_no_withdrawal_can_enter_between_the_answer_and_the_launch(self):
         ledger = self.root / '.git/software-factory/v1/permissions/demo'
@@ -35,9 +42,32 @@ class LaunchFenceTest(PermissionsFixture):
                 os.close(fd)
             return reserve(*args)
         with patch.object(execution, 'reserve', reserving):
-            assignment.reserve_ticket(SimpleNamespace(root=self.root, factory_run=str(self.factory), run=self.run_id, ticket=self.ticket,
-                                                      attempt=1, digest=self.prepared_ticket['sha256'], worktree=None, launch=True))
+            self.launch_here()
         self.assertEqual(held, [True])
+
+    def test_an_intake_that_changes_while_the_permission_is_asked_stops_the_launch(self):
+        original, pinned = self.intake.read_text(), _permissions.pinned
+
+        def meanwhile(*args):
+            found = pinned(*args)
+            self.intake.write_text(original + '\nMore scope.\n')
+            return found
+        with patch.object(_permissions, 'pinned', meanwhile), self.assertRaises(Failure) as caught:
+            self.launch_here()
+        self.assertEqual(caught.exception.code, 'intake_changed')
+        self.assertFalse(os.path.lexists(self.pinned['dispatch'] + '.launch.json'))
+        self.intake.write_text(original)
+        self.cli(*self.reserve)
+
+    def test_a_launch_waits_only_so_long_for_another_command(self):
+        fd = os.open(self.root / '.git/software-factory/v1/permissions/demo', os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        with patch.object(_permissions, 'FENCE_WAIT', 0), self.assertRaises(Failure) as caught:
+            self.launch_here()
+        self.assertEqual(caught.exception.code, 'busy')
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        self.launch_here()
 
     def test_a_withdrawal_after_the_preparation_stops_the_launch_until_a_new_grant(self):
         self.withdraw('next-ticket', ticket=self.ticket)

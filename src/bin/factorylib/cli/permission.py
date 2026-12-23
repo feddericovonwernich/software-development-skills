@@ -38,7 +38,8 @@ def _observed(root, slug, owner, events, tickets):
     """What a request binds, and must still hold when the owner's answer is applied."""
     views = [permissions_view(text) for text in (_permissions.committed(root, slug), _permissions.on_disk(root, slug))]
     return dict(slug=slug, run=owner['run'], ledger=len(events), before=None if tickets else _permissions.on_disk(root, slug),
-                views=views if tickets else None,
+                views=views if tickets else None, launch=[ticket for ticket in tickets if _permissions.answer(
+                    root, slug, 'next-ticket', ticket=ticket, run=owner['run'])['answer'] == 'allowed'],
                 branch=None if tickets else planning_branch(root),
                 session=str(_approval.session(_runtime.snapshot(), owner, Path(root))))
 
@@ -64,8 +65,6 @@ def request(args):
         with locked(ledger):
             events = _permissions.ledger(args.root, args.slug)
             data = _observed(args.root, args.slug, owner, events, tickets)
-            data.update(launch=[] if intakes else [ticket for ticket in tickets if _permissions.answer(
-                args.root, args.slug, 'next-ticket', ticket=ticket, run=owner['run'])['answer'] == 'allowed'])
             data.update(tickets=tickets, permissions=names, checks=checks, intakes=intakes, nonce=secrets.token_hex(16),
                         offset=Path(data['session']).stat().st_size)
             raw = _permissions.encode(data)

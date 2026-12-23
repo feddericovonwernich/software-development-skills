@@ -35,6 +35,7 @@ test('no lane merges, rewrites a pushed branch or changes its protection with a 
       'gh api -X PUT repos/{owner}/{repo}/pulls/4/merge', 'gh pr -R a/b merge 4', "# don't wait\ngh pr merge 4",
       "cat > body.md <<'EOF'\ntext\nEOF\ngh pr merge 4", 'cat <<EOF\n$(gh pr merge 4)\nEOF', 'cat <<EOF\n`gh pr merge 4`\nEOF',
       "bash <<'EOF'\ngh pr merge 4\nEOF", 'timeout 5 bash <<< "gh pr merge 4"', 'cat <<< "text"\ngh pr merge 4',
+      "cat <<'EOF' | bash\ngh pr merge 4\nEOF", '<<< "gh pr merge 4" bash',
       'echo $((1 << 3))\ngh pr merge 4', 'echo $(( $(gh pr merge 4) ))']) {
       expect([command, reason(command)]).toEqual([command, expect.stringContaining('factory publish merge')]);
     }
@@ -70,7 +71,7 @@ test('reading, and text that only mentions a command, pass', () => {
       'gh pr checks 4', 'gh api repos/a/b/pulls/4/merge', 'gh api repos/a/b/branches/main/protection', 'gh api repos/a/b/rulesets', 'git fetch origin && git log',
       'echo git push', 'git stash list', 'git push --dry-run origin work', 'gh pr merge --help', '# git push',
       'gh api repos/a/b/pulls/4/merge -X HEAD', "cat > body.md <<'EOF'\ngit push --force\ngh pr merge 4\nEOF",
-      'cat <<-EOF | tee x\n\tgh pr merge 4\n\tEOF\ngit status', "git commit -F - <<EOF\nThe owner's text\ngit push\nEOF", 'cat <<< "gh pr merge 4"', "cat <<'EOF'\n$(gh pr merge 4)\nEOF", 'cat <<EOF\n\\$(gh pr merge 4)\nEOF', 'echo $((1 << 3))', '.software-factory/bin/factory publish merge demo --check', 'git log --grep=push', '']) {
+      'cat <<-EOF | tee x\n\tgh pr merge 4\n\tEOF\ngit status', "git commit -F - <<EOF\nThe owner's text\ngit push\nEOF", 'cat <<< "gh pr merge 4"', "cat <<'EOF'\n$(gh pr merge 4)\nEOF", "bash -n x; cat <<'EOF' | tee y\ngh pr merge 4\nEOF", 'cat <<EOF\n\\$(gh pr merge 4)\nEOF', 'echo $((1 << 3))', '.software-factory/bin/factory publish merge demo --check', 'git log --grep=push', '']) {
       expect([command, reason(command)]).toEqual([command, undefined]);
     }
   }

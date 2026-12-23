@@ -2,10 +2,15 @@
 import json
 import os
 from pathlib import Path
+import sys
 from unittest.mock import patch
 
+from support.cli import FACTORY
 from support.github import GitHubFixture
 from support.permissions import CHECK, PermissionsFixture
+
+sys.path.insert(0, str(FACTORY.parent))
+from factorylib.cli import _permissions
 
 
 class PermissionTest(GitHubFixture, PermissionsFixture):
@@ -163,6 +168,21 @@ class PermissionTest(GitHubFixture, PermissionsFixture):
         self.assertEqual(self.verdict('next-ticket', ticket=self.ticket), 'ask')  # On the base, but not what the grant names.
         self.grant('next-ticket')
         self.assertEqual(self.allowed('next-ticket', ticket=self.ticket)['scope'], 'project')
+        # The text that counts is the one that was read, also when the file changes during the fetch.
+        seen = _permissions.source_intake(self.root, 'demo', self.ticket)
+        self.assertTrue(_permissions.on_planning_base(self.root, seen))
+        self.assertFalse(_permissions.on_planning_base(self.root, dict(seen, sha256='0' * 64)))
+
+    def test_a_form_that_shows_an_earlier_grant_holds_only_while_that_grant_does(self):
+        intake = self.root / 'obsidian-vault/tickets-system/demo/intakes/DEM-R-001-run-summary.md'
+        original = intake.read_text()
+        request = self.request('commit', tickets=[self.ticket])
+        self.assertIn('Without asking: next-ticket', request['form'])
+        self.reply(request['form'])
+        intake.write_text(original + '\nMore scope.\n')
+        self.apply(request, status=1, violation='permission_stale')
+        intake.write_text(original)
+        self.apply(request)
 
     def test_a_tickets_lane_names_its_delivery_and_not_the_project(self):
         self.grant('push')

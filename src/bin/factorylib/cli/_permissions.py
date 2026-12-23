@@ -128,7 +128,7 @@ def answer(root, slug, action, *, ticket=None, run=None):
         seen = source_intake(root, slug, ticket)
         project = permission_answer(action, without_ticket_grant(state, ticket, action), *views, ticket=ticket, run=run)
         found = start_answer(found, project, (grant.get('intake') or {}).get('sha256'),
-                             dict(seen, on_base=lambda: on_planning_base(root, seen['path'])))
+                             dict(seen, on_base=lambda: on_planning_base(root, seen)))
     return found
 
 
@@ -145,16 +145,16 @@ def source_intake(root, slug, ticket):
                 sha256=hashlib.sha256(raw).hexdigest())
 
 
-def on_planning_base(root, path):
-    """Whether the default branch of the planning repository, read from its remote now, holds this file as it is here.
+def on_planning_base(root, intake):
+    """Whether the default branch of the planning repository, read from its remote now, holds this intake as it was read.
 
-    A remote that cannot be read proves nothing, so it does not.
+    The file is not read again: it can change during the fetch. A remote that cannot be read proves nothing, so it does not.
     """
-    relative = path.relative_to(root).as_posix()
+    relative = intake['path'].relative_to(root).as_posix()
     try:
         base = runtime.fetch_branch(root, runtime.remote_default(root))
         held = runtime.git(root, 'rev-parse', '--verify', '--quiet', f'{base}:{relative}', check=False).stdout.strip()
-        return bool(held) and held == runtime.git(root, 'hash-object', '--no-filters', '--', relative).stdout.strip()
+        return bool(held) and hashlib.sha256(runtime.blob(root, held)).hexdigest() == intake['sha256']
     except Failure:
         return False
 
@@ -175,6 +175,9 @@ def project_of(opened):
     return Path(planning['path']).parent.parent.name
 
 
+FENCE_WAIT = 20  # Seconds. Another command's push can hold the ledger for long, and a launch waits a minute at most.
+
+
 @contextmanager
 def fence(root, slug, ask):
     """Hold the ledger during one effect, after asking again: a withdrawal counts before the effect or waits for it."""
@@ -183,7 +186,7 @@ def fence(root, slug, ask):
     if folder is None or not folder.is_dir():
         yield require(ask())  # Nothing was ever granted here, so this refuses.
         return
-    with locked(folder):
+    with locked(folder, wait=FENCE_WAIT):
         yield require(ask())
 
 

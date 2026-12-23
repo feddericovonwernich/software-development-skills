@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import time
 
 import yaml
 
@@ -24,10 +25,19 @@ from ..delivery.ticket import read_brief, require_reviewed_decisions, require_re
 
 
 @contextmanager
-def locked(directory):
+def locked(directory, wait=None):
+    """Hold a directory's lock, waiting for as long as it takes, or for so many seconds."""
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        limit = None if wait is None else time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | (0 if limit is None else fcntl.LOCK_NB))
+                break
+            except BlockingIOError:
+                if time.monotonic() >= limit:
+                    raise Failure('busy', f'Another factory command holds {directory}; run this again when it ends') from None
+                time.sleep(0.2)
         with validation_pass():
             yield
     finally:

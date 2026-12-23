@@ -59,7 +59,9 @@ export function commands(text: string): string[][] {
           i = next < 0 ? text.length : next;
         }
         if (!document.quoted) nested.push(...substitutions(lines.join('\n')));
-        if (SHELLS.includes(name(launched(document.reader)[0]))) nested.push(lines.join('\n'));
+        // The command that opens it can also hand it on: cat <<EOF | bash.
+        const rest = found.slice(found.indexOf(document.reader));
+        if (rest.some(words => SHELLS.includes(name(launched(words)[0])))) nested.push(lines.join('\n'));
       }
     } else if (/[;&|()`]/.test(char)) endCommand();
     else if (/\s/.test(char)) endWord();
@@ -121,7 +123,8 @@ function launched(words: string[]): string[] {
 }
 
 function unwrapped(words: string[]): string[][] {
-  const rest = launched(words);
+  // A here-string may stand before its command.
+  const rest = launched(words[0] === '<<<' ? [...words.slice(2), ...words.slice(0, 2)] : words);
   const script = SHELLS.includes(name(rest[0])) ? rest.findIndex(word => /^-\w*c$|^<<<$/.test(word)) : -1;
   return script > 0 && rest[script + 1] ? commands(rest[script + 1]!) : [rest];
 }

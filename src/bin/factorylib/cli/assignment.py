@@ -186,7 +186,7 @@ def reserve_ticket(args):
     from .journal import _check_launch
     from .recovery import require_access
 
-    ticket, fence = inspect_ticket(args), nullcontext()
+    ticket, fence, same_intake = inspect_ticket(args), nullcontext(), lambda: None
     planning = Path(ticket['planning_root'])
     with schedule._ownership(planning) as (owner, _, _):
         checked = _inspect_ticket(args, locked_owner=owner)
@@ -206,16 +206,19 @@ def reserve_ticket(args):
             worktree = opened['worktree']
         elif not require_access(planning, ticket['ticket'], ticket['run']):
             slug = _permissions.project_of(ticket)
-            # First the text: a form for another one would not let this dispatch go on.
             named = read_ticket_dispatch(Path(ticket['dispatch']))[0].get('intake')
-            now = named and _permissions.source_intake(planning, slug, ticket['ticket'])
-            if named and {key: now[key] for key in named} != named:
-                raise Failure('intake_changed', f"The intake {named['id']} changed since this ticket was prepared. Put back the text "
-                                                'the dispatch names, and let the change be a later ticket')
+
+            def same_intake():
+                now = named and _permissions.source_intake(planning, slug, ticket['ticket'])
+                if named and {key: now[key] for key in named} != named:
+                    raise Failure('intake_changed', f"The intake {named['id']} changed since this ticket was prepared. Put back the "
+                                                    'text the dispatch names, and let the change be a later ticket')
+            same_intake()  # First the text: a form for another one would not let this dispatch go on.
             # The owner may have taken it back since the preparation; a new grant lets this same dispatch go on.
             fence = _permissions.fence(planning, slug, lambda: _permissions.pinned(ticket, 'next-ticket'))
         claim = ticket_claim(ticket, ticket['orchestrator'], args.digest)
         with fence:
+            same_intake()  # The answer can take a while, and is about the text it read.
             ticket.update(execution.reserve(claim, args.digest, worktree))
     return ticket
 
