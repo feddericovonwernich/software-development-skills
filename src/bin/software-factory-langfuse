@@ -101,15 +101,18 @@ public=pk-lf-$(random); secret=sk-lf-$(random)
 once=software-factory-langfuse-issue
 # Its configuration holds the new keys, so it must not outlive this program, and nobody gets the keys if it does.
 drop() {
-  local left once_here=(docker ps --all --quiet --filter "name=^/$once\$" --filter label=com.docker.compose.oneoff=True)
+  trap '' HUP INT TERM  # A closed terminal signals more than once, and Docker's client inherits this.
+  local left once_here=(docker ps --all --quiet --filter "name=^/$once\$" --filter label=com.docker.compose.oneoff=True
+    --filter label=com.docker.compose.project=software-factory-langfuse)
   left=$("${once_here[@]}") && [[ -z $left ]] && return
   [[ -z $left ]] || docker rm --force "$left" >/dev/null 2>&1 || true
   left=$("${once_here[@]}") && [[ -z $left ]] && return
   printf 'software-factory-langfuse: container %s may still hold the keys of a project; remove it with: docker rm --force %s\n' "$once" "$once" >&2
   return 1
 }
-drop || exit 1
+(drop) || exit 1
 trap drop EXIT
+trap 'exit 1' HUP INT TERM  # Once the running command ends, so that a container it was making is there to remove.
 LANGFUSE_INIT_PROJECT_ID=$2 LANGFUSE_INIT_PROJECT_NAME=$3 LANGFUSE_INIT_PROJECT_PUBLIC_KEY=$public LANGFUSE_INIT_PROJECT_SECRET_KEY=$secret \
   compose run --detach --no-deps --name "$once" langfuse-web >/dev/null || fail 'Could not run the initialization of Langfuse'
 created=

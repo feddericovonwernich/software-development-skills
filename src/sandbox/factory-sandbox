@@ -306,14 +306,17 @@ def discard(label):
             run('docker', 'network', 'disconnect', '--force', found, container)
         run('docker', 'network', 'rm', found)
 
+    def attempt(does, *given):
+        try:
+            return does(*given)
+        except Refused as reason:
+            print(f'factory-sandbox: something of the attempt remains, with the label {label}: {reason}', file=sys.stderr)
+            return ''
+
     for listed, remove in ((('ps', '--all'), lambda found: run('docker', 'rm', '--force', found)),
                            (('network', 'ls'), network), (('volume', 'ls'), lambda found: run('docker', 'volume', 'rm', found))):
-        try:
-            for found in run('docker', *listed, '--quiet', '--filter', f'label={label}').split():
-                remove(found)
-        except Refused as reason:
-            print(f'factory-sandbox: see `docker {" ".join(listed)} --filter label={label}` for what remains of the attempt: '
-                  f'{reason}', file=sys.stderr)
+        for found in attempt(run, 'docker', *listed, '--quiet', '--filter', f'label={label}').split():
+            attempt(remove, found)
 
 
 def create(name, own_image, memory, cpus):

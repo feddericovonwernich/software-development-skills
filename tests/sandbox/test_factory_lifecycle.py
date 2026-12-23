@@ -89,6 +89,9 @@ elif args[:2] == ['network', 'inspect']:
     found = state['network'][args[2]]
     print(json.dumps([dict(Labels=dict([found['label'].split('=')]), Containers=dict.fromkeys(found['joined'], {{}}))]))
 elif args[:2] == ['container', 'inspect']:
+    if state.pop('interrupts-inspect', False):
+        save()
+        os.kill(os.getppid(), 15)
     found = state['container'][args[2]]
     print(json.dumps([dict(
         Id=args[2], Name='/' + args[2], Config=dict(Env=found['env'], Image=found['image']),
@@ -154,7 +157,7 @@ class FactoryLifecycleTest(unittest.TestCase):
         if fails:
             self.assertIn(fails, done.stderr)
             self.assertNotIn('Traceback', done.stderr)
-        return done.stdout
+        return done.stderr if fails else done.stdout
 
     def test_a_new_factory_has_its_own_network_volumes_and_port_and_only_the_host_reaches_it(self):
         self.sandbox('create', 'one')
@@ -204,14 +207,20 @@ class FactoryLifecycleTest(unittest.TestCase):
                 self.docker(ready=True, fails=[])
                 self.assertEqual({kind: self.docker()[kind] for kind in before}, before)
 
-    def test_what_cannot_be_removed_is_named_and_the_rest_goes(self):
-        for broken in ('network rm', 'network ls --quiet'):
+    def test_what_cannot_be_removed_is_told_and_the_rest_goes(self):
+        for broken, left in (('network rm', (['two'], [])), ('network ls --quiet', (['two'], [])), ('volume rm two', ([], ['two']))):
             with self.subTest(broken):
-                self.docker(ready=False, fails=[broken], network={})
-                self.sandbox('create', 'two', fails='two did not start: factory-start: no luck')
-                self.sandbox('create', 'three', fails='docker network ls --filter label=software-factory.factory=')
+                self.docker(ready=False, fails=[broken], network={}, volume={})
+                said = self.sandbox('create', 'two', fails='two did not start: factory-start: no luck')
+                self.assertIn('remains, with the label software-factory.factory=', said)
                 state = self.docker()
-                self.assertEqual((state['container'], sorted(state['network']), state['volume']), ({}, ['three', 'two'], {}))
+                self.assertEqual((state['container'], list(state['network']), list(state['volume'])), ({}, *left))
+
+    def test_an_interruption_while_factories_are_found_is_not_taken_for_one_that_ended(self):
+        self.sandbox('create', 'one')
+        self.docker(**{'interrupts-inspect': True})
+        self.sandbox('create', 'two', fails='interrupted')
+        self.assertEqual(list(self.docker()['container']), ['one'])
 
     def test_an_interrupted_attempt_leaves_nothing(self):
         for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
@@ -324,6 +333,8 @@ class FactoryLifecycleTest(unittest.TestCase):
         self.sandbox('attach', 'one')
         key = self.root / 'state/software-factory/sandbox-key'
         public = key.with_suffix('.pub').read_text()
+        key.with_suffix('.pub').unlink()
+        self.sandbox('attach', 'one')
         self.assertEqual(self.docker()['authorized'], public)
         self.assertEqual((key.stat().st_mode & 0o777, key.parent.stat().st_mode & 0o777), (0o600, 0o700))
         home = self.root / 'home'

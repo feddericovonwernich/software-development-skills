@@ -16,7 +16,7 @@ from support import ROOT
 
 # Docker with a Langfuse whose initialization creates the keys of the web service's environment after `delay` questions.
 DOCKER = f'''#!{sys.executable}
-import json, os, pathlib, re, sys
+import json, os, pathlib, re, signal, sys
 path = pathlib.Path(__file__).with_name('docker.json')
 state = json.loads(path.read_text())
 args = sys.argv[1:]
@@ -34,6 +34,9 @@ if args[0] == 'compose' and 'version' not in args:
         if 'run' in args:
             state['once'] = not state.get('broken')
             state['holds'] = 'once-id'
+            if state.get('hangup'):
+                signal.signal(signal.SIGHUP, signal.SIG_IGN)
+                os.killpg(0, signal.SIGHUP)
             state['database'] = values['POSTGRES_PASSWORD']
             state['issued'] = ' '.join(values[f'LANGFUSE_INIT_PROJECT_{{kind}}_KEY'] for kind in ('PUBLIC', 'SECRET'))
     elif 'psql' in args:
@@ -54,9 +57,11 @@ elif args[:2] == ['network', 'connect']:
 elif args[0] == 'logs':
     out = 'initialization failed with ' + state['issued'] + ' at ' + state['database']
 elif args[0] == 'ps':
-    ours = 'label=com.docker.compose.oneoff=True' in args
+    ours = {{'label=com.docker.compose.oneoff=True', 'label=com.docker.compose.project=software-factory-langfuse'}} <= set(args)
     out = state.get('holds', '') if ours else state.get('occupied', '')
 elif args[:2] == ['rm', '--force'] and not state.get('stuck'):
+    if state.get('hangup'):
+        os.killpg(0, signal.SIGHUP)
     state['holds'] = ''
 elif args[0] == 'inspect' and args[-1] == 'web':
     out = ' '.join(state['attached'])
@@ -188,6 +193,12 @@ class LangfuseTest(unittest.TestCase):
     def test_no_keys_are_given_out_while_a_container_still_holds_them(self):
         self.docker(stuck=True)
         self.assertEqual(self.run_program('issue', 'factory-x', 'Factory X', fails='docker rm --force software-factory-langfuse-issue'), '')
+
+    def test_a_terminal_that_closes_while_keys_are_issued_leaves_no_container_that_holds_them(self):
+        self.docker(hangup=True)
+        done = subprocess.run([ROOT / 'src/bin/software-factory-langfuse', 'issue', 'factory-x', 'Factory X'],
+                              capture_output=True, text=True, timeout=30, env=self.environment(), start_new_session=True)
+        self.assertEqual((done.returncode, done.stdout, self.docker()['holds']), (1, '', ''))
 
     def test_a_container_of_somebody_else_with_the_name_stays(self):
         self.docker(occupied='theirs')
