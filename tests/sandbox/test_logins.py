@@ -360,7 +360,7 @@ class LoginsTest(unittest.TestCase):
         held = self.home('one', '.config/software-factory/claude.token')
         first, day = held.read_text().split()
         self.assertEqual((held.stat().st_mode & 0o777, len(day)), (0o600, 10))
-        self.assertIn('No Claude Code token', self.sandbox('withdrawn'))
+        self.assertIn('No token waits', self.sandbox('withdrawn'))
         self.assertIn('Withdraw these', self.sandbox('login', 'one', 'claude'))
         self.assertNotEqual(held.read_text().split()[0], first)
         record = self.host('sandbox-claude.json')
@@ -447,7 +447,8 @@ class LoginsTest(unittest.TestCase):
 
     def test_what_is_left_of_a_deleted_factory_is_its_claude_token_to_withdraw(self):
         for name in ('one', 'two'):
-            self.sandbox('login', name)
+            for only in ('omp', 'claude'):
+                self.sandbox('login', name, only)
         for name, factory, units in (('one', ONE, ['broker', 'forward-two', 'gateway']), ('two', TWO, [])):
             self.call('forget', name, factory)
             self.assertNotIn(factory, self.clients())

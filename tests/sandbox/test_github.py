@@ -1,0 +1,194 @@
+"""A factory's GitHub login: one of its own, which leaves this machine's alone (src/sandbox/sandboxlib/github.py, ADR-042)."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import threading
+import unittest
+
+from support import ROOT
+
+ONE, TWO = '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'
+A, B, C = (f'gho_{letter * 36}' for letter in 'ABC')
+# Docker with two factories; what runs in one sees its own folder of `volumes` as /factory.
+DOCKER = f'''#!{sys.executable}
+import json, os, pathlib, subprocess, sys
+here = pathlib.Path(__file__).parent
+factories = dict(one='{ONE}', two='{TWO}')
+args = sys.argv[1:]
+if args[0] == 'ps':
+    print('\\n'.join(factories))
+elif args[:2] == ['container', 'inspect']:
+    print(json.dumps([dict(Id=args[2], Name='/' + args[2], Config=dict(Env=['FACTORY_ID=' + factories[args[2]]], Image='i'),
+                           State=dict(Running=True, Status='running'), HostConfig=dict(PortBindings={{'22/tcp': [dict(HostPort='14200')]}}),
+                           NetworkSettings=dict(Networks={{args[2]: {{}}}}))]))
+elif args[:2] == ['network', 'inspect']:
+    print(json.dumps([dict(Labels={{'software-factory.factory': factories[args[2]]}})]))
+elif args[0] == 'exec':
+    volume = here / 'volumes' / args[4]
+    sys.exit(subprocess.run(['sh', '-c', args[-1].replace('/factory/', f'{{volume}}/')],
+                            env={{**os.environ, 'HOME': f'{{volume}}/home', 'INSIDE': '1'}}).returncode)
+'''
+# gh, on the host and in a factory. The next login the owner approves is the first line of `approves`.
+GH = '''#!/bin/sh
+here=$(dirname "$0")
+echo "${INSIDE:-0} $*" >> "$here/gh-calls"
+case "$*" in
+    *--web)
+        [ "$GH_CONFIG_DIR" != "$HOME/.config/gh" ] && [ -z "$GH_TOKEN$GITHUB_TOKEN" ] || exit 9
+        echo "$GH_CONFIG_DIR" > "$here/folder"
+        echo 'First copy your one-time code: ABCD-1234' >&2
+        token=$(head -n 1 "$here/approves")
+        [ -n "$token" ] || { echo 'the code expired' >&2; exit 1; }
+        sed -i 1d "$here/approves" ;;
+    *--with-token)
+        [ ! -e "$here/gh-fails" ] || exit 1
+        token=$(cat) ;;
+    'auth token'*)
+        sed -n 's/^    oauth_token: //p' "$GH_CONFIG_DIR/hosts.yml" 2> /dev/null
+        exit ;;
+    *) exit 0 ;;
+esac
+printf 'github.com:\\n    users:\\n        owner:\\n            oauth_token: %s\\n    oauth_token: %s\\n' "$token" "$token" > "$GH_CONFIG_DIR/hosts.yml"
+'''
+
+
+class GitHub(BaseHTTPRequestHandler):
+    """What the host asks: whose a token is, whether it still works, and to revoke it."""
+    def do_POST(self):
+        gone = json.loads(self.rfile.read(int(self.headers['Content-Length'])))['credentials']
+        if self.server.revokes and 'Authorization' not in self.headers:
+            self.server.works -= set(gone)
+        self.send_response(202)
+        self.end_headers()
+
+    def do_GET(self):
+        works = self.headers['Authorization'].split()[1] in self.server.works
+        self.send_response((200 if self.server.answers else 500) if works else 401)
+        self.send_header('X-OAuth-Scopes', 'gist, read:org, repo')
+        self.end_headers()
+        self.wfile.write(json.dumps(dict(login='owner', id=7, name='The  Owner')).encode())
+
+    def log_message(self, *_):
+        pass
+
+
+class GitHubTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.server = ThreadingHTTPServer(('127.0.0.1', 0), GitHub)
+        self.server.works, self.server.revokes, self.server.answers = {A, B, C}, True, True
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.program = self.root / 'src/sandbox/factory-sandbox'
+        shutil.copytree(ROOT / 'src/sandbox', self.program.parent, ignore=shutil.ignore_patterns('__pycache__'))
+        module = self.program.parent / 'sandboxlib/github.py'
+        module.write_text(module.read_text().replace("'https://api.github.com'", f"'http://127.0.0.1:{self.server.server_port}'")
+                          .replace('time.sleep(1)', 'pass'))
+        for name, body in (('docker', DOCKER), ('gh', GH), ('xdg-open', '#!/bin/sh\n')):
+            (self.root / name).write_text(body)
+            (self.root / name).chmod(0o755)
+        for name in ('one', 'two', 'host'):
+            (self.root / 'volumes' / name / 'home').mkdir(parents=True)
+        self.environment = {**os.environ, 'XDG_STATE_HOME': str(self.root / 'state'), 'XDG_RUNTIME_DIR': str(self.root), 'NO_PROXY': '*',
+                            'HOME': str(self.root / 'volumes/host/home'), 'GH_TOKEN': 'gho_host', 'PATH': f'{self.root}:{os.environ["PATH"]}'}
+        for name in ('GIT_CONFIG_GLOBAL', 'XDG_CONFIG_HOME'):
+            self.environment.pop(name, None)
+
+    def login(self, name, token, fails=None):
+        (self.root / 'approves').write_text(f'{token}\n')
+        return self.sandbox('login', name, 'github', fails=fails)
+
+    def sandbox(self, *args, types='', fails=None):
+        done = subprocess.run([self.program, *args], capture_output=True, text=True, input=types, env=self.environment, timeout=30)
+        shown = done.stdout + done.stderr
+        self.assertEqual(done.returncode != 0, bool(fails), shown)
+        self.assertIn(fails or '', shown)
+        for never in ('Traceback', 'gho_'):
+            self.assertNotIn(never, shown)
+        return shown
+
+    def home(self, name, path):
+        return self.root / 'volumes' / name / 'home' / path
+
+    def held(self, name):
+        return self.home(name, '.config/gh/hosts.yml').read_text()
+
+    def record(self):
+        return json.loads((self.root / 'state/software-factory/sandbox-github.json').read_text())
+
+    def git(self, name):
+        return [subprocess.run(['git', 'config', '--file', self.home(name, '.gitconfig'), key], capture_output=True, text=True).stdout.strip()
+                for key in ('user.name', 'user.email')]
+
+    def test_a_factory_gets_a_login_of_its_own_and_the_host_keeps_only_its_digest(self):
+        said = self.login('one', A)
+        self.assertIn('one-time code: ABCD-1234', said)
+        self.assertIn('one uses GitHub as owner, with the permissions gist, read:org, repo', said)
+        self.assertIn(f'oauth_token: {A}\n', self.held('one'))
+        hosts = self.home('one', '.config/gh/hosts.yml')
+        self.assertEqual((hosts.stat().st_mode & 0o777, [path.name for path in hosts.parent.iterdir()]), (0o600, ['hosts.yml']))
+        calls = (self.root / 'gh-calls').read_text()
+        self.assertIn('1 auth setup-git --hostname github.com', calls)
+        self.assertNotIn('gho_', calls)
+        self.assertEqual(self.git('one'), ['The Owner', '7+owner@users.noreply.github.com'])
+        self.assertEqual([one['digest'] for one in self.record()['held'][ONE]], [hashlib.sha256(A.encode()).hexdigest()])
+        self.assertFalse(Path((self.root / 'folder').read_text().strip()).exists())
+        self.assertEqual(list(self.home('host', '').iterdir()), [])  # Neither its gh nor its Git changed.
+        self.assertNotIn(A, json.dumps(self.record()))
+
+    def test_a_name_the_factory_already_commits_with_stays(self):
+        self.home('one', '.gitconfig').write_text('[user]\n\tname = Someone\n\temail = some@one.example\n')
+        self.login('one', A)
+        self.assertEqual(self.git('one'), ['Someone', 'some@one.example'])
+
+    def test_the_login_a_new_one_replaces_is_revoked_and_no_other(self):
+        self.login('one', A)
+        self.home('two', '.config/gh').mkdir(parents=True)
+        self.home('two', '.config/gh/hosts.yml').write_text(self.held('one'))  # As in a copied volume.
+        self.login('two', B)
+        self.assertEqual(self.server.works, {A, B, C})
+        self.assertNotIn('may still work', self.login('one', C))
+        self.assertEqual((self.server.works, self.record()['withdraw']), ({B, C}, []))
+        self.assertIn(C, self.held('one'))
+
+    def test_a_login_github_does_not_revoke_waits_for_its_owner(self):
+        self.login('one', A)
+        self.server.revokes = False
+        self.assertIn('\n  one, made on ', self.login('one', B))
+        self.assertIn('These GitHub logins may still work', self.sandbox('list'))
+        self.sandbox('withdrawn', types='no\n', fails='they stay on the list')
+        self.assertIn('Noted', self.sandbox('withdrawn', types='yes\n'))
+        self.assertNotIn('may still work', self.sandbox('list'))
+
+    def test_a_login_that_fails_leaves_the_earlier_one_and_no_other(self):
+        self.login('one', A)
+        before = self.record()
+        self.login('one', '', fails='GitHub gave no login')
+        (self.root / 'gh-fails').touch()
+        self.login('one', B, fails='docker exec failed')
+        self.assertEqual((self.server.works, self.record()), ({A, C}, before))
+        self.server.answers = False
+        self.login('one', C, fails='does not say whose login it is')
+        self.assertEqual((self.server.works, self.record()), ({A}, before))
+        self.assertIn(A, self.held('one'))
+
+    def test_a_deleted_factory_leaves_no_login(self):
+        code = ('import sys; sys.path.insert(0, sys.argv[1]); from sandboxlib import github, host\n'
+                'github.forget(sys.argv[2], lambda: host.in_factory("one", github.HELD))')
+        for token, revokes, works in ((A, True, {B, C}), (B, False, {B, C})):
+            with self.subTest(revokes):
+                self.server.revokes = revokes
+                self.login('one', token)
+                subprocess.run([sys.executable, '-c', code, self.program.parent, ONE], check=True, env=self.environment)
+                self.assertEqual((self.server.works, self.record()['held'], len(self.record()['withdraw'])), (works, {}, 0 if revokes else 1))
+
+
+if __name__ == '__main__':
+    unittest.main()

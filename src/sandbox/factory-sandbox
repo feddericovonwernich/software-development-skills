@@ -5,8 +5,9 @@ create NAME makes a factory: a container on Sysbox with its own network, data vo
 attach NAME opens its Herdr, or runs a command in it, over SSH. start, stop and list do what they say. Only delete NAME
 removes a factory's data, once you type its name. telemetry NAME connects a running factory to this machine's Langfuse: it starts Langfuse,
 joins its web service to the factory's network, and gives the factory a project of its own with keys nobody else holds.
-login NAME gives a factory its logins, or new ones: a client of this machine's OMP gateway, and a Claude Code token that you
-approve in the browser. models NAME lets it use the models its map names. withdrawn notes that you withdrew old tokens.
+login NAME gives a factory its logins, or new ones: a client of this machine's OMP gateway, and a Claude Code token and a GitHub
+login that you approve in the browser. models NAME lets it use the models its map names. withdrawn notes that you withdrew old
+tokens.
 image builds the image that create uses, and prints its name.
 """
 import argparse
@@ -26,7 +27,7 @@ import tarfile
 import time
 import uuid
 
-from sandboxlib import logins
+from sandboxlib import github, logins
 from sandboxlib.host import (
     ATTEMPTS, INTERRUPTIONS, LABEL, SOURCE, Interrupted, Refused, alone, ask, container_of, containers, factory_of,
     in_factory, interrupted, port_of, run, state_folder,
@@ -254,10 +255,13 @@ def create(name, own_image, memory, cpus):
     except (Refused, Interrupted) as reason:
         raise Refused(f'{name} runs, but without Langfuse: {reason}. Then use `factory-sandbox telemetry {name}` and '
                       f'`factory-sandbox login {name}`') from None
-    try:
-        given = logins.login(name)
-    except (Refused, Interrupted) as reason:
-        raise Refused(f'{name} runs, but without all its logins: {reason}. Then use `factory-sandbox login {name}`') from None
+    given = []
+    for does, only in ((logins.login, ''), (github.login, ' github')):
+        try:
+            given.append(does(name))
+        except (Refused, Interrupted) as reason:
+            raise Refused(f'{name} runs, but without all its logins: {reason}. Then use `factory-sandbox login {name}{only}`') from None
+    given = '\n'.join(given)
     return f'{given}\n{name} runs. Open it with `factory-sandbox attach {name}`'
 
 
@@ -280,6 +284,28 @@ def stop(name):
     return f'{name} is stopped. Its data stays, and a run continues with start-software-factory --resume-run'
 
 
+def login(name, only):
+    if only == 'github':
+        return github.login(name)
+    given = logins.login(name, only)
+    if only:
+        return given
+    print(given, flush=True)  # It stays done if the next one fails.
+    return github.login(name)
+
+
+def tokens_of(name):
+    """What a factory holds of GitHub, also while it is stopped."""
+    found = containers().get(name)
+    try:
+        if found and found['State']['Running']:
+            return in_factory(found['Id'], github.HELD)
+        return run('docker', 'run', '--rm', '--pull', 'never', '--runtime', RUNTIME, '--network', 'none', *PROXIES, '--user', 'factory',
+                   '--volume', f'{name}:/factory:ro', '--entrypoint', 'sh', found['Config']['Image'], '-c', github.HELD) if found else ''
+    except Refused:  # Then its token waits for its owner.
+        return ''
+
+
 def delete(name):
     """Remove a factory with its data, also what an earlier delete left, once the operator types its name."""
     factories = set()
@@ -291,18 +317,36 @@ def delete(name):
     if len(factories) > 1:
         raise Refused(f'several factories are called {name}: {", ".join(sorted(factories))}')
     print(f'This deletes {name} for good, even if it is working: its clone with everything not pushed, its run records, its '
-          'logins and its Docker data.\nIts traces stay in Langfuse, and you withdraw its Claude Code token yourself.', file=sys.stderr)
+          'logins and its Docker data.\nIts GitHub login is revoked. Its traces stay in Langfuse, and you withdraw its Claude Code token yourself.',
+          file=sys.stderr)
     print('Type its name to delete it: ', end='', file=sys.stderr, flush=True)
     if sys.stdin.readline().strip() != name:
         raise Refused(f'{name} stays as it is')
     factory = factories.pop()
     with logins.approving():  # A token approved from now on would have no factory.
         logins.forget(name, factory)  # First, because a repeated delete finds the factory only while something of it is left.
+        github.forget(factory, lambda: tokens_of(name))
         with alone():
             if not discard(f'{LABEL}={factory}'):
                 raise Refused(f'not everything of {name} is gone; repeat `factory-sandbox delete {name}`')
     (state_folder() / f'sandbox-host-{name}').unlink(missing_ok=True)
-    return '\n'.join([f'{name} is deleted', *logins.pending()])
+    return '\n'.join([f'{name} is deleted', *pending()])
+
+
+def pending():
+    return [*logins.pending(), *github.pending()]
+
+
+def withdrawn():
+    waiting = {kind: kind.waiting() for kind in (logins, github)}
+    if not any(waiting.values()):
+        return 'No token waits to be withdrawn'
+    print('\n'.join(pending()), '\nType yes if you have withdrawn all of them: ', end='', file=sys.stderr, flush=True)
+    if sys.stdin.readline().strip() != 'yes':
+        raise Refused('they stay on the list')
+    for kind, gone in waiting.items():
+        kind.noted(gone)
+    return 'Noted'
 
 
 def attach(name, command):
@@ -318,7 +362,7 @@ def listing():
     rows += [(name, found['State']['Status'], str(port_of(found)), found['Config']['Image'])
              for name, found in sorted(containers().items())]
     table = ['  '.join(cell.ljust(max(len(row[i]) for row in rows)) for i, cell in enumerate(row)).rstrip() for row in rows]
-    return '\n'.join([*table, *logins.pending()])
+    return '\n'.join([*table, *pending()])
 
 
 def main():
@@ -342,9 +386,9 @@ def main():
     command.add_argument('--replace', action='store_true', help='replace the credentials the factory already has')
     command = actions.add_parser('login', help='give a factory its logins, or new ones')
     command.add_argument('name')
-    command.add_argument('only', nargs='?', choices=('omp', 'claude'), help='only this one')
+    command.add_argument('only', nargs='?', choices=('omp', 'claude', 'github'), help='only this one')
     actions.add_parser('models', help="let a factory use the models its map names").add_argument('name')
-    actions.add_parser('withdrawn', help='note that you withdrew the Claude Code tokens no factory uses any more')
+    actions.add_parser('withdrawn', help='note that you withdrew the tokens no factory uses any more')
     args = parser.parse_args()
     for number in INTERRUPTIONS:
         if signal.getsignal(number) != signal.SIG_IGN:  # As under nohup.
@@ -352,8 +396,8 @@ def main():
     does = {'create': lambda: create(args.name, args.image, args.memory, args.cpus), 'start': lambda: start(args.name),
             'stop': lambda: stop(args.name), 'delete': lambda: delete(args.name), 'attach': lambda: attach(args.name, args.command),
             'list': listing, 'image': image,
-            'telemetry': lambda: telemetry(args.name, args.replace), 'login': lambda: logins.login(args.name, args.only),
-            'models': lambda: logins.models(args.name), 'withdrawn': logins.withdrawn}
+            'telemetry': lambda: telemetry(args.name, args.replace), 'login': lambda: login(args.name, args.only),
+            'models': lambda: logins.models(args.name), 'withdrawn': withdrawn}
     try:
         print(does[args.action]())
     except (Refused, Interrupted, FileNotFoundError) as reason:

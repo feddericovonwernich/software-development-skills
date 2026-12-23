@@ -180,7 +180,7 @@ def approving():
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise Refused('a Claude Code login is under way in another terminal; finish it first') from None
+            raise Refused('a login is under way in another terminal; finish it first') from None
         yield
 
 
@@ -327,14 +327,12 @@ def pending():
     return steps
 
 
-def withdrawn():
-    waiting = _tokens()[1]['withdraw']
-    if not waiting:
-        return 'No Claude Code token waits to be withdrawn'
-    print('\n'.join(pending()), '\nType yes if you have withdrawn all of them: ', end='', file=sys.stderr, flush=True)
-    if sys.stdin.readline().strip() != 'yes':
-        raise Refused('they stay on the list')
+def waiting():
+    return _tokens()[1]['withdraw']
+
+
+def noted(gone):
+    """The owner withdrew these."""
     with alone():
         path, tokens = _tokens()
-        record(path, {**tokens, 'withdraw': [given for given in tokens['withdraw'] if given not in waiting]})
-    return 'Noted'
+        record(path, {**tokens, 'withdraw': [given for given in tokens['withdraw'] if given not in gone]})
