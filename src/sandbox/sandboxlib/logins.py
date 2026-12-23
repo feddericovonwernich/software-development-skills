@@ -240,9 +240,10 @@ def resume(name):
             raise Refused(f'its OMP has no login of its own; use `factory-sandbox login {name} omp`')
         return token
 
-    own()
+    with alone():  # Between its two readings a login could replace the client.
+        own()
     _connect(name)
-    with alone():  # A login may have replaced the client meanwhile.
+    with alone():  # Or meanwhile.
         _configure(container, own())
 
 
@@ -260,8 +261,8 @@ def models(name):
         # ascii(), because whoever edits the map must not write on this terminal.
         raise Refused(f'a factory in a container uses OMP only with {PROVIDER}: {", ".join(map(ascii, sorted(foreign)))}')
     _, clients, held = _clients(factory)
-    if not held:
-        raise Refused(f'{name} has no OMP login; use `factory-sandbox login {name} omp`')
+    if len(held) != 1:  # None, or also one that a login which was cut had to remove.
+        raise Refused(f'{name} has no finished OMP login; use `factory-sandbox login {name} omp`')
     allowed = {model for client in held for model in clients[client]['models']}
     added = sorted(named - allowed)
     token = _own(container, factory)

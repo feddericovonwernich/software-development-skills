@@ -224,6 +224,8 @@ class LoginsTest(unittest.TestCase):
         self.assertIn(hashlib.sha256(self.token('one').encode()).hexdigest(),
                       [entry['tokenSha256'] for entry in self.host('sandbox-clients.json').values()])
         (self.root / 'omp-fails').unlink()
+        self.map(*SHIPPED, 'openai-codex/gpt-9')
+        self.sandbox('models', 'one', types='yes\n', fails='no finished OMP login')  # The old client would get them too.
         self.sandbox('login', 'one', 'omp')
         self.assertEqual(len(self.host('sandbox-clients.json')), 1)
 
