@@ -150,7 +150,7 @@ def _does(name):
             raise Refused('no such login')
         return 'logged in'
     return called
-login, resume, pause, forget, models, withdrawn = map(_does, ('login', 'resume', 'pause', 'forget', 'models', 'withdrawn'))
+login, resume, pause, forget, models, withdrawn, github = map(_does, ('login', 'resume', 'pause', 'forget', 'models', 'withdrawn', 'github'))
 def pending():
     return ['one token waits']
 '''
@@ -171,6 +171,7 @@ class FactoryLifecycleTest(unittest.TestCase):
         self.program = self.root / 'src/sandbox/factory-sandbox'
         shutil.copytree(ROOT / 'src/sandbox/sandboxlib', self.library, ignore=shutil.ignore_patterns('__pycache__'))
         (self.library / 'logins.py').write_text(LOGINS)
+        (self.library / 'github.py').write_text('from .logins import github\ndef login(name, expected=None): return github(name)\n')
         for name, body in (('docker', DOCKER), ('src/bin/software-factory-langfuse', LANGFUSE),
                            ('ssh', f'#!{sys.executable}\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n')):
             (self.root / name).write_text(body)
@@ -353,20 +354,30 @@ class FactoryLifecycleTest(unittest.TestCase):
         self.assertNotIn('ready id', said)
 
     def test_a_factory_gets_its_logins_when_it_is_made_and_uses_them_only_while_it_runs(self):
-        self.assertIn('logged in\none runs', self.sandbox('create', 'one'))
+        self.assertIn('logged in\nlogged in\none runs', self.sandbox('create', 'one'))
         self.sandbox('stop', 'one')
         self.sandbox('start', 'one')
         factory = self.docker()['container']['one']['label'].partition('=')[2]
         self.assertIn('one token waits', self.sandbox('list'))
         self.assertIn('one token waits', self.sandbox('delete', 'one', types='one\n'))
         self.assertEqual(json.loads((self.library / 'log.json').read_text()),
-                         [['login', 'one'], ['pause', 'one'], ['resume', 'one'], ['forget', 'one', factory]])
+                         [['login', 'one'], ['github', 'one'], ['pause', 'one'], ['resume', 'one'], ['forget', 'one', factory]])
 
     def test_a_factory_without_its_logins_stays_and_the_refusal_says_how_to_go_on(self):
-        for failing, action, step in (('login', 'create', 'factory-sandbox login one'), ('resume', 'start', 'OMP cannot work in it')):
+        for name, failing, action, step in (('one', 'login', 'create', 'factory-sandbox login one`'), ('one', 'resume', 'start', 'OMP cannot work in it'),
+                                            ('two', 'github', 'create', 'factory-sandbox login two github`')):
             (self.library / f'{failing}-fails').touch()
-            self.sandbox(action, 'one', fails=step)
-            self.assertTrue(self.docker()['container']['one']['running'])
+            self.sandbox(action, name, fails=step)
+            self.assertTrue(self.docker()['container'][name]['running'])
+            (self.library / f'{failing}-fails').unlink()
+
+    def test_login_gives_every_login_or_only_the_one_that_was_asked_for(self):
+        self.sandbox('create', 'one')
+        for only, gives in (((), [['login', 'one', None], ['github', 'one']]), (('claude',), [['login', 'one', 'claude']]), (('github',), [['github', 'one']])):
+            with self.subTest(only):
+                (self.library / 'log.json').unlink()
+                self.assertEqual(self.sandbox('login', 'one', *only), 'logged in\n' * len(gives))
+                self.assertEqual(json.loads((self.library / 'log.json').read_text()), gives)
 
     def test_delete_takes_one_factory_with_its_data_and_only_when_its_name_is_typed(self):
         for name in ('one', 'two'):

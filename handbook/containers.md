@@ -1,13 +1,13 @@
 # Factories in containers
 
-Each factory can run in a container of its own, with its own Docker, home, network and Langfuse project, so several can work on different repositories without reaching each other. The design and its limits are in [ADR-042](../decisions/ADR-042-each-factory-runs-in-its-own-container-and-all-share-one-langfuse.md), which is still a proposal.
+Each factory can run in a container of its own, with its own Docker, home, network and Langfuse project, so several can work on different repositories without reaching each other on this machine. On GitHub, [each acts as you](#github-login). The design and its limits are in [ADR-042](../decisions/ADR-042-each-factory-runs-in-its-own-container-and-all-share-one-langfuse.md), which is still a proposal.
 
-**Not ready for unattended work yet.** `factory-sandbox` makes the containers, connects you to them and gives each factory its model logins. GitHub access and backups are still done by hand, and the record says how each will work.
+**Not ready for unattended work yet.** `factory-sandbox` makes the containers, connects you to them and gives each factory its logins. There are no backups yet ([#194](https://github.com/fvw-development-center/software-development-skills/issues/194)): push what you want to keep.
 
 ## Before the first one
 
 - A Linux host on x86-64 with Docker, Compose, OpenSSH and [Sysbox](https://github.com/nestybox/sysbox) 0.7.2. With Docker 29.5 or later, Sysbox needs `"features": {"time-namespaces": false}` in `/etc/docker/daemon.json`.
-- OMP 19.1.1 or later, signed in to `openai-codex` on that host, Claude Code installed there, and a systemd user session, which keeps the model gateway running. `loginctl enable-linger` keeps it running after you log out.
+- OMP 19.1.1 or later, signed in to `openai-codex` on that host, Claude Code and `gh` installed there, and a systemd user session, which keeps the model gateway running. `loginctl enable-linger` keeps it running after you log out.
 - Update every factory installed directly on that host. An older one that starts recreates the shared Langfuse without the containers' networks; running `software-factory-langfuse` from an updated installation or checkout restores them.
 - Run the commands from a checkout of this repository. `factory-sandbox` is never installed.
 
@@ -23,11 +23,11 @@ src/sandbox/factory-sandbox start sales
 src/sandbox/factory-sandbox delete sales            # for good, once you type its name
 ```
 
-The first `create` builds the image, which downloads about 1 GB: the harnesses, Herdr, Bun, `gh` and Docker at fixed versions, and the rest, such as Git and Python, from Ubuntu 24.04. `create` also starts this machine's Langfuse and gives the factory a project of its own in it. Then it gives the factory its [model logins](#model-logins), for which you approve a Claude Code token in the browser. If one of these last steps fails the factory stays, and `factory-sandbox telemetry sales` or `factory-sandbox login sales` repeats it.
+The first `create` builds the image, which downloads about 1 GB: the harnesses, Herdr, Bun, `gh` and Docker at fixed versions, and the rest, such as Git and Python, from Ubuntu 24.04. `create` also starts this machine's Langfuse and gives the factory a project of its own in it. Then it gives the factory its [model logins](#model-logins) and its [GitHub login](#github-login), and you approve one for Claude Code and one for GitHub in the browser. If one of these last steps fails the factory stays, and `factory-sandbox telemetry sales` or `factory-sandbox login sales` repeats it.
 
-Set the name and email of the factory's commits, with `git config --global user.name` and `user.email`, in the factory. Clone the project into a folder of `/factory/work` or of the home, `/factory/home`: only `/factory` survives a new container. Detach from Herdr as usual, and the factory goes on working. After `stop`, a crash or a reboot of the host, use `start`, then `start-software-factory --resume-run RUN_ID` in the project. Containers do not start by themselves with the host.
+Then clone the project, in the factory, into a folder of `/factory/work` or of the home, `/factory/home`: only `/factory` survives a new container. Detach from Herdr as usual, and the factory goes on working. After `stop`, a crash or a reboot of the host, use `start`, then `start-software-factory --resume-run RUN_ID` in the project. Containers do not start by themselves with the host.
 
-`delete` removes the container, its network and its data: the clone with everything you have not pushed, the run records, the logins and the Docker data. Its traces stay in Langfuse, and you withdraw its Claude Code token yourself.
+`delete` removes the container, its network and its data: the clone with everything you have not pushed, the run records, the logins and the Docker data. Its traces stay in Langfuse, and you withdraw its Claude Code token yourself. Its [GitHub login](#github-login) is deleted here but stays valid on GitHub.
 
 Nobody has to trust the project in Claude Code: in a container, each lane's launcher records that for the repository it starts in ([harnesses](harnesses.md#claude-code-lanes)). The project's own `.claude/settings.json`, with its hooks, therefore runs without a question, so put a factory only on repositories you trust with the tokens you give it.
 
@@ -36,7 +36,7 @@ The memory and processor limits, and one of 16384 processes, cover the factory a
 ## Model logins
 
 ```sh
-src/sandbox/factory-sandbox login sales             # both; or: login sales omp, login sales claude
+src/sandbox/factory-sandbox login sales             # all; or one: login sales omp, claude or github
 src/sandbox/factory-sandbox models sales            # allow the models its map names
 src/sandbox/factory-sandbox withdrawn               # after you withdrew old Claude Code tokens
 ```
@@ -46,9 +46,21 @@ src/sandbox/factory-sandbox withdrawn               # after you withdrew old Cla
 
 The list of models starts as those of the map this checkout ships. When the project's map names others, `start-software-factory` stops and `models` shows them and asks you. It adds only models the gateway offers, and takes none away.
 
-`login` replaces a login that expired or may have leaked. It refuses while the factory has agents open, because they would go on with the old one; `stop` and `start` close them. Claude Code has no command to withdraw a token, so do that in the settings of your Claude account. `list` shows the ones that wait, with the date and time you opened the approval, until you confirm with `withdrawn`. An approval you gave up is there too, because only your account shows whether it made a token. If a login is cut just as the factory receives its token, `list` asks you to repeat it before you withdraw any.
+`login` replaces a login that expired or may have leaked. For these two it refuses while the factory has agents open, because they would go on with the old one; `stop` and `start` close them. Claude Code has no command to withdraw a token, so do that in the settings of your Claude account. `list` shows the ones that wait, with the date and time you opened the approval, until you confirm with `withdrawn`. An approval you gave up is there too, because only your account shows whether it made a token. If a login is cut just as the factory receives its token, `list` asks you to repeat it before you withdraw any.
 
 After a reboot of the host, `start` also brings back the gateway and the forward. If OMP lanes stop answering, repeat `start` and see `journalctl --user -u software-factory-gateway`. All factories and the host spend the same subscriptions.
+
+## GitHub login
+
+Each factory has its own login of `gh`, which Git uses too. `factory-sandbox` runs `gh auth login` on this machine, apart from your own login: it shows a code, you type it on the page of GitHub that opens, and nothing else is needed. The login is stored only in the factory, and lanes can read it. If the factory has no `user.name` and `user.email` for its commits, it gets those of your account, with GitHub's address that hides your email.
+
+- **It opens every repository your account can write to**, not only the project's. GitHub offers no narrower login of this kind. Where you administer a repository or an organization, it can also change their settings, such as webhooks, invitations and the members of teams. It cannot delete repositories.
+- **It acts as you.** Commits and pull requests carry your name, and GitHub does not let you approve them. It can merge and push to any branch, so protect `main` with a [ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) that does not exempt you. That stops mistakes, not a hostile lane: whoever administers the repository can change the ruleset, and the login can too.
+- **A lane can end every login of `gh` you have, on this machine too**, by asking GitHub to revoke its own, and perhaps by publishing it. If your `gh` stops working, log in again and look at what the factories did.
+- **It cannot push new changes to `.github/workflows`**, only files that are already so in another branch. Push those yourself.
+- **GitHub keeps ten logins of `gh` with the same permissions** for each account. An eleventh ends one that was never used or was used longest ago, which can be that of another factory or, if yours has just these permissions, your own.
+
+`factory-sandbox login sales github` replaces it, also while the factory works, and `delete` deletes it with the factory's data. **Neither ends it on GitHub**, which has no way to end one login of `gh` alone. If one may have leaked, revoke **GitHub CLI** in [your authorized applications](https://github.com/settings/applications). That ends the login of every factory and of `gh` on all your machines, so then log in again in each.
 
 ## Add the project's own tools
 

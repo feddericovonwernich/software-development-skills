@@ -447,7 +447,8 @@ class LoginsTest(unittest.TestCase):
 
     def test_what_is_left_of_a_deleted_factory_is_its_claude_token_to_withdraw(self):
         for name in ('one', 'two'):
-            self.sandbox('login', name)
+            for only in ('omp', 'claude'):
+                self.sandbox('login', name, only)
         for name, factory, units in (('one', ONE, ['broker', 'forward-two', 'gateway']), ('two', TWO, [])):
             self.call('forget', name, factory)
             self.assertNotIn(factory, self.clients())

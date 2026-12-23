@@ -180,7 +180,7 @@ def approving():
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise Refused('a Claude Code login is under way in another terminal; finish it first') from None
+            raise Refused('a login is under way in another terminal; finish it first') from None
         yield
 
 
