@@ -69,6 +69,17 @@ def require_reviewed_decisions(view, bound):
                                                    'requirements or artifacts: the reviewer judges what the factory decided')
 
 
+def require_reviewed_intake(gate, scope, intake, reviewed):
+    """The plan and final reviewers compare the ticket's criteria with the intake it started from, so its text is an input.
+
+    A ticket dispatched before dispatches named their intake keeps the reviews it has.
+    """
+    if intake and (gate, scope) in (('tests', 'plan'), ('final', 'ticket')) and intake['sha256'] not in reviewed:
+        raise Failure('intake_not_reviewed', f"Retain the source intake {intake['id']} as this ticket's start named it and list it among "
+                                             'the requirements: this review compares the acceptance criteria with it',
+                      {'intake': intake})
+
+
 def require_closable_decisions(decisions, view, *, reviewed_at, bound, delivered, gaps):
     """Refuse a closure over a decision that its last review could not judge or whose ADR is not finished and delivered.
 

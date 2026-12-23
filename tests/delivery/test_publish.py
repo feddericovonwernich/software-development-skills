@@ -255,5 +255,18 @@ class PublishTest(PublishingFixture):
             self.assertEqual([item['code'] for item in ask(case)], [code])
 
 
+class ReviewedIntakeTest(PublishingFixture):
+    def test_the_final_review_binds_the_intake_the_ticket_started_from(self):
+        self.begin()
+        f, original = self.reviews, self.intake.read_text()
+        f.retain_inputs()
+        f.final[0]['requirements'].pop()
+        f.review('final', mode='light', number=2, violation='intake_not_reviewed')
+        f.final[0]['requirements'].append(f.retain('changed.md', original + '\nMore scope.\n'))
+        f.review('final', mode='light', number=3, violation='intake_not_reviewed')
+        f.final[0]['requirements'].append(f.retain('intake.md', original))
+        self.assertTrue(f.review('final', mode='light', number=4))
+
+
 if __name__ == '__main__':
     unittest.main()

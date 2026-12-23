@@ -37,6 +37,14 @@ class DelegatedDecisionTest(unittest.TestCase):
         self.assertIn('docs/adr-1.md', ticket.decisions_text(view))
         self.assertEqual((ticket.decisions_text([]), ticket.decisions_text(None)), ('', ''))
 
+    def test_the_plan_and_final_reviews_bind_the_intake(self):
+        intake = dict(id='DEM-R-001', sha256='i')
+        for place in (('tests', 'plan'), ('final', 'ticket')):
+            refuses(self, 'intake_not_reviewed', ticket.require_reviewed_intake, *place, intake, {'x'})
+            ticket.require_reviewed_intake(*place, intake, {'i'})
+            ticket.require_reviewed_intake(*place, None, {'x'})  # Dispatched by an earlier release, or standalone.
+        ticket.require_reviewed_intake('code', 'ticket', intake, {'x'})
+
     def test_a_closure_needs_the_last_review_to_have_judged_it(self):
         decisions, adr = self.decide(), 'docs/adr-1.md'
         view = ticket.decision_view(decisions, {adr: 'd'})

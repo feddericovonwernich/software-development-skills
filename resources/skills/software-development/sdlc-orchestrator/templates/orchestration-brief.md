@@ -27,4 +27,4 @@ Path and risk rationale: see `routes` in the generated frontmatter. Follow `rene
 
 ## Checkpoint
 
-Use `run brief RECORD --body FILE` for initial judgments and follow-ups. Never edit this index directly. Record preflight and review availability, authority and the acceptance/proof plan. Git authorization: specify commits, push and PR scope separately; no permission follows from the checkout or this record.
+Use `run brief RECORD --body FILE` for initial judgments and follow-ups. Never edit this index directly. Record preflight and review availability, authority and the acceptance/proof plan. Do not write whether commits, pushes or pull requests are allowed: `permission check` answers that, and no permission follows from the checkout or this record. A standalone run records what its user allowed.

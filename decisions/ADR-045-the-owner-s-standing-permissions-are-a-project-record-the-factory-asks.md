@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Date
 
@@ -115,7 +115,7 @@ An owner who confirmed an intake in the conversation merges its pull request onc
 
 **Nobody reviews these pull requests independently.** What they contain is checked only by the vault's validation and by CI, and neither can tell whether an intake says what the owner said, or whether a ticket asks for the right thing. The owner accepts that because planning content is text that runs nothing, Git keeps every version, and what is built from it still passes the independent reviews and the gates of its ticket. What is merged this way grants no permission: an ADR, an intake or a ticket that says the factory may do something is no answer to `permission check`, because only the ledger is. A new live target or exposure that a note names is `new-live-service`, which stays the owner's.
 
-**Tickets' acceptance criteria are written by the factory from the intake,** and a planning pull request can change them. That is a limit of this decision. The plan and final reviewers of a ticket therefore compare its criteria with its confirmed intake, and a criterion that asks for less than the intake is a finding. A merged planning pull request is also no longer proof that a person approved it: a project that requires an independent planning approval asks for a review on GitHub, which this command does not bypass.
+**Tickets' acceptance criteria are written by the factory from the intake,** and a planning pull request can change them. That is a limit of this decision. The plan and final reviewers of a ticket therefore compare its criteria with its confirmed intake, and a criterion that asks for less than the intake is a finding. `round create` refuses those reviews, the light final one included, unless the intake text that the ticket's dispatch names is among the requirements. A ticket dispatched before dispatches named an intake keeps the reviews it has. A merged planning pull request is also no longer proof that a person approved it: a project that requires an independent planning approval asks for a review on GitHub, which this command does not bypass.
 
 ### Starting the next ticket
 
@@ -125,7 +125,7 @@ An owner who confirmed an intake in the conversation merges its pull request onc
 
 - `decision record RECORD --question TEXT --adr PATH [--replaces N]` records a decision as delegated, and `decision withdraw RECORD N --reason TEXT` drops one that no longer applies. It needs `decide`; without it the ticket owner asks through `question create`, as today. A later withdrawal does not undo a recorded decision.
 - **The reviewers judge it.** The ADR is part of the reviewed change. `round create` refuses review inputs that omit the ADR of a decision in force, so the fresh reviewer's packet holds it too, and each review dispatch lists the decisions.
-- **Closure refuses a decision** recorded after the final review round was created, or whose ADR is not in the reviewed change, is not `Accepted`, or lacks a context, a decision, an alternative with why it was not chosen, or a negative consequence. Template text does not count. The author writes `Accepted`; it counts only from the approval of that review, so the reviewed bytes never change. This settles only delegated decisions, not #169.
+- **Closure refuses a decision** recorded, replaced or withdrawn after the final review round was created, or whose ADR is not in the reviewed change, is not `Accepted`, or lacks a context, a decision, an alternative with why it was not chosen, or a negative consequence. Template text does not count. The author writes `Accepted`; it counts only from the approval of that review, so the reviewed bytes never change. This settles only delegated decisions, not #169.
 - `closure prepare` binds each ADR's digest and writes the list into the report.
 
 ### Using the factory's logins in a product test

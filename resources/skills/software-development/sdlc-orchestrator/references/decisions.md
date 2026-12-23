@@ -24,4 +24,4 @@ Decision: `Blocked` is a canonical ticket/epic status and should be used for dur
 
 ## Milestone commits
 
-Decision: `git-workspace-delivery` owns branch setup, authorized checkpoints, and push/PR handoff. Reviews and evidence remain mandatory without commit or publication permission. `Done` is independent of PR state; neither skill merges.
+Decision: `git-workspace-delivery` owns branch setup, checkpoints, and push/PR/merge handoff. The owner's standing permissions say which of them the factory may do without asking. Reviews and evidence remain mandatory with or without them. `Done` is independent of PR state; only the coordinator merges, through `publish merge`.

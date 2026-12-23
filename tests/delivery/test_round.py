@@ -11,7 +11,7 @@ class FactoryRoundTest(RoundFixture):
     def test_brief_contains_pinned_identity_and_template_sections(self):
         body = (self.delivery / 'ticket-run.md').read_text().split('---\n', 2)[2]
         for text in ('Run ID: `run-1`', 'Ticket ID: `DEM-T-001`', str(self.record), 'Project slug:',
-                     'Path and risk rationale:', 'Git authorization:', '## Checkpoint', '## Gate Rounds'):
+                     'Path and risk rationale:', '`permission check` answers that', '## Checkpoint', '## Gate Rounds'):
             self.assertIn(text, body)
 
     def test_standalone_pin_and_round_cannot_be_replaced(self):

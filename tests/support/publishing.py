@@ -15,13 +15,18 @@ from support.permissions import PermissionsFixture
 class Reviews(ClosureReviews):
     """The review steps of a delivery that another fixture prepared."""
 
-    def __init__(self, root, record, delivery, owner):
+    def __init__(self, root, record, delivery, owner, intake):
         super().__init__('runTest')
+        self.intake = intake
         self.root, self.record, self.delivery, self.owner = root, record, delivery, owner
         self.artifacts, self.originals, self.reports = {}, {}, 0
 
     def runTest(self):
         """This object only lends its steps."""
+
+    def retain_inputs(self):
+        super().retain_inputs()
+        self.final[0]['requirements'] = [self.requirements, self.retain('intake.md', self.intake.read_text())]
 
 
 class PublishingFixture(GitHubFixture, PermissionsFixture):
@@ -61,7 +66,7 @@ class PublishingFixture(GitHubFixture, PermissionsFixture):
         self.observe(owner, agent('w2:p1', 'ticket-session', 'original', 'done', self.worktree))
         with patch.object(self, 'root', self.worktree):
             opened = self.cli('run', 'init', self.run_id, self.ticket, '--factory-run', self.factory, '--owner', self.orchestrator)
-        f = self.reviews = Reviews(self.worktree, self.record, Path(opened['delivery_root']), self.orchestrator)
+        f = self.reviews = Reviews(self.worktree, self.record, Path(opened['delivery_root']), self.orchestrator, self.intake)
         f.factory('run', 'route', self.record, '--mode', 'light', '--predecessor', 'present', '--replay-required', '--reason', 'Local')
         f.round = Path(f.factory('round', 'create', self.record, 'final', '1', '--mode', 'light', '--binding', 'a' * 64,
                                  '--decision', 'Capture baseline')['round'])

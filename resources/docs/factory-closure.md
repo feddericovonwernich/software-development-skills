@@ -2,7 +2,7 @@
 
 Run `factory --root DELIVERY closure check MANIFEST` before `factory --root PLANNING ticket transition SLUG ID --to Done --authorize --reason TEXT --manifest MANIFEST`. The latter rechecks closure. The ticket lives under the pinned planning root; Git content and evidence come from the pinned delivery checkout. A factory pin derives planning from `factory-run.md`; standalone `run init RUN TICKET --planning-root /canonical/planning` defaults to delivery when omitted. Neither command grants Git, replay or deployment permission. Validate readiness, scope, authorship, coverage, safety, actual effects and user authorization independently.
 
-The gates, bindings and proofs that closure checks are in [gates and reviewed content](ticket/gates.md). `closure check` validates structure, pinned revisions, retained inputs, and selected current rounds; it does not authorize `Done`, judge semantic coverage, or prove caller attestations. Keep ticket transition and commit/push/PR authorization separate.
+The gates, bindings and proofs that closure checks are in [gates and reviewed content](ticket/gates.md). `closure check` validates structure, pinned revisions, retained inputs, and selected current rounds; it does not authorize `Done`, judge semantic coverage, or prove caller attestations. Ticket transition and Git publication are separate; [standing permissions](factory-records.md#the-owners-standing-permissions) govern the second.
 
 ## Closure JSON and retained report
 
@@ -15,6 +15,8 @@ factory --root WORKTREE closure prepare RECORD --body FINDINGS \
 ```
 
 The CLI derives the approved route, current decisions, reviewed revisions, slice proofs, renewal history and report identity. It verifies the selected evidence and publishes an immutable manifest and matching report. Reuse the returned `manifest` path for `closure check` and the separately authorized Done transition. Repeating the same submission returns the original. Do not mark an unrun check passed or manufacture RED for missing setup.
+
+When the factory took [decisions itself](../skills/software-development/sdlc-orchestrator/workflow.md#decisions-the-factory-may-take-itself), closure binds each ADR and the report lists it. It refuses a decision recorded, replaced or withdrawn after the last review was opened, and one whose ADR is not in the reviewed change, is not `Accepted`, or lacks its context, decision, a rejected alternative or a negative consequence.
 
 For inspection, the retained closure JSON contains:
 

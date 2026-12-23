@@ -20,7 +20,7 @@ from ..delivery.gate import (
     check_planned_slice, check_round_request, check_staged_scope, check_unregistered, historical_inputs, record_decision,
     route_change, validate_history,
 )
-from ..delivery.ticket import read_brief, require_reviewed_decisions
+from ..delivery.ticket import read_brief, require_reviewed_decisions, require_reviewed_intake
 
 
 @contextmanager
@@ -96,6 +96,13 @@ def route(brief, mode, checklist, reason, *, factory_run, predecessor=None,
     return brief['routes'][-1]
 
 
+def started_intake(opened):
+    """The intake the ticket's own dispatch names, or None for a standalone run or one of an earlier release."""
+    from ._ticket_dispatches import _dispatches
+    rows = _dispatches(opened['factory_run'], opened['run'], opened['ticket']) if opened['factory_run'] else []
+    return next((row[2]['intake'] for row in sorted(rows, key=lambda row: row[0]) if row[2].get('intake')), None)
+
+
 def create(args):
     check_round_request(args.binding, args.decision, manifest=args.manifest, draft=args.inputs or args.review_inputs)
     record = Path(args.record).resolve()
@@ -158,9 +165,10 @@ def create(args):
             _, _, provenance = producers(fields, brief_fields, brief_fields['rounds'], opened, inputs,
                                          derive=bool(args.review_inputs))
             from . import decision
-            decisions = decision.view(opened, brief_fields)
+            bound, decisions = decision.bound_digests(inputs), decision.view(opened, brief_fields)
+            require_reviewed_intake(args.gate, args.scope, started_intake(opened), bound)
             if decisions:
-                require_reviewed_decisions(decisions, decision.bound_digests(inputs))
+                require_reviewed_decisions(decisions, bound)
                 fields['decisions'] = decisions  # What each review dispatch of this round lists.
             fields['accepted_producers'] = inputs.get('producers', [])
             fields['prerequisites'] = prior
