@@ -39,7 +39,7 @@ def inspect(args):
     issues, judgments, inspected = [], [], []
     for path in sorted(files):
         if path.is_symlink():
-            issues.append(f"Symlinked document: {path.relative_to(vault)}")
+            issues.append((path, f"Symlinked document: {path.relative_to(vault)}"))
             continue
         text = path.read_text(encoding="utf-8")
         metadata, body = read_note(path) if text.startswith("---\n") else ({}, text)
@@ -49,27 +49,27 @@ def inspect(args):
             judgments.append(f"Classify document kind and assess requirement coverage: {path.relative_to(vault)}")
         else:
             for heading in missing:
-                issues.append(f"Missing {heading} section: {path.relative_to(vault)}")
+                issues.append((path, f"Missing {heading} section: {path.relative_to(vault)}"))
         for target in doc_links(body):
             relative = Path(target if Path(target).suffix else target + ".md")
             resolved = vault / relative
             unsafe = relative.is_absolute() or ".." in relative.parts or symlinked_below(resolved, args.root)
             if unsafe or not resolved.is_file() or not resolved.resolve().is_relative_to(vault.resolve()):
-                issues.append(f"Broken documentation link target {target} in {path.relative_to(vault)}")
+                issues.append((path, f"Broken documentation link target {target} in {path.relative_to(vault)}"))
         for reference in implementation_references(body):
             name, separator, value = reference.partition(':')
             root = roots.get(name) if separator else args.root
             if root is None:
-                issues.append(f"Unknown implementation root: {name}")
+                issues.append((path, f"Unknown implementation root: {name}"))
                 continue
             relative = Path(value if separator else reference)
             target = root / relative
             unsafe = relative.is_absolute() or ".." in relative.parts or symlinked_below(target, root)
             if not placeholder(reference) and (unsafe or not target.is_file()):
-                issues.append(f"Missing or unsafe implementation reference target {reference}")
+                issues.append((path, f"Missing or unsafe implementation reference target {reference}"))
 
     data = {"project": slug, "documents": inspected}
-    violations = [{"code": "docs_invalid", "message": issue} for issue in issues]
+    violations = [{"code": "docs_invalid", "message": message, "path": path.relative_to(args.root).as_posix()} for path, message in issues]
     return result(data, judgment_required=judgments or ("Assess whether documented requirements are covered by the current architecture",), violations=violations)
 
 

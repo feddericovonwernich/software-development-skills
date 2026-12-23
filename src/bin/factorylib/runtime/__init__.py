@@ -4,8 +4,11 @@ Native sessions run on a harness, OMP or Claude Code, each behind its own adapte
 Adapters use only the kernel. Other packages use this API, never the modules behind it.
 """
 from ._claude import LANE_TOOLS as CLAUDE_LANE_TOOLS, SOCKET_LIMIT as CLAUDE_SOCKET_LIMIT, lane as claude_lane, trust as claude_trust
-from ._effects import commit_file
-from ._git import command, git, paths, pull_request, repository, revision
+from ._effects import commit_file, export_commit, fetch_branch, fetch_pull, merge_pull_request, open_pull_request, push_commit
+from ._git import blob, changed, command, commit_changes, git, paths, pull_request, repository, revision, tree
+from ._github import (
+    commit_checks, default_merge_method, github_repository, origin, pull_commits, pull_facts, pulls_of, remote_default, remote_tip,
+)
 from ._harness import (
     HARNESSES, Reference, approval_entries, harness, launched, model_harness, qualified, reference, seat_lane, session_header,
     session_matches,

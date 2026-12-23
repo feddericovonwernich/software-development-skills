@@ -25,6 +25,7 @@ COMMANDS = {
     'objective': 'cli.objective',
     'permission': 'cli.permission',
     'project': 'cli.project',
+    'publish': 'cli.publish',
     'question': 'cli.question',
     'recovery': 'cli.recovery',
     'retry': 'cli.retry',

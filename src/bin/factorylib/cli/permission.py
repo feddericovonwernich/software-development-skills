@@ -40,6 +40,11 @@ def _observed(root, slug, owner, events, tickets):
                 session=str(_approval.session(_runtime.snapshot(), owner, Path(root))))
 
 
+def _intakes(root, slug, tickets):
+    found = {ticket: _permissions.source_intake(root, slug, ticket) for ticket in tickets}
+    return {ticket: {key: intake[key] for key in ('id', 'title', 'sha256')} for ticket, intake in found.items()}
+
+
 def request(args):
     folder = project_dir(args.root, args.slug)
     tickets = [component(ticket) for ticket in args.ticket]
@@ -48,13 +53,15 @@ def request(args):
     for ticket in tickets:
         resolve(folder, ticket, 'Ticket ID')
     names = permission_names(args.grant)
+    # The owner sees which text each ticket starts from: the grant holds for that text only.
+    intakes = _intakes(args.root, args.slug, tickets) if 'next-ticket' in names else {}
     checks = merge_checks(names, args.check)
     with _ownership(args.root) as (owner, _, _):
         ledger = _permissions.directory(args.root, args.slug, create=True)
         with locked(ledger):
             events = _permissions.ledger(args.root, args.slug)
             data = _observed(args.root, args.slug, owner, events, tickets)
-            data.update(tickets=tickets, permissions=names, checks=checks, nonce=secrets.token_hex(16),
+            data.update(tickets=tickets, permissions=names, checks=checks, intakes=intakes, nonce=secrets.token_hex(16),
                         offset=Path(data['session']).stat().st_size)
             raw = _permissions.encode(data)
             key = hashlib.sha256(raw).hexdigest()
@@ -86,7 +93,8 @@ def apply(args):
         events = _permissions.ledger(args.root, args.slug)
         event = applied_grant(events, args.request)
         if event is None:
-            require_fresh_request(data, _observed(args.root, args.slug, owner, events, data['tickets']))
+            observed = _observed(args.root, args.slug, owner, events, data['tickets'])
+            require_fresh_request(data, dict(observed, intakes=_intakes(args.root, args.slug, data['intakes'])))
             approval = _approval.verify(Path(data['session']), _form(permission_state(events), data, args.request),
                                         data['offset'], field=PERMISSIONS_FIELD, label=APPROVE_PERMISSIONS)
             text = None if data['tickets'] else permissions_record(data['permissions'], data['checks'], args.request)

@@ -4,12 +4,15 @@ A vault note is Markdown with a YAML frontmatter mapping. For now the readers re
 callers parsed before; typed records come with the Planning aggregates.
 """
 import json
+import re
 
 import yaml
 
 from .._records import note_text
 from ..core import Failure, UniqueSafeLoader, load_note
-from .model import check_permission_event, record_body, record_fields, record_view
+from .model import (
+    check_permission_event, counters_only, field, intake_confirmed, record_body, record_fields, record_view, validate_project,
+)
 
 
 def read_note(path, *, raw=None):
@@ -66,3 +69,31 @@ def parse_permission_event(raw, sequence):
 def parse_permission_request(raw):
     """A permission request, whose bytes its key already verified."""
     return json.loads(raw)
+
+
+def confirmed_intake(raw):
+    """Whether these bytes are an intake that says it is confirmed. One that cannot be read counts as confirmed."""
+    if raw is None:
+        return False
+    try:
+        metadata, body = load_note(None, raw=raw)
+    except Failure:
+        return b'request-intake' in raw
+    return metadata.get('entity') == 'request-intake' and intake_confirmed(metadata, field(body, 'Interpretation status'))
+
+
+def _project_version(raw):
+    metadata, body = load_note(None, raw=raw)
+    validate_project(metadata)
+    header = raw.decode().split('\n---', 1)[0]
+    return dict(metadata=metadata, body=body, comments=re.findall(r'(?m)(?:^|\s)#.*$', header))
+
+
+def project_versions_settled(before, after):
+    """Whether two versions of a project's note, as bytes, differ in the allocator's counters only."""
+    if before is None or after is None:
+        return False
+    try:
+        return counters_only(_project_version(before), _project_version(after))
+    except (Failure, UnicodeError):
+        return False

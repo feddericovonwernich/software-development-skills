@@ -59,7 +59,8 @@ class JournalFixture(unittest.TestCase):
         self.manifest.write_text(json.dumps(dict(limit=1, tickets=[dict(self.item, project='demo')], holds=[])))
         record_grant(self.root, self.run_id, [self.ticket], 'next-ticket')
         prepared = self.save(self.prepared, 'assignment', 'prepare-ticket', 'demo', self.ticket,
-                             '--manifest', self.manifest, '--body', self.body, '--branch', 'delivery', '--base', 'HEAD')
+                             '--manifest', self.manifest, '--body', self.body, '--branch', 'delivery',
+                             '--base', getattr(self, 'base_ref', 'HEAD'))
         self.orchestrator = prepared['orchestrator']  # The factory names the ticket's owner (ADR-044).
         return prepared
 

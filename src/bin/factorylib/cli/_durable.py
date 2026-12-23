@@ -130,7 +130,7 @@ def history(root, run):
     return dict(schema=_SCHEMA, run=run, archive=str(directory), records=records, historical_only=True)
 
 
-def started_ticket(root, run, ticket, path):
+def transitioned_ticket(root, run, ticket, path, to='In Progress'):
     """The ticket bytes this run's latest archived start of the ticket (a transition to In Progress) retained.
 
     None when the run has no history or no such event; the history's own integrity failures propagate.
@@ -148,7 +148,7 @@ def started_ticket(root, run, ticket, path):
             event = _event(directory, name)
             moved = event.get('transition')
             if (event['action'] != 'ticket transition' or not isinstance(moved, dict)
-                    or moved.get('id') != ticket or moved.get('to') != 'In Progress'):
+                    or moved.get('id') != ticket or moved.get('to') != to):
                 continue
             for item in event['files']:
                 if item['path'] == str(path):

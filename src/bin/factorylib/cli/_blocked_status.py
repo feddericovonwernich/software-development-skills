@@ -35,8 +35,8 @@ def _drift(root, run, identifier, path, metadata, body):
     The baseline is the ticket the run's coordination history retained at its latest start (ADR-036). Without
     one, the planning checkout's last commit stands in, and the drift says so.
     """
-    from ._durable import started_ticket
-    started = started_ticket(root, run, identifier, path)
+    from ._durable import transitioned_ticket
+    started = transitioned_ticket(root, run, identifier, path)
     limit = []
     if started is None:
         committed = git(root, 'cat-file', 'blob', f'HEAD:{path.relative_to(root).as_posix()}', check=False)

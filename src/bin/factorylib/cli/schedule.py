@@ -284,7 +284,7 @@ def _manifest(path, root, selected=None):
 
 def dependencies(root, manifest, ticket, slug):
     """The tickets this one waits on, as the manifest that selected it names them."""
-    _, tickets, _ = _manifest(manifest, root, (ticket, slug))
+    _, tickets, _ = _manifest(manifest, root, (ticket, slug) if slug else None)
     return [dependency['id'] for item, *_ in tickets if item['id'] == ticket for dependency in item['dependencies']]
 
 

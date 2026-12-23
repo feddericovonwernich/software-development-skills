@@ -47,3 +47,47 @@ def pull_request(root, pr, fields):
         return json.loads(raw)
     except ValueError as exc:
         raise Failure('invalid_pr_response', 'Cannot parse PR evidence') from exc
+
+
+def blob(root, oid):
+    """The bytes of one blob."""
+    try:
+        done = subprocess.run(['git', '--no-optional-locks', 'cat-file', 'blob', oid], cwd=root, capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise Failure('command_failed', str(exc)) from exc
+    if done.returncode:
+        raise Failure('git_error', f'Cannot read the object {oid}')
+    return done.stdout
+
+
+def tree(root, revision):
+    """Every path of a commit with its Git mode and object."""
+    entries = {}
+    for entry in paths(git(root, 'ls-tree', '-rz', '--full-tree', revision).stdout):
+        description, name = entry.split('\t', 1)
+        mode, _, oid = description.split()
+        entries[name] = mode, oid
+    return entries
+
+
+def changed(root, before, after):
+    """The paths that differ between two commits, a rename as both of its paths."""
+    return paths(git(root, 'diff', '--name-only', '-z', '--no-renames', before, after, '--').stdout)
+
+
+def commit_changes(root, commit):
+    """What one commit changes, each path with its new mode and object (None when removed) and those of its parents.
+
+    A merge counts for what differs from every parent: what it adds itself, not what it brings together.
+    """
+    fields = paths(git(root, 'diff-tree', '-r', '-c', '-z', '--raw', '--root', '--no-commit-id', '--no-abbrev', '--no-renames',
+                       commit).stdout)
+    found = []
+    for description, name in zip(fields[::2], fields[1::2]):
+        parents = len(description) - len(description.lstrip(':'))
+        parts = description.lstrip(':').split(' ')
+        modes, oids = parts[:parents + 1], parts[parents + 1:2 * parents + 2]
+        gone = set(oids[-1]) == {'0'}
+        found.append(dict(commit=commit, path=name, mode=None if gone else modes[-1], oid=None if gone else oids[-1],
+                          parents=[oid for oid in oids[:-1] if set(oid) != {'0'}]))
+    return found

@@ -1,0 +1,269 @@
+"""Push a ticket's branch, open its pull request and merge it, as far as the owner's permissions go (ADR-045)."""
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+from . import _merge, _outgoing, _permissions, execution
+from .. import runtime
+from .._layout import layout
+from ..core import Failure, result
+from ..delivery.assignment import FACTORY_ORCHESTRATOR
+from ..delivery.ticket import (
+    branch_name, matching_pull, problem, publication, pull_request_title, read_brief,
+    require_destination,
+)
+from ._candidate import candidate, differences, planning_exemption
+from ._ticket_dispatches import _dispatches
+
+CORRECT = 'Correct the branch, or resolve what the problem names, and run this command again'
+
+
+# One ticket's delivery
+
+def _case(record):
+    """A pinned ticket's checkout, its dispatches and the branch and base they name."""
+    opened = layout('open', str(Path(record).absolute()))
+    if not opened['factory_run']:
+        return SimpleNamespace(opened=opened, dispatches=[])
+    rows = sorted(_dispatches(opened['factory_run'], opened['run'], opened['ticket']), key=lambda row: row[0])
+    root, fields = Path(opened['worktree']), rows[-1][2]
+    base = branch_name(str(fields['base']))
+    if base is None:
+        raise Failure('publication_base', f"The dispatch's base {fields['base']} names no branch, so the owner opens and merges the "
+                                          'pull request')
+    return SimpleNamespace(
+        opened=opened, dispatches=rows, root=root, planning=Path(opened['planning_root']), branch=fields['branch'], base=base,
+        head=runtime.revision(root, 'HEAD'),
+        checked_out=runtime.git(root, 'symbolic-ref', '--quiet', '--short', 'HEAD', check=False).stdout.strip())
+
+
+def _destination(case):
+    where = runtime.github_repository(case.root)
+    require_destination(case.checked_out, case.branch, case.base, where['default'])
+    return where
+
+
+def _permission(case, action):
+    return _permissions.pinned(case.opened, action)
+
+
+def _require_publisher(case):
+    """The ticket's active owner publishes; its coordinator does once that owner is closed."""
+    from .run import _brief_owner
+    from .schedule import require_owner
+    if os.environ.get('SOFTWARE_FACTORY_COMPONENT') == FACTORY_ORCHESTRATOR:
+        if str(require_owner(case.planning)) != case.opened['factory_run']:
+            raise Failure('schedule_owner', 'This ticket belongs to another factory run')
+        execution.require_closed(case.dispatches[-1][1])
+    else:
+        _brief_owner(case.opened, read_brief(Path(case.opened['ticket_run']))[0])
+
+
+def _uncommitted(root):
+    return runtime.git(root, 'status', '--porcelain').stdout.splitlines()
+
+
+# Push
+
+def push(args):
+    case = _case(args.record)
+    permission = _permission(case, 'push')
+    if not case.dispatches:
+        return _standalone(args, permission)
+    _destination(case)
+    problems, remote = [], runtime.remote_tip(case.root, case.branch)
+    base = runtime.fetch_branch(case.root, case.base)
+    changes = _outgoing.outgoing(case.root, case.planning, base, case.head)
+    problems += _outgoing.findings(changes, str(case.root), case.branch)
+    if remote and remote != case.head and runtime.git(case.root, 'merge-base', '--is-ancestor', remote, case.head,
+                                                      check=False).returncode:
+        problems.append(problem('not_fast_forward', f'The remote {case.branch} is at {remote[:12]}, which this checkout does not '
+                                                    'contain; it is never overwritten'))
+    found = publication(permission, problems, next_step=CORRECT, branch=case.branch, base=case.base, head=case.head,
+                        uncommitted=_uncommitted(case.root), state='pushed' if remote == case.head else 'not_pushed')
+    if args.check or found['state'] == 'pushed':
+        return result(found)
+    if found['answer'] != 'allowed':
+        return _merge.refusal(found)
+    _require_publisher(case)
+    _permissions.require(_permission(case, 'push'))
+    runtime.push_commit(case.root, case.head, case.branch)
+    if runtime.remote_tip(case.root, case.branch) != case.head:
+        raise Failure('push_unconfirmed', f'GitHub does not show {case.head[:12]} at {case.branch}; run this command again')
+    return result(dict(found, state='pushed'))
+
+
+def _standalone(args, permission):
+    found = publication(permission, [])
+    return result(found) if args.check else _merge.refusal(found)
+
+
+# Pull request
+
+def pull_request(args):
+    case = _case(args.record)
+    permission = _permission(case, 'pull-request')
+    if not case.dispatches:
+        return _standalone(args, permission)
+    where = _destination(case)
+    problems, remote = [], runtime.remote_tip(case.root, case.branch)
+
+    def existing():
+        return matching_pull(runtime.pulls_of(case.root, where, case.branch), where['name'], case.branch, case.base, head=case.head)
+    pull = existing()
+    if remote != case.head:
+        problems.append(problem('not_pushed', f'The remote {case.branch} is not at {case.head[:12]}; run `publish push` first'))
+    found = publication(permission, problems, next_step=CORRECT, head=case.head, pull_request=_named(pull),
+                        checks=_checks(case, where))
+    if args.check or pull:
+        return result(found)
+    if found['answer'] != 'allowed':
+        return _merge.refusal(found)
+    if not args.title or not args.body:
+        raise Failure('usage', 'Give --title and --body to open the pull request')
+    title = pull_request_title(case.opened['ticket'], args.title)
+    body = args.body.read_text(encoding='utf-8')
+    if not body.strip():
+        raise Failure('invalid_source', 'Describe the change for whoever reads the pull request')
+    _require_publisher(case)
+    _permissions.require(_permission(case, 'pull-request'))
+    runtime.open_pull_request(case.root, where, branch=case.branch, base=case.base, title=title, body=body)
+    pull = existing()
+    if pull is None:
+        raise Failure('pull_request_unconfirmed', 'GitHub does not show the pull request yet; run this command again')
+    return result(dict(found, pull_request=_named(pull)))
+
+
+def _named(pull):
+    return pull and {key: pull[key] for key in ('number', 'url', 'state', 'merged')}
+
+
+def _checks(case, where):
+    checks, _ = runtime.commit_checks(case.root, where, case.head)
+    return {check['name']: check['state'] for check in checks}
+
+
+# Merge
+
+def merge(args):
+    if not args.target.endswith('.json'):
+        from ._planning_merge import merge as merge_planning
+        return merge_planning(args)
+    case = _case(args.target)
+    permission = _permission(case, 'merge')
+    if not case.dispatches:
+        return _standalone(args, permission)
+    where = _destination(case)
+    pull = matching_pull(runtime.pulls_of(case.root, where, case.branch), where['name'], case.branch, case.base, head=case.head)
+    facts = dict(head=case.head, pull_request=_named(pull), skipped=[])
+    if pull and pull['merged']:
+        return result(publication(permission, [], state='merged', **facts))
+    problems = _merge_problems(case, where, pull, permission, facts)
+    found = publication(permission, problems, state='open' if pull else 'missing', **facts)
+    if args.check:
+        return result(found)
+    if found['answer'] != 'allowed':
+        return _merge.refusal(found)
+    from .schedule import require_owner
+    require_owner(case.planning)
+    done = _merge.merge(case.root, where, pull, case.head, case.base,
+                        lambda: _permissions.require(_permission(case, 'merge')))
+    return result(dict(found, **done))
+
+
+def _merge_problems(case, where, pull, permission, facts):
+    problems = []
+    _merge.gather(problems, _accepted, case)
+    accepted = not problems
+    if pull is None:
+        problems.append(problem('no_pull_request', f'{case.branch} has no pull request at {case.head[:12]}; run `publish pull-request`'))
+    else:
+        def state():
+            found, facts['skipped'] = _merge.github_state(case.root, where, pull['number'], case.head, permission.get('checks', ()))
+            return found
+        _merge.gather(problems, state)
+    tip = runtime.fetch_branch(case.root, case.base)
+    _merge.gather(problems, lambda: _outgoing.findings(_outgoing.outgoing(case.root, case.planning, tip, case.head),
+                                                       str(case.root), case.branch))
+    if accepted:
+        _merge.gather(problems, lambda: differences(case.root, candidate(case.opened), case.head, tip,
+                                                    exempt=planning_exemption(case.opened, case.head))[0])
+    _merge.gather(problems, _intake, case)
+    _merge.gather(problems, _dependencies, case, where)
+    return problems
+
+
+def _accepted(case):
+    """The coordinator accepted a COMPLETE handoff of this delivery in this factory run."""
+    from .journal import _accepted as accepted
+    data = accepted(case.planning, case.opened['ticket'])
+    if data['outcome_status'] != 'COMPLETE':
+        return [problem('not_accepted', f"The accepted handoff of {case.opened['ticket']} is {data['outcome_status']}, not COMPLETE")]
+    return []
+
+
+def _intake(case):
+    """The intake the ticket was built from is still the one in planning, and the owner's merges put it on the base."""
+    named = [row[2].get('intake') for row in case.dispatches]
+    if None in named or any(found != named[0] for found in named):
+        return [problem('intake_unknown', 'The dispatches do not name one intake text that the ticket was built from')]
+    now = _permissions.source_intake(case.planning, _permissions.project_of(case.opened), case.opened['ticket'])
+    if {key: now[key] for key in ('id', 'sha256')} != named[0]:
+        return [problem('intake_changed', f"The intake {now['id']} changed after this ticket started, so the delivery does not cover it")]
+    if not _permissions.on_planning_base(case.planning, now['path']):
+        return [problem('intake_not_on_base', f"The intake {now['id']} is not on the planning base with this text; the owner first "
+                                              'merges the pull request that carries it, which the coordinator opens if there is none')]
+    return []
+
+
+def _dependencies(case, where):
+    """Every ticket any dispatch waits on is merged into this same base, with the content its reviews approved."""
+    if any('dependencies' not in row[2] for row in case.dispatches):
+        return [problem('dependencies_unknown', 'A dispatch from an earlier release does not name what this ticket waits on')]
+    problems = []
+    for ticket in sorted({name for row in case.dispatches for name in row[2]['dependencies']}):
+        found = []
+        _merge.gather(found, _dependency, case, where, ticket)
+        problems += [dict(item, message=f"The dependency {ticket} is not proven merged: {item['message']}") for item in found]
+    return problems
+
+
+def _dependency(case, where, ticket):
+    from .journal import _accepted as accepted
+    prior = accepted(case.planning, ticket)
+    if prior['outcome_status'] != 'COMPLETE':
+        return [problem('dependency_open', f"its accepted handoff is {prior['outcome_status']}")]
+    other = _case(prior['delivery_record'])
+    if other.base != case.base or runtime.origin(other.root) != runtime.origin(case.root):
+        return [problem('dependency_elsewhere', 'it was delivered to another repository or base')]
+    merged = [pull for pull in runtime.pulls_of(case.root, where, other.branch) if pull['merged'] and pull['base'] == case.base
+              and pull['repository'] == pull['head_repository'] == where['name']]
+    if not merged:
+        return [problem('dependency_unmerged', f'{other.branch} has no pull request merged into {case.base}')]
+    reviewed, held = candidate(other.opened), []
+    for pull in merged:
+        runtime.fetch_pull(case.root, pull['number'], pull['head'])
+        held, _ = differences(case.root, reviewed, pull['head'], pull['base_sha'],
+                              exempt=planning_exemption(other.opened, pull['head']))
+        held = [item for item in held if item['code'] != 'owner_content']  # What the owner merged, they decided.
+        if not held:
+            return []
+    return [problem('dependency_differs', f"what was merged is not what was reviewed: {held[0]['message']}")]
+
+
+def register(parser):
+    actions = parser.add_subparsers(required=True)
+    for name, handler in (('push', push), ('pull-request', pull_request)):
+        action = actions.add_parser(name)
+        action.add_argument('record', help='the delivery.json of a pinned ticket')
+        action.add_argument('--check', action='store_true', help='only say whether it is allowed now, and what it needs')
+        action.set_defaults(handler=handler)
+    action.add_argument('--title')
+    action.add_argument('--body', type=Path, help='a Markdown file')
+    action = actions.add_parser('merge')
+    action.add_argument('target', metavar='RECORD|SLUG', help="a pinned ticket's delivery.json, or the project whose planning "
+                                                             'branch this checkout has')
+    action.add_argument('--check', action='store_true', help='only say whether it is allowed now, and what it needs')
+    action.add_argument('--implementation-root', action='append', default=[], metavar='NAME=PATH',
+                        help='for a planning branch: another checkout its documents refer to')
+    action.set_defaults(handler=merge)

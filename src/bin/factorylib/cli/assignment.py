@@ -105,6 +105,8 @@ def prepare_ticket(args):
                   branch=args.branch, base=args.base)
     if names_dependencies(Path(paths['dispatch'])):
         fields['dependencies'] = schedule.dependencies(args.root, args.manifest, args.ticket, args.slug)
+        intake = _permissions.source_intake(args.root, args.slug, args.ticket)
+        fields['intake'] = {key: intake[key] for key in ('id', 'sha256')}
     from .recovery import require_access
     recovery = require_access(args.root, args.ticket, run)
     if not recovery:
@@ -141,7 +143,7 @@ def _prepare_replacement(args):
         require_reconciled_ticket(prior, run, args.ticket, paths['record'])
         dispatch = Path(paths['dispatch'])
         with locked(dispatch.parent), locked(Path(opened['delivery_root'])):
-            from ._session_names import replacement_owner
+            from ._session_names import names_dependencies, replacement_owner
             dispatches = _dispatches(factory_run, run, args.ticket)
             # ADR-044: each attempt's owner is a new, named session; an interrupted preparation keeps its names.
             owner = replacement_owner(opened, args.ticket, attempt, dispatches)
@@ -168,6 +170,12 @@ def _prepare_replacement(args):
                 fields['recovery'] = recovery.get('adoption', recovery['digest'])
             if previous.get('pi_authorized'):
                 fields['pi_authorized'] = True
+            if names_dependencies(dispatch):
+                fields['dependencies'] = schedule.dependencies(args.root, args.manifest, args.ticket, None)
+                # The text the ticket started from, not the one the planning checkout holds now.
+                first = next(row[2] for row in dispatches if row[0] == 1)
+                if 'intake' in first:
+                    fields['intake'] = first['intake']
             inspected = _inspect_ticket(SimpleNamespace(root=args.root, **fields), draft_fields=fields)
             inspected['sha256'] = publish_or_recover(dispatch, render(fields, body))
             return result(inspected, judgment_required=selection['judgment_required'])

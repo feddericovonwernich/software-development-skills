@@ -108,8 +108,8 @@ def _after(state, event):
     for ticket in own:
         row = tickets.setdefault(ticket, dict(grants={}, limits=[]))
         if granted:
-            row['grants'].update({name: dict(run=event['run'], checks=event['checks'] if name == 'merge' else [])
-                                  for name in names})
+            row['grants'].update({name: dict(run=event['run'], checks=event['checks'] if name == 'merge' else [],
+                                             intake=event.get('intakes', {}).get(ticket)) for name in names})
             row['limits'] = _ordered(set(row['limits']) - set(names))
         else:
             row['grants'] = {name: grant for name, grant in row['grants'].items() if name not in names}
@@ -181,7 +181,7 @@ def record_write(current, wanted, expected, *, tracked, held):
 
 def grant_event(request, sequence, key, approval):
     return dict(schema=1, sequence=sequence, kind='grant', tickets=request['tickets'], run=request['run'],
-                permissions=request['permissions'], checks=request['checks'], request=key, approval=approval,
+                permissions=request['permissions'], checks=request['checks'], intakes=request['intakes'], request=key, approval=approval,
                 before=request['before'], record=request['record'])
 
 
@@ -221,6 +221,10 @@ def form_facts(state, request):
             lines.append('A merge needs these checks green: ' + ', '.join(required_checks(after, ticket, run=request['run'])))
             lines.append('Any other check must be green too, or skipped by its own workflow. A check that is only a '
                          "commit status can be set by any login that writes to the repository, this factory's included")
+        if ticket and 'next-ticket' in names:
+            seen = request['intakes'][ticket]
+            lines.append(f"It starts from the intake {seen['id']} ({seen['title']}), text {seen['sha256'][:12]}. "
+                         'Another text of that intake needs a new form')
         if ticket:
             before = state['tickets'].get(ticket, dict(grants={}, limits=[]))
             lifted = [name for name in before['limits'] if name not in row['limits']]
@@ -295,3 +299,17 @@ def permission_answer(action, state, committed, current, *, ticket=None, run=Non
     reasons = dict(unrecorded='The project has no standing permissions', declined='The owner declined standing permissions',
                    unconfirmed='This clone has the record but not the approval')
     return report('ask', None, reasons.get(standing, 'The owner has not allowed it, or took it back'), ask)
+
+
+def start_answer(found, granted, intake):
+    """The answer for starting a ticket, once its source intake is one the owner has seen (ADR-045).
+
+    granted is the digest of the intake the owner's ticket form named, or None. intake is its `id` and its `sha256` in the
+    planning checkout, with `on_base()`, whether the planning base holds the same bytes.
+    """
+    if found['answer'] != 'allowed' or found['scope'] == 'ticket' and granted == intake['sha256'] or intake['on_base']():
+        return found
+    reason = (f"The intake {intake['id']} changed since the owner approved this ticket" if found['scope'] == 'ticket' else
+              f"The owner has not seen this text of the intake {intake['id']}: it is not on the planning base")
+    return dict(found, answer='ask', reason=reason, next='The owner merges the pull request that carries the intake, or approves '
+                'this ticket with `factory permission request SLUG --ticket ID --grant next-ticket`, which names the text')

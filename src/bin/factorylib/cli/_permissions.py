@@ -1,4 +1,5 @@
 """The owner's standing permissions: the ledger and record behind every `permission check` (ADR-045)."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -8,8 +9,8 @@ from . import _durable
 from .. import runtime
 from ..core import Failure, component
 from ..planning import (
-    narrowed_record, parse_permission_event, permission_answer, permission_state, permissions_view, record_standing,
-    record_write,
+    field, narrowed_record, parse_permission_event, permission_answer, permission_state, permissions_view, read_note,
+    record_standing, record_write, source_intake_id, start_answer,
 )
 from .project import project_dir
 
@@ -119,7 +120,41 @@ def answer(root, slug, action, *, ticket=None, run=None):
     events = ledger(root, slug)
     views = [permissions_view(text) for text in ((committed(root, slug), on_disk(root, slug)) if events else
                                                  (None, on_disk(root, slug)))]
-    return permission_answer(action, permission_state(events), *views, ticket=ticket, run=run)
+    state = permission_state(events)
+    found = permission_answer(action, state, *views, ticket=ticket, run=run)
+    if action == 'next-ticket' and ticket and found['answer'] == 'allowed':
+        grant = state['tickets'].get(ticket, dict(grants={}))['grants'].get(action) or {}
+        seen = source_intake(root, slug, ticket)
+        found = start_answer(found, (grant.get('intake') or {}).get('sha256'),
+                             dict(seen, on_base=lambda: on_planning_base(root, seen['path'])))
+    return found
+
+
+# The intake a ticket is drawn from
+
+def source_intake(root, slug, ticket):
+    """The ticket's source intake in this planning checkout: its path, ID, title and the digest of its bytes."""
+    from .intake import linked, resolve
+    folder = project_dir(root, slug)
+    source = linked(folder, resolve(folder, ticket, 'Ticket ID')[2], 'Source intake', '')
+    raw = source.read_bytes()
+    _, body = read_note(source, raw=raw)
+    return dict(path=source, id=source_intake_id(body, source.stem), title=field(body, 'Title'),
+                sha256=hashlib.sha256(raw).hexdigest())
+
+
+def on_planning_base(root, path):
+    """Whether the default branch of the planning repository, read from its remote now, holds this file as it is here.
+
+    A remote that cannot be read proves nothing, so it does not.
+    """
+    relative = path.relative_to(root).as_posix()
+    try:
+        base = runtime.fetch_branch(root, runtime.remote_default(root))
+        held = runtime.git(root, 'rev-parse', '--verify', '--quiet', f'{base}:{relative}', check=False).stdout.strip()
+        return bool(held) and held == runtime.git(root, 'hash-object', '--no-filters', '--', relative).stdout.strip()
+    except Failure:
+        return False
 
 
 def pinned(opened, action):
