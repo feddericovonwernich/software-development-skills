@@ -69,7 +69,7 @@ def check_reset_handoff(entry):
         raise Failure('reset_held', 'Accept and reconcile the current blocked handoff first')
 
 
-_HELD = 'Only a single demonstrated exhausted implementation objective or review lane may be renewed'
+_HELD = 'Only a single demonstrated exhausted objective or review lane may be renewed'
 
 
 def reset_scope(lanes, lane=None):
@@ -82,9 +82,10 @@ def reset_scope(lanes, lane=None):
 
 
 def reset_target(objectives, key, lanes):
-    """The one objective of prerequisite key that a reset may renew. lanes: the lanes key governs (reset_scope)."""
-    matches = [o for o in objectives if o['prerequisite'] == key]
-    if len(matches) != 1 or not matches[0].get('resetAvailable') or not reset_scope(lanes):
+    """The one objective of prerequisite key that a reset may renew: the one that offers it. Producers of several
+    decisions may share a budget, and the others have nothing to renew. lanes: the lanes key governs (reset_scope)."""
+    matches = [o for o in objectives if o['prerequisite'] == key and o.get('resetAvailable')]
+    if len(matches) != 1 or not reset_scope(lanes):
         raise Failure('reset_held', _HELD)
     return matches[0]
 

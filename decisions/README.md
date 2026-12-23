@@ -48,3 +48,4 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-042](ADR-042-each-factory-runs-in-its-own-container-and-all-share-one-langfuse.md): Each factory runs in its own container with its own Docker, and all of them share one Langfuse
 - [ADR-043](ADR-043-an-accepted-verdict-stands-without-its-turn-settlement-once-its-reviewer-is-gone.md): An accepted verdict stands without its turn settlement once its reviewer is proven gone
 - [ADR-044](ADR-044-the-factory-names-every-session-it-starts.md): The factory names every session it starts
+- [ADR-048](ADR-048-the-owner-can-renew-any-exhausted-producer-objective.md): The owner can renew any exhausted producer objective

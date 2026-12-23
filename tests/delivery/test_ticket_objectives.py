@@ -210,6 +210,12 @@ class ObjectiveTest(unittest.TestCase):
         shared = decide([attempt(1, 'NO_PROGRESS')], exhausted, **observers, renewable=lambda: False)
         self.assertEqual((shared['actions'], shared['canBlock'], shared['resetAvailable']), (['exhausted'], True, False))
         self.assertNotIn('resetAction', shared)
+        # ADR-048: every producer that can stop the ticket on its budget can be renewed, one cut off by an outage too.
+        for gate, latest in (('architecture', 'NO_PROGRESS'), ('tests', 'NO_PROGRESS'), ('documentation', 'NO_PROGRESS'),
+                             ('tests', 'INTERRUPTED')):
+            stopped = decide([dict(attempt(1, latest), gate=gate)], exhausted, **observers)
+            self.assertEqual((stopped['actions'], stopped['canBlock'], stopped['resetAction']),
+                             (['exhausted'], True, 'request_reset'))
         recovered = attempt(1, 'IMPEDIMENT', impediment=dict(category='defect'))
         refuses(self, 'objective_inconsistent', decide, [recovered],
                 state(records=[resolved], haltEquivalent=True, actions=[]), **observers)
@@ -221,6 +227,15 @@ class ObjectiveTest(unittest.TestCase):
         repair = model.objective_decision(done, state(haltEquivalent=True), **observers)
         self.assertEqual((repair['actions'], repair['rejected_by'], repair['restartSteps']),
                          (['repair'], 'r', ['storage', 'integrate']))
+
+    def test_a_reset_of_another_producer_on_the_budget_names_no_attempt_here(self):
+        # ADR-048: tests and code share a budget; the reset renewed the test author.
+        latest = attempt(1, 'COMPLETE', steps=STEPS, step='integrate')
+        done = [attempt(0, 'COMPLETE', steps=STEPS, step='storage'), latest]
+        observers = dict(holds=lambda: [], current_children=never, current_partial=never, rejection=lambda: 'r')
+        reset = dict(disposition='reset', assignment='test-author', attempt=4)
+        repair = model.objective_decision(done, state(records=[reset], haltEquivalent=True), **observers)
+        self.assertEqual((repair['actions'], repair['rejected_by']), (['repair'], 'r'))
 
     def test_blockability(self):
         block = model.check_blockable
