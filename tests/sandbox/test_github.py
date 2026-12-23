@@ -35,6 +35,9 @@ elif args[:2] == ['network', 'inspect']:
     print(json.dumps([dict(Labels={{'software-factory.factory': factories[args[2]]}})]))
 elif args[0] == 'exec':
     volume = here / 'volumes' / args[4]
+    if (here / 'late').exists() and 'mv -T' in args[-1]:  # It has not begun when the connection is lost.
+        (here / 'late').write_text(sys.stdin.read())
+        sys.exit(1)
     if (here / 'lost').exists() and 'mv -T' in args[-1]:  # The connection, while the command goes on.
         (here / 'lost').unlink()
         with open(here / 'sent', 'w+') as sent:
@@ -220,6 +223,18 @@ class GitHubTest(unittest.TestCase):
         self.assertIn('one uses GitHub', self.login('one', B))
         self.assertIn(B, self.held('one'))
         self.assertEqual(self.server.works, {B, C})
+
+    def test_a_store_that_begins_after_its_login_was_given_up_changes_nothing(self):
+        self.login('one', A)
+        (self.root / 'late').touch()
+        self.login('one', B, fails='did not take the login')
+        code = 'import sys; sys.path.insert(0, sys.argv[1]); from sandboxlib import github; print(github.STORE)'
+        store = subprocess.run([sys.executable, '-c', code, self.program.parent], capture_output=True, text=True, check=True).stdout
+        volume = self.root / 'volumes/one'
+        done = subprocess.run(['sh', '-c', store.replace('/factory/', f'{volume}/')], input=(self.root / 'late').read_text(), text=True,
+                              env={**self.environment, 'HOME': f'{volume}/home', 'INSIDE': '1'})
+        self.assertEqual((done.returncode, self.server.works), (1, {A, C}))
+        self.assertIn(A, self.held('one'))
 
     def test_a_lane_that_pauses_the_store_holds_nothing_up_for_ever(self):
         self.login('one', A)

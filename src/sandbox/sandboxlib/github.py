@@ -28,10 +28,10 @@ HELD = (f"[ ! -f {FOLDER}/hosts.yml ] || timeout 10 head -c 65536 {FOLDER}/hosts
 # Git asks for a password. The factory's commits carry the owner's name unless the factory already has one.
 STORE = f'''set -e
 umask 077
-mkdir -p {FOLDER}
-exec 9> {FOLDER}/.storing
+exec 9<> {FOLDER}/.storing
 flock 9
-IFS= read -r token; IFS= read -r who; IFS= read -r mail
+IFS= read -r digest; IFS= read -r token; IFS= read -r who; IFS= read -r mail
+[ "$(cat {FOLDER}/.storing)" = "$digest" ]
 new=$(mktemp -d {FOLDER}/new.XXXXXX)
 trap 'rm -rf "$new"' EXIT
 printf '%s\\n' "$token" | GH_CONFIG_DIR=$new timeout 60 gh auth login --hostname github.com --git-protocol https --insecure-storage --with-token
@@ -40,8 +40,10 @@ timeout 10 git config --global user.name > /dev/null || timeout 10 git config --
 timeout 10 git config --global user.email > /dev/null || timeout 10 git config --global user.email "$mail"
 mv -T "$new/hosts.yml" {FOLDER}/hosts.yml
 '''
-# What it holds once no STORE is at work there: one goes on when Docker loses the connection that started it.
-SETTLED = f'exec 9> {FOLDER}/.storing && flock 9 && {{ {HELD}; }}'
+# A STORE goes on when Docker loses the connection that started it. So it has to be announced, and what the factory holds is
+# settled once none is at work there and none that is announced can begin.
+ANNOUNCE = f'umask 077 && mkdir -p {FOLDER} && cat > {FOLDER}/.storing && {{ {HELD}; }}'
+SETTLED = f'exec 9<> {FOLDER}/.storing && flock 9 && : > {FOLDER}/.storing && {{ {HELD}; }}'
 LIMIT = 120  # Seconds, more than STORE's own limits together. A lane can pause anything that runs in its factory.
 
 
@@ -55,8 +57,8 @@ def _digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def _obtain():
-    """A new token, once the owner has typed gh's code in the browser."""
+def _obtain(note):
+    """A new token, once the owner has typed gh's code in the browser. `note` is told of it before anything can interrupt."""
     if not shutil.which('gh'):
         raise Refused('gh is not installed on this machine')
     # In memory where the system has such a folder.
@@ -77,8 +79,9 @@ def _obtain():
         with uninterrupted():  # A login that GitHub gave is completed, also when Ctrl-C came just after it.
             token = subprocess.run(['gh', 'auth', 'token', '--hostname', 'github.com'], env=environment, stdin=subprocess.DEVNULL,
                                    capture_output=True, text=True, process_group=0).stdout.strip()
-    if not TOKEN.fullmatch(token):
-        raise stopped
+            if not TOKEN.fullmatch(token):
+                raise stopped
+            note(token)
     return token
 
 
@@ -132,7 +135,7 @@ def _store(container, token, user):
     with uninterrupted():
         try:
             in_factory(container, STORE, within=LIMIT,
-                       input=f'{token}\n{who}\n{user["id"]}+{user["login"]}@users.noreply.github.com\n')
+                       input=f'{_digest(token)}\n{token}\n{who}\n{user["id"]}+{user["login"]}@users.noreply.github.com\n')
             return True
         except Refused:  # Perhaps only its answer was lost.
             return token in in_factory(container, SETTLED, within=LIMIT).split()
@@ -145,14 +148,18 @@ def login(name, expected=None):
         container, factory = factory_of(name)
         if expected not in (None, factory):
             raise Refused(f'{name} is another factory now; repeat this')
-        token = _obtain()
-        entry = dict(digest=_digest(token), made=f'{name}, made on {datetime.datetime.now():%Y-%m-%d at %H:%M:%S}')
         before = _records()[1]['held'].get(factory, [])
+        entry = {}
+
+        def note(token):
+            entry.update(digest=_digest(token), made=f'{name}, made on {datetime.datetime.now():%Y-%m-%d at %H:%M:%S}')
+            _keep(factory, [*before, {**entry, 'unfinished': True}])
+
+        token = _obtain(note)
         unused = True
         try:
-            _keep(factory, [*before, {**entry, 'unfinished': True}])  # First, so that no token of a factory is unknown here.
             user, scopes = _user(token)
-            found = in_factory(container, HELD, within=LIMIT)
+            found = in_factory(container, ANNOUNCE, input=entry['digest'], within=LIMIT)
             unused = False
             unused = not _store(container, token, user)
             if unused:
