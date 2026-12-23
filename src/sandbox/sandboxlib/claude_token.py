@@ -18,6 +18,7 @@ from .host import Refused
 # Each is whole only once something else follows it.
 _TOKEN = re.compile(r'(sk-ant-oat[0-9]{2}-[A-Za-z0-9_-]{40,})\s')
 _ADDRESS = re.compile(r'(https://\S+/oauth/authorize\S+)\s')
+_STYLE = re.compile(r'\x1b\[[0-9;]*m')  # It can come in the middle of a word. The others move, so they end one.
 _CONTROL = re.compile(r'\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_=>78]')
 _SECRET = re.compile(r'sk-ant\S*|\S{30,}')  # Hidden in what is shown after a failure, and so is the code you paste.
 _SECONDS = 900
@@ -36,17 +37,11 @@ def _start(folder):
 
 
 def _converse(terminal):
-    """What the program showed until it showed a token, with the owner's part of it, except the code."""
+    """The token the program shows in the end, with the owner's part of it."""
     text, address, asked, codes = '', False, False, []
 
     def plain():
-        return _CONTROL.sub(' ', text)
-
-    def hidden():
-        shown = plain()
-        for code in codes:
-            shown = shown.replace(code, '<hidden>')
-        return shown
+        return _CONTROL.sub(' ', _STYLE.sub('', text))
 
     end = time.monotonic() + _SECONDS
     while time.monotonic() < end:
@@ -79,7 +74,13 @@ def _converse(terminal):
                 os.write(terminal, code.strip().encode())
                 time.sleep(0.3)  # The program takes one write for a paste, and Enter only after it.
                 os.write(terminal, b'\r')
-    return hidden()
+    shown = plain()
+    found = _TOKEN.search(shown)
+    if found:
+        return found[1]
+    for code in codes:
+        shown = shown.replace(code, '<hidden>')
+    raise Refused('Claude Code gave no token. It said: ' + ' '.join(_SECRET.sub('<hidden>', shown).split())[-400:])
 
 
 def check():
@@ -98,14 +99,10 @@ def obtain():
     try:
         child, terminal = _start(folder)
         termios.tcsetattr(sys.stdin, termios.TCSADRAIN, hidden)
-        text = _converse(terminal)
+        return _converse(terminal)
     finally:
         termios.tcsetattr(sys.stdin, termios.TCSADRAIN, shown)
         if child:
             os.kill(child, signal.SIGKILL)  # It is not reaped yet, so the number is still its own.
             os.waitpid(child, 0)
         shutil.rmtree(folder, ignore_errors=True)
-    found = _TOKEN.search(text)
-    if not found:
-        raise Refused('Claude Code gave no token. It said: ' + ' '.join(_SECRET.sub('<hidden>', text).split())[-400:])
-    return found[1]

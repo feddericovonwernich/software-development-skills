@@ -135,7 +135,7 @@ class LauncherTest(unittest.TestCase):
             self.assertIn('use factory-sandbox login', done.stderr)
             self.assertFalse(TOKEN in done.stderr)
 
-        for name in ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK'):  # Claude Code would prefer it.
+        for name in ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_USE_ANTHROPIC_AWS'):  # Claude Code would prefer it.
             self.assertNotIn(name, self.claude(**{name: 'inherited'})[1])
         for text, mode in REFUSED_TOKENS:
             with self.subTest(text=text, mode=mode):

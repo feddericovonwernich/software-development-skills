@@ -26,11 +26,11 @@ tty.setcbreak(0)
 code = b''
 while not code.endswith(b'\\r') and not code.endswith(b'\\n'):
     code += os.read(0, 1024)
-if code.strip() != b'the-code':
+if code.strip() not in (b'the-code', b'b'):
     print('Wrong code ' + code.decode().strip() + ' ' + 'x' * 50)
     sys.exit(1)
 token = {TOKEN!r}
-print('Your token: \\x1b[33m' + token[:60], end='', flush=True)
+print('Your token: \\x1b[33m' + token[:55] + '\\x1b[1m' + token[55:60], end='', flush=True)
 time.sleep(0.7)  # Longer than the program waits for more, and what came looks like a token.
 print(token[60:] + '\\x1b[0m', flush=True)
 '''
@@ -81,6 +81,10 @@ class ClaudeTokenTest(unittest.TestCase):
         self.assertIn('https://claude.example/oauth/authorize?code=true&state=' + 's' * 300, shown.replace('\r\n', ''))
         for secret in ('sk-ant', TOKEN[-20:], 'the-code'):
             self.assertFalse(secret in shown)
+
+    def test_a_key_pressed_by_mistake_does_not_damage_the_token(self):
+        self.obtain(b'b')  # A letter of it.
+        self.assertEqual((self.root / 'token').read_text(), TOKEN)
 
     def test_the_hosts_own_login_is_not_used_and_nothing_stays(self):
         self.obtain(b'the-code')

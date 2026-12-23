@@ -1,4 +1,5 @@
 """The models' logins of factories in containers (src/sandbox/sandboxlib/logins.py, ADR-042)."""
+import fcntl
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -61,6 +62,12 @@ args = sys.argv[1:]
 if pathlib.Path(__file__).name == 'systemd-run':
     unit, = [arg.partition('=')[2] for arg in args if arg.startswith('--unit=')]
     units[unit + '.service'] = args
+    with path.with_name('started').open('a') as log:
+        log.write(unit + '\\n')
+    meanwhile = path.with_name('meanwhile')  # What somebody else does while the forward opens.
+    if 'forward' in unit and meanwhile.exists():
+        exec(meanwhile.read_text())
+        meanwhile.unlink()
 elif path.with_name('systemd-fails').exists():
     sys.exit('no session')
 elif '--property=Description' in args:
@@ -114,7 +121,7 @@ class LoginsTest(unittest.TestCase):
         (program / 'sandboxlib/claude_token.py').write_text(CLAUDE)
         cli = f"#!/bin/sh\necho '{json.dumps(dict(ok=True, data=dict(omp=[*SHIPPED, 'local/other'], claude=[])))}'\n"
         for name, body in (('docker', DOCKER), ('curl', CURL), ('systemctl', UNITS), ('systemd-run', UNITS), ('omp', OMP),
-                           ('herdr', '#!/bin/sh\ncat "$HOME/agents"\n'), ('pgrep', '#!/bin/sh\n[ -e "$HOME/agents" ]\n'), ('src/bin/factory', cli)):
+                           ('herdr', '#!/bin/sh\ncat "$HOME/agents"\n'), ('pgrep', '#!/bin/sh\n[ ! -e "$HOME/broken" ] || exit 3\n[ -e "$HOME/agents" ]\n'), ('src/bin/factory', cli)):
             (self.root / name).parent.mkdir(exist_ok=True)
             (self.root / name).write_text(body)
             (self.root / name).chmod(0o755)
@@ -177,6 +184,8 @@ class LoginsTest(unittest.TestCase):
         forward = units['software-factory-forward-one.service']
         self.assertTrue(forward[forward.index('-R') + 1].startswith('127.0.0.1:'))
         self.assertIn('StrictHostKeyChecking=yes', forward)
+        self.assertIn('--property=TimeoutStopSec=130', units['software-factory-broker.service'])  # Or it can lose the host's login.
+        self.assertEqual(len((self.root / 'started').read_text().split()), 4)  # The third login found them running.
 
     def test_a_new_client_works_before_the_old_one_goes_and_keeps_its_models(self):
         self.sandbox('login', 'one', 'omp')
@@ -221,7 +230,12 @@ class LoginsTest(unittest.TestCase):
         self.sandbox('login', 'one', fails='1 agents open')
         self.home('one', 'agents').write_text('something else')
         self.sandbox('login', 'one', fails='does not say')
+        self.home('one', 'agents').write_text('{"result": {"agents": null}}')
+        self.sandbox('login', 'one', fails='does not say')
         self.home('one', 'agents').unlink()
+        self.home('one', 'broken').touch()
+        self.sandbox('login', 'one', fails='docker exec failed')
+        self.home('one', 'broken').unlink()
         self.home('one', 'agents').mkdir()  # Herdr runs and does not answer.
         self.sandbox('login', 'one', fails='docker exec failed')
         self.assertFalse(self.home('one', '.omp').exists())
@@ -235,21 +249,34 @@ class LoginsTest(unittest.TestCase):
         config.write_text('dev:\n  autoqaConsent: granted\n')
         models.write_text(written.replace('pi-native', 'other'))
         (self.root / 'units.json').write_text('{}')
-        resume = "import sys; sys.path.insert(0, sys.argv[1]); from sandboxlib import logins; logins.resume('one')"
-
-        def start():
-            return subprocess.run([sys.executable, '-c', resume, self.root / 'src/sandbox'], capture_output=True, text=True, env={
-                **os.environ, 'XDG_STATE_HOME': str(self.root / 'state'), 'PATH': f'{self.root}:{os.environ["PATH"]}'})
-
-        self.assertEqual(start().returncode, 0)
+        self.assertEqual(self.call('resume', 'one'), '')
         self.assertEqual(models.read_text(), written)
         self.assertNotIn('denied', config.read_text())  # The owner allowed it.
         self.assertEqual(len(json.loads((self.root / 'units.json').read_text())), 3)
-        # The token of another factory, as in a copied volume, is not this one's.
+
+    def test_a_login_that_ends_while_a_start_connects_is_not_undone(self):
+        self.sandbox('login', 'one', 'omp')
+        new = 'b' * 64
+        clients = json.dumps({f'{ONE}.new': dict(tokenSha256=hashlib.sha256(new.encode()).hexdigest(), models=SHIPPED)})
+        models = self.home('one', '.omp/agent/models.yml')
+        (self.root / 'units.json').write_text('{}')
+        (self.root / 'meanwhile').write_text(
+            f"pathlib.Path({str(self.root / 'state/software-factory/sandbox-clients.json')!r}).write_text({clients!r})\n"
+            f"pathlib.Path({str(models)!r}).write_text({models.read_text().replace(self.token('one'), new)!r})\n")
+        self.assertEqual(self.call('resume', 'one'), '')
+        self.assertEqual(self.token('one'), new)
+
+    def test_the_client_of_another_factory_never_gets_a_forward(self):
+        # A copied volume holds it.
         self.sandbox('login', 'two', 'omp')
+        models = self.home('one', '.omp/agent/models.yml')
+        models.parent.mkdir(parents=True)
         models.write_text(self.home('two', '.omp/agent/models.yml').read_text())
-        self.assertIn('factory-sandbox login one omp', start().stderr)
-        self.assertNotIn('software-factory-forward-one.service', json.loads((self.root / 'units.json').read_text()))
+        self.assertIn('factory-sandbox login one omp', self.call('resume', 'one'))
+        self.assertNotIn('software-factory-forward-one', (self.root / 'started').read_text())
+        self.state(served=[])
+        self.sandbox('login', 'one', 'omp', fails='does not offer')
+        self.assertFalse(models.exists())
 
     def test_the_owner_decides_which_models_of_the_map_a_factory_may_use(self):
         self.map(*SHIPPED)
@@ -269,6 +296,12 @@ class LoginsTest(unittest.TestCase):
         self.map(*SHIPPED, 'openai-codex/gpt-9')
         self.sandbox('models', 'one', types='yes\n', fails='does not offer openai-codex/gpt-9')
         self.assertEqual(self.clients()[ONE][1], SHIPPED)
+        (self.root / 'curl').rename(self.root / 'moved')
+        (self.root / 'curl').write_text('#!/bin/sh\necho not-json; printf 200\n')
+        (self.root / 'curl').chmod(0o755)
+        self.sandbox('models', 'one', types='yes\n', fails='nothing usable')
+        self.assertEqual(self.clients()[ONE][1], SHIPPED)
+        (self.root / 'moved').rename(self.root / 'curl')
         self.map(*SHIPPED)
         self.state(served=SHIPPED[:1])
         self.sandbox('models', 'one', fails=f'does not offer {SHIPPED[1]}')
@@ -310,50 +343,76 @@ class LoginsTest(unittest.TestCase):
         self.assertEqual(self.host('sandbox-claude.json')['withdraw'], [])
 
     def test_a_token_is_noted_before_it_exists_and_one_in_use_is_never_named_to_withdraw(self):
-        self.sandbox('login', 'one', 'claude')
-        (first,), _ = self.host('sandbox-claude.json')['held'][ONE], None
-        (self.root / 'state/software-factory/cancel').touch()
-        self.sandbox('login', 'one', 'claude', fails='no token')  # Perhaps it was approved, and only its owner can tell.
-        record = self.host('sandbox-claude.json')
-        self.assertEqual((record['held'][ONE], len(record['withdraw'])), ([first], 1))
-        (self.root / 'state/software-factory/cancel').unlink()
-        # Cut between the factory and the record: either may be the one in use.
         folder = self.home('one', '.config/software-factory')
-        folder.rename(folder.with_name('moved'))
-        folder.write_text('in the way')
-        self.sandbox('login', 'one', 'claude', fails='docker exec failed')
-        record = self.host('sandbox-claude.json')
-        self.assertEqual((len(record['held'][ONE]), len(record['withdraw'])), (2, 1))
-        self.assertIn('was cut. Repeat', self.sandbox('list'))
-        folder.unlink()
-        self.assertNotIn('was cut', self.sandbox('login', 'one', 'claude'))
-        record = self.host('sandbox-claude.json')
-        self.assertEqual((len(record['held'][ONE]), len(record['withdraw'])), (1, 3))
+        folder.parent.mkdir()
+        for kept in (0, 1):  # Without a token yet, and with one.
+            with self.subTest(kept):
+                (self.root / 'state/software-factory').mkdir(parents=True, exist_ok=True)
+                (self.root / 'state/software-factory/cancel').touch()
+                self.sandbox('login', 'one', 'claude', fails='no token')  # Perhaps it was approved: only its owner can tell.
+                record = self.host('sandbox-claude.json')
+                self.assertEqual((len(record['held']), record['unfinished'], len(record['withdraw'])), (kept, {}, 1))
+                (self.root / 'state/software-factory/cancel').unlink()
+                # Cut between the factory and the record: either may be the one in use.
+                if kept:
+                    folder.rename(folder.with_name('moved'))
+                folder.write_text('in the way')
+                self.sandbox('login', 'one', 'claude', fails='docker exec failed')
+                record = self.host('sandbox-claude.json')
+                self.assertEqual((len(record['held']), len(record['unfinished'][ONE]), len(record['withdraw'])), (kept, 1, 1))
+                self.assertIn('has not finished. If it was cut, repeat', self.sandbox('list'))
+                folder.unlink()
+                self.assertNotIn('not finished', self.sandbox('login', 'one', 'claude'))
+                record = self.host('sandbox-claude.json')
+                self.assertEqual((len(record['held']), record['unfinished'], len(record['withdraw'])), (1, {}, 2 + kept))
+                self.sandbox('withdrawn', types='yes\n')
+
+    def test_one_approval_at_a_time(self):
+        lock = self.root / 'state/software-factory/sandbox-claude.lock'
+        lock.parent.mkdir(parents=True)
+        with lock.open('w') as other:
+            fcntl.flock(other, fcntl.LOCK_EX)
+            self.sandbox('login', 'one', 'claude', fails='under way in another terminal')
+            self.assertIn('under way', self.call('forget', 'one', ONE))
+        self.assertFalse((lock.with_name('sandbox-claude.json')).exists())
 
     def test_a_unit_of_somebody_else_is_neither_used_nor_stopped(self):
-        theirs = {'software-factory-gateway.service': ['--description=mine']}
-        (self.root / 'units.json').write_text(json.dumps(theirs))
-        self.sandbox('login', 'one', 'omp', fails='software-factory-gateway already runs something else')
-        self.forget('one', ONE)
-        self.assertEqual(json.loads((self.root / 'units.json').read_text()), theirs)
+        for whose in ('mine', 'factory-sandbox of /another/state: 0123456789abcdef'):
+            theirs = {f'software-factory-{name}.service': [f'--description={whose}'] for name in ('broker', 'gateway')}
+            (self.root / 'units.json').write_text(json.dumps(theirs))
+            self.sandbox('login', 'one', 'omp', fails='software-factory-broker already runs something of somebody else')
+            self.call('forget', 'one', ONE)
+            self.assertEqual(json.loads((self.root / 'units.json').read_text()), theirs)
+
+    def test_a_unit_of_an_earlier_version_is_replaced(self):
+        self.sandbox('login', 'one', 'omp')
+        units = json.loads((self.root / 'units.json').read_text())
+        name = 'software-factory-gateway.service'
+        old = [part[:-16] + '0' * 16 if part.startswith('--description=') else part for part in units[name]]
+        (self.root / 'units.json').write_text(json.dumps({**units, name: old}))
+        self.assertEqual(self.call('resume', 'one'), '')
+        self.assertEqual(json.loads((self.root / 'units.json').read_text()), units)
 
     def test_a_factory_can_be_deleted_without_systemd(self):
         self.sandbox('login', 'one', 'omp')
         (self.root / 'systemd-fails').touch()
-        self.assertIn('may still run', self.forget('one', ONE))
+        self.assertIn('may still run', self.call('forget', 'one', ONE))
         self.assertEqual(self.clients(), {})
 
-    def forget(self, *factory):
-        code = "import sys; sys.path.insert(0, sys.argv[1]); from sandboxlib import logins; logins.forget(*sys.argv[2:])"
-        return subprocess.run([sys.executable, '-c', code, self.root / 'src/sandbox', *factory], check=True, capture_output=True, text=True,
-                              env={**os.environ, 'XDG_STATE_HOME': str(self.root / 'state'),
-                                   'PATH': f'{self.root}:{os.environ["PATH"]}'}).stderr
+    def call(self, what, *given):
+        """What `start` and `delete` ask of the logins, and what they print about it."""
+        code = ('import sys; sys.path.insert(0, sys.argv[1]); from sandboxlib import host, logins\n'
+                'try: getattr(logins, sys.argv[2])(*sys.argv[3:])\nexcept host.Refused as reason: print(reason, file=sys.stderr)')
+        done = subprocess.run([sys.executable, '-c', code, self.root / 'src/sandbox', what, *given], capture_output=True, text=True,
+                              env={**os.environ, 'XDG_STATE_HOME': str(self.root / 'state'), 'PATH': f'{self.root}:{os.environ["PATH"]}'})
+        self.assertNotIn('Traceback', done.stderr)
+        return done.stderr
 
     def test_what_is_left_of_a_deleted_factory_is_its_claude_token_to_withdraw(self):
         for name in ('one', 'two'):
             self.sandbox('login', name)
         for name, factory, units in (('one', ONE, ['broker', 'forward-two', 'gateway']), ('two', TWO, [])):
-            self.forget(name, factory)
+            self.call('forget', name, factory)
             self.assertNotIn(factory, self.clients())
             self.assertEqual(sorted(json.loads((self.root / 'units.json').read_text())),
                              [f'software-factory-{unit}.service' for unit in units])

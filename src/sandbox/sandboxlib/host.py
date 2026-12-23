@@ -74,7 +74,10 @@ def ask(container, url, header='', attempts=ATTEMPTS):
                             f'{url} || true', input=header)
         body, _, status = answer.rpartition('\n')
         if status == '200':
-            return json.loads(body)
+            try:
+                return json.loads(body)
+            except ValueError:
+                raise Refused(f'what answers inside the container at {url} says nothing usable') from None
         if status.startswith('4'):
             return None
         time.sleep(1)

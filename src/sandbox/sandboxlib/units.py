@@ -3,29 +3,34 @@ after a reboot, and `factory-sandbox start` runs them again."""
 import hashlib
 import os
 import shutil
-import subprocess
 
-from .host import Refused, run
-
-OURS = 'factory-sandbox '  # Begins the description of each unit; the digest of what it runs follows.
+from .host import Refused, run, state_folder
 
 
 def _is(unit, name):
     return run('systemctl', '--user', 'show', f'--property={name}', '--value', f'{unit}.service').strip()
 
 
+def _ours(command=''):
+    """The description of a unit: whose factories it is for, and the digest of what it runs."""
+    return f'factory-sandbox of {state_folder()}: {command and hashlib.sha256(command.encode()).hexdigest()[:16]}'
+
+
 def keep(unit, command, **environment):
     """Run a command until `end`, again whenever it ends, unless it runs already."""
-    description = OURS + hashlib.sha256(repr((command, environment)).encode()).hexdigest()[:16]
-    if _is(unit, 'ActiveState') not in ('inactive', 'failed'):
-        if _is(unit, 'Description') != description:
-            raise Refused(f'{unit} already runs something else, perhaps of another version of factory-sandbox. If you can do '
-                          f'without it, use `systemctl --user stop {unit}` and repeat this')
-        return
+    description = _ours(repr((command, environment)))
+    state = _is(unit, 'ActiveState')
+    if state != 'inactive':
+        runs = _is(unit, 'Description')
+        if not runs.startswith(_ours()):
+            raise Refused(f'{unit} already runs something of somebody else. If you can do without it, use '
+                          f'`systemctl --user stop {unit}` and repeat this')
+        if runs == description and state != 'failed':
+            return
+        run('systemctl', '--user', 'reset-failed' if state == 'failed' else 'stop', f'{unit}.service')
     program = shutil.which(command[0])
     if not program:
         raise Refused(f'{command[0]} is not installed on this machine')
-    subprocess.run(['systemctl', '--user', 'reset-failed', f'{unit}.service'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     # OMP's broker may need 125 seconds to save a login that it is renewing, which is lost if it is killed.
     settings = ('Type=exec', 'Restart=always', 'RestartSec=5', 'StartLimitIntervalSec=0', 'TimeoutStopSec=130', 'UMask=0077',
                 'NoNewPrivileges=true')
@@ -36,5 +41,5 @@ def keep(unit, command, **environment):
 
 
 def end(unit):
-    if _is(unit, 'ActiveState') != 'inactive' and _is(unit, 'Description').startswith(OURS):
+    if _is(unit, 'ActiveState') != 'inactive' and _is(unit, 'Description').startswith(_ours()):
         run('systemctl', '--user', 'stop', f'{unit}.service')
