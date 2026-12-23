@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -117,9 +118,6 @@ class RestartTest(RestartFixture):
         self.assertEqual(self.note.read_bytes(), blocked)
         self.assertEqual(self.cli('recovery', 'status', self.ticket)['restart']['kind'], 'restart')
         self.cli('run', 'init', 'bypass', self.ticket, status=1, violation='recovery_hold')
-        self.git('switch', '-qc', 'elsewhere')
-        self.restart(status=1, violation='recovery_hold')
-        self.git('switch', '-q', 'planning')
         self.note.write_bytes(blocked + b'late edit\n')
         self.restart(status=1, violation='stale_ticket')
         self.note.write_bytes(blocked)
@@ -136,18 +134,44 @@ class RestartTest(RestartFixture):
 
     def test_a_start_that_left_no_dispatch_is_open_to_a_later_run(self):
         self.revise('In Progress')
-        self.restart()
+        decided = self.restart()['restart']
         self.commit('Ready again')
-        _restart.start(self.root, self.ticket, self.run_id)  # And the process dies before it publishes the dispatch.
+        with _restart.starting(self.root, self.ticket, self.run_id, decided):
+            pass  # And the process dies before it publishes the dispatch.
         self.assertEqual(_restart.current(self.root, self.ticket)['kind'], 'started')
         check = ('schedule', 'check', self.manifest, '--ticket', self.ticket)
         with patch.dict(os.environ, SOFTWARE_FACTORY_RUN_ID='later'):
             self.cli(*check)
-        _restart.start(self.root, self.ticket, 'later')
+        with _restart.starting(self.root, self.ticket, 'later', decided):
+            pass
         self.assertEqual(_restart.current(self.root, self.ticket)['run'], 'later')
         self.save(self.prepared, *self.first_dispatch())  # Nothing of the later run's dispatch is here either.
         with patch.dict(os.environ, SOFTWARE_FACTORY_RUN_ID='later'):
             self.cli(*check, status=1)
+
+    def test_nobody_takes_a_start_while_its_dispatch_is_being_published(self):
+        self.revise('In Progress')
+        decided = self.restart()['restart']
+        said = []
+
+        def compete():
+            try:
+                with _restart.starting(self.root, self.ticket, 'later', decided):
+                    said.append('started')
+            except Failure as reason:
+                said.append(reason.code)
+        other = threading.Thread(target=compete)
+        with _restart.starting(self.root, self.ticket, self.run_id, decided):
+            other.start()
+            other.join(0.3)  # Without the lock it would have started by now.
+            self.assertEqual(said, [])
+            path = self.factory.parent / self.ticket / 'ticket-dispatch.md'
+            path.parent.mkdir()
+            path.write_text('published')
+        other.join(10)
+        self.assertEqual(said, ['recovery_hold'])
+        with self.assertRaises(Failure), _restart.starting(self.root, self.ticket, self.run_id, 'another decision'):
+            pass
 
     def second(self, revision='HEAD'):
         """Another planning checkout of the same repository."""
@@ -155,47 +179,46 @@ class RestartTest(RestartFixture):
         self.git('worktree', 'add', '-qb', 'second', other, revision)
         return other
 
-    def test_a_restart_belongs_to_its_checkout_while_that_exists(self):
-        other = self.second()  # Where the note is an older Ready version.
-        self.revise('In Progress')
-        self.restart()
-        with self.assertRaises(Failure) as caught:
-            recovery.require_access(other, self.ticket, 'other')
-        self.assertIn(str(self.root), str(caught.exception))
-        self.assertIsNone(recovery.require_access(self.root, self.ticket, 'other'))
-        with patch.object(_restart, '_present', return_value=False):
-            self.assertIsNone(recovery.require_access(other, self.ticket, 'other'))
-
-    def test_a_dispatch_lost_with_its_checkout_before_the_launch_can_be_prepared_again(self):
+    def test_a_restart_belongs_to_the_history_it_was_decided_on(self):
+        older = self.second()  # Where the note is an older Ready version.
         self.revise('In Progress')
         self.restart()
         self.commit('Ready again')
-        other = self.second()
+        newer = self.base / 'third'
+        self.git('worktree', 'add', '-qb', 'third', newer)
+        with self.assertRaises(Failure) as caught:
+            recovery.require_access(older, self.ticket, 'other')
+        self.assertIn('on the branch planning', str(caught.exception))
+        for root in (self.root, newer):
+            self.assertIsNone(recovery.require_access(root, self.ticket, 'other'))
+        self.git('switch', '-qc', 'older', 'second')  # The same folder, and not the same history.
+        self.cli(*self.first_dispatch(), status=1, violation='ticket_not_eligible')
+        self.restart()  # The owner decides again, for this one.
+        self.save(self.prepared, *self.first_dispatch())
+        with self.assertRaises(Failure):
+            recovery.require_access(newer, self.ticket, 'other')
+
+    def test_a_dispatch_lost_before_the_launch_can_be_prepared_again(self):
+        self.revise('In Progress')
+        self.restart()
+        self.commit('Ready again')
         prepared = self.save(self.prepared, *self.first_dispatch())
         self.cli(*self.pin)
 
         def kind():
-            with patch.object(_restart, '_present', return_value=False), patch.object(_restart, '_worktrees', return_value=[other]):
-                return _restart.standing(other, self.ticket, 'other')['kind']
-        self.assertEqual(kind(), 'restored')
-        self.reserve(prepared)
-        self.assertEqual(kind(), 'started')  # Somebody may have worked on it.
-
-    def test_an_interrupted_restart_is_decided_again_when_its_checkout_is_gone(self):
-        self.leave(('old-work', 'b' * 40))
-        self.revise('Blocked')
-        self.interrupted()
-        event = _restart.current(self.root, self.ticket)
-        gone = dict(event, decided=dict(event['decided'], planning_root='/gone'))
-        with patch.object(_restart, 'current', return_value=gone):
-            args = SimpleNamespace(root=self.root, slug='demo', id=self.ticket, authorized_by='owner', reason='Again', writers_inactive=True,
-                                   effects_cleared=True)
-            with patch.object(_restart, '_append', side_effect=lambda base, state, ticket, kind, **fields: dict(
-                    state, kind=kind, restart='new', **({'decided': fields} if kind == 'restart' else {}))) as appended:
-                _restart.restart(args)
-        self.assertEqual([call.args[3] for call in appended.call_args_list], ['restart', 'restored'])
-        self.assertEqual(appended.call_args_list[0].kwargs['lost'], '/gone')
-        self.assertEqual(self.note.read_bytes(), self.ready)
+            return _restart.standing(self.root, self.ticket, 'other')['kind']
+        self.assertEqual(kind(), 'started')
+        folder, away = self.factory.parent / self.ticket, self.base / 'away'
+        index = self.factory.read_bytes()
+        for launched, expected in ((False, 'restored'), (True, 'started')):
+            if launched:
+                self.reserve(prepared)
+            folder.rename(away)
+            self.factory.write_text('# Factory run\n')
+            with self.subTest(launched=launched):
+                self.assertEqual(kind(), expected)  # Once claimed, somebody may have worked on it.
+            away.rename(folder)
+            self.factory.write_bytes(index)
 
     def test_the_first_dispatch_uses_the_restart_up(self):
         self.revise('In Progress')
@@ -257,7 +280,16 @@ class RestartTest(RestartFixture):
                                 (old, 'dispatch_identity'), ('nowhere', 'dispatch_identity')):
             with self.subTest(base=base):
                 self.cli(*self.based(base), status=1, violation=violation)
-        self.assertIn("which origin's default branch lacks", self.judgments(*self.based('origin/copy')))
+        self.assertIn("origin's default branch lacks it", self.judgments(*self.based('origin/copy')))
+
+    def test_a_base_that_the_old_folder_was_on_is_judged_by_its_commits(self):
+        self.git('update-ref', 'refs/remotes/origin/main', 'main')
+        self.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+        self.leave(('main', self.revision('main')))
+        self.restart()
+        self.git('tag', 'main', self.tree_commit('A tag of the same name', self.revision('main')))
+        prepared = self.save(self.prepared, *self.first_dispatch())
+        self.assertEqual(prepared['base_revision'], self.revision('refs/heads/main'))
 
     def based(self, base):
         words = [str(word) for word in self.first_dispatch()]
@@ -344,8 +376,24 @@ class RestartedPublishTest(StartsOver, PublishingFixture):
         self.assertEqual(self.problems('push'), ['branch_exists'])  # Its commit is ours, and somebody else put it there.
         self.git('push', '-q', 'origin', ':refs/heads/delivery')
         self.assertEqual(self.publish('push')['state'], 'pushed')
+        # Somebody adds to it, as with "Update branch" on GitHub, and the delivery takes that in.
+        self.further()
+        self.git('push', '-q', 'origin', f'{self.head()}:refs/heads/delivery')
         self.further()
         self.assertEqual(self.publish('push')['state'], 'pushed')
+
+    def test_a_push_that_the_remote_did_not_take_proves_nothing(self):
+        self.deliver()
+        self.grant('push', tickets=[self.ticket])
+        hook = self.root / '.git/hooks/pre-push'
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text('#!/bin/sh\nexit 1\n')
+        hook.chmod(0o755)
+        self.publish('push', status=1)
+        hook.unlink()
+        self.git('push', '-q', 'origin', f'{self.head()}:refs/heads/delivery')
+        self.further()
+        self.assertEqual(self.problems('push'), ['branch_exists'])
 
     def test_a_branch_made_between_the_check_and_the_push_stays(self):
         self.deliver()

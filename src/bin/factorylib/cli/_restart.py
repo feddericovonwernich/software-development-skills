@@ -1,4 +1,5 @@
 """The private ledger behind starting a ticket over, and the two commands that write it (ADR-047)."""
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -11,8 +12,8 @@ from .._layout import RUNS
 from .._records import producer
 from ..core import Failure, component, result
 from ..delivery.ticket import (
-    STATEMENTS, next_restart_state, parse_pin, parse_recovery_event, recovery_authorization, require_restart_place,
-    require_restarted, restart_basis, restart_event_valid, run_tickets, standing_restart,
+    STATEMENTS, names_restart, next_restart_state, parse_pin, parse_recovery_event,
+    recovery_authorization, require_restarted, restart_basis, restart_event_valid, run_tickets, standing_restart,
 )
 from ..planning import blocker_note_drift, read_note, ready_version, require_restartable
 from .intake import resolve
@@ -46,14 +47,11 @@ def current(root, ticket):
     return state
 
 
-def _present(checkout):
-    return os.path.lexists(Path(checkout) / '.git')
-
-
 def standing(root, ticket, run):
     """The state as it counts for this run here, which can differ from the last event: see standing_restart."""
     state = current(root, ticket)
-    return standing_restart(state, run, str(root), present=_present, traces=lambda: traces(root, ticket, state))
+    return standing_restart(state, run, str(root), traces=lambda: traces(root, ticket, state), contains=lambda commit: not runtime.git(
+        root, 'merge-base', '--is-ancestor', commit, 'HEAD', check=False).returncode)
 
 
 def tickets(root):
@@ -73,14 +71,21 @@ def _append(base, state, ticket, kind, **fields):
     return dict(next_restart_state(state, parse_recovery_event(raw), digest), sequence=number)
 
 
-def start(root, ticket, run):
-    """Note that this run's first dispatch uses the restart up. A repeat of the same preparation changes nothing."""
+@contextmanager
+def starting(root, ticket, run, restart):
+    """Note that this run's first dispatch uses the restart up, and hold the ledger while the block publishes that dispatch.
+
+    Nobody else can then take a start whose dispatch is about to exist for one that left none. A repeat changes nothing.
+    """
     base = _durable.store(root)
     with locked(base):
         state = standing(root, ticket, run)
         require_restarted(state, run, str(root), recovered=False, standalone=False)
+        if names_restart(state, run, str(root)) != restart:
+            raise Failure('recovery_hold', 'This ticket was started over again meanwhile; prepare it again')
         if state and state['kind'] == 'restored':
             _append(base, state, ticket, 'started', restart=state['restart'], run=run, planning_root=str(root))
+        yield
 
 
 def leave(args):
@@ -110,11 +115,12 @@ def _worktrees(root):
 def traces(root, ticket, state=None):
     """Every run of this repository with a dispatch, claim, pin, reservation, brief or archived record of the ticket.
 
-    state is that of a restart. If the checkout of its first dispatch is gone, what the archive keeps of the preparation alone
-    is no delivery: without a launch claim nobody ever worked on it.
+    state is that of a restart. If its first dispatch is gone, what the archive keeps of the preparation alone is no delivery:
+    without a launch claim nobody ever worked on it.
     """
-    found = []
-    lost = state['run'] if state and state['kind'] == 'started' and not _present(state['planning_root']) else None
+    found, lost = [], None
+    if state and state['kind'] == 'started' and not os.path.lexists(Path(state['planning_root']) / RUNS / state['run'] / 'factory' / ticket):
+        lost = state['run']
     try:
         for worktree in _worktrees(root):
             runs = worktree / RUNS
@@ -149,7 +155,7 @@ def _versions(root, relative):
 
 def _decide(args, base, state, path, run, branch):
     from . import recovery
-    lost = (state or {}).get('lost')
+    replaces = state['restart'] if state and state.get('elsewhere') else None
     basis = restart_basis(state, recovery.current(args.root, args.id),
                           lambda: traces(args.root, args.id, current(args.root, args.id)),
                           authorized=recovery_authorization(args.authorized_by, args.reason),
@@ -158,10 +164,10 @@ def _decide(args, base, state, path, run, branch):
     held = runtime.git(args.root, 'rev-parse', '--verify', '--quiet', f'HEAD:{relative}', check=False).stdout.strip()
     if not held or runtime.blob(args.root, held) != original:
         raise Failure('ticket_uncommitted', f'Commit {relative} as it is first, so that the version this replaces stays in Git')
-    require_restartable(read_note(path, raw=original)[0].get('status'), left=bool(basis['left'] or lost))
+    require_restartable(read_note(path, raw=original)[0].get('status'), left=bool(basis['left'] or replaces))
     commit, blob = ready_version(args.id, _versions(args.root, relative))
-    return _append(base, state, args.id, 'restart', **basis, **({'lost': lost} if lost else {}), planning_root=str(args.root), branch=branch, run=run,
-                   note=relative, commit=commit, blob=blob, replaced=held)
+    return _append(base, state, args.id, 'restart', **basis, **({'replaces': replaces} if replaces else {}), planning_root=str(args.root),
+                   branch=branch, head=runtime.revision(args.root, 'HEAD'), run=run, note=relative, commit=commit, blob=blob, replaced=held)
 
 
 def restart(args):
@@ -177,16 +183,12 @@ def restart(args):
         branch, base = planning_branch(args.root), _durable.store(args.root)
         with locked(base), locked(folder):
             state = standing(args.root, args.id, owner['run'])
-            require_restart_place(state)
-            ready = read_note(path)[0].get('status') == 'Ready'
-            if not state or state['kind'] in ('left', 'started') or state.get('lost') and not (ready and state['kind'] == 'restored'):
+            if not state or state['kind'] in ('left', 'started') or state.get('elsewhere'):
                 state = _decide(args, base, state, path, owner['run'], branch)
             decided, original = state['decided'], path.read_bytes()
             wanted, replaced = (runtime.blob(args.root, decided[key]) for key in ('blob', 'replaced'))
             # The note can lose the restored version before it is committed; any other text is the owner's.
             if state['kind'] == 'restart' or original == replaced:
-                if (decided['branch'], decided['note']) != (branch, path.relative_to(args.root).as_posix()):
-                    raise Failure('recovery_hold', f"Finish this restart where it began: {decided['note']}, on the branch {decided['branch']}")
                 if original not in (wanted, replaced):
                     raise Failure('stale_ticket', 'The note changed since the restart began. Put back the committed version, then repeat')
                 if original != wanted:

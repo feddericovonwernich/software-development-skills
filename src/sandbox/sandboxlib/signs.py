@@ -61,19 +61,29 @@ def contents(root, objects):
         data = data[size + 1:]
 
 
-def _status(found, name, content):
-    """Add a ticket note's status and name to found, by its ID."""
-    head = front(content)
-    status = values(head, 'status') if head else []
-    identifier = TICKET.match(Path(name).stem) or re.search(r'(?m)^Ticket ID:[ \t]*(\S+)', content)
-    if not status or not identifier:
+def plain_status(raw):
+    """The status in a note's frontmatter, if it is written once and plainly; whatever else YAML allows is not guessed."""
+    status = values(front(raw.decode('utf-8')) or '', 'status')
+    if len(status) != 1:
+        raise ValueError('its status is not one plain line')
+    return status[0]
+
+
+def _status(found, name, raw, read):
+    """Add a ticket note's status and name to found, by its ID. A file without an ID is no ticket."""
+    identifier = TICKET.match(Path(name).stem) or re.search(r'(?m)^Ticket ID:[ \t]*(\S+)', raw.decode('utf-8'))
+    if not identifier:
         return
     identifier = identifier[identifier.re.groups]
-    if len({*status, found.setdefault(identifier, (status[0], name))[0]}) != 1 or len(status) != 1:
-        raise Unreadable(f'the status of {identifier} is written several times')
+    try:
+        status = read(raw)
+    except ValueError as reason:
+        raise Unreadable(f'{name} cannot be read: {reason}') from None
+    if found.setdefault(identifier, (status, name))[0] != status:
+        raise Unreadable(f'several notes of {identifier} disagree about its status')
 
 
-def committed_notes(root):
+def committed_notes(root, read=plain_status):
     """The status and the name of every ticket note in the commit that is checked out."""
     listed = git(root, 'ls-tree', '-r', '-z', 'HEAD', '--', VAULT, check=False).decode(errors='surrogateescape').split('\0')
     names = {}
@@ -83,16 +93,16 @@ def committed_notes(root):
             names[name] = kind.split()[2]
     found = {}
     for name, content in zip(names, contents(root, names.values())):
-        _status(found, name, content.decode('utf-8'))
+        _status(found, name, content, read)
     return found
 
 
-def written_notes(root):
+def written_notes(root, read=plain_status):
     """The same of the files as they are now."""
     found = {}
     for path in sorted((root / VAULT).glob('*/tickets/*.md')):
         if path.is_file() and not path.is_symlink():
-            _status(found, path.name, path.read_text(encoding='utf-8'))
+            _status(found, path.name, path.read_bytes(), read)
     return found
 
 
@@ -122,7 +132,7 @@ def _proven(run, head):
 
 
 def open_effects(run):
-    """The replay attempts of a delivery whose external effects are not proven resolved."""
+    """The replay attempts of a delivery whose external effects are not proven resolved, for a place without the factory's code."""
     resolved = {}
     for number, event in enumerate(sorted((run / 'holds').iterdir()) if (run / 'holds').is_dir() else (), 1):
         head = front(event.read_text(encoding='utf-8')) or ''
@@ -134,7 +144,21 @@ def open_effects(run):
     return sorted(attempt for attempt, done in resolved.items() if not done)
 
 
-def _finished(trees, judges):
+def _end(tree, name, read):
+    """The commit that finished a ticket: the first from which its note has stayed finished until now."""
+    found = None
+    for commit in text(tree, 'log', '--format=%H', 'HEAD', '--', name).split():
+        raw = git(tree, 'cat-file', 'blob', f'{commit}:{name}', check=False)
+        try:
+            if not raw or read(raw) not in FINISHED:
+                break
+        except ValueError:  # What an old version said does not matter now.
+            break
+        found = commit
+    return found
+
+
+def _finished(trees, judges, read):
     """The tickets that are over: one of these judging checkouts has them finished in its commit, and nobody took them up again since.
 
     trees holds each checkout's (committed, written) notes. An old checkout still shows the status of its time, so only one
@@ -146,7 +170,7 @@ def _finished(trees, judges):
             if status not in FINISHED or ticket in over:
                 continue
             going = [tree for tree, notes in trees.items() if any(found.get(ticket, ('',))[0] in UNDER_WAY for found in notes)]
-            commit = going and text(judge, 'log', '-1', '--format=%H', 'HEAD', '--', name)
+            commit = going and _end(judge, name, read)
             if not any(text(tree, 'rev-list', '--count', commit, '--not', 'HEAD', check=False) == '0' for tree in going):
                 over.add(ticket)
     return over
@@ -169,10 +193,10 @@ def _folders(path):
     return sorted(entry for entry in path.iterdir() if entry.is_dir()) if path.is_dir() else []
 
 
-def _signs(root, anywhere):
+def _signs(root, anywhere, read, effects):
     runs, tickets, refused = [], {}, []
-    trees = {tree: (committed_notes(tree), written_notes(tree)) for tree in worktrees(root)}
-    finished = _finished(trees, trees if anywhere else [tree for tree in trees if tree.samefile(root)])
+    trees = {tree: (committed_notes(tree, read), written_notes(tree, read)) for tree in worktrees(root)}
+    finished = _finished(trees, trees if anywhere else [tree for tree in trees if tree.samefile(root)], read)
 
     def add(ticket, why, branches=()):
         if ticket not in finished:
@@ -184,7 +208,7 @@ def _signs(root, anywhere):
             if os.path.lexists(run / 'factory/owner.lock'):
                 runs.append(f'run {run.name} in {tree} was not released by its coordinator')
             refused += [f'the external effects of {attempt} in run {run.name} of {tree} are not resolved'
-                        for attempt in open_effects(run)]
+                        for attempt in effects(run)]
             for ticket in sorted(run_tickets(run, json.loads)):
                 add(ticket, f'run {run.name} in {tree} holds a delivery of it', _branches(tree, run, ticket))
         for ticket in sorted({*committed, *written}):
@@ -204,20 +228,24 @@ def _signs(root, anywhere):
                 add(ticket, f'the coordination history of run {run.name} holds a delivery of it')
     for folder in _folders(store / 'restarts'):
         events = _ledger(folder)
+        branches = [tuple(branch) for event in events for branch in event.get('branches', ())]
         if events[-1]['kind'] != 'started' or folder.name not in tickets:  # A start is noted just before its dispatch exists.
             add(folder.name, 'it was left behind before' if events[-1]['kind'] == 'left' else 'it was restarted and has no first dispatch',
-                [tuple(branch) for event in events for branch in event.get('branches', ())])
+                branches)
+        else:
+            tickets[folder.name]['branches'] |= set(branches)
     return dict(runs=runs, refused=refused, tickets={
         ticket: dict(found=entry['found'], branches=sorted(map(list, entry['branches']))) for ticket, entry in sorted(tickets.items())})
 
 
-def signs(root, anywhere=False):
+def signs(root, anywhere=False, read=plain_status, effects=open_effects):
     """The signs of unfinished work in a project: runs, tickets with their old branches, and what nobody may leave as it is.
 
     A ticket is finished when the commit that this checkout is on says so, or, with anywhere, that of any of its worktrees.
+    read gives a note's status and effects a delivery's unresolved ones: `bring` decides with the factory's own code.
     """
     try:
-        return _signs(Path(root), anywhere)
+        return _signs(Path(root), anywhere, read, effects)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as reason:
         raise Unreadable(f'a record of {root} cannot be read: {reason}') from None
 

@@ -3,8 +3,8 @@ import re
 
 from ....core import Failure
 
-# What may follow each event of a ticket's restart ledger. A second restart needs a newer retired orphan, or the loss of the
-# checkout where the first was decided. A second start follows one whose dispatch was lost before its launch.
+# What may follow each event of a ticket's restart ledger. A second restart needs a newer retired orphan, or replaces one that
+# was decided on another history. A second start follows one whose dispatch was lost before its launch.
 FOLLOWS = {None: ('left', 'restart'), 'left': ('left', 'restart'), 'restart': ('restored', 'restart'),
            'restored': ('started', 'restart'), 'started': ('started', 'restart')}
 STATEMENTS = ('writers_inactive', 'effects_cleared')
@@ -18,7 +18,7 @@ def restart_event_valid(event, state, name, digest, number, ticket):
             and kind in FOLLOWS[state and state['kind']]
             and (kind not in ('restored', 'started') or event['restart'] == state['restart'])
             and (kind != 'restart' or not state or state['kind'] == 'left' or bool(event['recovery'])
-                 or event.get('lost') == state['decided']['planning_root']))
+                 or event.get('replaces') == state['restart']))
 
 
 def next_restart_state(state, event, digest):
@@ -29,24 +29,25 @@ def next_restart_state(state, event, digest):
                 restart=digest if event['kind'] == 'restart' else event.get('restart'))
 
 
-def standing_restart(state, run, root, *, present, traces):
-    """The state as it counts for a run in the checkout root. present(path) says whether a checkout is still there.
+def standing_restart(state, run, root, *, contains, traces):
+    """The state as it counts for a run in the checkout root. contains(commit) says whether that checkout's history has it.
 
-    A first dispatch that nothing is left of used the restart up for nobody. A restart belongs to the checkout where it was
-    decided: another one is told that `place`, or that it is `lost`.
+    A first dispatch that nothing is left of used the restart up for nobody. A restart belongs to the history it was decided on:
+    a checkout without it can hold an older Ready version, which the owner did not look at. There the state is `elsewhere`.
     """
     if state and state['kind'] == 'started' and (state['run'], state['planning_root']) != (run, root) and not traces():
         state = dict(state, kind='restored')
-    if state and state['kind'] in ('restart', 'restored') and state['decided']['planning_root'] != root:
-        place = state['decided']['planning_root']
-        state = dict(state, **{'place' if present(place) else 'lost': place})
+    if state and state['kind'] in ('restart', 'restored') and not contains(state['decided']['head']):
+        state = dict(state, elsewhere=True)
     return state
 
 
-def require_restart_place(state):
-    """Refuse to go on with a restart anywhere but in the checkout where it was decided, while that one is there."""
-    if state and state.get('place'):
-        raise Failure('recovery_hold', f"This ticket is started over in {state['place']}, on its branch {state['decided']['branch']}; go on there")
+def require_restart_history(state):
+    """Refuse to go on with a restart in a checkout whose branch does not have what it was decided on."""
+    if state and state.get('elsewhere'):
+        decided = state['decided']
+        raise Failure('recovery_hold', f"This ticket was started over on the branch {decided['branch']}, and this checkout lacks its commit "
+                                       f"{decided['head'][:12]}. Go on where that commit is, or have the owner repeat `factory ticket restart` here")
 
 
 def require_restarted(state, run, root, *, recovered, standalone):
@@ -56,7 +57,7 @@ def require_restarted(state, run, root, *, recovered, standalone):
     if state['kind'] == 'left':
         raise Failure('recovery_hold', 'The earlier delivery of this ticket was left behind in another checkout. Once the owner says '
                                        'that it is over, use `factory ticket restart`')
-    require_restart_place(state)
+    require_restart_history(state)
     if state['kind'] == 'restart':
         raise Failure('recovery_hold', 'A restart of this ticket was interrupted. Repeat `factory ticket restart`')
     if standalone:

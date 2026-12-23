@@ -30,19 +30,19 @@ class RestartModelTest(unittest.TestCase):
                 self.assertEqual(bool(held_restart(kind and state(kind), *place, recovered=recovered)), held)
 
     def test_a_start_that_nothing_is_left_of_and_a_restart_elsewhere(self):
-        def standing(kind, place=PLACE, present=True, traces=()):
-            return standing_restart(state(kind, decided=dict(planning_root='/planning', branch='plan')), *place, present=lambda path: present,
+        def standing(kind, place=PLACE, contains=True, traces=()):
+            return standing_restart(state(kind, decided=dict(head='c' * 40, branch='plan')), *place, contains=lambda commit: contains,
                                     traces=lambda: list(traces))
         later, elsewhere = ('later', '/planning'), ('later', '/else')
         self.assertEqual(standing('started')['kind'], 'started')
         self.assertEqual(standing('started', later, traces=['run x'])['kind'], 'started')
         self.assertEqual(standing('started', later)['kind'], 'restored')
-        self.assertIsNone(standing_restart(None, *PLACE, present=None, traces=None))
-        for kind in ('restart', 'restored', 'started'):
-            with self.subTest(kind=kind):
-                self.assertTrue(held_restart(standing(kind, elsewhere), *elsewhere, recovered=False))
-                self.assertEqual(standing(kind, elsewhere, present=False)['lost'], '/planning')
-        self.assertFalse(held_restart(standing('restored', elsewhere, present=False), *elsewhere, recovered=False))
+        self.assertIsNone(standing_restart(None, *PLACE, contains=None, traces=None))
+        for place in (PLACE, elsewhere):
+            with self.subTest(place=place):
+                self.assertFalse(held_restart(standing('restored', place), *place, recovered=False))
+                for kind in ('restart', 'restored'):
+                    self.assertIn('lacks its commit', held_restart(standing(kind, place, contains=False), *place, recovered=False))
 
     def test_a_dispatch_names_the_restart_and_its_commit(self):
         fields = dict(run='run', restart='r', base_revision='a' * 40)

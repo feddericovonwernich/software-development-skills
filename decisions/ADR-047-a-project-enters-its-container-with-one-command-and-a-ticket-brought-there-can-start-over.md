@@ -46,7 +46,9 @@ What Git tracks travels as committed, so a tracked factory file or policy with a
 - a ticket note `In Progress` or `Blocked`, committed or not, of a ticket that is not finished;
 - a ticket that the checkout itself still holds as left behind, or restarted and without its first dispatch (point 3).
 
-A ticket is finished when the committed note that travels says `Done` or `Cancelled`. An old worktree still shows the status of its time, so that does not count; one whose history has the finishing commit and says `In Progress` or `Blocked` took the ticket up again. `list` accepts the end from any checkout of the project.
+The notes and the external effects are read by the factory's own code, from this checkout. `list` has to work in containers of any version, so it has a small reader of its own; what that one cannot read plainly it shows as `unknown`.
+
+A ticket is finished when the committed note that travels says `Done` or `Cancelled`. An old worktree still shows the status of its time, so that does not count; one whose history has the commit that finished it and says `In Progress` or `Blocked` took the ticket up again. `list` accepts the end from any checkout of the project.
 
 With any of them it refuses and names them. With `--leave-runs` the owner says that this work ends on the old side, and is not taken up there again. Then, before it publishes the project, `bring` has the brought factory note each such ticket as **left behind**, with its old branches and their commits (`factory recovery leave`). A ticket left behind does not start, whatever its note says, until `ticket restart` clears it (point 3). An installed factory too old to know this is refused, with the guide for an update with a run open as the next step.
 
@@ -60,7 +62,7 @@ An unresolved recovery or external effect, one whose evidence is lost or changed
 4. All this happens beside the final place, and one rename that never replaces anything publishes it. An existing folder of that name is refused. An interruption leaves nothing with the project's name, and a repeat starts clean; one that comes during the rename lets it finish. A step in the container goes on after an interruption here, so each step waits for the one before it. This machine brings one project at a time, and a second command is refused.
 5. **Then, as a step of its own at the final path,** the declared manager installs the dependencies from its lock file (`pnpm install --frozen-lockfile`, `npm ci`). The Node and the manager there must be the declared ones. If it fails or is cut, the command fails, says that the project is there without its dependencies, and prints the command that repeats the step.
 
-`create --project` asks what the project itself can refuse before it makes anything, and brings the project as it saw it then: if a branch moved meanwhile it refuses, because the image was made for the other commit.
+`create --project` asks what the project itself can refuse before it makes anything, and brings the project as it saw it then: if a branch moved or another one is checked out meanwhile, it refuses, because the image was made for the other commit.
 
 ### 2. `factory-sandbox image --project PATH`
 
@@ -73,7 +75,7 @@ Builds an image `FROM` this checkout's with the tools the project declares, and 
 | | `npm@X.Y.Z` if it is the one inside that Node | that Node's checksum |
 | nothing declared, and no lock file but npm's: `package-lock.json` or `npm-shrinkwrap.json` | the npm inside that Node | that Node's checksum |
 
-- **Anything else is refused by name, with what to do:** a range, `lts/*`, Yarn, Bun as a manager, another hash, several lock files without a declared manager, no declared Node. Such a project can still come in with an image made by hand, `--image`; then `bring` installs its dependencies only if that image has the declared manager, and otherwise says so.
+- **Anything else is refused by name, with what to do:** a range, `lts/*`, Yarn, Bun as a manager, another hash, lock files of several managers, or of another than npm, without a declared one, no declared Node. Such a project can still come in with an image made by hand, `--image`; then `bring` installs its dependencies only if that image has the declared manager, and otherwise says so.
 - **This machine downloads the files,** from those two addresses only: a project supplies versions, never an address or an instruction. They are checked and enter the build as its context.
 - **The image's name is the digest of what was resolved:** versions, files, base image and recipe. A bare major can therefore give another image later.
 - **`libatomic1` is always installed,** and the build ends by running `node` and the manager, so a library that a later Node needs makes the build fail, and not the first ticket.
@@ -93,9 +95,9 @@ Builds an image `FROM` this checkout's with the tools the project declares, and 
 - **"Nothing at all" is strict.** No run of this checkout or of a linked worktree holds a dispatch, claim, pin, reservation or brief of the ticket, complete or cut short, in any layout the factory writes; the coordination archive does not name it; and there is no recovery. Something that cannot be read is a refusal.
 - **Which version:** the newest commit of the planning branch, by first parents, that holds this note, at this path and with this ID, as `Ready`. None is a refusal: the ticket is planned again.
 - **Nothing is lost.** The note must be committed as it is. The command names each section that changed since, apart from the status and the blocker notes, because a change of scope goes away too; a person decides whether it comes back.
-- **It is one decision, and can be repeated.** Under a lock that all worktrees of the clone share, it checks all of this again and publishes a private record before it writes: the planning checkout, branch and run; the ticket; the note's digest before and after, with the commit and blob; who authorized it and why; and the recovery decision, or the mark of `bring` and the two statements. A repeat finds the old bytes and finishes, or the new ones and returns the same record; any other bytes, checkout or branch is a refusal. The restored note can be lost before its commit; then a repeat finds the old bytes again, and restores it again.
-- **It belongs to the planning checkout where it was decided,** because another one can hold an older `Ready` version that the owner never looked at. Only if that checkout is gone may another go on: with its own `Ready` note, or with a new decision of the owner.
-- **The first dispatch names that record, and uses it up.** From then on that delivery goes on by the rules of any delivery: the same dispatch can be prepared again after an interruption, a reservation that may have happened is reconciled and never repeated, and an authorized replacement works. A second first dispatch is refused, and so is a repeat of the restart. If the process died before the dispatch was published, or its checkout was lost before any launch was claimed, it used nothing up, and a later run may prepare the ticket.
+- **It is one decision, and can be repeated.** Under a lock that all worktrees of the clone share, it checks all of this again and publishes a private record before it writes: the planning checkout, its branch and commit, and the run; the ticket; the note's digest before and after, with the commit and blob; who authorized it and why; and the recovery decision, or the mark of `bring` and the two statements. A repeat finds the old bytes and finishes, or the new ones and returns the same record; any other bytes are a refusal. The restored note can be lost before its commit; then a repeat finds the old bytes again, and restores it again.
+- **It belongs to the history it was decided on.** A checkout whose branch lacks the commit of the decision can hold an older `Ready` version that the owner never looked at, so there the ticket is held, for `recovery adopt` too. Any checkout that has the commit goes on, also if the first one is gone. Where it is missing for good, as after a squash, the owner decides again with the same command, and the new record replaces the old.
+- **The first dispatch names that record, and uses it up.** From then on that delivery goes on by the rules of any delivery: the same dispatch can be prepared again after an interruption, a reservation that may have happened is reconciled and never repeated, and an authorized replacement works. A second first dispatch is refused, and so is a repeat of the restart. If the process died before the dispatch was published, or the dispatch was lost before any launch was claimed, it used nothing up, and a later run may prepare the ticket. The record and the dispatch are written under one lock, so nobody takes a slow preparation for a dead one.
 - **A restart is finished when its record says so,** not when the note has certain bytes: the owner may bring a section back afterwards.
 - **It grants nothing else.** In order: `restart`, the owner's look at the scope, the commit, `recovery adopt` for an orphan, and the normal preparation, where Schedule and Permissions decide as always. `adopt` already needs the `Ready` note committed.
 
@@ -104,20 +106,20 @@ Builds an image `FROM` this checkout's with the tools the project declares, and 
 | Evidence | Answer |
 |---|---|
 | Left behind, not cleared | held, whatever the note says |
-| Restart recorded, note not restored yet | held. Its own checkout and branch finish it, also from a later run, which takes it over by repeating the command |
+| Restart recorded, note not restored yet | held. Repeating the command finishes it, also from a later run |
 | Restart complete, no orphan | an ordinary start: Schedule and `next-ticket` decide. The owner's statements ended the old delivery and permit no new one |
 | Orphan retired, restart complete | held until `adopt` |
 | Orphan adopted | the adoption is the authority, as today |
-| Restarted in another planning checkout that still exists | held here |
+| Restarted on a history that this checkout lacks | held here |
 | First dispatch published | only that delivery goes on, by the ordinary rules |
 
 A mark is never deleted: the restart record that names it clears it. `bring` and `list` count as unfinished work an uncleared mark, and a restart until its first dispatch exists: a second move then marks the ticket again, with the same old branches, so neither the hold nor the rules for the new branch and base are lost. A ticket with a delivery in this repository takes no mark: it was not left anywhere.
 
 **The new delivery starts from a chosen commit, not from the old one's work.** For the first attempt of a restarted or recovered ticket:
 
-- the branch must not exist, here or in the remote as last seen, at preparation and again when the launch is reserved. The factory notes each push of such a delivery before it makes it. A remote branch at a commit that no note names is somebody else's, also when the commit is ours, and the push is refused. Every first push, of any delivery, makes the branch only while the remote has none of that name; the remote itself checks that;
-- the dispatch keeps `base` as the name of the branch it goes into, which publishing needs. It must be a branch, and none of the old delivery's. The dispatch adds `base_revision`, a commit of that branch. The worktree is created from it, and a replacement keeps it;
-- **the old delivery's own commits** are those its branches have and the base branch, as the remote has it, lacks. A `base_revision` that contains its last own commit is refused; one that contains others is named for a person, because they can be a legitimate predecessor. An old delivery without commits of its own excludes nothing. If the base is not the remote's default branch, and holds an old last commit that the default lacks, a person is told: the base may be a copy of the old work. If the base branch cannot be read in the remote, or the old branches are not known, the command says so and asks a person to confirm the commit, instead of refusing it.
+- the branch must not exist, here or in the remote as last seen, at preparation and again when the launch is reserved. A remote branch is this delivery's if it is exactly where the delivery is, if it is where a push whose answer was lost would have put it, or if it has a commit that the remote was seen to have from this delivery; the factory notes each push for this. Any other is somebody else's, also when its commits are ours, and the push is refused. Every first push, of any delivery, makes the branch only while the remote has none of that name; the remote itself checks that;
+- the dispatch keeps `base` as the name of the branch it goes into, which publishing needs. It must be a branch. The dispatch adds `base_revision`, a commit of that branch. The worktree is created from it, and a replacement keeps it;
+- **the old delivery's own commits** are those its branches have and the base branch, as the remote has it, lacks. A `base_revision` that contains its last own commit is refused; one that contains others is named for a person, because they can be a legitimate predecessor. An old delivery without commits of its own excludes nothing. The base cannot vouch for itself: a branch of the old delivery is refused if it has commits that the remote's default branch lacks, and for any other base that holds such an old last commit a person is asked, because it may be a copy of the old work. If the base branch cannot be read in the remote, or the old branches are not known, the command says so and asks a person to confirm the commit, instead of refusing it.
 
 For every other ticket, preparing a first attempt on an existing branch that holds commits its base does not is refused too, and so is one whose base is not here to compare. A dispatch already published is not judged again by this rule.
 
@@ -173,7 +175,7 @@ For each running container, the first that applies, and below the table the deta
 
 | Decision | Owner |
 |---|---|
-| Is an external effect resolved? | TicketDelivery's holds. The host's reader repeats the rule, because it must run without the factory's code; a test gives both the same records |
+| Is an external effect resolved? | TicketDelivery's holds, also for `bring`. The small reader of `list` decides nothing |
 | May the earlier delivery still act, also when it was left behind? | TicketDelivery's recovery; for another place, the owner's statement |
 | Which text is the ticket's last `Ready` version, and may it be put back? | Ticket (Planning) |
 | May the restarted ticket start? | Schedule, Permissions and recovery's adoption, unchanged |

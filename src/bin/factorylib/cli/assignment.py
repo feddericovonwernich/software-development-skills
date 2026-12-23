@@ -124,9 +124,8 @@ def prepare_ticket(args):
     inspected = inspect_ticket(SimpleNamespace(root=args.root, worktree=None, **fields), draft_fields=fields)
     if Path(paths['record']).exists() or Path(paths['dispatch'] + '.launch.json').exists() or Path(paths['outcome']).exists():
         raise Failure('launch_conflict', 'Assignment already launched or settled; reconcile the original')
-    if 'restart' in started:
-        _restart.start(args.root, args.ticket, run)
-    inspected['sha256'] = publish_or_recover(Path(paths['dispatch']), render(fields, body))
+    with _restart.starting(args.root, args.ticket, run, started['restart']) if 'restart' in started else nullcontext():
+        inspected['sha256'] = publish_or_recover(Path(paths['dispatch']), render(fields, body))
     declared = field(section(read_note(Path(readiness['data']['path']))[1], 'Scope and ownership'), 'Dependencies')
     judgment = (f"The ticket's own Dependencies say: {declared or 'nothing'}. Confirm that the manifest names each ticket "
                 'that must be merged before this one',)

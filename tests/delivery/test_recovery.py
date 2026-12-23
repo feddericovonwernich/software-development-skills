@@ -139,6 +139,9 @@ class RecoveryTest(unittest.TestCase):
         self.assertEqual(self.note.read_bytes(), ready)
         self.git(*commit)
         self.cli(*self.check, status=1, violation='ticket_not_eligible')  # Held until it is adopted.
+        self.git('switch', '-qc', 'older', 'shared')  # Ready too, and not what was started over.
+        self.cli('recovery', 'adopt', *self.decide, status=1, violation='recovery_hold')
+        self.git('switch', '-q', 'csv-recovery-plan')
         adopted = self.cli('recovery', 'adopt', *self.decide)
         self.assertEqual(self.cli(*restart), started)  # The same decision, until its first dispatch.
         prepared = self.save(self.prepared, *self.prepare)

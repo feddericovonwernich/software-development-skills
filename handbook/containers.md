@@ -9,6 +9,7 @@ Each factory can run in a container of its own, with its own Docker, home, netwo
 - A Linux host on x86-64 with Docker, Compose, OpenSSH and [Sysbox](https://github.com/nestybox/sysbox) 0.7.2. With Docker 29.5 or later, Sysbox needs `"features": {"time-namespaces": false}` in `/etc/docker/daemon.json`.
 - OMP 19.1.1 or later, signed in to `openai-codex` on that host, Claude Code and `gh` installed there, and a systemd user session, which keeps the model gateway running. `loginctl enable-linger` keeps it running after you log out.
 - Update every factory installed directly on that host. An older one that starts recreates the shared Langfuse without the containers' networks; running `software-factory-langfuse` from an updated installation or checkout restores them.
+- Python 3.11 or later with PyYAML, as for a factory installed on the host.
 - Run the commands from a checkout of this repository. `factory-sandbox` is never installed.
 
 ## Make one and connect to it

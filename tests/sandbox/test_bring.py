@@ -219,7 +219,7 @@ class BringTest(SandboxFixture):
     def test_a_change_while_it_is_copied_publishes_nothing(self):
         # Somebody works in the project between the reading of it and its publication.
         self.script('inside/tar', f'#!/bin/sh\ngit -C {self.root} branch late 2>/dev/null\nexec {shutil.which("tar")} "$@"\n')
-        self.sandbox('bring', 'one', self.root, fails='changed while it was copied')
+        self.sandbox('bring', 'one', self.root, fails='changed while it was brought')
         self.assertEqual(list(self.inside('one', 'work').iterdir()), [])
         self.sandbox('bring', 'one', self.root)
         self.assertEqual(git(self.place, 'rev-parse', 'late'), git(self.root, 'rev-parse', 'late'))
@@ -335,14 +335,18 @@ class BringTest(SandboxFixture):
             made.append(args)
             if len(made) == 2:
                 self.project.commit('Meanwhile', self.project.write('late', '').parent)
+            if len(made) == 3:
+                git(self.root, 'checkout', '-q', 'other')
             return 'one runs'
         program['create_for'].__globals__['create'] = create
         with patch.dict(os.environ, self.environment), contextlib.redirect_stdout(io.StringIO()) as said:
             program['create_for']('one', str(self.root), False, 'image', '8g', '4')
             self.assertTrue((self.place / '.software-factory/bin/factory').exists())
             self.empty('one')
-            with self.assertRaisesRegex(program['Refused'], 'moved while it was copied.*one runs.*factory-sandbox bring one'):
-                program['create_for']('one', str(self.root), False, 'image', '8g', '4')
+            git(self.root, 'branch', 'other')
+            for _ in ('a commit', 'another branch'):
+                with self.assertRaisesRegex(program['Refused'], 'changed while it was brought.*one runs.*factory-sandbox bring one'):
+                    program['create_for']('one', str(self.root), False, 'image', '8g', '4')
         self.assertIn('one runs', said.getvalue())
         self.assertEqual(made[0], ('one', 'image', '8g', '4'))
         self.assertFalse(self.place.exists())

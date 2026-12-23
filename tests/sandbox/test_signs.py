@@ -15,7 +15,7 @@ sys.path[:0] = [str(ROOT / 'src/sandbox'), str(FACTORY.parent)]
 from factorylib.cli import hold
 from factorylib.core import Failure
 from factorylib.planning.model.identity import TICKET_ID
-from sandboxlib import signs
+from sandboxlib import records, signs
 
 
 class SignsTest(unittest.TestCase):
@@ -78,9 +78,12 @@ class SignsTest(unittest.TestCase):
                     hold.holds_at(self.root / RUNS / 'old')
                 with self.assertRaises(signs.Unreadable):
                     signs.signs(self.root)
+        last.write_text(text.replace('replaces: null', 'replaces: 7'))  # Only the factory's own code looks at this.
+        with self.assertRaisesRegex(signs.Unreadable, 'malformed'):
+            signs.signs(self.root, **records.readers())
 
     def test_every_ticket_id_of_the_factory_is_one_here(self):
-        for ticket in ('DEM-T-001', 'SHOP-E2E-001', 'A1-B2-1000', 'dem-t-001', 'DEM-T', 'DEM--001', '1A-T-001'):
+        for ticket in ('DEM-T-001', 'SHOP-E2E-001', 'A1-B2-1000', 'dem-t-001', 'DEM-T', 'DEM--001', '1A-T-001', 'DEM-T-000', 'DEM-T-01', 'DEM-T-010'):
             with self.subTest(ticket=ticket):
                 self.assertEqual(bool(signs.TICKET.fullmatch(ticket)), bool(TICKET_ID.fullmatch(ticket)))
         self.project.write(f'{RUNS}/old/factory/SHOP-E2E-001/ticket-dispatch.md', 'cut short')
@@ -126,9 +129,16 @@ class SignsTest(unittest.TestCase):
             with self.subTest(status=status):
                 self.project.note('DEM-T-001', status)
                 self.assertEqual(self.seen()[1], ['DEM-T-001'])
-        self.project.note('DEM-T-001', 'Ready\nstatus: Blocked')
-        with self.assertRaisesRegex(signs.Unreadable, 'several times'):
-            signs.signs(self.root)
+        for note, plain in (('status: Ready\nstatus: Blocked', None), ('"status": Blocked', 'Blocked'), ('{status: Blocked}', 'Blocked')):
+            self.project.write('obsidian-vault/tickets-system/demo/tickets/DEM-T-001-work.md', f'---\n{note}\n---\nTicket ID: DEM-T-001\n')
+            with self.subTest(note=note):
+                with self.assertRaisesRegex(signs.Unreadable, 'not one plain line'):
+                    signs.signs(self.root)
+                if plain:
+                    self.assertEqual(list(signs.signs(self.root, **records.readers())['tickets']), ['DEM-T-001'])
+                else:
+                    with self.assertRaises(signs.Unreadable):
+                        signs.signs(self.root, **records.readers())
 
     def test_a_finished_ticket_goes_on_only_where_its_end_is_known(self):
         old = self.project.worktree('old', 'old')
@@ -139,6 +149,10 @@ class SignsTest(unittest.TestCase):
         self.assertEqual(self.seen()[1], [])
         again = self.project.worktree('again', 'again')  # From the commit that finished it.
         self.project.note('DEM-T-001', 'Blocked', again)
+        self.assertEqual(self.seen()[1], ['DEM-T-001'])
+        path = self.project.note('DEM-T-001', 'Done')
+        path.write_text(path.read_text() + 'A correction of the text.\n')
+        self.project.commit('Not what finished it')
         self.assertEqual(self.seen()[1], ['DEM-T-001'])
 
     def test_a_ticket_finished_in_a_linked_checkout_stands_open_only_for_a_move(self):
@@ -166,7 +180,7 @@ class SignsTest(unittest.TestCase):
         self.assertEqual((found['branches'], 'no first dispatch' in found['found'][0]), (old, True))
         self.project.event('archive', 'old', files=[dict(path='/gone/factory/DEM-T-001/delivery.json')])
         found = signs.signs(self.root)['tickets']['DEM-T-001']
-        self.assertEqual((found['branches'], len(found['found'])), ([], 1))
+        self.assertEqual((found['branches'], len(found['found'])), (old, 1))
 
     def test_recoveries_and_effects_under_way_are_never_left(self):
         self.project.event('recovery', 'DEM-T-001', state='retired')

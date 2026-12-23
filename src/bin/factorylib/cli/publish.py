@@ -89,17 +89,29 @@ def push(args):
                                                  'delivery did not push. This ticket started over on a new branch; ask who made it'))
     found = publication(permission, problems, next_step=CORRECT, branch=case.branch, base=case.base, head=case.head,
                         uncommitted=_uncommitted(case.root), state='pushed' if remote == case.head else 'not_pushed')
-    if args.check or found['state'] == 'pushed':
+
+    def note(does, *kind):
+        if started:
+            does(case.planning, case.root, case.branch, case.head, *kind)
+    if args.check:
+        return result(found)
+    if found['state'] == 'pushed':
+        note(_baseline.note_push, 'seen')
         return result(found)
     if found['answer'] != 'allowed':
         return _merge.refusal(found)
     _require_publisher(case)
     with _fence(case, 'push'):
-        if started:
-            _baseline.note_push(case.planning, case.root, case.branch, case.head)
-        runtime.push_commit(case.root, case.head, case.branch, new=not remote)
+        note(_baseline.note_push, 'sent')
+        try:
+            runtime.push_commit(case.root, case.head, case.branch, new=not remote)
+        except Failure:
+            if runtime.remote_tip(case.root, case.branch) != case.head:  # It answers, and has not taken it.
+                note(_baseline.forget_push)
+            raise
     if runtime.remote_tip(case.root, case.branch) != case.head:
         raise Failure('push_unconfirmed', f'GitHub does not show {case.head[:12]} at {case.branch}; run this command again')
+    note(_baseline.note_push, 'seen')
     return result(dict(found, state='pushed'))
 
 

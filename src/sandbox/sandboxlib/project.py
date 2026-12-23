@@ -14,7 +14,7 @@ import tarfile
 import tempfile
 from types import SimpleNamespace
 
-from . import signs, toolchain
+from . import records, signs, toolchain
 from .host import INTERRUPTIONS, SOURCE, Interrupted, Refused, factory_of, run, state_folder
 
 UPDATE_GUIDE = 'handbook/install-and-update.md'
@@ -144,6 +144,13 @@ def _origin(address):
     return f"https://{re.sub(r'^github[.]com(?::[0-9]+/|:)', 'github.com/', found[1])}"
 
 
+def _place(root):
+    """The branch that is checked out, None if none is, and its commit."""
+    # `--short` would add to the name of a branch that is also a tag's.
+    return (_read(root, 'symbolic-ref', '--quiet', 'HEAD', check=False).removeprefix('refs/heads/'),
+            _read(root, 'rev-parse', '--verify', '--quiet', 'HEAD', check=False))
+
+
 def inspect(path):
     """What travels of a checkout, or why it cannot. Nothing is written."""
     root = Path(path).expanduser().resolve()
@@ -155,27 +162,32 @@ def inspect(path):
         raise Refused(f'{root} has only part of its history (a shallow clone). Use `git fetch --unshallow` there first')
     if _setting(root, 'extensions.partialClone') or _read(root, 'config', '--get-regexp', r'^remote\..*\.promisor$', check=False):
         raise Refused(f'{root} is a partial clone, which lacks objects. Bring a complete clone')
-    branch = _read(root, 'symbolic-ref', '--quiet', 'HEAD', check=False).removeprefix('refs/heads/')  # `--short` adds to one named as a tag.
-    head = _read(root, 'rev-parse', '--verify', '--quiet', 'HEAD', check=False)
+    branch, head = _place(root)
     if not branch or not head:
         raise Refused(f'{root} has no branch with a commit checked out; check one out first')
     folder = root.name
     if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9._-]*', folder):
         raise Refused(f'{ascii(folder)} cannot be the name of the folder in the factory: use letters, digits, dots, hyphens and underscores')
-    top = _listed(root, 'ls-tree', '-z', '--name-only', 'HEAD')
+    top = _listed(root, 'ls-tree', '-z', '--name-only', head)
     text = ('package.json', '.nvmrc', '.node-version')
-    files = {name: _read(root, 'cat-file', 'blob', f'HEAD:{name}') if name in text else '' for name in top if name in text or name in toolchain.LOCKS}
+    files = {name: _read(root, 'cat-file', 'blob', f'{head}:{name}') if name in text else '' for name in top if name in text or name in toolchain.LOCKS}
     return SimpleNamespace(root=root, folder=folder, branch=branch, head=head, files=files, references=_references(root),
                            common=Path(_read(root, 'rev-parse', '--path-format=absolute', '--git-common-dir')))
+
+
+def _require_same(project):
+    """Refuse a checkout that moved since inspect() saw it: what was read of it, and any image made for it, is of that commit."""
+    if (_place(project.root), _references(project.root)) != ((project.branch, project.head), project.references):
+        raise Refused(f'{project.root} changed while it was brought: another branch or commit is there now. Repeat this once nobody works there')
 
 
 def _installer():
     return SimpleNamespace(**runpy.run_path(str(SOURCE / 'bin/install-software-factory')))
 
 
-def _committed(root):
+def _committed(project):
     """The files of the commit that travels: name to (mode, object)."""
-    listed = (line.split('\t', 1) for line in _listed(root, 'ls-tree', '-r', '-z', 'HEAD'))
+    listed = (line.split('\t', 1) for line in _listed(project.root, 'ls-tree', '-r', '-z', project.head))
     return {name: (kind.split()[0], kind.split()[2]) for kind, name in listed}
 
 
@@ -187,12 +199,12 @@ def _installation(project):
     installer, root = _installer(), project.root
     if not os.path.lexists(root / '.software-factory'):
         return SimpleNamespace(travels=None, changed=[], managed=set(), sent=set())
-    tracked = _committed(root)
+    tracked = _committed(project)
     damaged = f'the factory installed in {root} is damaged: {{}}. Repair it there first ({UPDATE_GUIDE})'
     try:
         manifest = installer.load_manifest(root)
         path = root / installer.MANIFEST
-        if installer.MANIFEST in tracked and path.read_bytes() != signs.git(root, 'cat-file', 'blob', f'HEAD:{installer.MANIFEST}'):
+        if installer.MANIFEST in tracked and path.read_bytes() != signs.git(root, 'cat-file', 'blob', f'{project.head}:{installer.MANIFEST}'):
             raise Refused(damaged.format('its manifest is not the committed one'))
         travels, changed = [] if installer.MANIFEST in tracked else [(installer.MANIFEST, path, None)], []
         both = [name for name, entry in sorted(manifest['files'].items()) if name in tracked and 'target' not in entry]
@@ -255,7 +267,7 @@ def _stays(project, sent):
               if not name.startswith(('refs/heads/', 'refs/tags/', 'refs/remotes/')) and name != 'refs/stash']
     if others:
         lines.append(f'references that are no branch and no tag, such as notes: {_some(others)}')
-    modules = [name for name, (mode, _) in _committed(project.root).items() if mode == '160000']
+    modules = [name for name, (mode, _) in _committed(project).items() if mode == '160000']
     if modules:
         lines.append(f'the contents of submodules: {_some(modules)}')
     if b'filter=lfs' in signs.git(project.root, 'grep', '-h', 'filter=lfs', 'HEAD', '--', '.gitattributes', '**/.gitattributes', check=False):
@@ -278,7 +290,7 @@ def _unpublished(project):
 def unfinished(project, leave):
     """The tickets to note as left behind, once the owner said that their work ends here."""
     try:
-        found = signs.signs(project.root)
+        found = signs.signs(project.root, **records.readers())
     except signs.Unreadable as reason:
         raise Refused(f'{reason}. It is not known whether work is under way there, so nothing is brought') from None
     if found['refused']:
@@ -312,7 +324,7 @@ def _bundle(project, container):
     if made.returncode or received.returncode:
         raise Refused('the history could not be copied; see the error above')
     if sorted(listed.decode(errors='surrogateescape').split('\n')[:-1]) != project.references:
-        raise Refused('a branch or a tag moved while it was copied; repeat this once nobody works there')
+        raise Refused('a branch or a tag moved while it was brought. Repeat this once nobody works there')
 
 
 def _archive(entries):
@@ -365,6 +377,7 @@ def _fetch_origin(container, project):
 
 def ready(project, leave):
     """What the project itself can refuse, asked before anything is made: its unfinished work and its installed factory."""
+    _require_same(project)
     found = unfinished(project, leave)
     installed = _installation(project)
     if found['tickets'] and installed.managed and RECOVERY not in installed.managed:
@@ -399,8 +412,9 @@ def _move(name, project, found, installed):
         _inside(container, EXCLUDE, project.folder, input=exclude.read_bytes() if exclude.is_file() and not exclude.is_symlink() else b'')
         remote = _fetch_origin(container, project)
         _left(container, project, found)
-        if signs.signs(project.root) != found or _references(project.root) != project.references:
-            raise Refused(f'{project.root} changed while it was copied; repeat this once nobody works there')
+        if signs.signs(project.root, **records.readers()) != found:
+            raise Refused(f'the work under way in {project.root} changed while it was brought. Repeat this once nobody works there')
+        _require_same(project)
         with _whole():
             _inside(container, PUBLISH, project.folder)
     except signs.Unreadable as reason:

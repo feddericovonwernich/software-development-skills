@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import re
 
-TICKET = re.compile(r'\b[A-Z][A-Z0-9]*-[A-Z][A-Z0-9]*-[0-9]+\b')  # Every ID that planning/model/identity.py accepts.
+TICKET = re.compile(r'\b[A-Z][A-Z0-9]*-[A-Z][A-Z0-9]*-(?!0+\b)[0-9]{3,}\b')  # As planning/model/identity.py has it.
 
 
 def front(text):

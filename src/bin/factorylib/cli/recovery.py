@@ -16,7 +16,7 @@ from ..delivery.ticket import (
     RECOVERY_STEPS as _STEPS, holds_extend, parse_archive_manifest, parse_pin, parse_recovery_event,
     read_ticket_dispatch, read_ticket_outcome, recovery_event_valid, recovery_step, require_bound_adoption,
     require_initial_successor, require_new_run, require_orphan_pin, require_ready_successor, require_resolved_holds,
-    require_bound_start, require_restarted, require_same_retry, require_successor, successor_eligible,
+    require_bound_start, require_restart_history, require_restarted, require_same_retry, require_successor, successor_eligible,
 )
 from .round import locked
 
@@ -225,6 +225,8 @@ def _apply(args, directory, state, brief):
                 if os.path.lexists(assignment) and (args.action != 'reauthorize' or assignment.is_symlink()
                         or any(p.name != 'ticket-dispatch.md' for p in assignment.iterdir())):
                     raise Failure('launch_conflict', 'No recovery decision may override a reserved launch')
+                # Otherwise the ticket would have a successor here that its restart does not let start.
+                require_restart_history(_restart.standing(args.root, args.ticket, run))
                 fields['planning'] = _planning_pin(args.root, args.ticket)
     if retry:
         require_same_retry(state, fields)
