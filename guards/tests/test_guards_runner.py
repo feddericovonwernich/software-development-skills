@@ -70,9 +70,12 @@ class RunnerTest(unittest.TestCase):
             class Cases(unittest.TestCase):
                 def test_inherited(self):
                     Path(os.environ['XDG_STATE_HOME'], 'software-factory').mkdir(parents=True)
+
+                def test_claude(self):
+                    Path(os.environ['CLAUDE_CONFIG_DIR']).mkdir(parents=True)
         ''')
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn('NotADirectoryError', result.stdout)
+        self.assertEqual(result.stdout.count('\nNotADirectoryError'), 2, result.stdout)
 
     def test_static_rules_stop_the_run_before_any_test(self):
         result = self.run_suite('''

@@ -82,7 +82,8 @@ Each entry gives:
 - **Added:** #190, 2026-12-22
 - **Prevents:** tests that reach `software-factory/` in the state folder of whoever runs the suite, which holds a real Langfuse's credentials and locks.
 - **Incident:** the tests of `factory-sandbox` replaced Docker and Langfuse but inherited `XDG_STATE_HOME`. On a machine with a factory they took its real lock; on a clean one, such as CI, there was no folder to open.
-- **Comply:** give the program under test an `XDG_STATE_HOME` in a temporary directory. The runner sets it to a path that cannot exist, so a test without its own fails.
+- **Incident:** #192's test of the trust that a container's launcher records changed `HOME` but inherited `CLAUDE_CONFIG_DIR`. For somebody who sets that, it would have written to their real Claude Code configuration.
+- **Comply:** give the program under test an `XDG_STATE_HOME` and, if it touches Claude Code's configuration, a `CLAUDE_CONFIG_DIR` in a temporary directory, or remove the latter and set `HOME`. The runner sets both to a path that cannot exist, so a test without its own fails.
 
 ### no-sleep
 - **Scope:** tests

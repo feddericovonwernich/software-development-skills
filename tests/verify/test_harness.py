@@ -248,6 +248,12 @@ class ClaudeCoordinatorTest(unittest.TestCase):
         with patch.object(live, 'preflight'), self.assertRaises(ValueError) as caught:
             live.launch(self.run_dir, omp_coordinator)
         self.assertNotIn('has not trusted', str(caught.exception))
+        # In a factory's container the lane's launcher records the trust (ADR-042).
+        self.installed_map(SHIPPED)
+        with patch.object(live, 'preflight'), patch.object(processes, 'IDENTITY', self.project), \
+                self.assertRaises(ValueError) as caught:
+            live.launch(self.run_dir, omp_coordinator)
+        self.assertNotIn('has not trusted', str(caught.exception))
         # Once trusted, a mixed map passes the trust check too.
         self.installed_map(SHIPPED)
         config = self.claude / '.claude.json'

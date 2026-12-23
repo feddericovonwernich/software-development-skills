@@ -2,6 +2,7 @@
 
 import json
 import os
+from pathlib import Path
 import subprocess
 
 from ..core import Failure
@@ -26,6 +27,13 @@ def revision(root, ref):
     if ref.startswith('-'):
         raise Failure('invalid_revision', 'Revision cannot begin with a dash')
     return git(root, 'rev-parse', '--verify', '--end-of-options', ref + '^{commit}').stdout.strip()
+
+
+def repository(root):
+    """The root of the repository of a checkout, the main one for a linked worktree."""
+    found = git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel')
+    common, top = map(Path, found.stdout.splitlines())
+    return (common.parent if common.name == '.git' else top).resolve()
 
 
 def paths(output):

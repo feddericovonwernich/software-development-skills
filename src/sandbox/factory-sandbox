@@ -1,21 +1,35 @@
 #!/usr/bin/env python3
 """The host's side of factories that run in containers (ADR-042). Runs from a checkout and is never installed.
 
-telemetry CONTAINER connects a running factory to this machine's Langfuse: it starts Langfuse, joins its web service
-to the factory's network, and gives the factory a project of its own with keys nobody else holds.
+create NAME makes a factory: a container on Sysbox with its own network, data volume and Docker, connected to Langfuse.
+attach NAME opens its Herdr, or runs a command in it, over SSH. start, stop and list do what they say. Only delete NAME
+removes a factory's data, once you type its name. telemetry NAME connects a running factory to this machine's Langfuse: it starts Langfuse,
+joins its web service to the factory's network, and gives the factory a project of its own with keys nobody else holds.
+image builds the image that create uses, and prints its name.
 """
 import argparse
+import contextlib
 import fcntl
+import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import re
+import shlex
+import signal
+import socket
 import subprocess
 import sys
+import tarfile
 import time
+import uuid
 
-LANGFUSE = Path(__file__).resolve().parents[1] / 'bin/software-factory-langfuse'
+SOURCE = Path(__file__).resolve().parents[1]
+LANGFUSE = SOURCE / 'bin/software-factory-langfuse'
 LABEL = 'software-factory.factory'
+# The operator's name for a factory, on everything of it. Other names can look like it: sales-docker is a volume of sales.
+NAMED = 'software-factory.name'
 UUID = re.compile(r'[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}')
 FOLDER = '/factory/home/.local/state/software-factory'
 # The whole file as software-factory-langfuse writes it: a start needs every line, not only the keys.
@@ -50,18 +64,64 @@ cat > "$new"
 mv -T "$new" {FOLDER}/telemetry.env
 '''
 ATTEMPTS = 120
+RUNTIME = 'sysbox-runc'
+# The image's label carries the digest of what it was built from, and an image FROM it inherits the label.
+IMAGE = 'software-factory-sandbox'
+# The name is also the container's host name in its network, where Langfuse's web service looks for its own databases.
+NAME = re.compile(r'(?!(langfuse.*|software-factory-langfuse.*|clickhouse|minio|redis|postgres|localhost)$)[a-z][a-z0-9-]{0,30}')
+PORTS = range(14200, 14300)
+# For the factory and its tests' containers together. Two real factories used about 300 each.
+PROCESSES = 16384
+# Docker copies the proxies of its client's configuration, which may hold a login, into every container that lacks them.
+PROXIES = [part for name in ('http', 'https', 'ftp', 'no', 'all') for variable in (f'{name}_proxy', f'{name}_proxy'.upper())
+           for part in ('--env', f'{variable}=')]
+# Written before the first start and never again: the id says which factory the volume is for (factory-start).
+PREPARE = '''set -e
+umask 022
+printf '%s\\n' "$FACTORY_ID" > /factory/factory-id.new
+chmod 444 /factory/factory-id.new
+mv /factory/factory-id.new /factory/factory-id
+sync
+'''
+AUTHORIZE = '''set -e
+umask 077
+key=$(cat)
+mkdir -p ~/.ssh
+grep -qsxF -- "$key" ~/.ssh/authorized_keys || printf '\\n%s\\n' "$key" >> ~/.ssh/authorized_keys
+'''
+
+
+# The terminal closing or a request to end must undo a creation too, as Ctrl-C does.
+INTERRUPTIONS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
 class Refused(Exception):
     pass
 
 
+class Interrupted(Exception):
+    pass
+
+
+def interrupted(number, frame):
+    raise Interrupted('interrupted')
+
+
 def run(*command, input=None, errors='strict'):
     """What a command prints, line endings included. Its own diagnostics go to this program's."""
-    done = subprocess.run([str(part) for part in command], stdout=subprocess.PIPE, input=None if input is None else input.encode())
-    if done.returncode:
+    data = input.encode() if isinstance(input, str) else input
+    with subprocess.Popen([str(part) for part in command], stdout=subprocess.PIPE,
+                          stdin=None if data is None else subprocess.PIPE) as child:
+        try:
+            printed, _ = child.communicate(data)
+        except Interrupted:
+            # Let it clean up: while it issues keys, software-factory-langfuse has a container that holds them.
+            child.terminate()
+            child.communicate()
+            raise
+    if child.returncode:
         raise Refused(f'{Path(str(command[0])).name} {command[1] if len(command) > 1 else ""} failed; see its error above')
-    return done.stdout.decode(errors=errors)
+    return printed.decode(errors=errors)
 
 
 def in_factory(container, script, **options):
@@ -106,13 +166,28 @@ def held_project(container, credentials):
     return answer['data'][0]['id'] if answer else None
 
 
-def telemetry(name, replace):
+def state_folder():
+    folder = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'software-factory'
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if folder.is_symlink() or folder.stat().st_uid != os.getuid():
+        raise Refused(f'{folder} must be a folder of yours and not a link')
+    folder.chmod(0o700)
+    return folder
+
+
+@contextlib.contextmanager
+def alone():
+    """One change to this machine's factories at a time."""
+    with (state_folder() / 'sandbox.lock').open('w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def telemetry(name, replace=False):
     container, factory = factory_of(name)
     project = f'factory-{factory}'
     run(LANGFUSE)
-    state = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'software-factory'
-    with (state / 'sandbox.lock').open('w') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with alone():
         current = in_factory(container, HELD, errors='replace')
         if current and not replace:
             if held_project(container, current[:-1]) == project:
@@ -128,16 +203,261 @@ def telemetry(name, replace):
     return f'{name} now sends its telemetry to its own project, {project}'
 
 
+def build_context():
+    """What the image is built from, as a tar, and its digest. Nothing else of the checkout reaches Docker."""
+    files = {'Dockerfile': SOURCE / 'sandbox/Dockerfile'}
+    files |= {f'sandbox/{name}': SOURCE / 'sandbox' / name for name in ('factory-start', 'close_panes.py')}
+    # Only the runtime adapters of factorylib, so that no lane gets a command that closes panes (ADR-042).
+    library = SOURCE / 'bin/factorylib'
+    sources = [library / '__init__.py', library / 'core.py', *sorted((library / 'runtime').glob('*.py'))]
+    files |= {f'factorylib/{path.relative_to(library)}': path for path in sources}
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode='w') as archive:
+        for name, path in files.items():
+            entry = tarfile.TarInfo(name)
+            content = path.read_bytes()
+            entry.size, entry.mode = len(content), 0o755 if os.access(path, os.X_OK) else 0o644
+            archive.addfile(entry, io.BytesIO(content))
+    return data.getvalue(), hashlib.sha256(data.getvalue()).hexdigest()[:16]
+
+
+def image():
+    """The image of this checkout, built unless this machine has it."""
+    context, digest = build_context()
+    tag = f'{IMAGE}:{digest}'
+    label = f'{LABEL}-image={digest}'
+    if not run('docker', 'image', 'ls', '--quiet', '--filter', f'label={label}', tag).strip():
+        run('docker', 'build', '--label', label, '--tag', tag, '-', input=context)
+    return tag
+
+
+def extended(name):
+    """An image of the project's own, if it was built from this checkout's."""
+    digest = build_context()[1]
+    labels = json.loads(run('docker', 'image', 'inspect', name))[0]['Config'].get('Labels') or {}
+    if labels.get(f'{LABEL}-image') != digest:
+        raise Refused(f'{name} is not built from the image of this checkout; build it FROM {IMAGE}:{digest}, which '
+                      '`factory-sandbox image` makes')
+    return name
+
+
+def containers():
+    """The factories of this machine: what Docker says of each container with the label and a port for SSH, which the
+    container that prepares a volume lacks."""
+    found = []
+    for container in run('docker', 'ps', '--all', '--quiet', '--no-trunc', '--filter', f'label={LABEL}').split():
+        with contextlib.suppress(Refused):  # One that ended meanwhile.
+            found += json.loads(run('docker', 'container', 'inspect', container))
+    return {one['Name'].lstrip('/'): one for one in found if (one['HostConfig'].get('PortBindings') or {}).get('22/tcp')}
+
+
+def container_of(name):
+    found = containers().get(name)
+    if not found:
+        raise Refused(f'there is no factory called {name}; see `factory-sandbox list`')
+    return found
+
+
+def port_of(found):
+    return int(found['HostConfig']['PortBindings']['22/tcp'][0]['HostPort'])
+
+
+def free_port(taken):
+    """A port for this factory for good: a stopped factory keeps its own."""
+    for port in PORTS:
+        with socket.socket() as probe:
+            if port not in taken:
+                with contextlib.suppress(OSError):
+                    probe.bind(('127.0.0.1', port))
+                    return port
+    raise Refused(f'no port is free between {PORTS.start} and {PORTS.stop - 1}')
+
+
+def ssh_key():
+    """This machine's key for its factories. Nothing else accepts it."""
+    key = state_folder() / 'sandbox-key'
+    if not key.exists():
+        with alone():
+            if not key.exists():
+                run('ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'software-factory', '-f', key)
+    return key
+
+
+def ready(name, container):
+    """Wait for this start of a container, whose first process says so once nothing of an earlier start is left."""
+    for _ in range(ATTEMPTS):
+        state = json.loads(run('docker', 'container', 'inspect', container))[0]['State']
+        said = subprocess.run(['docker', 'logs', '--since', state['StartedAt'], container], stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, encoding='utf-8', errors='replace').stdout
+        if not state['Running']:
+            break
+        if 'factory-start: ready ' in said:
+            return
+        time.sleep(1)
+    raise Refused(f'{name} did not start: {(said.strip().splitlines() or ["it said nothing"])[-1]}')
+
+
+def discard(label):
+    """Remove the container, network and volumes with a label, each by itself, and say whether nothing of them is left."""
+    for number in INTERRUPTIONS:
+        signal.signal(number, signal.SIG_IGN)
+    failures = []
+
+    def network(found):
+        # Langfuse may have joined it, and Docker keeps a network in use.
+        for container in json.loads(run('docker', 'network', 'inspect', found))[0].get('Containers') or {}:
+            run('docker', 'network', 'disconnect', '--force', found, container)
+        run('docker', 'network', 'rm', found)
+
+    def attempt(does, *given):
+        try:
+            return does(*given)
+        except Refused as reason:
+            failures.append(reason)
+            print(f'factory-sandbox: something remains, with the label {label}: {reason}', file=sys.stderr)
+            return ''
+
+    for listed, remove in ((('ps', '--all'), lambda found: run('docker', 'rm', '--force', '--volumes', found)),
+                           (('network', 'ls'), network), (('volume', 'ls'), lambda found: run('docker', 'volume', 'rm', found))):
+        for found in attempt(run, 'docker', *listed, '--quiet', '--filter', f'label={label}').split():
+            attempt(remove, found)
+    return not failures
+
+
+def create(name, own_image, memory, cpus):
+    if not NAME.fullmatch(name):
+        raise Refused('a name has up to 31 lower-case letters, digits and hyphens, starts with a letter, and is not one of Langfuse\'s')
+    if RUNTIME not in json.loads(run('docker', 'info', '--format', '{{json .Runtimes}}')):
+        raise Refused(f'Docker has no runtime {RUNTIME}; install Sysbox first (ADR-042)')
+    data, docker = name, f'{name}-docker'
+    tag = extended(own_image) if own_image else image()
+    with alone():
+        existing = [('container', ('ps', '--all', '--format', '{{.Names}}'), {name}),
+                    ('network', ('network', 'ls', '--format', '{{.Name}}'), {name}),
+                    ('volume', ('volume', 'ls', '--format', '{{.Name}}'), {data, docker})]
+        for kind, command, names in existing:
+            for taken in names & set(run('docker', *command).split()):
+                raise Refused(f'there is already a {kind} called {taken}; choose another name')
+        factory = str(uuid.uuid4())
+        label = f'{LABEL}={factory}'
+        labels = ('--label', label, '--label', f'{NAMED}={name}')
+        port = free_port({port_of(found) for found in containers().values()})
+        try:
+            for volume in (data, docker):
+                run('docker', 'volume', 'create', *labels, volume)
+            if {data, docker} - set(run('docker', 'volume', 'ls', '--quiet', '--filter', f'label={label}').split()):
+                raise Refused('somebody else just made a volume of the same name, which stays as it is; choose another name')
+            run('docker', 'network', 'create', *labels, name)
+            run('docker', 'run', '--rm', '--label', label, '--pull', 'never', '--runtime', RUNTIME, '--network', 'none', *PROXIES,
+                '--env', f'FACTORY_ID={factory}', '--volume', f'{data}:/factory', '--entrypoint', 'sh', tag, '-c', PREPARE)
+            ready(name, run('docker', 'run', '--detach', '--name', name, '--hostname', name, *labels, '--pull', 'never',
+                            '--runtime', RUNTIME, '--memory', memory, '--cpus', cpus, '--pids-limit', PROCESSES,
+                            '--tmpfs', '/run', '--network', name, '--publish', f'127.0.0.1:{port}:22', *PROXIES,
+                            '--env', f'FACTORY_ID={factory}', '--volume', f'{data}:/factory',
+                            '--volume', f'{docker}:/var/lib/docker', tag).strip())
+        except BaseException:
+            discard(label)  # The label is of this attempt only, and nothing worked there yet.
+            raise
+    try:
+        telemetry(name)
+    except (Refused, Interrupted) as reason:
+        raise Refused(f'{name} runs, but without Langfuse: {reason}. Then use `factory-sandbox telemetry {name}`') from None
+    return f'{name} runs. Open it with `factory-sandbox attach {name}`'
+
+
+def start(name):
+    with alone():
+        container = container_of(name)['Id']
+        run('docker', 'start', container)  # Does nothing to one that runs, which may still not be ready.
+        ready(name, container)
+    return f'{name} runs. Open it with `factory-sandbox attach {name}`'
+
+
+def stop(name):
+    with alone():
+        run('docker', 'stop', '--time', '30', container_of(name)['Id'])
+    return f'{name} is stopped. Its data stays, and a run continues with start-software-factory --resume-run'
+
+
+def delete(name):
+    """Remove a factory with its data, also what an earlier delete left, once the operator types its name."""
+    factories = set()
+    for command in (('ps', '--all'), ('network', 'ls'), ('volume', 'ls')):
+        shown = run('docker', *command, '--filter', f'label={NAMED}={name}', '--format', f'{{{{.Label "{LABEL}"}}}}')
+        factories |= set(shown.split())
+    if not factories:
+        raise Refused(f'there is no factory called {name}; see `factory-sandbox list`')
+    if len(factories) > 1:
+        raise Refused(f'several factories are called {name}: {", ".join(sorted(factories))}')
+    print(f'This deletes {name} for good, even if it is working: its clone with everything not pushed, its run records, its '
+          'logins and its Docker data.\nIts traces stay in Langfuse. Withdraw yourself the tokens you gave it.', file=sys.stderr)
+    print('Type its name to delete it: ', end='', file=sys.stderr, flush=True)
+    if sys.stdin.readline().strip() != name:
+        raise Refused(f'{name} stays as it is')
+    with alone():
+        if not discard(f'{LABEL}={factories.pop()}'):
+            raise Refused(f'not everything of {name} is gone; repeat `factory-sandbox delete {name}`')
+    (state_folder() / f'sandbox-host-{name}').unlink(missing_ok=True)
+    return f'{name} is deleted'
+
+
+def attach(name, command):
+    """Become the SSH client of a factory. Docker carries this machine's key in and the container's host key out."""
+    found = container_of(name)
+    if not found['State']['Running']:
+        raise Refused(f'{name} is stopped; use `factory-sandbox start {name}`')
+    command = command[1:] if command[:1] == ['--'] else command  # Python's versions differ in who removes it.
+    key = ssh_key()
+    known = key.with_name(f'sandbox-host-{name}')
+    in_factory(found['Id'], AUTHORIZE, input=run('ssh-keygen', '-y', '-f', key))
+    host_key = run('docker', 'exec', found['Id'], 'cat', '/factory/ssh/ssh_host_ed25519_key.pub').split()[:2]
+    fresh = known.with_name(f'{known.name}.{os.getpid()}')
+    fresh.write_text(f'{name} {" ".join(host_key)}\n')
+    fresh.replace(known)
+    options = [f'IdentityFile={key}', 'IdentitiesOnly=yes', f'UserKnownHostsFile={known}', f'HostKeyAlias={name}',
+               'StrictHostKeyChecking=yes', 'ServerAliveInterval=15']
+    # None of the operator's own SSH settings, such as a forwarded agent, applies to a factory.
+    os.execvp('ssh', ['ssh', '-F', '/dev/null', *(part for option in options for part in ('-o', option)),
+                      '-p', str(port_of(found)), *(['-t'] if sys.stdin.isatty() else []), 'factory@127.0.0.1', '--',
+                      command[0] if len(command) == 1 else shlex.join(command) or 'herdr'])
+
+
+def listing():
+    rows = [('NAME', 'STATE', 'PORT', 'IMAGE')]
+    rows += [(name, found['State']['Status'], str(port_of(found)), found['Config']['Image'])
+             for name, found in sorted(containers().items())]
+    return '\n'.join('  '.join(cell.ljust(max(len(row[i]) for row in rows)) for i, cell in enumerate(row)).rstrip() for row in rows)
+
+
 def main():
-    parser = argparse.ArgumentParser(prog='factory-sandbox', description=__doc__.split('\n')[0])
+    parser = argparse.ArgumentParser(prog='factory-sandbox', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     actions = parser.add_subparsers(dest='action', required=True)
-    command = actions.add_parser('telemetry', help='connect a running factory to this machine\'s Langfuse')
-    command.add_argument('container')
+    command = actions.add_parser('create', help='make a factory in a container of its own and start it')
+    command.add_argument('name')
+    command.add_argument('--image', help="an image of the project's own, built FROM the one `image` makes")
+    command.add_argument('--memory', default='8g', help='limit for the factory and the containers of its tests (default: 8g)')
+    command.add_argument('--cpus', default='4', help='processors for the same (default: 4)')
+    for action, about in (('start', 'start a stopped factory'), ('stop', 'stop a factory and keep its data'),
+                          ('delete', 'delete a factory and its data, after you type its name')):
+        actions.add_parser(action, help=about).add_argument('name')
+    command = actions.add_parser('attach', help="open a factory's Herdr, or run a command in it")
+    command.add_argument('name')
+    command.add_argument('command', nargs=argparse.REMAINDER, help='instead of herdr, such as bash')
+    actions.add_parser('list', help="this machine's factories")
+    actions.add_parser('image', help='build the image that create uses')
+    command = actions.add_parser('telemetry', help="connect a running factory to this machine's Langfuse")
+    command.add_argument('name')
     command.add_argument('--replace', action='store_true', help='replace the credentials the factory already has')
     args = parser.parse_args()
+    for number in INTERRUPTIONS:
+        if signal.getsignal(number) != signal.SIG_IGN:  # As under nohup.
+            signal.signal(number, interrupted)
+    does = {'create': lambda: create(args.name, args.image, args.memory, args.cpus), 'start': lambda: start(args.name),
+            'stop': lambda: stop(args.name), 'delete': lambda: delete(args.name), 'attach': lambda: attach(args.name, args.command), 'list': listing, 'image': image,
+            'telemetry': lambda: telemetry(args.name, args.replace)}
     try:
-        print(telemetry(args.container, args.replace))
-    except Refused as reason:
+        print(does[args.action]())
+    except (Refused, Interrupted, FileNotFoundError) as reason:
         sys.exit(f'factory-sandbox: {reason}')
 
 

@@ -9,12 +9,17 @@ Herdr detects `agent: claude` in a pane but reports no session reference unless 
 installed, which the factory does not require. The launcher names the session with `--session-id`, so the
 foreground process's launch argument identifies it (ADR-027).
 """
+import contextlib
 import json
 import os
 from pathlib import Path
 import re
 import shlex
 import subprocess
+import tempfile
+import time
+
+from ..core import Failure
 
 NAME = 'claude'
 # An exact Claude Code model id, as Claude Code reports it to its hooks. Aliases (`sonnet`, `opus`) are refused:
@@ -25,6 +30,7 @@ _SLUG_LIMIT = 200
 # The entries before the first one with a cwd are a handful of bookkeeping lines.
 _HEADER_LINES = 64
 _LAUNCH = ('--session-id', '--resume')
+_LOCK_SECONDS = 30
 
 
 # A Claude Code lane (ADR-029): the MCP server Claude Code starts once per session hosts the native core, and
@@ -176,6 +182,53 @@ def transcript(ref, cwd):
     if name is None or not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', ref.value):
         return None
     return projects() / name / f'{ref.value}.jsonl'
+
+
+@contextlib.contextmanager
+def _alone(config):
+    """Claude Code's own lock on its configuration: a folder beside it. It is never taken from its holder, who may only
+    be slow. The start of a container removes one that an earlier start left."""
+    lock = config.with_name(f'{config.name}.lock')
+    limit = time.monotonic() + _LOCK_SECONDS
+    while True:
+        try:
+            lock.mkdir()
+            break
+        except FileExistsError:
+            if time.monotonic() > limit:
+                raise Failure('runtime_identity', f'{lock} has been held for {_LOCK_SECONDS} s. If no Claude Code is changing '
+                              'its configuration, remove it and start again') from None
+            time.sleep(0.05)
+    try:
+        yield
+    finally:
+        lock.rmdir()
+
+
+def trust(repository):
+    """Record that this user trusts a repository, by its root, as Claude Code documents doing by hand
+    (https://code.claude.com/docs/en/permissions), and has seen the screens of its first start, which it does not
+    document. An unattended lane can answer neither. Whether to do it is the caller's decision."""
+    base = os.environ.get('CLAUDE_CONFIG_DIR')
+    config = ((Path(base) if base else Path.home()) / '.claude.json').resolve()
+    with _alone(config):
+        try:
+            document = json.loads(config.read_bytes()) if config.exists() else {}
+            entry = document.setdefault('projects', {}).setdefault(str(repository), {})
+            if entry.get('hasTrustDialogAccepted') is True and document.get('hasCompletedOnboarding') is True:
+                return
+            entry['hasTrustDialogAccepted'] = document['hasCompletedOnboarding'] = True
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise Failure('runtime_identity',
+                          f'{config} is damaged, so Claude Code cannot be told to trust {repository}') from exc
+        with tempfile.NamedTemporaryFile('w', dir=config.parent, prefix=f'{config.name}.', delete=False) as stream:
+            try:
+                json.dump(document, stream, indent=2)
+                stream.flush()
+                os.replace(stream.name, config)
+            except BaseException:
+                os.unlink(stream.name)
+                raise
 
 
 def _form(call):

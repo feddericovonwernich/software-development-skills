@@ -143,7 +143,7 @@ def worker_init(paths):
     devnull = os.open(os.devnull, os.O_WRONLY)
     os.dup2(devnull, 1)
     os.dup2(devnull, 2)
-    os.environ['XDG_STATE_HOME'] = process_policy.NO_STATE
+    os.environ['XDG_STATE_HOME'] = os.environ['CLAUDE_CONFIG_DIR'] = process_policy.NO_STATE
     _account()
 
 
