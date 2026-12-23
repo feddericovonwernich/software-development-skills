@@ -23,6 +23,7 @@ COMMANDS = {
     'intake': 'cli.intake',
     'journal': 'cli.journal',
     'objective': 'cli.objective',
+    'permission': 'cli.permission',
     'project': 'cli.project',
     'question': 'cli.question',
     'recovery': 'cli.recovery',

@@ -47,19 +47,24 @@ export function installOwnerBinding(host: Host) {
   host.on('beforeToolCall', bindOwner);
 }
 
-// A message-only customer is asked in the final reply; only the CLI's own reset and legacy forms may ask.
+// The forms the CLI itself makes: how each begins, and the command that returns the same form again.
+const ownForms = {
+  Permission: ['permission', 'form'],
+  Retry: ['retry', 'reset-form'],
+  Legacy: ['execution', 'legacy-form'],
+};
+
+// A message-only customer is asked in the final reply; only the CLI's own forms may ask. The owner's permissions
+// (ADR-045) can be asked for in any run, resets and legacy decisions only where the run exercises them.
 export function installCustomerChannel(host: Host, channel: string) {
   host.on('beforeToolCall', async (event, ctx) => {
     if (event.toolName !== 'ask') return;
-    if (channel === 'message-reset') {
-      const html = event.input.html;
-      const request = typeof html === 'string' && /^<form><p>(Retry|Legacy) request ([a-f0-9]{64})<\/p><p>([\w-]+) \//.exec(html);
-      if (request) {
-        const command = request[1] === 'Legacy' ? ['execution', 'legacy-form'] : ['retry', 'reset-form'];
-        const data = await ticketCommand(ctx.cwd, ...command, request[3], '--request', request[2])
-          .catch(() => undefined);
-        if (data?.form === html) return;
-      }
+    const html = event.input.html;
+    const request = typeof html === 'string' && /^<form><p>(Permission|Retry|Legacy) request ([a-f0-9]{64})<\/p><p>([\w-]+) \//.exec(html);
+    if (request && (channel === 'message-reset' || request[1] === 'Permission')) {
+      const data = await ticketCommand(ctx.cwd, ...ownForms[request[1] as keyof typeof ownForms], request[3], '--request', request[2])
+        .catch(() => undefined);
+      if (data?.form === html) return;
     }
     return deny('Message-only customer. Ask in your final reply and wait for their response.');
   });

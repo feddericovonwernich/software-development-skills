@@ -4,6 +4,7 @@ Native sessions run on a harness, OMP or Claude Code, each behind its own adapte
 Adapters use only the kernel. Other packages use this API, never the modules behind it.
 """
 from ._claude import LANE_TOOLS as CLAUDE_LANE_TOOLS, SOCKET_LIMIT as CLAUDE_SOCKET_LIMIT, lane as claude_lane, trust as claude_trust
+from ._effects import commit_file
 from ._git import command, git, paths, pull_request, repository, revision
 from ._harness import (
     HARNESSES, Reference, approval_entries, harness, launched, model_harness, qualified, reference, seat_lane, session_header,

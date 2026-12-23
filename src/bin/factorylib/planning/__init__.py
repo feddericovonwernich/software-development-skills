@@ -1,4 +1,4 @@
-"""Planning: projects, intakes, tickets, questions and project docs, their records and decisions.
+"""Planning: projects, intakes, tickets, questions, project docs and the owner's permissions, their records and decisions.
 
 Other packages use this API, never the modules behind it.
 """
@@ -21,4 +21,12 @@ from .model import (
     scenario_violations, section, sequence_file, single_pin, source_intake_id, strictly_inside,
     ticket_content_judgments, ticket_content_violations, ticket_identity_violations, ticket_type, validate_project, wiki_links,
 )
-from .records import parse_metadata, parse_unique_metadata, read_note, read_policies
+from .model import (
+    APPROVE as APPROVE_PERMISSIONS, FIELD as PERMISSIONS_FIELD, OWNER_ONLY, PERMISSIONS, applied_grant, form_facts,
+    grant_event, kept_permissions, merge_checks, narrowed_record, permission_answer, permission_names, permission_state,
+    record_standing, record_write, require_fresh_request, withdrawal_event,
+)
+from .records import (
+    parse_metadata, parse_permission_event, parse_permission_request, parse_unique_metadata, permissions_record,
+    permissions_view, read_note, read_policies,
+)

@@ -218,8 +218,10 @@ def require_owner(root):
 
 
 def acquire(args):
+    from ._permissions import projects
     with _ownership(args.root, acquire=True) as (owner, _, _):
-        return owner
+        found = projects(args.root)
+        return dict(owner, permissions=found) if found else owner
 
 
 def release(args):
