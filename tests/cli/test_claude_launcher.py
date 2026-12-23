@@ -10,9 +10,9 @@ import tempfile
 import unittest
 
 from support import ROOT
+from support.claude import REFUSED_TOKENS, TOKEN
 
 SESSION = '11111111-2222-4333-8444-555555555555'
-TOKEN = 'sk-ant-oat01-' + 'A' * 60
 CLAUDE_MAP = {'factoryOrchestrator': {'harness': 'claude', 'model': 'claude-opus-5-5'},
               'ticketOrchestrator': {'harness': 'claude', 'model': 'claude-sonnet-5-5'},
               'architecture': 'openai-codex/gpt-6.1-terra',
@@ -31,7 +31,7 @@ TELEMETRY = ('export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:3037/ap
              'export OTEL_LOGS_EXPORTER=none\nexport OTEL_METRICS_EXPORTER=none\n')
 ECHO = ('#!/usr/bin/env python3\nimport json, os, sys\n'
         'print(json.dumps([{name!r}, sys.argv[1:], {{k: v for k, v in os.environ.items() '
-        "if k.startswith(('SOFTWARE_FACTORY_', 'OTEL_', 'ENABLE_TOOL_SEARCH', 'CLAUDE_CODE_', 'TRACE'))}}]))\n")
+        "if k.startswith(('SOFTWARE_FACTORY_', 'OTEL_', 'ENABLE_TOOL_SEARCH', 'CLAUDE_CODE_', 'ANTHROPIC_', 'TRACE'))}}]))\n")
 
 
 class LauncherTest(unittest.TestCase):
@@ -135,10 +135,13 @@ class LauncherTest(unittest.TestCase):
             self.assertIn('use factory-sandbox login', done.stderr)
             self.assertFalse(TOKEN in done.stderr)
 
-        for text, mode in ((f'{TOKEN}\n', 0o644), ('', 0o600), ('another\n', 0o600)):
+        for name in ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK'):  # Claude Code would prefer it.
+            self.assertNotIn(name, self.claude(**{name: 'inherited'})[1])
+        for text, mode in REFUSED_TOKENS:
             with self.subTest(text=text, mode=mode):
-                self.token(text, mode)
+                path = self.token(text, mode)
                 refused()
+        path = self.token()
         path.rename(path.with_name('moved'))
         path.symlink_to(path.with_name('moved'))
         refused()

@@ -131,12 +131,13 @@ if sys.argv[1:2] == ['issue']:
 '''
 # The models' logins have tests of their own (test_logins).
 LOGINS = '''import json, pathlib
-from .host import Refused
+from .host import Refused, alone
 log = pathlib.Path(__file__).with_name('log.json')
 def _does(name):
     def called(*given):
-        done = json.loads(log.read_text()) if log.exists() else []
-        log.write_text(json.dumps([*done, [name, *given]]))
+        with alone():  # As the real ones: a caller that held it would wait forever.
+            done = json.loads(log.read_text()) if log.exists() else []
+            log.write_text(json.dumps([*done, [name, *given]]))
         if log.with_name(f'{name}-fails').exists():
             raise Refused('no such login')
         return 'logged in'

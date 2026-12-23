@@ -38,11 +38,12 @@ def gateway_models():
 
 
 def claude_token():
-    """The factory's Claude Code token and the day it was approved; None when it has none in a private file."""
+    """The factory's Claude Code token and the day it was approved; None when it has none in a private file. The launcher,
+    software-factory-claude, accepts the same files."""
     path = Path.home() / '.config/software-factory/claude.token'
     try:
         found = path.lstat()
-        if not stat.S_ISREG(found.st_mode) or found.st_uid != os.getuid() or found.st_mode & 0o077:
+        if not stat.S_ISREG(found.st_mode) or found.st_uid != os.getuid() or found.st_mode & 0o777 != 0o600:
             return None
         token, day = path.read_text().split()
         return (token, datetime.date.fromisoformat(day)) if _TOKEN.fullmatch(token) else None

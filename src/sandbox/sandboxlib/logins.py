@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 
 from . import claude_token, units
-from .host import SOURCE, Refused, alone, ask, factory_of, in_factory, record, run, state_folder
+from .host import SOURCE, Interrupted, Refused, alone, ask, factory_of, in_factory, record, run, state_folder
 from .ssh import reach
 
 GATEWAY, BROKER = '127.0.0.1:3038', '127.0.0.1:3039'  # In a factory, the first is the forward to the same address here.
@@ -46,11 +46,12 @@ cat > "$new"
 mv -T "$new" {CLAUDE}/claude.token
 '''
 # The factory's own CLI reads its map. A project that cannot answer prints null.
-MAPS = '''for factory in /factory/work/*/.software-factory/bin/factory; do
-    if [ -x "$factory" ]; then "$factory" runtime models | jq -c .data.omp; fi
+MAPS = '''for factory in /factory/work/*/.software-factory/bin/factory /factory/home/*/.software-factory/bin/factory; do
+    if [ -x "$factory" ]; then "$factory" runtime models | jq -c 'if .ok then .data.omp // [] else null end'; fi
 done
 '''
-AGENTS = 'herdr agent list 2>/dev/null || true'  # Without a server there is no pane, and so no lane.
+# Without a Herdr there is no pane, and so no lane. One that does not answer may have some.
+AGENTS = '''if pgrep -u "$(id -u)" -x herdr > /dev/null; then herdr agent list; else echo '{"result": {"agents": []}}'; fi'''
 
 
 def _file(name, empty):
@@ -96,17 +97,22 @@ def _connect(name):
                                      'factory@127.0.0.1'])
 
 
-def _accepted(container, token, models):
-    """Wait until the gateway, which reads its clients every ten seconds, offers a factory these models."""
-    missing = set(models)
+def _offered(container, token, wanted):
+    """The models the gateway offers a factory, once they include those wanted or a while has passed, because it reads its
+    clients every ten seconds. None when it does not know the token."""
+    offered = None
     for _ in range(30):
         answer = ask(container, f'http://{GATEWAY}/v1/models', f'header = "Authorization: Bearer {token}"\n')
-        missing = set(models) - {one['id'] for one in answer['data']} if answer else missing
-        if answer and not missing:
-            return
+        offered = {one['id'] for one in answer['data']} if answer else None
+        if offered is not None and offered >= set(wanted):
+            break
         time.sleep(1)
-    raise Refused(f'the gateway does not offer {", ".join(sorted(missing))}. This machine may need '
-                  f'`omp auth-broker login {PROVIDER}`, or have no access to that model')
+    return offered
+
+
+def _missing(models):
+    return (f'The gateway does not offer {", ".join(sorted(models))}. This machine may need `omp auth-broker login {PROVIDER}`, '
+            'or its account or its version of OMP may not have that model')
 
 
 def _configure(container, token):
@@ -128,36 +134,53 @@ def _omp(name, container, factory):
     with alone():
         path, clients, held = _clients(factory)
         models = sorted({model for client in held for model in clients[client]['models']}) or _shipped()
-        record(path, {**clients, fresh: dict(tokenSha256=_digest(token), models=models)})
+        entry = dict(tokenSha256=_digest(token), models=models)
+        record(path, {**clients, fresh: entry})
         try:
-            _accepted(container, token, models)
+            offered = _offered(container, token, models)
+            if not offered:
+                raise Refused(_missing(models))
         except BaseException:
             record(path, clients)
             raise
         _configure(container, token)  # If this fails, both clients stay until the next login.
-        record(path, {client: entry for client, entry in clients.items() if client not in held}
-               | {fresh: dict(tokenSha256=_digest(token), models=models)})
-    return f'OMP of {name} may use {", ".join(models)}'
+        record(path, {**{client: kept for client, kept in clients.items() if client not in held}, fresh: entry})
+    # One that is gone must not keep a client that may have leaked.
+    missing = set(models) - offered
+    return '\n'.join([f'OMP of {name} may use {", ".join(models)}', *([_missing(missing)] if missing else [])])
+
+
+def _tokens():
+    """Which Claude tokens each factory was given, and those to withdraw. A factory has two while one is being replaced."""
+    return _file('sandbox-claude.json', dict(held={}, withdraw=[]))
 
 
 def _claude(name, container, factory):
-    token = claude_token.obtain()
-    now = datetime.datetime.now()
-    given = f'{name}, approved on {now:%Y-%m-%d at %H:%M}'
-    with alone():
-        path, tokens = _file('sandbox-claude.json', dict(held={}, withdraw=[]))
-        # Until the factory has it, it is one more to withdraw.
-        record(path, {**tokens, 'withdraw': [*tokens['withdraw'], given]})
-        in_factory(container, STORE, input=f'{token}\n{now:%Y-%m-%d}\n')
-        replaced = [tokens['held'][factory]] if factory in tokens['held'] else []
-        record(path, dict(held={**tokens['held'], factory: given}, withdraw=[*tokens['withdraw'], *replaced]))
+    claude_token.check()
+    given = f'{name}, approval opened on {datetime.datetime.now():%Y-%m-%d at %H:%M:%S}'
+
+    def note(*held, withdraw=()):
+        with alone():
+            path, tokens = _tokens()
+            record(path, dict(held={**tokens['held'], factory: held}, withdraw=[*tokens['withdraw'], *withdraw]))
+
+    # Noted before you approve it: from then on it may exist, whatever happens here.
+    before = _tokens()[1]['held'].get(factory, [])
+    note(*before, given)
+    try:
+        token = claude_token.obtain()
+    except (Refused, Interrupted):
+        note(*before, withdraw=[given])
+        raise
+    in_factory(container, STORE, input=f'{token}\n{datetime.date.today()}\n')
+    note(given, withdraw=before)
     return f'Claude Code of {name} has its own token, for a year'
 
 
 def login(name, only=None):
     container, factory = factory_of(name)
     try:
-        agents = json.loads(in_factory(container, AGENTS) or '{"result": {"agents": []}}')['result']['agents']
+        agents = json.loads(in_factory(container, AGENTS))['result']['agents']
     except (ValueError, KeyError, TypeError):
         raise Refused(f'the Herdr of {name} does not say which agents are open') from None
     if agents:
@@ -170,12 +193,19 @@ def login(name, only=None):
 def resume(name):
     """After a start: the gateway and the way to it, and OMP's configuration again, with the client the factory has."""
     container, factory = factory_of(name)
+
+    def own():
+        token = in_factory(container, HELD).strip()
+        _, clients, held = _clients(factory)
+        if not TOKEN.fullmatch(token) or _digest(token) not in [clients[client]['tokenSha256'] for client in held]:
+            pause(name)  # A copied volume holds the client of the original, which would work through the forward.
+            raise Refused(f'its OMP has no login of its own; use `factory-sandbox login {name} omp`')
+        return token
+
+    own()
     _connect(name)
-    token = in_factory(container, HELD).strip()
-    _, clients, held = _clients(factory)
-    if not TOKEN.fullmatch(token) or _digest(token) not in [clients[client]['tokenSha256'] for client in held]:
-        raise Refused(f'its OMP has no login of its own; use `factory-sandbox login {name} omp`')
-    _configure(container, token)
+    with alone():  # A login may have replaced the client meanwhile.
+        _configure(container, own())
 
 
 def models(name):
@@ -195,7 +225,11 @@ def models(name):
         raise Refused(f'{name} has no OMP login; use `factory-sandbox login {name} omp`')
     allowed = {model for client in held for model in clients[client]['models']}
     added = sorted(named - allowed)
+    token = in_factory(container, HELD).strip()
     if not added:
+        missing = named - (_offered(container, token, named) or set())
+        if missing:
+            raise Refused(f'{name} may use every model of its map, but not all of them work. {_missing(missing)}')
         return f'{name} may already use the models of its map: {", ".join(sorted(named))}'
     print(f'{name} may use {", ".join(sorted(allowed))}.\nIts map also names {", ".join(added)}.\n'
           'Type yes to let it use them too: ', end='', file=sys.stderr, flush=True)
@@ -205,7 +239,10 @@ def models(name):
         path, clients, held = _clients(factory)
         record(path, {client: {**entry, 'models': sorted({*entry['models'], *added})} if client in held else entry
                       for client, entry in clients.items()})
-    _accepted(container, in_factory(container, HELD).strip(), added)
+        missing = set(added) - (_offered(container, token, added) or set())
+        if missing:
+            record(path, clients)
+            raise Refused(f'the models of {name} stay as they are. {_missing(missing)}')
     return f'{name} may now use {", ".join(added)} too'
 
 
@@ -215,36 +252,42 @@ def pause(name):
 
 def forget(name, factory):
     """End what this machine does for a factory that is being deleted."""
-    pause(name)
     with alone():
         path, clients, held = _clients(factory)
         clients = {client: entry for client, entry in clients.items() if client not in held}
         if held:
             record(path, clients)
-        if not clients:
-            units.end(GATEWAY_UNIT)
-            units.end(BROKER_UNIT)
-        path, tokens = _file('sandbox-claude.json', dict(held={}, withdraw=[]))
+        path, tokens = _tokens()
         if factory in tokens['held']:
             given = tokens['held'].pop(factory)
-            record(path, dict(held=tokens['held'], withdraw=[*tokens['withdraw'], given]))
+            record(path, dict(held=tokens['held'], withdraw=[*tokens['withdraw'], *given]))
+        for unit in [FORWARD_UNIT + name, *([] if clients else [GATEWAY_UNIT, BROKER_UNIT])]:
+            try:
+                units.end(unit)
+            except Refused as reason:  # Without its client it opens nothing, and the factory has to go.
+                print(f'factory-sandbox: {unit} may still run: {reason}', file=sys.stderr)
 
 
 def pending():
-    """The Claude tokens that no factory uses any more. Only their owner can withdraw them."""
-    waiting = _file('sandbox-claude.json', dict(withdraw=[]))[1]['withdraw']
-    return ['Withdraw these Claude Code tokens in the settings of your Claude account, then use `factory-sandbox withdrawn`:',
-            *(f'  {given}' for given in waiting)] if waiting else []
+    """What only the owner can do about Claude tokens: withdraw those that no factory uses, and repeat a login that was cut,
+    after which this machine cannot tell which of two the factory has."""
+    tokens = _tokens()[1]
+    cut = [f'The last Claude Code login of {given[-1].partition(",")[0]} was cut. Repeat `factory-sandbox login` before you '
+           'withdraw any token of it' for given in tokens['held'].values() if len(given) > 1]
+    if tokens['withdraw']:
+        cut += ['Withdraw these Claude Code tokens in the settings of your Claude account, if they are there, then use '
+                '`factory-sandbox withdrawn`:', *(f'  {given}' for given in tokens['withdraw'])]
+    return cut
 
 
 def withdrawn():
-    waiting = pending()
+    waiting = _tokens()[1]['withdraw']
     if not waiting:
         return 'No Claude Code token waits to be withdrawn'
-    print('\n'.join(waiting), '\nType yes if you have withdrawn all of them: ', end='', file=sys.stderr, flush=True)
+    print('\n'.join(pending()), '\nType yes if you have withdrawn all of them: ', end='', file=sys.stderr, flush=True)
     if sys.stdin.readline().strip() != 'yes':
         raise Refused('they stay on the list')
     with alone():
-        path, tokens = _file('sandbox-claude.json', dict(held={}, withdraw=[]))
-        record(path, {**tokens, 'withdraw': [given for given in tokens['withdraw'] if f'  {given}' not in waiting]})
+        path, tokens = _tokens()
+        record(path, {**tokens, 'withdraw': [given for given in tokens['withdraw'] if given not in waiting]})
     return 'Noted'

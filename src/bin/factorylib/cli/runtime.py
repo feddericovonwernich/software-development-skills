@@ -72,8 +72,8 @@ def logins(args):
                                          f'`omp auth-broker login {runtime.GATEWAY_PROVIDER}`')
         missing = sorted(set(named['omp']) - offered)
         if missing:
-            raise Failure('model_login', f'This factory may not use {", ".join(missing)}. On the host, use '
-                                         '`factory-sandbox models` with its name')
+            raise Failure('model_login', f'The host does not let this factory use {", ".join(missing)}. There, use '
+                                         '`factory-sandbox models` with its name, which says why')
     if 'claude' in named:
         held = runtime.claude_token()
         answer = runtime.claude_accepts(held[0], named['claude'][0]) if held else False

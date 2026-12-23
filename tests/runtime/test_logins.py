@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from support import ROOT
+from support.claude import REFUSED_TOKENS, TOKEN
 from support.cli import FACTORY
 
 sys.path.insert(0, str(FACTORY.parent))
@@ -20,7 +21,6 @@ from factorylib.cli import _lanes, runtime as commands
 from factorylib.core import Failure
 from factorylib.runtime import _logins
 
-TOKEN = 'sk-ant-oat01-' + 'A' * 60
 MODELS = {'omp': ['openai-codex/a', 'openai-codex/b'], 'claude': ['claude-opus-5-5']}
 CLAUDE = f'''#!{sys.executable}
 import json, os, pathlib
@@ -62,6 +62,7 @@ class LoginsTest(unittest.TestCase):
     def write(self, name, text, mode=0o600):
         path = self.home / name
         path.parent.mkdir(parents=True, exist_ok=True)
+        path.unlink(missing_ok=True)
         path.write_text(text)
         path.chmod(mode)
         return path
@@ -86,7 +87,7 @@ class LoginsTest(unittest.TestCase):
 
     def test_each_refusal_names_what_the_host_has_to_do(self):
         self.gateway.models = MODELS['omp'][:1]
-        self.refused('may not use openai-codex/b.*factory-sandbox models')
+        self.refused('does not let this factory use openai-codex/b.*factory-sandbox models')
         self.gateway.models = []
         self.refused('omp auth-broker login openai-codex')
         self.gateway.status = 502
@@ -103,9 +104,10 @@ class LoginsTest(unittest.TestCase):
         self.refused('Change local/a in bin/factory-models.json')
 
     def test_a_claude_token_that_is_missing_or_refused_stops_the_start(self):
-        for text, mode in (('another', 0o600), (TOKEN, 0o644)):
+        for text, mode in REFUSED_TOKENS:
             with self.subTest(text=text, mode=mode):
-                self.token(text, mode=mode)
+                self.token().unlink()
+                self.write('.config/software-factory/claude.token', text, mode)
                 self.refused('no token.*factory-sandbox login')
         self.token().unlink()
         self.refused('no token')

@@ -15,10 +15,11 @@ import time
 
 from .host import Refused
 
-_TOKEN = re.compile(r'sk-ant-oat[0-9]{2}-[A-Za-z0-9_-]{40,}')
-_ADDRESS = re.compile(r'https://\S+/oauth/authorize\S+')
+# Each is whole only once something else follows it.
+_TOKEN = re.compile(r'(sk-ant-oat[0-9]{2}-[A-Za-z0-9_-]{40,})\s')
+_ADDRESS = re.compile(r'(https://\S+/oauth/authorize\S+)\s')
 _CONTROL = re.compile(r'\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_=>78]')
-_SECRET = re.compile(r'sk-ant\S*|\S{40,}')  # Hidden in what is shown after a failure.
+_SECRET = re.compile(r'sk-ant\S*|\S{30,}')  # Hidden in what is shown after a failure, and so is the code you paste.
 _SECONDS = 900
 
 
@@ -26,20 +27,27 @@ def _start(folder):
     """The program on a terminal of its own, wide enough never to wrap the token. The host's login is neither read nor changed."""
     environment = {name: value for name, value in os.environ.items() if not name.startswith(('CLAUDE', 'ANTHROPIC'))}
     environment.update(CLAUDE_CONFIG_DIR=folder, TERM='xterm-256color')
-    program = shutil.which('claude')
-    if not program:
-        raise Refused('claude is not installed on this machine')
     child, terminal = pty.fork()
     if not child:
-        os.execve(program, ['claude', 'setup-token'], environment)
+        os.execve(shutil.which('claude'), ['claude', 'setup-token'], environment)
     fcntl.ioctl(terminal, termios.TIOCSWINSZ, struct.pack('HHHH', 50, 1000, 0, 0))
     os.kill(child, signal.SIGWINCH)
     return child, terminal
 
 
 def _converse(terminal):
-    """What the program showed until it showed a token, with the owner's part of it."""
-    text, address, asked = '', False, False
+    """What the program showed until it showed a token, with the owner's part of it, except the code."""
+    text, address, asked, codes = '', False, False, []
+
+    def plain():
+        return _CONTROL.sub(' ', text)
+
+    def hidden():
+        shown = plain()
+        for code in codes:
+            shown = shown.replace(code, '<hidden>')
+        return shown
+
     end = time.monotonic() + _SECONDS
     while time.monotonic() < end:
         ready = select.select([terminal, *([sys.stdin] if asked else [])], [], [], 0.5)[0]
@@ -49,17 +57,17 @@ def _converse(terminal):
             except OSError:  # The program ended.
                 data = b''
             if not data:
+                text += '\n'
                 break
             text += data.decode(errors='replace')
-        elif _TOKEN.search(_CONTROL.sub('', text)):  # Nothing more comes, so the token is whole.
+        if _TOKEN.search(plain()):
             break
-        plain = _CONTROL.sub('', text)
-        found = _ADDRESS.search(plain)
+        found = _ADDRESS.search(plain())
         if found and not address:
             address = True
             print('\nApprove the access in the browser window that opened. If none opened, use this address:\n\n'
-                  f'{found[0]}\n', file=sys.stderr)
-        if address and not asked and 'paste' in plain.lower():
+                  f'{found[1]}\n', file=sys.stderr)
+        if address and not asked and 'paste' in plain().lower():
             asked = True
             print('Only if the browser shows you a code, paste it here and press Enter. It is not shown.', file=sys.stderr)
         if sys.stdin in ready:
@@ -67,15 +75,22 @@ def _converse(terminal):
             if not code:
                 raise Refused('the approval was not completed')
             if code.strip():
+                codes.append(code.strip())
                 os.write(terminal, code.strip().encode())
                 time.sleep(0.3)  # The program takes one write for a paste, and Enter only after it.
                 os.write(terminal, b'\r')
-    return _CONTROL.sub('', text)
+    return hidden()
+
+
+def check():
+    """Refuse before anything is approved."""
+    if not sys.stdin.isatty():
+        raise Refused('Claude Code needs you to approve its token: run this in a terminal')
+    if not shutil.which('claude'):
+        raise Refused('claude is not installed on this machine')
 
 
 def obtain():
-    if not sys.stdin.isatty():
-        raise Refused('Claude Code needs you to approve its token: run this in a terminal')
     folder = tempfile.mkdtemp(prefix='claude-setup-')
     shown = termios.tcgetattr(sys.stdin)
     hidden = [*shown[:3], shown[3] & ~termios.ECHO, *shown[4:]]
@@ -93,4 +108,4 @@ def obtain():
     found = _TOKEN.search(text)
     if not found:
         raise Refused('Claude Code gave no token. It said: ' + ' '.join(_SECRET.sub('<hidden>', text).split())[-400:])
-    return found[0]
+    return found[1]

@@ -182,11 +182,16 @@ if [ -f "$root/.install-manifest.json" ]; then launch+=("--add-dir=$(cd -- "$roo
 # only if somebody made that file (ADR-042).
 login=$HOME/.config/software-factory/claude.token
 if [[ -e $login || -L $login || -e /run/software-factory/identity ]]; then
-    [[ -f $login && ! -L $login && $(stat -c '%u %a' -- "$login") == "$(id -u) 600" ]] && read -r token < "$login" &&
-        [[ $token =~ ^sk-ant-oat[0-9]{2}-[A-Za-z0-9_-]{40,}$ ]] ||
+    token= day= rest=
+    if [[ -f $login && ! -L $login && $(stat -c '%u %a' -- "$login") == "$(id -u) 600" ]]; then
+        read -r -d '' token day rest < "$login" || : # The whole file: there is no NUL to stop at.
+    fi
+    [[ $token =~ ^sk-ant-oat[0-9]{2}-[A-Za-z0-9_-]{40,}$ && $day =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && -z $rest ]] ||
         fail "no usable Claude Code token in $login; on the host, use factory-sandbox login with the name of this factory"
+    # Claude Code would prefer any of these to the token, and a lane cannot answer its question about it.
+    unset ${!ANTHROPIC_@} CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY
     export CLAUDE_CODE_OAUTH_TOKEN=$token
-    unset token
+    unset token day rest
 fi
 # Nobody is there to answer Claude Code's question about the project. In a container the CLI answers it (ADR-042).
 if [[ -e /run/software-factory/identity ]]; then
