@@ -27,6 +27,7 @@ Read this file first, then only what your task needs from the table below.
 | Changing native tools, hooks or a harness registration | the [factory-trace map](.agent/skills/domain-model/references/factory-trace.md) and ADR-027 to ADR-031 in the [decision records](decisions/README.md) |
 | Changing the external verifier | [src/verification/README.md](src/verification/README.md) |
 | Changing installation, updates, startup or the model map | [install and update](handbook/install-and-update.md), [harnesses and models](handbook/harnesses.md) and the programs in `src/bin/` |
+| Changing how factories run in containers | [ADR-042](decisions/ADR-042-each-factory-runs-in-its-own-container-and-all-share-one-langfuse.md), [factories in containers](handbook/containers.md) and `src/sandbox/` |
 | Changing process feedback or `PI` proposals | the [shared workflow](resources/skills/software-development/sdlc-orchestrator/workflow.md) and [operating the factory](handbook/operations.md#process-feedback): friction is recorded only when observed, and a `PI` proposal waits for a human to elect it |
 | Making a decision a reviewer could reasonably have made differently | write an ADR in [decisions/](decisions/README.md) |
 

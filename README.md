@@ -23,6 +23,7 @@ Select the **Software Factory - KEY** Herdr workspace (your project key; **Softw
 | Update an installation from an older release | [Upgrading older installations](handbook/upgrading-old-installs.md) |
 | Choose models, and OMP or Claude Code per seat | [Harnesses and models](handbook/harnesses.md) |
 | Work with a running factory: retries, feedback, Langfuse, telemetry, backups | [Operating the factory](handbook/operations.md) |
+| Run several factories, each in a container of its own (in progress) | [Factories in containers](handbook/containers.md) |
 | Validate projects, intakes, tickets and closure by hand | [Check a workflow from the command line](handbook/cli.md) |
 | Look up the factory's records and recovery procedures | [Factory guides](resources/docs/README.md), installed as `.software-factory/docs/` |
 | Change the factory or its skills | [AGENTS.md](AGENTS.md) and the [Software Factory Engineering Constitution](resources/skills/software-development/software-factory-orchestrator/references/engineering-constitution.md) |
