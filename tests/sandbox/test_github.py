@@ -224,6 +224,18 @@ class GitHubTest(unittest.TestCase):
         self.assertIn(B, self.held('one'))
         self.assertEqual(self.server.works, {B, C})
 
+    def test_a_login_that_cannot_be_noted_is_revoked(self):
+        self.login('one', A)
+        state = self.root / 'state/software-factory'
+        module = self.program.parent / 'sandboxlib/host.py'
+        module.write_text(module.read_text().replace("path.with_name(f'{path.name}.{os.getpid()}')", "path.parent / 'none/file'"))
+        for revokes, says, works in ((True, 'was revoked', {A, C}), (False, 'may still work (https://github.com/settings/applications)', {A, C})):
+            with self.subTest(revokes):
+                self.server.revokes = revokes
+                self.login('one', B if revokes else C, fails=says)
+                self.assertEqual(self.server.works, works)
+        self.assertEqual(len(json.loads((state / 'sandbox-github.json').read_text())['held'][ONE]), 1)
+
     def test_a_store_that_begins_after_its_login_was_given_up_changes_nothing(self):
         self.login('one', A)
         (self.root / 'late').touch()

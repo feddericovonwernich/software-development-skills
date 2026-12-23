@@ -153,7 +153,11 @@ def login(name, expected=None):
 
         def note(token):
             entry.update(digest=_digest(token), made=f'{name}, made on {datetime.datetime.now():%Y-%m-%d at %H:%M:%S}')
-            _keep(factory, [*before, {**entry, 'unfinished': True}])
+            try:
+                _keep(factory, [*before, {**entry, 'unfinished': True}])
+            except OSError as reason:
+                raise Refused(f'this login could not be noted here, and it {"was revoked" if _revoke(token) else f"may still work ({APPS})"}: '
+                              f'{reason}') from None
 
         token = _obtain(note)
         unused = True
