@@ -92,7 +92,7 @@ exit 0
     result = subprocess.run(
         [str(launcher), *map(str, args)], stdin=subprocess.DEVNULL, cwd=cwd, stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, text=True, timeout=30,
-        env={**os.environ, 'HOME': str(home), 'XDG_STATE_HOME': str(state),
+        env={**os.environ, 'HOME': str(home), 'XDG_STATE_HOME': str(state), 'HERDR_ENV': '',
              'PATH': str(stub_bin) + os.pathsep + os.environ['PATH'], **(env or {})},
     )
     return result, log.read_text().splitlines() if log.exists() else []

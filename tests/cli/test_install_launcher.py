@@ -123,6 +123,15 @@ class InstallLauncherTest(InstallFixture):
         # Then the launcher attaches to Herdr, with no arguments.
         self.assertEqual(calls[-3:], ['agent get dem-factory', 'agent rename test:pane dem-factory', ''])
 
+    def test_inside_herdr_it_says_where_the_coordinator_is_and_opens_no_second_one(self):
+        launcher = self.src('bin/start-software-factory')
+        result, calls = start_factory(launcher, self.root, env=dict(HERDR_ENV='1'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('launched in this Herdr, in pane test:pane of the workspace "Software Factory"', result.stdout)
+        self.assertTrue(calls[-1].startswith('pane run test:pane'), calls)
+        result, calls = start_factory(launcher, self.root)
+        self.assertEqual((result.returncode, result.stdout, calls[-1]), (0, '', ''))
+
     def test_a_fresh_coordinator_resumes_an_existing_run(self):
         # A fresh session reconciles the run whose journal pins its tickets, never another run (ADR-036).
         run = 'f' * 32

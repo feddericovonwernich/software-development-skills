@@ -6,7 +6,7 @@ from .model import (
     DOC_SECTIONS, REPLAY_OWNER, RESUMABLE, ROLES, IssuedIds,
     admit_planning, admit_transition, adr_gaps, advance_counter, allocate_number, allocation_type, answer_source_conflicts,
     binding_sequence, blocker_note_additions, blocker_note_drift, blocking_record, bootstrap_types, canonical_epic_violations, canonical_sequence, check_original,
-    checklist_violations, default_types, digest, doc_links, epic_parent_violations, field, filed_feedback,
+    checklist_violations, default_types, development_log, digest, doc_links, epic_parent_violations, field, filed_feedback,
     filename_id, filing_location, fill_pi_evidence, implementation_references, intake_violations,
     inventory_filename_id, inventory_note_id, is_process_improvement, issued_id, journal_pin, latest_attempt,
     lifecycle, link_target, meaningful, missing_sections, names_ticket, new_note_body, new_project, next_sequence,

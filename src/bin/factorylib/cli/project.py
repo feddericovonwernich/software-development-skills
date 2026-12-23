@@ -3,8 +3,9 @@
 from pathlib import Path
 
 from ..core import Failure, component, result
-from ..planning import lifecycle, validate_project
+from ..planning import development_log, lifecycle, validate_project
 from ..planning.records import read_note
+from ..runtime import git
 
 
 def project_dir(root, slug):
@@ -19,13 +20,34 @@ def project_dir(root, slug):
     return path
 
 
-def inspect(args):
-    folder = project_dir(args.root, args.slug)
-    note = folder / "project.md"
+def _project(args):
+    note = project_dir(args.root, args.slug) / "project.md"
     if note.is_symlink() or not note.is_file():
         raise Failure("project_not_found", f"Project metadata does not exist: {args.slug}/project.md")
     metadata, body = read_note(note)
-    key = validate_project(metadata)
+    return validate_project(metadata), metadata, body
+
+
+def log(args):
+    """Where the development log goes in the checkout where the change is made, which can be another repository."""
+    _, metadata, _ = _project(args)
+    checkout = Path(args.checkout or args.root).resolve()
+    if git(checkout, "rev-parse", "--show-toplevel").stdout.rstrip("\n") != str(checkout):
+        raise Failure("invalid_checkout", f"Name the root of the checkout where the log goes: {checkout}")
+    tracked = git(checkout, "ls-files", "-z", "--", ":(glob)**/DEVELOPMENT-LOG.md").stdout.split("\0")[:-1]
+
+    def linked(path):
+        place = checkout / path
+        return any(part.is_symlink() for part in (place, *place.parents) if part.is_relative_to(checkout) and part != checkout)
+    data = development_log(metadata, tracked, linked)
+    judgment = () if data["path"] else (
+        "Read the project's rules about its structure and choose a place they accept; then have the owner add it to project.md "
+        "as developmentLog",)
+    return result(data, judgment_required=judgment)
+
+
+def inspect(args):
+    key, metadata, body = _project(args)
     data = {"projectKey": key, "lifecycle": lifecycle(body), "metadata": metadata}
     judgment = ("Assess whether the Application Lifecycle records the agreed stage, core outcome, and operating boundaries",)
     return result(data, judgment_required=judgment)
@@ -36,5 +58,9 @@ def register(parser):
     action = actions.add_parser("inspect", help="inspect a project without modifying it")
     action.add_argument("slug")
     action.set_defaults(handler=inspect)
+    action = actions.add_parser("log", help="where the project's development log goes")
+    action.add_argument("slug")
+    action.add_argument("--checkout", type=Path, help="the checkout where the change is made, if it is not the root")
+    action.set_defaults(handler=log)
     from ._bootstrap import register as register_bootstrap
     register_bootstrap(actions)

@@ -7,7 +7,7 @@ from .bodies import (
     field, meaningful, patch_text, section,
 )
 from .project import (
-    PROCESS_IMPROVEMENT, lifecycle, policies_support_numbering, process_improvement_type, validate_project,
+    PROCESS_IMPROVEMENT, development_log, lifecycle, policies_support_numbering, process_improvement_type, validate_project,
 )
 from .identity import (
     CODE, NUMBER, TICKET_ID, filename_id, link_target, note_matches, only_note, planning_id, ticket_type,

@@ -7,6 +7,7 @@ For an existing project, substitute its vault slug and IDs. These checks do not 
 ```sh
 factory=./.software-factory/bin/factory
 "$factory" project inspect demo
+"$factory" project log demo
 "$factory" intake validate demo DEM-R-001
 "$factory" ticket validate demo DEM-T-001
 "$factory" docs validate demo
