@@ -71,7 +71,7 @@ from .recovery import (
 )
 from .restart import (
     STATEMENTS, base_problem, held_restart, kept_start, names_restart, next_restart_state, require_bound_start,
-    require_restarted, restart_basis, restart_event_valid,
+    require_restart_place, require_restarted, restart_basis, restart_event_valid, standing_restart,
 )
 from .closure import (
     approved_matrix, check_closure_checks, check_renewal_flags, check_slice_proofs, closed, closure_failure,

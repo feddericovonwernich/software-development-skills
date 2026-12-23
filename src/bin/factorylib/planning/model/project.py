@@ -80,10 +80,10 @@ def _inside(path):
         part and not part.startswith('.') and '\\' not in part and part.isprintable() for part in parts)
 
 
-def development_log(metadata, tracked, linked):
+def development_log(metadata, tracked, unusable):
     """Where a project's development log goes in one checkout (ADR-047): {path, source}, and what was found if undecided.
 
-    tracked are the files of that name in the checkout, and linked(path) says whether a link stands anywhere on a path.
+    tracked are the files of that name in the checkout, and unusable(path) says why a file cannot be there, or None.
     """
     declared = metadata.get('developmentLog')
     found = [path for path in tracked if path.split('/')[-1] == _LOG and _inside(path)]
@@ -95,8 +95,8 @@ def development_log(metadata, tracked, linked):
         path, source = found[0], 'existing'
     else:
         return dict(path=None, source='undecided', found=found)
-    if linked(path):
-        raise Failure('unsafe_path', f'The development log goes through a link: {path}')
+    if reason := unusable(path):
+        raise Failure('unsafe_path', f'The development log {reason}: {path}')
     return dict(path=path, source=source)
 
 

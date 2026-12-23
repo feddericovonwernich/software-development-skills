@@ -110,7 +110,8 @@ def prepare_ticket(args):
         fields['intake'] = {key: intake[key] for key in ('id', 'sha256')}
     from .recovery import require_access
     recovery = require_access(args.root, args.ticket, run)
-    started, doubts = _baseline.first_attempt(args, fields, Path(paths['dispatch']), recovery, _restart.current(args.root, args.ticket))
+    restarted = _restart.standing(args.root, args.ticket, run)
+    started, doubts = _baseline.first_attempt(args, fields, Path(paths['dispatch']), recovery, restarted)
     fields.update(started)
     if not recovery:
         _permissions.require(_permissions.answer(args.root, args.slug, 'next-ticket', ticket=args.ticket, run=run))

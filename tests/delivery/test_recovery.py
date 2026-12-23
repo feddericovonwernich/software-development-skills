@@ -36,7 +36,8 @@ class RecoveryTest(unittest.TestCase):
         self.manifest.write_text(json.dumps(dict(limit=1, tickets=[item], holds=[])))
         self.check = ('schedule', 'check', self.manifest, '--ticket', self.ticket)
         self.prepare = ('assignment', 'prepare-ticket', 'demo', self.ticket, '--manifest', self.manifest,
-                        '--body', self.body, '--branch', 'next-delivery', '--base', 'HEAD')
+                        '--body', self.body, '--branch', 'next-delivery', '--base', 'shared')
+        self.git('branch', 'shared')
         self.old = self.base / 'temporary plan'
         self.git('worktree', 'add', '-q', '--detach', self.old)
         brief = self.old / layout.RUNS / 'lost/factory/factory-run.md'

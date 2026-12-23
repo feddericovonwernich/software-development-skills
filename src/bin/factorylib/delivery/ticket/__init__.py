@@ -39,7 +39,7 @@ from .model import (
     writers_closed,
     # Starting a ticket over (ADR-047)
     STATEMENTS, base_problem, held_restart, kept_start, names_restart, next_restart_state, require_bound_start,
-    require_restarted, restart_basis, restart_event_valid,
+    require_restart_place, require_restarted, restart_basis, restart_event_valid, standing_restart,
     # Upgrade
     check_upgrade_prompt, check_upgrade_receipt, check_upgrade_reservation, require_attachable, require_current_build,
     require_native_owner, require_original_host, require_prompt_target, require_startup_pane,

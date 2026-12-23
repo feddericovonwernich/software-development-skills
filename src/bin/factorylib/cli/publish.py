@@ -76,7 +76,7 @@ def push(args):
     if not case.dispatches:
         return _standalone(args, permission)
     _destination(case)
-    problems, remote = [], runtime.remote_tip(case.root, case.branch)
+    problems, remote, started = [], runtime.remote_tip(case.root, case.branch), case.dispatches[-1][2].get('base_revision')
     base = runtime.fetch_branch(case.root, case.base)
     changes = _outgoing.outgoing(case.root, case.planning, base, case.head)
     problems += _outgoing.findings(changes, str(case.root), case.branch)
@@ -84,7 +84,7 @@ def push(args):
                                                       check=False).returncode:
         problems.append(problem('not_fast_forward', f'The remote {case.branch} is at {remote[:12]}, which this checkout does not '
                                                     'contain; it is never overwritten'))
-    elif _baseline.foreign_remote(case.root, remote, case.head, base, case.dispatches[-1][2].get('base_revision')):
+    elif _baseline.foreign_remote(case.planning, case.root, case.branch, remote, case.head, started):
         problems.append(problem('branch_exists', f'The remote already has a branch {case.branch} at {remote[:12]}, which this '
                                                  'delivery did not push. This ticket started over on a new branch; ask who made it'))
     found = publication(permission, problems, next_step=CORRECT, branch=case.branch, base=case.base, head=case.head,
@@ -95,7 +95,9 @@ def push(args):
         return _merge.refusal(found)
     _require_publisher(case)
     with _fence(case, 'push'):
-        runtime.push_commit(case.root, case.head, case.branch)
+        if started:
+            _baseline.note_push(case.planning, case.root, case.branch, case.head)
+        runtime.push_commit(case.root, case.head, case.branch, new=not remote)
     if runtime.remote_tip(case.root, case.branch) != case.head:
         raise Failure('push_unconfirmed', f'GitHub does not show {case.head[:12]} at {case.branch}; run this command again')
     return result(dict(found, state='pushed'))

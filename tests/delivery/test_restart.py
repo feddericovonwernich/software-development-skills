@@ -14,8 +14,9 @@ from support.publishing import PublishingFixture
 from support.restart import OWNER, STATEMENTS, RestartFixture, StartsOver
 
 sys.path.insert(0, str(FACTORY.parent))
-from factorylib.cli import _restart
+from factorylib.cli import _durable, _restart, recovery
 from factorylib.cli import ticket as ticket_command
+from factorylib import runtime
 from factorylib.core import Failure
 
 
@@ -38,7 +39,8 @@ class RestartTest(RestartFixture):
         prepared = self.save(self.prepared, *self.first_dispatch())
         self.cli(*self.pin)
         self.launch(1)
-        self.leave(('old-work', 'b' * 40))
+        self.leave(('old-work', 'b' * 40), status=1, violation='delivery_exists')  # Its delivery is here, and was not left anywhere.
+        _restart._append(_durable.store(self.root), None, self.ticket, 'left', branches=[('old-work', 'b' * 40)], found='a race')
         self.launch(1, status=1, violation='recovery_hold')
         self.reserve(prepared, status=1, violation='recovery_hold')
 
@@ -124,6 +126,77 @@ class RestartTest(RestartFixture):
         self.restart()
         self.assertEqual(self.note.read_bytes(), self.ready)
 
+    def test_a_restored_note_that_is_lost_before_its_commit_comes_back(self):
+        self.revise('Blocked')
+        found = self.restart()
+        self.git('restore', 'obsidian-vault')
+        self.assertIn(b'Blocked', self.note.read_bytes())
+        self.assertEqual(self.restart(), found)
+        self.assertEqual(self.note.read_bytes(), self.ready)
+
+    def test_a_start_that_left_no_dispatch_is_open_to_a_later_run(self):
+        self.revise('In Progress')
+        self.restart()
+        self.commit('Ready again')
+        _restart.start(self.root, self.ticket, self.run_id)  # And the process dies before it publishes the dispatch.
+        self.assertEqual(_restart.current(self.root, self.ticket)['kind'], 'started')
+        check = ('schedule', 'check', self.manifest, '--ticket', self.ticket)
+        with patch.dict(os.environ, SOFTWARE_FACTORY_RUN_ID='later'):
+            self.cli(*check)
+        _restart.start(self.root, self.ticket, 'later')
+        self.assertEqual(_restart.current(self.root, self.ticket)['run'], 'later')
+        self.save(self.prepared, *self.first_dispatch())  # Nothing of the later run's dispatch is here either.
+        with patch.dict(os.environ, SOFTWARE_FACTORY_RUN_ID='later'):
+            self.cli(*check, status=1)
+
+    def second(self, revision='HEAD'):
+        """Another planning checkout of the same repository."""
+        other = self.base / 'second'
+        self.git('worktree', 'add', '-qb', 'second', other, revision)
+        return other
+
+    def test_a_restart_belongs_to_its_checkout_while_that_exists(self):
+        other = self.second()  # Where the note is an older Ready version.
+        self.revise('In Progress')
+        self.restart()
+        with self.assertRaises(Failure) as caught:
+            recovery.require_access(other, self.ticket, 'other')
+        self.assertIn(str(self.root), str(caught.exception))
+        self.assertIsNone(recovery.require_access(self.root, self.ticket, 'other'))
+        with patch.object(_restart, '_present', return_value=False):
+            self.assertIsNone(recovery.require_access(other, self.ticket, 'other'))
+
+    def test_a_dispatch_lost_with_its_checkout_before_the_launch_can_be_prepared_again(self):
+        self.revise('In Progress')
+        self.restart()
+        self.commit('Ready again')
+        other = self.second()
+        prepared = self.save(self.prepared, *self.first_dispatch())
+        self.cli(*self.pin)
+
+        def kind():
+            with patch.object(_restart, '_present', return_value=False), patch.object(_restart, '_worktrees', return_value=[other]):
+                return _restart.standing(other, self.ticket, 'other')['kind']
+        self.assertEqual(kind(), 'restored')
+        self.reserve(prepared)
+        self.assertEqual(kind(), 'started')  # Somebody may have worked on it.
+
+    def test_an_interrupted_restart_is_decided_again_when_its_checkout_is_gone(self):
+        self.leave(('old-work', 'b' * 40))
+        self.revise('Blocked')
+        self.interrupted()
+        event = _restart.current(self.root, self.ticket)
+        gone = dict(event, decided=dict(event['decided'], planning_root='/gone'))
+        with patch.object(_restart, 'current', return_value=gone):
+            args = SimpleNamespace(root=self.root, slug='demo', id=self.ticket, authorized_by='owner', reason='Again', writers_inactive=True,
+                                   effects_cleared=True)
+            with patch.object(_restart, '_append', side_effect=lambda base, state, ticket, kind, **fields: dict(
+                    state, kind=kind, restart='new', **({'decided': fields} if kind == 'restart' else {}))) as appended:
+                _restart.restart(args)
+        self.assertEqual([call.args[3] for call in appended.call_args_list], ['restart', 'restored'])
+        self.assertEqual(appended.call_args_list[0].kwargs['lost'], '/gone')
+        self.assertEqual(self.note.read_bytes(), self.ready)
+
     def test_the_first_dispatch_uses_the_restart_up(self):
         self.revise('In Progress')
         restart = self.restart()
@@ -172,9 +245,28 @@ class RestartTest(RestartFixture):
         self.assertIn(shared[:12], report)
         self.cli(*self.first_dispatch('--base-revision', old), status=1, violation='dispatch_identity')
 
-    def judgments(self):
+    def test_the_base_is_a_branch_and_not_one_of_the_old_delivery(self):
+        old = self.tree_commit('Unfinished', self.revision('main'))
+        for name in ('old-work', 'copy'):
+            self.git('update-ref', f'refs/remotes/origin/{name}', old)
+        self.git('update-ref', 'refs/remotes/origin/main', 'main')
+        self.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+        self.leave(('old-work', old))
+        self.restart()
+        for base, violation in (('old-work', 'abandoned_base'), ('origin/old-work', 'abandoned_base'), ('HEAD', 'dispatch_identity'),
+                                (old, 'dispatch_identity'), ('nowhere', 'dispatch_identity')):
+            with self.subTest(base=base):
+                self.cli(*self.based(base), status=1, violation=violation)
+        self.assertIn("which origin's default branch lacks", self.judgments(*self.based('origin/copy')))
+
+    def based(self, base):
+        words = [str(word) for word in self.first_dispatch()]
+        words[words.index('--base') + 1] = base
+        return words
+
+    def judgments(self, *words):
         from support import factory_process
-        done = factory_process.run([FACTORY, '--root', self.root, *self.first_dispatch()], capture_output=True, text=True, timeout=10)
+        done = factory_process.run([FACTORY, '--root', self.root, *(words or self.first_dispatch())], capture_output=True, text=True, timeout=10)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         return ' '.join(json.loads(done.stdout)['judgment_required'])
 
@@ -188,6 +280,7 @@ class RestartTest(RestartFixture):
         self.git('branch', 'delivery', self.tree_commit('Somebody else', self.revision('main')))
         self.cli(*self.first_dispatch(), status=1, violation='branch_exists')
         self.cli(*self.first_dispatch('--base-revision', self.revision('main')), status=1, violation='dispatch_identity')
+        self.cli(*self.based('nowhere'), status=1, violation='dispatch_identity')  # Nothing to compare the branch with.
         self.git('branch', '-qf', 'delivery', 'main')  # An empty branch at the base brings nothing.
         self.assertNotIn('base_revision', self.save(self.prepared, *self.first_dispatch()))
 
@@ -241,6 +334,35 @@ class RestartedPublishTest(StartsOver, PublishingFixture):
         self.open_pull_request()
         self.assertEqual(self.publish('push')['state'], 'pushed')  # A repeat, as after a lost answer.
         self.assertEqual(self.publish('merge')['state'], 'merged')
+
+    def test_only_a_push_of_this_delivery_makes_the_branch_its_own(self):
+        self.deliver()
+        self.grant('push', tickets=[self.ticket])
+        first = self.head()
+        self.git('push', '-q', 'origin', f'{first}:refs/heads/delivery')
+        self.further()
+        self.assertEqual(self.problems('push'), ['branch_exists'])  # Its commit is ours, and somebody else put it there.
+        self.git('push', '-q', 'origin', ':refs/heads/delivery')
+        self.assertEqual(self.publish('push')['state'], 'pushed')
+        self.further()
+        self.assertEqual(self.publish('push')['state'], 'pushed')
+
+    def test_a_branch_made_between_the_check_and_the_push_stays(self):
+        self.deliver()
+        started = metadata(Path(self.pinned['dispatch']))['base_revision']
+        self.git('push', '-q', 'origin', f'{started}:refs/heads/delivery')
+        with self.assertRaises(Failure):
+            runtime.push_commit(self.worktree, self.head(), 'delivery', new=True)
+        self.assertEqual(self.remote('rev-parse', 'delivery'), started)
+        runtime.push_commit(self.worktree, self.head(), 'delivery', new=False)
+        runtime.push_commit(self.worktree, self.head(), 'another', new=True)
+        self.assertEqual({self.remote('rev-parse', name) for name in ('delivery', 'another')}, {self.head()})
+
+    def head(self):
+        return self.git('-C', self.worktree, 'rev-parse', 'HEAD').stdout.decode().strip()
+
+    def further(self):
+        self.git('-C', self.worktree, '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'More')
 
 
 if __name__ == '__main__':

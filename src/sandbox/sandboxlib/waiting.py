@@ -17,7 +17,7 @@ def shown(line):
 
 def _inside(container, *command, input=''):
     return run('docker', 'exec', '--interactive', '--user', 'factory', container, 'timeout', SECONDS, *command,
-               input=input, errors='replace')
+               input=input, errors='replace', seconds=SECONDS + 5)  # Docker itself can hang too.
 
 
 def _agents(container):

@@ -32,31 +32,35 @@ Brings a local Git project into a running factory, at `/factory/work/FOLDER`. `c
 | What | How |
 |---|---|
 | Every local branch and tag with its whole history, and which commits were not in the remote when this checkout last saw it | a Git bundle through `docker exec`. Nothing is published, but the factory's lanes can push what is there |
-| The installed factory, for each file of its manifest that Git does not track | the installer's own manifest reader and path rules: regular files, and its skill links, which are made again and never followed. A file changed locally travels changed, with the manifest as it is, and is named |
+| The installed factory, for each file of its manifest that Git does not track | the installer's own manifest reader and path rules: regular files, and its skill links, which are made again and never followed. The commit that travels decides what Git tracks, not the index. File modes go along, also for a tracked file, because the installer compares them before an update. A file changed locally travels changed, with the manifest as it is, and is named |
 | `info/exclude` of the common Git folder, if it is a regular file | some projects ignore `.sdlc/` only there (ADR-038). If nothing ignores that folder in the factory, `bring` adds it to the clone's own `info/exclude`, because without it no run starts |
 
-What Git tracks travels as committed, so a tracked factory file or policy with a local change is among the uncommitted files that stay. A damaged installation, or a tracked manifest that differs from the commit, is refused with what to repair. Where there is no installation, this checkout's installer runs in the factory.
+What Git tracks travels as committed, so a tracked factory file or policy with a local change is among the uncommitted files that stay. A damaged installation, or a tracked manifest that differs from the commit, is refused with what to repair. Where there is no installation, this checkout's installer runs in the factory, and gets only files that Git tracks in this checkout.
 
-**What stays, named too, without contents:** uncommitted and untracked files of the checkout and of each linked worktree; stashes; commits that only a detached worktree holds; ignored files (top level only); submodules and LFS contents; local Git configuration and hooks; and the factory's private records, `.sdlc/` and `.git/software-factory/`.
+**What stays, named too, without contents:** uncommitted and untracked files of the checkout and of each linked worktree; stashes; commits that only a detached worktree holds; ignored files, and ignored folders as one name; references such as notes; submodules and LFS contents; local Git configuration and hooks; and the factory's private records, `.sdlc/` and `.git/software-factory/`.
 
 **Work already under way never becomes ordinary work by moving.** A run started outside a container finishes there (ADR-042), and its records stay behind. The note alone does not tell: an owner's start is often not committed, and a delivery blocked before its start leaves the note `Ready`. So `bring` looks for **signs of unfinished work** in the checkout and its linked worktrees:
 
 - a run whose coordinator has not released it;
-- a delivery, in any layout the factory writes, of a ticket whose committed note, the one that travels, is not `Done` or `Cancelled`;
-- a ticket note `In Progress` or `Blocked`, committed or not;
+- a delivery, in any layout the factory writes, of a ticket that is not finished;
+- a ticket note `In Progress` or `Blocked`, committed or not, of a ticket that is not finished;
 - a ticket that the checkout itself still holds as left behind, or restarted and without its first dispatch (point 3).
+
+A ticket is finished when the committed note that travels says `Done` or `Cancelled`. An old worktree still shows the status of its time, so that does not count; one whose history has the finishing commit and says `In Progress` or `Blocked` took the ticket up again. `list` accepts the end from any checkout of the project.
 
 With any of them it refuses and names them. With `--leave-runs` the owner says that this work ends on the old side, and is not taken up there again. Then, before it publishes the project, `bring` has the brought factory note each such ticket as **left behind**, with its old branches and their commits (`factory recovery leave`). A ticket left behind does not start, whatever its note says, until `ticket restart` clears it (point 3). An installed factory too old to know this is refused, with the guide for an update with a run open as the next step.
 
-An unresolved recovery or external effect, and a record that cannot be read or says two things, are refused also with `--leave-runs`: they are resolved where they happened. `bring` looks for the signs again just before it publishes, and refuses if they changed. It cannot stop the old side, so nobody should work there meanwhile.
+An unresolved recovery or external effect, one whose evidence is lost or changed among them, and a record that cannot be read or says two things, are refused also with `--leave-runs`: they are resolved where they happened. `bring` looks for the signs again just before it publishes, and refuses if they changed. It cannot stop the old side, so nobody should work there meanwhile.
 
 **In the factory:**
 
 1. The branches and tags must be exactly the commits that were listed, or it stops: something moved meanwhile.
 2. `origin` is set when its address is HTTPS, or SSH to GitHub, which becomes HTTPS because the factory's login works there. A user, password or query in it is dropped. Any other address is named and not set. Then the factory fetches, and says which branches the remote really lacks and which is its default branch, so that no run plans on it. If that fails the project is still whole, because the bundle holds every branch, and what is not known is said.
 3. The branch that was checked out is checked out, and the run folder must be ignored.
-4. All this happens beside the final place, and one rename that never replaces anything publishes it. An existing folder of that name is refused. An interruption leaves nothing with the project's name, and a repeat starts clean; one that comes during the rename lets it finish. A step in the container goes on after an interruption here, so each step waits for the one before it.
-5. **Then, as a step of its own at the final path,** the declared manager installs the dependencies from its lock file (`pnpm install --frozen-lockfile`, `npm ci`). If it fails or is cut, the command fails, says that the project is there without its dependencies, and prints the command that repeats the step.
+4. All this happens beside the final place, and one rename that never replaces anything publishes it. An existing folder of that name is refused. An interruption leaves nothing with the project's name, and a repeat starts clean; one that comes during the rename lets it finish. A step in the container goes on after an interruption here, so each step waits for the one before it. This machine brings one project at a time, and a second command is refused.
+5. **Then, as a step of its own at the final path,** the declared manager installs the dependencies from its lock file (`pnpm install --frozen-lockfile`, `npm ci`). The Node and the manager there must be the declared ones. If it fails or is cut, the command fails, says that the project is there without its dependencies, and prints the command that repeats the step.
+
+`create --project` asks what the project itself can refuse before it makes anything, and brings the project as it saw it then: if a branch moved meanwhile it refuses, because the image was made for the other commit.
 
 ### 2. `factory-sandbox image --project PATH`
 
@@ -67,7 +71,7 @@ Builds an image `FROM` this checkout's with the tools the project declares, and 
 | `.nvmrc` or `.node-version` (both only if they agree), else `engines.node` | an exact version, with or without `v`; or a major, or major and minor, resolved to the newest release and shown | SHA-256 in the release's `SHASUMS256.txt` on nodejs.org |
 | `packageManager` in `package.json` | `pnpm@X.Y.Z`, with or without a SHA-2 hash | the declared hash, of the kind it names, and the npm registry's SHA-512 |
 | | `npm@X.Y.Z` if it is the one inside that Node | that Node's checksum |
-| nothing declared, and `package-lock.json` as the only lock file | the npm inside that Node | that Node's checksum |
+| nothing declared, and no lock file but npm's: `package-lock.json` or `npm-shrinkwrap.json` | the npm inside that Node | that Node's checksum |
 
 - **Anything else is refused by name, with what to do:** a range, `lts/*`, Yarn, Bun as a manager, another hash, several lock files without a declared manager, no declared Node. Such a project can still come in with an image made by hand, `--image`; then `bring` installs its dependencies only if that image has the declared manager, and otherwise says so.
 - **This machine downloads the files,** from those two addresses only: a project supplies versions, never an address or an instruction. They are checked and enter the build as its context.
@@ -89,8 +93,9 @@ Builds an image `FROM` this checkout's with the tools the project declares, and 
 - **"Nothing at all" is strict.** No run of this checkout or of a linked worktree holds a dispatch, claim, pin, reservation or brief of the ticket, complete or cut short, in any layout the factory writes; the coordination archive does not name it; and there is no recovery. Something that cannot be read is a refusal.
 - **Which version:** the newest commit of the planning branch, by first parents, that holds this note, at this path and with this ID, as `Ready`. None is a refusal: the ticket is planned again.
 - **Nothing is lost.** The note must be committed as it is. The command names each section that changed since, apart from the status and the blocker notes, because a change of scope goes away too; a person decides whether it comes back.
-- **It is one decision, and can be repeated.** Under a lock that all worktrees of the clone share, it checks all of this again and publishes a private record before it writes: the planning checkout, branch and run; the ticket; the note's digest before and after, with the commit and blob; who authorized it and why; and the recovery decision, or the mark of `bring` and the two statements. A repeat finds the old bytes and finishes, or the new ones and returns the same record; any other bytes, checkout or branch is a refusal. 
-- **The first dispatch names that record, and uses it up.** From then on that delivery goes on by the rules of any delivery: the same dispatch can be prepared again after an interruption, a reservation that may have happened is reconciled and never repeated, and an authorized replacement works. A second first dispatch is refused, and so is a repeat of the restart.
+- **It is one decision, and can be repeated.** Under a lock that all worktrees of the clone share, it checks all of this again and publishes a private record before it writes: the planning checkout, branch and run; the ticket; the note's digest before and after, with the commit and blob; who authorized it and why; and the recovery decision, or the mark of `bring` and the two statements. A repeat finds the old bytes and finishes, or the new ones and returns the same record; any other bytes, checkout or branch is a refusal. The restored note can be lost before its commit; then a repeat finds the old bytes again, and restores it again.
+- **It belongs to the planning checkout where it was decided,** because another one can hold an older `Ready` version that the owner never looked at. Only if that checkout is gone may another go on: with its own `Ready` note, or with a new decision of the owner.
+- **The first dispatch names that record, and uses it up.** From then on that delivery goes on by the rules of any delivery: the same dispatch can be prepared again after an interruption, a reservation that may have happened is reconciled and never repeated, and an authorized replacement works. A second first dispatch is refused, and so is a repeat of the restart. If the process died before the dispatch was published, or its checkout was lost before any launch was claimed, it used nothing up, and a later run may prepare the ticket.
 - **A restart is finished when its record says so,** not when the note has certain bytes: the owner may bring a section back afterwards.
 - **It grants nothing else.** In order: `restart`, the owner's look at the scope, the commit, `recovery adopt` for an orphan, and the normal preparation, where Schedule and Permissions decide as always. `adopt` already needs the `Ready` note committed.
 
@@ -103,17 +108,18 @@ Builds an image `FROM` this checkout's with the tools the project declares, and 
 | Restart complete, no orphan | an ordinary start: Schedule and `next-ticket` decide. The owner's statements ended the old delivery and permit no new one |
 | Orphan retired, restart complete | held until `adopt` |
 | Orphan adopted | the adoption is the authority, as today |
+| Restarted in another planning checkout that still exists | held here |
 | First dispatch published | only that delivery goes on, by the ordinary rules |
 
-A mark is never deleted: the restart record that names it clears it. `bring` and `list` count as unfinished work an uncleared mark, and a restart until its first dispatch: a second move then marks the ticket again, with the same old branches, so neither the hold nor the rules for the new branch and base are lost.
+A mark is never deleted: the restart record that names it clears it. `bring` and `list` count as unfinished work an uncleared mark, and a restart until its first dispatch exists: a second move then marks the ticket again, with the same old branches, so neither the hold nor the rules for the new branch and base are lost. A ticket with a delivery in this repository takes no mark: it was not left anywhere.
 
 **The new delivery starts from a chosen commit, not from the old one's work.** For the first attempt of a restarted or recovered ticket:
 
-- the branch must not exist, here or in the remote as last seen, at preparation and again when the launch is reserved. The first push asks the remote itself, and refuses a branch that the factory did not put there;
-- the dispatch keeps `base` as the name of the branch it goes into, which publishing needs, and adds `base_revision`, a commit of that branch. The worktree is created from it, and a replacement keeps it;
-- **the old delivery's own commits** are those its branches have and the base branch, as the remote has it, lacks. A `base_revision` that contains its last own commit is refused; one that contains others is named for a person, because they can be a legitimate predecessor. An old delivery without commits of its own excludes nothing. If the base branch cannot be read in the remote, or the old branches are not known, the command says so and asks a person to confirm the commit, instead of refusing it.
+- the branch must not exist, here or in the remote as last seen, at preparation and again when the launch is reserved. The factory notes each push of such a delivery before it makes it. A remote branch at a commit that no note names is somebody else's, also when the commit is ours, and the push is refused. Every first push, of any delivery, makes the branch only while the remote has none of that name; the remote itself checks that;
+- the dispatch keeps `base` as the name of the branch it goes into, which publishing needs. It must be a branch, and none of the old delivery's. The dispatch adds `base_revision`, a commit of that branch. The worktree is created from it, and a replacement keeps it;
+- **the old delivery's own commits** are those its branches have and the base branch, as the remote has it, lacks. A `base_revision` that contains its last own commit is refused; one that contains others is named for a person, because they can be a legitimate predecessor. An old delivery without commits of its own excludes nothing. If the base is not the remote's default branch, and holds an old last commit that the default lacks, a person is told: the base may be a copy of the old work. If the base branch cannot be read in the remote, or the old branches are not known, the command says so and asks a person to confirm the commit, instead of refusing it.
 
-For every other ticket, preparing a first attempt on an existing branch that holds commits its base does not is refused too. A dispatch already published is not judged again by this rule.
+For every other ticket, preparing a first attempt on an existing branch that holds commits its base does not is refused too, and so is one whose base is not here to compare. A dispatch already published is not judged again by this rule.
 
 **Not here: a delivery whose planning checkout still exists.** Both reviewers of this design found that present code assumes the contrary in several places, and that the old run could still publish its branch. It needs a decision of its own: what a retired delivery may never do again, in every command, while its history stays readable. Until then the refusal stands, and such a ticket goes on with `--resume-run`, retry or escalation.
 
@@ -121,7 +127,7 @@ For every other ticket, preparing a first attempt on an existing branch that hol
 
 ### 4. The development log goes where the project says
 
-`project.md` may name it: `developmentLog: docs/DEVELOPMENT-LOG.md`. `factory project log SLUG [--checkout PATH]` answers `{path, source}` for the checkout where the change is made, which can be another repository: `declared`; `existing`, when exactly one `DEVELOPMENT-LOG.md` is tracked there; or `undecided`. A declared or found path must be a relative Markdown path inside that repository, outside hidden folders, with no link on the way. A bad declaration is refused, not undecided. The skills ask the command and name no path. **Prose keeps** the undecided case: read the project's rules about its structure, choose, and have the owner add the field.
+`project.md` may name it: `developmentLog: docs/DEVELOPMENT-LOG.md`. `factory project log SLUG [--checkout PATH]` answers `{path, source}` for the checkout where the change is made, which can be another repository: `declared`; `existing`, when exactly one `DEVELOPMENT-LOG.md` is tracked there; or `undecided`. A declared or found path must be a relative Markdown path inside that repository, outside hidden folders, with no link on the way, and a place where a file can be. A bad declaration is refused, not undecided. The skills ask the command and name no path. **Prose keeps** the undecided case: read the project's rules about its structure, choose, and have the owner add the field.
 
 The external verifier goes on exempting only a log at the root from review, for its own scenario projects. Anywhere else the log is reviewed like any file, as the workflow asks.
 
@@ -136,7 +142,7 @@ For each running container, the first that applies, and below the table the deta
 | Shown | When |
 |---|---|
 | `waits for you` | Herdr reports an agent `blocked`: a native question or an approval, on either harness. Below, for each: the agent, its workspace and the last lines of its screen, or that they could not be read |
-| `unknown` | Herdr, a project or its records could not be read in time, or no agent works and the state of one is unknown |
+| `unknown` | Herdr, a project, a damaged repository among them, or its records could not be read in time, or no agent works and the state of one is unknown |
 | `works` | an agent works. Agents in an unknown state are named beside it |
 | `stands still` | no agent works, and there are signs of unfinished work, the same that `bring` looks for. It may be waiting for an answer that somebody asked for in plain text |
 | `quiet` | none of these. Idle agents are named beside it, because one may have asked something before any run started |
@@ -167,6 +173,7 @@ For each running container, the first that applies, and below the table the deta
 
 | Decision | Owner |
 |---|---|
+| Is an external effect resolved? | TicketDelivery's holds. The host's reader repeats the rule, because it must run without the factory's code; a test gives both the same records |
 | May the earlier delivery still act, also when it was left behind? | TicketDelivery's recovery; for another place, the owner's statement |
 | Which text is the ticket's last `Ready` version, and may it be put back? | Ticket (Planning) |
 | May the restarted ticket start? | Schedule, Permissions and recovery's adoption, unchanged |

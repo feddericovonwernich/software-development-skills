@@ -36,13 +36,17 @@ def interrupted(number, frame):
     raise Interrupted('interrupted')
 
 
-def run(*command, input=None, errors='strict'):
-    """What a command prints, line endings included. Its own diagnostics go to this program's."""
+def run(*command, input=None, errors='strict', seconds=None):
+    """What a command prints, line endings included, if it ends in time. Its own diagnostics go to this program's."""
     data = input.encode() if isinstance(input, str) else input
     with subprocess.Popen([str(part) for part in command], stdout=subprocess.PIPE,
                           stdin=None if data is None else subprocess.PIPE) as child:
         try:
-            printed, _ = child.communicate(data)
+            printed, _ = child.communicate(data, timeout=seconds)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.communicate()
+            raise Refused(f'{Path(str(command[0])).name} {command[1] if len(command) > 1 else ""} gave no answer in {seconds} seconds') from None
         except Interrupted:
             # Let it clean up: while it issues keys, software-factory-langfuse has a container that holds them.
             child.terminate()

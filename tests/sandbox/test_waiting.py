@@ -8,6 +8,7 @@ from support.unfinished import RUNS, Project
 
 sys.path.insert(0, str(ROOT / 'src/sandbox'))
 from sandboxlib import waiting
+from sandboxlib.host import Refused, run
 
 
 def agent(state, pane='w1:p1', **fields):
@@ -61,6 +62,18 @@ class WaitingTest(SandboxFixture):
         for name in ('one', 'two', 'three'):
             self.assertIn('unknown', self.shows(name))
         self.assertIn('its Herdr does not say', self.sandbox('list'))
+
+    def test_a_damaged_repository_is_unknown_and_not_missing(self):
+        self.factories(one=dict(agents=[]))
+        project = Project(self.inside('one', 'work/shop'))
+        self.assertIn('quiet', self.shows())
+        (project.root / '.git/HEAD').write_text('')
+        self.assertIn('unknown', self.shows())
+
+    def test_a_docker_that_does_not_answer_ends(self):
+        with self.assertRaisesRegex(Refused, 'gave no answer in 0.1 seconds'):
+            run('sleep', '30', seconds=0.1)
+        self.assertEqual(run('echo', 'here', seconds=20), 'here\n')
 
     def test_the_project_of_an_agent_is_found_wherever_it_works(self):
         project = Project(self.inside('one', 'elsewhere/shop'))

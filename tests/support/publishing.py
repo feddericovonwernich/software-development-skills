@@ -33,6 +33,7 @@ class PublishingFixture(GitHubFixture, PermissionsFixture):
     base_ref = 'main'
 
     def prepare(self):
+        self.git('branch', 'main', 'delivery')  # The delivery checkout of the layout fixture starts from the base.
         self.prepared_ticket = self.start()
         self.install_github(self.root)
         self.git('merge', '-q', '--ff-only', 'planning', cwd=self.worktree)

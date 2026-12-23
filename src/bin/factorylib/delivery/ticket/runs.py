@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import re
 
-TICKET = re.compile(r'\b[A-Z][A-Z0-9]*-[A-Z]+-[0-9]+\b')
+TICKET = re.compile(r'\b[A-Z][A-Z0-9]*-[A-Z][A-Z0-9]*-[0-9]+\b')  # Every ID that planning/model/identity.py accepts.
 
 
 def front(text):
@@ -21,9 +21,14 @@ def front(text):
     return head
 
 
+def _plain(value):
+    quoted = re.match(r'([\'"])(.*?)\1[ \t]*(?:#.*)?$', value)
+    return quoted[2] if quoted else re.sub(r'[ \t]+#.*$', '', value)
+
+
 def values(head, name):
-    """Every plain value of a key in frontmatter that the factory wrote."""
-    return [found.strip('\'"') for found in re.findall(rf'(?m)^[ \t]*(?:- )?{name}:[ \t]*(\S.*?)[ \t]*$', head)]
+    """Every plain value of a key in frontmatter, without quotes or a comment behind it."""
+    return [_plain(found) for found in re.findall(rf'(?m)^[ \t]*(?:- )?{name}:[ \t]*(\S.*?)[ \t]*$', head)]
 
 
 def named(path):

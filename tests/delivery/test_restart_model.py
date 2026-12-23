@@ -7,7 +7,7 @@ from support.cli import FACTORY
 sys.path.insert(0, str(FACTORY.parent))
 from factorylib.core import Failure
 from factorylib.delivery.ticket import (
-    base_problem, held_restart, kept_start, names_restart, require_bound_start, require_preserved_refs, restart_basis,
+    base_problem, held_restart, kept_start, names_restart, require_bound_start, require_preserved_refs, restart_basis, standing_restart,
 )
 
 PLACE = ('run', '/planning')
@@ -28,6 +28,21 @@ class RestartModelTest(unittest.TestCase):
                 ('started', ('other', '/planning'), True, False)):  # An orphan again: recovery answers.
             with self.subTest(kind=kind, place=place, recovered=recovered):
                 self.assertEqual(bool(held_restart(kind and state(kind), *place, recovered=recovered)), held)
+
+    def test_a_start_that_nothing_is_left_of_and_a_restart_elsewhere(self):
+        def standing(kind, place=PLACE, present=True, traces=()):
+            return standing_restart(state(kind, decided=dict(planning_root='/planning', branch='plan')), *place, present=lambda path: present,
+                                    traces=lambda: list(traces))
+        later, elsewhere = ('later', '/planning'), ('later', '/else')
+        self.assertEqual(standing('started')['kind'], 'started')
+        self.assertEqual(standing('started', later, traces=['run x'])['kind'], 'started')
+        self.assertEqual(standing('started', later)['kind'], 'restored')
+        self.assertIsNone(standing_restart(None, *PLACE, present=None, traces=None))
+        for kind in ('restart', 'restored', 'started'):
+            with self.subTest(kind=kind):
+                self.assertTrue(held_restart(standing(kind, elsewhere), *elsewhere, recovered=False))
+                self.assertEqual(standing(kind, elsewhere, present=False)['lost'], '/planning')
+        self.assertFalse(held_restart(standing('restored', elsewhere, present=False), *elsewhere, recovered=False))
 
     def test_a_dispatch_names_the_restart_and_its_commit(self):
         fields = dict(run='run', restart='r', base_revision='a' * 40)

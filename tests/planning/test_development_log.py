@@ -53,6 +53,13 @@ class DevelopmentLogTest(unittest.TestCase):
                 with self.assertRaises(Failure) as caught:
                     self.answer()
                 self.assertEqual(caught.exception.code, 'invalid_project')
+        (self.root / 'docs').write_text('')
+        (self.root / 'LOG.md').mkdir()
+        for value in ('docs/LOG.md', 'LOG.md'):
+            self.declare(value)
+            with self.assertRaisesRegex(Failure, 'cannot be a file there'):
+                self.answer()
+        (self.root / 'docs').unlink()
         (self.root / 'docs').symlink_to(self.root.parent)
         self.declare('docs/LOG.md')
         with self.assertRaises(Failure) as caught:

@@ -1,11 +1,15 @@
 """Bringing a local project into a factory without changing it here (src/sandbox/sandboxlib/project.py, ADR-047)."""
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 from support import ROOT
 from support.sandbox_docker import SandboxFixture
@@ -44,11 +48,14 @@ class BringTest(SandboxFixture):
         return said
 
     def test_everything_committed_travels_and_the_rest_is_named(self):
-        self.project.write('.gitignore', '/.sdlc/\n/node_modules/\n.env\n')
+        self.project.write('.gitignore', '/.sdlc/\nnode_modules/\n.env\n')
         self.project.commit('Ignore')
         tree = self.project.worktree('side', 'feature/side')
         side = self.project.commit('Side', self.project.write('side.txt', 'x', tree).parent)
         git(self.root, 'tag', '-m', 'One', 'v1')
+        git(self.root, 'notes', 'add', '-m', 'A note')
+        self.project.write('packages/api/.env', 'SECRET=never-shown')
+        self.project.write('.env', '', tree)
         self.project.write('.env', 'SECRET=never-shown')
         self.project.write('node_modules/x/index.js', '')
         self.project.write('draft.txt', 'uncommitted-text')
@@ -58,7 +65,7 @@ class BringTest(SandboxFixture):
         (self.root / '.gitattributes').write_text('* filter=trace\n')
         said = self.bring()
         self.assertFalse((self.base / 'ran').exists())
-        for named in ('.env', 'node_modules', 'draft.txt', 'other.txt', 'feature/side (', 'private records', 'local configuration of Git'):
+        for named in (f'in {self.root}: .env, packages/api/.env, node_modules/', f'ignored files and folders in {tree}: .env', 'refs/notes/commits', 'draft.txt', 'other.txt', 'feature/side (', 'private records', 'local configuration of Git'):
             self.assertIn(named, said)
         for hidden in ('never-shown', 'uncommitted-text'):
             self.assertNotIn(hidden, said)
@@ -91,12 +98,59 @@ class BringTest(SandboxFixture):
         self.bring(fails='is damaged')
         self.assertFalse(self.place.exists())
 
+    def verified(self):
+        """The brought installation, checked by the installer as it does before an update."""
+        installer = runpy.run_path(str(INSTALLER))
+        files = installer['load_manifest'](self.place)['files']
+        installer['verify'](self.place, files)
+        return files
+
+    def test_a_brought_factory_can_be_updated(self):
+        self.install()
+        manifest, name = self.root / '.software-factory/.install-manifest.json', '.software-factory/docs/worker.md'
+        (self.root / name).chmod(0o664)
+        data = json.loads(manifest.read_text())
+        data['files'][name]['mode'] = 0o664
+        manifest.write_text(json.dumps(data))
+        self.bring()
+        self.assertEqual(self.verified()[name]['mode'], 0o664)
+        self.empty('one')
+        self.project.commit('The factory is in Git, which keeps no such mode')
+        self.bring()
+        self.verified()
+        self.assertEqual(git(self.place, 'status', '--porcelain'), '')
+
+    def test_what_travels_of_the_factory_is_judged_by_the_commit_and_not_by_the_index(self):
+        self.install()
+        with (self.root / '.git/info/exclude').open('a') as output:
+            output.write('.software-factory/\n.omp/\n.claude/\n')
+        git(self.root, 'add', '-f', '.software-factory/bin/factory')
+        self.project.commit('One of them')
+        git(self.root, 'rm', '-q', '--cached', '.software-factory/bin/factory')
+        git(self.root, 'add', '-f', '.software-factory/docs/worker.md')
+        self.bring()
+        self.verified()
+
+    def test_only_what_git_tracks_here_is_sent_to_install_a_factory(self):
+        source = Project(self.base / 'source', **{'src/bin/program': 'x', 'resources/note.md': 'x', 'other/file': 'x'})
+        source.write('resources/.env', 'SECRET')
+        source.write('src/bin/draft', 'x')
+        with patch.object(bringing, 'SOURCE', source.root / 'src'):
+            self.assertEqual([name for name, *_ in bringing._factory_source()], ['resources/note.md', 'src/bin/program'])
+
     def test_the_run_folder_is_ignored_even_if_only_this_checkout_did(self):
         self.project.write('.gitignore', '')
         self.project.commit('Not ignored')
-        (self.root / '.git/info/exclude').write_text('private-notes\n')
-        self.bring()
-        self.assertEqual((self.place / '.git/info/exclude').read_text().splitlines()[-2:], ['private-notes', '/.sdlc/'])
+        for end in ('\n', ''):
+            with self.subTest(end=end):
+                (self.root / '.git/info/exclude').write_text(f'private-notes{end}')
+                self.bring()
+                kept = (self.place / '.git/info/exclude').read_text().split()
+                self.assertEqual(kept[-2:], ['private-notes', '/.sdlc/'])
+                self.empty('one')
+        self.project.write('.gitignore', '!/.sdlc/\n')
+        self.project.commit('Kept in Git')
+        self.bring(fails='keeps .sdlc/ in Git')
 
     def test_unfinished_work_is_refused_and_left_behind_only_when_the_owner_says_so(self):
         self.install()
@@ -186,6 +240,14 @@ class BringTest(SandboxFixture):
         """End the command on this side while the factory runs a step, which goes on there."""
         self.script(f'inside/{step}', f'#!/bin/sh\npkill -TERM -f "factory-sandbox bring one {self.root}"\nexec {shutil.which(step)} "$@"\n')
 
+    def test_a_second_command_waits_for_nobody_and_disturbs_nothing(self):
+        said = self.base / 'second'
+        self.script('inside/tar', f'#!/bin/sh\n{sys.executable} {ROOT}/src/sandbox/factory-sandbox bring one {self.root} 2> {said}\n'
+                                  f'exec {shutil.which("tar")} "$@"\n')
+        self.bring()
+        self.assertIn('another project is being brought', said.read_text())
+        self.verified()
+
     def test_the_publication_happens_whole_or_not_at_all(self):
         self.interrupt('sync')
         self.bring()
@@ -197,6 +259,7 @@ class BringTest(SandboxFixture):
         git(self.root, 'push', '-q', remote, 'main')
         git(self.root, 'branch', 'private')
         git(self.root, 'checkout', '-q', 'private')
+        git(self.root, 'tag', 'private')  # The same short name as the branch.
         self.project.commit('Private', self.project.write('private.txt', '').parent)
         git(self.root, 'remote', 'add', 'origin', 'https://name:secret@example.test/acme/shop.git?token=secret')
         (self.inside('one', 'home') / '.gitconfig').write_text(f'[url "file://{remote}"]\n\tinsteadOf = https://example.test/acme/shop.git\n')
@@ -222,6 +285,7 @@ class BringTest(SandboxFixture):
     # Its dependencies
 
     def package(self, **files):
+        self.script('inside/node', '#!/bin/sh\necho v24.14.1\n')
         self.project.write('package.json', json.dumps(dict(packageManager='pnpm@10.4.1')))
         for name, content in {'.nvmrc': '24', 'pnpm-lock.yaml': '', **files}.items():
             self.project.write(name, content)
@@ -243,7 +307,10 @@ class BringTest(SandboxFixture):
     def test_an_image_without_the_declared_manager_is_said(self):
         self.package()
         self.script('inside/pnpm', '#!/bin/sh\necho 9.0.0\n')
-        self.assertIn('it uses pnpm 10.4.1, and this factory has pnpm 9.0.0', self.bring())
+        self.assertIn('it uses pnpm 10.4.1, and this factory has 9.0.0', self.bring())
+        self.empty('one')
+        self.script('inside/node', '#!/bin/sh\necho v26.1.0\n')
+        self.assertIn('it uses node 24, and this factory has 26.1.0', self.bring())
         self.empty('one')
         (self.root / 'pnpm-lock.yaml').unlink()
         self.project.commit('No lock')
@@ -254,9 +321,31 @@ class BringTest(SandboxFixture):
         self.sandbox('create', 'two', '--project', self.root, fails='--leave-runs')
         git(self.root, 'checkout', '-q', '--detach')
         self.sandbox('create', 'two', '--project', self.root, fails='no branch with a commit')
+        git(self.root, 'checkout', '-q', 'main')
+        self.install()
+        (self.root / '.software-factory/docs/worker.md').unlink()
+        self.sandbox('create', 'two', '--project', self.root, '--leave-runs', fails='is damaged')
         self.assertFalse((self.base / 'calls').exists())
-        with self.assertRaises(Refused):
-            bringing.inspect(self.root)
+
+    def test_a_factory_is_made_for_the_project_as_it_was_seen(self):
+        program = runpy.run_path(str(ROOT / 'src/sandbox/factory-sandbox'))
+        made = []
+
+        def create(*args):
+            made.append(args)
+            if len(made) == 2:
+                self.project.commit('Meanwhile', self.project.write('late', '').parent)
+            return 'one runs'
+        program['create_for'].__globals__['create'] = create
+        with patch.dict(os.environ, self.environment), contextlib.redirect_stdout(io.StringIO()) as said:
+            program['create_for']('one', str(self.root), False, 'image', '8g', '4')
+            self.assertTrue((self.place / '.software-factory/bin/factory').exists())
+            self.empty('one')
+            with self.assertRaisesRegex(program['Refused'], 'moved while it was copied.*one runs.*factory-sandbox bring one'):
+                program['create_for']('one', str(self.root), False, 'image', '8g', '4')
+        self.assertIn('one runs', said.getvalue())
+        self.assertEqual(made[0], ('one', 'image', '8g', '4'))
+        self.assertFalse(self.place.exists())
 
 
 if __name__ == '__main__':

@@ -124,7 +124,10 @@ def _node(asked):
     archive = fetch(f'https://nodejs.org/dist/v{version}/{name}')
     if hashlib.sha256(archive).hexdigest() != listed[0]:
         raise Refused(f'{name} is not the file that its list of checksums names')
-    return version, releases[version].get('npm'), archive
+    npm = str(releases[version].get('npm'))
+    if not re.fullmatch(EXACT, npm):
+        raise Refused(f'the list of releases of nodejs.org does not say which npm Node {version} brings')
+    return version, npm, archive
 
 
 def _pnpm(version, declared_hash):

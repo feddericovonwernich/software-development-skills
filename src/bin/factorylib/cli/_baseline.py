@@ -1,6 +1,9 @@
 """Where a first delivery starts: on a branch without somebody else's commits, from a commit chosen once (ADR-047)."""
+import hashlib
+import json
 import os
 
+from . import _durable
 from .. import runtime
 from ..core import Failure
 from ..delivery.ticket import base_problem, branch_name, names_restart, read_ticket_dispatch
@@ -40,15 +43,23 @@ def require_new_branch(repository, branch):
 
 def require_unused_branch(repository, branch, base):
     """Refuse a first attempt on an existing branch that holds commits its base does not."""
-    if not _commit(repository, f'refs/heads/{branch}') or not _commit(repository, base):
+    if not _commit(repository, f'refs/heads/{branch}'):
         return
-    extra = runtime.git(repository, 'rev-list', '--count', f'refs/heads/{branch}', f'^{_commit(repository, base)}').stdout.strip()
+    start = _commit(repository, base) or _commit(repository, _shared(repository, base) or '')
+    if not start:
+        raise Failure('dispatch_identity', f'The branch {branch} exists, and its base {base} is not here to compare them; fetch it first')
+    extra = runtime.git(repository, 'rev-list', '--count', f'refs/heads/{branch}', f'^{start}').stdout.strip()
     if extra != '0':
         raise Failure('branch_exists', f'The branch {branch} holds {extra} commits that its base {base} does not; choose another name')
 
 
-def chosen_base(repository, base, revision):
+def chosen_base(repository, base, revision, old):
     """The full commit a restarted ticket starts from: the one given, which must belong to its base, or that of the base now."""
+    name = branch_name(str(base))
+    if not name or not _named(repository, name):
+        raise Failure('dispatch_identity', f'--base must name the branch that this ticket goes into, and {base} is none that is here')
+    if name in [branch for branch, _ in old]:
+        raise Failure('abandoned_base', f'{base} is a branch of the earlier delivery. Choose the branch that this ticket goes into')
     tips = [tip for tip in (_commit(repository, base), _commit(repository, _shared(repository, base) or '')) if tip]
     if not tips:
         raise Failure('dispatch_identity', f'The base {base} is not here; fetch it first')
@@ -69,6 +80,10 @@ def judge_base(repository, base, revision, old):
     if refusal:
         raise Failure('abandoned_base', f'The base {revision[:12]} cannot start this ticket over: {refusal}. Choose a commit without it, '
                                           f'or push {base} first if it rightly holds that work')
+    default = _commit(repository, 'refs/remotes/origin/HEAD')
+    for name, tip in old:
+        if default and _only(repository, tip, default) and tip not in _only(repository, tip, revision):
+            doubts.append(f"{base} holds the last commit of the earlier delivery on {name}, which origin's default branch lacks")
     return [f'{doubt}. Confirm that the new delivery may start from {revision[:12]}' for doubt in doubts]
 
 
@@ -89,17 +104,29 @@ def first_attempt(args, fields, dispatch, recovery, restarted):
     recorded = read_ticket_dispatch(dispatch)[0].get('base_revision') if published else None
     if published and not restart and not recorded:
         return {}, []  # An earlier release prepared it.
-    revision = chosen_base(fields['repository'], args.base, args.base_revision or recorded)
     old = [tuple(item) for item in restarted['old']] if restarted else []
     if recovery and recovery['source']['branch']:
         old.append((recovery['source']['branch'].removeprefix('refs/heads/'), recovery['source']['head']))
+    revision = chosen_base(fields['repository'], args.base, args.base_revision or recorded, old)
     require_new_branch(fields['repository'], args.branch)
     doubts = judge_base(fields['repository'], args.base, revision, old)
     return dict(base_revision=revision, **({'restart': restart} if restart else {})), doubts
 
 
-def foreign_remote(root, remote, head, base, revision):
-    """Whether the remote branch of a delivery that started over holds no commit of this delivery: somebody else made it."""
-    if not revision or not remote or remote == head:
-        return False
-    return remote not in runtime.git(root, 'rev-list', head, f'^{revision}', f'^{base}').stdout.split()
+def foreign_remote(planning, root, branch, remote, head, revision):
+    """Whether the remote branch of a delivery that started over is somebody else's: no push of this delivery was for that commit."""
+    return bool(revision and remote and remote != head and not os.path.lexists(_push(_durable.store(planning), root, branch, remote)))
+
+
+def _push(base, root, branch, commit):
+    where = hashlib.sha256(f'{root}\0{branch}'.encode()).hexdigest()[:32]
+    return base / 'pushes' / f'{where}-{commit}.json'
+
+
+def note_push(planning, root, branch, commit):
+    """Note a push before it happens. A commit in the history of a remote branch does not say who put it there; this does."""
+    base = _durable.store(planning)
+    path = _push(base, root, branch, commit)
+    _durable._private(path.parent, True)
+    if not os.path.lexists(path):
+        _durable._publish(path, (json.dumps(dict(checkout=str(root), branch=branch, commit=commit)) + '\n').encode())

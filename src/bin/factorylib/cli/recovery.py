@@ -64,7 +64,7 @@ def eligible(state, root, run):
 
 def require_access(root, ticket, run, worktree=None, *, standalone=False):
     state = current(root, ticket)
-    require_restarted(_restart.current(root, ticket), run, str(root), recovered=bool(state), standalone=standalone)
+    require_restarted(_restart.standing(root, ticket, run), run, str(root), recovered=bool(state), standalone=standalone)
     if not state:
         return None
     require_successor(state, str(root), run, standalone=standalone,
@@ -185,7 +185,7 @@ def _verify_orphan(root, state):
 def check_dispatch(root, fields, *, launch=False, worktree=None):
     state = require_access(root, fields['ticket'], fields['run'], worktree)
     require_bound_adoption(fields, state)
-    require_bound_start(fields, _restart.current(root, fields['ticket']), str(root))
+    require_bound_start(fields, _restart.standing(root, fields['ticket'], fields['run']), str(root))
     if state:
         from ._ticket_inspection import _repository
         if _repository(fields['repository']) != state['source']['git_common_dir']:

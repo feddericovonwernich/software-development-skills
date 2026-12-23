@@ -36,10 +36,15 @@ def log(args):
         raise Failure("invalid_checkout", f"Name the root of the checkout where the log goes: {checkout}")
     tracked = git(checkout, "ls-files", "-z", "--", ":(glob)**/DEVELOPMENT-LOG.md").stdout.split("\0")[:-1]
 
-    def linked(path):
+    def unusable(path):
         place = checkout / path
-        return any(part.is_symlink() for part in (place, *place.parents) if part.is_relative_to(checkout) and part != checkout)
-    data = development_log(metadata, tracked, linked)
+        above = [part for part in place.parents if part.is_relative_to(checkout) and part != checkout]
+        if any(part.is_symlink() for part in (place, *above)):
+            return "goes through a link"
+        if place.exists() and not place.is_file() or any(part.exists() and not part.is_dir() for part in above):
+            return "cannot be a file there"
+        return None
+    data = development_log(metadata, tracked, unusable)
     judgment = () if data["path"] else (
         "Read the project's rules about its structure and choose a place they accept; then have the owner add it to project.md "
         "as developmentLog",)

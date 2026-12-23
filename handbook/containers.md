@@ -42,11 +42,11 @@ src/sandbox/factory-sandbox bring sales ~/code/shop               # into a facto
 
 `bring` copies every local branch and tag with its history, pushed or not, and the factory installed in the project, to `/factory/work/shop`. Without an installed factory it installs this checkout's. Then it sets `origin` if the factory's login can use it, and installs the dependencies from the lock file, which runs the project's own scripts in the container. **It only reads your checkout, and runs nothing of it.** Work there stays yours: `bring` is for the first time, and later changes travel through GitHub.
 
-It names what stays, without contents: uncommitted and untracked files, ignored files such as `.env`, stashes, submodules, local Git settings and the factory's private run records. Copy what the project needs, such as an `.env`, yourself.
+It names what stays, without contents: uncommitted and untracked files, ignored files such as `.env`, stashes, notes, submodules, local Git settings and the factory's private run records. Copy what the project needs, such as an `.env`, yourself.
 
 **Work under way is not moved.** If a run was not released, or a ticket's delivery is unfinished, `bring` refuses and names it. Finish it there. If you end it there instead, and nobody goes on with it, repeat the command with `--leave-runs`. Each such ticket then waits in the factory until you tell the coordinator to [start it over](../resources/docs/recovery/orphans.md#start-a-ticket-over).
 
-If the last step fails, the project is there without its dependencies, and the command prints how to repeat that step. A failure before it leaves nothing of the project.
+If the last step fails, the project is there without its dependencies, and the command prints how to repeat that step. A failure before it leaves nothing of the project. Only one project is brought at a time.
 
 ## See who waits for you
 
@@ -98,7 +98,7 @@ Each factory has its own login of `gh`, which Git uses too. `factory-sandbox` ru
 - **Node** from `.nvmrc` or `.node-version`, else `engines.node`: an exact version, a major, or major and minor.
 - **pnpm** from `packageManager` in `package.json`, at an exact version. **npm** is the one inside that Node.
 
-This machine downloads both from nodejs.org and the npm registry and checks them against their checksums. Anything else, such as a range, Yarn or a lock file without a declared manager, is refused with what to change.
+This machine downloads both from nodejs.org and the npm registry and checks them against their checksums. Anything else, such as a range, Yarn, or a lock file of pnpm without `packageManager`, is refused with what to change. A project with only npm's lock file needs no declaration.
 
 For other tools, build an image from the one `factory-sandbox image` names, and pass it to `create`, also with `--project`:
 

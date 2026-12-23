@@ -1,4 +1,5 @@
 """What a project's checkouts show of work that is not finished (src/sandbox/sandboxlib/signs.py, ADR-047)."""
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -7,9 +8,13 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from support import ROOT
+from support.cli import FACTORY
 from support.unfinished import RUNS, Project, git
 
-sys.path.insert(0, str(ROOT / 'src/sandbox'))
+sys.path[:0] = [str(ROOT / 'src/sandbox'), str(FACTORY.parent)]
+from factorylib.cli import hold
+from factorylib.core import Failure
+from factorylib.planning.model.identity import TICKET_ID
 from sandboxlib import signs
 
 
@@ -28,14 +33,58 @@ class SignsTest(unittest.TestCase):
         self.assertEqual(self.seen(), ([], [], []))
         self.project.delivery(self.root)
         self.project.write(f'{RUNS}/old/factory/ended-owners/x', '')
-        self.project.write(f'{RUNS}/old/holds/event-000001.md', '---\nsequence: 1\naction: record\nattempt: replay\n---\n')
-        self.project.write(f'{RUNS}/old/holds/event-000002.md', '---\nsequence: 2\naction: resolve\nattempt: replay\n---\n')
+        self.effect(resolved=True)
         self.project.event('recovery', 'DEM-T-001', state='adopted')
         self.project.event('restarts', 'DEM-T-001', kind='started')
         for status in ('Done', 'Cancelled'):
             self.project.note('DEM-T-001', status)
             self.project.commit(status)
             self.assertEqual(self.seen(), ([], [], []))
+
+    def effect(self, resolved=False):
+        """The ledger of a delivery with one external effect, written by the factory's own code; returns its evidence."""
+        run = self.root / RUNS / 'old'
+        (run / 'holds').mkdir(parents=True)
+        events = []
+        hold._append(run / 'holds', events, dict(action='record', attempt='replay', effects=['sent a message']))
+        proof = self.project.write(f'{RUNS}/old/evidence/seen.txt', 'nothing was sent')
+        if resolved:
+            hold._append(run / 'holds', events, dict(action='resolve', attempt='replay', authorized=True, replaces=None,
+                                                     evidence='evidence/seen.txt', sha256=hashlib.sha256(proof.read_bytes()).hexdigest()))
+        return proof
+
+    def test_an_effect_is_open_exactly_when_the_delivery_says_so(self):
+        def both():
+            run = self.root / RUNS / 'old'
+            found = signs.open_effects(run)
+            self.assertEqual(found, [one['attempt'] for one in hold.holds_at(run) if one['state'] != 'resolved'])
+            return found
+        proof = self.effect(resolved=True)
+        self.assertEqual(both(), [])
+        proof.write_text('something else')
+        self.assertEqual(both(), ['replay'])
+        kept = proof.rename(proof.with_name('moved'))
+        self.assertEqual(both(), ['replay'])
+        proof.symlink_to(kept)
+        self.assertEqual(both(), ['replay'])
+        last = self.root / RUNS / 'old/holds/event-000002.md'
+        text = last.read_text()
+        last.chmod(0o600)
+        for damage in (text.replace('sequence: 2', 'sequence: 3'), text.replace('authorized: true', 'authorized: false'),
+                       text.replace('attempt: replay', 'attempt: other')):
+            with self.subTest(damage=damage):
+                last.write_text(damage)
+                with self.assertRaises(Failure):
+                    hold.holds_at(self.root / RUNS / 'old')
+                with self.assertRaises(signs.Unreadable):
+                    signs.signs(self.root)
+
+    def test_every_ticket_id_of_the_factory_is_one_here(self):
+        for ticket in ('DEM-T-001', 'SHOP-E2E-001', 'A1-B2-1000', 'dem-t-001', 'DEM-T', 'DEM--001', '1A-T-001'):
+            with self.subTest(ticket=ticket):
+                self.assertEqual(bool(signs.TICKET.fullmatch(ticket)), bool(TICKET_ID.fullmatch(ticket)))
+        self.project.write(f'{RUNS}/old/factory/SHOP-E2E-001/ticket-dispatch.md', 'cut short')
+        self.assertEqual(self.seen()[1], ['SHOP-E2E-001'])
 
     def test_a_delivery_counts_whatever_its_note_says_and_brings_its_branches(self):
         tree = self.project.worktree('delivery', 'feature/one')
@@ -72,6 +121,35 @@ class SignsTest(unittest.TestCase):
         self.project.commit('Done')
         self.assertEqual(self.seen()[1], [])
 
+    def test_a_status_is_read_as_the_factory_reads_it(self):
+        for status in ('Blocked # waits for the owner', '"Blocked"', "'In Progress' # again"):
+            with self.subTest(status=status):
+                self.project.note('DEM-T-001', status)
+                self.assertEqual(self.seen()[1], ['DEM-T-001'])
+        self.project.note('DEM-T-001', 'Ready\nstatus: Blocked')
+        with self.assertRaisesRegex(signs.Unreadable, 'several times'):
+            signs.signs(self.root)
+
+    def test_a_finished_ticket_goes_on_only_where_its_end_is_known(self):
+        old = self.project.worktree('old', 'old')
+        self.project.note('DEM-T-001', 'In Progress', old)
+        self.project.commit('Started', old)
+        self.project.note('DEM-T-001', 'Done')
+        self.project.commit('Done')
+        self.assertEqual(self.seen()[1], [])
+        again = self.project.worktree('again', 'again')  # From the commit that finished it.
+        self.project.note('DEM-T-001', 'Blocked', again)
+        self.assertEqual(self.seen()[1], ['DEM-T-001'])
+
+    def test_a_ticket_finished_in_a_linked_checkout_stands_open_only_for_a_move(self):
+        self.project.note('DEM-T-001', 'In Progress')
+        self.project.commit('Started')
+        tree = self.project.worktree('planning', 'planning')
+        self.project.note('DEM-T-001', 'Done', tree)
+        self.project.commit('Done', tree)
+        self.assertEqual(self.seen()[1], ['DEM-T-001'])  # What travels says that it goes on.
+        self.assertEqual(signs.signs(self.root, anywhere=True)['tickets'], {})
+
     def test_a_run_that_nobody_released_counts_without_a_ticket(self):
         self.project.write(f'{RUNS}/old/factory/owner.lock/owner.json', '{}')
         self.assertEqual((len(self.seen()[0]), self.seen()[1:]), (1, ([], [])))
@@ -84,13 +162,15 @@ class SignsTest(unittest.TestCase):
         self.project.event('restarts', 'DEM-T-001', 2, kind='restored')
         self.assertEqual(signs.signs(self.root)['tickets']['DEM-T-001']['branches'], old)
         self.project.event('restarts', 'DEM-T-001', 3, kind='started')
-        self.assertEqual(self.seen()[1], [])
+        found = signs.signs(self.root)['tickets']['DEM-T-001']  # Its dispatch was never published, so the mark still counts.
+        self.assertEqual((found['branches'], 'no first dispatch' in found['found'][0]), (old, True))
         self.project.event('archive', 'old', files=[dict(path='/gone/factory/DEM-T-001/delivery.json')])
-        self.assertEqual(self.seen()[1], ['DEM-T-001'])
+        found = signs.signs(self.root)['tickets']['DEM-T-001']
+        self.assertEqual((found['branches'], len(found['found'])), ([], 1))
 
     def test_recoveries_and_effects_under_way_are_never_left(self):
         self.project.event('recovery', 'DEM-T-001', state='retired')
-        self.project.write(f'{RUNS}/old/holds/event-000001.md', '---\nsequence: 1\naction: record\nattempt: replay\n---\n')
+        self.effect()
         refused = ' '.join(self.seen()[2])
         self.assertIn('it is retired', refused)
         self.assertIn('external effects of replay', refused)
@@ -110,12 +190,15 @@ class SignsTest(unittest.TestCase):
         self.project.delivery(tree)
         broken = Project(self.root.parent / 'broken')
         broken.write(f'{RUNS}/old/layout.json', '{')
+        crashed = Project(self.root.parent / 'crashed')
+        (crashed.root / '.git/HEAD').write_text('')
         program = '\n'.join((ROOT / path).read_text() for path in (
             'src/bin/factorylib/delivery/ticket/runs.py', 'src/sandbox/sandboxlib/signs.py'))
-        done = subprocess.run([sys.executable, '-I', '-', tree, self.root, self.root / 'obsidian-vault', self.root.parent, broken.root, '/none'],
+        done = subprocess.run([sys.executable, '-I', '-', tree, self.root, self.root / 'obsidian-vault', self.root.parent, broken.root, crashed.root / 'obsidian-vault', '/none'],
                               input=program, capture_output=True, text=True, timeout=30)
         found = json.loads(done.stdout)
-        self.assertEqual(sorted(found), sorted(map(str, (self.root, broken.root))), done.stderr)
+        self.assertEqual(sorted(found), sorted(map(str, (self.root, broken.root, crashed.root))), done.stderr)
+        self.assertIn('git rev-parse failed', found[str(crashed.root)]['error'])
         self.assertIn('DEM-T-001', found[str(self.root)]['tickets'])
         self.assertIn('cannot be read', found[str(broken.root)]['error'])
 

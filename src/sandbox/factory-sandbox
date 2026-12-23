@@ -266,25 +266,29 @@ def create(name, own_image, memory, cpus):
     return f'{given}\n{name} runs. Open it with `factory-sandbox attach {name}`'
 
 
-def project_image(path):
-    """The image with the tools that the project at a path declares, and what they are."""
-    return toolchain.image(image(), project.inspect(path).files)
+def project_image(asked):
+    """The image with the tools that a project declares, and what they are."""
+    return toolchain.image(image(), asked.files)
 
 
 def create_for(name, path, leave, own_image, memory, cpus):
     """A factory with the project of this machine in it. What the project itself refuses is said before anything is made."""
     asked = project.inspect(path)
-    project.unfinished(asked, leave)
+    project.ready(asked, leave)
     if not own_image:
-        own_image, tools = project_image(path)
+        own_image, tools = project_image(asked)
         print(f'{own_image} has {tools}', flush=True)
+    again = f'`factory-sandbox bring {name} {shlex.quote(str(asked.root))}{" --leave-runs" if leave else ""}`'
     try:
         print(create(name, own_image, memory, cpus), flush=True)
     except (Refused, Interrupted) as reason:
         if name in containers():
-            raise Refused(f'{reason}. Then use `factory-sandbox bring {name} {asked.root}`') from None
+            raise Refused(f'{reason}. Then use {again}') from None
         raise
-    return project.bring(name, path, leave)
+    try:
+        return project.bring(name, asked, leave)
+    except (Refused, Interrupted) as reason:
+        raise Refused(f'{reason}. {name} runs. If the project is not in it, use {again}') from None
 
 
 def start(name):
@@ -400,9 +404,9 @@ def main():
             signal.signal(number, interrupted)
     does = {'create': lambda: create_for(args.name, args.project, args.leave_runs, args.image, args.memory, args.cpus)
             if args.project else create(args.name, args.image, args.memory, args.cpus),
-            'bring': lambda: project.bring(args.name, args.project, args.leave_runs), 'start': lambda: start(args.name),
+            'bring': lambda: project.bring(args.name, project.inspect(args.project), args.leave_runs), 'start': lambda: start(args.name),
             'stop': lambda: stop(args.name), 'delete': lambda: delete(args.name), 'attach': lambda: attach(args.name, args.command),
-            'list': lambda: listing(args.brief), 'image': lambda: project_image(args.project)[0] if args.project else image(),
+            'list': lambda: listing(args.brief), 'image': lambda: project_image(project.inspect(args.project))[0] if args.project else image(),
             'telemetry': lambda: telemetry(args.name, args.replace), 'login': lambda: login(args.name, args.only),
             'models': lambda: logins.models(args.name), 'withdrawn': logins.withdrawn}
     try:

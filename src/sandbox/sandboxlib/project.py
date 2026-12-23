@@ -1,5 +1,6 @@
 """Bringing a project of this machine into a factory. It only reads the checkout, and runs nothing of it (ADR-047)."""
 import contextlib
+import fcntl
 import io
 import os
 from pathlib import Path
@@ -10,10 +11,11 @@ import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 from types import SimpleNamespace
 
 from . import signs, toolchain
-from .host import INTERRUPTIONS, SOURCE, Interrupted, Refused, factory_of, run
+from .host import INTERRUPTIONS, SOURCE, Interrupted, Refused, factory_of, run, state_folder
 
 UPDATE_GUIDE = 'handbook/install-and-update.md'
 RECOVERY = '.software-factory/bin/factorylib/cli/_restart.py'
@@ -35,27 +37,29 @@ rm ../bundle
 git for-each-ref --format='%(objectname) %(refname)' refs/heads refs/tags
 '''
 CHECKOUT = f'cd {WORK}/".bring-$1/project" && git checkout -q "$2" --'
-UNPACK = f'cd {WORK}/".bring-$1/project" && tar -xf -'
+# With the modes as they are here, which the installer compares before an update.
+UNPACK = f'cd {WORK}/".bring-$1/project" && tar -xpf -'
 EXCLUDE = f'''set -e
 cd {WORK}/".bring-$1/project"
 cat >> .git/info/exclude
+printf '\n' >> .git/info/exclude
 git check-ignore -q .sdlc/orchestrations/run || printf '/.sdlc/\n' >> .git/info/exclude
-git check-ignore -q .sdlc/orchestrations/run
+if ! git check-ignore -q .sdlc/orchestrations/run; then echo 'the project keeps .sdlc/ in Git, where the records of runs go' >&2; exit 1; fi
 '''
 INSTALL_FACTORY = f'''set -e
 cd {WORK}/".bring-$1"
 mkdir source
-tar -xf - -C source
+tar -xpf - -C source
 source/src/bin/install-software-factory install project --source source >&2
 rm -rf source
 '''
 ORIGIN = f'''set -e
 cd {WORK}/".bring-$1/project"
 git remote add origin "$2"
-GIT_TERMINAL_PROMPT=0 git fetch -q origin >&2
-git remote set-head origin --auto > /dev/null
+GIT_TERMINAL_PROMPT=0 timeout 600 git fetch -q origin >&2
+GIT_TERMINAL_PROMPT=0 timeout 60 git remote set-head origin --auto > /dev/null
 git symbolic-ref --short refs/remotes/origin/HEAD
-git for-each-ref --format='%(refname:short)' refs/heads | while read -r branch; do
+git for-each-ref --format='%(refname:lstrip=2)' refs/heads | while read -r branch; do
     missing=$(git rev-list --count "refs/heads/$branch" --not --remotes=origin)
     if [ "$missing" != 0 ]; then echo "$branch $missing"; fi
 done
@@ -79,6 +83,17 @@ def _command(container, script, *given):
 
 def _inside(container, script, *given, **options):
     return run(*_command(container, script, *given), **options)
+
+
+@contextlib.contextmanager
+def _alone():
+    """One project at a time: two commands for the same folder would work in the same place there."""
+    with (state_folder() / 'bring.lock').open('w') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Refused('another project is being brought from this machine; repeat this when that has ended') from None
+        yield
 
 
 @contextlib.contextmanager
@@ -140,7 +155,7 @@ def inspect(path):
         raise Refused(f'{root} has only part of its history (a shallow clone). Use `git fetch --unshallow` there first')
     if _setting(root, 'extensions.partialClone') or _read(root, 'config', '--get-regexp', r'^remote\..*\.promisor$', check=False):
         raise Refused(f'{root} is a partial clone, which lacks objects. Bring a complete clone')
-    branch = _read(root, 'symbolic-ref', '--quiet', '--short', 'HEAD', check=False)
+    branch = _read(root, 'symbolic-ref', '--quiet', 'HEAD', check=False).removeprefix('refs/heads/')  # `--short` adds to one named as a tag.
     head = _read(root, 'rev-parse', '--verify', '--quiet', 'HEAD', check=False)
     if not branch or not head:
         raise Refused(f'{root} has no branch with a commit checked out; check one out first')
@@ -158,19 +173,35 @@ def _installer():
     return SimpleNamespace(**runpy.run_path(str(SOURCE / 'bin/install-software-factory')))
 
 
+def _committed(root):
+    """The files of the commit that travels: name to (mode, object)."""
+    listed = (line.split('\t', 1) for line in _listed(root, 'ls-tree', '-r', '-z', 'HEAD'))
+    return {name: (kind.split()[0], kind.split()[2]) for kind, name in listed}
+
+
 def _installation(project):
-    """The installed factory: its files that Git does not track as (name, path), those changed since, and all it manages."""
+    """The installed factory: what is sent of it as (name, path or bytes, mode), its files changed since, and all it manages.
+
+    Sent are the files that the commit lacks. One that it has goes too when only its mode would be lost: Git keeps one bit of it.
+    """
     installer, root = _installer(), project.root
     if not os.path.lexists(root / '.software-factory'):
-        return SimpleNamespace(travels=None, changed=[], managed=set())
-    tracked = set(_listed(root, 'ls-files', '-z'))
+        return SimpleNamespace(travels=None, changed=[], managed=set(), sent=set())
+    tracked = _committed(root)
     damaged = f'the factory installed in {root} is damaged: {{}}. Repair it there first ({UPDATE_GUIDE})'
     try:
         manifest = installer.load_manifest(root)
         path = root / installer.MANIFEST
         if installer.MANIFEST in tracked and path.read_bytes() != signs.git(root, 'cat-file', 'blob', f'HEAD:{installer.MANIFEST}'):
             raise Refused(damaged.format('its manifest is not the committed one'))
-        travels, changed = [] if installer.MANIFEST in tracked else [(installer.MANIFEST, root / installer.MANIFEST)], []
+        travels, changed = [] if installer.MANIFEST in tracked else [(installer.MANIFEST, path, None)], []
+        both = [name for name, entry in sorted(manifest['files'].items()) if name in tracked and 'target' not in entry]
+        for name, content in zip(both, signs.contents(root, [tracked[name][1] for name in both])):
+            entry = manifest['files'][name]
+            if installer.digest(content) != entry['sha256']:
+                changed.append(name)
+            elif entry['mode'] != int(tracked[name][0][-3:], 8) and bool(entry['mode'] & 0o100) == tracked[name][0].endswith('755'):
+                travels.append((name, content, entry['mode']))
         for name, entry in sorted(manifest['files'].items()):
             path = installer.safe_path(root, name)
             if name in tracked:
@@ -182,10 +213,11 @@ def _installation(project):
                 raise Refused(damaged.format(f'{name} is missing'))
             elif installer.digest(path.read_bytes()) != entry['sha256']:
                 changed.append(name)
-            travels.append((name, path))
+            travels.append((name, path, None))
     except (installer.InstallError, signs.Unreadable, OSError, ValueError) as reason:
         raise Refused(damaged.format(reason)) from None
-    return SimpleNamespace(travels=travels, changed=changed, managed={installer.MANIFEST, *manifest['files']})
+    managed = {installer.MANIFEST, *manifest['files']}
+    return SimpleNamespace(travels=travels, changed=changed, managed=managed, sent=managed - set(tracked))
 
 
 def _some(names):
@@ -193,13 +225,14 @@ def _some(names):
     return ', '.join(names[:NAMES]) + (f' and {len(names) - NAMES} more' if len(names) > NAMES else '')
 
 
-def _stays(project, managed):
-    """Lines about what does not travel, by name and without contents."""
+def _stays(project, sent):
+    """Lines about what does not travel, by name and without contents. sent are the installed files that go apart from Git."""
     lines = []
     for tree in signs.worktrees(project.root):
+        own = sent if tree == project.root else set()
         listed = _listed(tree, 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=all')
         changed = [line[3:] for line in listed if not line[3:].startswith('.sdlc/')
-                   and not (line.startswith('??') and tree == project.root and line[3:] in managed)]
+                   and line[3:] not in own]
         if changed:
             lines.append(f'not committed in {tree}: {_some(changed)}')
         hidden = [line[2:] for line in _listed(tree, 'ls-files', '-v', '-z') if line[0].islower() or line[0] == 'S']
@@ -209,16 +242,20 @@ def _stays(project, managed):
             alone = _read(tree, 'rev-list', '--count', 'HEAD', '--not', '--branches', '--tags', check=False)
             if alone not in ('', '0'):
                 lines.append(f'{alone} commits that only the detached worktree {tree} holds')
-    ignored = ('ls-files', '-z', '--others', '--ignored', '--exclude-standard')
-    shared = {name.split('/')[0] for name in managed}  # Where the factory's files travel and others may not.
-    tops = {name.split('/')[0] for name in _listed(project.root, *ignored, '--directory')}
-    others = {name for name in _listed(project.root, *ignored, '--', *sorted(shared & tops)) if name not in managed} if shared & tops else set()
-    if left := sorted((tops - shared - {'.sdlc'}) | others):
-        lines.append(f'ignored files and folders: {_some(left)}')
+        ignored = ('ls-files', '-z', '--others', '--ignored', '--exclude-standard')
+        shared = sorted({name.split('/')[0] for name in own})  # Where the factory's files travel and others may not.
+        left = [name for name in _listed(tree, *ignored, '--directory') if name.split('/')[0] not in ('.sdlc', *shared)]
+        left += [name for name in _listed(tree, *ignored, '--', *shared) if name not in own] if shared else []
+        if left:  # Files first: a folder is seldom one that somebody has to copy.
+            lines.append(f'ignored files and folders in {tree}: {_some(sorted(left, key=lambda name: (name.endswith("/"), name)))}')
     stashes = _read(project.root, 'rev-list', '--walk-reflogs', '--count', 'refs/stash', '--', check=False)
     if stashes not in ('', '0'):
         lines.append(f'{stashes} stashes')
-    modules = [line.split('\t', 1)[1] for line in _listed(project.root, 'ls-tree', '-r', '-z', 'HEAD') if line.startswith('160000')]
+    others = [name for name in _read(project.root, 'for-each-ref', '--format=%(refname)').splitlines()
+              if not name.startswith(('refs/heads/', 'refs/tags/', 'refs/remotes/')) and name != 'refs/stash']
+    if others:
+        lines.append(f'references that are no branch and no tag, such as notes: {_some(others)}')
+    modules = [name for name, (mode, _) in _committed(project.root).items() if mode == '160000']
     if modules:
         lines.append(f'the contents of submodules: {_some(modules)}')
     if b'filter=lfs' in signs.git(project.root, 'grep', '-h', 'filter=lfs', 'HEAD', '--', '.gitattributes', '**/.gitattributes', check=False):
@@ -259,8 +296,11 @@ def unfinished(project, leave):
 def _bundle(project, container):
     """Send every branch and tag, and have the factory say which it got."""
     command = _command(container, STAGE, project.folder, _read(project.root, 'rev-parse', '--show-object-format'))
-    with subprocess.Popen(['git', '-C', str(project.root), *signs.SAFE, 'bundle', 'create', '--quiet', '-', '--branches', '--tags'],
-                          stdout=subprocess.PIPE, env=signs.environment()) as made:
+    names = tempfile.TemporaryFile()  # Their full names: with `--branches --tags` Git leaves out a branch and a tag of the same name.
+    names.write(''.join(f'{line.split(" ", 1)[1]}\n' for line in project.references).encode(errors='surrogateescape'))
+    names.seek(0)
+    with names, subprocess.Popen(['git', '-C', str(project.root), *signs.SAFE, 'bundle', 'create', '--quiet', '-', '--stdin'],
+                                 stdin=names, stdout=subprocess.PIPE, env=signs.environment()) as made:
         with subprocess.Popen(command, stdin=made.stdout, stdout=subprocess.PIPE) as received:
             made.stdout.close()
             try:
@@ -276,28 +316,27 @@ def _bundle(project, container):
 
 
 def _archive(entries):
-    """A tar of (name, path) files and links."""
+    """A tar of files and links, each given as its name, its path or bytes, and its mode if that is not the one it has here."""
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode='w') as archive:
-        for name, path in entries:
+        for name, source, mode in entries:
             entry = tarfile.TarInfo(name)
-            if path.is_symlink():
-                entry.type, entry.linkname = tarfile.SYMTYPE, os.readlink(path)
+            if isinstance(source, Path) and source.is_symlink():
+                entry.type, entry.linkname = tarfile.SYMTYPE, os.readlink(source)
                 archive.addfile(entry)
             else:
-                content = path.read_bytes()
-                entry.size, entry.mode = len(content), stat.S_IMODE(path.stat().st_mode) & 0o777
+                content = source.read_bytes() if isinstance(source, Path) else source
+                entry.size, entry.mode = len(content), mode or stat.S_IMODE(source.stat().st_mode) & 0o777
                 archive.addfile(entry, io.BytesIO(content))
     return data.getvalue()
 
 
 def _factory_source():
-    """What this checkout's installer needs to install the factory."""
+    """What this checkout's installer needs to install the factory: only files that Git tracks here, so nothing private goes along."""
     checkout = SOURCE.parent
-    for base in ('src/bin', 'src/extensions', 'resources'):
-        for folder, folders, names in os.walk(checkout / base):
-            folders[:] = [name for name in folders if name not in ('node_modules', '__pycache__') and not name.startswith('.')]
-            yield from ((str((Path(folder) / name).relative_to(checkout)), Path(folder) / name) for name in names)
+    for name in _listed(checkout, 'ls-files', '-z', '--', 'src/bin', 'src/extensions', 'resources'):
+        if os.path.lexists(checkout / name):
+            yield name, checkout / name, None
 
 
 def _left(container, project, found):
@@ -324,20 +363,31 @@ def _fetch_origin(container, project):
               for name, count in (line.rsplit(' ', 1) for line in missing))]
 
 
-def bring(name, path, leave=False, project=None):
-    project = project or inspect(path)
+def ready(project, leave):
+    """What the project itself can refuse, asked before anything is made: its unfinished work and its installed factory."""
     found = unfinished(project, leave)
     installed = _installation(project)
     if found['tickets'] and installed.managed and RECOVERY not in installed.managed:
         raise Refused(f'the factory installed in {project.root} cannot hold a ticket that was left behind. Update it first, as the guide says '
                       f'for an update with a run open: resources/docs/recovery/upgrades.md')
+    return found, installed
+
+
+def bring(name, project, leave=False):
+    """Bring a project as inspect() saw it. One that changed since is refused."""
+    with _alone():
+        container = _move(name, project, *ready(project, leave))
+    return dependencies(name, container, project)
+
+
+def _move(name, project, found, installed):
     container, _ = factory_of(name)
     unpublished = _unpublished(project)
     print(f'It takes every branch and tag of {project.root}, with {project.branch} checked out'
           + (f'. Not on a remote when it was last seen: {_some(unpublished)}' if unpublished else ''))
     if installed.changed:
         print(f'Files of the installed factory that were changed here travel changed: {_some(installed.changed)}')
-    print('\n'.join(['It does not take:', *(f'  {line}' for line in _stays(project, installed.managed))]), flush=True)
+    print('\n'.join(['It does not take:', *(f'  {line}' for line in _stays(project, installed.sent))]), flush=True)
     try:
         _bundle(project, container)
         _inside(container, CHECKOUT, project.folder, project.branch)
@@ -361,7 +411,7 @@ def bring(name, path, leave=False, project=None):
     fresh = ['the factory of this checkout was installed there; commit it or have Git ignore it'] if installed.travels is None else []
     print('\n'.join([f'{project.folder} is in {name}, at {WORK}/{project.folder}', *fresh, *remote, *(
         f'{ticket} was left behind; `factory ticket restart` lets it start again' for ticket in found['tickets'])]), flush=True)
-    return dependencies(name, container, project)
+    return container
 
 
 def dependencies(name, container, project):
@@ -370,15 +420,16 @@ def dependencies(name, container, project):
     if 'package.json' not in project.files:
         return 'It declares no dependencies that are installed here'
     try:
-        _, manager, version, _ = toolchain.declared(project.files)
+        asked, manager, version, _ = toolchain.declared(project.files)
     except Refused as reason:
         return f'Its dependencies are not installed: {reason}'
     if not manager or not set(project.files) & set(toolchain.LOCKS):
         return 'Its dependencies are not installed: it has no lock file'
-    has = _inside(container, 'cd / && "$1" --version || true', manager).strip()
-    if not has or version and has != version:
-        return (f'Its dependencies are not installed: it uses {manager} {version or ""}'.rstrip()
-                + f', and this factory has {f"{manager} {has}" if has else "none"}')
+    node, has = _inside(container, 'cd /; node --version || echo none; "$1" --version || echo none', manager).split()[:2]
+    for tool, wanted, there in (('node', asked, node.removeprefix('v')), (manager, version, has)):
+        if there == 'none' or wanted and there != wanted and not (tool == 'node' and there.startswith(f'{wanted}.')):
+            return (f'Its dependencies are not installed: it uses {tool} {wanted or ""}'.rstrip()
+                    + f', and this factory has {there}. `factory-sandbox image --project` builds an image that has it, for a new factory')
     step = toolchain.INSTALL[manager]
     try:
         failed = subprocess.run(_command(container, 'cd "$1" && exec sh -c "$2"', place, step), stdin=subprocess.DEVNULL,
@@ -386,6 +437,6 @@ def dependencies(name, container, project):
     except Interrupted:
         failed = True
     if failed:
-        raise Refused(f"{project.folder} is in {name}, without its dependencies. Repeat that step with `factory-sandbox attach {name} -- "
-                      f"sh -c 'cd {place} && {step}'`")
+        raise Refused(f"{project.folder} is in {name}, without its dependencies. An interrupted step can go on there; this repeats it once that "
+                      f"has ended: `factory-sandbox attach {name} -- flock {LOCK} sh -c 'cd {place} && {step}'`")
     return f'Its dependencies are installed with {step}'

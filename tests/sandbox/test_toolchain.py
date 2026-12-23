@@ -82,7 +82,8 @@ class ToolchainTest(unittest.TestCase):
         for asked, found in (('24', '24.14.1'), ('v24.9', '24.9.0'), ('26.1.0', '26.1.0')):
             with self.subTest(asked=asked):
                 self.assertEqual(self.image(dict(engines=dict(node=asked)))[1], f'Node {found} and no package manager')
-        self.assertIn('npm 11.9.0', self.image(dict(), _nvmrc='24', **{'package-lock.json': ''})[1])
+        for locks in (['package-lock.json'], ['npm-shrinkwrap.json'], ['package-lock.json', 'npm-shrinkwrap.json']):
+            self.assertIn('npm 11.9.0', self.image(dict(), _nvmrc='24', **{name: '' for name in locks})[1])
         self.assertIn('npm 11.9.0', self.image(dict(packageManager='npm@11.9.0'), _nvmrc='24', **{'package-lock.json': ''})[1])
 
     def test_a_hash_of_the_project_is_checked_too(self):
@@ -120,6 +121,10 @@ class ToolchainTest(unittest.TestCase):
             with self.subTest(address=address):
                 self.web = {**good, address: content}
                 self.refused(reason, dict(packageManager='pnpm@10.4.1'), _nvmrc='24')
+        for npm in ('11', '1.2.3\nRUN true', None):
+            self.web = {**good, 'https://nodejs.org/dist/index.json': json.dumps([dict(version='v24.14.1', npm=npm)]).encode()}
+            with self.subTest(npm=npm):
+                self.refused('which npm Node 24.14.1 brings', dict(), **{'_nvmrc': '24', 'package-lock.json': ''})
         for program in ('../../bin/sh', '/bin/sh', 'a b.js', '$(id).js'):
             archive = packed(bin=dict(pnpm=program))
             self.web = {**good, 'https://registry.npmjs.org/pnpm/10.4.1': self.registered(archive), 'https://registry.npmjs.org/pnpm/-/pnpm-10.4.1.tgz': archive}

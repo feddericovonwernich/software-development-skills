@@ -85,7 +85,8 @@ class SandboxFixture(unittest.TestCase):
         return self.base / 'factories' / name / path
 
     def sandbox(self, *args, fails=None):
-        done = subprocess.run([PROGRAM, *map(str, args)], capture_output=True, text=True, timeout=60, env=self.environment)
+        done = subprocess.run([PROGRAM, *map(str, args)], capture_output=True, text=True, timeout=60, env=self.environment,
+                              umask=0o022)  # That of `docker exec`, whatever this machine's is.
         self.assertEqual(done.returncode != 0, bool(fails), done.stdout + done.stderr)
         self.assertNotIn('Traceback', done.stderr)
         if fails:

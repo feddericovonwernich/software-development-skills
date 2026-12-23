@@ -317,7 +317,7 @@ def inspect(args):
         judgments.extend(pending)
     if resumed:
         judgments.append(model.RESUME_JUDGMENT)
-    from ._restart import current as restarted
+    from ._restart import standing as restarted
     from .recovery import _read, eligible as adopted, store, surviving_holds
     base = store(args.root, create=False)
     recoveries = {}
@@ -338,7 +338,7 @@ def inspect(args):
         recovery = recoveries.get(identifier)
         if recovery and not adopted(recovery, args.root, run):
             stopped[identifier] = 'orphan recovery requires an authorized successor'
-        elif reason := held_restart(restarted(args.root, identifier), run, str(args.root), recovered=bool(recovery)):
+        elif reason := held_restart(restarted(args.root, identifier, run), run, str(args.root), recovered=bool(recovery)):
             stopped[identifier] = reason
     active, available, eligible, held, conflicts = model.eligibility(limit, tickets, holds, resumed, stopped)
     return result({'limit': limit, 'active': active, 'available_slots': available,
