@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import signal
 import socket
 import subprocess
 import sys
@@ -64,25 +65,40 @@ ATTEMPTS = 120
 RUNTIME = 'sysbox-runc'
 # The image's label carries the digest of what it was built from, and an image FROM it inherits the label.
 IMAGE = 'software-factory-sandbox'
-# The name is also the container's host name in the network where Langfuse is `langfuse`.
-NAME = re.compile(r'(?!langfuse$|localhost$)[a-z][a-z0-9-]{0,30}')
+# The name is also the container's host name in its network, where Langfuse's web service looks for its own databases.
+NAME = re.compile(r'(?!(langfuse.*|software-factory-langfuse.*|clickhouse|minio|redis|postgres|localhost)$)[a-z][a-z0-9-]{0,30}')
 PORTS = range(14200, 14300)
+# For the factory and its tests' containers together. Two real factories used about 300 each.
+PROCESSES = 16384
+# Docker copies the proxies of its client's configuration, which may hold a login, into every container that lacks them.
+PROXIES = [part for name in ('http', 'https', 'ftp', 'no', 'all') for variable in (f'{name}_proxy', f'{name}_proxy'.upper())
+           for part in ('--env', f'{variable}=')]
 # Written before the first start and never again: the id says which factory the volume is for (factory-start).
 PREPARE = '''set -e
 umask 022
-install -d -o factory -g factory -m 700 /factory/home/.ssh
-cat > /factory/home/.ssh/authorized_keys
-chown factory:factory /factory/home/.ssh/authorized_keys
-chmod 600 /factory/home/.ssh/authorized_keys
 printf '%s\\n' "$FACTORY_ID" > /factory/factory-id.new
 chmod 444 /factory/factory-id.new
 mv /factory/factory-id.new /factory/factory-id
 sync
 '''
+AUTHORIZE = '''set -e
+umask 077
+key=$(cat)
+mkdir -p ~/.ssh
+grep -qsxF -- "$key" ~/.ssh/authorized_keys || printf '\\n%s\\n' "$key" >> ~/.ssh/authorized_keys
+'''
+
+
+# The terminal closing or a request to end must undo a creation too, as Ctrl-C does.
+INTERRUPTIONS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
 class Refused(Exception):
     pass
+
+
+def interrupted(number, frame):
+    raise Refused('interrupted')
 
 
 def run(*command, input=None, errors='strict'):
@@ -195,8 +211,9 @@ def image():
     """The image of this checkout, built unless this machine has it."""
     context, digest = build_context()
     tag = f'{IMAGE}:{digest}'
-    if not run('docker', 'image', 'ls', '--quiet', tag).strip():
-        run('docker', 'build', '--label', f'{LABEL}-image={digest}', '--tag', tag, '-', input=context)
+    label = f'{LABEL}-image={digest}'
+    if not run('docker', 'image', 'ls', '--quiet', '--filter', f'label={label}', tag).strip():
+        run('docker', 'build', '--label', label, '--tag', tag, '-', input=context)
     return tag
 
 
@@ -211,9 +228,13 @@ def extended(name):
 
 
 def containers():
-    """The factories of this machine: what Docker says of each container with the label."""
-    ids = run('docker', 'ps', '--all', '--quiet', '--no-trunc', '--filter', f'label={LABEL}').split()
-    return {found['Name'].lstrip('/'): found for found in (json.loads(run('docker', 'inspect', *ids)) if ids else [])}
+    """The factories of this machine: what Docker says of each container with the label and a port for SSH, which the
+    container that prepares a volume lacks."""
+    found = []
+    for container in run('docker', 'ps', '--all', '--quiet', '--no-trunc', '--filter', f'label={LABEL}').split():
+        with contextlib.suppress(Refused):  # One that ended meanwhile.
+            found += json.loads(run('docker', 'container', 'inspect', container))
+    return {one['Name'].lstrip('/'): one for one in found if (one['HostConfig'].get('PortBindings') or {}).get('22/tcp')}
 
 
 def container_of(name):
@@ -231,8 +252,10 @@ def free_port(taken):
     """A port for this factory for good: a stopped factory keeps its own."""
     for port in PORTS:
         with socket.socket() as probe:
-            if port not in taken and probe.connect_ex(('127.0.0.1', port)):
-                return port
+            if port not in taken:
+                with contextlib.suppress(OSError):
+                    probe.bind(('127.0.0.1', port))
+                    return port
     raise Refused(f'no port is free between {PORTS.start} and {PORTS.stop - 1}')
 
 
@@ -240,11 +263,13 @@ def ssh_key():
     """This machine's key for its factories. Nothing else accepts it."""
     key = state_folder() / 'sandbox-key'
     if not key.exists():
-        run('ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'software-factory', '-f', key)
+        with alone():
+            if not key.exists():
+                run('ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'software-factory', '-f', key)
     return key
 
 
-def ready(container):
+def ready(name, container):
     """Wait for this start of a container, whose first process says so once nothing of an earlier start is left."""
     for _ in range(ATTEMPTS):
         state = json.loads(run('docker', 'container', 'inspect', container))[0]['State']
@@ -255,26 +280,37 @@ def ready(container):
         if 'factory-start: ready ' in said:
             return
         time.sleep(1)
-    raise Refused(f'{container} did not start: {(said.strip().splitlines() or ["it said nothing"])[-1]}')
+    raise Refused(f'{name} did not start: {(said.strip().splitlines() or ["it said nothing"])[-1]}')
 
 
 def discard(label):
     """Remove what an attempt to create a factory left. The label is of that attempt only, and nothing worked there yet."""
-    for listed, removed in ((('ps', '--all', '--quiet'), ('rm', '--force')), (('network', 'ls', '--quiet'), ('network', 'rm')),
-                            (('volume', 'ls', '--quiet'), ('volume', 'rm'))):
-        found = run('docker', *listed, '--filter', f'label={label}').split()
-        if found:
-            run('docker', *removed, *found)
+    for number in INTERRUPTIONS:
+        signal.signal(number, signal.SIG_IGN)
+
+    def network(found):
+        # Langfuse may have joined it already, and Docker keeps a network in use.
+        for container in json.loads(run('docker', 'network', 'inspect', found))[0].get('Containers') or {}:
+            run('docker', 'network', 'disconnect', '--force', found, container)
+        run('docker', 'network', 'rm', found)
+
+    for listed, remove in ((('ps', '--all'), lambda found: run('docker', 'rm', '--force', found)),
+                           (('network', 'ls'), network), (('volume', 'ls'), lambda found: run('docker', 'volume', 'rm', found))):
+        for found in run('docker', *listed, '--quiet', '--filter', f'label={label}').split():
+            try:
+                remove(found)
+            except Refused as reason:
+                print(f'factory-sandbox: {found} of the failed attempt remains: {reason}', file=sys.stderr)
 
 
 def create(name, own_image, memory, cpus):
     if not NAME.fullmatch(name):
-        raise Refused('a name has up to 31 lower-case letters, digits and hyphens, starts with a letter, and is not langfuse')
+        raise Refused('a name has up to 31 lower-case letters, digits and hyphens, starts with a letter, and is not one of Langfuse\'s')
     if RUNTIME not in json.loads(run('docker', 'info', '--format', '{{json .Runtimes}}')):
         raise Refused(f'Docker has no runtime {RUNTIME}; install Sysbox first (ADR-042)')
     data, docker = name, f'{name}-docker'
+    tag = extended(own_image) if own_image else image()
     with alone():
-        tag = extended(own_image) if own_image else image()
         existing = [('container', ('ps', '--all', '--format', '{{.Names}}'), {name}),
                     ('network', ('network', 'ls', '--format', '{{.Name}}'), {name}),
                     ('volume', ('volume', 'ls', '--format', '{{.Name}}'), {data, docker})]
@@ -283,20 +319,20 @@ def create(name, own_image, memory, cpus):
                 raise Refused(f'there is already a {kind} called {taken}; choose another name')
         factory = str(uuid.uuid4())
         label = f'{LABEL}={factory}'
-        key = ssh_key()
         port = free_port({port_of(found) for found in containers().values()})
         try:
             for volume in (data, docker):
                 run('docker', 'volume', 'create', '--label', label, volume)
+            if {data, docker} - set(run('docker', 'volume', 'ls', '--quiet', '--filter', f'label={label}').split()):
+                raise Refused('somebody else just made a volume of the same name, which stays as it is; choose another name')
             run('docker', 'network', 'create', '--label', label, name)
-            run('docker', 'run', '--rm', '--interactive', '--label', label, '--pull', 'never', '--runtime', RUNTIME,
-                '--network', 'none', '--env', f'FACTORY_ID={factory}', '--volume', f'{data}:/factory', '--entrypoint', 'sh', tag, '-c', PREPARE,
-                input=key.with_name(key.name + '.pub').read_bytes())
-            run('docker', 'run', '--detach', '--name', name, '--hostname', name, '--label', label, '--pull', 'never',
-                '--runtime', RUNTIME, '--memory', memory, '--cpus', cpus, '--tmpfs', '/run', '--network', name,
-                '--publish', f'127.0.0.1:{port}:22', '--env', f'FACTORY_ID={factory}', '--volume', f'{data}:/factory',
-                '--volume', f'{docker}:/var/lib/docker', tag)
-            ready(name)
+            run('docker', 'run', '--rm', '--label', label, '--pull', 'never', '--runtime', RUNTIME, '--network', 'none', *PROXIES,
+                '--env', f'FACTORY_ID={factory}', '--volume', f'{data}:/factory', '--entrypoint', 'sh', tag, '-c', PREPARE)
+            ready(name, run('docker', 'run', '--detach', '--name', name, '--hostname', name, '--label', label, '--pull', 'never',
+                            '--runtime', RUNTIME, '--memory', memory, '--cpus', cpus, '--pids-limit', PROCESSES,
+                            '--tmpfs', '/run', '--network', name, '--publish', f'127.0.0.1:{port}:22', *PROXIES,
+                            '--env', f'FACTORY_ID={factory}', '--volume', f'{data}:/factory',
+                            '--volume', f'{docker}:/var/lib/docker', tag).strip())
         except BaseException:
             discard(label)
             raise
@@ -309,27 +345,27 @@ def create(name, own_image, memory, cpus):
 
 def start(name):
     with alone():
-        if container_of(name)['State']['Running']:
-            return f'{name} already runs'
-        run('docker', 'start', name)
-        ready(name)
+        container = container_of(name)['Id']
+        run('docker', 'start', container)  # Does nothing to one that runs, which may still not be ready.
+        ready(name, container)
     return f'{name} runs. Open it with `factory-sandbox attach {name}`'
 
 
 def stop(name):
     with alone():
-        container_of(name)
-        run('docker', 'stop', '--time', '30', name)
+        run('docker', 'stop', '--time', '30', container_of(name)['Id'])
     return f'{name} is stopped. Its data stays, and a run continues with start-software-factory --resume-run'
 
 
 def attach(name, command):
-    """Become the SSH client of a factory. The host key comes from the container itself, through Docker."""
+    """Become the SSH client of a factory. Docker carries this machine's key in and the container's host key out."""
     found = container_of(name)
     if not found['State']['Running']:
         raise Refused(f'{name} is stopped; use `factory-sandbox start {name}`')
+    command = command[1:] if command[:1] == ['--'] else command  # Python's versions differ in who removes it.
     key = ssh_key()
     known = key.with_name(f'sandbox-host-{name}')
+    in_factory(found['Id'], AUTHORIZE, input=key.with_name(key.name + '.pub').read_bytes())
     host_key = run('docker', 'exec', found['Id'], 'cat', '/factory/ssh/ssh_host_ed25519_key.pub').split()[:2]
     fresh = known.with_name(f'{known.name}.{os.getpid()}')
     fresh.write_text(f'{name} {" ".join(host_key)}\n')
@@ -368,6 +404,8 @@ def main():
     command.add_argument('name')
     command.add_argument('--replace', action='store_true', help='replace the credentials the factory already has')
     args = parser.parse_args()
+    for number in INTERRUPTIONS:
+        signal.signal(number, interrupted)
     does = {'create': lambda: create(args.name, args.image, args.memory, args.cpus), 'start': lambda: start(args.name),
             'stop': lambda: stop(args.name), 'attach': lambda: attach(args.name, args.command), 'list': listing, 'image': image,
             'telemetry': lambda: telemetry(args.name, args.replace)}

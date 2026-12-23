@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import runpy
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -14,10 +15,10 @@ import unittest
 from support import ROOT
 
 PROGRAM = ROOT / 'src/sandbox/factory-sandbox'
-# A Docker whose containers, networks and volumes are what the calls made of them. `says` is what a container prints, and
-# one that does not say it is ready has ended.
+# A Docker whose containers, networks and volumes are what the calls made of them. A container keeps what each of its
+# starts printed, and one that is not `ready`, now or `later`, has ended. `interrupts` is a signal that arrives then. `taken` volumes appear just before their creation.
 DOCKER = f'''#!{sys.executable}
-import json, pathlib, sys
+import json, os, pathlib, sys
 path = pathlib.Path(__file__).with_name('docker.json')
 state = json.loads(path.read_text())
 args = sys.argv[1:]
@@ -27,17 +28,23 @@ def options(name):
     return [args[i + 1] for i, arg in enumerate(args) if arg == name]
 def listed(kind):
     label = ''.join(options('--filter')).removeprefix('label=')
-    found = {{n: o for n, o in state[kind].items() if not label or o['label'].startswith(label)}}
+    found = [n for n, o in state[kind].items() if o['label'].startswith(label)]
     print('\\n'.join(found))
+def begin(found):
+    found['running'] = state['ready'] or 'interrupts' in state
+    found['starts'].append({{True: 'factory-start: ready id', False: 'factory-start: no luck', 'later': 'closing panes'}}[state['ready']])
 def save():
-    path.write_text(json.dumps(state))
+    fresh = path.with_name('docker.json.new')
+    fresh.write_text(json.dumps(state))
+    fresh.replace(path)
 if args[0] in state.get('fails', []) or ' '.join(args[:2]) in state.get('fails', []):
     save()
     sys.exit('refused by the test')
 if args[0] == 'info':
     print(json.dumps({{name: {{}} for name in state['runtimes']}}))
 elif args[:2] == ['image', 'ls']:
-    print(*[tag for tag in state['images'] if tag == args[-1]])
+    label = options('--filter')[0].removeprefix('label=').split('=')
+    print(*[tag for tag, labels in state['images'].items() if tag == args[-1] and list(labels.items()) == [tuple(label)]])
 elif args[:2] == ['image', 'inspect']:
     print(json.dumps([dict(Config=dict(Labels=state['images'][args[2]]))]))
 elif args[0] == 'build':
@@ -46,32 +53,54 @@ elif args[0] == 'build':
 elif args[0] == 'ps' or args[1] == 'ls':
     listed(objects[args[0]])
 elif args[1] == 'create':
-    state[args[0]][args[-1]] = dict(label=options('--label')[0])
+    # Docker gives back a volume that exists, as it is.
+    state[args[0]].setdefault(args[-1], dict(label='' if args[-1] in state.get('taken', []) else options('--label')[0]))
+    if args[0] == 'network':
+        state['network'][args[-1]]['joined'] = state.get('joins', [])
+elif args[:2] == ['network', 'disconnect']:
+    state['network'][args[3]]['joined'].remove(args[4])
+elif args[:2] == ['network', 'rm'] and state['network'][args[2]]['joined']:
+    save()
+    sys.exit('network in use')
 elif args[1] == 'rm' or args[0] == 'rm':
     for name in args[2:]:
         del state['container' if args[0] == 'rm' else args[0]][name]
 elif args[0] == 'run' and '--rm' in args:
-    state['prepared'] = sys.stdin.read()
+    pass
 elif args[0] == 'run':
-    state['container'][options('--name')[0]] = dict(
-        label=options('--label')[0], running=state['ready'], port=options('--publish')[0].split(':')[1], image=args[-1],
-        env=options('--env'), network=options('--network')[0])
-elif args[0] in ('start', 'stop'):
-    state['container'][args[-1]]['running'] = args[0] == 'start' and state['ready']
+    name = options('--name')[0]
+    state['container'][name] = dict(label=options('--label')[0], port=options('--publish')[0].split(':')[1], image=args[-1],
+                                    env=options('--env'), network=options('--network')[0], starts=[])
+    begin(state['container'][name])
+    print(name)
+elif args[0] == 'start':
+    if not state['container'][args[-1]]['running']:
+        begin(state['container'][args[-1]])
+elif args[0] == 'stop':
+    state['container'][args[-1]]['running'] = False
 elif args[0] == 'logs':
-    print('factory-start: ready id' if state['ready'] else 'factory-start: no luck', file=sys.stderr)
+    if 'interrupts' in state:
+        os.kill(os.getppid(), state['interrupts'])
+    starts = state['container'][args[-1]]['starts']
+    print(*starts[int(options('--since')[0]) if options('--since') else 0:], sep='\\n', file=sys.stderr)
+    if state['ready'] == 'later':
+        starts[-1] = 'factory-start: ready id'
 elif args[:2] == ['network', 'inspect']:
-    print(json.dumps([dict(Labels=dict([state['network'][args[2]]['label'].split('=')]))]))
-elif 'inspect' in args[:2]:
+    found = state['network'][args[2]]
+    print(json.dumps([dict(Labels=dict([found['label'].split('=')]), Containers=dict.fromkeys(found['joined'], {{}}))]))
+elif args[:2] == ['container', 'inspect']:
+    found = state['container'][args[2]]
     print(json.dumps([dict(
-        Id=name, Name='/' + name, Config=dict(Env=found['env'], Image=found['image']),
-        State=dict(Running=found['running'], Status='running' if found['running'] else 'exited', StartedAt='now'),
-        HostConfig=dict(PortBindings={{'22/tcp': [dict(HostPort=found['port'])]}}),
-        NetworkSettings=dict(Networks={{found['network']: {{}}}})) for name, found in state['container'].items()
-        if name in args]))
+        Id=args[2], Name='/' + args[2], Config=dict(Env=found['env'], Image=found['image']),
+        State=dict(Running=found['running'], Status='running' if found['running'] else 'exited',
+                   StartedAt=str(len(found['starts']) - 1)),
+        HostConfig=dict(PortBindings={{'22/tcp': [dict(HostPort=found['port'])]}} if found['port'] else None),
+        NetworkSettings=dict(Networks={{found['network']: {{}}}}))]))
 elif args[0] == 'exec' and 'curl' in args[-1]:
-    factory = state['container'][args[4]]['env'][0].split('=')[1]
+    factory, = [v.split('=')[1] for v in state['container'][args[4]]['env'] if v.startswith('FACTORY_ID=')]
     print(json.dumps(dict(data=[dict(id='factory-' + factory)])) + '\\n200', end='')
+elif args[0] == 'exec' and 'authorized_keys' in args[-1]:
+    state['authorized'] = sys.stdin.read()
 elif args[0] == 'exec' and 'ssh_host' in args[-1]:
     print('ssh-ed25519 HOSTKEY root@box')
 save()
@@ -102,6 +131,8 @@ class FactoryLifecycleTest(unittest.TestCase):
             (self.root / name).chmod(0o755)
         self.docker(calls=[], container={}, network={}, volume={}, images={}, runtimes=['runc', 'sysbox-runc'], ready=True)
 
+        self.environment = {**os.environ, 'XDG_STATE_HOME': str(self.root / 'state'), 'PATH': f'{self.root}:{os.environ["PATH"]}'}
+
     def docker(self, **changes):
         path = self.root / 'docker.json'
         state = {**(json.loads(path.read_text()) if path.exists() else {}), **changes}
@@ -110,8 +141,7 @@ class FactoryLifecycleTest(unittest.TestCase):
 
     def sandbox(self, *args, fails=None):
         done = subprocess.run([self.program, *args], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
-                              env={**os.environ, 'XDG_STATE_HOME': str(self.root / 'state'),
-                                   'PATH': f'{self.root}:{os.environ["PATH"]}'})
+                              env=self.environment)
         self.assertEqual(done.returncode != 0, bool(fails), done.stdout + done.stderr)
         if fails:
             self.assertIn(fails, done.stderr)
@@ -133,15 +163,29 @@ class FactoryLifecycleTest(unittest.TestCase):
         self.assertEqual([run[i + 1] for i, part in enumerate(run) if part == '--volume'],
                          ['one:/factory', 'one-docker:/var/lib/docker'])
         self.assertTrue(run[run.index('--publish') + 1].startswith('127.0.0.1:'))
-        self.assertEqual((run[run.index('--runtime') + 1], run[run.index('--tmpfs') + 1]), ('sysbox-runc', '/run'))
+        self.assertEqual([run[run.index(option) + 1] for option in ('--runtime', '--tmpfs', '--memory', '--cpus', '--pids-limit')],
+                         ['sysbox-runc', '/run', '8g', '4', '16384'])
 
-    def test_the_volume_gets_the_public_key_and_the_private_one_stays_private(self):
+    def test_the_volume_gets_the_factorys_id_before_its_first_start_from_a_container_without_a_network(self):
         self.sandbox('create', 'one')
-        key = self.root / 'state/software-factory/sandbox-key'
-        self.assertEqual(self.docker()['prepared'], key.with_suffix('.pub').read_text())
-        self.assertEqual((key.stat().st_mode & 0o777, key.parent.stat().st_mode & 0o777), (0o600, 0o700))
+        prepare, start = [call for call in self.docker()['calls'] if call[0] == 'run']
+        given = [[part for part in call if part.startswith('FACTORY_ID=')] for call in (prepare, start)]
+        self.assertEqual(given[0], given[1])
+        self.assertEqual((prepare[prepare.index('--network') + 1], prepare[prepare.index('--volume') + 1]), ('none', 'one:/factory'))
+        volume = self.root / 'volume'
+        volume.mkdir()
+        subprocess.run(['sh', '-c', prepare[-1].replace('/factory/', f'{volume}/')], check=True, env={**os.environ, 'FACTORY_ID': 'id'})
+        self.assertEqual([(path.name, path.read_text(), path.stat().st_mode & 0o777) for path in volume.iterdir()],
+                         [('factory-id', 'id\n', 0o444)])
+
+    def test_no_container_gets_the_proxies_of_the_hosts_docker(self):
+        self.sandbox('create', 'one')
+        for call in (call for call in self.docker()['calls'] if call[0] == 'run'):
+            for name in ('HTTP_PROXY', 'https_proxy', 'ALL_PROXY', 'no_proxy'):
+                self.assertIn(f'{name}=', call)
 
     def test_a_failed_attempt_leaves_nothing_and_touches_nothing_else(self):
+        self.docker(joins=['langfuse-web'])  # A factory of the host that starts meanwhile joins Langfuse to every network.
         self.sandbox('create', 'one')
         before = {kind: self.docker()[kind] for kind in ('container', 'network', 'volume')}
         for changes, reason in ((dict(ready=False), 'two did not start: factory-start: no luck'), (dict(fails=['run']), 'docker run'),
@@ -152,14 +196,35 @@ class FactoryLifecycleTest(unittest.TestCase):
                 self.docker(ready=True, fails=[])
                 self.assertEqual({kind: self.docker()[kind] for kind in before}, before)
 
+    def test_what_cannot_be_removed_is_named_and_the_rest_goes(self):
+        self.docker(ready=False, fails=['network rm'])
+        self.sandbox('create', 'two', fails='two did not start: factory-start: no luck')
+        state = self.docker()
+        self.assertEqual((state['container'], list(state['network']), state['volume']), ({}, ['two'], {}))
+
+    def test_an_interrupted_attempt_leaves_nothing(self):
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(number):
+                self.docker(ready=False, interrupts=number)
+                self.sandbox('create', 'two', fails='interrupted')
+                self.assertEqual([self.docker()[kind] for kind in ('container', 'network', 'volume')], [{}, {}, {}])
+
+    def test_a_volume_that_somebody_makes_meanwhile_is_neither_used_nor_removed(self):
+        self.docker(taken=['one-docker'])
+        self.sandbox('create', 'one', fails='somebody else')
+        state = self.docker()
+        self.assertEqual((state['volume'], state['network']), ({'one-docker': {'label': ''}}, {}))
+        self.assertFalse([call for call in state['calls'] if call[0] == 'run'])
+
     def test_a_factory_that_langfuse_does_not_serve_stays_and_the_refusal_says_how_to_go_on(self):
         (self.root / 'src/bin/software-factory-langfuse').write_text('#!/bin/sh\nexit 1\n')
         self.sandbox('create', 'one', fails='factory-sandbox telemetry one')
         self.assertIn('one', self.docker()['container'])
 
     def test_names_that_exist_or_would_mislead_are_refused_before_anything_is_made(self):
-        self.docker(volume={'old-docker': dict(label='')}, network={'net': dict(label='')})
+        self.docker(volume={'old-docker': dict(label='')}, network={'net': dict(label='', joined=[])})
         for name, reason in (('old', 'already a volume called old-docker'), ('net', 'already a network'), ('langfuse', 'a name has'),
+                             ('redis', 'a name has'), ('software-factory-langfuse-issue', 'a name has'),
                              ('Up', 'a name has'), ('-x', ''), ('a b', 'a name has')):
             with self.subTest(name):
                 self.sandbox('create', name, fails=reason or 'factory-sandbox')
@@ -172,10 +237,16 @@ class FactoryLifecycleTest(unittest.TestCase):
         self.assertEqual(self.sandbox('image').strip(), tag)
         self.assertEqual(len([call for call in self.docker()['calls'] if call[0] == 'build']), 1)
         context, _ = runpy.run_path(str(self.program))['build_context']()
-        names = tarfile.open(fileobj=io.BytesIO(context)).getnames()
+        with tarfile.open(fileobj=io.BytesIO(context)) as archive:
+            names = archive.getnames()
+            archive.extractall(self.root / 'image', filter='data')
         copied = {name for name in names if not name.startswith('factorylib/runtime/')}
         self.assertEqual(copied, {'Dockerfile', 'sandbox/factory-start', 'sandbox/close_panes.py', 'factorylib/__init__.py',
                                   'factorylib/core.py'})
+        subprocess.run([sys.executable, '-c', 'from factorylib import runtime; runtime.shell_only'], check=True, cwd=self.root / 'image')
+        self.docker(images={tag: {'software-factory.factory-image': 'another'}})
+        self.sandbox('image')
+        self.assertEqual(len([call for call in self.docker()['calls'] if call[0] == 'build']), 2)
         with (self.root / 'src/sandbox/factory-start').open('a') as program:
             program.write('# changed\n')
         self.assertNotEqual(self.sandbox('image').strip(), tag)
@@ -194,13 +265,23 @@ class FactoryLifecycleTest(unittest.TestCase):
         self.assertIn('exited', self.sandbox('list'))
         self.sandbox('attach', 'one', fails='factory-sandbox start one')
         self.assertIn('one runs', self.sandbox('start', 'one'))
-        self.assertIn('already runs', self.sandbox('start', 'one'))
+        self.sandbox('stop', 'one')
+        self.docker(ready='later', calls=[])  # What the first start said does not count for this one.
+        self.sandbox('start', 'one')
+        self.assertEqual(len([call for call in self.docker()['calls'] if call[0] == 'logs']), 2)
         self.docker(ready=False)
         self.sandbox('stop', 'one')
-        self.sandbox('start', 'one', fails='did not start: factory-start: no luck')
+        for _ in range(2):
+            self.sandbox('start', 'one', fails='did not start: factory-start: no luck')
         self.assertIn('one', self.docker()['volume'])
         for action in ('start', 'stop', 'attach'):
             self.sandbox(action, 'none', fails='no factory called none')
+
+    def test_a_container_that_only_prepares_a_volume_is_not_a_factory(self):
+        self.docker(container={'busy': dict(label='software-factory.factory=x', port=None, image='i', env=[], network='none',
+                                            running=True, starts=['x'])})
+        self.assertNotIn('busy', self.sandbox('list'))
+        self.sandbox('create', 'one')
 
     def test_attach_trusts_only_the_key_docker_shows_and_none_of_the_operators_ssh_settings(self):
         self.sandbox('create', 'one')
@@ -214,6 +295,22 @@ class FactoryLifecycleTest(unittest.TestCase):
                 self.assertIn('StrictHostKeyChecking=yes', call)
         known, = [part.split('=')[1] for part in call if part.startswith('UserKnownHostsFile=')]
         self.assertEqual(Path(known).read_text(), 'one ssh-ed25519 HOSTKEY\n')
+
+    def test_a_factory_accepts_this_machines_key_once_and_keeps_the_others(self):
+        self.sandbox('create', 'one')
+        self.sandbox('attach', 'one')
+        key = self.root / 'state/software-factory/sandbox-key'
+        public = key.with_suffix('.pub').read_text()
+        self.assertEqual(self.docker()['authorized'], public)
+        self.assertEqual((key.stat().st_mode & 0o777, key.parent.stat().st_mode & 0o777), (0o600, 0o700))
+        home = self.root / 'home'
+        (home / '.ssh').mkdir(parents=True)
+        accepted = home / '.ssh/authorized_keys'
+        accepted.write_text('another key')
+        for _ in range(2):
+            subprocess.run(['sh', '-c', runpy.run_path(str(PROGRAM))['AUTHORIZE']], input=public, text=True, check=True,
+                           env={**os.environ, 'HOME': str(home)})
+        self.assertEqual(accepted.read_text(), f'another key\n{public}')
 
 
 if __name__ == '__main__':

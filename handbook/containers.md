@@ -21,11 +21,11 @@ src/sandbox/factory-sandbox stop sales
 src/sandbox/factory-sandbox start sales
 ```
 
-The first `create` builds the image, which downloads about 1 GB of tools at fixed versions. `create` also starts this machine's Langfuse and gives the factory a project of its own in it. If that last step fails the factory stays, and `factory-sandbox telemetry sales` repeats it.
+The first `create` builds the image, which downloads about 1 GB: the harnesses, Herdr, Bun, `gh` and Docker at fixed versions, and the rest, such as Git and Python, from Ubuntu 24.04. `create` also starts this machine's Langfuse and gives the factory a project of its own in it. If that last step fails the factory stays, and `factory-sandbox telemetry sales` repeats it.
 
-Work in `/factory/work`, or anywhere under `/factory`: only that survives a new container. Detach from Herdr as usual, and the factory goes on working. After `stop`, a crash or a reboot of the host, use `start`, then `start-software-factory --resume-run RUN_ID` in the project. Containers do not start by themselves with the host.
+Work in `/factory/work` or in the home, `/factory/home`: only `/factory` survives a new container. Detach from Herdr as usual, and the factory goes on working. After `stop`, a crash or a reboot of the host, use `start`, then `start-software-factory --resume-run RUN_ID` in the project. Containers do not start by themselves with the host.
 
-The memory and processor limits cover the factory and the containers of its tests together.
+The memory and processor limits, and one of 16384 processes, cover the factory and the containers of its tests together. The proxies of your Docker configuration are not passed on, because they may hold a login.
 
 ## Add the project's own tools
 
@@ -41,7 +41,7 @@ Keep the image's entry point and user, and put no credentials in it. A factory k
 
 ## Connect with your own Herdr or SSH
 
-`attach` runs the container's own Herdr, so the versions always match, and uses none of your SSH settings. For a saved machine in Herdr, or an editor over SSH, add the factory to your `~/.ssh/config`. `list` shows its port; the key and the host key are in `${XDG_STATE_HOME:-~/.local/state}/software-factory/`, as `sandbox-key` and, after the first `attach`, `sandbox-host-NAME`:
+`attach` runs the container's own Herdr, so the versions always match, and uses none of your SSH settings. For a saved machine in Herdr, or an editor over SSH, add the factory to your `~/.ssh/config`. `list` shows its port; after the first `attach`, your key and the factory's host key are in `${XDG_STATE_HOME:-~/.local/state}/software-factory/`, as `sandbox-key` and `sandbox-host-NAME`:
 
 ```
 Host sales
