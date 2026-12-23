@@ -20,6 +20,27 @@ export function acquireSchedule(planning: string) {
   if (!result.success) throw new Error(result.stdout.toString() + result.stderr.toString());
 }
 
+const startable = `
+import sys
+from pathlib import Path
+tests, planning, run, ticket = sys.argv[1:]
+sys.path.insert(0, tests)
+from support.permission_ledger import record_grant
+from support.vault import INTAKE, TICKET, ticket_project
+folder = ticket_project(Path(planning))
+(folder / 'intakes').mkdir()
+(folder / 'intakes/DEM-R-001-run-summary.md').write_text(INTAKE)
+(folder / 'tickets' / (ticket + '.md')).write_text(TICKET.replace('DEM-T-001', ticket))
+record_grant(planning, run, [ticket], 'next-ticket')
+`;
+
+// What a ticket needs before it may start (ADR-045): its note, the intake it comes from and the owner's permission.
+export function allowStart(fixture: { planning: string; ticket: string }) {
+  const written = Bun.spawnSync(['python3', '-c', startable, fileURLToPath(new URL('../../../../tests', import.meta.url)),
+    fixture.planning, process.env.SOFTWARE_FACTORY_RUN_ID!, fixture.ticket]);
+  if (!written.success) throw new Error(written.stderr.toString());
+}
+
 export function setupLayout(attempt = 1) {
   const directory = mkdtempSync(join(tmpdir(), 'factory-launch-'));
   scratch.push(directory);

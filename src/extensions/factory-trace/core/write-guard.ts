@@ -58,14 +58,19 @@ function protectedPath(path: string, cwd: string, component: string): boolean {
   return !(component === components.factory_orchestrator && local && parts.length === 2 && owner === 'factory-run.md');
 }
 
-function denied(raw: string, cwd: string, component: string): boolean {
+// The owner's standing permissions change only through the owner's own form (ADR-045).
+const permissionRecord = (path: string) => /\/tickets-system\/[^/]+\/standing-permissions\.md$/i.test(path);
+
+// Where a named target really is: as written, and through its symlinks.
+function located(raw: string, cwd: string): string[] {
   if (raw.startsWith('file://')) raw = fileURLToPath(raw);
   if (raw.startsWith('~/')) raw = `${homedir()}/${raw.slice(2)}`;
   const absolute = raw.startsWith('/') ? raw : `${cwd}/${raw}`;
-  const lexical = resolve(absolute);
-  if (protectedPath(lexical, cwd, component)) return true;
-  const actual = canonical(absolute);
-  return actual !== lexical && protectedPath(actual, cwd, component);
+  return [resolve(absolute), canonical(absolute)];
+}
+
+function denied(raw: string, cwd: string, component: string): boolean {
+  return located(raw, cwd).some(path => protectedPath(path, cwd, component));
 }
 
 export function installWriteGuard(host: Host, component: string) {
@@ -80,6 +85,10 @@ export function installWriteGuard(host: Host, component: string) {
     let scratch = '';
     try {
       const cwd = realpathSync(ctx.cwd);
+      if (paths.some(path => path && located(path, cwd).some(permissionRecord))) {
+        emit('write_denied', { component, tool: event.toolName, reason_code: 'permission_record' });
+        return deny("Only the owner's form changes this record: `factory permission request` grants and `factory permission withdraw` takes back.");
+      }
       if (paths.length && paths.every(path => path && !denied(path, cwd, component))) return;
       const { SOFTWARE_FACTORY_RUN_ID: run, SOFTWARE_FACTORY_ASSIGNMENT_ID: assignment } = process.env;
       // The one scratch this guard admits for the assignment, named so a refused worker can find it.
