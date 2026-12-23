@@ -142,8 +142,9 @@ def _own(container, factory):
 
 def _omp(name, container, factory):
     """A new client with the models of the one it replaces, which goes only once the factory has the new one."""
-    if not _own(container, factory):
-        in_factory(container, f'rm -f {OMP}/models.yml')  # It would work through the forward, even if this fails.
+    with alone():
+        if not _own(container, factory):
+            in_factory(container, f'rm -f {OMP}/models.yml')  # It would work through the forward, even if this fails.
     _connect(name)
     token = secrets.token_hex(32)
     fresh = f'{factory}.{_digest(token)[:8]}'
@@ -173,8 +174,8 @@ def _tokens():
 
 
 @contextlib.contextmanager
-def _approving():
-    """One approval at a time, which can take minutes: other changes to factories go on meanwhile."""
+def approving():
+    """One approval at a time, which can take minutes: other changes to factories go on meanwhile, except a deletion."""
     with (state_folder() / 'sandbox-claude.lock').open('w') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -186,7 +187,9 @@ def _approving():
 def _claude(name, container, factory):
     claude_token.check()
     given = f'{name}, approval opened on {datetime.datetime.now():%Y-%m-%d at %H:%M:%S}'
-    with _approving():
+    with approving():
+        if factory_of(name) != (container, factory):
+            raise Refused(f'{name} is another factory now; repeat this')
         # Noted before you approve it: from then on it may exist, whatever happens here.
         with alone():
             path, tokens = _tokens()
@@ -261,7 +264,9 @@ def models(name):
         raise Refused(f'{name} has no OMP login; use `factory-sandbox login {name} omp`')
     allowed = {model for client in held for model in clients[client]['models']}
     added = sorted(named - allowed)
-    token = in_factory(container, HELD).strip()
+    token = _own(container, factory)
+    if not token:
+        raise Refused(f'the OMP of {name} has no login of its own; use `factory-sandbox login {name} omp`')
     if not added:
         missing = named - (_offered(container, token, named) or set())
         if missing:
@@ -273,9 +278,11 @@ def models(name):
         raise Refused(f'the models of {name} stay as they are')
     with alone():
         path, clients, held = _clients(factory)
-        record(path, {client: {**entry, 'models': sorted({*entry['models'], *added})} if client in held else entry
-                      for client, entry in clients.items()})
+        if _own(container, factory) != token:
+            raise Refused(f'the login of {name} changed meanwhile; repeat this')
         try:
+            record(path, {client: {**entry, 'models': sorted({*entry['models'], *added})} if client in held else entry
+                          for client, entry in clients.items()})
             missing = set(added) - (_offered(container, token, added) or set())
             if missing:
                 raise Refused(f'the models of {name} stay as they are. {_missing(missing)}')
@@ -290,8 +297,8 @@ def pause(name):
 
 
 def forget(name, factory):
-    """End what this machine does for a factory that is being deleted."""
-    with _approving(), alone():
+    """End what this machine does for a factory that is being deleted, under `approving`."""
+    with alone():
         path, clients, held = _clients(factory)
         clients = {client: entry for client, entry in clients.items() if client not in held}
         if held:

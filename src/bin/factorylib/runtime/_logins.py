@@ -46,7 +46,8 @@ def claude_token():
         if not stat.S_ISREG(found.st_mode) or found.st_uid != os.getuid() or found.st_mode & 0o777 != 0o600:
             return None
         token, day = path.read_text().split()
-        return (token, datetime.date.fromisoformat(day)) if _TOKEN.fullmatch(token) and len(day) == 10 else None
+        date = datetime.date.fromisoformat(day)
+        return (token, date) if _TOKEN.fullmatch(token) and day == date.isoformat() else None
     except (FileNotFoundError, ValueError):
         return None
 

@@ -288,10 +288,11 @@ def delete(name):
     if sys.stdin.readline().strip() != name:
         raise Refused(f'{name} stays as it is')
     factory = factories.pop()
-    logins.forget(name, factory)  # First, because a repeated delete finds the factory only while something of it is left.
-    with alone():
-        if not discard(f'{LABEL}={factory}'):
-            raise Refused(f'not everything of {name} is gone; repeat `factory-sandbox delete {name}`')
+    with logins.approving():  # A token approved from now on would have no factory.
+        logins.forget(name, factory)  # First, because a repeated delete finds the factory only while something of it is left.
+        with alone():
+            if not discard(f'{LABEL}={factory}'):
+                raise Refused(f'not everything of {name} is gone; repeat `factory-sandbox delete {name}`')
     (state_folder() / f'sandbox-host-{name}').unlink(missing_ok=True)
     return '\n'.join([f'{name} is deleted', *logins.pending()])
 

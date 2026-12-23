@@ -130,8 +130,15 @@ if sys.argv[1:2] == ['issue']:
     print({ISSUED!r}, end='')
 '''
 # The models' logins have tests of their own (test_logins).
-LOGINS = '''import json, pathlib
+LOGINS = '''import contextlib, json, pathlib
 from .host import Refused, alone
+@contextlib.contextmanager
+def approving():
+    with alone():  # Before the deletion takes it itself.
+        pass
+    log.with_name('approving').touch()
+    yield
+    log.with_name('approving').unlink()
 log = pathlib.Path(__file__).with_name('log.json')
 def _does(name):
     def called(*given):

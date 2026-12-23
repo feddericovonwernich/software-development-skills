@@ -22,7 +22,9 @@ import json, os, pathlib, subprocess, sys
 here = pathlib.Path(__file__).parent
 factories = json.loads((here / 'state.json').read_text())['factories']
 args = sys.argv[1:]
-if args[0] == 'ps':
+if '.Label' in args[-1]:
+    print(factories['one'] if args[0] == 'ps' else '')
+elif args[0] == 'ps':
     print('\\n'.join(factories))
 elif args[:2] == ['container', 'inspect']:
     print(json.dumps([dict(Id=name, Name='/' + name, Config=dict(Env=['FACTORY_ID=' + factories[name]], Image='i'),
@@ -274,9 +276,17 @@ class LoginsTest(unittest.TestCase):
         models.write_text(self.home('two', '.omp/agent/models.yml').read_text())
         self.assertIn('factory-sandbox login one omp', self.call('resume', 'one'))
         self.assertNotIn('software-factory-forward-one', (self.root / 'started').read_text())
+        self.map(*SHIPPED)
+        clients = self.root / 'state/software-factory/sandbox-clients.json'
+        whole = json.loads(clients.read_text())
+        clients.write_text(json.dumps({**whole, f'{ONE}.old': dict(tokenSha256='0' * 64, models=SHIPPED[:1])}))
+        self.sandbox('models', 'one', types='yes\n', fails='no login of its own')
+        clients.write_text(json.dumps(whole))
+        gone = self.root / 'gone'
+        (self.root / 'meanwhile').write_text(f'pathlib.Path({str(gone)!r}).write_text(str(not pathlib.Path({str(models)!r}).exists()))')
         self.state(served=[])
         self.sandbox('login', 'one', 'omp', fails='does not offer')
-        self.assertFalse(models.exists())
+        self.assertEqual((gone.read_text(), models.exists()), ('True', False))
 
     def test_the_owner_decides_which_models_of_the_map_a_factory_may_use(self):
         self.map(*SHIPPED)
@@ -372,9 +382,18 @@ class LoginsTest(unittest.TestCase):
         lock.parent.mkdir(parents=True)
         with lock.open('w') as other:
             fcntl.flock(other, fcntl.LOCK_EX)
-            self.sandbox('login', 'one', 'claude', fails='under way in another terminal')
-            self.assertIn('under way', self.call('forget', 'one', ONE))
+            for args in (('login', 'one', 'claude'), ('delete', 'one')):
+                self.sandbox(*args, types='one\n', fails='under way in another terminal')
+        self.assertEqual(self.token_of_a_deleted_factory(), 'one is another factory now; repeat this\n')
         self.assertFalse((lock.with_name('sandbox-claude.json')).exists())
+
+    def token_of_a_deleted_factory(self):
+        """What a login says that had found the factory before somebody deleted it and made another of its name."""
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); from sandboxlib import host, logins\n"
+                "try: logins._claude('one', 'one', sys.argv[2])\nexcept host.Refused as reason: print(reason)")
+        return subprocess.run([sys.executable, '-c', code, self.root / 'src/sandbox', TWO], capture_output=True, text=True,
+                              env={**os.environ, 'XDG_STATE_HOME': str(self.root / 'state'),
+                                   'PATH': f'{self.root}:{os.environ["PATH"]}'}).stdout
 
     def test_a_unit_of_somebody_else_is_neither_used_nor_stopped(self):
         for whose in ('mine', 'factory-sandbox of /another/state: 0123456789abcdef'):
