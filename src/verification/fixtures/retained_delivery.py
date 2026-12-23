@@ -210,6 +210,8 @@ class Delivery:
         self.journal = self.cli('journal', 'init', '--body', self.scope)['factory_run']
         prepared = self.scratch / 'first.json'
         names = ('--writer', 'factory', '--orchestrator', 'original') if self.chosen else ()
+        from support.permission_ledger import record_grant  # `offline` puts tests/ on the path.
+        record_grant(self.project, self.run_id, [self.ticket], 'next-ticket')
         first = self.cli('assignment', 'prepare-ticket', 'demo', self.ticket, '--manifest', selection,
                          '--body', self.brief, *names, '--branch', 'delivery', '--base', self.baseline, save=prepared)
         pin = self.cli('journal', 'pin', prepared)

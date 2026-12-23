@@ -4,7 +4,7 @@ import hashlib
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import execution
+from . import _permissions, execution
 from .._layout import layout
 from ..core import Failure, component, result
 from ..delivery.assignment import factory_writer, owner_name, require_accepted_digest
@@ -12,6 +12,7 @@ from ..delivery.gate import read_round
 from ..delivery.ticket import (
     blocked_reconciliation, require_distinct_replacement, require_reconciled_ticket, ticket_claim,
 )
+from ..planning import field, read_note, section
 from .handoff import validate_one
 from .run import resume_check
 from ._ticket_dispatches import _attempt, _dispatches, _factory_paths, _launch
@@ -92,7 +93,7 @@ def prepare_ticket(args):
     body = _read_body(args.body)
     if not body.strip():
         raise Failure('invalid_source', 'Describe the approved scope, authority and required proof')
-    from ._session_names import published_ticket
+    from ._session_names import names_dependencies, published_ticket
     # An interrupted preparation, perhaps by an earlier release, is published again under the names it recorded.
     # Otherwise the factory names the owner and writes as the project's coordinator (ADR-044).
     names = published_ticket(Path(paths['dispatch']))
@@ -102,9 +103,13 @@ def prepare_ticket(args):
     fields = dict(run=run, ticket=args.ticket, attempt=1, **names, factory_run=factory_run,
                   record=paths['record'], outcome=paths['outcome'], repository=args.repository or str(args.root),
                   branch=args.branch, base=args.base)
+    if names_dependencies(Path(paths['dispatch'])):
+        fields['dependencies'] = schedule.dependencies(args.root, args.manifest, args.ticket, args.slug)
     from .recovery import require_access
     recovery = require_access(args.root, args.ticket, run)
-    if recovery:
+    if not recovery:
+        _permissions.require(_permissions.answer(args.root, args.slug, 'next-ticket', ticket=args.ticket, run=run))
+    else:
         fields['recovery'] = recovery.get('adoption', recovery['digest'])
         body += (f"\n\nSuccessor to orphan `{recovery['source']['run']}`. Candidate only: "
                  f"`{recovery['archive']}/candidate` (read-only, snapshot `{recovery['snapshot']}`). "
@@ -114,7 +119,10 @@ def prepare_ticket(args):
     if Path(paths['record']).exists() or Path(paths['dispatch'] + '.launch.json').exists() or Path(paths['outcome']).exists():
         raise Failure('launch_conflict', 'Assignment already launched or settled; reconcile the original')
     inspected['sha256'] = publish_or_recover(Path(paths['dispatch']), render(fields, body))
-    return result(inspected, judgment_required=readiness['judgment_required'] + selection['judgment_required'])
+    declared = field(section(read_note(Path(readiness['data']['path']))[1], 'Scope and ownership'), 'Dependencies')
+    judgment = (f"The ticket's own Dependencies say: {declared or 'nothing'}. Confirm that the manifest names each ticket "
+                'that must be merged before this one',)
+    return result(inspected, judgment_required=(*readiness['judgment_required'], *selection['judgment_required'], *judgment))
 
 
 def _prepare_replacement(args):
@@ -170,6 +178,7 @@ def reserve_ticket(args):
     import os
     from . import schedule
     from .journal import _check_launch
+    from .recovery import require_access
 
     ticket = inspect_ticket(args)
     planning = Path(ticket['planning_root'])
@@ -189,6 +198,9 @@ def reserve_ticket(args):
                 if attempt < args.attempt:
                     execution.require_closed(path)
             worktree = opened['worktree']
+        elif not require_access(planning, ticket['ticket'], ticket['run']):
+            # The owner may have taken it back since the preparation; a new grant lets this same dispatch go on.
+            _permissions.require(_permissions.pinned(ticket, 'next-ticket'))
         claim = ticket_claim(ticket, ticket['orchestrator'], args.digest)
         ticket.update(execution.reserve(claim, args.digest, worktree))
     return ticket

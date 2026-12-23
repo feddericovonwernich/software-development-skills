@@ -10,6 +10,7 @@ from support import rounds
 from support import run_layout as layout
 from support.cli import FACTORY
 from support.handoff import digest, metadata
+from support.permission_ledger import record_grant
 from support.vault import INTAKE, TICKET, ticket_project
 
 
@@ -56,6 +57,7 @@ class JournalFixture(unittest.TestCase):
         self.manifest = self.root / 'selection.json'
         self.item = dict(id=self.ticket, active=False, pi_authorized=False, dependencies=[], writes=[], effects=[])
         self.manifest.write_text(json.dumps(dict(limit=1, tickets=[dict(self.item, project='demo')], holds=[])))
+        record_grant(self.root, self.run_id, [self.ticket], 'next-ticket')
         prepared = self.save(self.prepared, 'assignment', 'prepare-ticket', 'demo', self.ticket,
                              '--manifest', self.manifest, '--body', self.body, '--branch', 'delivery', '--base', 'HEAD')
         self.orchestrator = prepared['orchestrator']  # The factory names the ticket's owner (ADR-044).

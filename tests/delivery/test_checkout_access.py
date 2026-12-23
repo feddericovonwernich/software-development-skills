@@ -7,6 +7,7 @@ from unittest.mock import patch
 from support import question
 from support import run_layout as layout
 from support.checkout_access import CheckoutAccessFixture
+from support.permission_ledger import record_grant
 from support.vault import INTAKE, TICKET, ticket_project
 
 
@@ -89,6 +90,8 @@ class CheckoutAccessTest(CheckoutAccessFixture):
             ticket.write_text(TICKET + '\nNew scope')
             self.cli(*args, status=1, violation='ticket_not_eligible')
             ticket.write_text(TICKET)
+            self.cli(*args, status=1, violation='permission_required')
+            record_grant(self.root, layout.RUN, ['DEM-T-001'], 'next-ticket')
             prepared = self.cli(*args)
             self.assertEqual(prepared, self.cli(*args))
             # An earlier release's preparation replays under the names it recorded, never new ones (ADR-044).

@@ -6,7 +6,9 @@ import os
 from pathlib import Path
 import secrets
 import stat
+import sys
 import tempfile
+from unittest.mock import patch
 
 import yaml
 
@@ -121,7 +123,7 @@ Scenario: Header alone
 
 def seed(run, manifest, build):
     """Prepare, but never launch, one real assignment on the installed candidate."""
-    from verification.exercise import git
+    from verification.exercise import ROOT, git
 
     project = Path(manifest['project'])
     old = secrets.token_hex(16)
@@ -152,6 +154,9 @@ def seed(run, manifest, build):
     factory(plan, 'schedule', 'acquire')
     try:
         journal = factory(plan, 'journal', 'init', '--body', body)['factory_run']
+        with patch.object(sys, 'path', [str(ROOT / 'tests'), *sys.path]):
+            from support.permission_ledger import record_grant
+        record_grant(plan, old, [ticket['id']], 'next-ticket', slug=SLUG)
         owner = factory(plan, 'assignment', 'prepare-ticket', SLUG, ticket['id'], '--manifest', selection,
                         '--branch', branch, '--base', head, '--body', body, save=prepared)['orchestrator']
         factory(plan, 'journal', 'pin', prepared)

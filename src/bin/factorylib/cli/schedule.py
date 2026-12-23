@@ -282,6 +282,12 @@ def _manifest(path, root, selected=None):
     return limit, tickets, holds
 
 
+def dependencies(root, manifest, ticket, slug):
+    """The tickets this one waits on, as the manifest that selected it names them."""
+    _, tickets, _ = _manifest(manifest, root, (ticket, slug))
+    return [dependency['id'] for item, *_ in tickets if item['id'] == ticket for dependency in item['dependencies']]
+
+
 def inspect(args):
     limit, tickets, holds = _manifest(args.manifest, args.root, getattr(args, 'planning_ticket', None))
     limit = model.effective_limit(limit, getattr(args, 'limit', None))

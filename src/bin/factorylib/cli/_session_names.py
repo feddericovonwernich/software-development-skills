@@ -155,3 +155,8 @@ def published_ticket(path):
     """The names an interrupted `prepare-ticket` published at path: orchestrator, assignment and writer, or None."""
     names = {key: _published(path, read_ticket_dispatch, key) for key in ('orchestrator', 'assignment', 'writer')}
     return names if all(names.values()) else None
+
+
+def names_dependencies(path):
+    """Whether the dispatch at path names what its ticket waits on: every one but those an earlier release published."""
+    return path.is_symlink() or not path.is_file() or 'dependencies' in read_ticket_dispatch(path)[0]
