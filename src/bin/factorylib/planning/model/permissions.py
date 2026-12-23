@@ -43,11 +43,11 @@ def permission_names(values):
 
 
 def merge_checks(names, checks):
-    """The checks a merge needs, each SOURCE/NAME as GitHub shows it. merge cannot be granted without one."""
+    """The checks a merge needs, each SOURCE/NAME as `publish` reports it. merge cannot be granted without one."""
     checks = sorted(checks)
     if len(set(checks)) != len(checks) or any(
             not all(part.strip() for part in check.partition('/')[::2]) or '\n' in check for check in checks):
-        raise Failure('invalid_check', 'Name each check once, as SOURCE/NAME: its workflow, app or status, then its name')
+        raise Failure('invalid_check', 'Name each check once, as SOURCE/NAME: its workflow, app:SLUG or status:, then its name')
     if 'merge' in names and not checks:
         raise Failure('merge_without_checks', 'merge needs at least one --check SOURCE/NAME that must be green; a project '
                                               'without CI keeps asking its owner for each merge')
@@ -209,7 +209,7 @@ def form_facts(state, request):
     """What the owner reads before approving: what `permission_answer` will say after the grant, as (heading, lines) pairs.
 
     request['views'] is how the project's record stood, committed and on disk, for a grant to tickets; a grant to the project
-    writes that record itself.
+    writes that record itself. request['launch'] are the tickets that an earlier grant lets start from their intake as it is now.
     """
     tickets, names = request['tickets'], request['permissions']
     after = _after(state, dict(request, kind='grant', request=''))
@@ -218,7 +218,8 @@ def form_facts(state, request):
     for ticket in tickets or [None]:
         row = after['tickets'].get(ticket, dict(grants={}, limits=[]))
         allowed = [name for name in PERMISSIONS
-                   if permission_answer(name, after, *views, ticket=ticket, run=request['run'])['answer'] == 'allowed']
+                   if permission_answer(name, after, *views, ticket=ticket, run=request['run'])['answer'] == 'allowed'
+                   and (name != 'next-ticket' or not ticket or name in names or ticket in request.get('launch', ()))]
         lines = [f'Without asking: {name} ({PERMISSIONS[name]})' for name in allowed]
         asked = [name for name in PERMISSIONS if name not in allowed]
         if asked:

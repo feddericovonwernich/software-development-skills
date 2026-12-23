@@ -2,14 +2,13 @@
 import re
 import sys
 import unittest
-from unittest.mock import patch
 
 from support.cli import FACTORY
 from support.permissions import CHECK
 from support.publishing import PublishingFixture
-from support.ticket import refuses
 
 sys.path.insert(0, str(FACTORY.parent))
+from factorylib import runtime
 from factorylib.cli import publish
 
 ALL = ('push', 'pull-request', 'merge')
@@ -210,18 +209,45 @@ class PublishTest(PublishingFixture):
     def test_a_withdrawal_stops_a_push_and_a_pull_request_under_way(self):
         self.deliver()
         self.grant(*ALL, tickets=[self.ticket])
+        self.during('repos/', 'permission', 'withdraw', 'demo', 'push', '--ticket', self.ticket, '--reason', 'Not yet')
+        self.publish('push', status=1, violation='permission_required')
+        self.assertEqual(self.remote('branch', '--list', 'delivery'), '')
+        self.grant('push', tickets=[self.ticket])
         self.publish('push')
         self.during('pulls?', 'permission', 'withdraw', 'demo', 'pull-request', '--ticket', self.ticket, '--reason', 'Not yet')
         self.publish('pull-request', '--title', 'Show it', '--body', self.body, status=1, violation='permission_required')
         self.assertEqual(self.github()['pulls'], [])
 
-    def test_a_dispatch_whose_base_names_no_branch_can_be_pushed_only(self):
+    def test_two_different_checks_never_have_one_name(self):
+        def names(workflow, job, **state):
+            self.set_github(runs={'*': [dict(name=workflow)]}, checks={'*': [dict(name=job)]}, **state)
+            checks, _ = runtime.commit_checks(self.worktree, dict(host='github.com', name='acme/app'), 'a' * 40)
+            return [check['name'] for check in checks]
         self.begin()
-        self.grant(*ALL, tickets=[self.ticket])
-        with patch.object(publish, 'branch_name', return_value=None):
-            case = publish._case(self.record, pushing=True)
-            self.assertEqual((publish._destination(case)['name'], case.base), ('acme/app', 'main'))
-            refuses(self, 'publication_base', publish._case, self.record)
+        self.assertEqual(names('CI', 'test'), ['CI/test'])
+        self.assertEqual((names('CI/CD', 'test'), names('CI', 'CD/test')), (['CI%2FCD/test'], ['CI/CD/test']))
+        self.assertEqual(names('status:', 'x', statuses=[dict(context='x', state='success')]), ['status%3A/x', 'status:/x'])
+
+    def test_a_merge_needs_this_delivery_accepted_and_not_another_of_the_ticket(self):
+        self.ready()
+        case = publish._case(self.record)
+        self.assertEqual(publish._accepted(case), [])
+        case.opened = dict(case.opened, record=str(self.record.parent.parent / 'other/delivery.json'))
+        found, = publish._accepted(case)
+        self.assertIn('accepted another delivery', found['message'])
+
+    def test_text_added_while_the_list_of_decisions_is_updated_stays(self):
+        self.ready()
+        stale = '<!-- factory: decisions -->\n- Old\n<!-- /factory: decisions -->\n'
+        self.set_pull(1, body=stale)
+        write = 'import json,sys;p=sys.argv[1];s=json.load(open(p));s["pulls"][0]["body"]+=sys.argv[2];json.dump(s,open(p,"w"))'
+        self.set_github(during=dict(request='check-runs', run=[sys.executable, '-c', write, str(self.hub / 'github.json'), 'The owner adds this.']))
+        self.publish('pull-request')
+        self.assertEqual(self.github()['pulls'][0]['body'].strip(), 'The owner adds this.')
+        self.set_pull(1, body='<!-- factory: decisions -->\n- Old\nThe owner adds this.')
+        self.assertEqual(self.problems('pull-request'), ['pull_request_text'])
+        self.publish('pull-request', status=1, violation='pull_request_text')
+        self.assertIn('The owner adds this.', self.github()['pulls'][0]['body'])
 
     def test_only_the_reviewed_change_and_the_tickets_own_note_are_merged(self):
         self.ready()
@@ -316,6 +342,19 @@ class PublishTest(PublishingFixture):
             del case.dispatches[0][2][key]
             ask = publish._intake if key == 'intake' else lambda case: publish._dependencies(case, where)
             self.assertEqual([item['code'] for item in ask(case)], [code])
+
+
+class CommitBaseTest(PublishingFixture):
+    base_ref = 'HEAD'
+
+    def test_a_dispatch_whose_base_names_no_branch_can_be_pushed_only(self):
+        self.begin()
+        self.publish('push', status=1, violation='permission_required')
+        self.grant(*ALL, tickets=[self.ticket])
+        self.assertEqual(self.publish('push')['state'], 'pushed')
+        self.assertEqual(self.remote('rev-parse', 'delivery'), self.reviews.head)
+        for action in ('pull-request', 'merge'):
+            self.publish(action, '--check', status=1, violation='publication_base')
 
 
 class ReviewedIntakeTest(PublishingFixture):

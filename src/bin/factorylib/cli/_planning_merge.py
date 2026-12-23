@@ -1,4 +1,5 @@
 """Merge the pull request of a project's planning branch, which nobody reviews: vault validation and CI judge it (ADR-045)."""
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import tempfile
@@ -61,8 +62,15 @@ def merge(args):
         return result(found)
     if found['answer'] != 'allowed':
         return _merge.refusal(found)
-    return result(dict(found, **_merge.merge(root, where, pull, head, branch, base, asked['checks'],
-                                             lambda: _permissions.fence(root, slug, permission))))
+
+    @contextmanager
+    def fence():
+        with _permissions.fence(root, slug, permission) as answer:
+            # The validation judged the head as what the base will hold, which is so only while the base has not moved.
+            if runtime.remote_tip(root, base) != tip:
+                raise Failure('base_moved', f'{base} moved on while this ran; merge it into {branch} and push again')
+            yield answer
+    return result(dict(found, **_merge.merge(root, where, pull, head, branch, base, asked['checks'], fence)))
 
 
 def _require_planning(root, branch):

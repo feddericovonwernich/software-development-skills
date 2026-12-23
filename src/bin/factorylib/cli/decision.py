@@ -1,4 +1,5 @@
 """Record a decision the factory takes with the owner's standing permission, each in an ADR its reviewers judge (ADR-045)."""
+from contextlib import nullcontext
 import hashlib
 from pathlib import Path
 
@@ -54,7 +55,7 @@ def bound_digests(inputs, *names):
     return {item['sha256'] for name in names or ('requirements', 'artifact') for item in inputs[name]}
 
 
-def _change(args, change):
+def _change(args, change, fence=lambda opened: nullcontext()):
     from .artifact import owner_reports
     from .run import _brief_owner
     opened = layout('open', str(Path(args.record).absolute()), '--worktree', str(args.root))
@@ -66,20 +67,21 @@ def _change(args, change):
         validate_history(brief)
         owner = _brief_owner(opened, brief)['owner']
         require_no_handoff(*owner_reports(opened, brief), 'decision')
-        brief['decisions'] = change(opened, brief.get('decisions', []), owner, len(brief['rounds']))
-        replace(path, brief, body)
+        with fence(opened):
+            brief['decisions'] = change(opened, brief.get('decisions', []), owner, len(brief['rounds']))
+            replace(path, brief, body)
         return dict(decisions=view(opened, brief))
 
 
 def record(args):
     def change(opened, decisions, owner, rounds):
-        _permissions.require(_permissions.pinned(opened, 'decide'))
         found = recorded(decisions, args.question, args.adr, owner, rounds, replaces=args.replaces)
         if adr_bytes(opened['worktree'], found[-1]['adr']) is None:
             raise Failure('decision_adr_missing', 'Write the ADR in the ticket checkout first')
         require_complete(opened, found[-1:])
         return found
-    return _change(args, change)
+    return _change(args, change, lambda opened: _permissions.fence(
+        opened['planning_root'], _permissions.project_of(opened), lambda: _permissions.pinned(opened, 'decide')))
 
 
 def withdraw(args):

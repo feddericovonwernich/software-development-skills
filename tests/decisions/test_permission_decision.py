@@ -151,6 +151,11 @@ class PermissionDecisionTest(unittest.TestCase):
             (_, lines), = planning.form_facts(project, dict(grant(['decide'], tickets=[TICKET]), views=(written, written)))
             granted = {name for name in ALL if any(line.startswith(f'Without asking: {name} ') for line in lines)}
             self.assertEqual(granted, expected)
+        # An earlier grant to start the ticket shows only while the intake is the one it named.
+        started = planning.permission_state([grant(['next-ticket'], tickets=[TICKET])])
+        for launch, shown in (([TICKET], True), ([], False)):
+            (_, lines), = planning.form_facts(started, dict(grant(['commit'], tickets=[TICKET]), launch=launch))
+            self.assertEqual(any(line.startswith('Without asking: next-ticket ') for line in lines), shown)
         whole = planning.form_facts(state, grant(['merge']))
         self.assertIn('which nobody else reviews', ' '.join(whole[0][1]))
         self.assertIn('A merge needs these checks green: CI/test', whole[0][1])

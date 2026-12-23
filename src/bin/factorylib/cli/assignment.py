@@ -1,5 +1,6 @@
 """Reconcile pinned worker rounds and factory ticket handoffs."""
 
+from contextlib import nullcontext
 import hashlib
 from pathlib import Path
 from types import SimpleNamespace
@@ -185,7 +186,7 @@ def reserve_ticket(args):
     from .journal import _check_launch
     from .recovery import require_access
 
-    ticket = inspect_ticket(args)
+    ticket, fence = inspect_ticket(args), nullcontext()
     planning = Path(ticket['planning_root'])
     with schedule._ownership(planning) as (owner, _, _):
         checked = _inspect_ticket(args, locked_owner=owner)
@@ -204,15 +205,18 @@ def reserve_ticket(args):
                     execution.require_closed(path)
             worktree = opened['worktree']
         elif not require_access(planning, ticket['ticket'], ticket['run']):
-            # The owner may have taken it back since the preparation; a new grant lets this same dispatch go on.
-            _permissions.require(_permissions.pinned(ticket, 'next-ticket'))
+            slug = _permissions.project_of(ticket)
+            # First the text: a form for another one would not let this dispatch go on.
             named = read_ticket_dispatch(Path(ticket['dispatch']))[0].get('intake')
-            now = named and _permissions.source_intake(planning, _permissions.project_of(ticket), ticket['ticket'])
+            now = named and _permissions.source_intake(planning, slug, ticket['ticket'])
             if named and {key: now[key] for key in named} != named:
                 raise Failure('intake_changed', f"The intake {named['id']} changed since this ticket was prepared. Put back the text "
                                                 'the dispatch names, and let the change be a later ticket')
+            # The owner may have taken it back since the preparation; a new grant lets this same dispatch go on.
+            fence = _permissions.fence(planning, slug, lambda: _permissions.pinned(ticket, 'next-ticket'))
         claim = ticket_claim(ticket, ticket['orchestrator'], args.digest)
-        ticket.update(execution.reserve(claim, args.digest, worktree))
+        with fence:
+            ticket.update(execution.reserve(claim, args.digest, worktree))
     return ticket
 
 

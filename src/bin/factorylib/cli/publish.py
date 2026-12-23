@@ -117,8 +117,16 @@ def pull_request(args):
         return matching_pull(runtime.pulls_of(case.root, where, case.branch), where['name'], case.branch, case.base, head=case.head)
     pull = existing()
     decided = decisions_text(in_force(read_brief(Path(case.opened['ticket_run']))[0].get('decisions', [])))
-    # A decision taken, replaced or withdrawn since shows in the open pull request too; its other text is not touched.
-    listed = bool(pull) and (pull['merged'] or pull_request_body(_lines(pull['body']), decided).strip() == _lines(pull['body']).strip())
+
+    def listing(found):
+        """An open pull request's text with the decisions in force now. Whatever else people wrote there stays."""
+        return pull_request_body(_lines(found['body']), decided)
+    listed = bool(pull) and pull['merged']
+    if pull and not listed:
+        try:
+            listed = listing(pull).strip() == _lines(pull['body']).strip()
+        except Failure as exc:
+            problems.append(problem(exc.code, str(exc)))
     if remote != case.head:
         problems.append(problem('not_pushed', f'The remote {case.branch} is not at {case.head[:12]}; run `publish push` first'))
     found = publication(permission, problems, next_step=CORRECT, head=case.head, pull_request=_named(pull),
@@ -130,7 +138,9 @@ def pull_request(args):
     if pull:
         _require_publisher(case)
         with _fence(case, 'pull-request'):
-            runtime.edit_pull_request(case.root, where, pull['number'], pull_request_body(_lines(pull['body']), decided))
+            # Read again: somebody may have written there while the checks were read.
+            now = runtime.pull_facts(case.root, where, pull['number'])
+            runtime.edit_pull_request(case.root, where, pull['number'], listing(now))
         return result(dict(found, decisions_listed=True))
     if not args.title or not args.body:
         raise Failure('usage', 'Give --title and --body to open the pull request')
@@ -216,6 +226,8 @@ def _accepted(case):
     """The coordinator accepted a COMPLETE handoff of this delivery in this factory run."""
     from .journal import _accepted as accepted
     data = accepted(case.planning, case.opened['ticket'])
+    if data['delivery_record'] != case.opened['record']:
+        return [problem('not_accepted', f"This factory run accepted another delivery of {case.opened['ticket']}, not this record")]
     if data['outcome_status'] != 'COMPLETE':
         return [problem('not_accepted', f"The accepted handoff of {case.opened['ticket']} is {data['outcome_status']}, not COMPLETE")]
     return []

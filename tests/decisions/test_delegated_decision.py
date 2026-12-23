@@ -39,13 +39,15 @@ class DelegatedDecisionTest(unittest.TestCase):
 
     def test_the_plan_and_final_reviews_bind_the_intake(self):
         intake = dict(id='DEM-R-001', sha256='i')
-        for mode, staged, plan, final, other in (
-                ('light', False, ('final', 'ticket'), ('final', 'ticket'), ('tests', 'ticket')),
-                ('full', False, ('tests', 'ticket'), ('code', 'ticket'), ('architecture', 'ticket')),
-                ('full', True, ('tests', 'plan'), ('code', 'cumulative'), ('code', 'slice-01'))):
-            route = dict(mode=mode, staged=staged, docs_required=False)
+        light = ('final', 'ticket')
+        for mode, checklist, staged, plan, final, other in (
+                ('light', False, False, light, light, ('tests', 'ticket')),
+                ('light', True, False, light, light, ('tests', 'ticket')), ('full', True, False, light, light, ('code', 'ticket')),
+                ('full', False, False, ('tests', 'ticket'), ('code', 'ticket'), ('architecture', 'ticket')),
+                ('full', False, True, ('tests', 'plan'), ('code', 'cumulative'), ('code', 'slice-01'))):
+            route = dict(mode=mode, checklist=checklist, staged=staged, docs_required=False)
             for place in (plan, final):
-                with self.subTest(mode=mode, staged=staged, place=place):
+                with self.subTest(mode=mode, checklist=checklist, staged=staged, place=place):
                     refuses(self, 'intake_not_reviewed', ticket.require_reviewed_intake, *place, route, intake, {'x'})
                     ticket.require_reviewed_intake(*place, route, intake, {'i'})
                     ticket.require_reviewed_intake(*place, route, None, {'x'})  # From an earlier release, or standalone.

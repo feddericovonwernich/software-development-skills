@@ -33,7 +33,9 @@ test('no lane merges, rewrites a pushed branch or changes its protection with a 
       "gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'", '/usr/bin/gh pr merge 4', 'echo $(gh pr merge 4)',
       'echo "$(gh pr merge 4)"', 'echo "`gh pr merge 4`"', 'if gh pr merge 4; then echo done; fi', 'while ! gh pr merge 4; do sleep 1; done',
       'gh api -X PUT repos/{owner}/{repo}/pulls/4/merge', 'gh pr -R a/b merge 4', "# don't wait\ngh pr merge 4",
-      "cat > body.md <<'EOF'\ntext\nEOF\ngh pr merge 4"]) {
+      "cat > body.md <<'EOF'\ntext\nEOF\ngh pr merge 4", 'cat <<EOF\n$(gh pr merge 4)\nEOF', 'cat <<EOF\n`gh pr merge 4`\nEOF',
+      "bash <<'EOF'\ngh pr merge 4\nEOF", 'timeout 5 bash <<< "gh pr merge 4"', 'cat <<< "text"\ngh pr merge 4',
+      'echo $((1 << 3))\ngh pr merge 4', 'echo $(( $(gh pr merge 4) ))']) {
       expect([command, reason(command)]).toEqual([command, expect.stringContaining('factory publish merge')]);
     }
     for (const command of ['git push --force', 'git push -f origin work', 'git push -uf origin work', 'git push --force-with-lease=work origin work',
@@ -48,7 +50,7 @@ test('no lane merges, rewrites a pushed branch or changes its protection with a 
 });
 
 test('a dispatched ticket publishes through the command, and the coordinator and a standalone run with Git', () => {
-  for (const command of ['git push -u origin work', 'git add . && git commit -m x && git push', 'gh pr create --fill', 'gh api repos/a/b/pulls -f title=x']) {
+  for (const command of ['git push -u origin work', 'git add . && git commit -m x && git push', 'gh pr create --fill', 'gh pr create --fill --dry-run', 'gh api repos/a/b/pulls -f title=x']) {
     expect(shell('ticket_orchestrator')(command)).toContain('factory publish');
     expect(shell('worker')(command)).toContain('The ticket owner publishes');
     expect(shell('factory_orchestrator')(command)).toBeUndefined();
@@ -68,7 +70,7 @@ test('reading, and text that only mentions a command, pass', () => {
       'gh pr checks 4', 'gh api repos/a/b/pulls/4/merge', 'gh api repos/a/b/branches/main/protection', 'gh api repos/a/b/rulesets', 'git fetch origin && git log',
       'echo git push', 'git stash list', 'git push --dry-run origin work', 'gh pr merge --help', '# git push',
       'gh api repos/a/b/pulls/4/merge -X HEAD', "cat > body.md <<'EOF'\ngit push --force\ngh pr merge 4\nEOF",
-      'cat <<-EOF | tee x\n\tgh pr merge 4\n\tEOF\ngit status', "git commit -F - <<EOF\nThe owner's text\ngit push\nEOF", 'cat <<< "gh pr merge 4"', '.software-factory/bin/factory publish merge demo --check', 'git log --grep=push', '']) {
+      'cat <<-EOF | tee x\n\tgh pr merge 4\n\tEOF\ngit status', "git commit -F - <<EOF\nThe owner's text\ngit push\nEOF", 'cat <<< "gh pr merge 4"', "cat <<'EOF'\n$(gh pr merge 4)\nEOF", 'cat <<EOF\n\\$(gh pr merge 4)\nEOF', 'echo $((1 << 3))', '.software-factory/bin/factory publish merge demo --check', 'git log --grep=push', '']) {
       expect([command, reason(command)]).toEqual([command, undefined]);
     }
   }

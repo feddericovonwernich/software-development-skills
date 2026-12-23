@@ -107,6 +107,9 @@ class PublicationDecisionTest(unittest.TestCase):
         self.assertTrue(later.startswith('Shows it.') and '- Two' in later and later.endswith('A note by the owner.\n'))
         self.assertEqual(ticket.pull_request_body(later, ''), 'Shows it.\n\nA note by the owner.\n')
         self.assertEqual(ticket.pull_request_body('Shows it.', ''), 'Shows it.\n')
+        start, end = (line for line in body.splitlines() if line.startswith('<!--'))
+        for broken in (body.replace(end, ''), body.replace(start, ''), body + body, f'{end}\n{start}\n- One'):
+            refuses(self, 'pull_request_text', ticket.pull_request_body, broken + 'A note by the owner.', '- Two')
 
     def test_two_decisions_may_not_give_a_path_two_states(self):
         self.assertEqual(ticket.publication_overlay([('tests', dict(t=A)), ('code', dict(t=A, c=None))]), dict(t=A, c=None))

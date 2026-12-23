@@ -74,6 +74,10 @@ _DECIDED, _DECIDED_END = '<!-- factory: decisions -->', '<!-- /factory: decision
 
 def pull_request_body(body, decided):
     """A pull request's text with the current list of delegated decisions in its own place; the rest stays as it is."""
+    if (body.count(_DECIDED), body.count(_DECIDED_END)) not in ((0, 0), (1, 1)) or body.find(_DECIDED) > body.find(_DECIDED_END):
+        # Where the list ends is not certain, and what follows may be somebody's text.
+        raise Failure('pull_request_text', f'The text needs {_DECIDED} once and then {_DECIDED_END} once around the list of decisions, '
+                                           'or neither; correct it on GitHub')
     before, found, rest = body.partition(_DECIDED)
     listed, _, after = rest.partition(_DECIDED_END)
     if not decided and not found:

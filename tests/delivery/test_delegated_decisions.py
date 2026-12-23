@@ -1,11 +1,19 @@
 """A decision the factory takes itself, from its record to the closure and the pull request that show it (ADR-045)."""
+import fcntl
+import os
 from pathlib import Path
+import sys
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from support.cli import FACTORY
 from support.handoff import metadata
 from support.publishing import PublishingFixture
 from support.vault import ADR
+
+sys.path.insert(0, str(FACTORY.parent))
+from factorylib.cli import decision
 
 PATH = 'docs/ADR-001-zero.md'
 
@@ -45,6 +53,25 @@ class DelegatedDecisionsTest(PublishingFixture):
         self.withdraw('decide', ticket=self.ticket)
         self.assertEqual(self.decide('withdraw', self.record, '1', '--reason', 'Not needed'), dict(decisions=[]))
         self.assertEqual(found['adr'], PATH)
+
+    def test_no_withdrawal_can_enter_while_it_is_recorded(self):
+        self.begin()
+        self.grant('decide', tickets=[self.ticket])
+        self.write_adr(ADR)
+        ledger, held, replace = self.root / '.git/software-factory/v1/permissions/demo', [], decision.replace
+
+        def replacing(*args):
+            fd = os.open(ledger, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                held.append(True)
+            finally:
+                os.close(fd)
+            return replace(*args)
+        with self.as_owner(), patch.object(decision, 'replace', replacing):
+            decision.record(SimpleNamespace(root=self.worktree, record=self.record, question='Show zero?', adr=PATH, replaces=None))
+        self.assertEqual(held, [True])
 
     def test_its_review_its_closure_and_its_pull_request_show_it(self):
         self.begin()

@@ -169,8 +169,13 @@ What problem or constraint led to this decision.
 ## Decision
 What was decided.
 
+## Alternatives Considered
+- Alternative: another way to do it
+  - Why not chosen: the reason
+
 ## Consequences
-Trade-offs, follow-up work, and known risks.
+- Positive: what improves
+- Negative/tradeoff: what it costs, follow-up work, and known risks
 
 ## Related
 - Epic: [[PROJECT-E-001-example-epic]]

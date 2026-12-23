@@ -64,6 +64,8 @@ def request(args):
         with locked(ledger):
             events = _permissions.ledger(args.root, args.slug)
             data = _observed(args.root, args.slug, owner, events, tickets)
+            data.update(launch=[] if intakes else [ticket for ticket in tickets if _permissions.answer(
+                args.root, args.slug, 'next-ticket', ticket=ticket, run=owner['run'])['answer'] == 'allowed'])
             data.update(tickets=tickets, permissions=names, checks=checks, intakes=intakes, nonce=secrets.token_hex(16),
                         offset=Path(data['session']).stat().st_size)
             raw = _permissions.encode(data)

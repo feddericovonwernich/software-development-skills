@@ -81,6 +81,20 @@ class PlanningMergeTest(GitHubFixture, PermissionsFixture):
         self.propose()
         self.assertEqual(self.held(), [])
 
+    def test_a_base_that_moves_while_it_runs_stops_the_merge(self):
+        self.granted()
+        self.commit(f'{VAULT}/tickets/DEM-T-002-more.md', DRAFT)
+        self.propose()
+        self.assertEqual(self.held(), [])
+        remote = str(self.hub / f'remotes/{NAME}.git')
+        other = self.remote('-c', 'user.name=x', '-c', 'user.email=x@example.invalid', 'commit-tree', 'main^{tree}', '-p', 'main', '-m', 'Other')
+        self.set_github(during=dict(request='repo view', run=['git', '-C', remote, 'update-ref', 'refs/heads/main', other]))
+        self.merge(status=1, violation='base_moved')
+        self.assertEqual(self.gh_calls('PUT')[1:], [])  # The one request is the owner's own merge of the record.
+        self.update()
+        self.propose()
+        self.assertEqual(self.merge()['state'], 'merged')
+
     def test_without_the_projects_merge_permission_it_asks(self):
         self.commit(f'{VAULT}/tickets/DEM-T-002-more.md', DRAFT)
         self.propose()

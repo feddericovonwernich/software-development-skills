@@ -103,17 +103,27 @@ def pull_commits(root, where, number):
     return [item['sha'] for item in _all(root, where['host'], f"repos/{where['name']}/pulls/{number}/commits")]
 
 
+def _source(name):
+    """A workflow's name as the source of a check: without the characters that end a source or mark another kind."""
+    return name.replace('%', '%25').replace('/', '%2F').replace(':', '%3A')
+
+
 def commit_checks(root, where, commit):
     """The latest checks on a commit, each named `SOURCE/NAME`, and its workflow runs.
 
-    The source is the workflow of a GitHub Actions job, the app of any other check, or `status`.
+    The source is the workflow of a GitHub Actions job, `app:SLUG` for any other check, or `status:` for a commit status. It
+    ends at the first slash, so no two different checks have one name.
     """
     path = f"repos/{where['name']}"
     runs = _all(root, where['host'], f'{path}/actions/runs?head_sha={commit}', 'workflow_runs')
     suites = {run['check_suite_id']: run['name'] for run in runs}
-    checks = [dict(name=f"{suites.get(run['check_suite']['id'], run['app']['slug'])}/{run['name']}",
+
+    def source(run):
+        suite = run['check_suite']['id']
+        return _source(suites[suite]) if suite in suites else f"app:{run['app']['slug']}"
+    checks = [dict(name=f"{source(run)}/{run['name']}",
                    state=run['conclusion'] if run['status'] == 'completed' else run['status'])
               for run in _all(root, where['host'], f'{path}/commits/{commit}/check-runs?filter=latest', 'check_runs')]
-    checks += [dict(name=f"status/{status['context']}", state=status['state'])
+    checks += [dict(name=f"status:/{status['context']}", state=status['state'])
                for status in _all(root, where['host'], f'{path}/commits/{commit}/status', 'statuses')]
     return checks, [dict(name=run['name'], status=run['status'], conclusion=run['conclusion']) for run in runs]

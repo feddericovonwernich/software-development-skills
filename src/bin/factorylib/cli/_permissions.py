@@ -177,7 +177,7 @@ def project_of(opened):
 
 @contextmanager
 def fence(root, slug, ask):
-    """Hold the ledger while one request leaves, after asking again: a withdrawal counts before the request or waits for it."""
+    """Hold the ledger during one effect, after asking again: a withdrawal counts before the effect or waits for it."""
     from .round import locked
     folder = directory(Path(root), slug)
     if folder is None or not folder.is_dir():

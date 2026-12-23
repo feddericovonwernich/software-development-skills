@@ -5,11 +5,12 @@ import { emit } from './records';
 import { components } from './vocabulary';
 
 // The simple commands of a shell text, as words with their quotes removed. Quoted text, comments and here-documents never
-// start a command; what $(...) or backquotes run inside double quotes does.
+// start a command, except where the shell runs them: $(...) and backquotes in double quotes or in an unquoted here-document,
+// and a here-document or here-string that a shell reads.
 export function commands(text: string): string[][] {
   const found: string[][] = [[]];
   const nested: string[] = [];
-  const documents: { end: string; tabs: boolean }[] = [];
+  const documents: { end: string; tabs: boolean; quoted: boolean; reader: string[] }[] = [];
   let word: string | undefined;
   const endWord = () => { if (word !== undefined) found.at(-1)!.push(word); word = undefined; };
   const endCommand = () => { endWord(); if (found.at(-1)!.length) found.push([]); };
@@ -31,21 +32,34 @@ export function commands(text: string): string[][] {
       if (text[++i] !== '\n') word = (word ?? '') + (text[i] ?? '');
     } else if (char === '#' && word === undefined) {
       while (i + 1 < text.length && text[i + 1] !== '\n') i++;
-    } else if (char === '<' && text[i + 1] === '<' && text[i + 2] !== '<') {
+    } else if (text.startsWith('((', i) && text.includes('))', i)) {
+      const end = text.indexOf('))', i) + 1;  // Arithmetic, where << shifts. It can still run a command.
+      nested.push(...substitutions(text.slice(i + 2, end - 1)));
+      i = end;
+    } else if (text.startsWith('<<<', i)) {
+      endWord();
+      found.at(-1)!.push('<<<');
+      i += 2;
+    } else if (text.startsWith('<<', i)) {
       const mark = /^<<(-?)[ \t]*(?:'([^']*)'|"([^"]*)"|([^\s;&|<>()]+))/.exec(text.slice(i));
       if (!mark) continue;
       endWord();
-      documents.push({ end: mark[2] ?? mark[3] ?? mark[4]!.replaceAll('\\', ''), tabs: mark[1] === '-' });
+      documents.push({ end: mark[2] ?? mark[3] ?? mark[4]!.replaceAll('\\', ''), tabs: mark[1] === '-',
+        quoted: mark[4] === undefined || mark[4].includes('\\'), reader: found.at(-1)! });
       i += mark[0].length - 1;
     } else if (char === '\n') {
       endCommand();
       for (const document of documents.splice(0)) {
+        const lines: string[] = [];
         for (let line: string | undefined; line !== document.end && i < text.length;) {
           const next = text.indexOf('\n', i + 1);
           line = text.slice(i + 1, next < 0 ? undefined : next);
           if (document.tabs) line = line.replace(/^\t+/, '');
+          if (line !== document.end) lines.push(line);
           i = next < 0 ? text.length : next;
         }
+        if (!document.quoted) nested.push(...substitutions(lines.join('\n')));
+        if (SHELLS.includes(name(launched(document.reader)[0]))) nested.push(lines.join('\n'));
       }
     } else if (/[;&|()`]/.test(char)) endCommand();
     else if (/\s/.test(char)) endWord();
@@ -53,6 +67,20 @@ export function commands(text: string): string[][] {
   }
   endWord();
   return [...found.filter(words => words.length).flatMap(unwrapped), ...nested.flatMap(commands)];
+}
+
+// What $(...) and backquotes run in a text where the shell expands them.
+function substitutions(text: string): string[] {
+  const found: string[] = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '\\') i++;
+    else if (text[i] === '`' || text.startsWith('$(', i)) {
+      const inner = substitution(text, i);
+      found.push(inner.text);
+      i = inner.end;
+    }
+  }
+  return found;
 }
 
 // The command that $(...) or backquotes run from here, and where it ends.
@@ -72,13 +100,15 @@ function substitution(text: string, start: number): { text: string; end: number 
 const name = (word: string | undefined) => word?.split('/').at(-1) ?? '';
 
 // What only starts another command: the shell's own words, and programs with the options of theirs that take a value.
+const SHELLS = ['sh', 'bash', 'zsh', 'dash'];
 const KEYWORDS = ['if', 'then', 'elif', 'else', 'while', 'until', 'do', '!', '{', '$', 'time'];
 const LAUNCHERS: Record<string, string[]> = {
   env: ['-u', '-C', '-S', '--unset', '--chdir'], command: [], exec: ['-a'], nohup: [], nice: ['-n'],
   sudo: ['-u', '-g', '-C', '-h', '-p', '-D'], timeout: ['-k', '-s', '--kill-after', '--signal'],
 };
 
-function unwrapped(words: string[]): string[][] {
+// The words of the command itself, after what only starts it.
+function launched(words: string[]): string[] {
   let rest = words;
   for (;;) {
     const program = name(rest[0]);
@@ -86,9 +116,13 @@ function unwrapped(words: string[]): string[][] {
     else if (Object.hasOwn(LAUNCHERS, program)) {
       rest = past(rest, LAUNCHERS[program]!);
       if (program === 'timeout') rest = rest.slice(1);
-    } else break;
+    } else return rest;
   }
-  const script = ['sh', 'bash', 'zsh', 'dash'].includes(name(rest[0])) ? rest.findIndex(word => /^-\w*c$/.test(word)) : -1;
+}
+
+function unwrapped(words: string[]): string[][] {
+  const rest = launched(words);
+  const script = SHELLS.includes(name(rest[0])) ? rest.findIndex(word => /^-\w*c$|^<<<$/.test(word)) : -1;
   return script > 0 && rest[script + 1] ? commands(rest[script + 1]!) : [rest];
 }
 
@@ -114,7 +148,8 @@ export function publication(words: string[]): Finding | undefined {
   const [area, ...after] = past(words, repository);
   if (area === 'pr') {
     const [action] = past([area, ...after], repository);
-    return action === 'merge' ? 'merge' : action === 'create' && !after.includes('--dry-run') ? 'pull_request' : undefined;
+    // Its --dry-run may still push the branch.
+    return action === 'merge' ? 'merge' : action === 'create' ? 'pull_request' : undefined;
   }
   return area === 'api' ? request(after) : undefined;
 }

@@ -4,7 +4,7 @@ The ticket brief keeps them as `{number, question, adr, author, after_rounds, wi
 brief already had, so a later review is one that could see the decision.
 """
 from ....core import Failure
-from .closure import closure_failure, final_decisions
+from .closure import closure_failure, closure_route_mode, final_decisions
 
 
 def in_force(decisions):
@@ -82,8 +82,9 @@ def require_reviewed_intake(gate, scope, route, intake, requirements):
     tests. requirements are the digests the round binds as such. A ticket dispatched before dispatches named their intake
     keeps the reviews it has.
     """
-    final, _ = final_decisions(route['mode'], route['staged'], route['docs_required'])
-    plan = ('tests', 'plan' if route['staged'] else 'ticket') if route['mode'] == 'full' else final
+    mode = closure_route_mode(route)
+    final, _ = final_decisions(mode, route['staged'], route['docs_required'])
+    plan = ('tests', 'plan' if route['staged'] else 'ticket') if mode == 'full' else final
     if intake and (gate, scope) in (plan, final) and intake['sha256'] not in requirements:
         raise Failure('intake_not_reviewed', f"Retain the source intake {intake['id']} as this ticket's start named it and list it among "
                                              'the requirements: this review compares the acceptance criteria with it',
