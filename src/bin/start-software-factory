@@ -105,6 +105,12 @@ unset keys
 # A copied volume holds the credentials of the original, which are good for the original's project.
 [[ -z $project || $(printf '%s' "$answer" | jq -er '.data[0].id') == "$project" ]] ||
   fail "These telemetry credentials belong to another factory's project$repair"
+# In a container both harnesses use logins that the host gives them; without one, no lane could work (ADR-042).
+if [[ -n $project ]]; then
+  logins=$("$root/bin/factory" runtime logins) ||
+    fail "$(printf '%s' "$logins" | jq -r '.violations[0].message // empty' 2>/dev/null) (this factory cannot use its models)"
+  printf '%s' "$logins" | jq -r '.data.warnings[] | "software-factory: " + .' >&2
+fi
 # None of Langfuse's own settings may reach Herdr's server and its lanes, wherever the caller got them.
 unset POSTGRES_PASSWORD CLICKHOUSE_PASSWORD MINIO_ROOT_PASSWORD REDIS_AUTH SALT ENCRYPTION_KEY NEXTAUTH_SECRET LANGFUSE_INIT_USER_PASSWORD LANGFUSE_INIT_PROJECT_ID LANGFUSE_INIT_PROJECT_NAME LANGFUSE_INIT_PROJECT_PUBLIC_KEY LANGFUSE_INIT_PROJECT_SECRET_KEY
 unset OTEL_EXPORTER_OTLP_TRACES_ENDPOINT OTEL_EXPORTER_OTLP_TRACES_HEADERS OTEL_EXPORTER_OTLP_TRACES_PROTOCOL OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT OTEL_LOGS_EXPORTER OTEL_METRICS_EXPORTER

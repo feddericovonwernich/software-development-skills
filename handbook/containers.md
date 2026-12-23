@@ -2,11 +2,12 @@
 
 Each factory can run in a container of its own, with its own Docker, home, network and Langfuse project, so several can work on different repositories without reaching each other. The design and its limits are in [ADR-042](../decisions/ADR-042-each-factory-runs-in-its-own-container-and-all-share-one-langfuse.md), which is still a proposal.
 
-**Not ready for unattended work yet.** `factory-sandbox` makes the containers and connects you to them. Signing the factory in to its models, GitHub access and backups are still done by hand, and the record says how each will work.
+**Not ready for unattended work yet.** `factory-sandbox` makes the containers, connects you to them and gives each factory its model logins. GitHub access and backups are still done by hand, and the record says how each will work.
 
 ## Before the first one
 
 - A Linux host on x86-64 with Docker, Compose, OpenSSH and [Sysbox](https://github.com/nestybox/sysbox) 0.7.2. With Docker 29.5 or later, Sysbox needs `"features": {"time-namespaces": false}` in `/etc/docker/daemon.json`.
+- OMP signed in to `openai-codex` on that host, Claude Code installed there, and a systemd user session, which keeps the model gateway running. `loginctl enable-linger` keeps it running after you log out.
 - Update every factory installed directly on that host. An older one that starts recreates the shared Langfuse without the containers' networks; running `software-factory-langfuse` from an updated installation or checkout restores them.
 - Run the commands from a checkout of this repository. `factory-sandbox` is never installed.
 
@@ -22,15 +23,32 @@ src/sandbox/factory-sandbox start sales
 src/sandbox/factory-sandbox delete sales            # for good, once you type its name
 ```
 
-The first `create` builds the image, which downloads about 1 GB: the harnesses, Herdr, Bun, `gh` and Docker at fixed versions, and the rest, such as Git and Python, from Ubuntu 24.04. `create` also starts this machine's Langfuse and gives the factory a project of its own in it. If that last step fails the factory stays, and `factory-sandbox telemetry sales` repeats it.
+The first `create` builds the image, which downloads about 1 GB: the harnesses, Herdr, Bun, `gh` and Docker at fixed versions, and the rest, such as Git and Python, from Ubuntu 24.04. `create` also starts this machine's Langfuse and gives the factory a project of its own in it. Then it gives the factory its [model logins](#model-logins), for which you approve a Claude Code token in the browser. If one of these last steps fails the factory stays, and `factory-sandbox telemetry sales` or `factory-sandbox login sales` repeats it.
 
 Work in `/factory/work` or in the home, `/factory/home`: only `/factory` survives a new container. Detach from Herdr as usual, and the factory goes on working. After `stop`, a crash or a reboot of the host, use `start`, then `start-software-factory --resume-run RUN_ID` in the project. Containers do not start by themselves with the host.
 
-`delete` removes the container, its network and its data: the clone with everything you have not pushed, the run records, the logins and the Docker data. Its traces stay in Langfuse, and you withdraw yourself the tokens you gave it.
+`delete` removes the container, its network and its data: the clone with everything you have not pushed, the run records, the logins and the Docker data. Its traces stay in Langfuse, and you withdraw its Claude Code token yourself.
 
 Nobody has to trust the project in Claude Code: in a container, each lane's launcher records that for the repository it starts in ([harnesses](harnesses.md#claude-code-lanes)). The project's own `.claude/settings.json`, with its hooks, therefore runs without a question, so put a factory only on repositories you trust with the tokens you give it.
 
 The memory and processor limits, and one of 16384 processes, cover the factory and the containers of its tests together. The proxies of your Docker configuration are not passed on, because they may hold a login.
+
+## Model logins
+
+```sh
+src/sandbox/factory-sandbox login sales             # both; or: login sales omp, login sales claude
+src/sandbox/factory-sandbox models sales            # allow the models its map names
+src/sandbox/factory-sandbox withdrawn               # after you withdrew old Claude Code tokens
+```
+
+- **OMP** uses this machine's own login, which never enters a container. `factory-sandbox` runs OMP's credential broker and model gateway on `127.0.0.1:3039` and `127.0.0.1:3038`, as services of your systemd session, and forwards the second into each factory over SSH. Each factory has a client of its own there, limited to a list of models.
+- **Claude Code** gets a token of its own per factory, good for a year. You approve it in the browser. It is stored only in the factory, and lanes can read it.
+
+The list of models starts as those of the map this checkout ships. When the project's map names others, `start-software-factory` stops and `models` shows them and asks you. It takes none away.
+
+`login` replaces a login that expired or may have leaked. It refuses while the factory has agents open, because they would go on with the old one; `stop` and `start` close them. Claude Code has no command to withdraw a token, so do that in the settings of your Claude account. `list` shows the ones that wait, with the date and time you approved them, until you confirm with `withdrawn`.
+
+After a reboot of the host, `start` also brings back the gateway and the forward. If OMP lanes stop answering, repeat `start` and see `journalctl --user -u software-factory-gateway`. All factories and the host spend the same subscriptions.
 
 ## Add the project's own tools
 

@@ -74,11 +74,6 @@ def start_factory(launcher, home, *args, cwd=None, env=None, without=(), damaged
         'curl': '#!/bin/sh\ncase "$*" in *"--noproxy * "*) printf \'{"data": [{"id": "%s"}]}\' "$LANGFUSE_PROJECT" ;; *) echo "{}" ;; esac\n',
         'flock': '#!/bin/sh\nexit 0\n',
         'openssl': '#!/bin/sh\nprintf "%s" 0123456789abcdef0123456789abcdef\n',
-        # Reads its input, as jq does (no SIGPIPE race), and answers the plain paths the launcher asks for.
-        'jq': '#!/bin/sh\nexec python3 -c \'import json, sys\nvalue = json.load(sys.stdin)\n'
-              'for key in sys.argv[1].replace("[0]", ".0").strip(".").split("."):\n'
-              '    value = value.get(key) if isinstance(value, dict) else value[0] if isinstance(value, list) and value else None\n'
-              'sys.stdout.write("" if value is None else str(value))\nsys.exit(value is None)\n\' "$2"\n',
         'herdr': f'''#!/bin/sh
 printf '%s\n' "$*" >> "{log}"
 env | sed -n 's/=inherited-secret$//p' >> "{home}/herdr.env"

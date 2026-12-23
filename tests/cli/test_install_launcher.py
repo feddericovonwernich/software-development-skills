@@ -52,6 +52,7 @@ class InstallLauncherTest(InstallFixture):
         docker = self.root / 'docker.log'
         self.assertIn('compose', docker.read_text())
         identity.write_text('0000000a/start\n')
+        self.logins(models={}, warnings=[])
         step = 'on the host, run factory-sandbox telemetry'
         # A copied volume holds the credentials of the original, and Langfuse accepts them.
         for missing, held, reason in (((), 'factory-0000000a', None), (('langfuse.env',), 'factory-0000000a', None),
@@ -72,6 +73,33 @@ class InstallLauncherTest(InstallFixture):
                 result, _ = start_factory(launcher, self.root, env=dict(LANGFUSE_PROJECT='factory-0000000a'), damaged=damaged)
                 self.assertIn(f'Invalid telemetry configuration: {step} with this container and --replace', result.stderr)
                 self.assertFalse('cHViOnNlYw' in result.stdout + result.stderr)  # a failure must not print what Bash did
+
+    def logins(self, **data):
+        """The answer of the CLI about the logins of a factory in a container; without data it refuses."""
+        cli = self.src('bin/factory')
+        real = cli.with_name('factory-real')
+        if not real.exists():
+            cli.rename(real)
+        answer = dict(ok=bool(data), violations=[] if data else [dict(message='use factory-sandbox login')], data=data)
+        cli.write_text(f"#!/bin/sh\nif [ \"$2\" = logins ]; then echo '{json.dumps(answer)}'; exit {0 if data else 1}; fi\n"
+                       'exec "$(dirname "$0")/factory-real" "$@"\n')
+        cli.chmod(0o755)
+
+    def test_a_factory_in_a_container_starts_no_lane_without_its_logins(self):
+        launcher = self.src('bin/start-software-factory')
+        identity = self.root / 'identity'
+        launcher.write_text(launcher.read_text().replace('/run/software-factory/identity', f'"{identity}"'))
+        self.logins()
+        self.assertEqual(self.launch()[0].returncode, 0)  # Outside a container nothing asks.
+        identity.write_text('0000000a/start\n')
+        result, calls = start_factory(launcher, self.root, env=dict(LANGFUSE_PROJECT='factory-0000000a'))
+        self.assertEqual((result.returncode, calls), (1, []))
+        self.assertIn('use factory-sandbox login', result.stderr)
+        self.logins(models={}, warnings=['the token is 340 days old'])
+        result, calls = start_factory(launcher, self.root, env=dict(LANGFUSE_PROJECT='factory-0000000a'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('software-factory: the token is 340 days old', result.stderr)
+        self.assertTrue([call for call in calls if call.startswith('workspace create')])
 
     def test_herdr_receives_none_of_langfuse_s_settings(self):
         secret = 'inherited-secret'

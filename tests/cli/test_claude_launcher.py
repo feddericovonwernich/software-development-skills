@@ -12,6 +12,7 @@ import unittest
 from support import ROOT
 
 SESSION = '11111111-2222-4333-8444-555555555555'
+TOKEN = 'sk-ant-oat01-' + 'A' * 60
 CLAUDE_MAP = {'factoryOrchestrator': {'harness': 'claude', 'model': 'claude-opus-5-5'},
               'ticketOrchestrator': {'harness': 'claude', 'model': 'claude-sonnet-5-5'},
               'architecture': 'openai-codex/gpt-6.1-terra',
@@ -113,6 +114,41 @@ class LauncherTest(unittest.TestCase):
         self.assertIn('cannot run on claude', done.stderr)
         self.assertEqual(done.stdout, '')
 
+    def token(self, text=f'{TOKEN}\n2026-12-22\n', mode=0o600):
+        path = self.tmp / '.config/software-factory/claude.token'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.unlink(missing_ok=True)
+        path.write_text(text)
+        path.chmod(mode)
+        return path
+
+    def test_claude_code_gets_the_token_of_the_factory_and_in_a_container_never_runs_without_one(self):
+        self.assertNotIn('CLAUDE_CODE_OAUTH_TOKEN', self.claude()[1])
+        path = self.token()
+        argv, environment = self.claude()
+        self.assertEqual(environment['CLAUDE_CODE_OAUTH_TOKEN'], TOKEN)
+        self.assertNotIn(TOKEN, ' '.join(argv))
+
+        def refused():
+            done = self.launch('software-factory-claude')
+            self.assertEqual((done.returncode, done.stdout), (1, ''))
+            self.assertIn('use factory-sandbox login', done.stderr)
+            self.assertFalse(TOKEN in done.stderr)
+
+        for text, mode in ((f'{TOKEN}\n', 0o644), ('', 0o600), ('another\n', 0o600)):
+            with self.subTest(text=text, mode=mode):
+                self.token(text, mode)
+                refused()
+        path.rename(path.with_name('moved'))
+        path.symlink_to(path.with_name('moved'))
+        refused()
+        path.unlink()
+        launcher, identity = self.src / 'bin/software-factory-claude', self.tmp / 'identity'
+        launcher.write_text(launcher.read_text().replace('/run/software-factory/identity', str(identity)))
+        self.claude()
+        identity.write_text(f'{SESSION}/{SESSION}\n')
+        refused()
+
     def test_only_in_a_container_does_the_launcher_trust_the_repository_of_the_lane(self):
         # ADR-042: nobody is there to answer Claude Code's question. On the owner's own machine it stays theirs.
         project, worktree, config = self.tmp / 'project', self.tmp / 'ticket', self.tmp / '.claude.json'
@@ -132,6 +168,7 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(start(worktree).returncode, 0)
         self.assertFalse(config.exists())
         identity.write_text(f'{SESSION}/{SESSION}\n')
+        self.token()
         config.write_text(json.dumps({'numStartups': 3, 'projects': {'/other': {'hasTrustDialogAccepted': False}}}))
         started = start(worktree)
         self.assertEqual(started.returncode, 0, started.stderr)

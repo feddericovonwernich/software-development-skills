@@ -1,4 +1,5 @@
 """Runtime routing for the native launcher and continuity watcher, and a Claude Code lane's harness files."""
+import datetime
 import os
 from pathlib import Path
 import re
@@ -40,6 +41,52 @@ def lane(args):
 def harnesses(args):
     """The harnesses the model map uses, so that startup requires only their programs."""
     return dict(harnesses=_lanes.harnesses())
+
+
+def models(args):
+    """The models the map names, by harness: what a factory in a container needs its host to allow (ADR-042)."""
+    return _lanes.models()
+
+
+def logins(args):
+    """Whether every harness of the map can answer in this container, before any lane starts (ADR-042). What its host has to
+    do is in each refusal: `factory-sandbox` gives the logins, and only it can."""
+    if not runtime.IDENTITY.exists():
+        raise Failure('runtime_identity', 'Outside a container of a factory, each harness uses the login of its own program')
+    named, warnings = _lanes.models(), []
+    if 'omp' in named:
+        foreign = [model for model in named['omp'] if not model.startswith(f'{runtime.GATEWAY_PROVIDER}/')]
+        if foreign:
+            raise Failure('model_login', f'In a container OMP runs only models of {runtime.GATEWAY_PROVIDER}. Change '
+                                         f'{", ".join(foreign)} in bin/factory-models.json')
+        try:
+            offered = runtime.gateway_models()
+        except OSError as exc:
+            raise Failure('model_login', "The host's model gateway does not answer. On the host, use `factory-sandbox start` "
+                                         'with the name of this factory') from exc
+        if offered is None:
+            raise Failure('model_login', "The host's model gateway does not know this factory. On the host, use "
+                                         '`factory-sandbox login` with its name')
+        if not offered:
+            raise Failure('model_login', 'The host has no working OMP login for this factory. On the host, use '
+                                         f'`omp auth-broker login {runtime.GATEWAY_PROVIDER}`')
+        missing = sorted(set(named['omp']) - offered)
+        if missing:
+            raise Failure('model_login', f'This factory may not use {", ".join(missing)}. On the host, use '
+                                         '`factory-sandbox models` with its name')
+    if 'claude' in named:
+        held = runtime.claude_token()
+        answer = runtime.claude_accepts(held[0], named['claude'][0]) if held else False
+        if answer is False:
+            raise Failure('model_login', f'Claude Code {"refuses the token of" if held else "has no token for"} this factory. On '
+                                         'the host, use `factory-sandbox login` with its name')
+        if answer is not True:
+            warnings.append(f'Claude Code did not confirm its login: {answer}')
+        age = (datetime.date.today() - held[1]).days
+        if age > 335:
+            warnings.append(f'The Claude Code token of this factory is {age} days old and lasts a year. On the host, use '
+                            '`factory-sandbox login` with its name')
+    return dict(models=named, warnings=warnings)
 
 
 def coordinator(args):
@@ -129,6 +176,10 @@ def register(parser):
     action.set_defaults(handler=lane)
     action = actions.add_parser('harnesses')
     action.set_defaults(handler=harnesses)
+    action = actions.add_parser('models', help='the exact models the model map names, by harness')
+    action.set_defaults(handler=models)
+    action = actions.add_parser('logins', help="in a factory's container, check that every harness of the map can answer")
+    action.set_defaults(handler=logins)
     action = actions.add_parser('coordinator', help="the coordinator's Herdr name and workspace label")
     action.set_defaults(handler=coordinator)
     action = actions.add_parser('process', help='the identity of a running process of this PID namespace')

@@ -86,8 +86,11 @@ class FactorySandboxTest(unittest.TestCase):
             path.chmod(0o755)
         (self.root / 'src/sandbox').mkdir()
         (self.root / 'state/software-factory').mkdir(parents=True)
-        program = Path(shutil.copy(ROOT / 'src/sandbox/factory-sandbox', self.root / 'src/sandbox'))
-        program.write_text(program.read_text().replace('ATTEMPTS = 120', 'ATTEMPTS = 1'))
+        shutil.copy(ROOT / 'src/sandbox/factory-sandbox', self.root / 'src/sandbox')
+        shutil.copytree(ROOT / 'src/sandbox/sandboxlib', self.root / 'src/sandbox/sandboxlib',
+                        ignore=shutil.ignore_patterns('__pycache__'))
+        host = self.root / 'src/sandbox/sandboxlib/host.py'
+        host.write_text(host.read_text().replace('ATTEMPTS = 120', 'ATTEMPTS = 1'))
         self.file = self.root / 'volume/home/.local/state/software-factory/telemetry.env'
 
     def telemetry(self, *options, fails=None, held=None, mode=0o600, **changes):
@@ -156,7 +159,7 @@ class FactorySandboxTest(unittest.TestCase):
         self.assertEqual((list(outside.iterdir()), outside.stat().st_mode & 0o777), ([], 0o755))
 
     def test_no_keys_are_issued_that_the_factory_could_not_use(self):
-        self.assertEqual(self.telemetry(unreachable=True, fails='does not answer inside the container'), [[]])
+        self.assertEqual(self.telemetry(unreachable=True, fails='nothing answers inside the container'), [[]])
 
     def test_nothing_is_written_when_langfuse_issues_no_keys(self):
         self.telemetry('--replace', held=HELD, broken=True, fails='software-factory-langfuse issue failed')
