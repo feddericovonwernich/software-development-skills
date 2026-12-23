@@ -29,8 +29,11 @@ if args[0] == 'compose' and 'version' not in args:
     if 'up' in args or 'run' in args:
         if not (state.get('broken') and 'run' in args):
             state['pending'][values['LANGFUSE_INIT_PROJECT_PUBLIC_KEY']] = [project, state.get('delay', 0)]
+        if 'run' in args and state.get('occupied'):
+            sys.exit('the name is already in use')
         if 'run' in args:
             state['once'] = not state.get('broken')
+            state['holds'] = 'once-id'
             state['database'] = values['POSTGRES_PASSWORD']
             state['issued'] = ' '.join(values[f'LANGFUSE_INIT_PROJECT_{{kind}}_KEY'] for kind in ('PUBLIC', 'SECRET'))
     elif 'psql' in args:
@@ -51,7 +54,10 @@ elif args[:2] == ['network', 'connect']:
 elif args[0] == 'logs':
     out = 'initialization failed with ' + state['issued'] + ' at ' + state['database']
 elif args[0] == 'ps':
-    out = state.get('stuck', '') if state.get('issued') else ''
+    ours = 'label=com.docker.compose.oneoff=True' in args
+    out = state.get('holds', '') if ours else state.get('occupied', '')
+elif args[:2] == ['rm', '--force'] and not state.get('stuck'):
+    state['holds'] = ''
 elif args[0] == 'inspect' and args[-1] == 'web':
     out = ' '.join(state['attached'])
 elif args[0] == 'inspect':
@@ -176,11 +182,17 @@ class LangfuseTest(unittest.TestCase):
         self.assertIn('did not confirm the keys of project factory-x', done.stderr)
         # The one-off container held them in its configuration.
         self.assertEqual([call for call in self.docker()['calls'] if call[0] in ('compose', 'rm')][-1],
-                         ['rm', '--force', 'software-factory-langfuse-issue'])
+                         ['rm', '--force', 'once-id'])
+        self.assertEqual(self.docker()['holds'], '')
 
     def test_no_keys_are_given_out_while_a_container_still_holds_them(self):
-        self.docker(stuck='the-container')
+        self.docker(stuck=True)
         self.assertEqual(self.run_program('issue', 'factory-x', 'Factory X', fails='docker rm --force software-factory-langfuse-issue'), '')
+
+    def test_a_container_of_somebody_else_with_the_name_stays(self):
+        self.docker(occupied='theirs')
+        self.assertEqual(self.run_program('issue', 'factory-x', 'Factory X', fails='the name is already in use'), '')
+        self.assertFalse([call for call in self.docker()['calls'] if call[0] == 'rm'])
 
     def test_the_caller_s_environment_names_no_project(self):
         self.run_program(LANGFUSE_INIT_PROJECT_ID='other', LANGFUSE_INIT_PROJECT_PUBLIC_KEY='pk-lf-other')

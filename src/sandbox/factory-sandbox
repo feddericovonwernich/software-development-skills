@@ -97,17 +97,29 @@ class Refused(Exception):
     pass
 
 
+class Interrupted(Exception):
+    pass
+
+
 def interrupted(number, frame):
-    raise Refused('interrupted')
+    raise Interrupted('interrupted')
 
 
 def run(*command, input=None, errors='strict'):
     """What a command prints, line endings included. Its own diagnostics go to this program's."""
     data = input.encode() if isinstance(input, str) else input
-    done = subprocess.run([str(part) for part in command], stdout=subprocess.PIPE, input=data)
-    if done.returncode:
+    with subprocess.Popen([str(part) for part in command], stdout=subprocess.PIPE,
+                          stdin=None if data is None else subprocess.PIPE) as child:
+        try:
+            printed, _ = child.communicate(data)
+        except Interrupted:
+            # Let it clean up: while it issues keys, software-factory-langfuse has a container that holds them.
+            child.terminate()
+            child.communicate()
+            raise
+    if child.returncode:
         raise Refused(f'{Path(str(command[0])).name} {command[1] if len(command) > 1 else ""} failed; see its error above')
-    return done.stdout.decode(errors=errors)
+    return printed.decode(errors=errors)
 
 
 def in_factory(container, script, **options):
@@ -296,11 +308,12 @@ def discard(label):
 
     for listed, remove in ((('ps', '--all'), lambda found: run('docker', 'rm', '--force', found)),
                            (('network', 'ls'), network), (('volume', 'ls'), lambda found: run('docker', 'volume', 'rm', found))):
-        for found in run('docker', *listed, '--quiet', '--filter', f'label={label}').split():
-            try:
+        try:
+            for found in run('docker', *listed, '--quiet', '--filter', f'label={label}').split():
                 remove(found)
-            except Refused as reason:
-                print(f'factory-sandbox: {found} of the failed attempt remains: {reason}', file=sys.stderr)
+        except Refused as reason:
+            print(f'factory-sandbox: see `docker {" ".join(listed)} --filter label={label}` for what remains of the attempt: '
+                  f'{reason}', file=sys.stderr)
 
 
 def create(name, own_image, memory, cpus):
@@ -338,7 +351,7 @@ def create(name, own_image, memory, cpus):
             raise
     try:
         telemetry(name)
-    except Refused as reason:
+    except (Refused, Interrupted) as reason:
         raise Refused(f'{name} runs, but without Langfuse: {reason}. Then use `factory-sandbox telemetry {name}`') from None
     return f'{name} runs. Open it with `factory-sandbox attach {name}`'
 
@@ -365,7 +378,7 @@ def attach(name, command):
     command = command[1:] if command[:1] == ['--'] else command  # Python's versions differ in who removes it.
     key = ssh_key()
     known = key.with_name(f'sandbox-host-{name}')
-    in_factory(found['Id'], AUTHORIZE, input=key.with_name(key.name + '.pub').read_bytes())
+    in_factory(found['Id'], AUTHORIZE, input=run('ssh-keygen', '-y', '-f', key))
     host_key = run('docker', 'exec', found['Id'], 'cat', '/factory/ssh/ssh_host_ed25519_key.pub').split()[:2]
     fresh = known.with_name(f'{known.name}.{os.getpid()}')
     fresh.write_text(f'{name} {" ".join(host_key)}\n')
@@ -405,13 +418,14 @@ def main():
     command.add_argument('--replace', action='store_true', help='replace the credentials the factory already has')
     args = parser.parse_args()
     for number in INTERRUPTIONS:
-        signal.signal(number, interrupted)
+        if signal.getsignal(number) != signal.SIG_IGN:  # As under nohup.
+            signal.signal(number, interrupted)
     does = {'create': lambda: create(args.name, args.image, args.memory, args.cpus), 'start': lambda: start(args.name),
             'stop': lambda: stop(args.name), 'attach': lambda: attach(args.name, args.command), 'list': listing, 'image': image,
             'telemetry': lambda: telemetry(args.name, args.replace)}
     try:
         print(does[args.action]())
-    except (Refused, FileNotFoundError) as reason:
+    except (Refused, Interrupted, FileNotFoundError) as reason:
         sys.exit(f'factory-sandbox: {reason}')
 
 

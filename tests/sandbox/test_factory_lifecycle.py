@@ -37,7 +37,7 @@ def save():
     fresh = path.with_name('docker.json.new')
     fresh.write_text(json.dumps(state))
     fresh.replace(path)
-if args[0] in state.get('fails', []) or ' '.join(args[:2]) in state.get('fails', []):
+if args[0] in state.get('fails', []) or {{' '.join(args[:2]), ' '.join(args[:3])}} & set(state.get('fails', [])):
     save()
     sys.exit('refused by the test')
 if args[0] == 'info':
@@ -107,8 +107,16 @@ save()
 '''
 ISSUED = runpy.run_path(str(PROGRAM))['CONFIGURATION'].pattern.replace('([A-Za-z0-9+/=]+)', 'a2V5cw==')
 LANGFUSE = f'''#!{sys.executable}
-import sys
+import json, os, pathlib, signal, sys
+state = pathlib.Path(__file__).parents[2] / 'docker.json'
+def clean(*_):
+    state.with_name('cleaned').touch()
+    sys.exit(1)
 if sys.argv[1:2] == ['issue']:
+    if 'interrupts-issue' in json.loads(state.read_text()):
+        signal.signal(signal.SIGTERM, clean)
+        os.kill(os.getppid(), signal.SIGTERM)
+        signal.pause()
     print({ISSUED!r}, end='')
 '''
 
@@ -197,10 +205,13 @@ class FactoryLifecycleTest(unittest.TestCase):
                 self.assertEqual({kind: self.docker()[kind] for kind in before}, before)
 
     def test_what_cannot_be_removed_is_named_and_the_rest_goes(self):
-        self.docker(ready=False, fails=['network rm'])
-        self.sandbox('create', 'two', fails='two did not start: factory-start: no luck')
-        state = self.docker()
-        self.assertEqual((state['container'], list(state['network']), state['volume']), ({}, ['two'], {}))
+        for broken in ('network rm', 'network ls --quiet'):
+            with self.subTest(broken):
+                self.docker(ready=False, fails=[broken], network={})
+                self.sandbox('create', 'two', fails='two did not start: factory-start: no luck')
+                self.sandbox('create', 'three', fails='docker network ls --filter label=software-factory.factory=')
+                state = self.docker()
+                self.assertEqual((state['container'], sorted(state['network']), state['volume']), ({}, ['three', 'two'], {}))
 
     def test_an_interrupted_attempt_leaves_nothing(self):
         for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
@@ -220,6 +231,18 @@ class FactoryLifecycleTest(unittest.TestCase):
         (self.root / 'src/bin/software-factory-langfuse').write_text('#!/bin/sh\nexit 1\n')
         self.sandbox('create', 'one', fails='factory-sandbox telemetry one')
         self.assertIn('one', self.docker()['container'])
+
+    def test_an_interruption_while_keys_are_issued_lets_langfuses_program_clean_up(self):
+        self.docker(**{'interrupts-issue': True})
+        self.sandbox('create', 'one', fails='without Langfuse: interrupted')
+        self.assertTrue((self.root / 'cleaned').exists())
+        self.assertIn('one', self.docker()['container'])
+
+    def test_an_interruption_the_caller_ignores_stays_ignored(self):
+        self.docker(interrupts=signal.SIGHUP)
+        done = subprocess.run(['sh', '-c', 'trap "" HUP; exec "$0" create one', self.program], env=self.environment,
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual((done.returncode, done.stderr), (0, ''))
 
     def test_names_that_exist_or_would_mislead_are_refused_before_anything_is_made(self):
         self.docker(volume={'old-docker': dict(label='')}, network={'net': dict(label='', joined=[])})
