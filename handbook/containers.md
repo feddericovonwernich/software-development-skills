@@ -25,7 +25,7 @@ src/sandbox/factory-sandbox delete sales            # for good, once you type it
 
 The first `create` builds the image, which downloads about 1 GB: the harnesses, Herdr, Bun, `gh` and Docker at fixed versions, and the rest, such as Git and Python, from Ubuntu 24.04. `create` also starts this machine's Langfuse and gives the factory a project of its own in it. Then it gives the factory its [model logins](#model-logins), for which you approve a Claude Code token in the browser. If one of these last steps fails the factory stays, and `factory-sandbox telemetry sales` or `factory-sandbox login sales` repeats it.
 
-Clone the project into a folder of `/factory/work` or of the home, `/factory/home`: only `/factory` survives a new container. Detach from Herdr as usual, and the factory goes on working. After `stop`, a crash or a reboot of the host, use `start`, then `start-software-factory --resume-run RUN_ID` in the project. Containers do not start by themselves with the host.
+Set the name and email of the factory's commits, with `git config --global user.name` and `user.email`, in the factory. Clone the project into a folder of `/factory/work` or of the home, `/factory/home`: only `/factory` survives a new container. Detach from Herdr as usual, and the factory goes on working. After `stop`, a crash or a reboot of the host, use `start`, then `start-software-factory --resume-run RUN_ID` in the project. Containers do not start by themselves with the host.
 
 `delete` removes the container, its network and its data: the clone with everything you have not pushed, the run records, the logins and the Docker data. Its traces stay in Langfuse, and you withdraw its Claude Code token yourself.
 
