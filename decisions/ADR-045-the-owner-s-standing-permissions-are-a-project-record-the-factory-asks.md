@@ -87,7 +87,7 @@ Later aggregates compose that answer unchanged with facts they own:
 - **A missing fact,** as opposed to a missing permission, is not something the owner can grant: `next` says that the owner merges on GitHub. This also holds for a delivery that another factory run accepted.
 - **Interruption.** Each command first observes the remote, so a repeat reports the pushed commit, the pull request or the merge as done. An unconfirmed merge is reported as uncertain and not repeated.
 
-**The pull request comes before `Done` when it can.** After `Done` nothing can reopen the ticket, and this ADR adds no such transition. So the development-log entry always goes in the commit that gets the final review, and when push and pull request are allowed, the ticket owner publishes that commit and looks at its checks while its gates can still correct it.
+**The pull request comes before `Done` when it can.** After `Done` nothing can reopen the ticket, and this ADR adds no such transition. So the development-log entry is always part of the final reviewed candidate, whether that is a commit or a snapshot. When commit, push and pull request are allowed, the ticket owner publishes a commit that holds exactly that content and looks at its checks while its gates can still correct it.
 
 - A failure of the change is a failed verification: it is corrected and reviewed again before `Done`.
 - No permission, no CI, a check that does not start or an unavailable GitHub does not hold `Done`. The ticket closes on its own evidence, as today, publication is reported apart, and only the merge waits.
