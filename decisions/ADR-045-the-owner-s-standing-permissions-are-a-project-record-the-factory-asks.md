@@ -106,7 +106,7 @@ An update changes nothing in the vault. A project without the record is `unrecor
 ## Options not taken
 
 - **Permissions as prose** (what AL and ACS did): nothing can check it.
-- **Only the versioned file, with a digest:** a digest shows an edit, not that the owner answered, and restoring an old version undoes a withdrawal. This was the first draft; both reviewers refused it.
+- **Only the versioned file, with a digest:** a digest shows an edit, not that the owner answered, and restoring an old version undoes a withdrawal. This was the first draft.
 - **Only the ledger:** the project would not show what its owner allowed, and another clone would start from nothing.
 - **A signature:** lanes of the same user could read its key.
 - **An addendum to the resumed dispatch** (#147): it solves one resume, and withdrawing it would need another record.
