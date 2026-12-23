@@ -84,7 +84,7 @@ def planning_problems(changes):
     """Why a planning pull request is the owner's to merge.
 
     changes lists each path that differs from the base (`final`) or that an outgoing commit touches: `path`, `kind`
-    (planning_kind's answer), `removed`, `confirmed` for an intake Confirmed before or after, and `settled`, whether
+    (planning_kind's answer), `removed`, `confirmed` for an intake Confirmed before or after, in whatever folder, and `settled`, whether
     `project.md` differs in the counters only. A note that the branch itself added and removed again is gone, not removed.
     """
     found = {}

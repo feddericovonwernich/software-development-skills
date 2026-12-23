@@ -36,6 +36,8 @@ class QuestionFixture(unittest.TestCase):
                     'factory_run': str(self.factory), 'record': paths['record'], 'outcome': paths['outcome']}
         if draft:  # ADR-044: the factory names the replacement owner and its assignment.
             del identity['assignment'], identity['orchestrator']
+        else:
+            identity.update(getattr(self, 'provenance', {}))  # What the ticket's own dispatches name besides their identity.
         path = self.planning / 'draft.md' if draft else Path(paths['dispatch'])
         path.write_text('---\n' + yaml.safe_dump(identity) + '---\nDeliver AC1.\n')
         return path

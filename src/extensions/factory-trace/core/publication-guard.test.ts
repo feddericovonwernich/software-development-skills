@@ -30,14 +30,18 @@ test('no lane merges, rewrites a pushed branch or changes its protection with a 
     const reason = shell(lane);
     for (const command of ['gh pr merge 4 --squash', 'gh -R a/b pr merge', 'cd app && gh pr merge 4 --admin', 'GH_TOKEN=x gh pr merge 4',
       'gh api -X PUT repos/a/b/pulls/4/merge', 'gh api repos/a/b/merges -f base=main -f head=x', 'bash -c "gh pr merge 4"',
-      "gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'", '/usr/bin/gh pr merge 4', 'echo $(gh pr merge 4)']) {
+      "gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'", '/usr/bin/gh pr merge 4', 'echo $(gh pr merge 4)',
+      'echo "$(gh pr merge 4)"', 'echo "`gh pr merge 4`"', 'if gh pr merge 4; then echo done; fi', 'while ! gh pr merge 4; do sleep 1; done',
+      'gh api -X PUT repos/{owner}/{repo}/pulls/4/merge', 'gh pr -R a/b merge 4', "# don't wait\ngh pr merge 4",
+      "cat > body.md <<'EOF'\ntext\nEOF\ngh pr merge 4"]) {
       expect([command, reason(command)]).toEqual([command, expect.stringContaining('factory publish merge')]);
     }
     for (const command of ['git push --force', 'git push -f origin work', 'git push -uf origin work', 'git push --force-with-lease=work origin work',
-      'git -C app push origin +work', 'git push --mirror', 'timeout 60 git push -f', 'env A=1 git push -f']) {
+      'git -C app push origin +work', 'git push --mirror', 'timeout 60 git push -f', 'timeout -k 5 60 git push -f', 'env A=1 git push -f']) {
       expect([command, reason(command)]).toEqual([command, expect.stringContaining('never rewrites')]);
     }
-    for (const command of ['gh api -X DELETE repos/a/b/branches/main/protection', 'gh api --method=PUT repos/a/b/rulesets/3 --input x.json']) {
+    for (const command of ['gh api -X DELETE repos/a/b/branches/main/protection', 'gh api --method=PUT repos/a/b/rulesets/3 --input x.json',
+      'gh api -X PUT repos/{owner}/{repo}/branches/main/protection --input x.json']) {
       expect([command, reason(command)]).toEqual([command, expect.stringContaining("owner's to change")]);
     }
   }
@@ -51,7 +55,8 @@ test('a dispatched ticket publishes through the command, and the coordinator and
   }
   process.env.SOFTWARE_FACTORY_DELIVERY_RECORD = '/app/.sdlc/orchestrations/run/layout.json';
   for (const lane of lanes) {
-    expect(shell(lane)('git push origin work')).toBeUndefined();
+    // A worker's launch names no delivery record, so its lane alone decides: no worker publishes.
+    expect(shell(lane)('git push origin work') !== undefined).toBe(lane === 'worker');
     expect(shell(lane)('git push -f origin work')).toContain('never rewrites');
   }
 });
@@ -61,7 +66,9 @@ test('reading, and text that only mentions a command, pass', () => {
     const reason = shell(lane);
     for (const command of ['git status', 'git commit -m "git push --force; gh pr merge 4"', "grep -rn 'gh pr merge' docs", 'gh pr view 4 --json state',
       'gh pr checks 4', 'gh api repos/a/b/pulls/4/merge', 'gh api repos/a/b/branches/main/protection', 'gh api repos/a/b/rulesets', 'git fetch origin && git log',
-      'echo git push', 'git stash list', '.software-factory/bin/factory publish merge demo --check', 'git log --grep=push', '']) {
+      'echo git push', 'git stash list', 'git push --dry-run origin work', 'gh pr merge --help', '# git push',
+      'gh api repos/a/b/pulls/4/merge -X HEAD', "cat > body.md <<'EOF'\ngit push --force\ngh pr merge 4\nEOF",
+      'cat <<-EOF | tee x\n\tgh pr merge 4\n\tEOF\ngit status', "git commit -F - <<EOF\nThe owner's text\ngit push\nEOF", 'cat <<< "gh pr merge 4"', '.software-factory/bin/factory publish merge demo --check', 'git log --grep=push', '']) {
       expect([command, reason(command)]).toEqual([command, undefined]);
     }
   }

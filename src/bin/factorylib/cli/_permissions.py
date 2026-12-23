@@ -1,4 +1,5 @@
 """The owner's standing permissions: the ledger and record behind every `permission check` (ADR-045)."""
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -10,7 +11,7 @@ from .. import runtime
 from ..core import Failure, component
 from ..planning import (
     field, narrowed_record, parse_permission_event, permission_answer, permission_state, permissions_view, read_note,
-    record_standing, record_write, source_intake_id, start_answer,
+    record_standing, record_write, source_intake_id, start_answer, without_ticket_grant,
 )
 from .project import project_dir
 
@@ -125,7 +126,8 @@ def answer(root, slug, action, *, ticket=None, run=None):
     if action == 'next-ticket' and ticket and found['answer'] == 'allowed':
         grant = state['tickets'].get(ticket, dict(grants={}))['grants'].get(action) or {}
         seen = source_intake(root, slug, ticket)
-        found = start_answer(found, (grant.get('intake') or {}).get('sha256'),
+        project = permission_answer(action, without_ticket_grant(state, ticket, action), *views, ticket=ticket, run=run)
+        found = start_answer(found, project, (grant.get('intake') or {}).get('sha256'),
                              dict(seen, on_base=lambda: on_planning_base(root, seen['path'])))
     return found
 
@@ -171,6 +173,18 @@ def project_of(opened):
     if planning is None:
         raise Failure('invalid_ticket', 'The planning checkout has no note for this ticket')
     return Path(planning['path']).parent.parent.name
+
+
+@contextmanager
+def fence(root, slug, ask):
+    """Hold the ledger while one request leaves, after asking again: a withdrawal counts before the request or waits for it."""
+    from .round import locked
+    folder = directory(Path(root), slug)
+    if folder is None or not folder.is_dir():
+        yield require(ask())  # Nothing was ever granted here, so this refuses.
+        return
+    with locked(folder):
+        yield require(ask())
 
 
 def require(found):

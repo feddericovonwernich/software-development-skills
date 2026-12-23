@@ -57,7 +57,20 @@ def open_pull_request(root, where, *, branch, base, title, body):
             '-f', f'title={title}', '-f', f'head={branch}', '-f', f'base={base}', '-f', f'body={body}')
 
 
+def edit_pull_request(root, where, number, body):
+    _change(root, 'gh', 'api', '--hostname', where['host'], '--method', 'PATCH', f"repos/{where['name']}/pulls/{number}",
+            '-f', f'body={body}')
+
+
 def merge_pull_request(root, where, number, commit, method):
-    """Ask GitHub to merge this commit now. It neither waits, queues nor overrides a rule; GitHub refuses another head."""
-    _change(root, 'gh', 'api', '--hostname', where['host'], '--method', 'PUT', f"repos/{where['name']}/pulls/{number}/merge",
-            '-f', f'sha={commit}', '-f', f'merge_method={method}')
+    """Ask GitHub to merge this commit now. It neither waits, queues nor overrides a rule; GitHub refuses another head.
+
+    Only GitHub's own answer that it will not is a `request_refused`. A lost connection or a server error proves nothing.
+    """
+    try:
+        _change(root, 'gh', 'api', '--hostname', where['host'], '--method', 'PUT', f"repos/{where['name']}/pulls/{number}/merge",
+                '-f', f'sha={commit}', '-f', f'merge_method={method}')
+    except Failure as exc:
+        if re.search(r'\(HTTP 4(?!08|29)\d\d\)', str(exc)):
+            raise Failure('request_refused', str(exc)) from exc
+        raise

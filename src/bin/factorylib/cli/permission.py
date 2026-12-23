@@ -7,6 +7,7 @@ import secrets
 from . import _approval, _durable, _permissions, _runtime
 from .._layout import layout
 from ..core import Failure, component, result
+from ..delivery.assignment import TICKET_ORCHESTRATOR, WORKER
 from ..planning import (
     APPROVE_PERMISSIONS, PERMISSIONS_FIELD, applied_grant, form_facts, grant_event, kept_permissions, merge_checks,
     parse_permission_request, permission_names, permission_state, permissions_record, permissions_view,
@@ -35,7 +36,9 @@ def _form(state, data, key):
 
 def _observed(root, slug, owner, events, tickets):
     """What a request binds, and must still hold when the owner's answer is applied."""
+    views = [permissions_view(text) for text in (_permissions.committed(root, slug), _permissions.on_disk(root, slug))]
     return dict(slug=slug, run=owner['run'], ledger=len(events), before=None if tickets else _permissions.on_disk(root, slug),
+                views=views if tickets else None,
                 branch=None if tickets else planning_branch(root),
                 session=str(_approval.session(_runtime.snapshot(), owner, Path(root))))
 
@@ -175,6 +178,9 @@ def check(args):
         found = _permissions.pinned(layout('open', str(Path(args.target).absolute())), args.action)
     else:
         import os
+        if os.environ.get('SOFTWARE_FACTORY_COMPONENT') in (TICKET_ORCHESTRATOR, WORKER):
+            # Its checkout is a delivery's, whose copy of the record is not the project's, and its ticket can have limits.
+            raise Failure('permission_target', "A ticket's lane names its delivery record instead of the project")
         found = _permissions.answer(args.root, args.target, args.action, ticket=args.ticket and component(args.ticket),
                                     run=os.environ.get('SOFTWARE_FACTORY_RUN_ID') or None)
     return result(found)

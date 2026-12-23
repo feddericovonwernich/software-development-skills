@@ -12,7 +12,8 @@ PERMISSIONS = {
     'commit': 'commit reviewed work on its own branches',
     'push': 'push its own branches',
     'pull-request': 'open pull requests from its own branches',
-    'merge': 'merge its own pull request when the reviews are approved and the checks below are green',
+    'merge': 'merge the pull request of a ticket whose reviews are approved, and one with only planning content, which nobody '
+             'else reviews, once the checks below are green',
     'next-ticket': 'start the next eligible ticket',
 }
 # What stays the owner's whatever any record says.
@@ -205,14 +206,19 @@ def require_fresh_request(request, observed):
 
 
 def form_facts(state, request):
-    """What the owner reads before approving: the state the grant would leave, as (heading, lines) pairs."""
+    """What the owner reads before approving: what `permission_answer` will say after the grant, as (heading, lines) pairs.
+
+    request['views'] is how the project's record stood, committed and on disk, for a grant to tickets; a grant to the project
+    writes that record itself.
+    """
     tickets, names = request['tickets'], request['permissions']
     after = _after(state, dict(request, kind='grant', request=''))
+    views = request.get('views') or (None, None) if tickets else [dict(approval='', permissions=names, checks=request['checks'])] * 2
     facts = []
     for ticket in tickets or [None]:
         row = after['tickets'].get(ticket, dict(grants={}, limits=[]))
-        allowed = [name for name in PERMISSIONS if name not in row['limits']
-                   and (name in row['grants'] or name in after['project']['permissions'])]
+        allowed = [name for name in PERMISSIONS
+                   if permission_answer(name, after, *views, ticket=ticket, run=request['run'])['answer'] == 'allowed']
         lines = [f'Without asking: {name} ({PERMISSIONS[name]})' for name in allowed]
         asked = [name for name in PERMISSIONS if name not in allowed]
         if asked:
@@ -301,15 +307,28 @@ def permission_answer(action, state, committed, current, *, ticket=None, run=Non
     return report('ask', None, reasons.get(standing, 'The owner has not allowed it, or took it back'), ask)
 
 
-def start_answer(found, granted, intake):
+def without_ticket_grant(state, ticket, action):
+    """The same state without this ticket's own grant of the action: what the project's permission alone answers."""
+    row = state['tickets'].get(ticket)
+    if row is None:
+        return state
+    grants = {name: grant for name, grant in row['grants'].items() if name != action}
+    return dict(state, tickets={**state['tickets'], ticket: dict(row, grants=grants)})
+
+
+def start_answer(found, project, granted, intake):
     """The answer for starting a ticket, once its source intake is one the owner has seen (ADR-045).
 
-    granted is the digest of the intake the owner's ticket form named, or None. intake is its `id` and its `sha256` in the
-    planning checkout, with `on_base()`, whether the planning base holds the same bytes.
+    A ticket's own grant holds only for the text its form named, whose digest is granted. project is the answer without that
+    grant: the project's permission counts for the text that the planning base holds. intake is its `id` and its `sha256` in
+    the planning checkout, with `on_base()`, whether the base holds the same bytes.
     """
-    if found['answer'] != 'allowed' or found['scope'] == 'ticket' and granted == intake['sha256'] or intake['on_base']():
+    own = found['scope'] == 'ticket'
+    if found['answer'] != 'allowed' or own and granted == intake['sha256']:
         return found
-    reason = (f"The intake {intake['id']} changed since the owner approved this ticket" if found['scope'] == 'ticket' else
+    if project['answer'] == 'allowed' and intake['on_base']():
+        return project
+    reason = (f"The intake {intake['id']} is not the text the owner approved for this ticket" if own else
               f"The owner has not seen this text of the intake {intake['id']}: it is not on the planning base")
     return dict(found, answer='ask', reason=reason, next='The owner merges the pull request that carries the intake, or approves '
                 'this ticket with `factory permission request SLUG --ticket ID --grant next-ticket`, which names the text')

@@ -50,8 +50,11 @@ def adr_gaps(body):
             text = text.replace(sentence, '')
         if not meaningful(text.strip()):
             gaps.append(f'a {name} of its own')
-    if not _labelled(_heading(body, 'Alternatives'), 'why not'):
-        gaps.append('an alternative with "Why not chosen:"')
+    alternatives = _heading(body, 'Alternatives')
+    if not _labelled(alternatives, 'alternative|option') and not re.search(r'(?m)^#{2,6}[ \t]+\S', alternatives):
+        gaps.append('a named "Alternative:"')
+    if not _labelled(alternatives, 'why not'):
+        gaps.append('its "Why not chosen:"')
     if not _labelled(_heading(body, 'Consequences'), 'negative|trade-?offs?|costs?'):
         gaps.append('a consequence under "Negative/tradeoff:"')
     return gaps

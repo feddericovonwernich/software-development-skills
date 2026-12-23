@@ -67,8 +67,9 @@ class PublicationDecisionTest(unittest.TestCase):
         self.assertEqual(codes(['CI/test'], [GREEN], [dict(name='CI', status='completed', conclusion='cancelled')]), ['check_not_green'])
 
     def test_the_head_is_the_reviewed_change_whole_and_alone(self):
-        def codes(expected, actual, base, reviewed=(), exempt=()):
+        def codes(expected, actual, base, reviewed=(), exempt=(), before=None):
             found = ticket.content_problems(expected=dict(f=expected), reviewed=reviewed, actual=dict(f=actual), base=dict(f=base),
+                                            before=dict(f=before or base[0]),
                                             exempt=lambda path: path in exempt)
             return [item['message'] for item in found]
         self.assertEqual(codes(A, A, (None, None), 'f'), [])
@@ -81,7 +82,31 @@ class PublicationDecisionTest(unittest.TestCase):
                 (A, A, (None, None), '', 'changes without review')):  # What lies below the baseline nobody reviewed either.
             self.assertEqual(codes(expected, actual, base, reviewed), [f'The head {message} f'])
             self.assertEqual(codes(expected, actual, base, reviewed, exempt='f'), [])
+        below = [f'The head changes f below the reviewed baseline too']
+        self.assertEqual(codes(A, A, (None, None), 'f', before=B), below)  # The reviewers saw only what turned B into A.
+        self.assertEqual(codes(A, A, (None, None), 'f', before=B, exempt='f'), [])
+        self.assertEqual(codes(A, A, (B, None), 'f', before=B), [])
+        self.assertEqual(codes(A, A, (None, A), 'f', before=B), [])  # The base has the result already.
         self.assertEqual(codes(A, B, (A, B), ''), [])  # The base already has it, whichever commit brought it.
+
+    def test_a_pull_request_moved_meanwhile_is_no_longer_this_one(self):
+        pull = dict(number=1, state='open', merged=False, draft=False, head='h', repository='a/b', head_repository='a/b', branch='work',
+                    base='main', mergeable='clean', changes_requested=[])
+
+        def codes(**change):
+            return [item['code'] for item in ticket.pull_problems(dict(pull, **change), 'h', 'a/b', 'work', 'main')]
+        self.assertEqual(codes(), [])
+        for change in (dict(base='dev'), dict(head_repository='fork/b'), dict(repository='x/y'), dict(branch='other')):
+            self.assertEqual(codes(**change), ['destination_differs'])
+
+    def test_the_list_of_decisions_is_replaced_in_place(self):
+        body = ticket.pull_request_body('Shows it.\n', '- One')
+        self.assertEqual(ticket.pull_request_body(body, '- One'), body)
+        later = ticket.pull_request_body(body + '\nA note by the owner.\n', '- Two')
+        self.assertNotIn('- One', later)
+        self.assertTrue(later.startswith('Shows it.') and '- Two' in later and later.endswith('A note by the owner.\n'))
+        self.assertEqual(ticket.pull_request_body(later, ''), 'Shows it.\n\nA note by the owner.\n')
+        self.assertEqual(ticket.pull_request_body('Shows it.', ''), 'Shows it.\n')
 
     def test_two_decisions_may_not_give_a_path_two_states(self):
         self.assertEqual(ticket.publication_overlay([('tests', dict(t=A)), ('code', dict(t=A, c=None))]), dict(t=A, c=None))

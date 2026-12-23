@@ -1,8 +1,16 @@
 """Pushing a ticket's branch, opening its pull request and merging it, as far as the owner's permissions go (ADR-045)."""
 import re
+import sys
 import unittest
+from unittest.mock import patch
 
+from support.cli import FACTORY
+from support.permissions import CHECK
 from support.publishing import PublishingFixture
+from support.ticket import refuses
+
+sys.path.insert(0, str(FACTORY.parent))
+from factorylib.cli import publish
 
 ALL = ('push', 'pull-request', 'merge')
 
@@ -159,10 +167,61 @@ class PublishTest(PublishingFixture):
 
     def test_a_merge_that_github_refuses_or_loses_is_never_called_done(self):
         self.ready()
-        for outcome, code in (('refuse', 'merge_refused'), ('lost', 'merge_uncertain')):
+        for outcome, code in (('refuse', 'merge_refused'), ('lost', 'merge_uncertain'), ('error', 'merge_uncertain')):
             self.set_github(merge=outcome)
             self.publish('merge', status=1, violation=code)
         self.assertFalse(self.github()['pulls'][0].get('merged_at'))
+        self.set_github(merge='unanswered')  # The answer was lost, and GitHub shows that it merged.
+        self.assertEqual(self.publish('merge')['state'], 'merged')
+
+    def during(self, request, *command):
+        """Have a factory command run while GitHub answers this request."""
+        self.set_github(during=dict(request=request, run=[str(FACTORY), '--root', str(self.root), *map(str, command)]))
+
+    def test_what_changes_while_a_merge_runs_counts(self):
+        self.ready()
+        withdraw = ('permission', 'withdraw', 'demo', 'merge', '--ticket', self.ticket, '--reason', 'Not yet')
+        self.during('repo view', *withdraw)
+        self.publish('merge', status=1, violation='permission_required')
+        request = self.request(*ALL, tickets=[self.ticket], checks=[CHECK, 'CI/lint'])
+        self.reply(request['form'])
+        self.apply(request)
+        self.set_github(checks={'*': [dict(name='test'), dict(name='lint')]})
+        fewer = self.request(*ALL, tickets=[self.ticket])
+        self.reply(fewer['form'])
+        self.during('repo view', 'permission', 'apply', 'demo', '--request', fewer['request'])
+        self.publish('merge', status=1, violation='permission_stale')
+        self.assertEqual(self.gh_calls('PUT'), [])
+        self.publish('merge')
+        self.assertEqual(len(self.gh_calls('PUT')), 1)
+
+    def test_a_pull_request_moved_while_a_merge_runs_is_not_merged(self):
+        self.ready()
+        move = 'import json,sys;p=sys.argv[1];s=json.load(open(p));s["pulls"][0][sys.argv[2]]=sys.argv[3];json.dump(s,open(p,"w"))'
+        for field, value in (('base', 'staging'), ('head_repository', 'fork/app')):
+            self.set_github(during=dict(request='repo view', run=[sys.executable, '-c', move, str(self.hub / 'github.json'), field, value]))
+            self.publish('merge', status=1, violation='merge_refused')
+            state = self.github()
+            state['pulls'][0].update(base='main')
+            state['pulls'][0].pop('head_repository', None)
+            self.save_github(state)
+        self.assertEqual(self.gh_calls('PUT'), [])
+
+    def test_a_withdrawal_stops_a_push_and_a_pull_request_under_way(self):
+        self.deliver()
+        self.grant(*ALL, tickets=[self.ticket])
+        self.publish('push')
+        self.during('pulls?', 'permission', 'withdraw', 'demo', 'pull-request', '--ticket', self.ticket, '--reason', 'Not yet')
+        self.publish('pull-request', '--title', 'Show it', '--body', self.body, status=1, violation='permission_required')
+        self.assertEqual(self.github()['pulls'], [])
+
+    def test_a_dispatch_whose_base_names_no_branch_can_be_pushed_only(self):
+        self.begin()
+        self.grant(*ALL, tickets=[self.ticket])
+        with patch.object(publish, 'branch_name', return_value=None):
+            case = publish._case(self.record, pushing=True)
+            self.assertEqual((publish._destination(case)['name'], case.base), ('acme/app', 'main'))
+            refuses(self, 'publication_base', publish._case, self.record)
 
     def test_only_the_reviewed_change_and_the_tickets_own_note_are_merged(self):
         self.ready()
@@ -206,6 +265,14 @@ class PublishTest(PublishingFixture):
         held('not_reviewed')
         self.commit(self.intake.relative_to(self.root), self.intake.read_text() + '\nMore scope.\n')
         held('not_reviewed', 'owner_content')
+        # A Confirmed intake is one in any folder.
+        self.commit('obsidian-vault/tickets-system/demo/tickets/more.md', self.intake.read_text())
+        held('not_reviewed', 'owner_content')
+
+    def test_what_the_commits_below_the_baseline_did_to_a_reviewed_path_was_not_reviewed(self):
+        self.ready()
+        self.remote('update-ref', 'refs/heads/main', self.git('rev-parse', self.reviews.base + '~1', cwd=self.worktree).stdout.decode().strip())
+        self.assertEqual(self.problems(), ['not_reviewed'])
 
     def test_a_merge_needs_the_intake_the_ticket_was_built_from_on_the_base(self):
         self.ready()
@@ -230,10 +297,6 @@ class PublishTest(PublishingFixture):
         self.assertIn('journal_conflict', found)  # Nothing is accepted, so there is nothing reviewed to compare.
 
     def test_dependencies_are_merged_with_what_was_reviewed(self):
-        import sys
-        from support.cli import FACTORY
-        sys.path.insert(0, str(FACTORY.parent))
-        from factorylib.cli import publish
         self.ready()
         case = publish._case(self.record)
         where = publish._destination(case)

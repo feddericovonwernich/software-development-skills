@@ -144,6 +144,14 @@ class PermissionDecisionTest(unittest.TestCase):
         self.assertTrue(lines[0].startswith('Without asking: push'))
         self.assertIn('Limits you had set on this ticket that end: push', lines)
         self.assertIn('Limits you had set on this ticket that stay: commit', lines)
+        # What the project's record really allows counts, not only what the ledger says.
+        project = planning.permission_state([grant(['push', 'commit'])])
+        for written, expected in ((view(['push', 'commit'], checks=()), {'push', 'commit', 'decide'}),
+                                  (view(['push'], checks=()), {'push', 'decide'}), (None, {'decide'})):
+            (_, lines), = planning.form_facts(project, dict(grant(['decide'], tickets=[TICKET]), views=(written, written)))
+            granted = {name for name in ALL if any(line.startswith(f'Without asking: {name} ') for line in lines)}
+            self.assertEqual(granted, expected)
         whole = planning.form_facts(state, grant(['merge']))
+        self.assertIn('which nobody else reviews', ' '.join(whole[0][1]))
         self.assertIn('A merge needs these checks green: CI/test', whole[0][1])
         self.assertEqual(whole[1][1], ['DEM-T-002 (decide)'])

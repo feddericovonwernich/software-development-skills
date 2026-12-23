@@ -4,7 +4,7 @@ The ticket brief keeps them as `{number, question, adr, author, after_rounds, wi
 brief already had, so a later review is one that could see the decision.
 """
 from ....core import Failure
-from .closure import closure_failure
+from .closure import closure_failure, final_decisions
 
 
 def in_force(decisions):
@@ -59,6 +59,12 @@ def decision_view(decisions, digests):
             for entry in in_force(decisions)]
 
 
+def require_complete_adr(entry, gaps):
+    """Refuse an ADR that closure would refuse, before anybody spends a review on it."""
+    if gaps:
+        raise Failure('decision_adr_incomplete', f"The ADR {entry['adr']} lacks {', '.join(gaps)}")
+
+
 def require_reviewed_decisions(view, bound):
     """Refuse review inputs that omit the ADR of a decision in force; bound are the digests of what they do bind."""
     for entry in view:
@@ -69,12 +75,16 @@ def require_reviewed_decisions(view, bound):
                                                    'requirements or artifacts: the reviewer judges what the factory decided')
 
 
-def require_reviewed_intake(gate, scope, intake, reviewed):
+def require_reviewed_intake(gate, scope, route, intake, requirements):
     """The plan and final reviewers compare the ticket's criteria with the intake it started from, so its text is an input.
 
-    A ticket dispatched before dispatches named their intake keeps the reviews it has.
+    The final review is the one closure binds. The plan's is that of the staged plan or, on a full route without stages, of the
+    tests. requirements are the digests the round binds as such. A ticket dispatched before dispatches named their intake
+    keeps the reviews it has.
     """
-    if intake and (gate, scope) in (('tests', 'plan'), ('final', 'ticket')) and intake['sha256'] not in reviewed:
+    final, _ = final_decisions(route['mode'], route['staged'], route['docs_required'])
+    plan = ('tests', 'plan' if route['staged'] else 'ticket') if route['mode'] == 'full' else final
+    if intake and (gate, scope) in (plan, final) and intake['sha256'] not in requirements:
         raise Failure('intake_not_reviewed', f"Retain the source intake {intake['id']} as this ticket's start named it and list it among "
                                              'the requirements: this review compares the acceptance criteria with it',
                       {'intake': intake})

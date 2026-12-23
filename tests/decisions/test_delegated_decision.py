@@ -39,11 +39,17 @@ class DelegatedDecisionTest(unittest.TestCase):
 
     def test_the_plan_and_final_reviews_bind_the_intake(self):
         intake = dict(id='DEM-R-001', sha256='i')
-        for place in (('tests', 'plan'), ('final', 'ticket')):
-            refuses(self, 'intake_not_reviewed', ticket.require_reviewed_intake, *place, intake, {'x'})
-            ticket.require_reviewed_intake(*place, intake, {'i'})
-            ticket.require_reviewed_intake(*place, None, {'x'})  # Dispatched by an earlier release, or standalone.
-        ticket.require_reviewed_intake('code', 'ticket', intake, {'x'})
+        for mode, staged, plan, final, other in (
+                ('light', False, ('final', 'ticket'), ('final', 'ticket'), ('tests', 'ticket')),
+                ('full', False, ('tests', 'ticket'), ('code', 'ticket'), ('architecture', 'ticket')),
+                ('full', True, ('tests', 'plan'), ('code', 'cumulative'), ('code', 'slice-01'))):
+            route = dict(mode=mode, staged=staged, docs_required=False)
+            for place in (plan, final):
+                with self.subTest(mode=mode, staged=staged, place=place):
+                    refuses(self, 'intake_not_reviewed', ticket.require_reviewed_intake, *place, route, intake, {'x'})
+                    ticket.require_reviewed_intake(*place, route, intake, {'i'})
+                    ticket.require_reviewed_intake(*place, route, None, {'x'})  # From an earlier release, or standalone.
+            ticket.require_reviewed_intake(*other, route, intake, {'x'})
 
     def test_a_closure_needs_the_last_review_to_have_judged_it(self):
         decisions, adr = self.decide(), 'docs/adr-1.md'
@@ -61,13 +67,13 @@ class DelegatedDecisionTest(unittest.TestCase):
         self.assertEqual(adr_gaps(ADR), [])
         for before, after, gap in (
                 ('Accepted', 'Proposed', 'status'), ('An empty folder shows nothing, and operators read that as a failure.', '', 'Context'),
-                ('The summary shows zero.', '<decision>', 'Decision'), ('it looks like a failure', '', 'Why not chosen'),
+                ('The summary shows zero.', '<decision>', 'Decision'), ('Alternative: hide the summary', 'Another way', 'Alternative'), ('it looks like a failure', '', 'Why not chosen'),
                 ('one more line on an empty screen', '', 'Negative')):
             with self.subTest(gap=gap):
                 found, = adr_gaps(ADR.replace(before, after, 1))
                 self.assertIn(gap, found)
         template = ROOT / 'resources/skills/software-development/project-architecture-design/references/templates/adr.template.md'
-        self.assertEqual(len(adr_gaps(template.read_text())), 5)  # Its own text counts for nothing.
+        self.assertEqual(len(adr_gaps(template.read_text())), 6)  # Its own text counts for nothing.
 
 
 if __name__ == '__main__':

@@ -47,6 +47,16 @@ class FactoryReconcileTest(handoff.HandoffFixture):
                 path.write_bytes(original)
 
 
+class ReplacementProvenanceTest(QuestionFixture):
+    provenance = dict(intake=dict(id='PAY-R-1', sha256='a' * 64), dependencies=['PAY-0'])
+
+    def test_a_replacement_carries_the_intake_and_the_dependencies_over(self):
+        self.exchange()
+        bound = self.cli('question', 'bind-answer', self.record, '1', '--dispatch-draft', self.dispatch(2, draft=True))
+        kept = handoff.metadata(Path(bound['dispatch']))
+        self.assertEqual({key: kept[key] for key in self.provenance}, self.provenance)
+
+
 class FactoryQuestionTest(QuestionFixture):
     def test_original_digests_and_selected_answer_survive_handover(self):
         question, answer = self.exchange()

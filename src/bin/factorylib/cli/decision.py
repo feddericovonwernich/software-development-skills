@@ -6,7 +6,8 @@ from . import _permissions
 from .._layout import layout
 from ..core import Failure
 from ..delivery.ticket import (
-    decision_view, in_force, read_brief, recorded, require_closable_decisions, require_no_handoff, withdrawn,
+    decision_view, in_force, read_brief, recorded, require_closable_decisions, require_complete_adr, require_no_handoff,
+    withdrawn,
 )
 from ..planning import adr_gaps, read_note
 from .round import locked, replace, validate_history
@@ -27,19 +28,30 @@ def view(opened, brief):
     return decision_view(entries, {adr: text and hashlib.sha256(text).hexdigest() for adr, text in raw.items()})
 
 
+def gaps(opened, view):
+    """What the ADR of each decision lacks, by its path."""
+    texts = {entry['adr']: adr_bytes(opened['worktree'], entry['adr']) for entry in view}
+    return {adr: adr_gaps(read_note(Path(adr), raw=raw)[1] if raw.startswith(b'---\n') else raw.decode('utf-8', 'replace'))
+            for adr, raw in texts.items() if raw is not None}
+
+
+def require_complete(opened, view):
+    found = gaps(opened, view)
+    for entry in view:
+        require_complete_adr(entry, found.get(entry['adr']))
+
+
 def closed_over(opened, brief, *, last, inputs, delivered):
     """The decisions a closure binds, refused unless its last review judged them. delivered(adr) is an ADR's digest."""
     found = view(opened, brief)
-    gaps = {entry['adr']: adr_gaps(read_note(Path(entry['adr']), raw=raw)[1] if raw.startswith(b'---\n') else raw.decode('utf-8', 'replace'))
-            for entry in found if (raw := adr_bytes(opened['worktree'], entry['adr'])) is not None}
     require_closable_decisions(
         brief.get('decisions', []), found, reviewed_at=brief['rounds'].index(last), bound=bound_digests(inputs),
-        delivered={entry['adr']: delivered(entry['adr']) for entry in found}, gaps=gaps)
+        delivered={entry['adr']: delivered(entry['adr']) for entry in found}, gaps=gaps(opened, found))
     return found
 
 
-def bound_digests(inputs):
-    return {item['sha256'] for name in ('requirements', 'artifact') for item in inputs[name]}
+def bound_digests(inputs, *names):
+    return {item['sha256'] for name in names or ('requirements', 'artifact') for item in inputs[name]}
 
 
 def _change(args, change):
@@ -65,6 +77,7 @@ def record(args):
         found = recorded(decisions, args.question, args.adr, owner, rounds, replaces=args.replaces)
         if adr_bytes(opened['worktree'], found[-1]['adr']) is None:
             raise Failure('decision_adr_missing', 'Write the ADR in the ticket checkout first')
+        require_complete(opened, found[-1:])
         return found
     return _change(args, change)
 

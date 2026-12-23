@@ -10,7 +10,7 @@ from .._layout import RUNS
 from ..core import Failure, component, result
 from ..delivery.ticket import matching_pull, problem, publication, read_ticket_dispatch, ticket_dispatch_attempt
 from ..planning import (
-    confirmed_intake, field, filename_id, permission_record_project, planning_kind, planning_problems, project_versions_settled,
+    confirmed_intake, field, filename_id, filing_location, permission_record_project, planning_kind, planning_problems, project_versions_settled,
     read_note, ticket_type,
 )
 from .intake import resolve
@@ -46,7 +46,7 @@ def merge(args):
         problems.append(problem('no_pull_request', f'{branch} has no pull request at {head[:12]}; push it and open one'))
     else:
         def state():
-            found, facts['skipped'] = _merge.github_state(root, where, pull['number'], head, asked.get('checks', ()))
+            found, facts['skipped'] = _merge.github_state(root, where, pull['number'], head, branch, base, asked.get('checks', []))
             return found
         _merge.gather(problems, state)
     tip = runtime.fetch_branch(root, base)
@@ -61,7 +61,8 @@ def merge(args):
         return result(found)
     if found['answer'] != 'allowed':
         return _merge.refusal(found)
-    return result(dict(found, **_merge.merge(root, where, pull, head, base, lambda: _permissions.require(permission()))))
+    return result(dict(found, **_merge.merge(root, where, pull, head, branch, base, asked['checks'],
+                                             lambda: _permissions.fence(root, slug, permission))))
 
 
 def _require_planning(root, branch):
@@ -89,7 +90,7 @@ def _final(root, tip, head):
 
 def _filing(root, slug, revision):
     shown = runtime.git(root, 'show', f'{revision}:obsidian-vault/tickets-system/{slug}/project.md').stdout
-    return read_note(Path('project.md'), raw=shown.encode())[0].get('intakeFilingLocation', 'intakes')
+    return filing_location('intake', False, read_note(Path('project.md'), raw=shown.encode())[0], slug)
 
 
 def _content(root, slug, tip, head, carried):
@@ -102,11 +103,12 @@ def _content(root, slug, tip, head, carried):
             return runtime.blob(root, oid) if oid else None
         kind = planning_kind(change['path'], change['mode'], slug, intakes) if not change['removed'] else (
             planning_kind(change['path'], '100644', slug, intakes))
-        versions = [raw(oid) for oid in (*change['parents'], change['oid'])] if kind in ('intake', 'project') else []
+        # An intake counts as one wherever it is filed: a ticket's link finds it in any folder of the project.
+        versions = [raw(oid) for oid in (*change['parents'], change['oid'])] if kind else []
         settled = kind == 'project' and not change['removed'] and any(
             project_versions_settled(before, versions[-1]) for before in versions[:-1])
         return dict(path=change['path'], kind=kind, final=final, removed=change['removed'], settled=settled,
-                    confirmed=kind == 'intake' and any(map(confirmed_intake, versions)))
+                    confirmed=any(map(confirmed_intake, versions)))
     judgments = [judged(change, True) for change in _final(root, tip, head)] + [judged(change, False) for change in commits]
     scanned = [item for item in _outgoing.findings(commits, str(root), 'the planning branch')
                if not permission_record_project(item.get('path', ''))]

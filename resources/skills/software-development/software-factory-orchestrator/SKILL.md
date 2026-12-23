@@ -29,7 +29,7 @@ What the owner lets the factory do without asking is a record per project, and `
 - **When the project's notes already state such permissions in prose,** propose exactly that set in the form and tell the owner where you read it. The prose grants nothing. Once the form is applied, replace it with a link to the record.
 - **When the owner chooses tickets in the conversation,** confirm them with one form: `permission request SLUG --ticket ID --grant next-ticket`, with what those tickets may also do.
 - **When the owner takes something back,** also during a run, use `permission withdraw` at once. It needs no form.
-- After `permission apply`, `permission record SLUG` commits the record on the planning branch.
+- `permission apply` commits the record on the planning branch. Run `permission record SLUG` only when a later planning branch does not carry it.
 
 Some actions are always the owner's, and no record holds them: new accounts, keys or tokens; live or external services not yet approved; deleting what cannot be recovered; weakening a guard, review or gate; bypassing or changing branch protection.
 

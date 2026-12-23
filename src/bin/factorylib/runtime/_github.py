@@ -77,7 +77,7 @@ def _pull(item):
                 merged=bool(item.get('merged_at')), merge_commit=item.get('merge_commit_sha'),
                 mergeable=item.get('mergeable_state') or 'unknown',
                 head=item['head']['sha'], branch=item['head']['ref'], base=item['base']['ref'], base_sha=item['base']['sha'],
-                head_repository=(item['head'].get('repo') or {}).get('full_name'), repository=item['base']['repo']['full_name'])
+                body=item.get('body') or '', head_repository=(item['head'].get('repo') or {}).get('full_name'), repository=item['base']['repo']['full_name'])
 
 
 def pulls_of(root, where, branch):

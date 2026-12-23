@@ -166,9 +166,11 @@ def create(args):
                                          derive=bool(args.review_inputs))
             from . import decision
             bound, decisions = decision.bound_digests(inputs), decision.view(opened, brief_fields)
-            require_reviewed_intake(args.gate, args.scope, started_intake(opened), bound)
+            if args.gate != 'inputs':
+                require_reviewed_intake(args.gate, args.scope, active, started_intake(opened), decision.bound_digests(inputs, 'requirements'))
             if decisions:
                 require_reviewed_decisions(decisions, bound)
+                decision.require_complete(opened, decisions)
                 fields['decisions'] = decisions  # What each review dispatch of this round lists.
             fields['accepted_producers'] = inputs.get('producers', [])
             fields['prerequisites'] = prior

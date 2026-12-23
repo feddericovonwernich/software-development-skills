@@ -10,12 +10,12 @@ from ..core import Failure, component, result
 from ..delivery.assignment import factory_writer, owner_name, require_accepted_digest
 from ..delivery.gate import read_round
 from ..delivery.ticket import (
-    blocked_reconciliation, require_distinct_replacement, require_reconciled_ticket, ticket_claim,
+    blocked_reconciliation, read_ticket_dispatch, require_distinct_replacement, require_reconciled_ticket, ticket_claim,
 )
 from ..planning import field, read_note, section
 from .handoff import validate_one
 from .run import resume_check
-from ._ticket_dispatches import _attempt, _dispatches, _factory_paths, _launch
+from ._ticket_dispatches import _attempt, _dispatches, _factory_paths, _launch, replacement_provenance
 from ._ticket_reconciliation import reconcile_ticket
 from ._ticket_inspection import _inspect_ticket, inspect_ticket
 from ._ticket_submission import _handoff_body, _submit_ticket
@@ -171,11 +171,8 @@ def _prepare_replacement(args):
             if previous.get('pi_authorized'):
                 fields['pi_authorized'] = True
             if names_dependencies(dispatch):
+                fields.update(replacement_provenance([row for row in dispatches if row[0] < attempt]))
                 fields['dependencies'] = schedule.dependencies(args.root, args.manifest, args.ticket, None)
-                # The text the ticket started from, not the one the planning checkout holds now.
-                first = next(row[2] for row in dispatches if row[0] == 1)
-                if 'intake' in first:
-                    fields['intake'] = first['intake']
             inspected = _inspect_ticket(SimpleNamespace(root=args.root, **fields), draft_fields=fields)
             inspected['sha256'] = publish_or_recover(dispatch, render(fields, body))
             return result(inspected, judgment_required=selection['judgment_required'])
@@ -209,6 +206,11 @@ def reserve_ticket(args):
         elif not require_access(planning, ticket['ticket'], ticket['run']):
             # The owner may have taken it back since the preparation; a new grant lets this same dispatch go on.
             _permissions.require(_permissions.pinned(ticket, 'next-ticket'))
+            named = read_ticket_dispatch(Path(ticket['dispatch']))[0].get('intake')
+            now = named and _permissions.source_intake(planning, _permissions.project_of(ticket), ticket['ticket'])
+            if named and {key: now[key] for key in named} != named:
+                raise Failure('intake_changed', f"The intake {named['id']} changed since this ticket was prepared. Put back the text "
+                                                'the dispatch names, and let the change be a later ticket')
         claim = ticket_claim(ticket, ticket['orchestrator'], args.digest)
         ticket.update(execution.reserve(claim, args.digest, worktree))
     return ticket

@@ -35,6 +35,14 @@ def require_destination(checked_out, branch, base, default):
         raise Failure('publication_branch', f'{branch} is a shared branch; a ticket is published from its own')
 
 
+def _elsewhere(pull, repository, branch, base):
+    """What of a pull request is not this branch, in this repository, into this base; None when it is exactly that one."""
+    for name, expected in (('repository', repository), ('head_repository', repository), ('branch', branch), ('base', base)):
+        if pull[name] != expected:
+            return f"Pull request #{pull['number']} has {name.replace('_', ' ')} {pull[name]}, not {expected}"
+    return None
+
+
 def matching_pull(pulls, repository, branch, base, *, head=None):
     """This branch's pull request: the open one, or else a merged one at head. Refuses one that differs in anything.
 
@@ -47,10 +55,9 @@ def matching_pull(pulls, repository, branch, base, *, head=None):
     found = (opened or merged or [None])[0]
     if found is None:
         return None
-    for name, expected in (('repository', repository), ('head_repository', repository), ('branch', branch), ('base', base)):
-        if found[name] != expected:
-            raise Failure('pull_request_conflict', f"Pull request #{found['number']} has {name.replace('_', ' ')} {found[name]}, "
-                                                   f'not {expected}; the owner corrects or closes it')
+    differs = _elsewhere(found, repository, branch, base)
+    if differs:
+        raise Failure('pull_request_conflict', f'{differs}; the owner corrects or closes it')
     return found
 
 
@@ -60,6 +67,21 @@ def pull_request_title(ticket, title):
     if not title:
         raise Failure('invalid_title', 'Give the pull request a title')
     return title if title.startswith(ticket) else f'{ticket}: {title}'
+
+
+_DECIDED, _DECIDED_END = '<!-- factory: decisions -->', '<!-- /factory: decisions -->'
+
+
+def pull_request_body(body, decided):
+    """A pull request's text with the current list of delegated decisions in its own place; the rest stays as it is."""
+    before, found, rest = body.partition(_DECIDED)
+    listed, _, after = rest.partition(_DECIDED_END)
+    if not decided and not found:
+        return body.rstrip() + '\n'
+    if found and decided and listed.strip() == decided.strip():
+        return body
+    block = f'{_DECIDED}\n{decided.strip()}\n{_DECIDED_END}' if decided else ''
+    return '\n\n'.join(part for part in (before.strip(), block, after.strip()) if part) + '\n'
 
 
 # The state of a commit on GitHub
@@ -97,9 +119,10 @@ def check_problems(required, checks, runs):
     return problems, sorted(set(skipped))
 
 
-def pull_problems(pull, head):
-    """Why GitHub's own state of a pull request does not allow a merge."""
-    found = []
+def pull_problems(pull, head, repository, branch, base):
+    """Why GitHub's own state of a pull request does not allow a merge. It can have changed since it was found."""
+    differs = _elsewhere(pull, repository, branch, base)
+    found = [problem('destination_differs', differs)] if differs else []
     if pull['head'] != head:
         found.append(problem('head_differs', f"Pull request #{pull['number']} is at {pull['head'][:12]}, not at the checkout's {head[:12]}"))
     if pull['draft']:
@@ -126,17 +149,22 @@ def publication_overlay(decisions):
     return states
 
 
-def content_problems(*, expected, reviewed, actual, base, exempt):
+def content_problems(*, expected, reviewed, actual, base, before, exempt):
     """How the content of a pull request's head differs from the reviewed candidate, in both directions.
 
     expected and actual map a path to its state, `(mode, digest)` or None, in the candidate and in the head; base to its states
     on the branch it merges into, now and where the head left it. reviewed are the paths the reviewed change touches: they
-    must hold what was reviewed. Any other path must be as on the base. exempt(path) is whether a difference is authorized
+    must hold what was reviewed, over a start the base has too. before is their state at the baseline: what commits below it
+    changed, no reviewer was shown as a change. Any other path must be as on the base. exempt(path) is whether a difference is authorized
     otherwise.
     """
     found = []
     for path in sorted(expected):
-        if (actual[path] == expected[path] if path in reviewed else actual[path] in base[path]) or exempt(path):
+        if exempt(path) or path not in reviewed and actual[path] in base[path]:
+            continue
+        if path in reviewed and actual[path] == expected[path]:
+            if before[path] not in base[path] and actual[path] not in base[path]:
+                found.append(problem('not_reviewed', f'The head changes {path} below the reviewed baseline too', path=path))
             continue
         kind = ('misses the reviewed' if actual[path] is None else 'adds the unreviewed' if expected[path] is None
                 else 'differs from the reviewed' if path in reviewed else 'changes without review')

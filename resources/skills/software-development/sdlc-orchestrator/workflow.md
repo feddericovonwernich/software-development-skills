@@ -111,7 +111,7 @@ Confirm workers can read the exact dispatched revisions and write their assigned
 
 If light work reveals higher risk, stop, record the switch to full and repeat preflight. Preserve the in-flight diff. If production changes already exist, use an isolated pre-change revision for architecture and the applicable baseline decision. Obtain both reviewers' approval at the architecture and test gates before reapplying or revising the preserved implementation, verifying GREEN, and proceeding to implementation review and any required separate documentation decision. If the baseline or staffing is unavailable after start, use the Blocked Gate.
 
-Before changing ticket state, use [git-workspace-delivery](../git-workspace-delivery/SKILL.md) to verify versioned intake and any required merged planning PR, prepare the dedicated work branch, and record separate authorization for commits, push, and PR creation. Its checkpoint and publishing rules apply to both paths.
+Before changing ticket state, use [git-workspace-delivery](../git-workspace-delivery/SKILL.md) to verify versioned intake and any required merged planning PR, and prepare the dedicated work branch. `permission check` says whether the owner allows commits, pushes and pull requests; no note repeats it. Its checkpoint and publishing rules apply to both paths.
 
 If a required capability is missing before start, report the gap and leave the ticket unchanged. If lost after start, use the Blocked Gate and record what evidence is missing. If write access itself is lost, report that `Blocked` could not be persisted and who must record it. Resume a blocked ticket only after the blocker is resolved and preflight passes again.
 

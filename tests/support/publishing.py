@@ -72,6 +72,7 @@ class PublishingFixture(GitHubFixture, PermissionsFixture):
                                  '--decision', 'Capture baseline')['round'])
         self.transition('In Progress', '--preflight')
         f.base = f.commit_summary('No summary\n')
+        self.git('push', '-q', 'origin', 'HEAD:main', cwd=self.worktree)  # What the change starts from is on the base.
         f.head = f.commit_summary('Show all run counts, including zero\n')
 
     def transition(self, target, *flags):

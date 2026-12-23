@@ -155,6 +155,22 @@ class PermissionTest(GitHubFixture, PermissionsFixture):
             intake.write_text(original + '\nMore scope.\n')
             self.assertEqual(self.verdict('next-ticket', ticket=self.ticket), 'ask')
 
+    def test_a_ticket_grant_covers_only_the_text_its_form_named(self):
+        intake = self.root / 'obsidian-vault/tickets-system/demo/intakes/DEM-R-001-run-summary.md'
+        intake.write_text(intake.read_text() + '\nMore scope.\n')
+        self.git('commit', '-qam', 'The owner merged another text')
+        self.install_github(self.root)
+        self.assertEqual(self.verdict('next-ticket', ticket=self.ticket), 'ask')  # On the base, but not what the grant names.
+        self.grant('next-ticket')
+        self.assertEqual(self.allowed('next-ticket', ticket=self.ticket)['scope'], 'project')
+
+    def test_a_tickets_lane_names_its_delivery_and_not_the_project(self):
+        self.grant('push')
+        for component in ('ticket_orchestrator', 'worker'):
+            with patch.dict(os.environ, SOFTWARE_FACTORY_COMPONENT=component):
+                self.cli('permission', 'check', 'push', 'demo', status=1, violation='permission_target')
+        self.assertEqual(self.verdict('push'), 'allowed')
+
     def test_a_new_clone_asks_the_owner_to_confirm(self):
         self.grant('push')
         clone = self.base / 'clone'

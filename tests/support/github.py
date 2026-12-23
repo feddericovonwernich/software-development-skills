@@ -34,7 +34,7 @@ def shown(pull):
     repo = dict(full_name=pull.get('head_repository', {name!r}))
     return dict(number=pull['number'], html_url='https://github.com/{name}/pull/%d' % pull['number'], state=pull['state'],
                 draft=pull.get('draft', False), merged_at=pull.get('merged_at'), merge_commit_sha=pull.get('merge_commit'),
-                mergeable_state=pull.get('mergeable', 'clean'), head=dict(sha=head, ref=pull['branch'], repo=repo),
+                body=pull.get('body'), mergeable_state=pull.get('mergeable', 'clean'), head=dict(sha=head, ref=pull['branch'], repo=repo),
                 base=dict(ref=pull['base'], sha=pull.get('base_sha') or tip(pull['base']), repo=dict(full_name={name!r})))
 
 def save():
@@ -48,6 +48,14 @@ def refuse(message):
     print(message, file=sys.stderr)
     sys.exit(1)
 
+during = state.pop('during', None)
+if during and during['request'] in ' '.join(args):
+    # Somebody else acts while the factory's command is between two requests.
+    save()
+    subprocess.run(during['run'], check=True, capture_output=True, text=True)
+    state = json.loads((base / 'github.json').read_text())
+elif during:
+    state['during'] = during
 if state.get('down'):
     refuse('error connecting to api.github.com')
 if args[:2] == ['repo', 'view']:
@@ -93,6 +101,8 @@ if parts[0] == 'pulls':
         head, base_sha = tip(pull['branch']), tip(pull['base'])
         if fields['sha'] != head:
             refuse('gh: Head branch was modified (HTTP 409)')
+        if state.get('merge') == 'error':
+            refuse('gh: Bad gateway (HTTP 502)')
         if state.get('merge') != 'lost':
             tree = git('merge-tree', '--write-tree', base_sha, head).split()[0]
             commit = git('-c', 'user.name=GitHub', '-c', 'user.email=github@example.invalid', 'commit-tree', tree, '-p', base_sha,
@@ -102,7 +112,12 @@ if parts[0] == 'pulls':
             git('update-ref', 'refs/pull/%d/head' % pull['number'], head)
             pull.update(state='closed', merged_at='2026-12-23T00:00:00Z', merge_commit=commit, merged_head=head, base_sha=base_sha)
             save()
+        if state.get('merge') == 'unanswered':
+            refuse('Put "https://api.github.com/": EOF')
         answer(dict(merged=True))
+    if method == 'PATCH':
+        pull['body'] = fields['body']
+        save()
     answer(shown(pull))
 if parts == ['actions', 'runs']:
     found = state['runs'].get(query['head_sha'], state['runs'].get('*', []))

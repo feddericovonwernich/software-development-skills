@@ -33,7 +33,7 @@ def preflight_violations(branch, base, base_is_ancestor, outside_scope):
 
 def preflight_judgment(base, scope):
     """What the coordinator still has to judge after a work branch's preflight."""
-    judgment = ['Confirm branch ownership, scope, worktree isolation and separate commit, push and PR authorizations']
+    judgment = ['Confirm branch ownership, scope, and worktree isolation; `permission check` says what the owner allows']
     if not base:
         judgment.append('Identify and verify the agreed base')
     if not scope:

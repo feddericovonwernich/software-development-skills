@@ -9,8 +9,8 @@ from .._layout import layout
 from ..core import Failure, result
 from ..delivery.assignment import FACTORY_ORCHESTRATOR
 from ..delivery.ticket import (
-    branch_name, decisions_text, in_force, matching_pull, problem, publication, pull_request_title, read_brief,
-    require_destination,
+    branch_name, decisions_text, in_force, matching_pull, problem, publication, pull_request_body, pull_request_title,
+    read_brief, require_destination,
 )
 from ._candidate import candidate, differences, planning_exemption
 from ._ticket_dispatches import _dispatches
@@ -20,17 +20,17 @@ CORRECT = 'Correct the branch, or resolve what the problem names, and run this c
 
 # One ticket's delivery
 
-def _case(record):
-    """A pinned ticket's checkout, its dispatches and the branch and base they name."""
+def _case(record, *, pushing=False):
+    """A pinned ticket's checkout, its dispatches and the branch and base they name. Only a push can do without a base."""
     opened = layout('open', str(Path(record).absolute()))
     if not opened['factory_run']:
         return SimpleNamespace(opened=opened, dispatches=[])
     rows = sorted(_dispatches(opened['factory_run'], opened['run'], opened['ticket']), key=lambda row: row[0])
     root, fields = Path(opened['worktree']), rows[-1][2]
     base = branch_name(str(fields['base']))
-    if base is None:
+    if base is None and not pushing:
         raise Failure('publication_base', f"The dispatch's base {fields['base']} names no branch, so the owner opens and merges the "
-                                          'pull request')
+                                          'pull request once `publish push` has pushed the branch')
     return SimpleNamespace(
         opened=opened, dispatches=rows, root=root, planning=Path(opened['planning_root']), branch=fields['branch'], base=base,
         head=runtime.revision(root, 'HEAD'),
@@ -39,12 +39,17 @@ def _case(record):
 
 def _destination(case):
     where = runtime.github_repository(case.root)
+    case.base = case.base or where['default']
     require_destination(case.checked_out, case.branch, case.base, where['default'])
     return where
 
 
 def _permission(case, action):
     return _permissions.pinned(case.opened, action)
+
+
+def _fence(case, action):
+    return _permissions.fence(case.planning, _permissions.project_of(case.opened), lambda: _permission(case, action))
 
 
 def _require_publisher(case):
@@ -66,7 +71,7 @@ def _uncommitted(root):
 # Push
 
 def push(args):
-    case = _case(args.record)
+    case = _case(args.record, pushing=True)
     permission = _permission(case, 'push')
     if not case.dispatches:
         return _standalone(args, permission)
@@ -86,8 +91,8 @@ def push(args):
     if found['answer'] != 'allowed':
         return _merge.refusal(found)
     _require_publisher(case)
-    _permissions.require(_permission(case, 'push'))
-    runtime.push_commit(case.root, case.head, case.branch)
+    with _fence(case, 'push'):
+        runtime.push_commit(case.root, case.head, case.branch)
     if runtime.remote_tip(case.root, case.branch) != case.head:
         raise Failure('push_unconfirmed', f'GitHub does not show {case.head[:12]} at {case.branch}; run this command again')
     return result(dict(found, state='pushed'))
@@ -111,29 +116,40 @@ def pull_request(args):
     def existing():
         return matching_pull(runtime.pulls_of(case.root, where, case.branch), where['name'], case.branch, case.base, head=case.head)
     pull = existing()
+    decided = decisions_text(in_force(read_brief(Path(case.opened['ticket_run']))[0].get('decisions', [])))
+    # A decision taken, replaced or withdrawn since shows in the open pull request too; its other text is not touched.
+    listed = bool(pull) and (pull['merged'] or pull_request_body(_lines(pull['body']), decided).strip() == _lines(pull['body']).strip())
     if remote != case.head:
         problems.append(problem('not_pushed', f'The remote {case.branch} is not at {case.head[:12]}; run `publish push` first'))
     found = publication(permission, problems, next_step=CORRECT, head=case.head, pull_request=_named(pull),
-                        checks=_checks(case, where))
-    if args.check or pull:
+                        decisions_listed=listed, checks=_checks(case, where))
+    if args.check or listed:
         return result(found)
     if found['answer'] != 'allowed':
         return _merge.refusal(found)
+    if pull:
+        _require_publisher(case)
+        with _fence(case, 'pull-request'):
+            runtime.edit_pull_request(case.root, where, pull['number'], pull_request_body(_lines(pull['body']), decided))
+        return result(dict(found, decisions_listed=True))
     if not args.title or not args.body:
         raise Failure('usage', 'Give --title and --body to open the pull request')
     title = pull_request_title(case.opened['ticket'], args.title)
     body = args.body.read_text(encoding='utf-8')
     if not body.strip():
         raise Failure('invalid_source', 'Describe the change for whoever reads the pull request')
-    decided = decisions_text(in_force(read_brief(Path(case.opened['ticket_run']))[0].get('decisions', [])))
-    body = body.rstrip() + ('\n\n' + decided if decided else '\n')
     _require_publisher(case)
-    _permissions.require(_permission(case, 'pull-request'))
-    runtime.open_pull_request(case.root, where, branch=case.branch, base=case.base, title=title, body=body)
+    with _fence(case, 'pull-request'):
+        runtime.open_pull_request(case.root, where, branch=case.branch, base=case.base, title=title,
+                                  body=pull_request_body(body, decided))
     pull = existing()
     if pull is None:
         raise Failure('pull_request_unconfirmed', 'GitHub does not show the pull request yet; run this command again')
     return result(dict(found, pull_request=_named(pull)))
+
+
+def _lines(text):
+    return text.replace('\r\n', '\n')  # As GitHub's own editor leaves them.
 
 
 def _named(pull):
@@ -168,8 +184,8 @@ def merge(args):
         return _merge.refusal(found)
     from .schedule import require_owner
     require_owner(case.planning)
-    done = _merge.merge(case.root, where, pull, case.head, case.base,
-                        lambda: _permissions.require(_permission(case, 'merge')))
+    done = _merge.merge(case.root, where, pull, case.head, case.branch, case.base, permission['checks'],
+                        lambda: _fence(case, 'merge'))
     return result(dict(found, **done))
 
 
@@ -181,7 +197,8 @@ def _merge_problems(case, where, pull, permission, facts):
         problems.append(problem('no_pull_request', f'{case.branch} has no pull request at {case.head[:12]}; run `publish pull-request`'))
     else:
         def state():
-            found, facts['skipped'] = _merge.github_state(case.root, where, pull['number'], case.head, permission.get('checks', ()))
+            found, facts['skipped'] = _merge.github_state(case.root, where, pull['number'], case.head, case.branch, case.base,
+                                                          permission.get('checks', []))
             return found
         _merge.gather(problems, state)
     tip = runtime.fetch_branch(case.root, case.base)

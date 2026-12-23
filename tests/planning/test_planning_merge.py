@@ -111,6 +111,8 @@ class PlanningMergeTest(GitHubFixture, PermissionsFixture):
                 (f'{VAULT}/intakes/DEM-R-001-run-summary.md', intake + '\nMore scope.\n', ['owner_content']),
                 (f'{VAULT}/intakes/DEM-R-001-run-summary.md', intake.replace('Confirmed', 'Draft'), ['owner_content']),
                 (f'{VAULT}/intakes/DEM-R-002-more.md', intake.replace('DEM-R-001', 'DEM-R-002'), ['owner_content']),
+                (f'{VAULT}/tickets/DEM-R-003-more.md', intake.replace('DEM-R-001', 'DEM-R-003'), None),
+                ('obsidian-vault/docs/demo/DEM-R-003-more.md', intake.replace('DEM-R-001', 'DEM-R-003'), ['owner_content']),
                 (f'{VAULT}/tickets/DEM-T-001-copy.md', TICKET, ['ambiguous_id']),
                 (f'{VAULT}/tickets/DEM-T-002-more.md', ready.replace('User Story:', 'Story:'), ['invalid_ticket']),
                 (f'{VAULT}/tickets/DEM-T-002-more.md', '---\nstatus: [\n---\n', None),
@@ -123,6 +125,8 @@ class PlanningMergeTest(GitHubFixture, PermissionsFixture):
                 self.propose()
                 found = self.held()
                 self.assertEqual(found, codes) if codes is not None else self.assertTrue(found)
+                if 'DEM-R-003' in name:
+                    self.assertIn('owner_content', found)  # Confirmed, in whatever folder it lies.
                 self.git('reset', '-q', '--hard', start)
 
     def test_removals_links_and_modes_are_the_owners(self):

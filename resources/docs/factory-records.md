@@ -52,7 +52,7 @@ What the owner lets the factory do without asking is kept per project. The owner
 
 ```sh
 "$F" --root "$PLANNING" permission check merge demo              # the project
-"$F" --root "$WORKTREE" permission check push "$RECORD"          # a pinned ticket
+"$F" --root "$WORKTREE" permission check push "$RECORD"          # a pinned ticket; its lanes always name it
 ```
 
 | Permission | Lets the factory |
@@ -63,7 +63,7 @@ What the owner lets the factory do without asking is kept per project. The owner
 | `merge` | merge a reviewed ticket, or a planning pull request, whose approved checks are green |
 | `next-ticket` | start the next ready ticket |
 
-- The answer is `allowed`, `ask` or `owner`, with `reason` and `next`. No record, a withdrawal, a record that differs from the ledger, or a ledger that cannot be read all mean `ask`. `owner` means that no permission can cover it: `new-credentials`, `new-live-service`, `unrecoverable-deletion`, `weaken-gate`, `bypass-protection`.
+- The answer is `allowed`, `ask` or `owner`, with `reason` and `next`. Without a grant for the project or for that ticket, after a withdrawal, or with a record that differs from the ledger, it is `ask`. A ledger that cannot be read allows nothing: the command fails. `owner` means that no permission can cover it: `new-credentials`, `new-live-service`, `unrecoverable-deletion`, `weaken-gate`, `bypass-protection`.
 - Nothing else grants: not a dispatch, a brief, a journal, an intake, an ADR, a note or an earlier answer. Never edit `standing-permissions.md` or the ledger. Removing a name from the file by hand takes that permission away; adding one gives nothing.
 - The coordinator asks with `permission request SLUG --grant NAME`, presents `data.form` through the native ask, and applies the answer with `permission apply SLUG --request SHA`. `--ticket ID` limits it to those tickets of this run. `permission withdraw SLUG NAME --reason TEXT` takes one back at once, without a form.
 - Another clone of the project does not have the ledger, so there the answer is `ask` until the owner confirms the form once.

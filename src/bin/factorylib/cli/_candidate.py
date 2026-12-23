@@ -98,7 +98,8 @@ def differences(root, reviewed, head, tip, *, exempt=lambda content, path, start
     expected = {path: overlay[path] if path in overlay else content.state(commit, path) for path in paths}
     actual = {path: content.state(head, path) for path in paths}
     base = {path: (content.state(start, path), content.state(tip, path)) for path in paths}
-    problems = content_problems(expected=expected, reviewed=touched, actual=actual, base=base,
+    before = {path: content.state(reviewed['baseline'], path) for path in touched}
+    problems = content_problems(expected=expected, reviewed=touched, actual=actual, base=base, before=before,
                                 exempt=lambda path: exempt(content, path, start))
     changes = sorted(path for path in paths if actual[path] not in base[path])
     return problems + owner_content(content, changes, start, tip, head), changes
