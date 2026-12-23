@@ -13,6 +13,8 @@ class InactivityTest(FailureCase):
     def test_approval_rules(self):
         decision = {key: key for key in gate.APPROVAL_FIELDS}
         self.assertEqual(gate.approval_state({**decision, 'extra': 1}), decision)
+        lost = {k: v for k, v in decision.items() if k != 'settlement_digest'}
+        self.assertEqual(gate.approval_state(lost), {**decision, 'settlement_digest': None})
         self.refuses('review_invalid', gate.check_request_key, 'x')
         gate.check_request({'binding': 'b', 'session': 's'}, 'b')
         gate.check_request({'binding': 'b', 'session': 's'}, 'b', 's')

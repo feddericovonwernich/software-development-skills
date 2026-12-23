@@ -11,6 +11,7 @@ from support import execution
 from support.continuity import agent, bind
 from support.handoff import digest, metadata
 from support.review import ReviewFixture, _fingerprint, _native
+from verification import processes
 
 
 class ReviewTransitionTest(ReviewFixture):
@@ -49,6 +50,16 @@ class ReviewTransitionTest(ReviewFixture):
         self.factory('dispatch', 'reserve', self.current['dispatch'], '--digest', self.current['sha256'],
                      '--review-token', replacement['token'], status=1)
         self.assertFalse(Path(self.current['dispatch'] + '.launch.json').exists())
+
+    def test_an_owner_confirms_a_historical_reviewer_whose_settlement_was_lost(self):
+        self.pending()
+        self.settled.unlink()
+        self.assertNotIn('settlement_digest', self.resolve('request_decision'))
+        request = self.journal.cli(*self.request)
+        self.assertIn('nothing shows that the turn ended', request['form'])
+        self.answer(request)
+        self.journal.cli(*self.apply, request['request'])
+        self.reserve(self.resolve('replace'))
 
     def next_reservation(self, launch, previous):
         prior = json.loads(previous.read_bytes())
@@ -117,9 +128,8 @@ class ReviewTransitionTest(ReviewFixture):
         assignment.update(host_start=str(path), review_token=decision['token'],
                           preceding_host_digest=digest(self.host), preceding_settlement_digest=digest(self.settled))
         path.write_bytes(_native(assignment))
-        boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
         instance = dict(pid=os.getpid(), start=Path('/proc/self/stat').read_text().rsplit(') ', 1)[1].split()[19],
-                        scope=f"{boot}/{os.readlink('/proc/self/ns/pid')}")
+                        scope=processes.scope())
         host = dict(pane=pane, workspace='w2', session=session, name=launch['name'],
                     reservationDigest=digest(path), instance=instance)
         Path(str(path) + '.host.json').write_bytes(_native(host))

@@ -98,12 +98,15 @@ export function claudeLane(options: LaneOptions) {
   }
 
   // Claude Code has no hook for /rewind: it keeps the session and transcript and forks the conversation, which the
-  // transcript shows once the next message is written. A message the lane saw on the branch that is no longer on it
-  // is a rewind, which the core sees as OMP's session tree navigation (ADR-029). Compaction restarts the chain and is
-  // no rewind: its session start takes a new baseline.
+  // transcript shows once the next message is written. A prompt the lane saw on the branch that is no longer on it is
+  // a rewind, which the core sees as OMP's session tree navigation (ADR-029). Only prompts count: a rewind always goes
+  // back past one, while parallel tool calls and their results hang from different calls of one reply, so each may leave
+  // the branch as the next is written. Compaction restarts the chain and is no rewind: its session start takes a new
+  // baseline.
   let tip: Set<string> | undefined;
   function forked(): boolean {
-    const ids = new Set(branch(current?.file).map(entry => entry.id).filter((id): id is string => !!id));
+    const ids = new Set(branch(current?.file).filter(entry => entry.message?.role === 'user').map(entry => entry.id)
+      .filter((id): id is string => !!id));
     const lost = !!tip && [...tip].some(id => !ids.has(id));
     tip = ids;
     return lost;

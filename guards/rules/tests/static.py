@@ -100,6 +100,7 @@ EXTRA_PACKAGES = {
     'cli': 'entry points, the installer and the OMP wrapper, run as real programs',
     'decisions': 'one workflow decision asked of every surface that answers it, across domains',
     'harness': 'the test harness itself',
+    'sandbox': "the programs of a factory's container image in src/sandbox/",
     'verify': 'factory-verify',
 }
 

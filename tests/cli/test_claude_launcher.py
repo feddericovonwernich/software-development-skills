@@ -66,9 +66,11 @@ class LauncherTest(unittest.TestCase):
         path.chmod(0o755)
 
     def launch(self, program, *args, **env):
-        done = subprocess.run([str(self.src / 'bin' / program), *args], env={**self.env, **env},
-                              capture_output=True, text=True)
-        return done
+        with subprocess.Popen([str(self.src / 'bin' / program), *args], env={**self.env, **env},
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+            self.pid = process.pid
+            out, err = process.communicate()
+        return subprocess.CompletedProcess(process.args, process.returncode, out, err)
 
     def claude(self, *args, **env):
         done = self.launch('software-factory-claude', *args, **env)
@@ -124,6 +126,8 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(env['SOFTWARE_FACTORY_HARNESS'], 'claude')
         self.assertEqual(env['SOFTWARE_FACTORY_STARTUP_MODEL'], 'anthropic/claude-opus-5-5')
         self.assertEqual(env['SOFTWARE_FACTORY_OWNER_SESSION_ID'], session)
+        # The launcher became the harness: the process it recorded for the scheduling lock is the harness's.
+        self.assertEqual(json.loads(env['SOFTWARE_FACTORY_OWNER_PROCESS'])['pid'], self.pid)
         self.assertEqual(env['ENABLE_TOOL_SEARCH'], 'false')
         self.assertEqual(env['SOFTWARE_FACTORY_EXECUTION_PROTOCOL'], '1')
         # The resource attributes are OMP's.
@@ -192,10 +196,12 @@ class LauncherTest(unittest.TestCase):
         for component, gate, model in (('ticket_orchestrator', '', 'claude-sonnet-5-5'), ('worker', 'code', 'claude-haiku-5-5')):
             with self.subTest(component=component):
                 argv, env = self.claude(f'--session-id={SESSION}', SOFTWARE_FACTORY_COMPONENT=component,
-                                        SOFTWARE_FACTORY_GATE=gate, SOFTWARE_FACTORY_DISPATCH='/run/dispatch.md')
+                                        SOFTWARE_FACTORY_GATE=gate, SOFTWARE_FACTORY_DISPATCH='/run/dispatch.md',
+                                        SOFTWARE_FACTORY_OWNER_PROCESS='inherited-must-not-leak')
                 self.assertEqual(argv[:2], ['--model', model])
                 self.assertEqual(argv[argv.index('--session-id') + 1], SESSION)
                 self.assertNotIn('SOFTWARE_FACTORY_OWNER_SESSION_ID', env)
+                self.assertNotIn('SOFTWARE_FACTORY_OWNER_PROCESS', env)
                 self.assertIn('--tools=Read,Write,Edit,MultiEdit,NotebookEdit,Bash,Glob,Grep,AskUserQuestion,TodoWrite,Agent,'
                               'Task,WebSearch,WebFetch,Skill', argv)
                 self.assertEqual(self.files(argv)[1]['args'][-2:], ['--wake', 'pane'])

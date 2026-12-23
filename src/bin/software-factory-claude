@@ -142,6 +142,14 @@ export SOFTWARE_FACTORY_HARNESS=claude SOFTWARE_FACTORY_STARTUP_MODEL="anthropic
 # A hook cannot set Claude Code's environment, so the launcher names the coordinator's owner session for the
 # CLI commands its shell runs (ADR-027: a Claude Code session is the one its launch names).
 [[ $component != factory_orchestrator ]] || export SOFTWARE_FACTORY_OWNER_SESSION_ID="$session"
+# The scheduling lock records the coordinator's harness process, which this launcher becomes, so that a fresh
+# coordinator can tell that an earlier one ended (ADR-042).
+unset SOFTWARE_FACTORY_OWNER_PROCESS
+if [[ $component == factory_orchestrator ]]; then
+    process=$("$root/bin/factory" runtime process $$) || fail 'Cannot identify the coordinator process'
+    SOFTWARE_FACTORY_OWNER_PROCESS=$(jq -ce '.data | objects' <<< "$process") || fail 'Cannot identify the coordinator process'
+    export SOFTWARE_FACTORY_OWNER_PROCESS
+fi
 # The factory's MCP tools load directly: tool search would defer them behind ToolSearch, which the guards refuse.
 export ENABLE_TOOL_SEARCH=false
 

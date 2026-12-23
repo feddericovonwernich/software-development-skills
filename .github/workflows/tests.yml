@@ -41,9 +41,11 @@ jobs:
       - name: Shell syntax
         run: |
           bash -n src/bin/start-software-factory
+          bash -n src/bin/software-factory-langfuse
           bash -n src/bin/software-factory-omp
           bash -n src/bin/software-factory-claude
           bash -n src/bin/software-factory-lane
+          bash -n src/sandbox/factory-start
       - name: Guard rules and tests
         run: python guards/run.py
 

@@ -49,7 +49,7 @@ from .series import (
     check_fresh_writer, check_launch, check_restart, check_restart_approval, check_retry_model,
     check_review_token, check_settlement, check_successor, contextual_recommendation, contextual_route,
     expected_reservation, fingerprint, first_route, impossible_contextual, owner_approved, series_decision,
-    ledger_facts, unstarted, valid_host,
+    ledger_facts, replaces, unsettled, unsettled_turn, unstarted, valid_host,
 )
 from .status import (
     SEAT_STATES, obligations_footer, review_obligations, review_status,

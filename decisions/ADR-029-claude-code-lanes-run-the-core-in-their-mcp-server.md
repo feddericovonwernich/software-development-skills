@@ -167,3 +167,9 @@ On OMP, an input reaches the core's `userInput` while the agent is still idle, a
 Probed live for #130 (Claude Code 2.1.352). `/rewind` fires no hook. It keeps the `session_id` and the transcript path, and writes nothing until the next message, which it appends with the parent of the message rewound past. The transcript therefore forks, and the active branch (newest entry back to the root) no longer holds the messages after the restore point. The narrowing ADR-028 relies on ("a changed session fails the next identity check") never sees a changed session.
 
 The lane host therefore remembers the message ids on the branch at each hook. When a later hook finds one of them gone, it raises the core's `sessionTree` once, as OMP raises `session_tree` for tree navigation. The execution guard then holds, a contextual reviewer is invalidated, retirement is disabled and continuity resets, as on OMP. A compaction restarts the chain at its boundary; its `SessionStart` (`source: compact`) takes a new baseline and is not a rewind. The rewind is seen at the first hook after the next message is written, which is before that turn's first tool call.
+
+## Amendment: only a lost prompt is a rewind
+
+Found live in the pilot of ADR-042 (Claude Code 2.1.354). When one reply calls several tools at once, each result names its own call as its parent, not the entry before it. The newest entry's chain then leaves out the other calls or their results, although nobody rewound. The lane host took that for a rewind, invalidated a contextual reviewer in the middle of its review and denied its tools. It depends on whether a hook runs between two results, so it happened only sometimes.
+
+The lane host now remembers only the prompts on the branch. A rewind always goes back past one, so it still loses one, and parallel calls never do.

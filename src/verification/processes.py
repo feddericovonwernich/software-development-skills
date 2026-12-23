@@ -1,6 +1,7 @@
 """Commands the verifier runs on the host: Git, Herdr and other programs, with bounded time."""
 import json
 import os
+from pathlib import Path
 import subprocess
 
 
@@ -27,6 +28,16 @@ def herdr(*args, timeout=10):
         except (ValueError, KeyError, TypeError):
             pass
     raise ValueError(f'Herdr {args[0]} {args[1]} did not return a successful result')
+
+
+def scope():
+    """The scope the factory records with a process of this host: boot, PID namespace and, in a factory's container,
+    the factory's id and this start's (ADR-042)."""
+    parts = [Path('/proc/sys/kernel/random/boot_id').read_text().strip(), os.readlink('/proc/self/ns/pid')]
+    identity = Path('/run/software-factory/identity')
+    if identity.exists():
+        parts.append(identity.read_text().strip())
+    return '/'.join(parts)
 
 
 def git(checkout, *args):

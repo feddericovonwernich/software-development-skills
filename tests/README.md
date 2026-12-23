@@ -1,6 +1,6 @@
 # Tests
 
-The tests of the factory itself, in one package per factorylib domain (`tests/delivery/test_dispatch.py` tests `factorylib/delivery`'s `dispatch` command), plus `cli/` for entry points and the installer, `harness/` for the test harness and `verify/` for `factory-verify`. Shared fixtures and helpers live in `support/`; test modules import from there, never from each other, and resolve repository paths from `support.ROOT`. Extension tests live beside their modules in `src/extensions/factory-trace/`.
+The tests of the factory itself, in one package per factorylib domain (`tests/delivery/test_dispatch.py` tests `factorylib/delivery`'s `dispatch` command), plus `cli/` for entry points and the installer, `harness/` for the test harness, `sandbox/` for a factory's container image and `verify/` for `factory-verify`. Shared fixtures and helpers live in `support/`; test modules import from there, never from each other, and resolve repository paths from `support.ROOT`. Extension tests live beside their modules in `src/extensions/factory-trace/`.
 
 ## Running them
 
@@ -10,9 +10,11 @@ From the source root with Python 3.11+ and PyYAML, run the checks relevant to th
 python3 guards/run.py
 python3 guards/run.py delivery.test_closure planning
 bash -n src/bin/start-software-factory
+bash -n src/bin/software-factory-langfuse
 bash -n src/bin/software-factory-omp
 bash -n src/bin/software-factory-claude
 bash -n src/bin/software-factory-lane
+bash -n src/sandbox/factory-start
 (cd src/extensions/factory-trace && bun test)
 ```
 
@@ -26,6 +28,7 @@ CI (`.github/workflows/tests.yml`) runs the same checks on every pull request an
 
 - No real `src/bin/factory` processes. Call the CLI through `tests/support/factory_process.py`: `factory_process.run` behaves like `subprocess.run` but runs `src/bin/factory` (or an installed copy) inside the test process, several times faster, and `factory_process.routed(module)` sends a helper module's calls through it. Calls from other threads already use real processes. Where the process is the subject, declare it with `@process_policy.real_processes(reason)`, for `entry-point`, `concurrency`, `crash-injection` or `equivalence`.
 - No installed `herdr`, `omp`, `docker`, `gh` or `curl`: put a stub first on `PATH` in a temporary directory, or declare `@process_policy.external_tools(name, reason=...)`.
+- No state of the machine's own factory: give the program under test an `XDG_STATE_HOME` in a temporary directory. The runner sets it to a path that cannot exist.
 - At most 200 CLI calls per test, or a declared `@process_policy.cli_budget(calls, reason=...)`.
 
 Declarations go on the test method or its class (`from guards.rules.tests import process_policy`). `FACTORY_TESTS_SUBPROCESS=1 python3 guards/run.py` runs every call as a real process to cross-check both modes.

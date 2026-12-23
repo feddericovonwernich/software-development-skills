@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { context, trace } from '@opentelemetry/api';
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
-import { installReviewWorker, prepareReview, reviewDecision, reviewPrompt } from './continuation';
+import { installReviewWorker, prepareReview, processScope, reviewDecision, reviewPrompt } from './continuation';
 import type { Reservation, ReviewDecision, ReviewParams } from './continuation';
 import factory from '../index';
 import { ompHost } from '../omp/host';
@@ -301,6 +301,32 @@ test.each([true, false])('unpublished retirement permits only a new host, native
   expect(fire('input', input)).toEqual([undefined]);
 });
 
+test('a verdict without its settlement permits only a new host, and a late settlement is refused', async () => {
+  const root = fixture();
+  const first = await start(assignment(root, 1, 'reviewer_a'));
+  const { verdict, name } = first.assignment;
+  const host = JSON.stringify({ session, pane: 'w1:p1', workspace: 'w1', name, reservationDigest: first.digest });
+  writeFileSync(`${first.path}.host.json`, host);
+  writeFileSync(verdict, 'accepted verdict');
+  const next = assignment(root, 2, 'replacement');
+  const resolved = { action: 'replace', name: next.name, token: sha(next.dispatch), session, host_start: first.path,
+    restart_from: first.path, preceding_reservation_digest: first.digest, host_digest: sha(host), restart_reason: 'pane_lost',
+    preceding_verdict_digest: sha('accepted verdict') };
+  expect(() => reviewDecision({ ...resolved, action: 'continue', pane: 'w1:p1' }, next.name)).toThrow('Incomplete');
+  expect(() => reviewDecision({ ...resolved, settlement_digest: 'invalid' }, next.name)).toThrow('Incomplete');
+  const reserve = () => prepareReview(cwd, next, reviewDecision(resolved, next.name), async () => {});
+  const receipt = join(dirname(first.path), 'review-1.1.settled.json');
+  writeFileSync(receipt, 'late');
+  await expect(reserve()).rejects.toThrow('host or settlement changed');
+  rmSync(receipt);
+  writeFileSync(verdict, 'changed');
+  await expect(reserve()).rejects.toThrow('verdict changed');
+  writeFileSync(verdict, 'accepted verdict');
+  const record = JSON.parse(readFileSync((await reserve()).path, 'utf8'));
+  expect(record).toMatchObject({ restart_from: first.path, preceding_verdict_digest: sha('accepted verdict') });
+  expect(record).not.toHaveProperty('preceding_settlement_digest');
+});
+
 test.each([true, false])('settlement deferred across publication continuation respects invalidation: %s', async invalidated => {
   const first = await start(assignment(fixture(), 1, 'reviewer_a'));
   const { name, verdict, dispatch } = first.assignment;
@@ -348,4 +374,20 @@ test.each([false, true])('fresh review telemetry marks only terminal settlement,
   const attributes = spans()[0]!.attributes;
   expect(attributes['software_factory.assignment_settled']).toBe(settled ? true : undefined);
   expect(attributes['software_factory.preceding_assignment_id']).toBeUndefined();
+});
+
+test('a scope names the factory and this start only inside its container, and a malformed identity is refused', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'factory-identity-'));
+  const identity = join(dir, 'identity');
+  try {
+    const outside = processScope(identity);
+    expect(outside).toMatch(/^[a-f0-9-]{36}\/pid:\[\d+\]$/);
+    const container = '0000000a-0000-4000-8000-000000000000/00000001-0000-4000-8000-000000000000';
+    writeFileSync(identity, `${container}\n`);
+    expect(processScope(identity)).toBe(`${outside}/${container}`);
+    writeFileSync(identity, 'a 1');
+    expect(() => processScope(identity)).toThrow('Malformed container identity');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

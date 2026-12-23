@@ -9,10 +9,16 @@ import secrets
 import stat
 import subprocess
 
+from . import _runtime
 from .._layout import RUNS, ignored, layout, layout_component, validation_pass
 from ._ticket_inspection import blocked_resume
 from ..core import Failure, component, parse_input, result
 from ..delivery import schedule as model
+
+
+# What the lock itself keeps in the factory's folder: the lock, those of ended coordinators and unfinished writes.
+LOCK_NAMES = ('owner.lock', 'ended-owners')
+STAGING = '.owner-'
 
 
 def _publish_lock(parent, staging, name=b'owner.lock'):
@@ -31,10 +37,66 @@ def _publish_lock(parent, staging, name=b'owner.lock'):
         raise OSError(error, os.strerror(error))
 
 
+def _persist(output, content):
+    """Write the owner through to the disk: an empty one after a power loss would need the human owner."""
+    output.write(content)
+    output.flush()
+    os.fsync(output.fileno())
+
+
+def _own_process(env):
+    """The harness process the lane launcher recorded for this coordinator, or None without one (ADR-042)."""
+    recorded = env.get('SOFTWARE_FACTORY_OWNER_PROCESS')
+    if not recorded:
+        return None
+    try:
+        process = model.parse_process(recorded)
+        if _runtime.process(process) == 'live':
+            return process
+    except (Failure, ValueError):
+        pass
+    raise Failure('schedule_identity', "The coordinator's recorded process is not running here; start it through its launcher")
+
+
+def _read_lock(lock, stack, refuse):
+    """The bytes of the published owner, refusing any other contents."""
+    if os.listdir(lock) != ['owner.json']:
+        raise refuse('Unexpected owner.lock contents')
+    fd = os.open('owner.json', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=lock)
+    stack.callback(os.close, fd)
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 16384:
+        raise refuse('Unsafe scheduling owner')
+    return os.read(fd, info.st_size + 1)
+
+
+def _adopts(pinned, owner, root):
+    """Whether the lock is this caller's own session, still running in this pane if it moved."""
+    try:
+        if not model.own_session(pinned, owner) or not model.may_adopt_owner(pinned, owner, _recorded_process(pinned)):
+            return False
+        if not model.adoption_moves(pinned, owner):
+            return True
+        status, located = _runtime.owner(_runtime.snapshot(), pinned, root)
+        return model.adopted_owner_live(status, located, owner['pane'], _runtime.SETTLED)
+    except (Failure, ValueError, TypeError):
+        return False
+
+
+def _recorded_process(pinned):
+    """Whether the process a lock records may still run, or None when it records none."""
+    return _runtime.process(pinned['process']) if 'process' in pinned else None
+
+
+def _require_ended(pinned, owner, root):
+    """Refuse to take the lock unless its coordinator of this run is proven ended."""
+    model.require_owner_shape(pinned, owner['run'], owner['factory_run'])
+    model.require_ended_owner(pinned, owner, _recorded_process(pinned), lambda: _runtime.owner(_runtime.snapshot(), pinned, root))
+
+
 @contextmanager
 def _ownership(root, *, acquire=False):
     env = os.environ
-    from . import _runtime
     pane = _runtime.caller()
     model.require_coordinator(env.get('SOFTWARE_FACTORY_COMPONENT'), env.get('SOFTWARE_FACTORY_WORKER_NAME'),
                               env.get('SOFTWARE_FACTORY_TICKET_ID'))
@@ -48,11 +110,30 @@ def _ownership(root, *, acquire=False):
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError):
         raise Failure('invalid_layout', 'Expected a canonical ignored factory run') from None
 
+    def refuse(message):
+        if acquire:
+            return Failure('schedule_locked', f'Existing owner.lock: {message}. Ask the owner; never edit or move it yourself')
+        return Failure('schedule_owner', message)
+
     with ExitStack() as stack:
         def open_dir(name, parent=None):
             fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
             stack.callback(os.close, fd)
             return fd
+
+        def publish():
+            staging = STAGING + secrets.token_hex(12)
+            os.mkdir(staging, mode=0o700, dir_fd=parent)
+            lock = open_dir(staging, parent)
+            with ExitStack() as cleanup:
+                cleanup.callback(os.rmdir, staging, dir_fd=parent)
+                fd = os.open('owner.json', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=lock)
+                cleanup.callback(os.unlink, 'owner.json', dir_fd=lock)
+                with os.fdopen(fd, 'wb') as output:
+                    _persist(output, content)
+                _publish_lock(parent, staging)
+                cleanup.pop_all()
+            return lock
 
         parent = open_dir(root)
         for part in directory.relative_to(root).parts:
@@ -63,51 +144,65 @@ def _ownership(root, *, acquire=False):
                     pass
             parent = open_dir(part, parent)
 
-        # Serialize publication and compare-and-remove, including concurrent same-pane calls.
+        # Serialize publication, adoption, takeover and compare-and-remove, including concurrent same-pane calls.
         fcntl.flock(parent, fcntl.LOCK_EX)
         stack.enter_context(validation_pass())  # Re-take Git observations after the wait.
         entries = os.listdir(parent)
         if 'run.md' in entries or (brief.name in entries and not stat.S_ISREG(
                 os.stat(brief.name, dir_fd=parent, follow_symlinks=False).st_mode)):
             raise Failure('invalid_layout', 'Unsafe or ambiguous factory brief')
-        owner = model.owner_record(run, pane, str(brief), env, _native_session, _runtime.launched(env))
+        owner = model.owner_record(run, pane, str(brief), env, _native_session, _runtime.launched(env), _own_process(env))
         content = (json.dumps(owner, sort_keys=True) + '\n').encode()
-        if acquire:
-            staging = '.owner-' + secrets.token_hex(12)
-            os.mkdir(staging, mode=0o700, dir_fd=parent)
-            lock = open_dir(staging, parent)
-            with ExitStack() as cleanup:
-                cleanup.callback(os.rmdir, staging, dir_fd=parent)
-                fd = os.open('owner.json', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=lock)
-                cleanup.callback(os.unlink, 'owner.json', dir_fd=lock)
-                with os.fdopen(fd, 'wb') as output:
-                    output.write(content)
-                _publish_lock(parent, staging)
-                cleanup.pop_all()
-        else:
-            if 'owner.lock' not in entries:
+        if 'owner.lock' not in entries:
+            if not acquire:
                 raise Failure('schedule_owner', 'Acquire scheduling ownership first')
-            lock = open_dir('owner.lock', parent)
-            if os.listdir(lock) != ['owner.json']:
-                raise Failure('schedule_owner', 'Unexpected owner.lock contents')
-            fd = os.open('owner.json', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=lock)
-            stack.callback(os.close, fd)
-            info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 16384:
-                raise Failure('schedule_owner', 'Unsafe scheduling owner')
-            original = os.read(fd, info.st_size + 1)
-            if original != content:
+            lock = publish()
+        else:
+            try:
+                lock = open_dir('owner.lock', parent)
+                original = _read_lock(lock, stack, refuse)
+            except OSError:
+                raise refuse('Unsafe scheduling owner') from None
+            # Without a session, the same content is no proof of the same coordinator: a second acquisition is refused.
+            if original != content or acquire and not model.names_session(owner):
                 try:
                     pinned = model.parse_owner(original)
-                    if not model.may_adopt_owner(pinned, owner, pane):
-                        raise ValueError
-                    status, located = _runtime.owner(_runtime.snapshot(), pinned, root)
-                    if not model.adopted_owner_live(status, located, pane, _runtime.SETTLED):
-                        raise ValueError
-                    owner = pinned
-                except (ValueError, TypeError):
-                    raise Failure('schedule_owner', 'Scheduling owner does not match this session') from None
+                except ValueError:
+                    raise refuse('Malformed scheduling owner') from None
+                if _adopts(pinned, owner, root):
+                    _rewrite(parent, lock, content)
+                elif not acquire:
+                    raise Failure('schedule_owner', 'Scheduling owner does not match this session')
+                else:
+                    try:
+                        _require_ended(pinned, owner, root)
+                    except Failure as exc:
+                        raise exc if exc.code == 'schedule_locked' else refuse(str(exc)) from None
+                    _keep_ended(parent, open_dir)
+                    lock = publish()
         yield owner, parent, lock
+
+
+def _rewrite(parent, lock, content):
+    """Record this session's pane and process in its own lock, whole or not at all."""
+    staging = STAGING + secrets.token_hex(12)
+    fd = os.open(staging, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=parent)
+    try:
+        with os.fdopen(fd, 'wb') as output:
+            _persist(output, content)
+        os.replace(staging, 'owner.json', src_dir_fd=parent, dst_dir_fd=lock)
+    except BaseException:
+        os.unlink(staging, dir_fd=parent)
+        raise
+
+
+def _keep_ended(parent, open_dir):
+    """Move an ended coordinator's lock aside, unchanged. An interruption after this leaves no lock to take."""
+    try:
+        os.mkdir('ended-owners', mode=0o700, dir_fd=parent)
+    except FileExistsError:
+        pass
+    os.rename('owner.lock', secrets.token_hex(12), src_dir_fd=parent, dst_dir_fd=open_dir('ended-owners', parent))
 
 
 def _native_session(value):
@@ -129,8 +224,11 @@ def acquire(args):
 
 def release(args):
     with _ownership(args.root) as (owner, parent, lock):
+        # Out of its place first and whole: an interruption must not leave a lock that names nobody.
+        released = STAGING + secrets.token_hex(12)
+        os.rename('owner.lock', released, src_dir_fd=parent, dst_dir_fd=parent)
         os.unlink('owner.json', dir_fd=lock)
-        os.rmdir('owner.lock', dir_fd=parent)
+        os.rmdir(released, dir_fd=parent)
         return owner
 
 

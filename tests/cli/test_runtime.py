@@ -116,7 +116,7 @@ class RuntimeTest(StructuredHerdr, HandoffFixture):
                 self.observe(shifted, self.coordinator)
                 self.factory('schedule', 'release', status=1, violation='schedule_owner')
                 self.observe(shifted)
-                self.assertEqual(self.factory('schedule', 'release'), original)
+                self.assertEqual(self.factory('schedule', 'release'), dict(original, pane='w3:p4'))
         self.coordinator = agent('w1:p1', 'fresh-session', 'owner', 'idle', self.root)
         self.assertEqual(self.inspect(self.moved)['session'], {'id': 'worker-session'})
         self.factory(*self.reserve, status=1)

@@ -1,13 +1,14 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { existsSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { context, trace } from '@opentelemetry/api';
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 import factory from '../index';
+import { processScope } from './continuation';
 import { layoutProcess, removeScratch, setupLayout, unheldName } from './launch-fixture.test';
 
 const saved = { ...process.env };
@@ -77,7 +78,7 @@ test.each(['missing', 'mismatched', 'matched', 'ambiguous-create'])('standalone 
       writeFileSync(`${start}.host.json`, JSON.stringify({
         pane: 'w7:p2', name: inspected.name, workspace: 'w7', session: acknowledgment === 'matched' ? session : 'other-session',
         reservationDigest: digest(start), instance: { pid: process.pid, start: stat.slice(stat.lastIndexOf(') ') + 2).split(' ')[19],
-          scope: `${readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()}/${readlinkSync('/proc/self/ns/pid')}` },
+          scope: processScope() },
       }));
     }
     const result = cmd === 'tab list' ? { tabs: [] } : cmd === 'tab create' ? { root_pane: { pane_id: 'w7:p2' } }

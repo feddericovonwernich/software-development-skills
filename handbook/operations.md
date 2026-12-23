@@ -20,6 +20,8 @@ Langfuse is available at `http://localhost:3037`. The initial login is `factory@
 awk -F= '$1 == "LANGFUSE_INIT_USER_PASSWORD" { print substr($0, index($0, "=") + 1) }' "${XDG_STATE_HOME:-$HOME/.local/state}/software-factory/langfuse.env"
 ```
 
+Starting a factory starts Langfuse too. To start it alone, run `./.software-factory/bin/software-factory-langfuse`.
+
 Keep the state directory and both environment files private: existing database volumes depend on their credentials. If startup reports a missing command, install it and retry; if Langfuse cannot start, check Docker and whether port 3037 is already in use. An incomplete or unsafe state directory is not automatically replaced because it may contain credentials needed by existing data.
 
 ## Telemetry

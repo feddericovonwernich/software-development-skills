@@ -140,6 +140,15 @@ model=$(jq -er '.data.model | strings' <<< "$lane") ||
 model_id='^[a-zA-Z0-9_.-]+/[^[:space:][:cntrl:]]+$'
 [[ $model =~ $model_id ]] || model_error "Invalid model for $seat in bin/factory-models.json"
 
+# The scheduling lock records the coordinator's harness process, which this launcher becomes, so that a fresh
+# coordinator can tell that an earlier one ended (ADR-042).
+unset SOFTWARE_FACTORY_OWNER_PROCESS
+if [[ $component == factory_orchestrator ]]; then
+    process=$("$root/bin/factory" runtime process $$) || model_error 'Cannot identify the coordinator process'
+    SOFTWARE_FACTORY_OWNER_PROCESS=$(jq -ce '.data | objects' <<< "$process") || model_error 'Cannot identify the coordinator process'
+    export SOFTWARE_FACTORY_OWNER_PROCESS
+fi
+
 overlay="$resources/deploy/omp/telemetry.yml"
 [ -r "$overlay" ] || fail
 args=()

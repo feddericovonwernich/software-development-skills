@@ -60,6 +60,20 @@ class RunnerTest(unittest.TestCase):
         self.assertIn('[no-installed-tools] ran the installed herdr', result.stdout)
         self.assertNotIn('test_cases.Cases.test_declared\n', result.stdout)
 
+    def test_no_test_reaches_the_state_of_whoever_runs_the_suite(self):
+        result = self.run_suite('''
+            import os
+            from pathlib import Path
+            import unittest
+
+
+            class Cases(unittest.TestCase):
+                def test_inherited(self):
+                    Path(os.environ['XDG_STATE_HOME'], 'software-factory').mkdir(parents=True)
+        ''')
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('NotADirectoryError', result.stdout)
+
     def test_static_rules_stop_the_run_before_any_test(self):
         result = self.run_suite('''
             import time

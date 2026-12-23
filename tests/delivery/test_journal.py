@@ -34,6 +34,14 @@ class CoordinatorJournalTest(JournalFixture):
         self.assertEqual(self.factory.read_bytes(), original)
         self.assertTrue(original.endswith(narrative.encode()))
 
+    def test_init_ignores_what_the_scheduling_lock_keeps_beside_it(self):
+        self.factory.unlink()
+        self.cli('schedule', 'acquire')
+        for name in ('ended-owners', '.owner-0123456789ab'):
+            self.factory.with_name(name).mkdir()
+        self.cli(*self.init)
+        self.assertTrue(self.factory.is_file())
+
     @process_policy.real_processes('crash-injection')
     def test_interrupted_init_retries_without_adopting_other_files(self):
         self.factory.unlink()

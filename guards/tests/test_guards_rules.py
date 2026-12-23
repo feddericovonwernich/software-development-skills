@@ -176,7 +176,7 @@ class StaticRulesTest(unittest.TestCase):
             ('delivery/helpers.py', 'shared helpers live in tests/support/, not in a test package'),
             ('delivery/nested', 'test packages are flat'),
             ('delivery/test_gate.py', 'tests the gate command, which belongs to review'),
-            ('misc', 'tests/misc is not a factorylib domain (delivery, review) or one of cli, decisions, harness, verify'),
+            ('misc', 'tests/misc is not a factorylib domain (delivery, review) or one of cli, decisions, harness, sandbox, verify'),
             ('review', 'a test package needs an __init__.py, or unittest discovery skips it'),
             ('test_stray.py', 'test modules live in a domain package'),
         ])

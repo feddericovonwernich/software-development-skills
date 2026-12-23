@@ -12,6 +12,39 @@ import re
 from ....core import Failure
 
 
+def unsettled(previous):
+    """Whether the last contextual assignment has an accepted verdict but no settlement of its native turn."""
+    return 'preceding_verdict_digest' in previous and 'settlement_digest' not in previous
+
+
+def replaces(assignment, previous):
+    """Whether a native reservation replaces the reviewer of the last contextual assignment."""
+    return 'restart_reason' in assignment and all(
+        assignment.get(key) == previous[key] for key in ('restart_from', 'preceding_reservation_digest'))
+
+
+def unsettled_turn(previous, runtime, instance):
+    """Why an accepted verdict without its turn settlement still holds the series, or None (ADR-043).
+
+    The lane settles its turn after it publishes the verdict, so an interruption in between loses the
+    settlement for good. The verdict stands without it only once its reviewer is proven gone: until then the
+    turn may still be running.
+    """
+    if not unsettled(previous) or runtime == 'missing' and instance in ('gone', 'different_boot'):
+        return None
+    if runtime != 'missing':
+        step = ('Wait for it to settle. If it does not, the owner checks the recorded pane: closes it if it is still this '
+                "reviewer's, or waits until whoever uses it now has left it")
+    elif instance == 'live':
+        step = 'Its pane is gone but its recorded process still runs: the owner verifies that process and ends it'
+    else:
+        step = ('Its pane is gone and its process cannot be observed from here: resolve from the container or PID namespace '
+                'it ran in. A restart of this machine proves it gone only if another factory did not record it; what another '
+                'factory recorded finishes there')
+    return (f"The original reviewer's verdict is accepted, but its turn is not settled. {step}. Then inspect the review again: a fresh "
+            'reviewer replaces it once it is proven gone')
+
+
 def contextual_route(previous, authority, runtime, instance):
     """The legal route for the next contextual assignment after `previous`, the last one in the series.
 
@@ -20,9 +53,12 @@ def contextual_route(previous, authority, runtime, instance):
     for routes that start a review, the writer it needs ('original' or 'fresh') and the round ('later'
     for a continuation, which must not reuse the previous round).
     """
+    if authority == 'held' and runtime in ('working', 'blocked') and instance == 'live':
+        return dict(action='wait', reason='The original contextual reviewer is busy')
+    turn = unsettled_turn(previous, runtime, instance)
+    if turn:
+        return dict(action='hold', reason=turn)
     if authority == 'held':
-        if runtime in ('working', 'blocked') and instance == 'live':
-            return dict(action='wait', reason='The original contextual reviewer is busy')
         return dict(action='hold', reason='Reconcile conflicting or unavailable reviewer identity and runtime')
     if runtime == 'settled' and 'retirement_digest' not in previous:
         return dict(action='continue', writer='original', round='later', reason='Verified the settled contextual session')
@@ -196,8 +232,11 @@ def check_fresh_session(session, sessions):
         raise Failure('review_held', 'A contextual replacement must use a fresh session')
 
 
-def check_continuation(item, host, fields, ordinal, prior_key):
-    """Refuse a continuation by another writer than the original host's, or in the same round or assignment."""
+def check_continuation(item, host, fields, ordinal, prior_key, previous):
+    """Refuse a continuation of an unsettled turn, by another writer than the original host's, or in the same round
+    or assignment."""
+    if unsettled(previous):
+        raise Failure('review_held', 'A continuation needs the settlement of the preceding turn')
     if item['writer'] != host['name'] or fields['round'] == ordinal[0] or item['assignment'] == prior_key[0]:
         raise Failure('review_held', 'Continuation differs from the original contextual host or round')
 

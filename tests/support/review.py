@@ -12,6 +12,7 @@ from support import legacy as legacy_support
 from support.continuity import StructuredHerdr, agent, bind
 from support.execution import authority
 from support.handoff import HandoffFixture, digest, metadata
+from verification import processes
 
 
 def _native(data):
@@ -147,8 +148,9 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
         if unstarted:
             return
         self.claim, self.launch_host = bind(dispatch, self.pane, self.session)
-        boot = '00000000-0000-4000-8000-000000000001' if prior_boot else Path('/proc/sys/kernel/random/boot_id').read_text().strip()
-        namespace = 'pid:[1]' if other_namespace else os.readlink('/proc/self/ns/pid')
+        boot, namespace, *container = processes.scope().split('/')
+        boot = '00000000-0000-4000-8000-000000000001' if prior_boot else boot
+        namespace = 'pid:[1]' if other_namespace else namespace
         pid = os.getpid()
         if live:
             self.process = self.enterContext(subprocess.Popen([sys.executable, '-c', 'import sys; sys.stdin.read()',
@@ -156,7 +158,7 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
                                                               stdin=subprocess.PIPE))
             pid = self.process.pid
         ticks = int(Path(f'/proc/{pid}/stat').read_text().rsplit(') ', 1)[1].split()[19])
-        instance = dict(pid=pid if live or reused else 2**31 - 1, start=str(ticks + int(reused)), scope=f'{boot}/{namespace}')
+        instance = dict(pid=pid if live or reused else 2**31 - 1, start=str(ticks + int(reused)), scope='/'.join((boot, namespace, *container)))
         host = dict(pane=self.pane, workspace='w2', session=self.session, name=launch['name'],
                     reservationDigest=digest(self.start), instance=instance)
         self.host.write_bytes(_native(host))

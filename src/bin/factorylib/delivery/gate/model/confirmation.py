@@ -9,8 +9,8 @@ APPROVAL_FIELDS = ('restart_from', 'preceding_verdict_digest', 'preceding_reserv
 
 
 def approval_state(decision):
-    """The part of a request-for-decision route an owner's confirmation binds."""
-    return {k: decision[k] for k in APPROVAL_FIELDS}
+    """The part of a request-for-decision route an owner's confirmation binds; a lost settlement is bound as None."""
+    return {k: decision.get(k) if k == 'settlement_digest' else decision[k] for k in APPROVAL_FIELDS}
 
 
 def check_request_key(key):

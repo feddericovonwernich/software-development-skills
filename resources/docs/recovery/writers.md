@@ -63,7 +63,7 @@ The table decides only whether to close a writer's execution. What happens to it
 | any | `reserved`, no launch host | A reservation that crashed before activation. Confirm the launch never started. Then retire that exact reservation and settle the claimed assignment ([reconcile attempts](#reconcile-attempts)). `--never-launched` does not apply to a claim. |
 | none | `retired`, no launch host | A reservation you retired before activation, and its claim is not yet settled. Recheck that there is still no launch host, activation, outcome or receipt, then settle the claimed assignment only. Never retire again. A host that disappeared *after* activation is not this case: hold. |
 
-A claimed contextual reviewer's verdict also needs its native turn settlement, which the lane records separately from the verdict's publication receipt. If that settlement is missing, hold and follow [review recovery](../ticket/reviews.md#recover-a-contextual-review); never write either record yourself. `review resolve` replaces only an eligible unclaimed dispatch.
+A claimed contextual reviewer's verdict also needs its native turn settlement, which the lane records separately from the verdict's publication receipt. If that settlement is missing, never write either record yourself: follow [review recovery](../ticket/reviews.md#recover-a-contextual-review), which holds while the reviewer may still run and replaces it once it is proven gone. `review resolve` replaces only an eligible unclaimed dispatch.
 
 After retiring a Claude Code worker, its idle session can do nothing more. You may close it with a normal `/exit`, after verifying that the session is the one you launched and that no user works in it.
 

@@ -43,6 +43,47 @@ class InstallLauncherTest(InstallFixture):
         self.assertIn('--label Software Factory --env', calls[1])
         self.assertFalse([call for call in calls if call.startswith('agent')])
 
+    def test_a_factory_in_a_container_uses_the_langfuse_its_container_forwards(self):
+        # ADR-042: the host prepares Langfuse, and its database passwords never enter the container.
+        launcher = self.src('bin/start-software-factory')
+        identity = self.root / 'identity'
+        launcher.write_text(launcher.read_text().replace('/run/software-factory/identity', f'"{identity}"'))
+        self.launch()
+        docker = self.root / 'docker.log'
+        self.assertIn('compose', docker.read_text())
+        identity.write_text('0000000a/start\n')
+        step = 'on the host, run factory-sandbox telemetry'
+        # A copied volume holds the credentials of the original, and Langfuse accepts them.
+        for missing, held, reason in (((), 'factory-0000000a', None), (('langfuse.env',), 'factory-0000000a', None),
+                                      (('langfuse.env',), 'factory-0000000b', "another factory's project: " + step),
+                                      (('langfuse.env',), 'software-factory', "another factory's project: " + step),
+                                      (('langfuse.env', 'telemetry.env'), 'factory-0000000a', step)):
+            with self.subTest(missing=missing, held=held):
+                docker.unlink(missing_ok=True)
+                result, calls = start_factory(launcher, self.root, without=missing, env=dict(LANGFUSE_PROJECT=held))
+                self.assertEqual(result.returncode, 1 if reason else 0, result.stdout + result.stderr)
+                self.assertIn(reason or '', result.stderr)
+                self.assertEqual(any(call.startswith('workspace create') for call in calls), not reason)
+                self.assertNotIn('compose', docker.read_text())
+        # Bash prints the line it cannot read, which in the second holds the credentials, and in the third all it exports.
+        for damaged in (('http/protobuf', 'grpc'), ("version=4'", "version=4')"),
+                        ("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL='http/protobuf'", 'export OTEL_EXPORTER_OTLP_TRACES_HEADERS\nexport')):
+            with self.subTest(damaged=damaged):
+                result, _ = start_factory(launcher, self.root, env=dict(LANGFUSE_PROJECT='factory-0000000a'), damaged=damaged)
+                self.assertIn(f'Invalid telemetry configuration: {step} with this container and --replace', result.stderr)
+                self.assertFalse('cHViOnNlYw' in result.stdout + result.stderr)  # a failure must not print what Bash did
+
+    def test_herdr_receives_none_of_langfuse_s_settings(self):
+        secret = 'inherited-secret'
+        result, calls = start_factory(self.src('bin/start-software-factory'), self.root,
+                                      env=dict(POSTGRES_PASSWORD=secret, NEXTAUTH_SECRET=secret,
+                                               LANGFUSE_INIT_PROJECT_SECRET_KEY=secret, HERDR_STOPPED='1'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / 'herdr.env').read_text(), '')  # the names of the variables with that value
+        # Its server outlives the start, so it must not keep the lock of the next one either.
+        self.assertIn('server', calls)
+        self.assertNotIn('server holds the launch lock', calls)
+
     def test_the_coordinator_is_named_after_its_project(self):
         # ADR-044: the workspace label and the coordinator's Herdr name come from the planning checkout's key.
         planning = self.root / 'planning'

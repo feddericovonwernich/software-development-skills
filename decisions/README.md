@@ -45,4 +45,6 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-039](ADR-039-a-ticket-cannot-be-blocked-or-finished-with-patch-text-in-its-body.md): A ticket cannot be blocked or finished with patch text in its body
 - [ADR-040](ADR-040-a-ticket-stops-where-the-review-its-work-waits-on-stops.md): A ticket stops where the review its work waits on stops, and the owner can renew that review lane
 - [ADR-041](ADR-041-a-review-lane-whose-strategy-worked-takes-its-next-review-as-verified-progress.md): A review lane whose strategy worked takes its next review as verified progress
+- [ADR-042](ADR-042-each-factory-runs-in-its-own-container-and-all-share-one-langfuse.md): Each factory runs in its own container with its own Docker, and all of them share one Langfuse
+- [ADR-043](ADR-043-an-accepted-verdict-stands-without-its-turn-settlement-once-its-reviewer-is-gone.md): An accepted verdict stands without its turn settlement once its reviewer is proven gone
 - [ADR-044](ADR-044-the-factory-names-every-session-it-starts.md): The factory names every session it starts

@@ -137,10 +137,13 @@ def run_one(test_id):
 def worker_init(paths):
     sys.dont_write_bytecode = True
     sys.path[:0] = paths
+    from guards.rules.tests import process_policy
+
     # Silence stray test output; results travel back through the pool.
     devnull = os.open(os.devnull, os.O_WRONLY)
     os.dup2(devnull, 1)
     os.dup2(devnull, 2)
+    os.environ['XDG_STATE_HOME'] = process_policy.NO_STATE
     _account()
 
 
