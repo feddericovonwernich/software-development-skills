@@ -29,11 +29,22 @@ def interrupted(number, frame):
     raise Interrupted('interrupted')
 
 
-def run(*command, input=None, errors='strict'):
+@contextlib.contextmanager
+def uninterrupted():
+    """For a short step that must not end halfway. What it runs has to be `apart`, or Ctrl-C reaches that."""
+    handlers = {number: signal.signal(number, signal.SIG_IGN) for number in INTERRUPTIONS}
+    try:
+        yield
+    finally:
+        for number, handler in handlers.items():
+            signal.signal(number, handler)
+
+
+def run(*command, input=None, errors='strict', apart=False):
     """What a command prints, line endings included. Its own diagnostics go to this program's."""
     data = input.encode() if isinstance(input, str) else input
     with subprocess.Popen([str(part) for part in command], stdout=subprocess.PIPE,
-                          stdin=None if data is None else subprocess.PIPE) as child:
+                          stdin=None if data is None else subprocess.PIPE, process_group=0 if apart else None) as child:
         try:
             printed, _ = child.communicate(data)
         except Interrupted:

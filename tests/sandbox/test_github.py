@@ -40,7 +40,7 @@ here=$(dirname "$0")
 echo "${INSIDE:-0} $*" >> "$here/gh-calls"
 case "$*" in
     *--web)
-        [ "$GH_CONFIG_DIR" != "$HOME/.config/gh" ] && [ -z "$GH_TOKEN$GITHUB_TOKEN" ] || exit 9
+        [ "$GH_CONFIG_DIR" != "$HOME/.config/gh" ] && [ "$DBUS_SESSION_BUS_ADDRESS" = disabled: ] && [ -z "$GH_TOKEN$GITHUB_TOKEN" ] || exit 9
         echo "$GH_CONFIG_DIR" > "$here/folder"
         echo 'First copy your one-time code: ABCD-1234' >&2
         token=$(head -n 1 "$here/approves")
@@ -49,6 +49,9 @@ case "$*" in
     *--with-token)
         [ ! -e "$here/gh-fails" ] || exit 1
         token=$(cat) ;;
+    *setup-git*)
+        [ ! -e "$here/signals" ] || { kill -INT $(cat "$here/signals"); sleep 0.3; }
+        exit ;;
     'auth token'*)
         sed -n 's/^    oauth_token: //p' "$GH_CONFIG_DIR/hosts.yml" 2> /dev/null
         exit ;;
@@ -172,12 +175,50 @@ class GitHubTest(unittest.TestCase):
         before = self.record()
         self.login('one', '', fails='GitHub gave no login')
         (self.root / 'gh-fails').touch()
-        self.login('one', B, fails='docker exec failed')
+        self.login('one', B, fails='one did not take the login')
         self.assertEqual((self.server.works, self.record()), ({A, C}, before))
         self.server.answers = False
         self.login('one', C, fails='does not say whose login it is')
         self.assertEqual((self.server.works, self.record()), ({A}, before))
         self.assertIn(A, self.held('one'))
+
+    def test_a_login_that_cannot_be_taken_back_is_told_and_the_next_one_ends_the_matter(self):
+        self.login('one', A)
+        (self.root / 'gh-fails').touch()
+        self.server.revokes = False
+        self.login('one', B, fails='did not take the login')
+        self.assertIn('has not finished; repeat `factory-sandbox login one github`', self.sandbox('list'))
+        (self.root / 'gh-fails').unlink()
+        self.server.revokes = True
+        self.assertNotIn('not finished', self.login('one', C))
+        self.assertEqual((self.server.works, len(self.record()['held'][ONE]), len(self.record()['withdraw'])), ({B, C}, 1, 1))
+
+    def test_an_answer_of_docker_that_was_lost_does_not_end_the_login_the_factory_has(self):
+        self.login('one', A)
+        docker = self.root / 'docker'
+        docker.write_text(DOCKER.replace('.returncode)', ".returncode or 'mv -T' in args[-1])"))
+        self.assertIn('one uses GitHub', self.login('one', B))
+        self.assertEqual(self.server.works, {B, C})
+
+    def test_ctrl_c_while_it_is_stored_waits_for_the_end(self):
+        self.login('one', A)
+        (self.root / 'approves').write_text(f'{B}\n')
+        with subprocess.Popen([self.program, 'login', 'one', 'github'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=self.environment,
+                              start_new_session=True, preexec_fn=lambda: (self.root / 'signals').write_text(f'-{os.getpid()}')) as child:
+            said = child.communicate(timeout=30)[0].decode()
+        self.assertEqual((child.returncode, self.server.works), (0, {B, C}), said)
+        self.assertIn(B, self.held('one'))
+
+    def test_what_a_lane_leaves_in_the_place_of_its_login_stops_nothing(self):
+        for leaves in (lambda path: os.mkfifo(path), lambda path: path.write_bytes(b'    oauth_token: \xff\n'),
+                       lambda path: path.symlink_to('/dev/zero')):
+            hosts = self.home('one', '.config/gh/hosts.yml')
+            hosts.parent.mkdir(parents=True, exist_ok=True)
+            leaves(hosts)
+            self.server.works = {A}
+            self.login('one', A)
+            self.assertIn(A, self.held('one'))
+            hosts.unlink()
 
     def test_a_deleted_factory_leaves_no_login(self):
         code = ('import sys; sys.path.insert(0, sys.argv[1]); from sandboxlib import github, host\n'

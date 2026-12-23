@@ -256,9 +256,9 @@ def create(name, own_image, memory, cpus):
         raise Refused(f'{name} runs, but without Langfuse: {reason}. Then use `factory-sandbox telemetry {name}` and '
                       f'`factory-sandbox login {name}`') from None
     given = []
-    for does, only in ((logins.login, ''), (github.login, ' github')):
+    for does, only in ((lambda: logins.login(name), ''), (lambda: github.login(name, factory), ' github')):
         try:
-            given.append(does(name))
+            given.append(does())
         except (Refused, Interrupted) as reason:
             raise Refused(f'{name} runs, but without all its logins: {reason}. Then use `factory-sandbox login {name}{only}`') from None
     given = '\n'.join(given)
@@ -287,11 +287,12 @@ def stop(name):
 def login(name, only):
     if only == 'github':
         return github.login(name)
+    factory = factory_of(name)[1]
     given = logins.login(name, only)
     if only:
         return given
     print(given, flush=True)  # It stays done if the next one fails.
-    return github.login(name)
+    return github.login(name, factory)
 
 
 def tokens_of(name):
@@ -300,7 +301,8 @@ def tokens_of(name):
     try:
         if found and found['State']['Running']:
             return in_factory(found['Id'], github.HELD)
-        return run('docker', 'run', '--rm', '--pull', 'never', '--runtime', RUNTIME, '--network', 'none', *PROXIES, '--user', 'factory',
+        # Docker would write what it prints to its log.
+        return run('docker', 'run', '--rm', '--log-driver', 'none', '--pull', 'never', '--runtime', RUNTIME, '--network', 'none', *PROXIES, '--user', 'factory',
                    '--volume', f'{name}:/factory:ro', '--entrypoint', 'sh', found['Config']['Image'], '-c', github.HELD) if found else ''
     except Refused:  # Then its token waits for its owner.
         return ''

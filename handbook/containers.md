@@ -54,12 +54,12 @@ After a reboot of the host, `start` also brings back the gateway and the forward
 
 Each factory has its own login of `gh`, which Git uses too. `factory-sandbox` runs `gh auth login` on this machine, apart from your own login: it shows a code, you type it on the page of GitHub that opens, and nothing else is needed. The login is stored only in the factory, and lanes can read it. If the factory has no `user.name` and `user.email` for its commits, it gets those of your account, with GitHub's address that hides your email.
 
-- **It opens every repository your account can write to**, not only the project's. GitHub offers no narrower login of this kind. It cannot delete repositories or administer organizations, which your own `gh` may.
-- **It acts as you.** Commits and pull requests carry your name, and GitHub does not let you approve them. It can merge and push to any branch, so protect `main` with a [ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) that does not exempt you.
-- **It cannot push changes to `.github/workflows`.** Push those yourself.
-- **GitHub keeps ten logins of `gh` with the same permissions** for each account, and an eleventh ends the one used longest ago.
+- **It opens every repository your account can write to**, not only the project's. GitHub offers no narrower login of this kind. Where you administer a repository or an organization, it can also change their settings, such as webhooks, invitations and the members of teams. It cannot delete repositories.
+- **It acts as you.** Commits and pull requests carry your name, and GitHub does not let you approve them. It can merge and push to any branch, so protect `main` with a [ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) that does not exempt you. That stops mistakes, not a hostile lane: whoever administers the repository can change the ruleset, and the login can too.
+- **It cannot push new changes to `.github/workflows`**, only files that are already so in another branch. Push those yourself.
+- **GitHub keeps ten logins of `gh` with the same permissions** for each account. An eleventh ends one that was never used or was used longest ago, which can be that of another factory or, if yours has just these permissions, your own.
 
-`factory-sandbox login sales github` replaces it, also while the factory works, and revokes the old one. `delete` revokes it too. GitHub writes to you each time. If GitHub does not confirm that a login ended, `list` names it until you use `withdrawn`.
+`factory-sandbox login sales github` replaces it, also while the factory works, and revokes the old one. `delete` revokes it too. GitHub writes to you each time. If GitHub does not confirm that a login ended, `list` names it, or asks you to repeat a login that was cut.
 
 ## Add the project's own tools
 

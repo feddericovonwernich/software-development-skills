@@ -172,7 +172,7 @@ class FactoryLifecycleTest(unittest.TestCase):
         shutil.copytree(ROOT / 'src/sandbox/sandboxlib', self.library, ignore=shutil.ignore_patterns('__pycache__'))
         (self.library / 'logins.py').write_text(LOGINS)
         with (self.library / 'github.py').open('a') as module:  # Only its login: what `delete` asks of it is real.
-            module.write('\n\nfrom .logins import github as login\n')
+            module.write('\n\nfrom .logins import github\ndef login(name, expected=None): return github(name)\n')
         for name, body in (('docker', DOCKER), ('src/bin/software-factory-langfuse', LANGFUSE),
                            ('ssh', f'#!{sys.executable}\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n')):
             (self.root / name).write_text(body)
@@ -391,7 +391,8 @@ class FactoryLifecycleTest(unittest.TestCase):
             self.docker(calls=[])
             self.assertIn(f'Then use `factory-sandbox withdrawn`:\n  {name}, made today', self.sandbox('delete', name, types=f'{name}\n'))
             read, = [call for call in self.docker()['calls'] if 'oauth_token' in call[-1]]
-            self.assertEqual((read[0], f'{name}:/factory:ro' in read), ('exec', False) if name == 'one' else ('run', True))
+            self.assertEqual((read[0], f'{name}:/factory:ro' in read, 'none' in read[read.index('--log-driver'):][:2] if name == 'two' else None),
+                             ('exec', False, None) if name == 'one' else ('run', True, True))
 
     def test_delete_takes_one_factory_with_its_data_and_only_when_its_name_is_typed(self):
         for name in ('one', 'two'):
