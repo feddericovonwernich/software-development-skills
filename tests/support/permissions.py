@@ -16,7 +16,8 @@ class PermissionsFixture(StructuredHerdr, unittest.TestCase):
     """The planning checkout on a dedicated branch, with project `demo`, its ticket and an acquired schedule."""
     fixture = journal.JournalFixture
     ticket = fixture.ticket
-    git, cli, start, save = fixture.git, fixture.cli, fixture.start, fixture.save
+    git, cli, save = fixture.git, fixture.cli, fixture.save
+    plan, first_dispatch, start = fixture.plan, fixture.first_dispatch, fixture.start
 
     def setUp(self):
         self.fixture.setUp(self)

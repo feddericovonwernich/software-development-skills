@@ -115,6 +115,9 @@ class RecoveryTest(unittest.TestCase):
         self.cli(*launch)
         reserve = ('assignment', 'reserve-ticket', self.factory, layout.RUN, self.ticket, '--attempt', '1', '--digest')
         self.cli(*reserve, '0' * 64, status=1, violation='dispatch_digest')
+        self.cli(*reserve, prepared['sha256'], status=1, violation='branch_exists')  # Its worktree is made by the launch (ADR-047).
+        self.git('worktree', 'remove', '--force', successor)
+        self.git('branch', '-qD', 'next-delivery')
         self.cli(*reserve, prepared['sha256'])
         self.cli(*reserve, prepared['sha256'], status=1, violation='launch_conflict')
         self.cli('recovery', 'reauthorize', *self.decide, '--previous', renewed['digest'],

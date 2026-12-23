@@ -65,6 +65,11 @@ test.each([
     process.env.SOFTWARE_FACTORY_DELIVERY_RECORD = fixture.record;
     process.env.SOFTWARE_FACTORY_TICKET_ID = fixture.ticket;
   }
+  const git = (...args: string[]) => expect(Bun.spawnSync(['git', '-C', fixture.worktree, ...args]).exitCode).toBe(0);
+  if (failPrompt) { // It starts over (ADR-047): only the launch may make its branch.
+    git('switch', '-q', '--detach');
+    git('branch', '-qD', 'feature/pay');
+  }
   const calls: string[][] = [];
   let reviewPanes = 3;
   let failReviewPrompt = false;
@@ -73,6 +78,7 @@ test.each([
     calls.push(args);
     if (unheldName(args)) return unheldName(args)!;
     const cmd = args.slice(1, 3).join(' ');
+    if (cmd === 'worktree create' && failPrompt) git('switch', '-q', '-c', 'feature/pay');
     const result = cmd === 'worktree create' ? { workspace: { workspace_id: 'w7' }, root_pane: { pane_id: 'w7:p1' }, worktree: { path: fixture.worktree } }
       : cmd === 'tab list' ? { tabs: role ? [{ label: 'Review', tab_id: 'w7:t1', pane_count: reviewPanes, workspace_id: 'w7' }] : [] }
       : cmd === 'tab create' ? { root_pane: { pane_id: 'w7:p2' } }
@@ -120,7 +126,8 @@ test.each([
   const params = { name: 'ticket_a', ticket: fixture.ticket, repository: fixture.repository, branch: 'feature/pay', base: 'main', model,
     factory_run: fixture.factory_run, attempt: isTicket ? '1' : '2', workflow_version: 'sdlc-v1' };
   if (isTicket) writeTicketDispatch(fixture, params.name,
-    mismatch ? { [mismatch.field]: mismatch.field === 'repository' ? fixture.planning : mismatch.value } : {});
+    mismatch ? { [mismatch.field]: mismatch.field === 'repository' ? fixture.planning : mismatch.value }
+      : failPrompt ? { base_revision: 'a'.repeat(40) } : {});
   const run = (workerName = params.name) => {
     if (isTicket) return tools.get(name)!.execute('call', mismatch || failPrompt ? { ...params, dispatch: fixture.dispatch }
       : { factory_run: fixture.factory_run, ticket: fixture.ticket, model }, undefined, undefined, { cwd: fixture.planning });
@@ -155,6 +162,8 @@ test.each([
   if (failPrompt) {
     await expect(context.with(trace.setSpan(context.active(), span), () => run())).rejects.toThrow('inspect before retrying');
     expect(calls.some(call => call[1] === 'workspace' && call[2] === 'close')).toBe(false);
+    const created = calls.find(call => call[1] === 'worktree')!;
+    expect(created[created.indexOf('--base') + 1]).toBe('a'.repeat(40)); // One that starts over (ADR-047).
     expect(existsSync(fixture.record)).toBe(true);
     expect(existsSync(`${fixture.dispatch}.launch.json`)).toBe(true);
     await expect(context.with(trace.setSpan(context.active(), span), () => run())).rejects.toThrow('already assigned');

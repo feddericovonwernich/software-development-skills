@@ -117,9 +117,10 @@ export function waitForAgent(pane: string, timeout: number, signal: AbortSignal)
 }
 
 // A ticket's workspace is labelled with its ticket ID (ADR-044).
-export async function createDelivery(params: { repository: string; branch: string; base: string; ticket: string }) {
+// One that starts over names the commit it starts from, and not only the branch it goes into (ADR-047).
+export async function createDelivery(params: { repository: string; branch: string; base: string; base_revision?: string; ticket: string }) {
   const { result } = JSON.parse(await herdr(['worktree', 'create', '--cwd', params.repository,
-    '--branch', params.branch, '--base', params.base, '--label', params.ticket, '--no-focus']));
+    '--branch', params.branch, '--base', params.base_revision ?? params.base, '--label', params.ticket, '--no-focus']));
   return { workspace: result.workspace.workspace_id, pane: result.root_pane.pane_id, worktree: result.worktree.path };
 }
 

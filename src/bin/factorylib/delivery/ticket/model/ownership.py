@@ -107,9 +107,9 @@ def require_dispatch_identity(fields, identity, dispatch):
 
 
 def require_preserved_refs(fields, original):
-    """Refuse a replacement that changes the original repository, branch or base."""
-    if any(fields[key] != original.get(key) for key in ('repository', 'branch', 'base')):
-        raise Failure('dispatch_identity', 'Replacement must preserve the original repository, branch and base')
+    """Refuse a replacement that changes the original repository, branch, base or starting commit."""
+    if any(fields.get(key) != original.get(key) for key in ('repository', 'branch', 'base', 'base_revision')):
+        raise Failure('dispatch_identity', 'Replacement must preserve the original repository, branch, base and base_revision')
 
 
 def require_no_answer_binding(fields):

@@ -38,7 +38,7 @@ def readiness_says_pi(identifier, queue):
 def schedule_says_pi(identifier, queue):
     item = dict(id=identifier, queue=queue, active=False, status='Ready', confirmed=True, planning_verified=True,
                 dependencies=[], pi_authorized=False)
-    _, _, _, held, _ = eligibility(2, [(item, [Path('a')], set(), False, False)], [], set(), set())
+    _, _, _, held, _ = eligibility(2, [(item, [Path('a')], set(), False, False)], [], set(), {})
     return 'process improvement requires explicit authorization' in held.get(identifier, [])
 
 

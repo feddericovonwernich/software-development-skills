@@ -162,11 +162,16 @@ def write_status(path, original, metadata, to, report_sha256=None):
     if updated != expected:
         raise Failure('invalid_ticket', 'Transition would alter other ticket metadata')
     parts[1:end] = [proposed]
+    replace_note(path, original, ''.join(parts).encode('utf-8'))
+
+
+def replace_note(path, original, raw):
+    """Replace a note whose bytes were original, whole or not at all."""
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(mode='wb', dir=path.parent, delete=False) as out:
             temporary = Path(out.name)
-            out.write(''.join(parts).encode('utf-8'))
+            out.write(raw)
         os.chmod(temporary, path.stat().st_mode & 0o7777)
         if path.read_bytes() != original:
             raise Failure('stale_ticket', 'Ticket changed during transition')
@@ -248,3 +253,5 @@ def register(parser):
     action.set_defaults(handler=transition)
     from ._blocked_status import register_reconcile
     register_reconcile(actions)
+    from ._restart import register as register_restart
+    register_restart(actions)

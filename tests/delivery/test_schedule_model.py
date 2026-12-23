@@ -230,7 +230,8 @@ class EligibilityTest(unittest.TestCase):
             entry(ticket('F', queue='PI', pi_authorized=True), ['/repo/f'], unknown_effects=True),
         ]
         holds = [('h1', {'mail'}, False)]
-        active, available, eligible, held, conflicts = schedule.eligibility(3, tickets, holds, {'DEM-PI-001': {}}, {'E'})
+        active, available, eligible, held, conflicts = schedule.eligibility(3, tickets, holds, {'DEM-PI-001': {}},
+                                                                             {'E': 'orphan recovery requires an authorized successor'})
         self.assertEqual((active, available, eligible), (['A'], 2, []))
         self.assertEqual(held, {
             'A': ['already active'],
@@ -242,11 +243,11 @@ class EligibilityTest(unittest.TestCase):
             'F': ['unknown effect scope', 'unresolved external effect hold: h1', 'active A: unknown effect scope'],
         })
         self.assertEqual(conflicts[0], {'tickets': ['A', 'B'], 'reasons': ['overlapping write paths']})
-        _, available, eligible, held, _ = schedule.eligibility(1, tickets[:1] + tickets[4:5], [], {}, set())
+        _, available, eligible, held, _ = schedule.eligibility(1, tickets[:1] + tickets[4:5], [], {}, {})
         self.assertEqual((available, eligible, held['E']), (0, [], ['no available slots']))
-        _, _, eligible, held, _ = schedule.eligibility(1, [entry(ticket('G', status='Blocked'))], [], {}, set())
+        _, _, eligible, held, _ = schedule.eligibility(1, [entry(ticket('G', status='Blocked'))], [], {}, {})
         self.assertEqual((eligible, held), ([], {'G': ['ticket is not Ready']}))
-        self.assertEqual(schedule.eligibility(1, [entry(ticket('G'))], [], {}, set())[2], ['G'])
+        self.assertEqual(schedule.eligibility(1, [entry(ticket('G'))], [], {}, {})[2], ['G'])
 
     def test_selection_violations(self):
         conflicts = [{'tickets': ['A', 'B'], 'reasons': ['overlapping write paths']}]

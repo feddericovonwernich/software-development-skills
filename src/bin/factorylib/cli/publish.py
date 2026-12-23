@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import _merge, _outgoing, _permissions, execution
+from . import _baseline, _merge, _outgoing, _permissions, execution
 from .. import runtime
 from .._layout import layout
 from ..core import Failure, result
@@ -84,6 +84,9 @@ def push(args):
                                                       check=False).returncode:
         problems.append(problem('not_fast_forward', f'The remote {case.branch} is at {remote[:12]}, which this checkout does not '
                                                     'contain; it is never overwritten'))
+    elif _baseline.foreign_remote(case.root, remote, case.head, base, case.dispatches[-1][2].get('base_revision')):
+        problems.append(problem('branch_exists', f'The remote already has a branch {case.branch} at {remote[:12]}, which this '
+                                                 'delivery did not push. This ticket started over on a new branch; ask who made it'))
     found = publication(permission, problems, next_step=CORRECT, branch=case.branch, base=case.base, head=case.head,
                         uncommitted=_uncommitted(case.root), state='pushed' if remote == case.head else 'not_pushed')
     if args.check or found['state'] == 'pushed':

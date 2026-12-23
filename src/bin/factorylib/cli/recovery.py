@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 
 from . import _preserve
+from . import _restart
 from . import schedule
 from ._durable import _publish, history, store
 from .._records import producer
@@ -15,7 +16,7 @@ from ..delivery.ticket import (
     RECOVERY_STEPS as _STEPS, holds_extend, parse_archive_manifest, parse_pin, parse_recovery_event,
     read_ticket_dispatch, read_ticket_outcome, recovery_event_valid, recovery_step, require_bound_adoption,
     require_initial_successor, require_new_run, require_orphan_pin, require_ready_successor, require_resolved_holds,
-    require_same_retry, require_successor, successor_eligible,
+    require_bound_start, require_restarted, require_same_retry, require_successor, successor_eligible,
 )
 from .round import locked
 
@@ -63,6 +64,7 @@ def eligible(state, root, run):
 
 def require_access(root, ticket, run, worktree=None, *, standalone=False):
     state = current(root, ticket)
+    require_restarted(_restart.current(root, ticket), run, str(root), recovered=bool(state), standalone=standalone)
     if not state:
         return None
     require_successor(state, str(root), run, standalone=standalone,
@@ -183,6 +185,7 @@ def _verify_orphan(root, state):
 def check_dispatch(root, fields, *, launch=False, worktree=None):
     state = require_access(root, fields['ticket'], fields['run'], worktree)
     require_bound_adoption(fields, state)
+    require_bound_start(fields, _restart.current(root, fields['ticket']), str(root))
     if state:
         from ._ticket_inspection import _repository
         if _repository(fields['repository']) != state['source']['git_common_dir']:
@@ -239,7 +242,8 @@ def _apply(args, directory, state, brief):
 def _recover(args):
     component(args.ticket)
     if args.action == 'status':
-        return current(args.root, args.ticket) or {'state': 'unregistered'}
+        restarted = _restart.current(args.root, args.ticket)
+        return {**(current(args.root, args.ticket) or {'state': 'unregistered'}), **({'restart': restarted} if restarted else {})}
     component(args.run)
     if args.action == 'inspect':
         source = _preserve.inspect_source(args.root, args.worktree, args.run, args.ticket)
@@ -254,6 +258,11 @@ def _recover(args):
 
 def register(parser):
     commands = parser.add_subparsers(dest='action', required=True)
+    action = commands.add_parser('leave', help='note that a ticket has an earlier delivery in the checkout this project came from')
+    action.add_argument('ticket')
+    action.add_argument('--branch', action='append', default=[], metavar='NAME=COMMIT')
+    action.add_argument('--found', required=True, help='what the other checkout holds of it')
+    action.set_defaults(handler=_restart.leave)
     for name in ('status', 'inspect', *_STEPS):
         action = commands.add_parser(name)
         action.set_defaults(handler=_recover)

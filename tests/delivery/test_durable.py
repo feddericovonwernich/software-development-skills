@@ -18,7 +18,7 @@ class DurableCoordinationTest(unittest.TestCase):
     cli = journal.JournalFixture.cli
     ticket = journal.JournalFixture.ticket
     save = journal.JournalFixture.save
-    start = journal.JournalFixture.start
+    plan, first_dispatch, start = journal.JournalFixture.plan, journal.JournalFixture.first_dispatch, journal.JournalFixture.start
     history = ('archive', 'inspect', layout.RUN)
 
     def setUp(self):

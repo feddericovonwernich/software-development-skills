@@ -60,7 +60,8 @@ export function installTicketSpawn(host: Host) {
         for (const field of Object.keys(pinned) as (keyof typeof pinned)[]) {
           if (request[field] !== undefined && request[field] !== pinned[field]) throw new Error(`Conflicting ticket ${field}`);
         }
-        const params = { ...request, ...pinned, attempt };
+        const base_revision = original.base_revision as string | undefined;
+        const params = { ...request, ...pinned, base_revision, attempt };
         const dispatchDigest = required('sha256');
         const reservation = ['assignment', 'reserve-ticket', request.factory_run, run, request.ticket,
           '--attempt', attempt, '--digest', dispatchDigest];

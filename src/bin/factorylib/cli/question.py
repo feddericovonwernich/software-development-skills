@@ -13,7 +13,7 @@ from ._ticket_dispatches import _dispatches, _factory_paths, _orchestrator, repl
 from ._ticket_inspection import inspect_ticket
 from ._ticket_ownership import ownership
 from ..core import Failure, component, result
-from ..delivery.ticket import read_brief, read_ticket_dispatch
+from ..delivery.ticket import kept_start, read_brief, read_ticket_dispatch
 from ..planning import (
     answer_source_conflicts, binding_sequence, canonical_sequence, check_original, digest, latest_attempt, next_sequence,
     question_entry, replacement_conflicts, require_active_asker, require_answered_questions, require_body,
@@ -197,7 +197,7 @@ def bind_answer(args):
         request = SimpleNamespace(**scope, root=args.root, attempt=latest[0] + 1, worktree=opened['worktree'])
         if 'recovery' in latest[2]:
             fields['recovery'] = latest[2]['recovery']
-        fields.update(replacement_provenance(attempts))
+        fields = {**kept_start(latest[2]), **fields, **replacement_provenance(attempts)}
         ticket = inspect_ticket(request, draft_fields=fields)
         path = Path(ticket['dispatch'])
         if any(os.path.lexists(p) for p in (path, str(path) + '.launch.json', ticket['outcome'])):

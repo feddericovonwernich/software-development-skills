@@ -69,6 +69,10 @@ from .recovery import (
     require_orphan_pin, require_ready_successor, require_resolved_holds, require_same_retry, require_successor,
     successor_eligible,
 )
+from .restart import (
+    STATEMENTS, base_problem, held_restart, kept_start, names_restart, next_restart_state, require_bound_start,
+    require_restarted, restart_basis, restart_event_valid,
+)
 from .closure import (
     approved_matrix, check_closure_checks, check_renewal_flags, check_slice_proofs, closed, closure_failure,
     closure_manifest, closure_requirements, closure_route_mode, final_decisions, require_baseline_classification,
