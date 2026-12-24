@@ -67,7 +67,27 @@ What the owner lets the factory do without asking is kept per project. The owner
 - Nothing else grants: not a dispatch, a brief, a journal, an intake, an ADR, a note or an earlier answer. Never edit `standing-permissions.md` or the ledger. Removing a name from the file by hand takes that permission away; adding one gives nothing.
 - The coordinator asks with `permission request SLUG --grant NAME`, presents `data.form` through the native ask, and applies the answer with `permission apply SLUG --request SHA`. `--ticket ID` limits it to those tickets of this run. `permission withdraw SLUG NAME --reason TEXT` takes one back at once, without a form.
 - Another clone of the project does not have the ledger, so there the answer is `ask` until the owner confirms the form once.
+- `next-ticket` also needs [the confirmed intake](#the-confirmed-intake).
 - The rules of each action are with the action: commits and publication in [git-workspace-delivery](../skills/software-development/git-workspace-delivery/SKILL.md), decisions and model logins in the [shared workflow](../skills/software-development/sdlc-orchestrator/workflow.md).
+
+## The confirmed intake
+
+The owner confirms the exact text of an intake on the native form, and the factory keeps that text in a private ledger beside the permissions (`software-factory/v1/intakes`). A note that says `Confirmed` states it; only the ledger proves it. `intake validate SLUG ID` returns the answer as `confirmation`: `confirmed`, `changed`, `withdrawn` or `unconfirmed`, with `reason` and `next`.
+
+```sh
+"$F" --root "$PLANNING" intake confirm-request demo DEM-R-001 DEM-R-002    # or --ready: those that waiting tickets come from
+"$F" --root "$PLANNING" intake confirm-form demo --request SHA            # show a request again, exactly
+"$F" --root "$PLANNING" intake confirm-apply demo --request SHA
+"$F" --root "$PLANNING" intake withdraw demo DEM-R-001 --reason TEXT      # the owner takes it back; no form
+```
+
+`data.asks` holds one or more native asks. Make one call for each, in order, and wait for each answer: on OMP the `ask` tool with `html` unchanged, on Claude Code `AskUserQuestion` with that input unchanged. The owner approves every page. After a denial, a changed page or a repeated one, make a new request. `data.left` names the intakes for the next request, and `data.lacking` those whose scope is not complete.
+
+- **What counts** is everything in the note except what the factory keeps in it: status, version and source, the intake and project links, related notes, conversation context, readiness and the breakdown into tickets, the replay owner, and how and when it was confirmed. The form says so. The text behind a link is not part of it.
+- **A new ticket** starts only from a text in force. A delivery pins that text at `run init`, or later with `run pin-intake RECORD`; until then its brief says `pending` and it does no work. The pin never changes. A brief without `intake` is from an earlier release and goes on as it was.
+- **A merge** needs the pinned text to be the one in force. If the owner confirmed another text or withdrew it since, the owner decides.
+- To build another scope, correct the intake first and have it confirmed; correct the ticket's criteria only after the replacement has taken over.
+- Another clone of the project does not have the ledger. The owner confirms there again.
 
 ## Durable coordination history
 

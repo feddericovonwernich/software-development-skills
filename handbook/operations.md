@@ -8,7 +8,7 @@ To give exhausted work (an architecture, tests, code or documentation author) an
 
 ## What the factory may do without asking
 
-At its first start in a project the coordinator shows you one form with seven permissions, all suggested. Leave out any you do not want by saying so, and it makes the form again. Until you answer, the factory asks you each time. One thing is new: a ticket starts from a form that names it and its intake, also when you ask for it in the conversation.
+At its first start in a project the coordinator shows you one form with seven permissions, all suggested. Leave out any you do not want by saying so, and it makes the form again. Until you answer, the factory asks you each time. A ticket also starts from a form that names it and its intake, also when you ask for it in the conversation.
 
 | Permission | What you allow |
 |---|---|
@@ -22,7 +22,11 @@ Change your mind at any time, also during a run: tell the coordinator. Taking a 
 
 **These always stay yours:** new accounts, keys or tokens; live or external services you have not approved; deleting what cannot be recovered; weakening a guard, a review or a gate; and bypassing or changing branch protection. So do pushes that change `.github/workflows`: the factory's GitHub login may not, and you push that branch with your own.
 
-**Planning pull requests** carry tickets, epics and documents. With `merge`, the factory also merges those that hold only the project's planning content, once your checks are green. Nobody but the factory reads them first; the vault's validation and your CI are all that check them. You still merge one with a confirmed intake, or with a change to the permission record, the operating boundaries, or the vault's policies and templates. Merge the pull request with a confirmed intake once, and its tickets start without another question. If you change the intake afterwards, tickets already started from it are yours to merge.
+**Planning pull requests** carry tickets, epics and documents. With `merge`, the factory also merges those that hold only the project's planning content, once your checks are green. Nobody but the factory reads them first; the vault's validation and your CI are all that check them. An intake goes with them when you confirmed its text (see below). You still merge a change to the permission record, the operating boundaries, or the vault's policies and templates.
+
+**You confirm each intake once, on a form that shows its text.** The factory builds only that text. It keeps your answer privately in the clone, where an edit of the note does not reach it. If someone changes the scope afterwards, no new ticket starts from it and no planning pull request carries it until you confirm the new text on a form that shows what changed. Tickets already started keep the text they started from, and merging them is then yours. The factory's own links, ticket numbers and status in the note need no new answer. You do not see the tickets' acceptance criteria, which the factory writes from the intake; the independent reviewers compare them with the text you confirmed. To take a confirmation back, tell the coordinator.
+
+After an update, intakes you confirmed in the conversation need this form once before a new ticket starts from them; one form can cover several. Tickets already under way go on.
 
 What to know before you allow `merge`:
 

@@ -4,6 +4,8 @@
 
 Accepted
 
+Amended by [ADR-046](ADR-046-the-owner-confirms-an-intake-once-and-the-factory-keeps-the-exact-text.md): the owner's confirmation of an intake is bound to its exact text, so starting a ticket and merging ask that confirmation instead of comparing the note with the planning base.
+
 ## Date
 
 2026-12-23
