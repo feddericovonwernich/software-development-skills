@@ -229,13 +229,13 @@ class SignsTest(unittest.TestCase):
         self.project.commit('Started')
         tree = self.project.worktree('old', 'old')
         lost = [git(self.root, 'rev-parse', f'HEAD:{path}') for path in (
-            'obsidian-vault/tickets-system/demo/tickets', 'obsidian-vault/tickets-system/demo/tickets/DEM-T-001-work.md')]
+            'obsidian-vault/tickets-system/demo/tickets/DEM-T-001-work.md', 'obsidian-vault/tickets-system/demo/tickets')]
         self.project.note('DEM-T-001', 'Done')
         self.project.commit('Done')
         self.project.note('DEM-T-001', 'Blocked', tree)
         self.project.commit('Blocked', tree)
         self.assertEqual(self.seen()[1], [])
-        for oid in lost:
+        for oid in lost:  # First only the note, then the folder that lists it too.
             (self.root / '.git/objects' / oid[:2] / oid[2:]).unlink()
             with self.subTest(oid=oid):
                 self.assertEqual(self.seen()[1], ['DEM-T-001'])

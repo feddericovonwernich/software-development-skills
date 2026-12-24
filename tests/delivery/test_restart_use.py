@@ -9,7 +9,8 @@ from support.cli import FACTORY
 from support.restart import RestartFixture
 
 sys.path[:0] = [str(ROOT / 'src/sandbox'), str(FACTORY.parent)]
-from factorylib.cli import _restart
+from factorylib.cli import _restart, recovery
+from factorylib.core import Failure
 from sandboxlib import records, signs
 
 
@@ -49,6 +50,11 @@ class RestartUseTest(RestartFixture):
         self.assertFalse(_restart.waits(self.root, self.ticket))
         with patch.dict(os.environ, SOFTWARE_FACTORY_RUN_ID='later'):
             self.assertIn('resume that run', str(self.cli('schedule', 'check', self.manifest, '--ticket', self.ticket, status=1)))
+        run.chmod(0o600)
+        try:
+            self.cli('schedule', 'check', self.manifest, '--ticket', self.ticket, status=1, violation='recovery_unsafe')
+        finally:
+            run.chmod(0o700)
         (run / 'layout.json').write_text('{')
         self.cli('schedule', 'check', self.manifest, '--ticket', self.ticket, status=1, violation='recovery_unsafe')
 
@@ -56,13 +62,22 @@ class RestartUseTest(RestartFixture):
         delivery = self.base / 'by hand'
         self.git('worktree', 'add', '-qb', 'by-hand', delivery, 'main')
         self.leave(('old-work', 'b' * 40))
+        managed, legacy = self.factory.read_bytes(), b'# Factory run\nLayout: round-first-v1\n'
+        self.factory.write_bytes(legacy)
+        self.restart(status=1, violation='recovery_hold')
+        self.factory.write_bytes(managed)
         self.restart()
-        managed = self.factory.read_bytes()
-        self.factory.write_text('# Factory run\nLayout: round-first-v1\n')
+        self.factory.write_bytes(legacy)
         self.cli(*self.first_dispatch(), status=1, violation='recovery_hold')
         self.factory.write_bytes(managed)
-        self.save(self.prepared, *self.first_dispatch())
-        self.factory.write_text('# Factory run\nLayout: round-first-v1\n')
+        prepared = self.save(self.prepared, *self.first_dispatch())
+        self.cli(*self.pin)
+        start = (self.root, self.ticket, self.run_id, delivery, str(self.factory))
+        with self.assertRaisesRegex(Failure, 'reserve it first'):  # Nobody has asked the permission again.
+            recovery.check_start(*start)
+        self.reserve(prepared)
+        self.assertIsNone(recovery.check_start(*start))
+        self.factory.write_bytes(legacy)
         with patch.object(self, 'root', delivery):
             self.cli('run', 'init', self.run_id, self.ticket, '--factory-run', self.factory, '--owner', 'owner',
                      status=1, violation='recovery_hold')
@@ -90,4 +105,6 @@ class RestartUseTest(RestartFixture):
         self.git('branch', '-qf', 'delivery', 'main')
         self.git('update-ref', 'refs/remotes/origin/develop', 'main')
         self.cli(*self.based('refs/heads/develop'), status=1, violation='dispatch_identity')  # Only origin has it.
+        for base in ('refs/heads/planning~1', 'origin/main^0'):  # A revision is no branch that a delivery can go into.
+            self.cli(*self.based(base), status=1, violation='dispatch_identity')
         self.cli(*self.based('origin/main'))

@@ -61,3 +61,7 @@ class RestartFixture(StartsOver, PermissionsFixture):
         """A commit that no branch has, on the given parents."""
         options = [part for parent in parents for part in ('-p', parent)]
         return self.git('commit-tree', *options, '-m', message, f'{parents[0]}^{{tree}}').stdout.decode().strip()
+
+    def reserve(self, prepared, **kwargs):
+        return self.cli('assignment', 'reserve-ticket', self.factory, self.run_id, self.ticket, '--attempt', '1',
+                        '--digest', prepared['sha256'], **kwargs)

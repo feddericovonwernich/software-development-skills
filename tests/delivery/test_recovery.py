@@ -148,6 +148,10 @@ class RecoveryTest(unittest.TestCase):
         self.git('switch', '-qc', 'older', 'shared')  # Ready too, and not what was started over.
         self.cli('recovery', 'adopt', *self.decide, status=1, violation='recovery_hold')
         self.git('switch', '-q', 'csv-recovery-plan')
+        managed = self.factory.read_bytes()
+        self.factory.write_text('# Factory run\n')
+        self.cli('recovery', 'adopt', *self.decide, status=1, violation='recovery_hold')  # While a new run can still do it.
+        self.factory.write_bytes(managed)
         adopted = self.cli('recovery', 'adopt', *self.decide)
         self.assertEqual(self.cli(*restart), started)  # The same decision, until its first dispatch.
         # Its planning was merged by squash: nothing here has the commit of the decision, so this run's owner decides again.

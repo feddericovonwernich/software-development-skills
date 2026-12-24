@@ -41,6 +41,8 @@ def named(path):
 def delivered(run, parse_pin):
     """The ticket whose delivery root this folder is, as a set. Records that disagree say nothing that can be trusted."""
     found = set()
+    if not os.access(run, os.R_OK | os.X_OK):  # Its files would look as if they were not there.
+        raise PermissionError(f'{run} cannot be opened')
     if os.path.lexists(run / 'factory-record'):
         found.add(Path((run / 'factory-record').read_text(encoding='utf-8').strip()).parent.name)
     if os.path.lexists(run / 'layout.json'):

@@ -129,11 +129,11 @@ def _archived(root, ticket, run, *, prepared):
 def _used(root, ticket, state):
     """Whether a start used its restart up: its dispatch is there, was once claimed for a launch, or has a delivery in some worktree."""
     folder = Path(state['planning_root']) / RUNS / state['run'] / 'factory' / ticket
-    if folder.is_dir() and any(not unpublished(entry) for entry in folder.iterdir()):
-        return True
-    if (_durable.store(root) / 'archive' / state['run']).is_dir() and _archived(root, ticket, state['run'], prepared=False):
-        return True
     try:
+        if folder.is_dir() and any(not unpublished(entry) for entry in folder.iterdir()):
+            return True
+        if (_durable.store(root) / 'archive' / state['run']).is_dir() and _archived(root, ticket, state['run'], prepared=False):
+            return True
         runs = [worktree / RUNS / state['run'] for worktree in _worktrees(root)]
         return any(run.is_dir() and ticket in delivered(run, parse_pin) for run in runs)
     except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -211,6 +211,7 @@ def restart(args):
     if path.absolute() != path.resolve():
         raise Failure('unsafe_path', 'Ticket path must not contain symlinks')
     with schedule._ownership(args.root) as (owner, _, _):
+        require_recording(owner['factory_run'])
         branch, base = recovery.planning_branch(args.root), _durable.store(args.root)
         with locked(base), locked(folder):
             state = standing(args.root, args.id)

@@ -14,6 +14,11 @@ def _commit(repository, name):
                        check=False).stdout.strip() or None
 
 
+def _branch(repository, reference):
+    """The commit of a branch by its full name, or None. Unlike a revision, a name such as `refs/heads/main~1` is no branch."""
+    return runtime.git(repository, 'show-ref', '--verify', '--hash', reference, check=False).stdout.strip() or None
+
+
 def _named(repository, branch):
     """The local branch and the remote-tracking ones of this name."""
     listed = runtime.git(repository, 'for-each-ref', '--format=%(refname)', f'refs/heads/{branch}', f'refs/remotes/*/{branch}').stdout
@@ -23,7 +28,7 @@ def _named(repository, branch):
 def _shared(repository, base):
     """The base branch as origin, where the delivery is published, had it when last seen, or None."""
     name = branch_name(str(base))
-    return f'refs/remotes/origin/{name}' if name and _commit(repository, f'refs/remotes/origin/{name}') else None
+    return f'refs/remotes/origin/{name}' if name and _branch(repository, f'refs/remotes/origin/{name}') else None
 
 
 def _only(repository, tip, shared):
@@ -46,7 +51,7 @@ def require_new_branch(repository, branch):
 
 def require_unused_branch(repository, branch, base):
     """Refuse a first attempt on an existing branch that holds commits its base does not."""
-    if not _commit(repository, f'refs/heads/{branch}'):
+    if not _branch(repository, f'refs/heads/{branch}'):
         return
     starts = _tips(repository, base)
     if not starts and branch_name(str(base)) in (None, str(base)):  # Otherwise it says which branch it means, and that one is not here.
@@ -69,7 +74,7 @@ def _tips(repository, base):
     names = [f'refs/heads/{name}', _shared(repository, base)]
     if name != str(base):
         names = names[:1] if str(base).startswith('refs/heads/') else names[1:]
-    return [tip for tip in (_commit(repository, one) for one in names if one) if tip]
+    return [tip for tip in (_branch(repository, one) for one in names if one) if tip]
 
 
 def chosen_base(repository, base, revision):

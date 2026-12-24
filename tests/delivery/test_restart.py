@@ -47,10 +47,6 @@ class RestartTest(RestartFixture):
 
     launch = journal.JournalFixture.launch
 
-    def reserve(self, prepared, **kwargs):
-        return self.cli('assignment', 'reserve-ticket', self.factory, self.run_id, self.ticket, '--attempt', '1',
-                        '--digest', prepared['sha256'], **kwargs)
-
     # Which note, and what it needs
 
     def test_the_last_ready_version_returns_and_its_changes_are_named(self):
