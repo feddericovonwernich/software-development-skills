@@ -15,7 +15,7 @@ from ..delivery.ticket import (
     RECOGNIZED_OUTCOMES, accepts_outcome, assigned_attempt, assignment_identity, correction_scope, delivery_access,
     effects_unknown, initial_ownership, owner_assigned, read_brief, read_ticket_dispatch, require_advancing,
     require_assigned_owner, require_assigned_record, require_brief_writer, require_independent,
-    require_latest_assignment, require_markdown, require_pinned_brief, require_pinned_run,
+    require_latest_assignment, require_markdown, require_pinned_brief, require_pinned_intake, require_pinned_run,
     require_replacement_owner, require_resumable_brief, require_successor_pin, retry_findings,
 )
 from .handoff import _round, check_production_history, retained_inputs, validate_one
@@ -120,12 +120,15 @@ def init(args):
     planning = planning_requirements(data)
     opened = _access(data, planning, str(latest) if history else None)
     body = _brief_body(data, planning, history)
-    publish(Path(data['ticket_run']), render({'run': data['run'], 'ticket': data['ticket'],
-                                              'record': data['record'], 'owner': history[0]['owner'] if history else args.owner,
-                                              'ownership': history,
-                                              'planning': planning,
-                                              'routes': [], 'renewals': [], 'rounds': [], 'reports': []}, body))
-    return opened
+    from ._intake_pin import named_intake, settled
+    with settled(data, planning, named_intake(history[0]['dispatch']) if history else None, assigned=bool(history)) as (intake, confirmation):
+        publish(Path(data['ticket_run']), render({'run': data['run'], 'ticket': data['ticket'],
+                                                  'record': data['record'], 'owner': history[0]['owner'] if history else args.owner,
+                                                  'ownership': history,
+                                                  'planning': planning,
+                                                  **({'intake': intake} if intake else {}),
+                                                  'routes': [], 'renewals': [], 'rounds': [], 'reports': []}, body))
+    return {**opened, **({'intake': {**intake, 'confirmation': confirmation}} if intake else {})}
 
 
 def handover(args):
@@ -219,6 +222,7 @@ def set_route(args):
         brief, body = read_brief(path)
         validate_history(brief)
         require_pinned_brief(brief, opened)
+        require_pinned_intake(brief, 'choose its route')
         check_planning(opened, brief)
         active = route(brief, args.mode, args.checklist, args.reason, staged=args.staged,
                        factory_run=opened['factory_run'], predecessor=args.predecessor,
@@ -405,6 +409,8 @@ def register(parser):
     action.add_argument('--record')
     action.add_argument('--owner', default='orchestrator')
     action.set_defaults(handler=init)
+    from ._intake_pin import register as register_pin
+    register_pin(actions)
     action = actions.add_parser('brief')
     action.add_argument('record')
     action.add_argument('--body', required=True)

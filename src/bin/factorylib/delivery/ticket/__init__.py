@@ -14,7 +14,7 @@ from .model import (
     evidenced, excluded, exhaustion_demonstrated, final_decisions, handoff_digest, handoff_entry, hold_effects,
     hold_evidence_path, hold_resolution, holds_extend, implementation_objective, initial_ownership, journal_attempt,
     journal_histories, launch_claim, ticket_claim, launched_history, legacy_journal, legacy_writers, milestone_plans,
-    next_milestone, next_step, objective_decision, obstructed, offers_wakes, orchestrator, owner_approval,
+    next_milestone, next_step, objective_decision, obstructed, offers_wakes, orchestrator, owner_approval, require_returned_asks,
     owner_assigned, owner_entry, ownership_step, pin_appends, project_holds, recheck_after, recorded_owners, recorded_ownership,
     recovery_authorization, recovery_event_valid, recovery_step, registered_plan, report_attempt_valid,
     report_closes, report_final, report_index_valid, report_link_valid, report_omits_handoff, report_owner,
@@ -62,6 +62,8 @@ from .model import (
     require_complete_adr, require_reviewed_intake, withdrawn,
     branch_name, check_problems, content_problems, matching_pull, note_authorized, problem, publication,
     publication_overlay, pull_problems, pull_request_body, pull_request_title, require_destination,
+    # The confirmed intake a delivery is built from (ADR-046)
+    awaits_intake, brief_intake, pending_intake, pinned_intake, require_pinnable, require_pinned_intake, same_planning,
 )
 from .runs import delivered, run_tickets
 from .records import (

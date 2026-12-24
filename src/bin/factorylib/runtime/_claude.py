@@ -231,11 +231,12 @@ def trust(repository):
                 raise
 
 
-def _form(call):
+def _asked(call):
+    """The one question of a native ask, or all it was given when it is not one question."""
     questions = call.get('input', {}).get('questions') if isinstance(call.get('input'), dict) else None
     if isinstance(questions, list) and len(questions) == 1 and isinstance(questions[0], dict):
-        return questions[0].get('question')
-    return None
+        return questions[0]
+    return dict(input=call.get('input'))
 
 
 def _result(entry, part, attributable):
@@ -262,8 +263,9 @@ def approval_entry(entry):
         return dict(asks=[], results=[])
     parts = [part for part in content if isinstance(part, dict)]
     if entry.get('type') == 'assistant' and message.get('role') == 'assistant':
-        return dict(asks=[(part.get('id'), _form(part)) for part in parts
-                          if part.get('type') == 'tool_use' and part.get('name') == 'AskUserQuestion'], results=[])
+        calls = [(part.get('id'), _asked(part)) for part in parts
+                 if part.get('type') == 'tool_use' and part.get('name') == 'AskUserQuestion']
+        return dict(asks=[(call, asked.get('question')) for call, asked in calls], asked=[asked for _, asked in calls], results=[])
     if entry.get('type') == 'user' and message.get('role') == 'user':
         results = [part for part in parts if part.get('type') == 'tool_result']
         return dict(asks=[], results=[_result(entry, part, len(results) == 1) for part in results])

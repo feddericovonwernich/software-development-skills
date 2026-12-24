@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from support import journal
 from support import run_layout as layout
-from support.permission_ledger import record_grant
+from support.permission_ledger import record_confirmation, record_grant
 from support.handoff import metadata
 from support.vault import INTAKE, TICKET, ticket_project
 from support.cli import FACTORY
@@ -49,8 +49,10 @@ class RecoveryTest(unittest.TestCase):
         brief = self.old / layout.RUNS / 'lost/factory/factory-run.md'
         brief.parent.mkdir(parents=True)
         brief.write_text('# Factory run\nLayout: round-first-v1\n')
+        record_confirmation(self.root, [self.ticket])  # For the lost run only: the owner takes it back.
         with patch.object(self, 'root', self.worktree), patch.dict(os.environ, SOFTWARE_FACTORY_RUN_ID='lost'):
             self.cli('run', 'init', 'lost', self.ticket, '--factory-run', brief, '--owner', 'old-owner')
+        self.cli('intake', 'withdraw', 'demo', 'DEM-R-001', '--reason', 'That run was lost')
         self.candidate = self.worktree / 'candidate.py'
         self.candidate.write_text('print(42)\n')
         self.old.rename(self.base / 'quarantine')
@@ -97,6 +99,8 @@ class RecoveryTest(unittest.TestCase):
         self.assertEqual(Path(saved['archive'], 'candidate/candidate.py').read_bytes(), self.candidate.read_bytes())
         with patch.dict(os.environ, SOFTWARE_FACTORY_RUN_ID='competing'):
             self.cli(*self.check, status=1, violation='ticket_not_eligible')
+        self.cli(*self.prepare, status=1, violation='confirmation_required')  # The owner adopted it, and still confirms its scope.
+        record_confirmation(self.root, [self.ticket])
         prepared = self.save(self.prepared, *self.prepare)
         self.assertEqual(metadata(Path(prepared['dispatch']))['recovery'], adopted['digest'])
         self.cli(*self.pin)
@@ -169,6 +173,7 @@ class RecoveryTest(unittest.TestCase):
                 _restart.restart(SimpleNamespace(root=self.root, slug='demo', id=self.ticket, authorized_by='owner', reason='x',
                                                  writers_inactive=False, effects_cleared=False))
         started = self.cli(*restart)
+        record_confirmation(self.root, [self.ticket])
         prepared = self.save(self.prepared, *self.prepare)
         self.cli(*restart, status=1, violation='recovery_hold')
         fields = metadata(Path(prepared['dispatch']))

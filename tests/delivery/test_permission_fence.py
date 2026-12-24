@@ -1,4 +1,5 @@
 """What a withdrawal or a changed intake does to a launch and to a decision that are under way (ADR-045)."""
+from contextlib import contextmanager
 import fcntl
 import os
 import sys
@@ -10,7 +11,7 @@ from support.cli import FACTORY
 from support.permissions import PermissionsFixture
 
 sys.path.insert(0, str(FACTORY.parent))
-from factorylib.cli import _permissions, assignment, execution
+from factorylib.cli import _ledger, _permissions, assignment, execution
 from factorylib.core import Failure
 
 
@@ -45,43 +46,37 @@ class LaunchFenceTest(PermissionsFixture):
             self.launch_here()
         self.assertEqual(held, [True])
 
-    def test_an_intake_that_changes_while_the_permission_is_asked_stops_the_launch(self):
-        original, pinned = self.intake.read_text(), _permissions.pinned
+    def test_an_intake_withdrawn_or_changed_since_the_preparation_stops_the_launch_until_it_is_confirmed(self):
+        original = self.intake.read_text()
+        for take_back in (self.withdraw_intake, lambda: self.intake.write_text(original + '\nMore scope.\n')):
+            take_back()
+            with self.assertRaises(Failure) as caught:
+                self.launch_here()
+            self.assertEqual(caught.exception.code, 'permission_required')
+            self.assertIn('intake confirm-request demo DEM-R-001', str(caught.exception))
+            self.assertFalse(os.path.lexists(self.pinned['dispatch'] + '.launch.json'))
+            self.confirm()
+        self.launch_here()  # The same dispatch goes on, from the corrected text.
 
-        def meanwhile(*args):
-            found = pinned(*args)
-            self.intake.write_text(original + '\nMore scope.\n')
-            return found
-        with patch.object(_permissions, 'pinned', meanwhile), self.assertRaises(Failure) as caught:
+    def test_a_confirmation_taken_back_while_the_launch_is_prepared_stops_it(self):
+        held = _ledger.held
+
+        @contextmanager
+        def meanwhile(*args, **kwargs):
+            with patch.object(_ledger, 'held', held):
+                self.withdraw_intake()
+            with held(*args, **kwargs) as folder:
+                yield folder
+        with patch.object(_ledger, 'held', meanwhile), self.assertRaises(Failure) as caught:
             self.launch_here()
-        self.assertEqual(caught.exception.code, 'intake_changed')
-        self.assertFalse(os.path.lexists(self.pinned['dispatch'] + '.launch.json'))
-        self.intake.write_text(original)
-        self.cli(*self.reserve)
-
-    def test_an_answer_about_another_text_does_not_launch_this_one(self):
-        original, pinned = self.intake.read_text(), _permissions.pinned
-        self.withdraw('next-ticket', ticket=self.ticket)
-        self.intake.write_text(original + '\nMore scope.\n')
-        self.grant('next-ticket', tickets=[self.ticket])  # The owner allows the other text.
-        self.intake.write_text(original)
-
-        def meanwhile(*args):
-            self.intake.write_text(original + '\nMore scope.\n')
-            try:
-                return pinned(*args)
-            finally:
-                self.intake.write_text(original)
-        with patch.object(_permissions, 'pinned', meanwhile), self.assertRaises(Failure) as caught:
-            self.launch_here()
-        self.assertEqual(caught.exception.code, 'intake_changed')
+        self.assertEqual(caught.exception.code, 'permission_required')
         self.assertFalse(os.path.lexists(self.pinned['dispatch'] + '.launch.json'))
 
     def test_a_launch_waits_only_so_long_for_another_command(self):
         fd = os.open(self.root / '.git/software-factory/v1/permissions/demo', os.O_RDONLY | os.O_DIRECTORY)
         self.addCleanup(os.close, fd)
         fcntl.flock(fd, fcntl.LOCK_EX)
-        with patch.object(_permissions, 'FENCE_WAIT', 0), self.assertRaises(Failure) as caught:
+        with patch.object(_ledger, 'WAIT', 0), self.assertRaises(Failure) as caught:
             self.launch_here()
         self.assertEqual(caught.exception.code, 'busy')
         fcntl.flock(fd, fcntl.LOCK_UN)
@@ -93,11 +88,31 @@ class LaunchFenceTest(PermissionsFixture):
         self.grant('next-ticket', tickets=[self.ticket])
         self.cli(*self.reserve)
 
-    def test_the_launch_needs_the_intake_text_that_the_dispatch_names(self):
-        original = self.intake.read_text()
-        self.intake.write_text(original + '\nMore scope.\n')
+    def test_the_launch_needs_the_intake_that_the_dispatch_names(self):
+        note = self.root / 'obsidian-vault/tickets-system/demo/tickets/DEM-T-001-run-summary.md'
+        original = note.read_bytes()
+        self.intake.with_name('DEM-R-002-other.md').write_text(self.intake.read_text().replace('DEM-R-001', 'DEM-R-002'))
+        self.confirm('DEM-R-002')
+        note.write_bytes(original.replace(b'DEM-R-001-run-summary', b'DEM-R-002-other'))
+        self.git('add', 'obsidian-vault')
+        self.git('commit', '-qm', 'Another intake')
         self.cli(*self.reserve, status=1, violation='intake_changed')
-        self.intake.write_text(original)
+        note.write_bytes(original)
+        self.git('commit', '-qam', 'The link again')
+        self.grant('next-ticket')  # For any confirmed intake, so that only the dispatch tells the two apart.
+        pinned = _permissions.pinned
+
+        def meanwhile(*args):
+            """The link changes just before the permission reads it, and nobody sees the other intake but the answer itself."""
+            note.write_bytes(original.replace(b'DEM-R-001-run-summary', b'DEM-R-002-other'))
+            try:
+                return pinned(*args)
+            finally:
+                note.write_bytes(original)
+        with patch.object(_permissions, 'pinned', meanwhile), self.assertRaises(Failure) as caught:
+            self.launch_here()
+        self.assertEqual(caught.exception.code, 'intake_changed')
+        self.assertFalse(os.path.lexists(self.pinned['dispatch'] + '.launch.json'))
         self.cli(*self.reserve)
 
 

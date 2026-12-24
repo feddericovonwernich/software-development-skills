@@ -230,8 +230,7 @@ def form_facts(state, request):
                          "commit status can be set by any login that writes to the repository, this factory's included")
         if ticket and 'next-ticket' in names:
             seen = request['intakes'][ticket]
-            lines.append(f"It starts from the intake {seen['id']} ({seen['title']}), text {seen['sha256'][:12]}. "
-                         'Another text of that intake needs a new form')
+            lines.append(f"It starts from the intake {seen['id']} ({seen['title']}), once you have confirmed its text")
         if ticket:
             before = state['tickets'].get(ticket, dict(grants={}, limits=[]))
             lifted = [name for name in before['limits'] if name not in row['limits']]
@@ -317,19 +316,19 @@ def without_ticket_grant(state, ticket, action):
     return dict(state, tickets={**state['tickets'], ticket: dict(row, grants=grants)})
 
 
-def start_answer(found, project, granted, intake):
-    """The answer for starting a ticket, once its source intake is one the owner has seen (ADR-045).
+def start_answer(found, project, granted, intake, confirmed):
+    """The answer for starting a ticket: the permission, and then whether the owner confirmed its intake as it reads now.
 
-    A ticket's own grant holds only for the text its form named, whose digest is granted. project is the answer without that
-    grant: the project's permission counts for the text that the planning base holds. intake is its `id` and its `sha256` in
-    the planning checkout, with `on_base()`, whether the base holds the same bytes.
+    A ticket's own grant holds while everything it named of the intake is so: its ID, and the digest of the note when it was
+    given before ADR-046. project is the answer without that grant. confirmed is Intake's own answer (`confirmation_answer`).
     """
-    own = found['scope'] == 'ticket'
-    if found['answer'] != 'allowed' or own and granted == intake['sha256']:
+    if found['answer'] != 'allowed':
         return found
-    if project['answer'] == 'allowed' and intake['on_base']():
-        return project
-    reason = (f"The intake {intake['id']} is not the text the owner approved for this ticket" if own else
-              f"The owner has not seen this text of the intake {intake['id']}: it is not on the planning base")
-    return dict(found, answer='ask', reason=reason, next='The owner merges the pull request that carries the intake, or approves '
-                'this ticket with `factory permission request SLUG --ticket ID --grant next-ticket`, which names the text')
+    named = granted or {}
+    if found['scope'] == 'ticket' and (named.get('id') != intake['id'] or named.get('sha256', intake['sha256']) != intake['sha256']):
+        if project['answer'] != 'allowed':
+            return dict(project, reason=f"The intake {intake['id']} is not the one the owner allowed this ticket to start from")
+        found = project
+    if confirmed['answer'] != 'confirmed':
+        return dict(found, answer='ask', scope=None, reason=confirmed['reason'], next=confirmed['next'])
+    return found

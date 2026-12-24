@@ -235,7 +235,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             (self.root / 'summary').write_text(text)
             artifact = self.retain(f'candidate-{number}', text)
             evidence = self.retain(f'log-{number}', f'{artifact["sha256"]}: baseline RED; setup and behavior passed')
-            inputs = {'requirements': [self.requirements], 'artifact': [artifact, test], 'evidence': [evidence],
+            inputs = {'requirements': [self.requirements, *self.pinned_text()], 'artifact': [artifact, test], 'evidence': [evidence],
                       'technical_artifact': test['path'],
                       'snapshot': {'summary': {'artifact': artifact['path'], 'mode': '100644'}, 'removed': None},
                       'baseline_revision': self.base}

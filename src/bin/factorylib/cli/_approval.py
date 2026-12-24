@@ -5,7 +5,7 @@ from pathlib import Path
 from . import _runtime
 from .. import runtime
 from ..core import Failure
-from ..delivery.ticket import check_session_header, owner_approval
+from ..delivery.ticket import check_session_header, owner_approval, require_returned_asks
 
 
 def session(snapshot, owner, planning):
@@ -34,3 +34,12 @@ def verify(path, form, offset, *, field, label):
     # The request names the transcript only by its path, which lies in its harness's own store.
     entries = runtime.approval_entries(path, offset, runtime.transcript_harness(path))
     return owner_approval(entries, form, field=field, label=label, session=str(path))
+
+
+def verify_asks(path, asks, offset, *, key, field, label):
+    """Verify every native ask of a request, which they all carry the key of: exactly these, in order, and each approved."""
+    entries = list(runtime.approval_entries(path, offset, runtime.transcript_harness(path)))
+    returned = [ask['questions'][0] if 'questions' in ask else ask['html'] for ask in asks]
+    require_returned_asks(entries, key, returned)
+    return [owner_approval(entries, ask['question'] if isinstance(ask, dict) else ask, field=field, label=label, session=str(path))
+            for ask in returned]

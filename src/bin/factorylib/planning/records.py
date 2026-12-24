@@ -11,7 +11,8 @@ import yaml
 from .._records import note_text
 from ..core import Failure, UniqueSafeLoader, load_note
 from .model import (
-    check_permission_event, counters_only, field, intake_confirmed, record_body, record_fields, record_view, validate_project,
+    check_confirmation_event, check_permission_event, confirmed_text, counters_only, field, intake_confirmed, misplaced_parts, record_body, record_fields,
+    record_view, validate_project,
 )
 
 
@@ -82,11 +83,55 @@ def confirmed_intake(raw):
     return metadata.get('entity') == 'request-intake' and intake_confirmed(metadata, field(body, 'Interpretation status'))
 
 
+def _comments(raw):
+    """What the frontmatter says beside its values. Text after a `#` within a value is taken for a comment too."""
+    return re.findall(r'(?m)(?:^|\s)#.*$', raw.decode().split('\n---', 1)[0])
+
+
+def intake_text(raw):
+    """The text of an intake note, given as bytes, that its owner confirms."""
+    _, body = load_note(None, raw=raw)
+    return confirmed_text(_entries(raw), body)
+
+
+def misplaced(raw):
+    """What the factory keeps in this intake note but not as the template writes it, so that it counts: see misplaced_parts."""
+    _, body = load_note(None, raw=raw)
+    whole = [key for key, _ in _entries(raw)] == [None]
+    return [*(['The frontmatter would count'] if whole else []), *misplaced_parts(body)]
+
+
+def _entries(raw):
+    """Each top-level key of a note's frontmatter with its text as written, by the positions that YAML itself reads; None for the rest."""
+    lines = raw.decode().splitlines(keepends=True)
+    end = next(number for number, line in enumerate(lines) if number and line.strip() == '---')
+    frontmatter = ''.join(lines[1:end])
+    root = yaml.compose(frontmatter, Loader=UniqueSafeLoader)
+    if root.flow_style or any(isinstance(event, yaml.AliasEvent) for event in yaml.parse(frontmatter, Loader=UniqueSafeLoader)):
+        return [(None, frontmatter)]  # A key does not own its text alone.
+    starts = [(key.value if isinstance(key, yaml.ScalarNode) else None, key.start_mark.index) for key, _ in root.value]
+    ends = [*(start for _, start in starts), len(frontmatter)]
+    return [(None, frontmatter[:ends[0]]), *((key, frontmatter[start:end]) for (key, start), end in zip(starts, ends[1:]))]
+
+
+def parse_confirmation_event(raw, sequence):
+    """One event of a ledger of confirmed intakes, refused unless it is complete and in its place."""
+    try:
+        event = json.loads(raw)
+    except ValueError:
+        event = None
+    return check_confirmation_event(event, sequence)
+
+
+def parse_confirmation_request(raw):
+    """A request to confirm intakes, whose bytes its key already verified."""
+    return json.loads(raw)
+
+
 def _project_version(raw):
     metadata, body = load_note(None, raw=raw)
     validate_project(metadata)
-    header = raw.decode().split('\n---', 1)[0]
-    return dict(metadata=metadata, body=body, comments=re.findall(r'(?m)(?:^|\s)#.*$', header))
+    return dict(metadata=metadata, body=body, comments=_comments(raw))
 
 
 def project_versions_settled(before, after):

@@ -86,8 +86,9 @@ def require_reviewed_intake(gate, scope, route, intake, requirements):
     final, _ = final_decisions(mode, route['staged'], route['docs_required'])
     plan = ('tests', 'plan' if route['staged'] else 'ticket') if mode == 'full' else final
     if intake and (gate, scope) in (plan, final) and intake['sha256'] not in requirements:
-        raise Failure('intake_not_reviewed', f"Retain the source intake {intake['id']} as this ticket's start named it and list it among "
-                                             'the requirements: this review compares the acceptance criteria with it',
+        kept = (f"List {intake['text']} of the delivery, the confirmed text of the intake {intake['id']}," if intake.get('text')
+                else f"Retain the source intake {intake['id']} as this ticket's start named it and list it")
+        raise Failure('intake_not_reviewed', f'{kept} among the requirements: this review compares the acceptance criteria with it',
                       {'intake': intake})
 
 

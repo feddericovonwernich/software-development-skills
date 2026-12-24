@@ -60,6 +60,13 @@ def blob(root, oid):
     return done.stdout
 
 
+def versions(root, path):
+    """The bytes of every version of a file that a branch or tag of this repository reaches, newest first."""
+    revisions = git(root, 'log', '--all', '--full-history', '--format=%H', '--', path).stdout.split()
+    objects = [git(root, 'rev-parse', '--verify', '--quiet', f'{revision}:{path}', check=False).stdout.strip() for revision in revisions]
+    return [blob(root, oid) for oid in dict.fromkeys(objects) if oid]
+
+
 def tree(root, revision):
     """Every path of a commit with its Git mode and object."""
     entries = {}

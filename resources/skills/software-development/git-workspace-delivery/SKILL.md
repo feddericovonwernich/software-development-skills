@@ -40,12 +40,12 @@ Whether the owner allows a commit, a push, a pull request or a merge has one ans
 
 | Intake | Required handoff |
 |---|---|
-| One ticket, same repo, no independent planning approval | Intake is the first delivery-branch commit; include it in the delivery PR. |
+| One ticket, same repo, no independent planning approval | Intake is the first delivery-branch commit; include it in the delivery PR. `publish merge` accepts there only the ticket's own source intake, with the text it is pinned to; put a change to any other intake on the planning branch. |
 | Separate planning repo, multiple tickets, or independent approval | Use a planning-only branch/PR. Before implementation, verify it merged and approved artifacts match the agreed planning base. Squash/rebase may replace commit ancestry. |
 
-The coordinator pushes the planning branch and opens its pull request with Git after `permission check` and `git delivery-check`. With the project's `merge` permission, `publish merge SLUG` merges it once every approved check is green, if it carries only this project's planning content. The owner merges one that makes or leaves an intake `Confirmed`, or that changes the permission record, the operating boundaries, the vault's policies or templates, or anything outside the project's planning folders; keep such a change in a pull request of its own.
+The coordinator pushes the planning branch and opens its pull request with Git after `permission check` and `git delivery-check`. With the project's `merge` permission, `publish merge SLUG` merges it once every approved check is green, if it carries only this project's planning content and the owner [confirmed the text](../../../docs/factory-records.md#the-confirmed-intake) of every intake it leaves `Confirmed`. The owner merges one that changes the permission record, the operating boundaries, the vault's policies or templates, or anything outside the project's planning folders; keep such a change in a pull request of its own.
 
-Finish the breakdown of an intake before you start its first ticket: adding a ticket changes the intake's text, and a ticket merges only while the intake it started from is unchanged.
+Tickets and links can be added to a confirmed intake at any time. A change to its scope needs the owner's confirmation, and a ticket already pinned to the earlier text is then the owner's to merge.
 
 Reuse versioned intake. Missing planning prerequisites mean report the gap and leave unstarted tickets unchanged.
 

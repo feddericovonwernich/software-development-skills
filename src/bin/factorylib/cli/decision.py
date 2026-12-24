@@ -8,7 +8,7 @@ from .._layout import layout
 from ..core import Failure
 from ..delivery.ticket import (
     decision_view, in_force, read_brief, recorded, require_closable_decisions, require_complete_adr, require_no_handoff,
-    withdrawn,
+    require_pinned_intake, withdrawn,
 )
 from ..planning import adr_gaps, read_note
 from .round import locked, replace, validate_history
@@ -74,14 +74,18 @@ def _change(args, change, fence=lambda opened: nullcontext()):
 
 
 def record(args):
+    def fence(opened):
+        require_pinned_intake(read_brief(Path(opened['ticket_run']))[0], 'record a decision')
+        return _permissions.fence(opened['planning_root'], _permissions.project_of(opened),
+                                  lambda: _permissions.pinned(opened, 'decide'))
+
     def change(opened, decisions, owner, rounds):
         found = recorded(decisions, args.question, args.adr, owner, rounds, replaces=args.replaces)
         if adr_bytes(opened['worktree'], found[-1]['adr']) is None:
             raise Failure('decision_adr_missing', 'Write the ADR in the ticket checkout first')
         require_complete(opened, found[-1:])
         return found
-    return _change(args, change, lambda opened: _permissions.fence(
-        opened['planning_root'], _permissions.project_of(opened), lambda: _permissions.pinned(opened, 'decide')))
+    return _change(args, change, fence)
 
 
 def withdraw(args):

@@ -9,6 +9,7 @@ from support import factory_process
 from support.cli import FACTORY
 from support.closure_reviews import ClosureReviews
 from support.handoff import digest, metadata
+from support.permission_ledger import record_confirmation
 from support.vault import TICKET, INTAKE, ticket_project
 
 
@@ -102,6 +103,7 @@ class ClosureOwnership(ClosureReviews):
             dispatch.write_text('---\n' + yaml.safe_dump(fields) + '---\nDeliver summary counts.\n')
             return dispatch
 
+        record_confirmation(planning, ['DEM-T-001'])
         original = assignment(1, 'original')
         self.owner = 'original'
         pin = self.factory('run', 'init', 'run-2', 'DEM-T-001', '--factory-run', index, '--owner', self.owner)

@@ -10,7 +10,7 @@ from support.github import GitHubFixture
 from support.permissions import CHECK, PermissionsFixture
 
 sys.path.insert(0, str(FACTORY.parent))
-from factorylib.cli import _permissions
+from factorylib.cli import _confirmations, _permissions
 
 
 class PermissionTest(GitHubFixture, PermissionsFixture):
@@ -133,45 +133,55 @@ class PermissionTest(GitHubFixture, PermissionsFixture):
         self.grant('push')
         self.assertEqual([self.verdict('push', ticket=self.ticket), self.verdict('push')], ['ask', 'allowed'])
 
-    def test_the_next_ticket_starts_only_from_an_intake_the_owner_has_seen(self):
+    def test_the_next_ticket_starts_only_from_an_intake_the_owner_confirmed(self):
         intake = self.root / 'obsidian-vault/tickets-system/demo/intakes/DEM-R-001-run-summary.md'
+        original = intake.read_text()
         self.withdraw('next-ticket', ticket=self.ticket)  # Take back what the fixture granted.
         request = self.request('next-ticket', tickets=[self.ticket])
         self.assertIn('DEM-R-001', request['form'])
         self.reply(request['form'])
-        original = intake.read_text()
         intake.write_text(original + '\nMore scope.\n')
-        self.apply(request, status=1, violation='permission_stale')  # The form named another text.
-        intake.write_text(original)
-        self.apply(request)
-        self.assertEqual(self.verdict('next-ticket', ticket=self.ticket), 'allowed')
-        intake.write_text(original + '\nMore scope.\n')
-        self.assertEqual(self.verdict('next-ticket', ticket=self.ticket), 'ask')
+        self.apply(request)  # The form names the intake, not its text.
+        found = self.allowed('next-ticket', ticket=self.ticket)
+        self.assertEqual(found['answer'], 'ask')
+        self.assertIn('intake confirm-request demo DEM-R-001', found['next'])
         self.grant('commit', tickets=[self.ticket])
         self.assertEqual(self.verdict('commit', ticket=self.ticket), 'allowed')  # Work under way does not depend on it.
-        intake.write_text(original)
-        # The project's permission reads the planning base from its remote.
+        self.confirm()
+        self.assertEqual(self.verdict('next-ticket', ticket=self.ticket), 'allowed')
+        intake.write_text(original)  # An older text does not come back by itself.
+        self.assertEqual(self.verdict('next-ticket', ticket=self.ticket), 'ask')
+        self.confirm()
+        self.withdraw_intake()
+        self.assertEqual(self.verdict('next-ticket', ticket=self.ticket), 'ask')
+        self.confirm()
         self.grant('next-ticket')
-        run = dict(SOFTWARE_FACTORY_RUN_ID='another-run')
-        with patch.dict(os.environ, run):
-            self.assertEqual(self.verdict('next-ticket', ticket=self.ticket), 'ask')
-            self.install_github(self.root)
-            self.assertEqual(self.verdict('next-ticket', ticket=self.ticket), 'allowed')
-            intake.write_text(original + '\nMore scope.\n')
+        with patch.dict(os.environ, SOFTWARE_FACTORY_RUN_ID='another-run'):  # The project's permission needs no remote.
+            self.assertEqual(self.allowed('next-ticket', ticket=self.ticket)['scope'], 'project')
+            self.withdraw_intake()
             self.assertEqual(self.verdict('next-ticket', ticket=self.ticket), 'ask')
 
-    def test_a_ticket_grant_covers_only_the_text_its_form_named(self):
+    def test_a_ticket_grant_covers_only_the_intake_its_form_named(self):
+        folder = self.root / 'obsidian-vault/tickets-system/demo'
+        other = (folder / 'intakes/DEM-R-001-run-summary.md').read_text().replace('DEM-R-001', 'DEM-R-002')
+        (folder / 'intakes/DEM-R-002-other.md').write_text(other)
+        self.confirm('DEM-R-002')
+        note = folder / 'tickets/DEM-T-001-run-summary.md'
+        original = note.read_text()
+        note.write_text(original.replace('DEM-R-001-run-summary', 'DEM-R-002-other'))
+        found = self.allowed('next-ticket', ticket=self.ticket)
+        self.assertEqual(found['answer'], 'ask')
+        self.assertIn('DEM-R-002', found['reason'])
+        note.write_text(original)
+        self.assertEqual(self.verdict('next-ticket', ticket=self.ticket), 'allowed')
+
+    def test_the_planning_base_holds_an_intake_when_its_text_is_the_same(self):
         intake = self.root / 'obsidian-vault/tickets-system/demo/intakes/DEM-R-001-run-summary.md'
-        intake.write_text(intake.read_text() + '\nMore scope.\n')
-        self.git('commit', '-qam', 'The owner merged another text')
         self.install_github(self.root)
-        self.assertEqual(self.verdict('next-ticket', ticket=self.ticket), 'ask')  # On the base, but not what the grant names.
-        self.grant('next-ticket')
-        self.assertEqual(self.allowed('next-ticket', ticket=self.ticket)['scope'], 'project')
-        # The text that counts is the one that was read, also when the file changes during the fetch.
-        seen = _permissions.source_intake(self.root, 'demo', self.ticket)
-        self.assertTrue(_permissions.on_planning_base(self.root, seen))
-        self.assertFalse(_permissions.on_planning_base(self.root, dict(seen, sha256='0' * 64)))
+        original = intake.read_text()
+        for text, held in ((original, True), (original.replace('Sam and Jo', 'Sam'), True), (original + '\nMore scope.\n', False)):
+            seen = _confirmations.seen(intake, text.encode())
+            self.assertEqual(_permissions.on_planning_base(self.root, seen), held)
 
     def test_a_form_that_shows_an_earlier_grant_holds_only_while_that_grant_does(self):
         intake = self.root / 'obsidian-vault/tickets-system/demo/intakes/DEM-R-001-run-summary.md'
@@ -185,14 +195,12 @@ class PermissionTest(GitHubFixture, PermissionsFixture):
         self.apply(request)
 
     def test_a_form_that_grants_the_start_itself_does_not_rest_on_an_earlier_grant(self):
-        intake = self.root / 'obsidian-vault/tickets-system/demo/intakes/DEM-R-001-run-summary.md'
         self.grant('next-ticket')
-        intake.write_text(intake.read_text() + '\nMore scope.\n')
-        self.git('commit', '-qam', 'Another text')
+        self.withdraw_intake()
         request = self.request('next-ticket', tickets=[self.ticket])
         self.reply(request['form'])
         self.assertEqual(self.verdict('next-ticket', ticket=self.ticket), 'ask')
-        self.install_github(self.root)  # The same text reaches the base: the project's grant now covers it too.
+        self.confirm()  # The project's grant now covers it too.
         self.assertEqual(self.verdict('next-ticket', ticket=self.ticket), 'allowed')
         self.apply(request)
 

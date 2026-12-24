@@ -42,7 +42,7 @@ Before scope confirmation, apply and record lifecycle disposition for proposed p
 
 ## Filing and confirmation
 
-Draft the Request Intake first from `request-intake-template.md`. Until the user explicitly confirms the interpreted scope, keep it `Draft`, interpretation `Unconfirmed`, decomposition `Not Ready`, with unresolved questions. Ask one question, or only confirmation if that is the sole gap. Optional downstream drafts remain Draft, never Ready.
+Draft the Request Intake first from `request-intake-template.md`. Until the user explicitly confirms the interpreted scope, keep it `Draft`, interpretation `Unconfirmed`, decomposition `Not Ready`, with unresolved questions. Write the interpreted scope in the note itself, safe deferrals under `Scope excluded`: the user confirms that text, not a summary of it. Ask one question, or only confirmation if that is the sole gap. Optional downstream drafts remain Draft, never Ready.
 
 For filing, use the authoritative allocator only after a complete compatible inventory. Existing IDs and paths are preserved. The command's `--authority` must be the project root and `--compatible` attests that the inventory is complete; repeat `--issued ID` for known externally issued IDs. If allocation is unsafe or blocked, keep the draft unfiled and unnumbered. To assign an ID to an existing unnumbered intake, pass `--existing PATH`.
 
@@ -50,7 +50,18 @@ For filing, use the authoritative allocator only after a complete compatible inv
 factory --root "$ROOT" intake create SLUG "Intake title" --authority "$ROOT" --compatible [--issued EXISTING-ID] [--existing PATH]
 ```
 
-The CLI allocates an ID, renders the Draft template, and returns its path; it does not discover requirements, confirm scope or mark the intake Ready. Fill the draft with the conversation evidence and constraints. Before `Confirmed`, preserve the explicit confirming phrase/event or compact Q&A (question, user answer, confirmed interpretation). Accepting an assumption or resolving the last question is not confirmation.
+The CLI allocates an ID, renders the Draft template, and returns its path; it does not discover requirements, confirm scope or mark the intake Ready. Fill the draft with the conversation evidence and constraints. Accepting an assumption or resolving the last question is not confirmation.
+
+**In a factory,** the coordinator asks for the confirmation on the native form, once no question is open, and not also in the conversation:
+
+```sh
+factory --root "$ROOT" intake confirm-request SLUG INTAKE-ID [INTAKE-ID ...]
+factory --root "$ROOT" intake confirm-apply SLUG --request SHA
+```
+
+Present each of `data.asks` in order, as [the confirmed intake](../../../docs/factory-records.md#the-confirmed-intake) says; `data.lacking` names what the scope still lacks. Then put the returned `evidence` line under Confirmation Evidence and set the note `Confirmed`. If the user corrects something, correct the note and make a new request. Any later change to the scope needs its own confirmation; adding tickets, links or the status does not.
+
+**Without a factory,** ask in the conversation, and preserve the explicit confirming phrase/event or compact Q&A (question, user answer, confirmed interpretation) before `Confirmed`.
 
 After confirmation, file derived artifacts only as needed, linking every epic/ticket to the source intake. Use the allocator rather than editing counters or numbering manually:
 
@@ -68,7 +79,7 @@ factory --root "$ROOT" ticket validate SLUG TICKET-ID [--resume] [--allow-pi]
 factory --root "$ROOT" project inspect SLUG
 ```
 
-`intake validate` checks a Confirmed/Ready intake. `ticket validate` checks a Ready ticket or an authorized resume state. Read every violation and `judgment_required` item; these tools do not confirm user intent, resolve semantic gaps, authorize a transition, or establish ticket readiness on their own. Do not use unavailable commands to edit status or counters.
+`intake validate` checks a Confirmed/Ready intake, and its `confirmation` says whether the owner of a factory confirmed exactly this text. `ticket validate` checks a Ready ticket or an authorized resume state. Read every violation and `judgment_required` item; these tools do not confirm user intent, resolve semantic gaps, authorize a transition, or establish ticket readiness on their own. Do not use unavailable commands to edit status or counters.
 
 ## Readiness and handoff
 

@@ -105,7 +105,7 @@ class IntakeTest(PlanningModelTest):
         messages = self.codes(planning.intake_violations('DEM-R-001', {}, '', {'projectKey': 'DEM'}, 'demo'))
         self.assertEqual(messages[0], 'Intake projectKey must match project')
         self.assertIn('Explicit confirmation evidence is required', messages)
-        self.assertIn(f'Demo contract: {planning.REPLAY_OWNER} is required', messages)
+        self.assertIn(f'Demo contract: {planning.model.REPLAY_OWNER} is required', messages)
         lenient = planning.intake_violations('DEM-R-001', {}, '', {'projectKey': 'DEM'}, 'demo', require_demo=False)
         self.assertFalse(any(m.startswith('Demo contract') for m in self.codes(lenient)))
         foreign = self.codes(planning.intake_violations('OTH-R-001', {}, '', {'projectKey': 'DEM'}, 'demo'))

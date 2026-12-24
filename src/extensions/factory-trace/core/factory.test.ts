@@ -1,8 +1,9 @@
 // The core on a neutral host, with no harness registration: what a second registration (EP-052) can rely on.
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { context, trace } from '@opentelemetry/api';
 import { installFactory, type HookContext, type HookEvent, type HookEvents, type Host, type ToolDefinition } from '.';
@@ -10,7 +11,7 @@ import { installWriteGuard } from './write-guard';
 import { installCustomerChannel, installOwnerBinding } from './session';
 
 const saved = { ...process.env };
-afterEach(() => { context.disable(); trace.disable(); process.env = { ...saved }; });
+afterEach(() => { mock.restore(); context.disable(); trace.disable(); process.env = { ...saved }; });
 
 // A host that only records: the shape an MCP server or a hook process fills in.
 function neutralHost() {
@@ -89,4 +90,40 @@ test('session hooks read only the neutral context', async () => {
   expect(await asked).toEqual({ action: 'deny', reason: expect.stringContaining('Message-only customer') });
   const [, read] = fire('beforeToolCall', { toolName: 'read', input: {} }, { agentKind: 'main', session, cwd: '/' });
   expect(await read).toBeUndefined();
+});
+
+const confirmation = `
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from factorylib.planning import confirmation_asks
+text = 'DEM-R-001: Summary\\n\\n' + '- Scope included: a <local> summary\\n' * 80
+print(json.dumps([confirmation_asks(text, 'demo', 'a' * 64, plain=plain, limit=limit,
+                                    changes={'DEM-R-001': [('+', 'System Understanding', '- Scope included: a <local> summary')]}) for plain, limit in ((False, 16000), (True, 1900))]))
+`;
+
+test('a message-only customer still sees the factory\'s own confirmation of an intake, on either harness', async () => {
+  const made = Bun.spawnSync(['python3', '-c', confirmation, fileURLToPath(new URL('../../../bin', import.meta.url))]);
+  if (!made.success) throw new Error(made.stderr.toString());
+  const [forms, questions] = JSON.parse(made.stdout.toString());
+  expect(questions.length).toBeGreaterThan(1);
+  const calls: string[][] = [];
+  let asks: object[] = [];
+  spyOn(Bun, 'spawn').mockImplementation(((args: string[]) => {
+    calls.push(args);
+    return { stdout: JSON.stringify({ ok: true, data: { asks } }), stderr: '', exited: Promise.resolve(0) };
+  }) as typeof Bun.spawn);
+  const { host, fire } = neutralHost();
+  installCustomerChannel(host, 'message');
+  const denied = async (html: string) => (await fire('beforeToolCall', { toolName: 'ask', input: { html } }, { cwd: '/' })[0] as any)?.action === 'deny';
+  for (const [shown, own] of [[forms.map((ask: any) => ask.html), forms], [questions.map((ask: any) => ask.questions[0].question), questions]]) {
+    asks = own;
+    for (const page of shown) expect(await denied(page)).toBe(false);
+    expect(await denied(shown[0].replace('local', 'remote'))).toBe(true);
+    asks = [];
+    expect(await denied(shown[0])).toBe(true);
+  }
+  expect(calls[0]!.join(' ')).toContain(`intake confirm-form demo --request ${'a'.repeat(64)}`);
+  calls.length = 0;
+  expect(await denied('Do you confirm this intake?')).toBe(true);
+  expect(calls).toEqual([]);
 });

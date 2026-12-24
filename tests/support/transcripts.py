@@ -64,6 +64,12 @@ def claude_ask(session, cwd, form, label, *, call='toolu_01', **extra):
     return _entry('assistant', session, cwd, dict(role='assistant', content=[part]), 2, **extra)
 
 
+def claude_asked(session, cwd, ask, call):
+    """A native ask with exactly the given input."""
+    part = dict(type='tool_use', id=call, name='AskUserQuestion', input=ask)
+    return _entry('assistant', session, cwd, dict(role='assistant', content=[part]), 2)
+
+
 def claude_answer(session, cwd, form, label, *, call='toolu_01', error=False, **extra):
     text = f'Your questions have been answered: "{form}"="{label}". You can now continue with these answers in mind.'
     part = dict(type='tool_result', content=text, tool_use_id=call, **({'is_error': True} if error else {}))

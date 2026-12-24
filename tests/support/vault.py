@@ -216,3 +216,12 @@ class VaultFixture(unittest.TestCase):
         if not status:
             self.assertTrue(any(item.strip() for item in report['judgment_required']), report)
         return report
+
+
+def start_ticket(root, ticket):
+    """A project with this one Ready ticket and its source intake."""
+    folder = ticket_project(root)
+    (folder / 'intakes').mkdir()
+    (folder / 'intakes/DEM-R-001-run-summary.md').write_text(INTAKE)
+    (folder / f'tickets/{ticket}.md').write_text(TICKET.replace('DEM-T-001', ticket))
+    return folder

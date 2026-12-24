@@ -74,7 +74,8 @@ def approval_entry(entry):
     if message.get('role') == 'assistant':
         for part in message.get('content', []):
             if part.get('type') == 'toolCall' and part.get('name') == 'ask':
-                asks.append((part.get('id'), part.get('arguments', {}).get('html')))
+                given = part.get('arguments', {})
+                asks.append((part.get('id'), given['html'] if isinstance(given.get('html'), str) else str(given)))
     if message.get('role') == 'toolResult':
         # Read totally: the decision looks at a result only once it answers the form's call.
         details = message.get('details')

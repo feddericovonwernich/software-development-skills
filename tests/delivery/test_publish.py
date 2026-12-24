@@ -1,16 +1,20 @@
 """Pushing a ticket's branch, opening its pull request and merging it, as far as the owner's permissions go (ADR-045)."""
 import re
 import sys
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from support.cli import FACTORY
 from support.github import NAME
+from support.handoff import digest
 from support.permissions import CHECK
 from support.publishing import PublishingFixture
 
 sys.path.insert(0, str(FACTORY.parent))
 from factorylib import runtime
 from factorylib.cli import publish
+from factorylib.core import Failure
 
 ALL = ('push', 'pull-request', 'merge')
 
@@ -313,20 +317,128 @@ class PublishTest(PublishingFixture):
         self.remote('update-ref', 'refs/heads/main', self.git('rev-parse', self.reviews.base + '~1', cwd=self.worktree).stdout.decode().strip())
         self.assertEqual(self.problems(), ['not_reviewed'])
 
-    def test_a_merge_needs_the_intake_the_ticket_was_built_from_on_the_base(self):
+    def test_a_merge_needs_the_text_the_ticket_was_built_from_to_be_the_one_in_force(self):
         self.ready()
         original = self.intake.read_text()
         self.intake.write_text(original + '\nA later safeguard.\n')
+        self.assertEqual(self.problems(), [])  # An edit nobody confirmed changes nothing of what the owner wants.
+        self.confirm()
         self.assertEqual(self.problems(), ['intake_changed'])
         self.intake.write_text(original)
+        self.confirm()
+        self.assertEqual(self.problems(), [])
+        self.withdraw_intake()
+        found = self.publish('merge', '--check')
+        self.assertEqual([item['code'] for item in found['problems']], ['intake_changed'])
+        self.assertIn('The owner merges it', found['next'])
+
+    def test_a_confirmation_taken_back_while_a_merge_runs_counts(self):
+        self.ready()
+        fence = publish._fence
+
+        def meanwhile(*args):
+            self.withdraw_intake()
+            return fence(*args)
+        with patch.object(publish, '_fence', meanwhile), self.assertRaises(Failure) as caught:
+            publish.merge(SimpleNamespace(root=self.root, target=str(self.record), check=False))
+        self.assertEqual(caught.exception.code, 'intake_changed')
+        self.assertEqual(self.gh_calls('PUT'), [])
+
+    def test_a_branch_may_carry_the_intake_it_is_built_from_and_no_other_text(self):
+        self.ready()
+        reviewed, note = self.head(), self.intake.relative_to(self.root)
+        original = self.intake.read_text()
+
+        def held(*codes):
+            self.git('push', '-qf', 'origin', 'delivery', cwd=self.worktree)
+            self.assertEqual(self.problems(), sorted(codes))
+        self.commit(note, original.replace('planning chat 17', 'planning chat 18'))
+        held()
         start = self.remote('rev-parse', 'main')
+        self.git('checkout', '-qb', 'edit', 'origin/main', cwd=self.worktree)
+        self.commit(note, original.replace('Sam and Jo', 'Sam'))
+        self.git('push', '-q', 'origin', 'edit:main', cwd=self.worktree)  # The base changed the note too, so GitHub would join both.
+        self.git('checkout', '-q', 'delivery', cwd=self.worktree)
+        held('not_reviewed', 'owner_content')
+        self.remote('update-ref', 'refs/heads/main', start)
+        held()
+        self.reset(reviewed)
+        self.commit(note, original.replace('Local summary', 'Local summary and receipts'))
+        held('not_reviewed', 'owner_content')
+
+    def test_a_carried_intake_replaces_its_own_earlier_text_and_never_another_intake(self):
+        self.ready()
+        reviewed, note = self.head(), self.intake.relative_to(self.root)
+        original, start = self.intake.read_text(), self.remote('rev-parse', 'main')
+        for identifier, codes in (('DEM-R-001', []), ('DEM-R-009', ['owner_content'])):
+            with self.subTest(identifier=identifier):
+                self.git('checkout', '-q', '-B', 'edit', start, cwd=self.worktree)
+                self.commit(note, original.replace('DEM-R-001', identifier).replace('Local summary', 'An earlier scope'))
+                self.git('push', '-qf', 'origin', 'edit:main', cwd=self.worktree)
+                self.git('checkout', '-q', 'delivery', cwd=self.worktree)
+                self.git('merge', '-q', '--no-edit', '-X', 'theirs', 'edit', cwd=self.worktree)
+                self.commit(note, original)
+                self.git('push', '-qf', 'origin', 'delivery', cwd=self.worktree)
+                self.assertEqual([code for code in self.problems() if code == 'owner_content'], codes)
+                self.reset(reviewed)
+
+    def test_a_base_that_moves_under_a_carried_intake_stops_the_merge(self):
+        self.ready()
+        self.commit(self.intake.relative_to(self.root), self.intake.read_text().replace('planning chat 17', 'planning chat 18'))
+        self.git('push', '-qf', 'origin', 'delivery', cwd=self.worktree)
+        remote = str(self.hub / f'remotes/{NAME}.git')
+        other = self.remote('-c', 'user.name=x', '-c', 'user.email=x@example.invalid', 'commit-tree', 'main^{tree}', '-p', 'main', '-m', 'Other')
+        self.set_github(during=dict(request='repo view', run=['git', '-C', remote, 'update-ref', 'refs/heads/main', other]))
+        self.publish('merge', status=1, violation='base_moved')
+        self.assertEqual(self.gh_calls('PUT'), [])
+
+    def test_a_base_that_already_holds_the_carried_text_may_not_move_either(self):
+        self.ready()
+        note, original = self.intake.relative_to(self.root), self.intake.read_text()
+        carried = original.replace('planning chat 17', 'planning chat 18')
+        self.commit(note, carried)
+        self.git('push', '-qf', 'origin', 'delivery', cwd=self.worktree)
+        self.git('checkout', '-qb', 'edit', 'origin/main', cwd=self.worktree)
+        self.commit(note, carried)  # The same change, so the two tips agree for now.
+        self.git('push', '-q', 'origin', 'edit:main', cwd=self.worktree)
+        self.commit(note, original.replace('Private local sandbox', 'Production'))
+        later = self.head()
+        self.git('push', '-q', 'origin', 'edit', cwd=self.worktree)
+        self.git('checkout', '-q', 'delivery', cwd=self.worktree)
+        self.assertEqual(self.problems(), [])
+        remote = str(self.hub / f'remotes/{NAME}.git')
+        self.set_github(during=dict(request='repo view', run=['git', '-C', remote, 'update-ref', 'refs/heads/main', later]))
+        self.publish('merge', status=1, violation='base_moved')
+        self.assertEqual(self.gh_calls('PUT'), [])
+
+    def test_a_delivery_from_before_the_pins_is_judged_by_the_text_its_dispatch_names(self):
+        self.ready()
+        case, original = publish._case(self.record), self.intake.read_text()
+        case.dispatches[0][2]['intake'] = dict(id='DEM-R-001', sha256=digest(self.intake))
+        ledger = self.root / '.git/software-factory/v1/intakes/demo'
+
+        def codes():
+            with patch.object(publish, 'read_brief', return_value=({}, '')):
+                return [item['code'] for item in publish._intake(case)]
+        self.assertEqual(codes(), [])  # The owner confirmed this text.
+        self.intake.write_text(original.replace('Sam and Jo', 'Sam'))
+        self.git('commit', '-qam', 'A link')
+        self.assertEqual(codes(), [])  # The version it started from is in Git, and says the same.
+        self.withdraw_intake()
+        self.assertEqual(codes(), ['intake_changed'])
+        for event in ledger.glob('event-*'):
+            event.unlink()
+        self.assertEqual(codes(), [])  # Nobody asked here: the planning base holds that text.
         self.git('checkout', '-qb', 'edit', 'origin/main', cwd=self.worktree)
         self.commit(self.intake.relative_to(self.root), original + '\nThe owner changed it.\n')
         self.git('push', '-q', 'origin', 'edit:main', cwd=self.worktree)
         self.git('checkout', '-q', 'delivery', cwd=self.worktree)
-        self.assertEqual(self.problems(), ['intake_not_on_base'])
-        self.remote('update-ref', 'refs/heads/main', start)
-        self.assertEqual(self.problems(), [])
+        self.assertEqual(codes(), ['intake_not_on_base'])
+        for named in (dict(id='DEM-R-001', sha256='0' * 64), dict(id='DEM-R-002', sha256='0' * 64), None):
+            case.dispatches[0][2]['intake'] = named
+            self.assertEqual(codes(), ['intake_unknown'])
+        with patch.object(publish, 'read_brief', return_value=(dict(intake=dict(id='DEM-R-001', state='pending')), '')):
+            self.assertEqual([item['code'] for item in publish._intake(case)], ['intake_pending'])
 
     def test_a_merge_needs_an_accepted_delivery_and_its_pull_request(self):
         self.begin()
@@ -345,16 +457,16 @@ class PublishTest(PublishingFixture):
         self.assertEqual(held(), ['dependency_unmerged'])
         self.publish('merge')
         self.assertEqual(held(), [])
+        self.withdraw_intake()
+        self.assertEqual(held(), [])  # What was merged stays what was reviewed.
         self.commit('summary', 'Not what was reviewed\n')
         self.set_pull(1, merged_head=self.head())
         self.assertEqual(held(), ['dependency_differs'])
         case.dispatches[0][2]['dependencies'] = ['DEM-T-404']
         problem, = publish._dependencies(case, where)
         self.assertIn('The dependency DEM-T-404 is not proven merged', problem['message'])
-        for key, code in (('dependencies', 'dependencies_unknown'), ('intake', 'intake_unknown')):
-            del case.dispatches[0][2][key]
-            ask = publish._intake if key == 'intake' else lambda case: publish._dependencies(case, where)
-            self.assertEqual([item['code'] for item in ask(case)], [code])
+        del case.dispatches[0][2]['dependencies']
+        self.assertEqual([item['code'] for item in publish._dependencies(case, where)], ['dependencies_unknown'])
 
 
 class CommitBaseTest(PublishingFixture):
@@ -371,15 +483,16 @@ class CommitBaseTest(PublishingFixture):
 
 
 class ReviewedIntakeTest(PublishingFixture):
-    def test_the_final_review_binds_the_intake_the_ticket_started_from(self):
+    def test_the_final_review_binds_the_confirmed_text_the_ticket_is_pinned_to(self):
         self.begin()
         f, original = self.reviews, self.intake.read_text()
         f.retain_inputs()
-        f.final[0]['requirements'].pop()
+        text = f.final[0]['requirements'].pop()
+        self.assertIn('Local summary', (f.delivery / text['path']).read_text())
         f.review('final', mode='light', number=2, violation='intake_not_reviewed')
-        f.final[0]['requirements'].append(f.retain('changed.md', original + '\nMore scope.\n'))
-        f.review('final', mode='light', number=3, violation='intake_not_reviewed')
         f.final[0]['requirements'].append(f.retain('intake.md', original))
+        f.review('final', mode='light', number=3, violation='intake_not_reviewed')
+        f.final[0]['requirements'].append(text)
         self.assertTrue(f.review('final', mode='light', number=4))
 
 

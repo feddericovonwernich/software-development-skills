@@ -10,6 +10,7 @@ from support import question
 from support import run_layout as layout
 from support import vault
 from support.handoff import digest, metadata
+from support.permission_ledger import record_confirmation
 
 
 JUDGMENTS = 'Preflight: local tests and reviewer available.\nAuthority: local only.\nProof: empty summary shows zero.'
@@ -87,11 +88,22 @@ class BriefTest(unittest.TestCase):
         self.cli(*args, status=1, violation='brief_missing')
         self.assertEqual(saved.read_bytes(), original)
 
-    def test_factory_pin_without_planning_still_requires_a_route(self):
-        pin = self.cli('run', 'init', layout.RUN, layout.TICKET, '--factory-run', self.factory)
+    def test_a_factory_pin_needs_to_know_its_intake_and_still_requires_a_route(self):
+        init = ('run', 'init', layout.RUN, 'DEM-T-001', '--factory-run', self.factory)
+        self.cli(*init, status=1, violation='intake_unknown')  # Its brief would pass for one from before ADR-046.
+        folder = vault.ticket_project(self.planning)
+        (folder / 'intakes').mkdir()
+        (folder / 'intakes/DEM-R-001-run-summary.md').write_text(vault.INTAKE)
+        (folder / 'tickets/DEM-T-001-run-summary.md').write_text(vault.TICKET)
+        # Nobody was assigned this delivery, so nobody could pin its intake later.
+        again = ('run', 'init', layout.RUN, 'DEM-T-001', '--record', self.factory.parent / 'DEM-T-001/delivery.json')
+        self.cli(*again, status=1, violation='confirmation_required')
+        record_confirmation(self.planning, ['DEM-T-001'])
+        pin = self.cli(*again)
+        self.assertEqual(pin['intake']['state'], 'pinned')
         self.cli('round', 'create', pin['record'], 'final', '1', '--mode', 'light',
                  '--decision', 'Implement', '--binding', 'a' * 64, status=1, violation='invalid_route')
-        route = self.cli('run', 'route', pin['record'], '--mode', 'full', '--predecessor', 'absent',
+        route = self.cli('run', 'route', pin['record'], '--mode', 'full', '--predecessor', 'absent', '--replay-required',
                          '--reason', 'No executable or broader boundary')['route']
         self.assertTrue(route['staged'])
 

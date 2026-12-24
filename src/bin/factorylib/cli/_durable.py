@@ -14,6 +14,9 @@ from ..runtime import git
 from .round import locked
 
 
+NO_CHECKOUT = {'store': 'missing'}  # No factory keeps records there, unlike a store that is there and unsafe.
+
+
 def _private(path, create):
     if create:
         path.mkdir(mode=0o700, exist_ok=True)
@@ -32,14 +35,14 @@ def store(root, *, create=True):
     """The planning repository owns the archive, not a particular linked checkout."""
     root = Path(root)
     if any(os.environ.get(key) for key in ('GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE')):
-        raise Failure('unsafe_store', 'Resolve factory storage without Git directory overrides')
+        raise Failure('unsafe_store', 'Resolve factory storage without Git directory overrides', NO_CHECKOUT)
     repo = git(root, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir', check=False)
     if repo.returncode and not create and not os.path.lexists(root / '.git'):
         return None
     paths = repo.stdout.splitlines()
     if (repo.returncode or len(paths) != 2 or paths[0] != str(root) or root.resolve() != root
             or (root / '.git').is_symlink()):
-        raise Failure('unsafe_store', 'Expected the planning Git checkout root')
+        raise Failure('unsafe_store', 'Expected the planning Git checkout root', NO_CHECKOUT)
     common = Path(paths[1])
     if not common.is_dir() or common.resolve() != common:
         raise Failure('unsafe_store', 'Unsafe Git common directory')
@@ -220,7 +223,7 @@ def capture(args, data):
     if args.domain not in ('schedule', 'journal', 'assignment', 'question', 'ticket', 'run', 'hold'):
         return
     from . import assignment, _ticket_dispatches, _ticket_inspection, _ticket_submission
-    from . import run, schedule
+    from . import _intake_pin, run, schedule
     from . import hold
     from . import question, ticket
     from ._blocked import block_ticket
@@ -282,7 +285,7 @@ def capture(args, data):
         files[data['outcome']] = data['outcome_sha256']
         files[data['report']] = data['report_sha256']
         details['transition'] = dict(data, authorized=args.authorize)
-    elif handler in (run.init, run.handover, run.append_brief, run.set_route, block_ticket,
+    elif handler in (run.init, run.handover, run.append_brief, run.set_route, _intake_pin.pin, block_ticket,
                      _ticket_submission._submit_ticket, hold.record, hold.resolve):
         if handler is not run.init and Path(args.record).name == 'layout.json':
             return

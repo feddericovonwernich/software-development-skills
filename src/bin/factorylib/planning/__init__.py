@@ -3,13 +3,13 @@
 Other packages use this API, never the modules behind it.
 """
 from .model import (
-    DOC_SECTIONS, REPLAY_OWNER, RESUMABLE, ROLES, IssuedIds,
+    DOC_SECTIONS, RESUMABLE, ROLES, IssuedIds,
     admit_planning, admit_transition, adr_gaps, advance_counter, allocate_number, allocation_type, answer_source_conflicts,
     binding_sequence, blocker_note_additions, blocker_note_drift, blocking_record, bootstrap_types, canonical_epic_violations, canonical_sequence, check_original,
     checklist_violations, default_types, development_log, digest, doc_links, epic_parent_violations, field, filed_feedback,
     filename_id, filing_location, fill_pi_evidence, implementation_references, intake_violations,
     inventory_filename_id, inventory_note_id, is_process_improvement, issued_id, journal_pin, latest_attempt,
-    lifecycle, link_target, meaningful, missing_sections, names_ticket, new_note_body, new_project, next_sequence,
+    lifecycle, link_target, meaningful, missing_sections, names_ticket, planning_holds, new_note_body, new_project, next_sequence,
     process_improvement_type,
     note_matches, note_slug, note_template, number_intake, only_note, parent_epic, patch_text, pi_evidence_violations,
     pi_feedback_entries, placeholder, planning_id, planning_ticket, policies_support_numbering, question_entry,
@@ -28,7 +28,11 @@ from .model import (
     permission_record_project, permission_state, planning_kind, planning_problems, record_standing, record_write, require_fresh_request, start_answer, withdrawal_event,
     without_ticket_grant,
 )
+from .model import (
+    CONFIRM, CONFIRM_FIELD, answered, changed_lines, confirmation_answer, confirmation_asks, confirmation_event, fitting, form_text, how_to_confirm, last_confirmed,
+    intake_of, replay_owner, require_same_scope, scope_violations, text_digest, unconfirmation_event,
+)
 from .records import (
-    confirmed_intake, parse_metadata, parse_permission_event, parse_permission_request, parse_unique_metadata, permissions_record,
+    confirmed_intake, intake_text, misplaced, parse_confirmation_event, parse_confirmation_request, parse_metadata, parse_permission_event, parse_permission_request, parse_unique_metadata, permissions_record,
     permissions_view, project_versions_settled, read_note, read_policies,
 )

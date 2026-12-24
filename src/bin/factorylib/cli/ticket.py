@@ -8,11 +8,11 @@ import tempfile
 import yaml
 
 from ..core import Failure, UniqueSafeLoader, component, result
-from ..delivery.ticket import read_brief, require_no_handoff
+from ..delivery.ticket import awaits_intake, read_brief, require_no_handoff, require_pinned_intake
 from ..planning import (
-    REPLAY_OWNER, RESUMABLE, ROLES, admit_planning, admit_transition, canonical_epic_violations, checklist_violations,
+    RESUMABLE, ROLES, admit_planning, admit_transition, canonical_epic_violations, checklist_violations,
     epic_parent_violations, field, journal_pin, names_ticket, parent_epic, pi_evidence_violations,
-    pi_feedback_entries, planning_ticket, readiness_template, replay_required, require_authorization, require_brief_pin,
+    pi_feedback_entries, planning_ticket, readiness_template, replay_owner, replay_required, require_authorization, require_brief_pin,
     require_closure, require_pin_identity, require_preflight, require_recovery_branch, resumes, scenario_violations,
     section, single_pin, blocking_record, ticket_content_judgments, ticket_content_violations, ticket_identity_violations,
     ticket_type, wiki_links,
@@ -43,14 +43,17 @@ def planning_requirements(opened):
         raise Failure('invalid_ticket', 'Expected a canonical ticket and ownership role')
     source = linked(folder, body, 'Source intake', '')
     _, intake = read_note(source)
-    owner = field(section(intake, 'Demo contract (for delivery intake)'), REPLAY_OWNER)
+    owner = replay_owner(intake)
     stems = {link: Path(link).stem for link in wiki_links(owner)}
     return {'path': str(path), 'role': role, 'source': str(source), 'replay_owner': owner,
             'replay_required': replay_required(owner, stems, _project(folder), identifier)}
 
 
 def check_planning(opened, brief, ticket_path=None):
-    admit_planning(planning_requirements(opened), brief, ticket_path)
+    """The planning requirements as they are now, once they match the brief."""
+    planning = planning_requirements(opened)
+    admit_planning(planning, brief, ticket_path, waiting=awaits_intake(brief))
+    return planning
 
 
 def validate(args, identity_only=False):
@@ -209,7 +212,9 @@ def transition(args):
             fields, _ = read_brief(brief)
             require_brief_pin(fields, opened)
             require_blockable(opened, fields, args.reason)
-        elif brief and os.path.lexists(brief):  # No brief yet: nothing can be linked before run init.
+        elif brief:
+            if not os.path.lexists(brief):
+                raise Failure('brief_missing', 'The ticket owner first runs `factory run init`, which says what the delivery is built from')
             if brief.is_symlink() or not brief.is_file():
                 raise Failure('brief_missing', 'Expected the original delivery brief')
             fields, _ = read_brief(brief)
@@ -217,6 +222,7 @@ def transition(args):
             from .artifact import owner_reports, require_linked_report
             require_linked_report(Path(opened['delivery_root']), fields)  # Recover an interrupted revision first.
             require_no_handoff(*owner_reports(opened, fields), 'In Progress')
+            require_pinned_intake(fields, 'start')
         require_preflight(args.to, args.preflight)
         args.resume = old in RESUMABLE
         checked = validate(args, identity_only=args.to == 'Blocked')

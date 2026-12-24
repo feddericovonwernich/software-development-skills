@@ -111,6 +111,22 @@ def check_session_header(header, planning, kind, name):
         raise Failure('reset_held', 'Owner session identity changed')
 
 
+def require_returned_asks(entries, key, returned):
+    """Refuse a request whose native asks were not exactly the returned ones, each once and in order.
+
+    entries are those of `owner_approval`. An ask belongs to the request when it carries its key, so a page that somebody edited
+    counts too. Where a harness shows the choices apart from the form, its adapter reports the whole question as `asked`.
+    """
+    def plain(ask):
+        return dict(ask, multiSelect=ask.get('multiSelect') or False) if isinstance(ask, dict) else ask
+    made = [plain(ask) for _, entry in entries if entry is not None
+            for ask in entry.get('asked', [form for _, form in entry['asks']]) if key in str(ask)]
+    if made != returned:
+        if made == returned[:len(made)]:
+            raise Failure('approval_required', f'The owner was asked {len(made)} of {len(returned)} pages')
+        raise Failure('reset_held', 'What the owner was asked is not what the factory returned, each page once and in order; make a new request')
+
+
 def owner_approval(entries, form, *, field, label, session):
     """The owner's affirmative answer to this exact native ask form, or why there is none.
 

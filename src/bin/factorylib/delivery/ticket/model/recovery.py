@@ -46,6 +46,18 @@ def recovery_authorization(authorized_by, reason):
     return dict(authorized_by=authorized_by, reason=reason)
 
 
+def same_planning(pinned, now):
+    """Whether the planning an adoption was authorized for is still there.
+
+    It names its intake by ID only: which text of it counts is Intake's answer (ADR-046). An adoption from before pinned the
+    note's bytes as `source`; while its ticket's note is unchanged so is the link to the intake, and those bytes no longer count.
+    """
+    if 'source' in pinned:
+        now = {key: value for key, value in now.items() if key != 'intake'}
+        pinned = {key: value for key, value in pinned.items() if key != 'source'}
+    return pinned == now
+
+
 def require_ready_successor(facts):
     """Refuse a successor without a committed Ready ticket and a confirmed intake."""
     if facts['status'] != 'Ready' or not facts['confirmed'] or not facts['planning_verified']:
