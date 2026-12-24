@@ -65,11 +65,11 @@ class ProofFixture(ClosureFixture):
         return self.factory('retry', 'record', self.record, 'proof', '--assignment', f'proof-{attempt}', '--attempt',
                             str(attempt), '--disposition', disposition, *options, **expected)
 
-    def decide(self, verdict='REQUEST_CHANGES', *, proof=None, patch=False, violation=None):
+    def decide(self, verdict='REQUEST_CHANGES', *, proof=None, patch=(), violation=None):
         """Review every accepted original so far, on the observation of proof (the latest original's by default).
         Reviewer A approves, and Reviewer B gives verdict; without one, B has not answered yet."""
         self.number += 1
-        source = self.patch(self.tests.name) if patch else self.tests
+        source = self.patch(*patch) if patch else self.tests
         tests = self.retain(source.name, source.read_text())
         if patch:
             (self.root / source.name).unlink()

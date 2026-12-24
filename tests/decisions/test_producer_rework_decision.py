@@ -99,6 +99,8 @@ class ReworkFactsTest(unittest.TestCase):
         beside = 'tests/test_more.py'
         reviewed = {TESTS: UNKNOWN}
         self.assertEqual(added(reviewed, [{TESTS, beside, 'tests/notes.md', 'counts.py'}, {'tests/test_other.py'}]), {beside})
+        self.assertEqual(added({**reviewed, 'tests/test_first.py': UNKNOWN}, [{TESTS, beside}]), set(), 'not the same tests')
+        self.assertEqual(added({}, [{beside}]), set())
         writer = dict(record(began=None), changed={beside: 'v1'})
 
         def found(began):

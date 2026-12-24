@@ -1,4 +1,6 @@
 """A producer whose halted budget admitted a success takes the work a review makes necessary again (ADR-049)."""
+from pathlib import Path
+
 from support.handoff import metadata
 from support.proof import CORRECTED, ProofFixture
 from support.retry import STRATEGY, UPGRADE
@@ -119,15 +121,19 @@ class AcceptedProofTest(ProofFixture):
 
     def test_a_patch_ties_an_added_test_file_to_the_correction(self):
         self.halted_then_proved()
-        self.decide(patch=True)
-        self.work('tests', 3, files={'notes.md': 'Counting runs\n'},
-                  handed_in=[self.patch('test_counts.py', 'notes.md', files={'notes.md': 'Counting runs\n'})])
+        self.decide(patch=['test_counts.py'])
+        path, prepared = self.prepare('tests', 3)
+        self.finish(path, prepared, 'tests-3', 3,
+                    handed_in=[self.patch('test_counts.py', 'notes.md', files={'notes.md': 'Counting runs\n'})])
+        self.assertIn('notes.md', metadata(Path(prepared['outcome']))['progress']['changed_paths'])
         self.prepare('proof', 5, violation='retry_halted')
         # The writer hands in the file it added, and the patch of all its tests.
         path, prepared = self.prepare('tests', 4)
-        (self.root / 'test_more.py').write_text(OWNED)
-        self.finish(path, prepared, 'tests-4', 4, handed_in=[self.patch('test_counts.py', 'test_more.py')])
+        both = ('test_counts.py', 'test_more.py')
+        self.finish(path, prepared, 'tests-4', 4, handed_in=[self.patch(*both, files={'test_more.py': OWNED})])
         self.assertEqual(self.answers(), (['repair'], False, True))
+        # The gate reads that patch as changed tests too: the proof it had no longer serves.
+        self.decide(patch=both, proof=self.proved, violation='invalid_gate')
         self.work('proof', 5)
 
     def test_a_correction_handed_in_as_evidence_counts(self):
