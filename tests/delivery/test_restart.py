@@ -15,7 +15,7 @@ from support.publishing import PublishingFixture
 from support.restart import OWNER, STATEMENTS, RestartFixture, StartsOver
 
 sys.path.insert(0, str(FACTORY.parent))
-from factorylib.cli import _durable, _restart, recovery
+from factorylib.cli import _baseline, _durable, _restart, recovery
 from factorylib.cli import ticket as ticket_command
 from factorylib import runtime
 from factorylib.core import Failure
@@ -149,6 +149,20 @@ class RestartTest(RestartFixture):
         with patch.dict(os.environ, SOFTWARE_FACTORY_RUN_ID='later'):
             self.cli(*check, status=1)
 
+    def test_an_interrupted_start_still_belongs_to_its_history(self):
+        self.git('branch', 'older')
+        self.revise('In Progress')
+        decided = self.restart()['restart']
+        self.commit('Ready again')
+        with _restart.starting(self.root, self.ticket, self.run_id, decided):
+            pass  # And the process dies before it publishes the dispatch.
+        started = _restart.current(self.root, self.ticket)
+        self.git('switch', '-q', 'older')
+        self.cli(*self.first_dispatch(), status=1, violation='ticket_not_eligible')
+        self.git('switch', '-q', 'planning')
+        self.save(self.prepared, *self.first_dispatch())
+        self.assertEqual(_restart.current(self.root, self.ticket), started)  # The same start, not a second one.
+
     def test_nobody_takes_a_start_while_its_dispatch_is_being_published(self):
         self.revise('In Progress')
         decided = self.restart()['restart']
@@ -276,10 +290,23 @@ class RestartTest(RestartFixture):
         self.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
         self.leave(('old-work', old))
         self.restart()
-        for base, violation in (('old-work', 'abandoned_base'), ('origin/old-work', 'abandoned_base'), ('HEAD', 'dispatch_identity'),
-                                (old, 'dispatch_identity'), ('nowhere', 'dispatch_identity')):
+        self.git('branch', 'old-work', old)
+        self.git('update-ref', '-d', 'refs/remotes/origin/old-work')
+        self.git('update-ref', 'refs/remotes/upstream/elsewhere', 'main')
+        for base, violation in (('old-work', 'abandoned_base'), ('origin/old-work', 'dispatch_identity'), ('HEAD', 'dispatch_identity'),
+                                (old, 'dispatch_identity'), ('nowhere', 'dispatch_identity'), ('origin/elsewhere', 'dispatch_identity')):
             with self.subTest(base=base):
                 self.cli(*self.based(base), status=1, violation=violation)
+        self.git('update-ref', 'refs/remotes/origin/old-work', old)  # Now it can be a branch that others share, such as `develop`.
+        self.assertIn("origin's default branch lacks it", self.judgments(*self.based('old-work')))
+
+    def test_a_copy_of_the_old_delivery_as_base_is_a_question(self):
+        old = self.tree_commit('Unfinished', self.revision('main'))
+        self.git('update-ref', 'refs/remotes/origin/copy', old)
+        self.git('update-ref', 'refs/remotes/origin/main', 'main')
+        self.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+        self.leave(('old-work', old))
+        self.restart()
         self.assertIn("origin's default branch lacks it", self.judgments(*self.based('origin/copy')))
 
     def test_a_base_that_the_old_folder_was_on_is_judged_by_its_commits(self):
@@ -301,6 +328,16 @@ class RestartTest(RestartFixture):
         done = factory_process.run([FACTORY, '--root', self.root, *(words or self.first_dispatch())], capture_output=True, text=True, timeout=10)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         return ' '.join(json.loads(done.stdout)['judgment_required'])
+
+    def test_the_pushes_of_a_delivery_say_nothing_about_a_later_one(self):
+        first = dict(ticket=self.ticket, branch='delivery', base_revision='a' * 40, restart='r')
+        parent, head = self.revision('main'), self.tree_commit('More', self.revision('main'))
+        _baseline.note_push(self.root, self.root, first, parent, 'seen')
+        for later, foreign in ((first, False), (dict(first, restart='s'), True), (dict(first, recovery='o'), True),
+                               (dict(first, ticket='DEM-T-009'), True)):
+            for remote in (parent, head):
+                with self.subTest(later=later, remote=remote):
+                    self.assertEqual(_baseline.foreign_remote(self.root, self.root, later, remote, 'c' * 40), foreign)
 
     def test_unknown_old_branches_are_a_question_and_not_a_refusal(self):
         self.revise('In Progress')

@@ -14,6 +14,7 @@ from ..core import Failure, component, result
 from ..delivery.ticket import (
     STATEMENTS, names_restart, next_restart_state, parse_pin, parse_recovery_event,
     recovery_authorization, require_restarted, restart_basis, restart_event_valid, run_tickets, standing_restart,
+    successor_eligible,
 )
 from ..planning import blocker_note_drift, read_note, ready_version, require_restartable
 from .intake import resolve
@@ -50,8 +51,9 @@ def current(root, ticket):
 def standing(root, ticket, run):
     """The state as it counts for this run here, which can differ from the last event: see standing_restart."""
     state = current(root, ticket)
-    return standing_restart(state, run, str(root), traces=lambda: traces(root, ticket, state), contains=lambda commit: not runtime.git(
-        root, 'merge-base', '--is-ancestor', commit, 'HEAD', check=False).returncode)
+    return standing_restart(
+        state, run, str(root), traces=lambda: traces(root, ticket, state), dispatched=lambda: _dispatched(root, ticket, run),
+        contains=lambda commit: not runtime.git(root, 'merge-base', '--is-ancestor', commit, 'HEAD', check=False).returncode)
 
 
 def tickets(root):
@@ -83,7 +85,7 @@ def starting(root, ticket, run, restart):
         require_restarted(state, run, str(root), recovered=False, standalone=False)
         if names_restart(state, run, str(root)) != restart:
             raise Failure('recovery_hold', 'This ticket was started over again meanwhile; prepare it again')
-        if state and state['kind'] == 'restored':
+        if state and state['kind'] == 'restored' and (state['run'], state.get('planning_root')) != (run, str(root)):
             _append(base, state, ticket, 'started', restart=state['restart'], run=run, planning_root=str(root))
         yield
 
@@ -112,6 +114,20 @@ def _worktrees(root):
     return [Path(line[9:]) for line in listed if line.startswith('worktree ')]
 
 
+def _archived(root, ticket, run, *, prepared):
+    """Whether the coordination history of a run names the ticket; without prepared, by more than its preparation."""
+    return any(Path(item['path']).parent.name == ticket for event in _durable.history(root, run)['records']
+               if prepared or event['action'] not in ('assignment prepare-ticket', 'journal pin') for item in event['files'])
+
+
+def _dispatched(root, ticket, run):
+    """Whether this run's own first dispatch of the ticket is here, or was once claimed for a launch."""
+    folder = Path(root) / RUNS / run / 'factory' / ticket
+    if folder.is_dir() and any(entry.name.startswith('ticket-dispatch.md') for entry in folder.iterdir()):
+        return True
+    return (_durable.store(root) / 'archive' / run).is_dir() and _archived(root, ticket, run, prepared=False)
+
+
 def traces(root, ticket, state=None):
     """Every run of this repository with a dispatch, claim, pin, reservation, brief or archived record of the ticket.
 
@@ -129,12 +145,8 @@ def traces(root, ticket, state=None):
                     found.append(f'run {run.name} in {worktree}')
         archive = _durable.store(root) / 'archive'
         for run in sorted(os.listdir(archive)) if archive.is_dir() else ():
-            for event in _durable.history(root, run)['records']:
-                if run == lost and event['action'] in ('assignment prepare-ticket', 'journal pin'):
-                    continue
-                if any(Path(item['path']).parent.name == ticket for item in event['files']):
-                    found.append(f'the coordination history of run {run}')
-                    break
+            if _archived(root, ticket, run, prepared=run != lost):
+                found.append(f'the coordination history of run {run}')
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise Failure('recovery_unsafe', f'Cannot tell whether an earlier delivery is left here: {exc}') from exc
     return found
@@ -156,8 +168,9 @@ def _versions(root, relative):
 def _decide(args, base, state, path, run, branch):
     from . import recovery
     replaces = state['restart'] if state and state.get('elsewhere') else None
-    basis = restart_basis(state, recovery.current(args.root, args.id),
-                          lambda: traces(args.root, args.id, current(args.root, args.id)),
+    orphan = recovery.current(args.root, args.id)
+    basis = restart_basis(state, orphan, lambda: traces(args.root, args.id, current(args.root, args.id)),
+                          successor=bool(orphan) and successor_eligible(orphan, str(args.root), run),
                           authorized=recovery_authorization(args.authorized_by, args.reason),
                           statements={name: getattr(args, name) for name in STATEMENTS})
     original, relative = path.read_bytes(), path.relative_to(args.root).as_posix()
@@ -172,7 +185,7 @@ def _decide(args, base, state, path, run, branch):
 
 def restart(args):
     """Put a ticket's note back to its last Ready version, once its earlier delivery is over. It does not commit."""
-    from .recovery import planning_branch
+    from . import recovery
     from .ticket import replace_note
     component(args.id)
     folder = project_dir(args.root, args.slug)
@@ -180,7 +193,7 @@ def restart(args):
     if path.absolute() != path.resolve():
         raise Failure('unsafe_path', 'Ticket path must not contain symlinks')
     with schedule._ownership(args.root) as (owner, _, _):
-        branch, base = planning_branch(args.root), _durable.store(args.root)
+        branch, base = recovery.planning_branch(args.root), _durable.store(args.root)
         with locked(base), locked(folder):
             state = standing(args.root, args.id, owner['run'])
             if not state or state['kind'] in ('left', 'started') or state.get('elsewhere'):
@@ -196,7 +209,9 @@ def restart(args):
             if state['kind'] == 'restart':
                 state = _append(base, state, args.id, 'restored', restart=state['restart'], run=owner['run'])
     changed = blocker_note_drift(*(read_note(path, raw=runtime.blob(args.root, decided[key])) for key in ('blob', 'replaced')))
-    following = 'commit the note, then `factory recovery adopt`' if decided['recovery'] else 'commit the note, then prepare the ticket'
+    adopted = decided['recovery'] and recovery.current(args.root, args.id)['state'] == 'adopted'
+    following = ('commit the note, then ' + ('prepare the ticket' if not decided['recovery'] else '`factory recovery reauthorize`' if adopted
+                                              else '`factory recovery adopt`'))
     return result(dict(id=args.id, path=str(path), restored=decided['commit'], restart=state['restart'], replaced=changed),
                   judgment_required=('Decide when to restart instead of resuming; judge whether a replaced section was a change of '
                                      f'scope that has to come back. Then {following}.',))

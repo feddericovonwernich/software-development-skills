@@ -30,14 +30,16 @@ class RestartModelTest(unittest.TestCase):
                 self.assertEqual(bool(held_restart(kind and state(kind), *place, recovered=recovered)), held)
 
     def test_a_start_that_nothing_is_left_of_and_a_restart_elsewhere(self):
-        def standing(kind, place=PLACE, contains=True, traces=()):
+        def standing(kind, place=PLACE, contains=True, dispatched=True, traces=()):
             return standing_restart(state(kind, decided=dict(head='c' * 40, branch='plan')), *place, contains=lambda commit: contains,
-                                    traces=lambda: list(traces))
+                                    dispatched=lambda: dispatched, traces=lambda: list(traces))
         later, elsewhere = ('later', '/planning'), ('later', '/else')
         self.assertEqual(standing('started')['kind'], 'started')
         self.assertEqual(standing('started', later, traces=['run x'])['kind'], 'started')
         self.assertEqual(standing('started', later)['kind'], 'restored')
-        self.assertIsNone(standing_restart(None, *PLACE, contains=None, traces=None))
+        self.assertEqual(standing('started', dispatched=False, traces=['run x'])['kind'], 'restored')
+        self.assertTrue(held_restart(standing('started', contains=False, dispatched=False), *PLACE, recovered=True))
+        self.assertIsNone(standing_restart(None, *PLACE, contains=None, dispatched=None, traces=None))
         for place in (PLACE, elsewhere):
             with self.subTest(place=place):
                 self.assertFalse(held_restart(standing('restored', place), *place, recovered=False))
@@ -65,12 +67,15 @@ class RestartModelTest(unittest.TestCase):
                 require_preserved_refs(changed, first)
 
     def test_a_recovery_must_be_retired_and_new(self):
-        def basis(current, recovery, statements=STATEMENTS, traces=()):
-            return restart_basis(current, recovery, lambda: list(traces), authorized={}, statements=statements)
+        def basis(current, recovery, successor=False, statements=STATEMENTS, traces=()):
+            return restart_basis(current, recovery, lambda: list(traces), successor=successor, authorized={}, statements=statements)
         self.assertEqual(basis(None, dict(state='retired', digest='n'), statements={}), dict(recovery='n', left=None))
         self.assertEqual(basis(state('left'), None)['left'], 'd')
+        adopted = dict(state='adopted', digest='n', successor='s')
+        self.assertEqual(basis(state('restored', elsewhere=True), adopted, successor=True), dict(recovery='n', left=None))
         for current, recovery, options in (
-                (None, dict(state='preserved', digest='n'), {}), (None, dict(state='adopted', digest='n', successor='s'), {}),
+                (None, dict(state='preserved', digest='n'), {}), (None, adopted, {}),
+                (state('restored'), adopted, dict(successor=True)), (state('restored', elsewhere=True), adopted, {}),
                 (state('started'), None, {}), (state('started', decided=dict(recovery='n')), dict(state='retired', digest='n'), {}),
                 (None, None, dict(traces=['run x'])), (state('left'), None, dict(traces=['run x'])),
                 (None, None, dict(statements=dict(STATEMENTS, effects_cleared=False)))):

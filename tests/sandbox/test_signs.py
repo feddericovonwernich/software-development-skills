@@ -129,7 +129,10 @@ class SignsTest(unittest.TestCase):
             with self.subTest(status=status):
                 self.project.note('DEM-T-001', status)
                 self.assertEqual(self.seen()[1], ['DEM-T-001'])
-        for note, plain in (('status: Ready\nstatus: Blocked', None), ('"status": Blocked', 'Blocked'), ('{status: Blocked}', 'Blocked')):
+        for note, plain in (('status: Ready\nstatus: Blocked', None), ('"status": Blocked', 'Blocked'), ('{status: Blocked}', 'Blocked'),
+                            ('status: "\\x42locked"', 'Blocked'), ('status: !!str Blocked', 'Blocked'), ('status: &a Blocked', 'Blocked'),
+                            ('status: In\n  Progress', 'In Progress'), ('status: >-\n  Blocked', 'Blocked'),
+                            ('more:\n  status: Done\n"st\\x61tus": Blocked', 'Blocked')):
             self.project.write('obsidian-vault/tickets-system/demo/tickets/DEM-T-001-work.md', f'---\n{note}\n---\nTicket ID: DEM-T-001\n')
             with self.subTest(note=note):
                 with self.assertRaisesRegex(signs.Unreadable, 'not one plain line'):
@@ -154,6 +157,12 @@ class SignsTest(unittest.TestCase):
         path.write_text(path.read_text() + 'A correction of the text.\n')
         self.project.commit('Not what finished it')
         self.assertEqual(self.seen()[1], ['DEM-T-001'])
+        git(self.root, 'mv', path, path.with_name('DEM-T-001-renamed.md'))
+        self.project.commit('Nor this')
+        self.assertEqual(self.seen()[1], ['DEM-T-001'])
+        self.project.commit('Blocked', again)
+        git(self.root, 'merge', '-q', '-s', 'ours', '-m', 'What was taken up again ended here', 'again')
+        self.assertEqual(self.seen()[1], [])
 
     def test_a_ticket_finished_in_a_linked_checkout_stands_open_only_for_a_move(self):
         self.project.note('DEM-T-001', 'In Progress')
@@ -163,6 +172,14 @@ class SignsTest(unittest.TestCase):
         self.project.commit('Done', tree)
         self.assertEqual(self.seen()[1], ['DEM-T-001'])  # What travels says that it goes on.
         self.assertEqual(signs.signs(self.root, anywhere=True)['tickets'], {})
+
+    def test_what_holds_a_ticket_moves_with_it_whatever_its_note_says(self):
+        self.project.note('DEM-T-001', 'Done')
+        self.project.commit('Done')
+        old = [['old-work', 'b' * 40]]
+        self.project.event('restarts', 'DEM-T-001', kind='left', branches=old)
+        self.assertEqual(signs.signs(self.root)['tickets']['DEM-T-001']['branches'], old)
+        self.assertEqual(signs.signs(self.root, anywhere=True)['tickets'], {})  # Nobody has to do anything here.
 
     def test_a_run_that_nobody_released_counts_without_a_ticket(self):
         self.project.write(f'{RUNS}/old/factory/owner.lock/owner.json', '{}')

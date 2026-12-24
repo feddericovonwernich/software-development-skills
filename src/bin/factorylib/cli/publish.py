@@ -76,7 +76,7 @@ def push(args):
     if not case.dispatches:
         return _standalone(args, permission)
     _destination(case)
-    problems, remote, started = [], runtime.remote_tip(case.root, case.branch), case.dispatches[-1][2].get('base_revision')
+    problems, remote, fields = [], runtime.remote_tip(case.root, case.branch), case.dispatches[-1][2]
     base = runtime.fetch_branch(case.root, case.base)
     changes = _outgoing.outgoing(case.root, case.planning, base, case.head)
     problems += _outgoing.findings(changes, str(case.root), case.branch)
@@ -84,15 +84,15 @@ def push(args):
                                                       check=False).returncode:
         problems.append(problem('not_fast_forward', f'The remote {case.branch} is at {remote[:12]}, which this checkout does not '
                                                     'contain; it is never overwritten'))
-    elif _baseline.foreign_remote(case.planning, case.root, case.branch, remote, case.head, started):
+    elif _baseline.foreign_remote(case.planning, case.root, fields, remote, case.head):
         problems.append(problem('branch_exists', f'The remote already has a branch {case.branch} at {remote[:12]}, which this '
                                                  'delivery did not push. This ticket started over on a new branch; ask who made it'))
     found = publication(permission, problems, next_step=CORRECT, branch=case.branch, base=case.base, head=case.head,
                         uncommitted=_uncommitted(case.root), state='pushed' if remote == case.head else 'not_pushed')
 
     def note(does, *kind):
-        if started:
-            does(case.planning, case.root, case.branch, case.head, *kind)
+        if 'base_revision' in fields:
+            does(case.planning, case.root, fields, case.head, *kind)
     if args.check:
         return result(found)
     if found['state'] == 'pushed':

@@ -29,14 +29,16 @@ def next_restart_state(state, event, digest):
                 restart=digest if event['kind'] == 'restart' else event.get('restart'))
 
 
-def standing_restart(state, run, root, *, contains, traces):
+def standing_restart(state, run, root, *, contains, dispatched, traces):
     """The state as it counts for a run in the checkout root. contains(commit) says whether that checkout's history has it.
 
-    A first dispatch that nothing is left of used the restart up for nobody. A restart belongs to the history it was decided on:
+    A start used the restart up only if its dispatch is there: dispatched() says so for this run's own, and traces() lists what
+    is left of another's. A restart belongs to the history it was decided on:
     a checkout without it can hold an older Ready version, which the owner did not look at. There the state is `elsewhere`.
     """
-    if state and state['kind'] == 'started' and (state['run'], state['planning_root']) != (run, root) and not traces():
-        state = dict(state, kind='restored')
+    if state and state['kind'] == 'started':
+        used = dispatched if (state['run'], state['planning_root']) == (run, root) else traces
+        state = state if used() else dict(state, kind='restored')
     if state and state['kind'] in ('restart', 'restored') and not contains(state['decided']['head']):
         state = dict(state, elsewhere=True)
     return state
@@ -82,13 +84,15 @@ def names_restart(state, run, root):
     return None
 
 
-def restart_basis(state, recovery, traces, *, authorized, statements):
+def restart_basis(state, recovery, traces, *, successor, authorized, statements):
     """What says that the earlier delivery is over: the recovery decision, the mark of a move or the owner's statements.
 
-    traces() lists what this repository still holds of a delivery of the ticket.
+    successor says whether this run is the one that adopted the orphan. If the history of its restart is gone before the first
+    dispatch, that run decides again and then renews the adoption; nobody else can. traces() lists what this repository still holds of a delivery of the ticket.
     """
     if recovery and not (state and state['kind'] == 'started' and state['decided']['recovery'] == recovery['digest']):
-        if recovery['state'] != 'retired':
+        again = recovery['state'] == 'adopted' and successor and state and state.get('elsewhere')
+        if recovery['state'] != 'retired' and not again:
             step = {'adopted': f"resume its run {recovery.get('successor')}"}.get(recovery['state'], 'finish `factory recovery` up to `retire`')
             raise Failure('recovery_hold', f"Recovery holds this ticket as {recovery['state']}; {step}")
         return dict(authorized, recovery=recovery['digest'], left=None)

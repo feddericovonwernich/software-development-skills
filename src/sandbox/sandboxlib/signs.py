@@ -63,10 +63,13 @@ def contents(root, objects):
 
 def plain_status(raw):
     """The status in a note's frontmatter, if it is written once and plainly; whatever else YAML allows is not guessed."""
-    status = values(front(raw.decode('utf-8')) or '', 'status')
-    if len(status) != 1:
+    head = front(raw.decode('utf-8')) or ''
+    keys = re.findall(r'(?m)^[^\s#-].*', head)
+    status = re.findall(r'(?m)^status:[ \t]+([\'"]?)([A-Za-z][A-Za-z ]*?)\1(?:[ \t]+#.*|[ \t]*)(?=\n\S|\s*\Z)', head)
+    if len(status) != 1 or sum(bool(re.match(r'status[ \t]*:', key)) for key in keys) != 1 or not all(
+            re.match(r'[A-Za-z_][\w .-]*:(\s|$)', key) for key in keys):
         raise ValueError('its status is not one plain line')
-    return status[0]
+    return status[0][1]
 
 
 def _status(found, name, raw, read):
@@ -83,13 +86,14 @@ def _status(found, name, raw, read):
         raise Unreadable(f'several notes of {identifier} disagree about its status')
 
 
-def committed_notes(root, read=plain_status):
-    """The status and the name of every ticket note in the commit that is checked out."""
-    listed = git(root, 'ls-tree', '-r', '-z', 'HEAD', '--', VAULT, check=False).decode(errors='surrogateescape').split('\0')
+def committed_notes(root, read=plain_status, commit='HEAD', only=None):
+    """The status and the name of every ticket note in a commit, by default the one that is checked out, or of only one ticket."""
+    listed = git(root, 'ls-tree', '-r', '-z', commit, '--', VAULT, check=False).decode(errors='surrogateescape').split('\0')
     names = {}
     for line in filter(None, listed):
         kind, name = line.split('\t', 1)
-        if re.fullmatch(rf'{VAULT}/[^/]+/tickets/[^/]+\.md', name) and kind.startswith('100'):
+        other = only and TICKET.match(Path(name).stem)
+        if re.fullmatch(rf'{VAULT}/[^/]+/tickets/[^/]+\.md', name) and kind.startswith('100') and not (other and other[0] != only):
             names[name] = kind.split()[2]
     found = {}
     for name, content in zip(names, contents(root, names.values())):
@@ -144,34 +148,33 @@ def open_effects(run):
     return sorted(attempt for attempt, done in resolved.items() if not done)
 
 
-def _end(tree, name, read):
-    """The commit that finished a ticket: the first from which its note has stayed finished until now."""
-    found = None
-    for commit in text(tree, 'log', '--format=%H', 'HEAD', '--', name).split():
-        raw = git(tree, 'cat-file', 'blob', f'{commit}:{name}', check=False)
+def _again(tree, judge, ticket, read):
+    """Whether a checkout took a ticket up again: it was finished already where the histories of the checkout and the judge part.
+
+    An old checkout still shows the status of its time, and says nothing. What cannot be read there is not taken for old.
+    """
+    head = text(judge, 'rev-parse', '--verify', 'HEAD')
+    for commit in text(tree, 'merge-base', '--all', 'HEAD', head, check=False).split():
         try:
-            if not raw or read(raw) not in FINISHED:
-                break
-        except ValueError:  # What an old version said does not matter now.
-            break
-        found = commit
-    return found
+            if committed_notes(tree, read, commit, ticket).get(ticket, ('',))[0] in FINISHED:
+                return True
+        except (Unreadable, ValueError):
+            return True
+    return False
 
 
 def _finished(trees, judges, read):
     """The tickets that are over: one of these judging checkouts has them finished in its commit, and nobody took them up again since.
 
-    trees holds each checkout's (committed, written) notes. An old checkout still shows the status of its time, so only one
-    whose history has the finishing commit can say that the ticket goes on.
+    trees holds each checkout's (committed, written) notes.
     """
     over = set()
     for judge in judges:
-        for ticket, (status, name) in trees[judge][0].items():
+        for ticket, (status, _) in trees[judge][0].items():
             if status not in FINISHED or ticket in over:
                 continue
             going = [tree for tree, notes in trees.items() if any(found.get(ticket, ('',))[0] in UNDER_WAY for found in notes)]
-            commit = going and _end(judge, name, read)
-            if not any(text(tree, 'rev-list', '--count', commit, '--not', 'HEAD', check=False) == '0' for tree in going):
+            if not any(_again(tree, judge, ticket, read) for tree in going):
                 over.add(ticket)
     return over
 
@@ -198,8 +201,8 @@ def _signs(root, anywhere, read, effects):
     trees = {tree: (committed_notes(tree, read), written_notes(tree, read)) for tree in worktrees(root)}
     finished = _finished(trees, trees if anywhere else [tree for tree in trees if tree.samefile(root)], read)
 
-    def add(ticket, why, branches=()):
-        if ticket not in finished:
+    def add(ticket, why, branches=(), held=False):
+        if held or ticket not in finished:
             entry = tickets.setdefault(ticket, dict(found=[], branches=set()))
             entry['found'].append(why)
             entry['branches'] |= set(branches)
@@ -231,7 +234,8 @@ def _signs(root, anywhere, read, effects):
         branches = [tuple(branch) for event in events for branch in event.get('branches', ())]
         if events[-1]['kind'] != 'started' or folder.name not in tickets:  # A start is noted just before its dispatch exists.
             add(folder.name, 'it was left behind before' if events[-1]['kind'] == 'left' else 'it was restarted and has no first dispatch',
-                branches)
+                # What holds a ticket moves with it, whatever its note says.
+                branches, held=not anywhere and events[-1]['kind'] != 'started')
         else:
             tickets[folder.name]['branches'] |= set(branches)
     return dict(runs=runs, refused=refused, tickets={

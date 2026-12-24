@@ -144,6 +144,16 @@ class RecoveryTest(unittest.TestCase):
         self.git('switch', '-q', 'csv-recovery-plan')
         adopted = self.cli('recovery', 'adopt', *self.decide)
         self.assertEqual(self.cli(*restart), started)  # The same decision, until its first dispatch.
+        # Its planning was merged by squash: nothing here has the commit of the decision, so this run's owner decides again.
+        self.git('switch', '-q', '--orphan', 'squashed')
+        self.git('checkout', '-q', 'csv-recovery-plan', '--', '.')
+        self.git(*commit)
+        self.cli(*self.check, status=1, violation='ticket_not_eligible')
+        self.cli('recovery', 'reauthorize', *self.decide, '--previous', adopted['digest'], status=1, violation='recovery_hold')
+        with patch.dict(os.environ, SOFTWARE_FACTORY_RUN_ID='competing'):
+            self.cli(*restart, status=1)
+        started = self.cli(*restart)
+        self.cli('recovery', 'reauthorize', *self.decide, '--previous', adopted['digest'])
         prepared = self.save(self.prepared, *self.prepare)
         self.cli(*restart, status=1, violation='recovery_hold')
         fields = metadata(Path(prepared['dispatch']))

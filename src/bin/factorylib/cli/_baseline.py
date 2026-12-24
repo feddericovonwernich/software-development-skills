@@ -21,10 +21,9 @@ def _named(repository, branch):
 
 
 def _shared(repository, base):
-    """The base branch as its remote had it when last seen, or None."""
+    """The base branch as origin, where the delivery is published, had it when last seen, or None."""
     name = branch_name(str(base))
-    found = [ref for ref in _named(repository, name) if ref.startswith('refs/remotes/') and ref.split('/', 3)[3] == name] if name else []
-    return f'refs/remotes/origin/{name}' if f'refs/remotes/origin/{name}' in found else found[0] if len(found) == 1 else None
+    return f'refs/remotes/origin/{name}' if name and _commit(repository, f'refs/remotes/origin/{name}') else None
 
 
 def _only(repository, tip, shared):
@@ -58,16 +57,16 @@ def require_unused_branch(repository, branch, base):
 
 
 def _tips(repository, base):
-    """The commits of the branch that a base names, the one it says first: here, or in the remote when last seen.
+    """The commits of the branch that a base names: the one here and origin's when last seen, or only origin's if it says so.
 
     They are read by their full names, because Git takes a tag of the same name before a branch.
     """
     name = branch_name(str(base))
     if not name:
         return []
-    names = [f'refs/heads/{name}', _shared(repository, base)]
-    if 'origin/' in str(base).removesuffix(name):
-        names.reverse()
+    names = [_shared(repository, base)]
+    if 'origin/' not in str(base).removesuffix(name):
+        names.insert(0, f'refs/heads/{name}')
     return [tip for tip in (_commit(repository, one) for one in names if one) if tip]
 
 
@@ -88,7 +87,7 @@ def judge_base(repository, base, revision, old):
     """Refuse to start from the earlier delivery's last commit; return what a person has to judge about the rest.
 
     The base cannot vouch for itself: one that is a branch of the old delivery, or a copy of it, is compared with the
-    remote's default branch.
+    remote's default branch. If origin has it with that commit, only a person knows whether it is a branch that others share.
     """
     shared, default = _shared(repository, base), _commit(repository, 'refs/remotes/origin/HEAD')
     refusal, doubts = base_problem([(name, tip, _only(repository, tip, shared)) for name, tip in old],
@@ -96,7 +95,7 @@ def judge_base(repository, base, revision, old):
     for name, tip in old:
         if refusal or not _commit(repository, tip) or not _contains(repository, revision, tip) or default and not _only(repository, tip, default):
             continue
-        if default and name == branch_name(str(base)):
+        if default and not shared and name == branch_name(str(base)):
             refusal = f'{base} is a branch of the earlier delivery, with commits that the default branch of origin lacks'
         elif shared:
             doubts.append(f'{base} holds {tip[:12]}, the last commit of the earlier delivery on {name}, and '
@@ -135,35 +134,37 @@ def first_attempt(args, fields, dispatch, recovery, restarted):
 
 # Whose a remote branch is
 
-def _pushes(planning, root, branch):
-    return _durable.store(planning) / 'pushes', hashlib.sha256(f'{root}\0{branch}'.encode()).hexdigest()[:32]
+def _pushes(planning, root, fields):
+    """Where the pushes of one delivery are noted. A later one can have the same folder and branch, and is another delivery."""
+    delivery = [str(root), *(str(fields.get(name)) for name in ('ticket', 'branch', 'base_revision', 'restart', 'recovery'))]
+    return _durable.store(planning) / 'pushes', hashlib.sha256('\0'.join(delivery).encode()).hexdigest()[:32]
 
 
-def foreign_remote(planning, root, branch, remote, head, revision):
+def foreign_remote(planning, root, fields, remote, head):
     """Whether the remote branch of a delivery that started over is somebody else's.
 
     It is this delivery's when it is exactly where the delivery is, or where a push of it whose answer was lost would have put
     it, or when it has a commit that the remote was seen to have from this delivery. That the commits are ours says nothing.
     """
-    if not revision or not remote or remote == head:
+    if 'base_revision' not in fields or not remote or remote == head:
         return False
-    folder, key = _pushes(planning, root, branch)
+    folder, key = _pushes(planning, root, fields)
     if os.path.lexists(folder / f'{key}-{remote}.sent'):
         return False
     seen = [path.name[len(key) + 1:-len('.seen')] for path in sorted(folder.glob(f'{key}-*.seen'))]
     return not any(_contains(root, remote, commit) for commit in seen)
 
 
-def note_push(planning, root, branch, commit, kind):
+def note_push(planning, root, fields, commit, kind):
     """Note a push before it is made (`sent`), and once the remote shows it (`seen`)."""
-    folder, key = _pushes(planning, root, branch)
+    folder, key = _pushes(planning, root, fields)
     path = folder / f'{key}-{commit}.{kind}'
     _durable._private(folder, True)
     if not os.path.lexists(path):
-        _durable._publish(path, (json.dumps(dict(checkout=str(root), branch=branch, commit=commit)) + '\n').encode())
+        _durable._publish(path, (json.dumps(dict(checkout=str(root), ticket=fields['ticket'], branch=fields['branch'], commit=commit)) + '\n').encode())
 
 
-def forget_push(planning, root, branch, commit):
+def forget_push(planning, root, fields, commit):
     """Take back the note of a push that the remote is known not to have taken."""
-    folder, key = _pushes(planning, root, branch)
+    folder, key = _pushes(planning, root, fields)
     (folder / f'{key}-{commit}.sent').unlink(missing_ok=True)
