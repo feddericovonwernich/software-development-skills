@@ -238,7 +238,7 @@ class AnswerTest(unittest.TestCase):
 
 class PagesTest(unittest.TestCase):
     def questions(self, shown, limit=1900):
-        return [ask['questions'][0]['question'] for ask in rules.confirmation_asks(shown, 'demo', 'a' * 64, plain=True, limit=limit)]
+        return [ask['questions'][0]['question'] for ask in rules.confirmation_asks(shown, 'demo', 'a' * 64, plain=True, limit=limit, changes={})]
 
     def test_every_page_fits_is_numbered_and_differs(self):
         shown = '\n'.join(['The same line of the scope.'] * 400)
@@ -248,10 +248,10 @@ class PagesTest(unittest.TestCase):
         self.assertTrue(all(len(page) <= 1900 for page in pages))
         self.assertIn(f'page 2 of {len(pages)}', pages[1])
         self.assertEqual(sum(page.count('The same line of the scope.') for page in pages), 400)
-        one, = rules.confirmation_asks('Scope <b> & "quotes"', 'demo', 'b' * 64, plain=False, limit=16000)
+        one, = rules.confirmation_asks('Scope <b> & "quotes"', 'demo', 'b' * 64, plain=False, limit=16000, changes={})
         self.assertIn('Scope &lt;b&gt; &amp; "quotes"', one['html'])
         self.assertIn('page 1 of 1', one['html'])
-        self.assertEqual(len(rules.confirmation_asks('x\n' * 9000, 'demo', 'b' * 64, plain=False, limit=16000)), 2)
+        self.assertEqual(len(rules.confirmation_asks('x\n' * 9000, 'demo', 'b' * 64, plain=False, limit=16000, changes={})), 2)
 
     def test_a_line_longer_than_a_page_is_cut_and_loses_nothing(self):
         for line in ('word ' * 900 + 'end', 'x' * 5000, 'ñ\U0001f600' * 1500, 'x' * 280 + '   ' + 'y' * 400, 'a   b' * 200):
@@ -268,6 +268,40 @@ class PagesTest(unittest.TestCase):
         self.assertIn('B: U\n\nNew', shown)
         self.assertTrue(shown.endswith(rules.LEFT_OUT))
         self.assertNotIn('Changed since', rules.form_text(events, [dict(id='A', title='T', text='One\nTwo\n')]))
+
+    def test_an_omp_form_repeats_the_change_right_above_the_choices(self):
+        def forms(before, now, *, limit=16000, plain=False):
+            events = [rules.confirmation_event(dict(run='r', intakes=[
+                dict(id=name, title='T', text=text) for name, text in before.items()]), 1, 'k', [APPROVAL])] if before else []
+            intakes = [dict(id=name, title='T', text=text) for name, text in now.items()]
+            return rules.confirmation_asks(rules.form_text(events, intakes), 'demo', 'a' * 64, plain=plain, limit=limit,
+                                           changes=rules.changed_lines(events, intakes))
+
+        def above(ask):
+            """What stands between the whole text and the question."""
+            return ask['html'].partition('</pre>')[2].partition('<fieldset>')[0]
+
+        short, = forms({'A': 'One\nTwo\n'}, {'A': 'One\n<b>\n', 'B': 'New\n'})
+        self.assertEqual(above(short), '<pre>A changed since the text you confirmed before:\nRemoved: Two\nAdded: &lt;b&gt;</pre>')
+        self.assertIn('Removed: Two\nAdded: &lt;b&gt;\n\nThe whole text now:', short['html'].partition('</pre>')[0])
+        for first in (forms({}, {'A': 'One\n'}), forms({'A': 'One\n'}, {'A': 'One\n', 'B': 'New\n'})):
+            self.assertEqual(above(*first), '')
+        both, = forms({'A': 'One\n', 'B': 'Two\n'}, {'A': '1\n', 'B': 'Two\n\nThree\n'})
+        self.assertEqual(above(both).count('changed since'), 2)
+        blank, = forms({'A': 'One\nTwo\n'}, {'A': 'One\n\nTwo\n'})
+        self.assertIn('Only empty lines', above(blank))
+        # Too long for the space: how many, and where. One long line is as much as many short ones.
+        long, = forms({'A': 'x\n'}, {'A': 'y\n' * 5})
+        self.assertEqual(above(long), '<pre>A changed since the text you confirmed before. Lines removed: 1, added: 5. They are above: scroll up to '
+                                      'read them.</pre>')
+        self.assertIn('Lines removed: 1, added: 1.', above(*forms({'A': 'x\n'}, {'A': 'word ' * 90 + '\n'})))
+        self.assertIn('4 intakes changed', above(*forms(dict.fromkeys('ABCD', 'x\n'), dict.fromkeys('ABCD', 'y\n'))))
+        for page in (pages := forms({'A': 'x\n'}, {'A': 'y\n' * 900}, limit=1000)):
+            self.assertIn('They are above or on an earlier page', above(page))
+        self.assertGreater(len(pages), 2)
+        # Claude Code shows the change and the choices together already, and its page has no room to say it twice.
+        plain, = forms({'A': 'One\nTwo\n'}, {'A': 'One\nThree\n'}, plain=True, limit=1900)
+        self.assertEqual(plain['questions'][0]['question'].count('Added: Three'), 1)
 
     def test_a_request_takes_what_fits_and_names_the_rest(self):
         rows = [dict(id=name, text='x' * size) for name, size in (('A', 90), ('B', 5), ('C', 10), ('D', 1))]

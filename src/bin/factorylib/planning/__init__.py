@@ -29,7 +29,7 @@ from .model import (
     without_ticket_grant,
 )
 from .model import (
-    CONFIRM, CONFIRM_FIELD, answered, confirmation_answer, confirmation_asks, confirmation_event, fitting, form_text, how_to_confirm, last_confirmed,
+    CONFIRM, CONFIRM_FIELD, answered, changed_lines, confirmation_answer, confirmation_asks, confirmation_event, fitting, form_text, how_to_confirm, last_confirmed,
     intake_of, replay_owner, require_same_scope, scope_violations, text_digest, unconfirmation_event,
 )
 from .records import (

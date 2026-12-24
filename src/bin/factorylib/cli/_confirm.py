@@ -7,7 +7,7 @@ from . import _approval, _confirmations, _durable, _ledger, _runtime
 from .. import runtime
 from ..core import Failure, component
 from ..planning import (
-    CONFIRM, CONFIRM_FIELD, answered, applied_grant, confirmation_asks, confirmation_event, fitting, form_text, misplaced, require_same_scope,
+    CONFIRM, CONFIRM_FIELD, answered, applied_grant, changed_lines, confirmation_asks, confirmation_event, fitting, form_text, misplaced, require_same_scope,
     scope_violations, unconfirmation_event,
 )
 from ..planning.records import read_note
@@ -61,7 +61,7 @@ def _texts(root, slug, identifiers):
 def _asks(events, data, key):
     harness = data['harness']
     return confirmation_asks(form_text(events, data['intakes']), data['slug'], key, plain=harness == PLAIN,
-                             limit=LIMITS.get(harness, FORM_LIMIT))
+                             limit=LIMITS.get(harness, FORM_LIMIT), changes=changed_lines(events, data['intakes']))
 
 
 def _session(root, owner):

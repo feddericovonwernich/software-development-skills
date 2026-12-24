@@ -7,6 +7,7 @@ import difflib
 import hashlib
 from html import escape
 import re
+import textwrap
 
 from ...core import Failure
 from .bodies import section_start
@@ -207,18 +208,45 @@ def fitting(intakes, limit):
     return shown, [row['id'] for row in intakes[len(shown):]]
 
 
-def form_text(events, intakes):
-    """What the owner reads: each intake whole, after the lines that changed since the text they confirmed last."""
-    parts = []
+REMOVED, ADDED = 'Removed: ', 'Added: '
+
+
+def changed_lines(events, intakes):
+    """The lines removed and added since the text the owner confirmed last, by the ID of each intake that has another text now."""
+    changes = {}
     for row in intakes:
         before = last_confirmed(events, row['id'])
-        parts.append(f"{row['id']}: {row['title']}")
         if before is not None and before != row['text']:
-            changes = [('Removed: ' if line[0] == '-' else 'Added: ') + line[2:].strip()
-                       for line in difflib.ndiff(before.split('\n'), row['text'].split('\n')) if line[:2] in ('- ', '+ ') and line[2:].strip()]
-            parts.append('\n'.join(['Changed since the text you confirmed before:', *changes, '', 'The whole text now:']))
+            changes[row['id']] = [(REMOVED if line[0] == '-' else ADDED) + line[2:].strip() for line in difflib.ndiff(
+                before.split('\n'), row['text'].split('\n')) if line[:2] in ('- ', '+ ') and line[2:].strip()] or ['Only empty lines']
+    return changes
+
+
+def form_text(events, intakes):
+    """What the owner reads: each intake whole, after the lines that changed since the text they confirmed last."""
+    parts, changes = [], changed_lines(events, intakes)
+    for row in intakes:
+        parts.append(f"{row['id']}: {row['title']}")
+        if row['id'] in changes:
+            parts.append('\n'.join(['Changed since the text you confirmed before:', *changes[row['id']], '', 'The whole text now:']))
         parts.append(row['text'].strip('\n'))
     return '\n\n'.join([*parts, LEFT_OUT])
+
+
+# OMP opens a form at its end, on 70% of the terminal's rows. With the choices, this is what a terminal of 22 rows and 80 columns shows.
+NOTICE_ROWS, NOTICE_COLUMNS = 6, 72
+
+
+def _notice(changes, pages):
+    """What stands right above the choices of an OMP form: the changed lines, or how many there are and where."""
+    since = 'changed since the text you confirmed before'
+    lines = [line for name, changed in changes.items() for line in (f'{name} {since}:', *changed)]
+    if sum(len(textwrap.wrap(line, NOTICE_COLUMNS)) for line in lines) <= NOTICE_ROWS:
+        return '\n'.join(lines)
+    names = ', '.join(changes) if len(changes) <= 3 else f'{len(changes)} intakes'
+    removed, added = (sum(line.startswith(kind) for changed in changes.values() for line in changed) for kind in (REMOVED, ADDED))
+    return (f"{names} {since}. Lines removed: {removed}, added: {added}. They are above{' or on an earlier page' if pages > 1 else ''}: "
+            'scroll up to read them.')
 
 
 def _units(text):
@@ -250,7 +278,7 @@ def paged(text, limit):
     return [*pages, page] if page else pages
 
 
-def confirmation_asks(text, slug, key, *, plain, limit):
+def confirmation_asks(text, slug, key, *, plain, limit, changes):
     """The native asks that show the text, in order: plain text for Claude Code, a form for OMP. No two are equal."""
     def shown(part, number, total):
         head = f'Intake request {key}', f'{slug} / the scope you confirm, page {number} of {total}'
@@ -258,7 +286,8 @@ def confirmation_asks(text, slug, key, *, plain, limit):
             return dict(questions=[dict(question='\n\n'.join(['\n'.join(head), part, QUESTION]), header='Intake', multiSelect=False, options=[
                 dict(label='Not yet', description='Nothing is confirmed'),
                 dict(label=CONFIRM, description='The factory builds this text, once every page is confirmed')])])
-        return dict(html=f'<form><p>{head[0]}</p><p>{head[1]}</p><pre>{escape(part, quote=False)}</pre><fieldset><legend>{QUESTION}</legend>'
+        notice = f'<pre>{escape(_notice(changes, total), quote=False)}</pre>' if changes else ''
+        return dict(html=f'<form><p>{head[0]}</p><p>{head[1]}</p><pre>{escape(part, quote=False)}</pre>{notice}<fieldset><legend>{QUESTION}</legend>'
                          f'<label><input type="radio" name="{CONFIRM_FIELD}" value="deny" checked>Not yet</label>'
                          f'<label><input type="radio" name="{CONFIRM_FIELD}" value="approve">{CONFIRM}</label></fieldset></form>')
     room = limit - _units(shown('', 999, 999)['questions'][0]['question']) if plain else limit
