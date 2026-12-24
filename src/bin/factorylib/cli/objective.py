@@ -178,35 +178,35 @@ def check_launch(opened, brief, fields):
 
 
 def _rejections(opened, brief, latest):
-    """Only the current review of this exact integrated original can fund a repair."""
-    root = Path(opened['delivery_root'])
-    for link in reversed(brief['rounds']):
-        fields = writer_ledger(link, root, opened['record'])
-        if (fields['gate'], fields['scope']) != (latest['gate'], latest['scope']):
-            continue
-        if 'manifest' not in fields:
-            if any(a['dispatch'] == latest['dispatch'] for a in fields['assignments']):
-                break
-            continue
-        inputs = retained_inputs(fields, root)['inputs']
-        if any(p['sha256'] == latest['outcome_sha256'] for p in inputs.get('producers', [])):
-            for seat in latest_seats(fields['assignments']).values():
-                if seat.get('outcome_sha256'):
-                    verdict, digest = _validate(link, seat['assignment'], seat['attempt'])
-                    if verdict['verdict'] == 'REQUEST_CHANGES':
-                        yield digest
-        break
+    """Only the current review of this exact integrated original can fund a repair, and only where it asks for one."""
+    from ._review_status import requested_changes
+    from ._rework import _rounds
+    return requested_changes(opened, brief, _rounds(opened, brief, latest['gate'], latest['scope']),
+                             latest['outcome_sha256'])[1]
 
 
 def _decision(attempts, state, opened, brief):
+    from . import _rework
     tree = Path(opened['worktree'])
     latest = attempts[-1]
     return objective_decision(
         attempts, state, holds=lambda: holds_at(Path(opened['delivery_root'])),
         current_children=lambda: _current_children(attempts, latest, tree),
         current_partial=lambda: _current_partial(latest, tree),
-        rejection=lambda: next(_rejections(opened, brief, latest), None),
-        renewable=lambda: reset_scope(retry.lanes(opened, latest['prerequisite'])))
+        rejection=lambda: next(iter(_rejections(opened, brief, latest)), None),
+        renewable=lambda: reset_scope(retry.lanes(opened, latest['prerequisite'])),
+        earned=lambda: _rework.required_again(opened, brief, latest['gate'], latest['scope'], latest['prerequisite']),
+        reopened=lambda: _rework.reopened(opened, brief, latest),
+        retired=lambda: _retired(opened, brief, latest['prerequisite'], state))
+
+
+def _retired(opened, brief, prerequisite, state):
+    """The attempts of a budget verified as never launched: settled so, or prepared and registered by no round."""
+    settled = {(a['assignment'], a['attempt']) for a in _history(opened, brief, include_plans=True)
+               if a['prerequisite'] == prerequisite and a['launch'] == 'never_launched'}
+    registered = {row['dispatch'] for row in retry.registrations(opened, prerequisite=prerequisite)}
+    return settled | {(r['assignment'], r['attempt']) for r in state['records']
+                      if r['disposition'] == 'prepared' and r['dispatch'] not in registered}
 
 
 def is_closed(opened, brief):

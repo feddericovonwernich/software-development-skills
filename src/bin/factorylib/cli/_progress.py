@@ -153,14 +153,21 @@ def _approved(root, fields, *, capture=True):
                 for name, entry in _tree(root, revision):
                     if entry[1] == oid[1]:
                         protected[name] = {'mode': entry[0], 'sha256': artifacts[inputs['technical_artifact']]}
-            patch = git(root, 'apply', '--numstat', '-z', '--', str(technical), check=False)
-            if patch.returncode == 0:
-                for item in paths(patch.stdout):
-                    _, _, name = item.split('\t', 2)
-                    relative = PurePosixPath(name)
-                    if relative.parts and not relative.is_absolute() and '..' not in relative.parts and _product(name):
-                        protected[name] = _file(root, name)[0]
+            for name in patched_paths(root, technical):
+                protected[name] = _file(root, name)[0]
     return protected
+
+
+def patched_paths(root, retained):
+    """The product paths a retained file changes as a patch; none when it is not one."""
+    patch = git(root, 'apply', '--numstat', '-z', '--', str(retained), check=False)
+    names = set()
+    for item in paths(patch.stdout) if patch.returncode == 0 else ():
+        _, _, name = item.split('\t', 2)
+        relative = PurePosixPath(name)
+        if relative.parts and not relative.is_absolute() and '..' not in relative.parts and _product(name):
+            names.add(name)
+    return names
 
 
 def baseline(root, metadata, writes):

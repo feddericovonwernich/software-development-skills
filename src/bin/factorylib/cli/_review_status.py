@@ -4,7 +4,7 @@ from pathlib import Path
 
 from ..core import Failure
 from ..delivery.gate import (
-    DISPUTED, REJECTING, REVIEWERS, check_dispute_bound, current_disposition, dispute_bound_reached, equivalence_key, open_disputes,
+    DISPUTED, REJECTING, REVIEWERS, check_dispute_bound, corrections, current_disposition, dispute_bound_reached, equivalence_key, open_disputes,
     latest_seats, read_disposition, rejection_route, review_status, technical_digest,
 )
 from ..delivery.assignment import REVIEW_SEATS, require_on_route
@@ -187,6 +187,26 @@ def _rejection(opened, brief, link, fields, rounds, seats, prerequisites):
         # The rereview dispatches the first rejecting role, under that role's own budget (ADR-035).
         prerequisite=prerequisites.get(min(item['role'] for item in mine))))
     return disposition, route
+
+
+def requested_changes(opened, brief, rounds, outcome):
+    """The latest review of one decision, when it bound this producer outcome: its inputs, and the verdicts that ask for a
+    change of what it reviewed (GateRound's corrections). Later producer rounds do not answer it. rounds: the decision's
+    rounds, in order."""
+    root = Path(opened['delivery_root'])
+    position = next((i for i in reversed(range(len(rounds))) if 'manifest' in rounds[i][1]), None)
+    if position is None:
+        return None, []
+    link, fields = rounds[position]
+    inputs = retained_inputs(fields, root)['inputs']
+    if not any(item['sha256'] == outcome for item in inputs.get('producers', [])):
+        return inputs, []
+    seats = {role: seat(link, item) for role, item in latest_seats(fields['assignments']).items() if role in REVIEWERS}
+    _, route = _rejection(opened, brief, link, fields, rounds[:position + 1], seats, {})
+    rejecting = [item for item in seats.values() if item['state'] == 'accepted' and item['verdict'] in REJECTING]
+    return inputs, corrections(route, [
+        dict(sha256=item['outcome_sha256'], verdict=item['verdict'],
+             disposition=(read_disposition(item['outcome']) or {}).get('disposition')) for item in rejecting])
 
 
 def admit_review(opened, brief, fields):

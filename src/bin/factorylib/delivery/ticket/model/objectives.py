@@ -3,6 +3,7 @@ from ....core import Failure, component
 from ...assignment import SAFE_STOPS, completion_requirement, implementation, incomplete
 from ...retry import attempt_settlement, partial_consumed
 from .holds import effects_unknown
+from .rework import completed_actions, exhaustion_demonstrated
 
 
 def next_step(history, steps, tests):
@@ -196,9 +197,12 @@ def admit_recovery(latest, attempts, state, decision, metadata, *, restart_step,
         if not restart_step or role != 'fixer':
             raise Failure('invalid_steps', 'Reopen the rejected checkpoint with a scoped fixer')
         updates['rejected_by'] = decision['rejected_by']
-    if repaired or decision.get('progress_from'):
+    pending = state['pending'] or {}
+    if pending.get('resolution'):
+        pass  # A preparation that names the success it follows is resumed on that route alone (ADR-049).
+    elif repaired or decision.get('progress_from'):
         updates['progress_from'] = latest['outcome_sha256']
-    elif (state['pending'] or {}).get('verified_progress'):
+    elif pending.get('verified_progress'):
         raise Failure('objective_held', 'Reconcile the interrupted progress reservation before retrying')
     if (restart_step and state['haltEquivalent'] and not {**metadata, **updates}.get('rejected_by')
             and not state['pending'] and any(
@@ -291,25 +295,6 @@ def require_integration(history, inputs):
             raise Failure('integration_required', 'Bind fresh integrated evidence, not a checkpoint result')
 
 
-def exhaustion_demonstrated(records, attempts):
-    """Whether every stall and escalation of the current retry round settled a real, matching original."""
-    start = next((i + 1 for i in reversed(range(len(records))) if records[i]['disposition'] == 'reset'), 0)
-    if start:
-        records = records[start:]
-    originals = {(a['assignment'], a['attempt']): a for a in attempts if a['disposition'] != 'PENDING'}
-    prepared = {(r['assignment'], r['attempt']): r['dispatch'] for r in records if r['disposition'] == 'prepared'}
-    for record in records:
-        kind = record['disposition']
-        if kind in ('stalled', 'upgraded', 'retained', 'strategy'):
-            key = record['assignment'], record['attempt']
-            original = originals.get(key)
-            if not original or (kind == 'stalled' and original['disposition'] == 'COMPLETE'):
-                return False
-            if kind != 'stalled' and prepared.get(key) != original['dispatch']:
-                return False
-    return True
-
-
 def check_continuation(fields, holds, attempts, *, recheck_after, current_children, rejections, current_partial):
     """Refuse a launch whose continuation no longer follows the accepted original or its current product.
 
@@ -347,7 +332,7 @@ DISPATCHES = frozenset(('repair', 'narrow', 'continue', 'replace', 'upgrade', 'r
 
 
 def objective_decision(attempts, state, *, holds, current_children, current_partial, rejection,
-                       renewable=lambda: True):
+                       renewable=lambda: True, earned=frozenset, reopened=lambda: False, retired=frozenset):
     """The next actions on one objective, whether it may block the ticket, and what a recovery binds.
 
     dispatches: whether every next action starts another producer dispatch, or asks the owner instead. Then dispatch
@@ -358,7 +343,8 @@ def objective_decision(attempts, state, *, holds, current_children, current_part
     (RetryBudget) and the ticket's holds. holds() lists the effect holds; current_children() and
     current_partial() observe whether the latest attempt's product is still in place; rejection() is
     the current review's rejection of the latest original, or None; renewable() is RetryBudget's reset_scope for the
-    objective's prerequisite.
+    objective's prerequisite; earned(), reopened() and retired() are what completed_actions and exhaustion_demonstrated
+    ask of a completed attempt and an exhausted budget (ADR-049).
     """
     latest = attempts[-1]
     disposition = latest['disposition']
@@ -415,10 +401,13 @@ def objective_decision(attempts, state, *, holds, current_children, current_part
                     decision.update(rejected_by=found, restartSteps=[s['id'] for s in latest['steps']],
                                     progress_from=latest['outcome_sha256'])
                 elif state['exhausted']:
-                    decision['canBlock'] = exhaustion_demonstrated(state['records'], attempts)
+                    decision['canBlock'] = exhaustion_demonstrated(state['records'], attempts, retired)
                     actions = ['exhausted'] if decision['canBlock'] else ['reconcile']
                 else:
                     actions = state['actions']
+        elif 'steps' not in latest and state['haltEquivalent']:
+            actions, completed = completed_actions(attempts, state, earned=earned, reopened=reopened, retired=retired)
+            decision.update(completed)
     elif (disposition == 'PARTIAL' and settlement['disposition'] == 'resolved'
           and not partial_consumed(attempts) and current_partial()):
         actions = ['continue']
@@ -426,7 +415,7 @@ def objective_decision(attempts, state, *, holds, current_children, current_part
             actions.append('repair')
         decision['progress_from'] = latest['outcome_sha256']
     elif state['exhausted']:
-        decision['canBlock'] = exhaustion_demonstrated(state['records'], attempts)
+        decision['canBlock'] = exhaustion_demonstrated(state['records'], attempts, retired)
         actions = ['exhausted'] if decision['canBlock'] else ['reconcile']
     elif disposition == 'NO_PROGRESS' and completion_requirement(latest)['kind'] == 'verify':
         # ADR-022: an observed failed run refutes the retained candidate; the objective returns to implementation.
@@ -441,8 +430,8 @@ def objective_decision(attempts, state, *, holds, current_children, current_part
             or state['exhausted'] and 'continue' in actions and not decision.get('progress_from')):
         raise Failure('objective_inconsistent', 'Recovery must allow a verified next action or a supported escalation')
     decision['dispatches'] = not repairs and set(actions) <= DISPATCHES
-    decision['resetAvailable'] = actions == ['exhausted'] and renewable()
-    if decision['resetAvailable']:
+    decision['resetAvailable'] = (actions == ['exhausted'] or decision.get('resetAvailable', False)) and renewable()
+    if decision['resetAvailable'] and actions == ['exhausted']:
         decision['resetAction'] = 'request_reset'
     elif resumed and actions not in (['reconcile'], ['settle']):
         decision['resetAction'] = 'resume_authorized'
@@ -452,5 +441,6 @@ def objective_decision(attempts, state, *, holds, current_children, current_part
 def close_objectives(objectives):
     """A closed ticket's objectives: nothing is left to do until a new round reopens it (ADR-008)."""
     return [dict(o, actions=[], canBlock=False, dispatches=False,
+                 **({'resetAvailable': False} if o.get('resetAvailable') else {}),
                  **({'verifyRetained': None} if 'verifyRetained' in o else {}))
             for o in objectives]

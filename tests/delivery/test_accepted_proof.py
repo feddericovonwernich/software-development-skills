@@ -1,0 +1,136 @@
+"""A producer whose halted budget admitted a success takes the work a review makes necessary again (ADR-049)."""
+from support.handoff import metadata
+from support.proof import CORRECTED, ProofFixture
+from support.retry import STRATEGY, UPGRADE
+
+OWNED = CORRECTED + '# owned cleanup\n'
+SPENT = ('strategiesUsed', 'upgradesUsed', 'roundStalls')
+
+
+class AcceptedProofTest(ProofFixture):
+    def answers(self):
+        found = self.objective()
+        return found['actions'], found['resetAvailable'], bool(self.budget().get('resolvedProgress'))
+
+    def pending(self):
+        """The decisions whose latest review is not approved."""
+        return [(r['gate'], r['scope']) for r in self.factory('objective', 'inspect', self.record)['reviews']]
+
+    def test_changed_tests_are_proved_again_on_the_same_budget(self):
+        self.halted_then_proved()
+        self.decide()
+        self.assertEqual(self.answers(), (['review'], False, False))
+        self.write_tests(3, OWNED)
+        self.assertEqual(self.answers(), (['repair'], False, True))
+        before = self.budget()
+        # The proof of the tests as they were still proves nothing about the corrected ones.
+        self.decide(proof=self.proved, violation='invalid_gate')
+        # An identity that another round registered could settle the attempt: it is refused.
+        path = self.next_round()
+        self.prepare('proof', 3, path=path, assignment='tests-3', violation='assignment_reused')
+        path, prepared = self.prepare('proof', 5, path=path)
+        self.assertEqual(metadata(path)['assignments'][0]['prerequisite'], 'proof')
+        after = self.budget()
+        self.assertEqual(after['pending']['resolution'], before['resolvedAttempt'])
+        self.prepare('proof', 6, path=path, role='author', violation='retry_held')
+        self.finish(path, prepared, 'proof-5', 5)
+        self.record_retry(5, 'resolved', '--actual-model', UPGRADE)
+        self.assertEqual({key: self.budget()[key] for key in SPENT}, {key: before[key] for key in SPENT})
+        # One success, one dispatch: the next one needs another review that asks for a change, and the change.
+        self.prepare('proof', 6, violation='retry_halted')
+        # Both verdicts are still required.
+        self.decide()
+        self.assertEqual(self.pending(), [('tests', 'ticket')])
+        self.write_tests(4, OWNED + '# one more case\n')
+        self.work('proof', 6)
+        self.record_retry(6, 'resolved', '--actual-model', UPGRADE)
+        self.decide('APPROVED')
+        self.assertEqual((self.pending(), self.answers()), ([], (['review'], False, False)))
+
+    def test_a_stall_after_the_success_goes_to_the_owner(self):
+        self.halted_then_proved()
+        self.decide()
+        self.write_tests(3, OWNED)
+        self.work('proof', 5, stalled=True)
+        self.record_retry(5, 'stalled', '--actual-model', UPGRADE)
+        found = self.objective()
+        self.assertEqual((found['actions'], found['canBlock'], found['resetAction']), (['exhausted'], True, 'request_reset'))
+        self.prepare('proof', 6, violation='retry_halted')
+
+    def test_unchanged_tests_admit_nothing(self):
+        self.halted_then_proved()
+        self.decide()
+        path = self.next_round()
+        self.prepare('proof', 5, path=path, violation='retry_halted')
+        # The coordinator opened more work on the decision, and the budget has nothing left: the owner can renew it.
+        self.assertEqual(self.answers(), (['review'], True, False))
+        self.work('tests', 3, files={'README.md': 'Counting runs\n', 'copy.py': CORRECTED}, handed_in=['test_counts.py'])
+        self.prepare('proof', 5, violation='retry_halted')
+        # Half an edit is no correction, and neither is one that was taken back.
+        self.work('tests', 4, tests=OWNED, stalled=True)
+        self.prepare('proof', 5, violation='retry_halted')
+        self.work('tests', 5, tests=CORRECTED)
+        self.prepare('proof', 5, violation='retry_halted')
+
+    def test_a_dispute_asks_for_no_work(self):
+        self.halted_then_proved()
+        self.dispose(self.decide(), 'disputed_scope')
+        self.write_tests(3, OWNED)
+        self.prepare('proof', 5, violation='retry_halted')
+
+    def test_a_preparation_lapses_when_the_correction_is_taken_back(self):
+        self.halted_then_proved()
+        self.dispose(self.decide(), 'artifact_defect')
+        self.write_tests(3, OWNED)
+        path = self.next_round()
+        ledger = path.read_bytes()
+        _, prepared = self.prepare('proof', 5, path=path)
+        registered = path.read_bytes()
+        # Interrupted before it registered: the replay asks the same question again.
+        path.write_bytes(ledger)
+        self.assertEqual(self.objective()['actions'], ['continue', 'hold'])
+        self.tests.write_text(CORRECTED)
+        self.prepare('proof', 5, path=path, violation='dispatch_stale')
+        path.write_bytes(registered)
+        self.factory('dispatch', 'reserve', prepared['dispatch'], '--digest', prepared['sha256'], status=1,
+                     violation='dispatch_stale')
+        self.retire(prepared, 5)
+        self.assertEqual(self.answers(), (['review'], True, False))
+        self.tests.write_text(OWNED)
+        self.prepare('proof', 6, violation='retry_halted')
+
+    def test_the_author_corrects_its_own_rejected_tests(self):
+        for attempt in (1, 2):
+            self.work('proof', attempt, stalled=True)
+            self.record_retry(attempt, 'stalled')
+        self.record_retry(3, 'strategy', *STRATEGY)
+        self.work('proof', 3, tests=CORRECTED)
+        self.record_retry(3, 'resolved')
+        # A worker that proves them and hands in the file it ran does not become a second author.
+        self.work('tests', 1, handed_in=['test_counts.py'])
+        self.decide()
+        self.assertEqual(self.answers(), (['repair'], False, True))
+        self.work('proof', 4, tests=OWNED)
+        self.record_retry(4, 'resolved')
+        self.assertEqual(self.answers(), (['review'], False, False))
+
+    def test_a_patch_ties_an_added_test_file_to_the_correction(self):
+        self.halted_then_proved()
+        self.decide(patch=True)
+        self.work('tests', 3, files={'notes.md': 'Counting runs\n'})
+        self.prepare('proof', 5, violation='retry_halted')
+        # The writer hands in the file it added, and the patch of all its tests.
+        path, prepared = self.prepare('tests', 4)
+        (self.root / 'test_more.py').write_text(OWNED)
+        self.finish(path, prepared, 'tests-4', 4, handed_in=[self.patch('test_counts.py', 'test_more.py')])
+        self.assertEqual(self.answers(), (['repair'], False, True))
+        self.work('proof', 5)
+
+    def test_a_correction_handed_in_as_evidence_counts(self):
+        self.halted_then_proved()
+        self.decide()
+        self.work('tests', 3, tests=OWNED, handed_in=['test_counts.py'])
+        self.assertEqual(self.answers(), (['repair'], False, True))
+        # A decision that left the route is not worked on, and its objective holds nothing.
+        self.factory('run', 'route', self.record, '--mode', 'full', '--staged', '--reason', 'Two boundaries')
+        self.assertEqual(self.answers(), (['review'], False, False))
