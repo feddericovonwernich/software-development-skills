@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Date
 
@@ -87,10 +87,10 @@ So going back to an older text does not bring its confirmation back. A damaged l
 
 **A factory delivery does no work until it is pinned to a confirmed text.** `run init` already pins the ticket's requirements in the brief. For a factory's ticket the brief now also names the source intake, and `run init` asks Intake about it in the planning checkout. When the answer is `confirmed`, it writes that text as a file of the delivery, named by its digest, and then the brief with the file and the digest. That pin is the one record of what the ticket was built from.
 
-- **Without a confirmation the brief says that the intake is pending,** and `round create` refuses every round. All production and every review hang from a round, so nothing is built. The command says what the coordinator has to do; the ticket owner asks it with `question create`, and once the owner has confirmed, `run pin-intake RECORD` pins the text.
+- **Without a confirmation the brief says that the intake is pending,** and `round create`, `decision record` and the ticket's move to `In Progress` are refused. All production and every review hang from a round, so nothing is built. Questions, inspection and blocking go on working. The command says what the coordinator has to do; the ticket owner asks it with `question create`, and once the owner has confirmed, `run pin-intake RECORD` pins the text and reads the ticket's requirements afresh, because no round rests on them yet. Only the active ticket owner pins, and not after its handoff.
 - **A "no" of the owner ends the ticket like any other missing decision:** the ticket owner blocks it with `block-ticket --decision`, as for every blocker before the start. The brief exists, so the handoff, a later replacement and the recovery of a lost session work as they do today.
-- **Every new delivery needs the pin,** whoever starts it: a first launch, a ticket started over, an orphan's successor, or `run init` by hand. A replacement keeps the pin of its brief and asks nothing.
-- **A pin is never changed.** A text file without a pin, left by an interruption, means nothing, and a repeat may pin a newer confirmed text.
+- **Every new delivery needs the pin,** whoever starts it: a first launch, a ticket started over, an orphan's successor, or `run init` by hand. A replacement keeps the pin of its brief and asks nothing; when that brief is still pending, the replacement pins once it has taken over.
+- **A pin is never changed.** A brief says in so many words whether its intake is pending or pinned, and one from before says neither. A text file without a pin, left by an interruption, means nothing, and a repeat may pin a newer confirmed text.
 - **It is the intake that the dispatch names,** by its ID. A ticket whose link now leads to another intake is refused, also when that one is confirmed: the owner allowed this start, and not another. The next step is to put the link back; another intake is another ticket. Only a dispatch from a release that named no intake takes the one the ticket links to.
 - **The dispatch no longer names a digest,** only that ID. An intake that the owner corrects between the preparation and the pin therefore strands nothing: the ticket starts from the text in force at that moment. The dispatch's own words may be older; the pinned text is what counts.
 
@@ -99,7 +99,7 @@ So going back to an older text does not bring its confirmation back. A damaged l
 `intake validate` reports the answer for the note as it is, and no other command, skill or tool reads the ledger. The consumers compose that answer with facts they own:
 
 - **Starting a ticket.** `permission check next-ticket SLUG --ticket ID`, and so `prepare-ticket`, say `allowed` only when the permission allows it **and** the ticket's intake in the planning checkout is `confirmed`. Otherwise the answer is `ask`, and `next` names the intake and the command that makes its form. The first reservation asks again and compares the ID with the dispatch, so that no lane is launched in vain, and the pin asks last. This replaces ADR-045's rule about the planning base.
-- **An orphan's successor** needs no permission to start, as today, because the owner decided to adopt it. Its intake must be confirmed like that of any other new delivery. The adoption pins the ticket's note and the project's by their bytes, as today, but names the intake only by its ID. Which text of it counts is Intake's answer, so a corrected intake, or the line that records its confirmation, no longer makes the adoption stale. An adoption from before pinned the bytes of the note. It is read as naming the intake of that version, which Git holds, so it takes a corrected text too. That gives it nothing: the successor needs the owner's confirmation of the text, which is more than the adoption ever asked.
+- **An orphan's successor** needs no permission to start, as today, because the owner decided to adopt it. Its intake must be confirmed like that of any other new delivery. The adoption pins the ticket's note and the project's by their bytes, as today, but names the intake only by its ID. Which text of it counts is Intake's answer, so a corrected intake, or the line that records its confirmation, no longer makes the adoption stale. An adoption from before pinned the bytes of the note. It also pinned those of the ticket's note, and while these are unchanged, so is the link to the intake. So the intake's own bytes no longer count, and the successor takes a corrected text too. That gives it nothing: it needs the owner's confirmation of the text, which is more than the adoption ever asked.
 - **A ticket's own grant** of `next-ticket` holds for the intake its form named, by ID. A grant from before this record also named a digest, and keeps to it. A grant holds only while everything it names is still so.
 - **Merging a planning pull request.** Every intake that the pull request adds or changes, and that says `Confirmed` at its head, must be `confirmed` as it stands there. Commits in between are not judged: the base keeps only the last one. An intake that goes back to Draft needs nothing, because no ticket starts from it. One that the pull request does not touch is not its concern. Removing a note stays the owner's.
 - **Merging a ticket's branch.** The text its brief pins must be the one in force. When the owner has confirmed another one or withdrawn it since, the delivery does not cover what they want now, and they decide on GitHub.
@@ -144,7 +144,7 @@ The factory writes the acceptance criteria of a ticket from the intake, and the 
 
 ## Decision ownership
 
-Question: has the owner confirmed exactly this text of this intake? Evidence: the ledger, and the note's bytes at the place the effect reads them (checkout or commit), or the text a brief pins. Policy owner: Intake (`planning/model/intake.py`).
+Question: has the owner confirmed exactly this text of this intake? Evidence: the ledger, and the note's bytes at the place the effect reads them (checkout or commit), or the text a brief pins. Policy owner: Intake (`planning/model/confirmation.py`).
 
 | Consumer | Before | After |
 |---|---|---|
