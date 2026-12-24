@@ -22,7 +22,7 @@ from support.handoff import metadata
 from support.review import ReviewFixture
 
 sys.path.insert(0, str(FACTORY.parent))
-from factorylib.delivery.gate import change_requested, rejection_route
+from factorylib.delivery.gate import corrections, rejection_route
 
 
 class FindingDispositionDecisionTest(ReviewFixture):
@@ -95,8 +95,9 @@ class FindingDispositionDecisionTest(ReviewFixture):
                 ('artifact_defect', 'correct', False), ('incomplete_binding', 'rebind', False),
                 ('missing_publication', 'reconcile', False), ('external_hold', 'ask', False)):
             route = rejection_route(disposition, facts)
-            self.assertEqual((route['action'], route['disputed'], change_requested(route)),
-                             (action, disputed, disposition == 'artifact_defect'))
+            asked = corrections(route, [dict(sha256='v', verdict='REQUEST_CHANGES', disposition=disposition)])
+            self.assertEqual((route['action'], route['disputed'], bool(asked)),
+                             (action, disputed, disposition in (None, 'artifact_defect')))
         self.assertEqual(rejection_route('external_hold', dict(facts, question={'path': 'q'}))['action'], 'hold')
         for disposition in (None, 'disputed_timing'):
             self.assertEqual(rejection_route(disposition, dict(facts, disputes=1))['action'], 'adjudicate')

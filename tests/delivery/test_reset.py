@@ -164,3 +164,28 @@ class ArchitectResetTest(ResetFixture):
         self.resume()
         self.stall(5)
         self.assertEqual(self.objective()['retry']['totalStalls'], 4)
+
+
+class CompletedResetTest(ResetFixture):
+    """ADR-049: the owner can renew a completed author whose budget is spent, once its decision has more work for it."""
+    mode, gate = 'full', 'architecture'
+    capability = ('retained', '--model', UPGRADE, *upgrade_reason('architecture'))
+    works, handoff = True, False
+
+    def test_the_owner_renews_a_completed_author_that_nothing_admits(self):
+        self.assertFalse(self.objective()['resetAvailable'])
+        self.round_file = self.new_round(2)
+        state = self.objective()
+        self.assertEqual((state['attempts'][-1]['disposition'], state['actions'], state['resetAvailable']),
+                         ('COMPLETE', ['review'], True))
+        self.delivery('dispatch', 'prepare', self.round_file, 'author', '--prerequisite', 'counts', '--assignment',
+                      'count-5', '--attempt', '5', '--body', self.body, status=1, violation='retry_halted')
+        self.hand_off()
+        self.request()
+        self.answer()
+        self.cli(*self.apply)
+        renewed = self.objective()
+        self.assertEqual((renewed['resetAvailable'], renewed['retry']['round'], renewed['retry']['totalStalls']), (False, 2, 3))
+        self.resume(3)
+        self.stall(5)
+        self.assertEqual(self.objective()['retry']['totalStalls'], 4)

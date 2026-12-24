@@ -34,7 +34,7 @@ Nothing else about the reset changes. It requires the accepted `BLOCKED` handoff
 
 - When a producer objective is `exhausted` and the ticket's `BLOCKED` handoff is accepted, the owner can renew it on the same pin, with its approved decisions and retained work, unless a review lane shares its prerequisite.
 - Three dead ends that predate this decision remain, each for a change of its own:
-  - The last strategy completes and its review asks for a correction. The objective answers `review`, not `exhausted`, while dispatch admission refuses the fixer.
+  - The last strategy completes and its review asks for a correction. The objective answers `review`, not `exhausted`, while dispatch admission refuses the fixer. ([ADR-049](ADR-049-a-producer-whose-last-attempt-succeeded-takes-the-work-its-review-asks-for.md) closes this one.)
   - Two decisions share a budget and both contributed stalls. The stalled objective's own attempts do not demonstrate the exhaustion, so it answers `reconcile` and offers no reset.
   - An exhausted, interrupted fixer of a renewed decision leaves a producer round as that decision's latest. A later objective then waits on no review, offers its own retry actions, which admission refuses, and holds the ticket.
 - An interrupted strategy stays spent. An outage at that point costs the owner one form.

@@ -62,7 +62,7 @@ GateRound owns the rules in `delivery/gate/model/dispositions.py`:
   | `missing_publication` | `reconcile` |
   | `external_hold` | `ask`, or `hold` when a question is recorded (the owner, can block with `--decision`) |
 
-  It returns `disputed` and `disposition`, so another rule can ask whether the current rejection is disputed. `change_requested(route)` says whether it asks the artifact to change.
+  It returns `disputed` and `disposition`, so another rule can ask whether the current rejection is disputed. `corrections(route, rejections)` names the verdicts that ask the artifact to change ([ADR-049](ADR-049-a-producer-whose-last-attempt-succeeded-takes-the-work-its-review-asks-for.md)).
 - The equivalence key is (gate, scope, technical digest, binding). The binding digest does not include the round. `dispute_count` counts the disputes on a key. When an earlier dispute exists on the key, a rejection that is untriaged or disputed again routes to `adjudicate`, for the human owner, and can block. A changed technical digest starts a new key. `check_dispute_bound` refuses another reviewer on that key with `dispute_bound`, at `dispatch prepare`, at `dispatch reserve` and in `review resolve`, which holds with `cause: dispute_bound`.
 
 `review_status` (ADR-016) asks `rejection_route` for a round with a rejecting seat.

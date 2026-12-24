@@ -173,6 +173,15 @@ def review_resolution(state, accepted):
     return None
 
 
+def check_resolution(state, accepted):
+    """Refuse a pending preparation whose named resolution no longer admits it: the work it was prepared for is not
+    required any more (ADR-049). accepted is what review_resolution reads."""
+    named = (state["pending"] or {}).get("resolution")
+    if named and (named["assignment"], named["attempt"], named["dispatch"]) not in accepted:
+        raise Failure("dispatch_stale", "The work this dispatch was prepared for is no longer required; settle it as "
+                                        "never launched and record its attempt")
+
+
 def _follows(named, resolved):
     """Whether a preparation's named resolution is exactly the budget's resolved attempt, field for field."""
     return (resolved is not None and isinstance(named, dict) and set(named) == set(resolved)
@@ -281,7 +290,8 @@ def admit_dispatch(prerequisite, records, state, assignment, attempt, dispatch, 
         raise Failure("retry_halted", "Attempt already recorded")
     elif state["haltEquivalent"]:
         if not (preparing and (progress is True or resolution)):
-            raise Failure("retry_halted", "Prerequisite halted; reserve another strategy or verify progress")
+            raise Failure("retry_halted", "Prerequisite halted; reserve another strategy or verify progress. Where "
+                                          "objective inspect reports resetAvailable, the owner can renew the budget")
         if progress is not True:
             check_new_identity(registered, "Prepare verified progress for a new assignment or attempt")
         verified_progress = True

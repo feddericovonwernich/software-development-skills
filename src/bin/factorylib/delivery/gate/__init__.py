@@ -18,7 +18,7 @@ from .model import (
     check_successor, check_unregistered, code_boundaries, contextual_route, current_target, evidence_start,
     executable, expected_reservation, fingerprint, first_route, frozen_keys, gate_folder, gate_sequence,
     held_prerequisites, historical_inputs, is_digest, latest_seats, link_producers, manifest_shape_valid,
-    matches_baseline, owner_approved, path_mode, posix_path, production_prefix, proof_findings, proof_outputs,
+    matches_baseline, predecessor_field, owner_approved, path_mode, posix_path, production_prefix, proof_findings, proof_outputs,
     proven_evidence, record_decision,
     renewal_boundary, renewal_findings, renewal_start, renewed, require_superseded, review_preflight, review_seats,
     round_approval, round_matches, round_pinned, round_shape_valid, route_change, safe_relative, sequence_prefix,
@@ -33,7 +33,7 @@ from .records import disposition_path, read_disposition, render_disposition
 from .model import CAUSES, contextual_recommendation, impossible_contextual, ledger_facts
 from .model import SEAT_STATES, obligations_footer, review_obligations, review_status
 from .model import (
-    DISPOSITIONS, DISPUTED, DISPUTE_BOUND, REJECTING, change_requested, check_disposition, check_dispute_bound,
+    DISPOSITIONS, DISPUTED, DISPUTE_BOUND, REJECTING, check_disposition, check_dispute_bound, corrections,
     current_disposition, dispute_bound_reached, dispute_count, equivalence_key, open_disputes, prior_disputes,
     rejection_route,
 )

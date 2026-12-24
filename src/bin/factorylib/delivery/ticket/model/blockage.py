@@ -121,6 +121,9 @@ def check_blockable(objectives, holds, reviews, decision=None, *, closure=False,
     if effects_unknown(holds):
         return  # ADR-005: a safe stop; the hold itself records why.
     listed = reviews()
+    # Work a review made necessary again is offered, not owed by this objective: another worker of the decision may take
+    # it, or it may wait on a decision that is being corrected. The review and the other objectives decide (ADR-049).
+    objectives = [o for o in objectives if not o.get('resolvedProgress')]
     rows = blockage_rows(objectives, listed, closure=closure, route=route(listed))
     held = [row for row in rows if not row['canBlock']]
     if held:

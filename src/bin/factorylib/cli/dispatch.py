@@ -8,6 +8,7 @@ from . import _lanes, execution
 from .._layout import layout
 from ._publication import receipt_bytes, receipt_path, verify_receipt
 from .._records import publish, render
+from ._rework import earned
 from .retry import dispatch_slot
 from .ticket import check_planning
 from ..core import Failure, component, resource
@@ -196,8 +197,7 @@ def prepare(args):
         with dispatch_slot(Path(opened['delivery_root']), args.prerequisite, args.assignment, args.attempt,
                            target['dispatch'], lane_seat(fields['gate'], args.role),
                            progress=bool(metadata.get('progress_from')), continuation=continuing,
-                           review=(opened, (fields['gate'], fields['scope'], args.role))
-                           if args.role in _REVIEWERS else None) as model:
+                           earned=earned(opened, brief, fields, args.role, args.prerequisite)) as model:
             if model:
                 metadata['model'] = model
             digest = publish_or_recover(Path(target['dispatch']), render(metadata, body))
@@ -412,7 +412,8 @@ def inspect(args):
             from ._review_continuation import continues
             continuing = continues(opened, brief, dict(fields, dispatch=str(path)))
         with dispatch_slot(root, fields.get('prerequisite'), fields['assignment'], attempt,
-                           str(path), lane_seat(gate, role), preparing=False, continuation=continuing) as model:
+                           str(path), lane_seat(gate, role), preparing=False, continuation=continuing,
+                           earned=earned(opened, brief, fields, role, fields.get('prerequisite')) if args.reserve else None) as model:
             outcome = Path(paths['outcome'])
             if (fields.get('model') != model or _claim(fields) or outcome.exists() or outcome.is_symlink()
                     or receipt_path(outcome).exists() or receipt_path(outcome).is_symlink()

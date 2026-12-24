@@ -117,7 +117,8 @@ def rejection_route(disposition, facts):
     if disposition is None or disputed:
         if facts['disputes'] >= DISPUTE_BOUND:
             return route('adjudicate', 'owner', 'The same artifact and binding were rejected again after a dispute. '
-                         'The owner adjudicates; block with the decision. Do not request another review.',
+                         'The owner adjudicates; block with the decision. Do not request another review '
+                         'of this binding; bind the owner\'s answer in a new round.',
                          ['assignment', 'block-ticket', record, '--decision', 'DECISION'], can_block=True)
     if disposition is None:
         return route('triage', 'coordinator', f"Record the disposition of the rejecting verdict of {', '.join(roles)} "
@@ -155,6 +156,16 @@ def rejection_route(disposition, facts):
                  can_block=True)
 
 
-def change_requested(route):
-    """Whether the current rejection asks the artifact to change (a genuine defect), not a dispute or a hold."""
-    return bool(route) and route.get('disposition') == 'artifact_defect'
+def corrections(route, rejections):
+    """The verdicts of a review that ask for the artifact to change, by digest: what authorizes its author or fixer to
+    work on it again (ADR-049).
+
+    route is the review's rejection_route, or None without a rejection; rejections are its current rejecting verdicts,
+    [{sha256, verdict, disposition}]. A defect the coordinator confirmed asks for one, and so does a REQUEST_CHANGES
+    nobody disposed of yet: the verdict stands until then. A dispute, an incomplete binding, a missing publication and a
+    hold do not, and nothing does while the owner must adjudicate a repeated dispute.
+    """
+    if not route or route['action'] == 'adjudicate':
+        return []
+    return [item['sha256'] for item in rejections if item['disposition'] == 'artifact_defect'
+            or item['disposition'] is None and item['verdict'] == 'REQUEST_CHANGES']

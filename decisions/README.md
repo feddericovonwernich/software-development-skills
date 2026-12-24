@@ -52,3 +52,4 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-046](ADR-046-the-owner-confirms-an-intake-once-and-the-factory-keeps-the-exact-text.md): The owner confirms an intake once, on a form, and the factory keeps the exact text they confirmed
 - [ADR-047](ADR-047-a-project-enters-its-container-with-one-command-and-a-ticket-brought-there-can-start-over.md): A project enters its container with one command, and a ticket brought there can start over
 - [ADR-048](ADR-048-the-owner-can-renew-any-exhausted-producer-objective.md): The owner can renew any exhausted producer objective
+- [ADR-049](ADR-049-a-producer-whose-last-attempt-succeeded-takes-the-work-its-review-asks-for.md): A producer whose last attempt succeeded takes the work its review asks for
