@@ -59,9 +59,9 @@ def _texts(root, slug, identifiers):
 
 
 def _asks(events, data, key):
-    harness = data['harness']
-    return confirmation_asks(form_text(events, data['intakes']), data['slug'], key, plain=harness == PLAIN,
-                             limit=LIMITS.get(harness, FORM_LIMIT), changes=changed_lines(events, data['intakes']))
+    harness, changes = data['harness'], changed_lines(events, data['intakes'])
+    return confirmation_asks(form_text(data['intakes'], changes), data['slug'], key, plain=harness == PLAIN,
+                             limit=LIMITS.get(harness, FORM_LIMIT), changes=changes)
 
 
 def _session(root, owner):

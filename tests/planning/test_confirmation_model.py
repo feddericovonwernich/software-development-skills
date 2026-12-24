@@ -261,47 +261,62 @@ class PagesTest(unittest.TestCase):
             self.assertEqual(joined, line)
             self.assertTrue(all(page.endswith(rules.CUT) for page in pages[:-1]) and all(page.startswith(rules.RESUMED) for page in pages[1:]))
 
+    def forms(self, before, now, *, limit=16000, plain=False):
+        events = [rules.confirmation_event(dict(run='r', intakes=[
+            dict(id=name, title='T', text=text) for name, text in before.items()]), 1, 'k', [APPROVAL])] if before else []
+        intakes = [dict(id=name, title='T', text=text) for name, text in now.items()]
+        changes = rules.changed_lines(events, intakes)
+        return rules.confirmation_asks(rules.form_text(intakes, changes), 'demo', 'a' * 64, plain=plain, limit=limit, changes=changes)
+
+    def above(self, before, now, **options):
+        """What stands between the whole text and the question, on each page."""
+        return [ask['html'].partition('</pre>')[2].partition('<fieldset>')[0] for ask in self.forms(before, now, **options)]
+
     def test_the_changed_lines_come_first_and_the_text_is_always_whole(self):
-        events = [rules.confirmation_event(dict(run='r', intakes=[dict(id='A', title='T', text='One\nTwo\n')]), 1, 'k', [APPROVAL])]
-        shown = rules.form_text(events, [dict(id='A', title='T', text='One\nThree\n'), dict(id='B', title='U', text='New\n')])
-        self.assertIn('Removed: Two\nAdded: Three\n\nThe whole text now:\n\nOne\nThree', shown)
-        self.assertIn('B: U\n\nNew', shown)
-        self.assertTrue(shown.endswith(rules.LEFT_OUT))
-        self.assertNotIn('Changed since', rules.form_text(events, [dict(id='A', title='T', text='One\nTwo\n')]))
+        # On Claude Code this is all, so its page does not say a change twice, nor anything about empty lines.
+        shown, = self.forms({'A': 'One\nTwo\n'}, {'A': 'One\nThree\n\n', 'B': 'New\n'}, plain=True, limit=1900)
+        self.assertEqual(shown['questions'][0]['question'].split('\n\n', 1)[1], (
+            'A: T\n\nChanged since the text you confirmed before:\nRemoved: Two\nAdded: Three\n\nThe whole text now:\n\nOne\nThree\n\n'
+            f'B: T\n\nNew\n\n{rules.LEFT_OUT}\n\n{rules.QUESTION}'))
+        same, = self.forms({'A': 'One\nTwo\n'}, {'A': 'One\nTwo\n'})
+        self.assertNotIn('hanged since', same['html'])
 
-    def test_an_omp_form_repeats_the_change_right_above_the_choices(self):
-        def forms(before, now, *, limit=16000, plain=False):
-            events = [rules.confirmation_event(dict(run='r', intakes=[
-                dict(id=name, title='T', text=text) for name, text in before.items()]), 1, 'k', [APPROVAL])] if before else []
-            intakes = [dict(id=name, title='T', text=text) for name, text in now.items()]
-            return rules.confirmation_asks(rules.form_text(events, intakes), 'demo', 'a' * 64, plain=plain, limit=limit,
-                                           changes=rules.changed_lines(events, intakes))
+    def test_an_omp_form_says_right_above_the_choices_what_changed_and_where(self):
+        scope = 'Evidence:\n- Non-goals:\n  - Sync\n\nAtoms:\n- List\n'
+        self.assertEqual(self.above({'A': scope}, {'A': scope.replace('- List', '- <b>'), 'B': 'New\n'}), [
+            '<pre>A changed since you confirmed it, under Atoms:\nRemoved: - List\nAdded: - &lt;b&gt;</pre>'])
+        self.assertEqual(self.above({'A': scope}, {'A': 'Evidence:\n- Non-goals:\n\nAtoms:\n- List\n- Sync\n'}), [
+            '<pre>A changed since you confirmed it, under Non-goals:\nRemoved: - Sync\nA changed since you confirmed it, under Atoms:\n'
+            'Added: - Sync</pre>'])
+        self.assertIn('under Non-goals:\nAdded: - Export<', *self.above({'A': scope}, {'A': scope.replace('Sync', 'Sync\n  - Export')}))
+        self.assertEqual(self.above({'A': 'One\nTwo\n'}, {'A': 'One\n\nTwo\n'}), ['<pre>A changed since you confirmed it:\nAdded: (empty line)</pre>'])
+        both, = self.above({'A': 'One\n', 'B': 'Two\n'}, {'A': '1\n', 'B': 'Two\nThree\n'})
+        self.assertIn('Added: 1\nB changed since you confirmed it:\nAdded: Three', both)
+        for first in ({}, {'A': 'One\n'}):
+            self.assertEqual(self.above(first, {'A': 'One\n', 'B': 'New\n'}), [''])
 
-        def above(ask):
-            """What stands between the whole text and the question."""
-            return ask['html'].partition('</pre>')[2].partition('<fieldset>')[0]
+    def test_a_change_that_does_not_fit_there_is_counted_whole(self):
+        five = ''.join(f'{number}\n' for number in range(5))
+        self.assertEqual(self.above({'A': 'x\n'}, {'A': five + '\nx\n'}), [
+            '<pre>A changed since you confirmed it. Lines removed: 0, added: 6, empty lines included. They are above, before the whole text: scroll '
+            'up to read them.</pre>'])
+        self.assertEqual(self.above({'A': 'x\n'}, {'A': five + 'x\n'})[0].count('Added: '), 5)
+        for wide in ('word ' * 80, '中' * 200, 'x' * 400, 'a\t' * 110, ('y' * 71 + ' ') * 5):
+            self.assertIn('Lines removed: 1, added: 1,', *self.above({'A': 'x\n'}, {'A': wide.strip() + '\n'}))
+        for before, now in (('P:\n  - a\n  - b\n', 'P:\n    - a\n    - b\n'), ('P:\n- a\n- b\n', 'P:\n- b\n- a\n')):
+            self.assertIn('Some were only moved or indented.', *self.above({'A': before}, {'A': now}))
+        many = [f'{"LONG" * 6}-R-00{number}' for number in range(4)]
+        counted, = self.above(dict.fromkeys(many, 'One\nTwo\n'), dict.fromkeys(many, 'One\n\nTwo\n'))
+        self.assertIn('4 of these intakes changed since you confirmed them. Lines removed: 0, added: 4,', counted)
+        self.assertLessEqual(rules._rows(counted), rules.NOTICE_ROWS)
 
-        short, = forms({'A': 'One\nTwo\n'}, {'A': 'One\n<b>\n', 'B': 'New\n'})
-        self.assertEqual(above(short), '<pre>A changed since the text you confirmed before:\nRemoved: Two\nAdded: &lt;b&gt;</pre>')
-        self.assertIn('Removed: Two\nAdded: &lt;b&gt;\n\nThe whole text now:', short['html'].partition('</pre>')[0])
-        for first in (forms({}, {'A': 'One\n'}), forms({'A': 'One\n'}, {'A': 'One\n', 'B': 'New\n'})):
-            self.assertEqual(above(*first), '')
-        both, = forms({'A': 'One\n', 'B': 'Two\n'}, {'A': '1\n', 'B': 'Two\n\nThree\n'})
-        self.assertEqual(above(both).count('changed since'), 2)
-        blank, = forms({'A': 'One\nTwo\n'}, {'A': 'One\n\nTwo\n'})
-        self.assertIn('Only empty lines', above(blank))
-        # Too long for the space: how many, and where. One long line is as much as many short ones.
-        long, = forms({'A': 'x\n'}, {'A': 'y\n' * 5})
-        self.assertEqual(above(long), '<pre>A changed since the text you confirmed before. Lines removed: 1, added: 5. They are above: scroll up to '
-                                      'read them.</pre>')
-        self.assertIn('Lines removed: 1, added: 1.', above(*forms({'A': 'x\n'}, {'A': 'word ' * 90 + '\n'})))
-        self.assertIn('4 intakes changed', above(*forms(dict.fromkeys('ABCD', 'x\n'), dict.fromkeys('ABCD', 'y\n'))))
-        for page in (pages := forms({'A': 'x\n'}, {'A': 'y\n' * 900}, limit=1000)):
-            self.assertIn('They are above or on an earlier page', above(page))
-        self.assertGreater(len(pages), 2)
-        # Claude Code shows the change and the choices together already, and its page has no room to say it twice.
-        plain, = forms({'A': 'One\nTwo\n'}, {'A': 'One\nThree\n'}, plain=True, limit=1900)
-        self.assertEqual(plain['questions'][0]['question'].count('Added: Three'), 1)
+    def test_a_notice_on_several_pages_does_not_say_which_one_holds_the_change(self):
+        for before, now in (({'A': 'x\n'}, {'A': 'y\n' * 900}), ({'B': 'x\n' * 9}, {'A': 'new\n' * 240, 'B': 'y\n' * 9})):
+            pages = self.above(before, now, limit=1000)
+            self.assertGreater(len(pages), 1)
+            for page in pages:
+                self.assertIn(f'before the whole text of each intake, on one or more of these {len(pages)} pages.', page)
+                self.assertNotIn('above', page)
 
     def test_a_request_takes_what_fits_and_names_the_rest(self):
         rows = [dict(id=name, text='x' * size) for name, size in (('A', 90), ('B', 5), ('C', 10), ('D', 1))]

@@ -7,7 +7,6 @@ import difflib
 import hashlib
 from html import escape
 import re
-import textwrap
 
 from ...core import Failure
 from .bodies import section_start
@@ -208,27 +207,45 @@ def fitting(intakes, limit):
     return shown, [row['id'] for row in intakes[len(shown):]]
 
 
-REMOVED, ADDED = 'Removed: ', 'Added: '
+def _depth(line):
+    return -1 if _label(line) is not None else len(line) - len(line.lstrip())
+
+
+def _place(lines, number):
+    """What the line stands under: the nearest line above that starts a section or is indented less, without its mark."""
+    depth = _depth(lines[number])
+    above = next((line for line in reversed(lines[:number]) if line.strip() and _depth(line) < depth), '')
+    return re.sub(r'^\s*(?:#{1,6} +|[-*+] +|\d+[.)] +)?', '', above).rstrip(':')
 
 
 def changed_lines(events, intakes):
-    """The lines removed and added since the text the owner confirmed last, by the ID of each intake that has another text now."""
+    """By the ID of each intake with another text than the owner confirmed last: every line removed or added, as (sign, place, line)."""
     changes = {}
     for row in intakes:
         before = last_confirmed(events, row['id'])
-        if before is not None and before != row['text']:
-            changes[row['id']] = [(REMOVED if line[0] == '-' else ADDED) + line[2:].strip() for line in difflib.ndiff(
-                before.split('\n'), row['text'].split('\n')) if line[:2] in ('- ', '+ ') and line[2:].strip()] or ['Only empty lines']
+        if before is None or before == row['text']:
+            continue
+        sides = {'-': before.split('\n'), '+': row['text'].split('\n')}
+        at, changes[row['id']] = dict.fromkeys(sides, 0), []
+        for line in difflib.ndiff(*sides.values()):
+            if line[0] in sides:
+                changes[row['id']].append((line[0], _place(sides[line[0]], at[line[0]]), line[2:]))
+            for sign in sides:
+                at[sign] += line[0] in (sign, ' ')
     return changes
 
 
-def form_text(events, intakes):
+_KINDS = {'-': 'Removed: ', '+': 'Added: '}
+
+
+def form_text(intakes, changes):
     """What the owner reads: each intake whole, after the lines that changed since the text they confirmed last."""
-    parts, changes = [], changed_lines(events, intakes)
+    parts = []
     for row in intakes:
         parts.append(f"{row['id']}: {row['title']}")
         if row['id'] in changes:
-            parts.append('\n'.join(['Changed since the text you confirmed before:', *changes[row['id']], '', 'The whole text now:']))
+            lines = [_KINDS[sign] + line.strip() for sign, _, line in changes[row['id']] if line.strip()]
+            parts.append('\n'.join(['Changed since the text you confirmed before:', *lines, '', 'The whole text now:']))
         parts.append(row['text'].strip('\n'))
     return '\n\n'.join([*parts, LEFT_OUT])
 
@@ -237,16 +254,38 @@ def form_text(events, intakes):
 NOTICE_ROWS, NOTICE_COLUMNS = 6, 72
 
 
+def _rows(line):
+    """The most rows a line takes: any character beyond the Latin ones may be two columns wide, and a long word starts a row."""
+    rows, used = 1, 0
+    for word in line.replace('\t', '   ').split(' '):
+        width = sum(1 if ord(character) < 0x250 else 2 for character in word)
+        if used and used + 1 + width <= NOTICE_COLUMNS:
+            used += 1 + width
+        else:
+            rows += bool(used) + max(width - 1, 0) // NOTICE_COLUMNS
+            used = min(width, NOTICE_COLUMNS)
+    return rows
+
+
 def _notice(changes, pages):
-    """What stands right above the choices of an OMP form: the changed lines, or how many there are and where."""
-    since = 'changed since the text you confirmed before'
-    lines = [line for name, changed in changes.items() for line in (f'{name} {since}:', *changed)]
-    if sum(len(textwrap.wrap(line, NOTICE_COLUMNS)) for line in lines) <= NOTICE_ROWS:
-        return '\n'.join(lines)
-    names = ', '.join(changes) if len(changes) <= 3 else f'{len(changes)} intakes'
-    removed, added = (sum(line.startswith(kind) for changed in changes.values() for line in changed) for kind in (REMOVED, ADDED))
-    return (f"{names} {since}. Lines removed: {removed}, added: {added}. They are above{' or on an earlier page' if pages > 1 else ''}: "
-            'scroll up to read them.')
+    """What stands right above the choices of an OMP form: each changed line under its place, or how many there are and where."""
+    shown, before, alike = [], None, False
+    for name, lines in changes.items():
+        for sign, place, line in lines:
+            if (name, place) != before:
+                shown.append(f"{name} changed since you confirmed it{place and f', under {place}'}:")
+                before = name, place
+            shown.append(_KINDS[sign] + (line.strip() or '(empty line)'))
+            alike |= bool(line.strip()) and any((place, line.strip()) == (other, text.strip()) for kind, other, text in lines if kind != sign)
+    if not alike and sum(map(_rows, shown)) <= NOTICE_ROWS:
+        return '\n'.join(shown)
+    names = ', '.join(changes)
+    signs = [sign for lines in changes.values() for sign, _, _ in lines]
+    return (f"{names if _rows(names) == 1 else f'{len(changes)} of these intakes'} changed since you confirmed "
+            f"{'it' if len(changes) == 1 else 'them'}. Lines removed: {signs.count('-')}, added: {signs.count('+')}, empty lines included."
+            f"{' Some were only moved or indented.' if alike else ''} "
+            + ('They are above, before the whole text: scroll up to read them.' if pages == 1 else
+               f'They stand before the whole text of each intake, on one or more of these {pages} pages.'))
 
 
 def _units(text):
@@ -280,19 +319,19 @@ def paged(text, limit):
 
 def confirmation_asks(text, slug, key, *, plain, limit, changes):
     """The native asks that show the text, in order: plain text for Claude Code, a form for OMP. No two are equal."""
-    def shown(part, number, total):
+    def shown(part, number, total, notice=''):
         head = f'Intake request {key}', f'{slug} / the scope you confirm, page {number} of {total}'
         if plain:
             return dict(questions=[dict(question='\n\n'.join(['\n'.join(head), part, QUESTION]), header='Intake', multiSelect=False, options=[
                 dict(label='Not yet', description='Nothing is confirmed'),
                 dict(label=CONFIRM, description='The factory builds this text, once every page is confirmed')])])
-        notice = f'<pre>{escape(_notice(changes, total), quote=False)}</pre>' if changes else ''
         return dict(html=f'<form><p>{head[0]}</p><p>{head[1]}</p><pre>{escape(part, quote=False)}</pre>{notice}<fieldset><legend>{QUESTION}</legend>'
                          f'<label><input type="radio" name="{CONFIRM_FIELD}" value="deny" checked>Not yet</label>'
                          f'<label><input type="radio" name="{CONFIRM_FIELD}" value="approve">{CONFIRM}</label></fieldset></form>')
     room = limit - _units(shown('', 999, 999)['questions'][0]['question']) if plain else limit
     parts = paged(text, room)
-    return [shown(part, number, len(parts)) for number, part in enumerate(parts, 1)]
+    notice = f'<pre>{escape(_notice(changes, len(parts)), quote=False)}</pre>' if changes and not plain else ''
+    return [shown(part, number, len(parts), notice) for number, part in enumerate(parts, 1)]
 
 
 def require_same_scope(request, observed):

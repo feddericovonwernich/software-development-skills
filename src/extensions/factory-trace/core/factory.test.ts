@@ -98,7 +98,7 @@ sys.path.insert(0, sys.argv[1])
 from factorylib.planning import confirmation_asks
 text = 'DEM-R-001: Summary\\n\\n' + '- Scope included: a <local> summary\\n' * 80
 print(json.dumps([confirmation_asks(text, 'demo', 'a' * 64, plain=plain, limit=limit,
-                                    changes={'DEM-R-001': ['Added: - Scope included: a <local> summary']}) for plain, limit in ((False, 16000), (True, 1900))]))
+                                    changes={'DEM-R-001': [('+', 'System Understanding', '- Scope included: a <local> summary')]}) for plain, limit in ((False, 16000), (True, 1900))]))
 `;
 
 test('a message-only customer still sees the factory\'s own confirmation of an intake, on either harness', async () => {
