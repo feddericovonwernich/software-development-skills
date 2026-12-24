@@ -63,7 +63,7 @@ from .model import (
     branch_name, check_problems, content_problems, matching_pull, note_authorized, problem, publication,
     publication_overlay, pull_problems, pull_request_body, pull_request_title, require_destination,
 )
-from .runs import run_tickets
+from .runs import delivered, run_tickets
 from .records import (
     parse_archive_manifest, parse_closure_manifest, parse_coordination_event, parse_legacy_receipt,
     parse_legacy_request, parse_pin, parse_recovery_event, read_brief, read_hold_event, read_journal, read_report,

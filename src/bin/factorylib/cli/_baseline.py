@@ -59,16 +59,16 @@ def require_unused_branch(repository, branch, base):
 
 
 def _tips(repository, base):
-    """The commits of the branch that a base names: the one here and origin's when last seen, or only origin's if it says so.
+    """The commits of the branch that a base names: the one here and origin's when last seen, or only the one it says.
 
     They are read by their full names, because Git takes a tag of the same name before a branch.
     """
     name = branch_name(str(base))
     if not name:
         return []
-    names = [_shared(repository, base)]
-    if 'origin/' not in str(base).removesuffix(name):
-        names.insert(0, f'refs/heads/{name}')
+    names = [f'refs/heads/{name}', _shared(repository, base)]
+    if name != str(base):
+        names = names[:1] if str(base).startswith('refs/heads/') else names[1:]
     return [tip for tip in (_commit(repository, one) for one in names if one) if tip]
 
 

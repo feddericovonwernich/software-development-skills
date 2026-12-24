@@ -56,6 +56,8 @@ def contents(root, objects):
     data = git(root, 'cat-file', '--batch', input=''.join(f'{oid}\n' for oid in objects).encode())
     for _ in objects:
         header, _, data = data.partition(b'\n')
+        if len(header.split()) != 3:
+            raise Unreadable(f'an object of {root} is missing: {header.decode()}')
         size = int(header.split()[2])
         yield data[:size]
         data = data[size + 1:]
@@ -88,7 +90,9 @@ def _status(found, name, raw, read):
 
 def committed_notes(root, read=plain_status, commit='HEAD', only=None):
     """The status and the name of every ticket note in a commit, by default the one that is checked out, or of only one ticket."""
-    listed = git(root, 'ls-tree', '-r', '-z', commit, '--', VAULT, check=False).decode(errors='surrogateescape').split('\0')
+    if commit == 'HEAD' and not text(root, 'rev-parse', '--verify', '--quiet', 'HEAD', check=False):
+        return {}  # Nothing is committed yet.
+    listed = git(root, 'ls-tree', '-r', '-z', commit, '--', VAULT).decode(errors='surrogateescape').split('\0')
     names = {}
     for line in filter(None, listed):
         kind, name = line.split('\t', 1)

@@ -224,6 +224,22 @@ class SignsTest(unittest.TestCase):
             with self.assertRaises(signs.Unreadable):
                 signs.signs(self.root)
 
+    def test_a_common_commit_that_cannot_be_read_hides_nothing(self):
+        self.project.note('DEM-T-001', 'In Progress')
+        self.project.commit('Started')
+        tree = self.project.worktree('old', 'old')
+        lost = [git(self.root, 'rev-parse', f'HEAD:{path}') for path in (
+            'obsidian-vault/tickets-system/demo/tickets', 'obsidian-vault/tickets-system/demo/tickets/DEM-T-001-work.md')]
+        self.project.note('DEM-T-001', 'Done')
+        self.project.commit('Done')
+        self.project.note('DEM-T-001', 'Blocked', tree)
+        self.project.commit('Blocked', tree)
+        self.assertEqual(self.seen()[1], [])
+        for oid in lost:
+            (self.root / '.git/objects' / oid[:2] / oid[2:]).unlink()
+            with self.subTest(oid=oid):
+                self.assertEqual(self.seen()[1], ['DEM-T-001'])
+
     def test_the_reader_runs_from_standard_input_and_finds_each_project_once(self):
         tree = self.project.worktree('delivery', 'feature/one')
         self.project.delivery(tree)

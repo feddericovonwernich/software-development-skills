@@ -21,8 +21,7 @@ def problem(code, message, **details):
 
 def branch_name(ref):
     """The branch a dispatch's base names, without its remote; None when it names a commit and no branch."""
-    for prefix in ('refs/heads/', 'refs/remotes/origin/', 'origin/'):
-        ref = ref.removeprefix(prefix)
+    ref = ref.removeprefix(next((one for one in ('refs/heads/', 'refs/remotes/origin/', 'origin/') if ref.startswith(one)), ''))
     hexadecimal = len(ref) >= 7 and all(char in '0123456789abcdef' for char in ref)
     return None if hexadecimal or ref in ('HEAD', '@') or ref.startswith('refs/') else ref
 

@@ -173,6 +173,7 @@ class RecoveryTest(unittest.TestCase):
         self.cli(*self.pin)
         launch = ('assignment', 'inspect-ticket', self.factory, layout.RUN, self.ticket, '--attempt', '1', '--launch')
         self.cli(*launch, status=1, violation='invalid_recovery')  # The adoption was for the decision before.
+        Path(prepared['dispatch']).with_name('tmpabc').write_text('An earlier publication was cut')
         self.cli('recovery', 'reauthorize', *self.decide, '--previous', adopted['digest'])
         self.cli(*launch)
 

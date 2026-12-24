@@ -10,7 +10,7 @@ from . import _preserve
 from . import _restart
 from . import schedule
 from ._durable import _publish, history, store
-from .._records import producer
+from .._records import producer, unpublished
 from ..core import Failure, component, result
 from ..delivery.ticket import (
     RECOVERY_STEPS as _STEPS, holds_extend, parse_archive_manifest, parse_pin, parse_recovery_event,
@@ -114,8 +114,8 @@ def check_start(root, ticket, run, worktree, index):
     if state or restarted:
         from .._layout import layout
         path = Path(layout('factory', run, ticket, index)['dispatch'])
-        if restarted and not os.path.lexists(path):  # A legacy coordinator journal needs none for other tickets.
-            raise Failure('recovery_hold', 'A restarted ticket starts from the dispatch that names its new branch and base; prepare it first')
+        if restarted:
+            _restart.require_recording(index)
         fields, _ = read_ticket_dispatch(path)
         if state:
             require_initial_successor(fields, run, ticket)
@@ -228,7 +228,7 @@ def _apply(args, directory, state, brief):
             if target == 'adopted':
                 assignment = brief.parent / args.ticket
                 if os.path.lexists(assignment) and (args.action != 'reauthorize' or assignment.is_symlink()
-                        or any(p.name != 'ticket-dispatch.md' for p in assignment.iterdir())):
+                        or any(p.name != 'ticket-dispatch.md' and not unpublished(p) for p in assignment.iterdir())):
                     raise Failure('launch_conflict', 'No recovery decision may override a reserved launch')
                 # Otherwise the ticket would have a successor here that its restart does not let start.
                 require_restart_history(_restart.standing(args.root, args.ticket))

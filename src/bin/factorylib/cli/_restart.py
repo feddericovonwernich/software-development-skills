@@ -5,15 +5,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import tempfile
 
 from . import _durable, schedule
 from .. import runtime
 from .._layout import RUNS
-from .._records import producer
+from .._records import producer, unpublished
 from ..core import Failure, component, result
 from ..delivery.ticket import (
-    STATEMENTS, names_restart, next_restart_state, parse_pin, parse_recovery_event,
+    STATEMENTS, delivered, legacy_journal, names_restart, next_restart_state, parse_pin, parse_recovery_event,
     recovery_authorization, require_restarted, restart_basis, restart_event_valid, run_tickets, standing_restart,
     successor_eligible,
 )
@@ -74,6 +73,12 @@ def _append(base, state, ticket, kind, **fields):
     return dict(next_restart_state(state, parse_recovery_event(raw), digest), sequence=number)
 
 
+def require_recording(factory_run):
+    """Refuse a coordinator journal of an older release: it records no reservation or claim, so nothing could say later that this started."""
+    if legacy_journal(Path(factory_run).read_bytes()):
+        raise Failure('recovery_hold', 'The journal of this run is from an older release and records no launch. Start this ticket over from a new run')
+
+
 @contextmanager
 def starting(root, ticket, run, restart):
     """Note that this run's first dispatch uses the restart up, and hold the ledger while the block publishes that dispatch.
@@ -122,12 +127,17 @@ def _archived(root, ticket, run, *, prepared):
 
 
 def _used(root, ticket, state):
-    """Whether the first dispatch that a start announced is there, or was once claimed for a launch: only then is the restart used up."""
+    """Whether a start used its restart up: its dispatch is there, was once claimed for a launch, or has a delivery in some worktree."""
     folder = Path(state['planning_root']) / RUNS / state['run'] / 'factory' / ticket
-    # A publication that was cut leaves the folder, and perhaps the temporary file that would have become the dispatch.
-    if folder.is_dir() and any(not entry.name.startswith(tempfile.gettempprefix()) for entry in folder.iterdir()):
+    if folder.is_dir() and any(not unpublished(entry) for entry in folder.iterdir()):
         return True
-    return (_durable.store(root) / 'archive' / state['run']).is_dir() and _archived(root, ticket, state['run'], prepared=False)
+    if (_durable.store(root) / 'archive' / state['run']).is_dir() and _archived(root, ticket, state['run'], prepared=False):
+        return True
+    try:
+        runs = [worktree / RUNS / state['run'] for worktree in _worktrees(root)]
+        return any(run.is_dir() and ticket in delivered(run, parse_pin) for run in runs)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise Failure('recovery_unsafe', f'Cannot tell whether the restarted delivery is left here: {exc}') from exc
 
 
 def waits(root, ticket):
