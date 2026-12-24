@@ -56,9 +56,20 @@ def planning_ticket(matches):
     return matches[0]
 
 
-def admit_planning(planning, brief, ticket_path=None):
+def planning_holds(planning, brief, *, waiting=False):
+    """Whether a delivery's planning requirements are the ones its brief pinned.
+
+    waiting: it has no confirmed intake yet (ADR-046). Its scope can still be corrected, so only the ticket itself has to be the same.
+    """
+    pinned = brief.get('planning')
+    if waiting:
+        return pinned is None or bool(planning) and planning['path'] == pinned['path']
+    return planning == pinned
+
+
+def admit_planning(planning, brief, ticket_path=None, *, waiting=False):
     """Whether a delivery's planning ticket and route still match its pin; Failure('invalid_route') otherwise."""
-    if planning != brief.get('planning') or (ticket_path and (not planning or planning['path'] != str(ticket_path))):
+    if not planning_holds(planning, brief, waiting=waiting) or (ticket_path and (not planning or planning['path'] != str(ticket_path))):
         raise Failure('invalid_route', 'Planning ticket or replay ownership differs from the pinned requirements')
     if planning and brief['routes']:
         active = brief['routes'][-1]

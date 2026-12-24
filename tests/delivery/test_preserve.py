@@ -3,6 +3,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
+from support import question
 from support import rounds
 from support import run_layout as layout
 
@@ -33,7 +34,9 @@ class PreserveTest(unittest.TestCase):
 
     def test_generated_brief_requires_missing_planning_and_consistent_identity(self):
         self.brief.unlink()
-        self.cli('run', 'init', layout.RUN, layout.TICKET, '--factory-run', self.factory)
+        (self.factory.parent / layout.TICKET).mkdir()
+        question.QuestionFixture.dispatch(self, 1)
+        self.cli('run', 'init', layout.RUN, layout.TICKET, '--factory-run', self.factory, '--owner', 'worker-1')
         with self.assertRaises(Failure):
             self.inspect()
         original = self.brief.read_text().replace(str(self.planning), str(self.old))

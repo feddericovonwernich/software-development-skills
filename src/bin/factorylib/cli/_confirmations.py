@@ -2,18 +2,32 @@
 import hashlib
 from pathlib import Path
 
-from . import _ledger
-from ..core import Failure
+from . import _durable, _ledger
+from ..core import Failure, component
 from ..planning import (
-    confirmation_answer, field, intake_text, link_target, parse_confirmation_event, read_note, source_intake_id, text_digest,
+    confirmation_answer, field, intake_text, link_target, parse_confirmation_event, parse_confirmation_request, read_note, source_intake_id, text_digest,
 )
 from .project import project_dir
 
 
 def events(root, slug):
-    """Every confirmation and withdrawal of the project's intakes, in order."""
-    return _ledger.events(_ledger.folder(root, 'intakes', slug), parse_confirmation_event, Failure(
-        'invalid_confirmations', 'The ledger of confirmed intakes is damaged; none counts as confirmed until it is reconciled'))
+    """Every confirmation and withdrawal of the project's intakes, in order, each confirmation with the request the owner answered."""
+    damaged = Failure('invalid_confirmations', 'The ledger of confirmed intakes is damaged; none counts as confirmed until it is reconciled')
+    folder = _ledger.folder(root, 'intakes', slug)
+    found = _ledger.events(folder, parse_confirmation_event, damaged)
+    for event in found:
+        if event['kind'] == 'confirmation' and (requested(folder, event['request']) or {}).get('intakes') != event['intakes']:
+            raise damaged
+    return found
+
+
+def requested(folder, key):
+    """The request with this key, whose bytes the key names; None when there is none or it changed."""
+    path = folder / 'requests' / f'{component(key)}.json' if folder else None
+    if path is None or not path.is_file():
+        return None
+    raw = _durable._read(path, private=True)
+    return parse_confirmation_request(raw) if hashlib.sha256(raw).hexdigest() == key else None
 
 
 def seen(path, raw):

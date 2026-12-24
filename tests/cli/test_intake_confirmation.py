@@ -14,6 +14,7 @@ sys.path.insert(0, str(FACTORY.parent))
 from factorylib import runtime
 from factorylib.cli import _confirm, _confirmations
 from factorylib.core import Failure
+from factorylib.planning import intake_text
 
 SESSION = '11111111-2222-4333-8444-555555555555'
 CONFIRM = 'Confirm this scope'
@@ -66,10 +67,15 @@ class IntakeConfirmationTest(PermissionsFixture):
         self.answer(first['asks'], approved=False)
         self.confirm_apply(first, status=1, violation='reset_denied')
         second = self.ask_to_confirm('DEM-R-001')
-        self.answer([dict(html=second['asks'][0]['html'].replace('Local summary', 'Local  summary'))])
-        self.confirm_apply(second, status=1, violation='approval_required')
-        self.answer(second['asks'] * 2)
+        edited = dict(html=second['asks'][0]['html'].replace('Local summary', 'Local  summary'))
+        self.answer([edited])
         self.confirm_apply(second, status=1, violation='reset_held')
+        twice, both = self.ask_to_confirm('DEM-R-001'), self.ask_to_confirm('DEM-R-001')
+        self.answer(twice['asks'] * 2)
+        self.confirm_apply(twice, status=1, violation='reset_held')
+        self.answer(both['asks'])  # Approved as it is, and then asked again with other words and denied.
+        self.answer([dict(html=both['asks'][0]['html'].replace('Local summary', 'Local summaries'))], approved=False)
+        self.confirm_apply(both, status=1, violation='reset_held')
         third = self.ask_to_confirm('DEM-R-001')
         self.confirm_apply(third, status=1, violation='approval_required')  # The answers to the second do not serve it.
         self.assertEqual(self.standing(), 'unconfirmed')
@@ -102,6 +108,13 @@ class IntakeConfirmationTest(PermissionsFixture):
         request = self.ask_to_confirm()
         self.assertEqual((request['intakes'], request['left']), (['DEM-R-001', 'DEM-R-002'], []))
         self.assertIn('DEM-T-005-more', request['lacking'])  # It holds nobody else up.
+        (self.folder / 'intakes/other.md').write_text(self.original.replace('Request Intake ID: DEM-R-001', 'Request Intake ID:'))
+        (self.folder / 'tickets/DEM-T-006-more.md').write_text(
+            ticket.replace('DEM-T-001', 'DEM-T-006').replace('DEM-R-001-run-summary', 'other'))
+        (self.folder / 'tickets/DEM-T-007-more.md').write_text('---\nstatus: [\n---\n')
+        request = self.ask_to_confirm()
+        self.assertEqual(request['intakes'], ['DEM-R-001', 'DEM-R-002'])
+        self.assertLessEqual({'DEM-T-005-more', 'DEM-T-006-more', 'DEM-T-007-more'}, set(request['lacking']))
         self.assertIn('Scope included', request['lacking']['DEM-R-003'][0])
         self.answer(request['asks'])
         self.confirm_apply(request)
@@ -124,6 +137,22 @@ class IntakeConfirmationTest(PermissionsFixture):
         event.write_text(json.dumps(dict(json.loads(event.read_text()), approvals=[])))
         self.cli('intake', 'validate', 'demo', 'DEM-R-001', status=1, violation='invalid_confirmations')
         self.cli('permission', 'check', 'next-ticket', 'demo', '--ticket', self.ticket, status=1, violation='invalid_confirmations')
+
+    def test_a_confirmation_holds_only_the_text_of_the_request_that_was_answered(self):
+        self.confirm()
+        event = self.ledger / 'event-000001.json'
+        changed = json.loads(event.read_text())
+        self.intake.write_text(self.original.replace('Local summary', 'Local summary and receipts'))
+        changed['intakes'][0]['text'] = intake_text(self.intake.read_bytes())
+        event.chmod(0o600)
+        event.write_text(json.dumps(changed))
+        self.cli('intake', 'validate', 'demo', 'DEM-R-001', status=1, violation='invalid_confirmations')
+
+    def test_a_note_is_still_checked_where_no_ledger_can_be_read(self):
+        with patch.dict(os.environ, GIT_DIR=str(self.root / '.git')):
+            found = self.cli('intake', 'validate', 'demo', 'DEM-R-001')
+        self.assertEqual(found['confirmation']['answer'], 'unconfirmed')
+        self.assertIn('No ledger', found['confirmation']['reason'])
 
     def test_another_clone_has_to_ask(self):
         self.confirm()
@@ -161,11 +190,16 @@ class IntakeConfirmationTest(PermissionsFixture):
             asks[1]['questions'][0]['options'][1].update(changes)
             return asks
 
+        def renamed(asks):
+            asks[0]['questions'][0]['header'] = 'Other'
+            return asks
+
         def several(asks):
             asks[0]['questions'][0]['multiSelect'] = True
             return asks
         for change, code in ((lambda asks: asks[:-1], 'approval_required'), (lambda asks: [*asks, asks[0]], 'reset_held'),
-                             (lambda asks: options(asks, description='Only a draft'), 'reset_held'), (several, 'reset_held')):
+                             (lambda asks: options(asks, description='Only a draft'), 'reset_held'), (several, 'reset_held'), (renamed, 'reset_held'),
+                             (lambda asks: [dict(questions=asks[0]['questions'] * 2), *asks], 'reset_held')):
             with self.assertRaises(Failure) as caught:
                 attempt(change)
             self.assertEqual(caught.exception.code, code)

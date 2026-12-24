@@ -221,14 +221,16 @@ def reserve_ticket(args):
 
             def asked():
                 """Whether it may start now, from the intake the dispatch names; `run init` then pins the text."""
-                intake = _confirmations.source(planning, slug, ticket['ticket'])
-                if named and intake['id'] != named['id']:
+                # The owner decided the start of an adopted ticket when they adopted it, and still confirms what it is built from.
+                found = dict(answer='allowed', intake=_confirmations.source(planning, slug, ticket['ticket'])) if adopted else (
+                    _permissions.pinned(ticket, 'next-ticket'))
+                intake = found.get('intake')  # The very one the answer is about: the note can change between two reads.
+                if named and intake and intake['id'] != named['id']:
                     other = other_intake(named['id'], intake['id'])
                     raise Failure('intake_changed', f"{other['reason']}. {other['next']}")
-                if adopted:  # The owner decided its start when they adopted it, and still confirms what it is built from.
+                if adopted:
                     _confirmations.require(_confirmations.answer(planning, slug, intake))
-                    return dict(answer='allowed')
-                return _permissions.pinned(ticket, 'next-ticket')
+                return found
             asked()  # At once when the owner took it back since the preparation; a new answer lets this same dispatch go on.
             fence = _permissions.fence(planning, slug, asked)
         claim = ticket_claim(ticket, ticket['orchestrator'], args.digest)

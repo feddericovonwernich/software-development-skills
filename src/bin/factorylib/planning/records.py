@@ -89,8 +89,10 @@ def _comments(raw):
 
 def intake_text(raw):
     """The text of an intake note, given as bytes, that its owner confirms."""
-    metadata, body = load_note(None, raw=raw)
-    return confirmed_text(metadata, _comments(raw), body)
+    _, body = load_note(None, raw=raw)
+    lines = raw.decode().splitlines()
+    end = next(number for number, line in enumerate(lines) if number and line.strip() == '---')
+    return confirmed_text(lines[1:end], body)
 
 
 def parse_confirmation_event(raw, sequence):

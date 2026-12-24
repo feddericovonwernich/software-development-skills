@@ -1,4 +1,5 @@
 """The ledger an owner's approved form leaves, for cases about something other than the approval itself (ADR-045)."""
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -32,7 +33,13 @@ def record_confirmation(root, tickets, slug='demo'):
     folder = _folder(root, 'intakes', slug)
     sequence = len(list(folder.glob('event-*.json'))) + 1
     rows = {intake['id']: intake for intake in (source_intake(Path(root), slug, ticket) for ticket in tickets)}
-    event = dict(schema=1, sequence=sequence, kind='confirmation', request=f'{sequence:064}', run='run-1',
+    raw = json.dumps(dict(run='run-1', intakes=list(rows.values()), sequence=sequence)).encode()
+    requests = folder / 'requests'
+    requests.mkdir(mode=0o700, exist_ok=True)
+    request = requests / f'{hashlib.sha256(raw).hexdigest()}.json'
+    request.write_bytes(raw)
+    request.chmod(0o400)
+    event = dict(schema=1, sequence=sequence, kind='confirmation', request=request.stem, run='run-1',
                  approvals=[dict(session='owner', call='1', result='1')], intakes=list(rows.values()))
     path = folder / f'event-{sequence:06}.json'
     path.write_text(json.dumps(event))

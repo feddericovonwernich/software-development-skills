@@ -78,8 +78,8 @@ export function setupLayout(attempt = 1) {
 
 type TicketFixture = { ticket: string; factory_run: string; record: string; dispatch: string; repository: string };
 
-export function writeTicketDispatch(fixture: TicketFixture, name: string, overrides: Record<string, string | number> = {}) {
-  const metadata: Record<string, string | number> = {
+export function writeTicketDispatch(fixture: TicketFixture, name: string, overrides: Record<string, string | number | object> = {}) {
+  const metadata: Record<string, string | number | object> = {
     run: process.env.SOFTWARE_FACTORY_RUN_ID!,
     ticket: fixture.ticket,
     assignment: 'ticket-1',

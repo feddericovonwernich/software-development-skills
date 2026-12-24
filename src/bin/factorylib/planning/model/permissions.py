@@ -324,7 +324,8 @@ def start_answer(found, project, granted, intake, confirmed):
     """
     if found['answer'] != 'allowed':
         return found
-    if found['scope'] == 'ticket' and any(intake[key] != value for key, value in (granted or {}).items() if key in ('id', 'sha256')):
+    named = granted or {}
+    if found['scope'] == 'ticket' and (named.get('id') != intake['id'] or named.get('sha256', intake['sha256']) != intake['sha256']):
         if project['answer'] != 'allowed':
             return dict(project, reason=f"The intake {intake['id']} is not the one the owner allowed this ticket to start from")
         found = project

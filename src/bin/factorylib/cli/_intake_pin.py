@@ -18,9 +18,12 @@ def settled(opened, planning, named):
 
     named is the ID that the ticket's dispatch names, or None from a release that named none: the ticket's link then says it.
     """
-    if not opened['factory_run'] or not planning and not named:
+    if not opened['factory_run']:
         yield None, None
         return
+    if not planning and not named:  # A brief without an intake would pass for one from before.
+        raise Failure('intake_unknown', f"The planning checkout has no note for {opened['ticket']}, and its dispatch names no intake; "
+                                        'the coordinator restores the ticket and its source intake there first')
     if not planning:
         yield pending_intake(named), None
         return
@@ -60,9 +63,10 @@ def named_intake(dispatch):
 def pinned_text(opened, pin):
     """The text a brief pins, verified against its digest."""
     path = Path(opened['delivery_root']) / pin['text']
-    if path.is_symlink() or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != pin['sha256']:
+    raw = None if path.is_symlink() or not path.is_file() else path.read_bytes()
+    if raw is None or hashlib.sha256(raw).hexdigest() != pin['sha256']:
         raise Failure('intake_missing', f'The delivery no longer holds the confirmed text it is pinned to: {path}')
-    return path.read_text(encoding='utf-8')
+    return raw.decode()
 
 
 def pin(args):

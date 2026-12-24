@@ -141,7 +141,9 @@ class PlanningExemption:
         if content.state(self.tip, self.intake) not in (content.state(start, self.intake), content.state(self.head, self.intake)):
             return False  # GitHub would join both changes into a text that nobody confirmed.
         pin = brief_intake(read_brief(Path(self.opened['ticket_run']))[0])
-        seen = _confirmations.seen(Path(self.intake), raw)
+        seen, before = _confirmations.seen(Path(self.intake), raw), content.raw(start, self.intake)
+        if before is not None and _confirmations.seen(Path(self.intake), before)['id'] != seen['id']:
+            return False  # It would replace another intake.
         return bool(pin) and (seen['id'], seen['text_sha256']) == (pin['id'], pin.get('sha256'))
 
     def __call__(self, content, path, start):

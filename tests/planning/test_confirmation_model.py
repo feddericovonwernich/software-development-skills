@@ -13,7 +13,7 @@ from factorylib.planning import intake_text, start_answer
 from factorylib.planning.model import confirmation as rules
 from factorylib.planning.model import scope_violations
 
-DEMO = 'Demo contract (for delivery intake):'
+APPROVAL = dict(session='s', call='1', result='1')
 PROJECT = dict(projectKey='DEM')
 
 
@@ -55,7 +55,24 @@ class ConfirmedTextTest(unittest.TestCase):
             changed = text(change)
             self.assertNotEqual(changed, same, change)
         self.assertIn('also receipts', text(('source: planning chat', 'source: planning chat # also receipts')))
-        self.assertIn('scope: "everything"', text(('source: planning chat', 'source: planning chat\nscope: everything')))
+
+    def test_the_frontmatter_is_shown_as_it_is_written(self):
+        def extra(lines):
+            return text(('source: planning chat', f'source: planning chat\n{lines}'))
+        for one, other in (('budget: 0100', 'budget: 64'), ('market: NO', 'market: false'), ('limits:\n  - 1.0', 'limits:\n  - 1')):
+            self.assertIn(one, extra(one))
+            self.assertNotEqual(extra(one), extra(other))
+        self.assertIn('"scope": all', extra('"scope": all'))  # Written in another way, it is still not the factory's.
+        self.assertEqual(text(('tags: [tickets-system, intake]', 'tags:\n- tickets-system\n  - intake')), text())
+
+    def test_a_list_is_the_factorys_only_where_the_template_has_it(self):
+        atom = '- Show the local run count to operators even when zero.\n'
+        for label in ('Related Notes', 'Conversation Context', 'Confirmation Evidence', 'Decomposition Proposal', 'Traceability Plan',
+                      'Definition of Ready Checklist'):
+            with self.subTest(label=label):
+                self.assertIn('Send receipts', text((atom, f'{atom}\n{label}:\n- Send receipts\n')))
+        moved = INTAKE.replace('Conversation Context:\n- Source channel/session: planning chat 17\n- Participants: Sam and Jo\n- Date window: 2026-10-01\n\n', '')
+        self.assertEqual(text(note=moved), text())  # One that is missing changes nothing for the others.
 
     def test_a_left_out_label_is_only_that_where_and_as_the_template_writes_it(self):
         for change, shown in (
@@ -118,7 +135,7 @@ class AnswerTest(unittest.TestCase):
         for row in rows:
             number = len(events) + 1
             events.append(rules.unconfirmation_event(number, row[0], 'No') if row[1] is None else rules.confirmation_event(
-                dict(run='r', intakes=[dict(id=row[0], title='', text=row[1])]), number, 'k', [1]))
+                dict(run='r', intakes=[dict(id=row[0], title='', text=row[1])]), number, 'k', [APPROVAL]))
         return events
 
     def test_the_last_event_of_an_intake_decides(self):
@@ -135,7 +152,9 @@ class AnswerTest(unittest.TestCase):
         self.assertEqual(rules.check_confirmation_event(event, 1), event)
         withdrawal = rules.unconfirmation_event(2, 'A', 'No')
         self.assertEqual(rules.check_confirmation_event(withdrawal, 2), withdrawal)
-        for damaged, number in ((event, 2), (dict(event, approvals=[]), 1), (dict(event, intakes=[]), 1), (dict(event, kind='other'), 1),
+        for damaged, number in ((event, 2), (dict(event, approvals=[]), 1), (dict(event, approvals=[{}]), 1), (dict(event, run=1), 1),
+                                (dict(event, approvals=[dict(APPROVAL, call='')]), 1), (dict(event, intakes=event['intakes'] * 2), 1),
+                                (dict(event, intakes=[]), 1), (dict(event, kind='other'), 1),
                                 (dict(event, intakes=[dict(id='A', title='')]), 1), (dict(withdrawal, reason=''), 2), (None, 1)):
             refuses(self, 'invalid_confirmations', rules.check_confirmation_event, damaged, number)
         refuses(self, 'invalid_reason', rules.unconfirmation_event, 1, 'A', ' ')
@@ -149,7 +168,9 @@ class AnswerTest(unittest.TestCase):
                 (ticket, ask, dict(id='A'), yes, 'allowed', 'ticket'), (ticket, ask, dict(id='A', sha256='now', title='x'), yes, 'allowed', 'ticket'),
                 (ticket, ask, dict(id='A', sha256='then'), yes, 'ask', None), (ticket, project, dict(id='A', sha256='then'), yes, 'allowed', 'project'),
                 (ticket, ask, dict(id='B'), yes, 'ask', None), (ticket, ask, dict(id='A'), no, 'ask', None), (project, project, None, yes, 'allowed', 'project'),
-                (project, project, None, no, 'ask', None), (ask, ask, None, yes, 'ask', None)):
+                (project, project, None, no, 'ask', None), (ask, ask, None, yes, 'ask', None),
+                (ticket, ask, None, yes, 'ask', None), (ticket, ask, dict(title='x'), yes, 'ask', None),  # A grant that names no intake.
+                (ticket, project, None, yes, 'allowed', 'project')):
             got = start_answer(found, other, granted, intake, confirmed)
             self.assertEqual((got['answer'], got['scope']), (answer, scope), (granted, confirmed))
         self.assertEqual(start_answer(project, project, None, intake, no)['next'], 'Confirm')
@@ -173,15 +194,15 @@ class PagesTest(unittest.TestCase):
         self.assertEqual(len(rules.confirmation_asks('x\n' * 9000, 'demo', 'b' * 64, plain=False, limit=16000)), 2)
 
     def test_a_line_longer_than_a_page_is_cut_and_loses_nothing(self):
-        for line in ('word ' * 900 + 'end', 'x' * 5000, 'ñ\U0001f600' * 1500):
+        for line in ('word ' * 900 + 'end', 'x' * 5000, 'ñ\U0001f600' * 1500, 'x' * 280 + '   ' + 'y' * 400, 'a   b' * 200):
             pages = rules.paged(line, 300)
             self.assertTrue(all(len(page.encode('utf-16-le')) // 2 <= 300 for page in pages))
             joined = ''.join(page.removeprefix(rules.RESUMED).removesuffix(rules.CUT) for page in pages)
-            self.assertEqual(joined.replace(' ', ''), line.replace(' ', ''))
+            self.assertEqual(joined, line)
             self.assertTrue(all(page.endswith(rules.CUT) for page in pages[:-1]) and all(page.startswith(rules.RESUMED) for page in pages[1:]))
 
     def test_the_changed_lines_come_first_and_the_text_is_always_whole(self):
-        events = [rules.confirmation_event(dict(run='r', intakes=[dict(id='A', title='T', text='One\nTwo\n')]), 1, 'k', [1])]
+        events = [rules.confirmation_event(dict(run='r', intakes=[dict(id='A', title='T', text='One\nTwo\n')]), 1, 'k', [APPROVAL])]
         shown = rules.form_text(events, [dict(id='A', title='T', text='One\nThree\n'), dict(id='B', title='U', text='New\n')])
         self.assertIn('Removed: Two\nAdded: Three\n\nThe whole text now:\n\nOne\nThree', shown)
         self.assertIn('B: U\n\nNew', shown)

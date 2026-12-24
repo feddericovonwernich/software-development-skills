@@ -220,7 +220,7 @@ def capture(args, data):
     if args.domain not in ('schedule', 'journal', 'assignment', 'question', 'ticket', 'run', 'hold'):
         return
     from . import assignment, _ticket_dispatches, _ticket_inspection, _ticket_submission
-    from . import run, schedule
+    from . import _intake_pin, run, schedule
     from . import hold
     from . import question, ticket
     from ._blocked import block_ticket
@@ -282,7 +282,7 @@ def capture(args, data):
         files[data['outcome']] = data['outcome_sha256']
         files[data['report']] = data['report_sha256']
         details['transition'] = dict(data, authorized=args.authorize)
-    elif handler in (run.init, run.handover, run.append_brief, run.set_route, block_ticket,
+    elif handler in (run.init, run.handover, run.append_brief, run.set_route, _intake_pin.pin, block_ticket,
                      _ticket_submission._submit_ticket, hold.record, hold.resolve):
         if handler is not run.init and Path(args.record).name == 'layout.json':
             return

@@ -111,20 +111,20 @@ def check_session_header(header, planning, kind, name):
         raise Failure('reset_held', 'Owner session identity changed')
 
 
-def require_same_choices(entries, question):
-    """Refuse an ask of this question whose choices, as the owner saw them, are not the ones the factory returned.
+def require_returned_asks(entries, key, returned):
+    """Refuse a request whose native asks were not exactly the returned ones, each once and in order.
 
-    entries are those of `owner_approval`, from a harness whose adapter reports each native ask's one question as `asked`.
+    entries are those of `owner_approval`. An ask belongs to the request when it carries its key, so a page that somebody edited
+    counts too. Where a harness shows the choices apart from the form, its adapter reports the whole question as `asked`.
     """
-    def choices(asked):
-        options = asked.get('options')
-        return asked.get('multiSelect') in (None, False), [
-            (option.get('label'), option.get('description')) if isinstance(option, dict) else None
-            for option in (options if isinstance(options, list) else [])]
-    for _, entry in entries:
-        for asked in (entry or {}).get('asked', ()):
-            if asked.get('question') == question['question'] and choices(asked) != choices(question):
-                raise Failure('reset_held', 'The choices shown to the owner are not the returned ones; make a new request and ask it as returned')
+    def plain(ask):
+        return dict(ask, multiSelect=ask.get('multiSelect') or False) if isinstance(ask, dict) else ask
+    made = [plain(ask) for _, entry in entries if entry is not None
+            for ask in entry.get('asked', [form for _, form in entry['asks']]) if key in str(ask)]
+    if made != returned:
+        if made == returned[:len(made)]:
+            raise Failure('approval_required', f'The owner was asked {len(made)} of {len(returned)} pages')
+        raise Failure('reset_held', 'What the owner was asked is not what the factory returned, each page once and in order; make a new request')
 
 
 def owner_approval(entries, form, *, field, label, session):

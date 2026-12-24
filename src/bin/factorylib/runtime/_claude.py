@@ -232,11 +232,11 @@ def trust(repository):
 
 
 def _asked(call):
-    """The one question of a native ask, or an empty one."""
+    """The one question of a native ask, or all it was given when it is not one question."""
     questions = call.get('input', {}).get('questions') if isinstance(call.get('input'), dict) else None
     if isinstance(questions, list) and len(questions) == 1 and isinstance(questions[0], dict):
         return questions[0]
-    return {}
+    return dict(input=call.get('input'))
 
 
 def _result(entry, part, attributable):

@@ -6,7 +6,6 @@ the answer unchanged with facts of its own.
 import difflib
 import hashlib
 from html import escape
-import json
 import re
 
 from ...core import Failure
@@ -36,6 +35,11 @@ _LISTS = {  # Each list: its label, and the same with what the template adds to 
         ('Related Notes', ' (optional)'), ('Conversation Context', ''),
         ('Confirmation Evidence', ' (required when Interpretation status is `Confirmed`)'), ('Decomposition Proposal', ''),
         ('Traceability Plan', ''), ('Definition of Ready Checklist', '')) for label in (name, name + added)}
+# The sections that count, in the template's order, and after how many of them each list has its place.
+_ORDER = ('Conversation Evidence', 'System Understanding', 'Requirement Atoms', 'Assumptions to Validate', 'Open Questions', 'Demo contract',
+          _READINESS, 'Notes')
+_AFTER = {'Related Notes': 0, 'Conversation Context': 0, 'Confirmation Evidence': 1, 'Decomposition Proposal': 6, 'Traceability Plan': 6,
+          'Definition of Ready Checklist': 8}
 _IN_LIST = re.compile(r'$|[ \t]|[-*+](?: |$)|\d+[.)](?: |$)')
 
 
@@ -45,11 +49,17 @@ def _label(line):
     return found[2] if found and (found[1] or found[3] and line[0].isalpha()) else None
 
 
+def _in_place(name, number, sections):
+    """Whether a list stands between the same counted sections as in the template. sections are (line number, place in _ORDER)."""
+    return all((place < _AFTER[name]) == (line < number) for line, place in sections)
+
+
 def _counted(body):
     """The lines of a body that count: all but the factory's own, each left out only where and as the template writes it."""
+    lines = [line.rstrip() for line in body.replace('\r\n', '\n').replace('\r', '\n').split('\n')]
+    sections = [(number, place) for number, line in enumerate(lines) for place, name in enumerate(_ORDER) if (_label(line) or '').startswith(name)]
     place, seen, inside, kept = None, set(), False, []
-    for line in body.replace('\r\n', '\n').replace('\r', '\n').split('\n'):
-        line = line.rstrip()
+    for number, line in enumerate(lines):
         if inside and _IN_LIST.match(line):
             continue
         label, inside = _label(line), False
@@ -59,7 +69,7 @@ def _counted(body):
         seen.add(named)
         if label is not None and not line.startswith('# '):  # The note's title is no section.
             place = label
-        if first and label in _LISTS:
+        if first and label in _LISTS and _in_place(named, number, sections):
             inside = True
             line = ''
         elif first and named in _FIELDS:
@@ -71,10 +81,21 @@ def _counted(body):
     return kept
 
 
-def confirmed_text(metadata, comments, body):
-    """The text of an intake that its owner confirms. metadata and comments are those of its frontmatter."""
-    extra = [f'{key}: {json.dumps(value, ensure_ascii=False, default=str)}' for key, value in metadata.items() if key not in _KEYS]
-    lines = [*extra, *(comment.strip() for comment in comments), '', *_counted(body)]
+def _spelled(frontmatter):
+    """The frontmatter that counts, as it is written: YAML reads several spellings as one value. A comment always counts."""
+    own = False
+    for line in frontmatter:
+        key = re.match(r'([A-Za-z_][\w.-]*):(?=\s|$)', line)
+        if key:
+            own = key[1] in _KEYS
+        elif line.strip() and not re.match(r'\s|#|-(?=\s|$)', line):
+            own = False  # It continues no value.
+        yield from (comment.strip() for comment in re.findall(r'(?:^|\s)#.*$', line)) if own else (line.rstrip(),)
+
+
+def confirmed_text(frontmatter, body):
+    """The text of an intake that its owner confirms, from the lines of its frontmatter and its body."""
+    lines = [*_spelled(frontmatter), '', *_counted(body)]
     return re.sub(r'\n{3,}', '\n\n', '\n'.join(lines)).strip('\n') + '\n'
 
 
@@ -84,16 +105,22 @@ def text_digest(text):
 
 # The ledger
 
+def _filled(row, *keys):
+    return all(isinstance(row[key], str) and row[key].strip() for key in keys)
+
+
 def check_confirmation_event(event, sequence):
     """Refuse an event that is not the next complete one of its ledger."""
     try:
         valid = event['schema'] == 1 and event['sequence'] == sequence
         if event['kind'] == 'confirmation':
-            valid = valid and event['intakes'] and event['request'] and event['approvals'] and all(
-                row['id'] and row['text'] and isinstance(row['title'], str) for row in event['intakes'])
+            identifiers = [row['id'] for row in event['intakes']]
+            valid = (valid and identifiers and len(set(identifiers)) == len(identifiers) and event['approvals'] and _filled(event, 'request', 'run')
+                     and all(_filled(row, 'id', 'text') and isinstance(row['title'], str) for row in event['intakes'])
+                     and all(_filled(approval, 'session', 'call', 'result') for approval in event['approvals']))
         else:
-            valid = valid and event['kind'] == 'withdrawal' and event['id'] and event['reason']
-    except (KeyError, TypeError):
+            valid = valid and event['kind'] == 'withdrawal' and _filled(event, 'id', 'reason')
+    except (KeyError, TypeError, AttributeError):
         valid = False
     if not valid:
         raise Failure('invalid_confirmations', 'The ledger of confirmed intakes is damaged; none counts as confirmed until it is reconciled')
@@ -192,7 +219,7 @@ def paged(text, limit):
             space = line.rfind(' ', len(RESUMED) + 1, room)
             at = space if space > 0 else room
             pages.append(line[:at] + CUT)
-            pending.insert(0, RESUMED + line[at:].lstrip(' '))
+            pending.insert(0, RESUMED + line[at:])
     return [*pages, page] if page else pages
 
 

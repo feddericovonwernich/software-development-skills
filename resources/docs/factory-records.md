@@ -86,7 +86,7 @@ The owner confirms the exact text of an intake on the native form, and the facto
 - **What counts** is everything in the note except what the factory keeps in it: status, version and source, the intake and project links, related notes, conversation context, readiness and the breakdown into tickets, the replay owner, and how and when it was confirmed. The form says so. The text behind a link is not part of it.
 - **A new ticket** starts only from a text in force. A delivery pins that text at `run init`, or later with `run pin-intake RECORD`; until then its brief says `pending` and it does no work. The pin never changes. A brief without `intake` is from an earlier release and goes on as it was.
 - **A merge** needs the pinned text to be the one in force. If the owner confirmed another text or withdrew it since, the owner decides.
-- To build another scope, correct the intake first and have it confirmed; correct the ticket's criteria only after the replacement has taken over.
+- To build another scope in a blocked ticket, correct the intake first and have it confirmed; correct the ticket's own note only after the replacement has taken over.
 - Another clone of the project does not have the ledger. The owner confirms there again.
 
 ## Durable coordination history

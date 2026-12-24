@@ -366,6 +366,22 @@ class PublishTest(PublishingFixture):
         self.commit(note, original.replace('Local summary', 'Local summary and receipts'))
         held('not_reviewed', 'owner_content')
 
+    def test_a_carried_intake_replaces_its_own_earlier_text_and_never_another_intake(self):
+        self.ready()
+        reviewed, note = self.head(), self.intake.relative_to(self.root)
+        original, start = self.intake.read_text(), self.remote('rev-parse', 'main')
+        for identifier, codes in (('DEM-R-001', []), ('DEM-R-009', ['owner_content'])):
+            with self.subTest(identifier=identifier):
+                self.git('checkout', '-q', '-B', 'edit', start, cwd=self.worktree)
+                self.commit(note, original.replace('DEM-R-001', identifier).replace('Local summary', 'An earlier scope'))
+                self.git('push', '-qf', 'origin', 'edit:main', cwd=self.worktree)
+                self.git('checkout', '-q', 'delivery', cwd=self.worktree)
+                self.git('merge', '-q', '--no-edit', '-X', 'theirs', 'edit', cwd=self.worktree)
+                self.commit(note, original)
+                self.git('push', '-qf', 'origin', 'delivery', cwd=self.worktree)
+                self.assertEqual([code for code in self.problems() if code == 'owner_content'], codes)
+                self.reset(reviewed)
+
     def test_a_base_that_moves_under_a_carried_intake_stops_the_merge(self):
         self.ready()
         self.commit(self.intake.relative_to(self.root), self.intake.read_text().replace('planning chat 17', 'planning chat 18'))

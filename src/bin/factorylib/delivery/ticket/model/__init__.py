@@ -53,7 +53,7 @@ from .run import (
     require_resumable_brief, require_successor_pin, retry_findings,
 )
 from .transfer import (
-    check_session_header, classify_writer, handoff_entry, legacy_writers, obstructed, owner_approval, owner_entry, require_same_choices,
+    check_session_header, classify_writer, handoff_entry, legacy_writers, obstructed, owner_approval, owner_entry, require_returned_asks,
     require_blocked_handoff, require_historical_closure, require_scheduled_delivery, require_transferable_delivery,
     require_unchanged_request, transfer_action, writers_closed,
 )
@@ -89,7 +89,7 @@ from .publication import (
     branch_name, check_problems, content_problems, matching_pull, note_authorized, problem, publication,
     publication_overlay, pull_problems, pull_request_body, pull_request_title, require_destination,
 )
-from .intake_pin import brief_intake, pending_intake, pinned_intake, require_pinnable, require_pinned_intake
+from .intake_pin import awaits_intake, brief_intake, pending_intake, pinned_intake, require_pinnable, require_pinned_intake
 from .decisions import (
     decision_view, decisions_text, in_force, recorded, require_closable_decisions, require_reviewed_decisions,
     require_complete_adr, require_reviewed_intake, withdrawn,

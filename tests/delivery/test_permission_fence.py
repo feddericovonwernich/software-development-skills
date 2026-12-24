@@ -11,7 +11,7 @@ from support.cli import FACTORY
 from support.permissions import PermissionsFixture
 
 sys.path.insert(0, str(FACTORY.parent))
-from factorylib.cli import _ledger, assignment, execution
+from factorylib.cli import _ledger, _permissions, assignment, execution
 from factorylib.core import Failure
 
 
@@ -99,6 +99,20 @@ class LaunchFenceTest(PermissionsFixture):
         self.cli(*self.reserve, status=1, violation='intake_changed')
         note.write_bytes(original)
         self.git('commit', '-qam', 'The link again')
+        self.grant('next-ticket')  # For any confirmed intake, so that only the dispatch tells the two apart.
+        pinned = _permissions.pinned
+
+        def meanwhile(*args):
+            """The link changes just before the permission reads it, and nobody sees the other intake but the answer itself."""
+            note.write_bytes(original.replace(b'DEM-R-001-run-summary', b'DEM-R-002-other'))
+            try:
+                return pinned(*args)
+            finally:
+                note.write_bytes(original)
+        with patch.object(_permissions, 'pinned', meanwhile), self.assertRaises(Failure) as caught:
+            self.launch_here()
+        self.assertEqual(caught.exception.code, 'intake_changed')
+        self.assertFalse(os.path.lexists(self.pinned['dispatch'] + '.launch.json'))
         self.cli(*self.reserve)
 
 

@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from support.cli import FACTORY
+from support import run_layout
 from support.continuity import agent, bind
 from support.handoff import digest, metadata
 from support.permissions import PermissionsFixture
@@ -101,7 +102,11 @@ class IntakePinTest(PermissionsFixture):
 
     def test_a_delivery_that_waits_does_no_work_until_the_owner_confirms_the_text(self):
         self.withdraw_intake()
-        opened = self.begin()
+        started = ('ticket', 'transition', 'demo', self.ticket, '--to', 'In Progress', '--preflight', '--authorize', '--reason', 'Start')
+        run_layout.RunLayoutFixture.layout(self, 'pin', self.run_id, self.ticket, str(self.worktree), '--factory-run', str(self.factory))
+        self.cli(*started, status=1, violation='brief_missing')  # Only the brief says what it is built from.
+        opened = self.work('run', 'init', self.run_id, self.ticket, '--record', self.record, '--owner', self.orchestrator)
+        self.delivery = Path(opened['delivery_root'])
         self.assertEqual(opened['intake']['confirmation']['answer'], 'withdrawn')
         self.assertEqual(self.brief()['intake'], dict(id='DEM-R-001', state='pending'))
         self.round(status=1, violation='intake_pending')
@@ -109,8 +114,9 @@ class IntakePinTest(PermissionsFixture):
         with self.as_owner():
             self.work('decision', 'record', self.record, '--question', 'Which', '--adr', 'docs/adr-1.md', status=1, violation='intake_pending')
         self.work('run', 'pin-intake', self.record, status=1, violation='dispatch_identity')  # Only the ticket's owner pins.
-        self.cli('ticket', 'transition', 'demo', self.ticket, '--to', 'In Progress', '--preflight', '--authorize', '--reason', 'Start',
-                 status=1, violation='intake_pending')
+        self.cli(*started, status=1, violation='intake_pending')
+        route = ('run', 'route', self.record, '--mode', 'light', '--predecessor', 'present', '--reason', 'Small')
+        self.work(*route, status=1, violation='intake_pending')  # It would rest on requirements that can still change.
         self.pin_intake(status=1, violation='confirmation_required')
         # The owner corrects it, which can also name another replay owner; no round rests on the earlier one.
         self.intake.write_text(self.intake.read_text().replace('Local summary', 'Local summary and receipts')
@@ -120,8 +126,10 @@ class IntakePinTest(PermissionsFixture):
         brief = self.brief()
         self.assertIn('receipts', (self.delivery / brief['intake']['text']).read_text())
         self.assertEqual(brief['planning']['replay_owner'], 'DEM-T-009')
+        self.assertIn(digest(self.delivery / 'ticket-run.md'), json.dumps(self.cli('archive', 'inspect', self.run_id)))
+        self.work(*route)
         self.round()
-        self.cli('ticket', 'transition', 'demo', self.ticket, '--to', 'In Progress', '--preflight', '--authorize', '--reason', 'Start')
+        self.cli(*started)
 
     def test_the_owners_no_ends_it_as_any_blocked_ticket_and_its_replacement_pins_later(self):
         self.withdraw_intake()
@@ -134,6 +142,9 @@ class IntakePinTest(PermissionsFixture):
         self.cli(*self.accept)
         saved = self.root / 'reconciled.json'
         self.save(saved, *self.reconcile)
+        # The correction may also move the replay to another ticket: nothing rests on the first requirements.
+        self.intake.write_text(self.intake.read_text().replace('decomposition): DEM-T-001', 'decomposition): DEM-T-009'))
+        self.git('commit', '-qam', 'Correct the intake')
         replaced = self.save(self.prepared, 'assignment', 'prepare-replacement', self.ticket, '--reconciliation', saved,
                              '--manifest', self.manifest, '--body', self.body)
         self.cli(*self.pin)
@@ -143,6 +154,13 @@ class IntakePinTest(PermissionsFixture):
         self.pin_intake(status=1, violation='dispatch_identity')  # The first owner is not its owner any more.
         self.pin_intake(owner=(2, replaced['orchestrator'], replaced['assignment']))
         self.assertEqual(self.brief()['intake']['state'], 'pinned')
+
+    def test_a_start_that_is_repeated_keeps_the_brief_it_has(self):
+        self.begin()
+        before = (self.delivery / 'ticket-run.md').read_bytes()
+        with patch.object(self, 'root', self.worktree):
+            self.cli('run', 'init', self.run_id, self.ticket, '--record', self.record, '--owner', self.orchestrator, status=1)
+        self.assertEqual((self.delivery / 'ticket-run.md').read_bytes(), before)
 
     def test_another_intake_is_never_pinned(self):
         original = self.note.read_text()
@@ -173,7 +191,8 @@ class IntakePinTest(PermissionsFixture):
         self.confirm()
         with _intake_pin.settled(opened, planning, 'DEM-R-001') as (pin, _):
             self.assertNotEqual(pin['text'], first.name)
-        self.assertEqual(_intake_pin.pinned_text(opened, pin), (self.base / pin['text']).read_text())
+        with patch.object(Path, 'read_text', side_effect=AssertionError('It judges the bytes it verified')):
+            self.assertIn('receipts', _intake_pin.pinned_text(opened, pin))
         (self.base / pin['text']).chmod(0o600)
         (self.base / pin['text']).write_text('Another scope')
         refuses(self, 'intake_missing', _intake_pin.pinned_text, opened, pin)

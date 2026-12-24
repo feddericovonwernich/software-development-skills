@@ -42,7 +42,12 @@ def merge(args):
                  uncommitted=runtime.git(root, 'status', '--porcelain').stdout.splitlines())
     if pull and pull['merged']:
         return result(publication(asked, [], state='merged', **facts))
-    problems, carried = [], _carried(root, where, pulls, base)
+    problems, carried = [], set()
+
+    def before():
+        carried.update(_carried(root, where, pulls, base))
+        return []
+    _merge.gather(problems, before)
     if pull is None:
         problems.append(problem('no_pull_request', f'{branch} has no pull request at {head[:12]}; push it and open one'))
     else:

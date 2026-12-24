@@ -223,6 +223,7 @@ class Delivery:
                        env=self.env)
         self.activate(launch, 1, first['orchestrator'])
         self.work('run', 'init', self.run_id, self.ticket, '--record', self.record, '--owner', first['orchestrator'])
+        self.begin()
         self.work('run', 'route', self.record, '--mode', 'full', '--predecessor', 'present', '--replay-required',
                   '--reason', 'Stage list and generator counting; review each slice independently.')
         return launch
@@ -250,6 +251,9 @@ class Delivery:
         self.work = partial(delivery.factory, self.tree, env=self.actor)
         if 'execution_id' in launch:
             self.work('execution', 'activate', dispatch)
+
+    def begin(self):
+        """The owner moves the ticket once its brief exists."""
         self.cli('ticket', 'transition', 'demo', self.ticket, '--authorize', '--to', 'In Progress', '--preflight',
                  '--reason', SCOPE, env=self.actor)
 
@@ -444,6 +448,7 @@ class Delivery:
         launch = delivery.factory(self.tree, 'run', 'handover', self.record, '--attempt', str(self.attempt),
                                   '--owner', owner, '--dispatch-sha256', second['sha256'], '--reserve', env=self.env)
         self.activate(launch, self.attempt, owner)
+        self.begin()
         return launch
 
     attempt = 1

@@ -8,7 +8,7 @@ import tempfile
 import yaml
 
 from ..core import Failure, UniqueSafeLoader, component, result
-from ..delivery.ticket import read_brief, require_no_handoff, require_pinned_intake
+from ..delivery.ticket import awaits_intake, read_brief, require_no_handoff, require_pinned_intake
 from ..planning import (
     REPLAY_OWNER, RESUMABLE, ROLES, admit_planning, admit_transition, canonical_epic_violations, checklist_violations,
     epic_parent_violations, field, journal_pin, names_ticket, parent_epic, pi_evidence_violations,
@@ -50,7 +50,7 @@ def planning_requirements(opened):
 
 
 def check_planning(opened, brief, ticket_path=None):
-    admit_planning(planning_requirements(opened), brief, ticket_path)
+    admit_planning(planning_requirements(opened), brief, ticket_path, waiting=awaits_intake(brief))
 
 
 def validate(args, identity_only=False):
@@ -209,7 +209,9 @@ def transition(args):
             fields, _ = read_brief(brief)
             require_brief_pin(fields, opened)
             require_blockable(opened, fields, args.reason)
-        elif brief and os.path.lexists(brief):  # No brief yet: nothing can be linked before run init.
+        elif brief:
+            if not os.path.lexists(brief):
+                raise Failure('brief_missing', 'The ticket owner first runs `factory run init`, which says what the delivery is built from')
             if brief.is_symlink() or not brief.is_file():
                 raise Failure('brief_missing', 'Expected the original delivery brief')
             fields, _ = read_brief(brief)

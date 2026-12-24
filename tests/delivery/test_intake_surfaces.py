@@ -74,6 +74,16 @@ class IntakeSurfacesTest(PermissionsFixture):
             event.unlink()
         self.expect('unconfirmed')
 
+    def test_a_note_that_cannot_be_read_is_confirmed_for_nobody(self):
+        self.intake.write_text(self.intake.read_text().replace('entity: request-intake', 'entity: [request-intake'))
+        for name, holds in self.surfaces():
+            with self.subTest(surface=name):
+                if name == 'planning merge':
+                    self.assertEqual(_planning_merge._intake(self.root, 'demo', self.intake, self.intake.read_bytes()), 'unreadable')
+                    continue
+                with self.assertRaises((Failure, AssertionError)):
+                    holds()
+
     def test_a_damaged_ledger_stops_every_command(self):
         event = self.ledger / 'event-000001.json'
         event.chmod(0o600)

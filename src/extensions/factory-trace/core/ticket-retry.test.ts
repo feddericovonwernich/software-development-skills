@@ -54,7 +54,8 @@ test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'wrong-repository', '
   const params: Record<string, string> = { name: 'ticket_b', ticket: fixture.ticket, repository: fixture.repository, branch: 'feature/pay',
     base: 'main', dispatch: fixture.dispatch, factory_run: fixture.factory_run, attempt: '2', workspace: 'w7', pane: 'w7:p1' };
   if (scenario !== 'partial') params.worktree = fixture.worktree;
-  writeTicketDispatch({ ...fixture, dispatch: join(dirname(fixture.record), 'ticket-dispatch.md') }, 'ticket_a');
+  const intake = { id: 'PAY-R-001' };  // This checkout has no planning notes: the delivery waits for its intake (ADR-046).
+  writeTicketDispatch({ ...fixture, dispatch: join(dirname(fixture.record), 'ticket-dispatch.md') }, 'ticket_a', { intake });
   const cli = (action: string, ...args: string[]) => {
     const proc = Bun.spawnSync(['python3', fileURLToPath(new URL('../../../bin/factory', import.meta.url)),
       '--root', fixture.worktree, 'run', action, ...args]);
@@ -67,7 +68,7 @@ test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'wrong-repository', '
   if (scenario === 'wrong-model') params.model = 'claude-opus-5-5';
   if (scenario === 'wrong-branch') Bun.spawnSync(['git', '-C', fixture.worktree, 'branch', '-m', 'unexpected']);
   writeTicketDispatch(fixture, 'ticket_b', { attempt: 2, outcome: join(dirname(fixture.record), 'outcome-02.md'),
-    repository: params.repository });
+    repository: params.repository, intake });
   const run = () => tools.get('herdr_ticket_spawn')!.execute('call', params, undefined, undefined, { cwd: fixture.planning });
   if (scenario === 'split-failure' || scenario === 'branch-drift' || scenario === 'handover-drift') {
     await expect(context.with(trace.setSpan(context.active(), span), run)).rejects.toThrow('prepare replacement');

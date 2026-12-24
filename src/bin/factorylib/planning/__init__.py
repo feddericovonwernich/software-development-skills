@@ -9,7 +9,7 @@ from .model import (
     checklist_violations, default_types, development_log, digest, doc_links, epic_parent_violations, field, filed_feedback,
     filename_id, filing_location, fill_pi_evidence, implementation_references, intake_violations,
     inventory_filename_id, inventory_note_id, is_process_improvement, issued_id, journal_pin, latest_attempt,
-    lifecycle, link_target, meaningful, missing_sections, names_ticket, new_note_body, new_project, next_sequence,
+    lifecycle, link_target, meaningful, missing_sections, names_ticket, planning_holds, new_note_body, new_project, next_sequence,
     process_improvement_type,
     note_matches, note_slug, note_template, number_intake, only_note, parent_epic, patch_text, pi_evidence_violations,
     pi_feedback_entries, placeholder, planning_id, planning_ticket, policies_support_numbering, question_entry,

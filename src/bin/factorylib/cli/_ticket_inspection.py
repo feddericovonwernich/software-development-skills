@@ -10,12 +10,12 @@ from . import execution
 from .._layout import layout
 from ..core import Failure, component
 from ..delivery.ticket import (
-    PREFLIGHT, check_dispatch_refs, kept_start, orchestrator, read_brief, read_ticket_dispatch, recorded_pairing,
+    PREFLIGHT, awaits_intake, check_dispatch_refs, kept_start, orchestrator, read_brief, read_ticket_dispatch, recorded_pairing,
     require_active_ticket, require_blocked_run,
     require_current_scope, require_dispatch_identity, require_matched_blocked, require_no_answer_binding,
     require_preserved_refs, require_resumable_status,
 )
-from ..planning import read_note
+from ..planning import planning_holds, read_note
 from .run import resume_check
 from ._ticket_dispatches import _dispatches
 from ._ticket_reconciliation import reconcile_ticket
@@ -49,7 +49,7 @@ def inspect_ticket(args, *, draft_fields=None):
         brief = Path(opened['ticket_run'])
         if brief.is_file():
             state, _ = read_brief(brief)
-            if state.get('planning') != planning:
+            if not planning_holds(planning, state, waiting=awaits_intake(state)):
                 raise Failure('invalid_resume', 'Planning ticket differs from the pinned brief')
             if state.get('reports') and 'resume_outcome_sha256' not in fields:
                 from .artifact import current_report

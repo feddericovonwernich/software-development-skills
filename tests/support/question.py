@@ -33,7 +33,8 @@ class QuestionFixture(unittest.TestCase):
         identity = {'run': self.run_id, 'ticket': layout.TICKET, 'assignment': f'ticket-{attempt}',
                     'attempt': attempt, 'orchestrator': f'worker-{attempt}', 'writer': writer,
                     'repository': str(self.planning), 'base': 'HEAD', 'branch': 'delivery',
-                    'factory_run': str(self.factory), 'record': paths['record'], 'outcome': paths['outcome']}
+                    'factory_run': str(self.factory), 'record': paths['record'], 'outcome': paths['outcome'],
+                    'intake': {'id': 'PAY-R-001'}}  # These cases need no planning note, and so wait for their intake.
         if draft:  # ADR-044: the factory names the replacement owner and its assignment.
             del identity['assignment'], identity['orchestrator']
         else:

@@ -148,6 +148,10 @@ class FactoryQuestionTest(QuestionFixture):
         self.root = self.worktree
         self.cli('run', 'handover', self.record, '--owner', 'worker-2', '--attempt', '2',
                  '--dispatch-sha256', handoff.digest(source))
+        brief = Path(json.loads(self.record.read_text())['delivery_root']) / 'ticket-run.md'
+        started = brief.read_text().replace('intake:\n  id: PAY-R-001\n  state: pending\n', '')
+        self.assertNotIn('PAY-R-001', started)  # That release pinned no intake either.
+        brief.write_text(started)
         self.cli('run', 'route', self.record, '--mode', 'full', '--predecessor', 'absent', '--reason', 'New behaviour')
         created = self.cli('round', 'create', self.record, 'architecture', '1', '--mode', 'full',
                            '--decision', 'Does the change satisfy AC1?', '--binding', 'a' * 64)

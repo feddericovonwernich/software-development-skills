@@ -28,10 +28,15 @@ def brief_intake(brief):
     raise Failure('invalid_brief', 'The brief names no valid intake')
 
 
+def awaits_intake(brief):
+    """Whether the delivery still waits for its confirmed intake, so that nothing rests on its planning requirements yet."""
+    return (brief_intake(brief) or {}).get('state') == PENDING
+
+
 def require_pinned_intake(brief, what):
     """Refuse any work of a delivery whose owner has not confirmed the text it is to be built from."""
     found = brief_intake(brief)
-    if found and found['state'] == PENDING:
+    if awaits_intake(brief):
         raise Failure('intake_pending', f"The owner has not confirmed the intake {found['id']} yet, so this delivery cannot {what}. Ask the "
                                         'coordinator with `question create`, and pin the text with `factory run pin-intake RECORD` once '
                                         'they confirmed it', {'intake': found})

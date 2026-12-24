@@ -7,8 +7,8 @@ from . import _approval, _confirmations, _durable, _ledger, _runtime
 from .. import runtime
 from ..core import Failure, component
 from ..planning import (
-    CONFIRM, CONFIRM_FIELD, applied_grant, confirmation_asks, confirmation_event, fitting, form_text, parse_confirmation_request,
-    require_same_scope, scope_violations, unconfirmation_event,
+    CONFIRM, CONFIRM_FIELD, applied_grant, confirmation_asks, confirmation_event, fitting, form_text, require_same_scope,
+    scope_violations, unconfirmation_event,
 )
 from ..planning.records import read_note
 from .intake import linked, resolve
@@ -20,25 +20,25 @@ LIMITS = {PLAIN: 1_900}
 FORM_LIMIT = 16_000  # Characters of text, on one form of OMP and in one request.
 
 
-def _confirmable(root, slug, identifier):
+def _confirmable(folder, project, identifier):
     """An intake as the owner would confirm it, and what it lacks for that."""
-    folder = project_dir(root, slug)
     path, _, _ = resolve(folder, identifier, 'Request Intake ID')
     intake = _confirmations.seen(path, path.read_bytes())
     meta, body = read_note(path)
-    return intake, scope_violations(identifier, meta, body, read_note(folder / 'project.md')[0], folder.name, intake['text'])
+    return intake, scope_violations(identifier, meta, body, project, folder.name, intake['text'])
 
 
 def _waiting(root, slug):
     """The intakes that a Ready ticket comes from and that the owner has not confirmed as they are, and the tickets without one."""
     folder, found, broken = project_dir(root, slug), {}, {}
     for note in sorted((folder / 'tickets').glob('*.md')):
-        metadata, body = read_note(note)
-        if metadata.get('status') != 'Ready':
-            continue
         try:
+            metadata, body = read_note(note)
+            if metadata.get('status') != 'Ready':
+                continue
             path = linked(folder, body, 'Source intake', '')
             intake = _confirmations.seen(path, path.read_bytes())
+            component(intake['id'])
         except Failure as exc:  # That ticket cannot start; the others still can.
             broken[note.stem] = [str(exc)]
             continue
@@ -47,9 +47,14 @@ def _waiting(root, slug):
     return list(found), broken
 
 
+def _project(root, slug):
+    folder = project_dir(root, slug)
+    return folder, read_note(folder / 'project.md')[0]
+
+
 def _texts(root, slug, identifiers):
     return [{key: intake[key] for key in ('id', 'title', 'text')} for intake, _ in
-            (_confirmable(root, slug, identifier) for identifier in identifiers)]
+            (_confirmable(*_project(root, slug), identifier) for identifier in identifiers)]
 
 
 def _asks(events, data, key):
@@ -64,14 +69,20 @@ def _session(root, owner):
 
 def request(args):
     root, slug = args.root, args.slug
-    project_dir(root, slug)
+    folder, project = _project(root, slug)
     if bool(args.id) == args.ready or len(set(args.id)) != len(args.id):
         raise Failure('usage', 'Name each intake once, or use --ready for those that waiting tickets come from')
     with _ownership(root) as (owner, _, _), _ledger.held(root, slug):
         rows = []
         identifiers, lacking = _waiting(root, slug) if args.ready else ([component(name) for name in args.id], {})
         for identifier in identifiers:
-            intake, violations = _confirmable(root, slug, identifier)
+            try:
+                intake, violations = _confirmable(folder, project, identifier)
+            except Failure as exc:
+                if not args.ready:
+                    raise
+                lacking[identifier] = [str(exc)]
+                continue
             if not violations:
                 rows.append({key: intake[key] for key in ('id', 'title', 'text')})
             elif args.ready:
@@ -87,20 +98,16 @@ def request(args):
                     session=str(session), offset=session.stat().st_size, nonce=secrets.token_hex(16))
         raw = _ledger.encode(data)
         key = hashlib.sha256(raw).hexdigest()
-        folder = _ledger.folder(root, 'intakes', slug, create=True)
-        _durable._publish(_durable._private(folder / 'requests', True) / f'{key}.json', raw)
+        kept = _ledger.folder(root, 'intakes', slug, create=True)
+        _durable._publish(_durable._private(kept / 'requests', True) / f'{key}.json', raw)
         return dict(request=key, asks=_asks(events, data, key), intakes=[row['id'] for row in shown], left=left, lacking=lacking)
 
 
 def _requested(root, slug, key):
-    folder = _ledger.folder(root, 'intakes', slug)
-    path = folder / 'requests' / f'{component(key)}.json' if folder else None
-    if path is None or not path.is_file():
+    found = _confirmations.requested(_ledger.folder(root, 'intakes', slug), key)
+    if found is None:
         raise Failure('confirmation_request', 'Use the request that `factory intake confirm-request` returned for this project')
-    raw = _durable._read(path, private=True)
-    if hashlib.sha256(raw).hexdigest() != key:
-        raise Failure('confirmation_request', 'The request changed')
-    return parse_confirmation_request(raw)
+    return found
 
 
 def form(args):
@@ -119,8 +126,8 @@ def apply(args):
             require_same_scope(data, dict(
                 run=owner['run'], session=str(_session(root, owner)), ledger=len(events),
                 intakes=_texts(root, slug, [row['id'] for row in data['intakes']])))
-            approvals = [_approval.verify_ask(Path(data['session']), ask, data['offset'], field=CONFIRM_FIELD, label=CONFIRM)
-                         for ask in _asks(events, data, args.request)]
+            approvals = _approval.verify_asks(Path(data['session']), _asks(events, data, args.request), data['offset'], key=args.request,
+                                              field=CONFIRM_FIELD, label=CONFIRM)
             event = confirmation_event(data, len(events) + 1, args.request, approvals)
             _ledger.append(_ledger.folder(root, 'intakes', slug), event)
         return dict(sequence=event['sequence'], intakes=[row['id'] for row in event['intakes']],

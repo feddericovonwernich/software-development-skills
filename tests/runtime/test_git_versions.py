@@ -30,6 +30,9 @@ class VersionsTest(unittest.TestCase):
         git('rm', '-q', 'note.md')
         git('commit', '-qm', 'Drop')
         self.assertEqual(sorted(runtime.versions(root, 'note.md')), [b'one', b'three', b'two'])
+        git('merge', '-q', '--no-edit', '-s', 'ours', 'side')  # The text of that branch lost, and its branch is gone.
+        git('branch', '-D', 'side')
+        self.assertEqual(sorted(runtime.versions(root, 'note.md')), [b'one', b'three', b'two'])
         self.assertEqual(runtime.versions(root, 'other.md'), [])
 
 
