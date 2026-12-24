@@ -12,6 +12,9 @@ from support.retry import STRATEGY, UPGRADE, UPGRADE_REASON
 
 class ResetFixture(StructuredHerdr, unittest.TestCase):
     fixture = journal.JournalFixture
+    mode, gate = 'light', 'final'  # The decision whose author exhausts its budget, and the capability it spends.
+    capability = ('upgraded', '--model', UPGRADE, *UPGRADE_REASON)
+    cut = False  # Whether the strategy attempt loses its session before it publishes anything.
     handoff = True  # A case that publishes its own handoff stops on the exhausted, still In Progress objective.
 
     ticket = fixture.ticket
@@ -36,14 +39,14 @@ class ResetFixture(StructuredHerdr, unittest.TestCase):
         self.observe(self.owner, self.ticket_owner)
         pin = self.delivery('run', 'init', self.run_id, self.ticket, '--factory-run', self.factory, '--owner', self.orchestrator)
         self.directory = Path(pin['delivery_root'])
-        self.delivery('run', 'route', self.record, '--mode', 'light', '--predecessor', 'present',
+        self.delivery('run', 'route', self.record, '--mode', self.mode, '--predecessor', 'present',
                       '--reason', 'Count records on the original baseline')
         self.transition('In Progress', '--preflight')
         self.round_file = self.new_round(1)
         self.log = self.directory / 'attempt.log'
         self.stall(1)
         self.stall(2)
-        self.record_retry(3, 'upgraded', '--model', UPGRADE, *UPGRADE_REASON)
+        self.record_retry(3, *self.capability)
         self.stall(3)
         self.record_retry(4, 'strategy', *STRATEGY)
         self.stall(4)
@@ -78,7 +81,7 @@ class ResetFixture(StructuredHerdr, unittest.TestCase):
             return self.cli(*args, **kwargs)
 
     def new_round(self, number):
-        return self.delivery('round', 'create', self.record, 'final', str(number), '--mode', 'light',
+        return self.delivery('round', 'create', self.record, self.gate, str(number), '--mode', self.mode,
                              '--binding', 'a' * 64, '--decision', 'Verify count implementation')['round']
 
     def record_retry(self, number, disposition, *options, **kwargs):
@@ -92,6 +95,11 @@ class ResetFixture(StructuredHerdr, unittest.TestCase):
         writer = prepared['writer']
         self.delivery('dispatch', 'reserve', prepared['dispatch'], '--digest', prepared['sha256'])
         bind(prepared['dispatch'], f'w2:p{number + 1}', f'worker-{number}')
+        if self.cut and number == 4:
+            self.delivery('dispatch', 'settle', prepared['dispatch'], '--authorized', '--reason', 'Session lost its network')
+            self.record_retry(number, 'resolved', '--actual-model', UPGRADE, '--reason', 'The outage is over',
+                              '--expected', 'A fresh author can start')
+            return
         self.log.write_text(f'Attempt {number}: count exceeded the limit')
         self.delivery('assignment', 'block', prepared['dispatch'], '--body', self.body, '--evidence', self.log)
         self.delivery('handoff', 'accept', self.round_file, assignment, str(number), '--writer', writer,

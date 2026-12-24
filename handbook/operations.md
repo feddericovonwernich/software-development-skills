@@ -4,7 +4,7 @@
 
 Describe the work to the factory orchestrator in the **Software Factory** Herdr workspace. It handles intake and coordinates independent tickets in separate worktree-backed workspaces, two at a time by default.
 
-To give an exhausted implementation another full round, ask the factory coordinator to [renew its retry budget](../resources/docs/recovery/budget.md#renew-an-exhausted-objective). Review the proposed recovery plan and confirm in the native prompt. The reset keeps completed work, model capability, prior attempts and approval boundaries.
+To give exhausted work (an architecture, tests, code or documentation author) another full round, ask the factory coordinator to [renew its retry budget](../resources/docs/recovery/budget.md#renew-an-exhausted-objective). Review the proposed recovery plan and confirm in the native prompt. The reset keeps completed work, model capability, prior attempts and approval boundaries.
 
 ## What the factory may do without asking
 

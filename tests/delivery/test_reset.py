@@ -10,7 +10,7 @@ from support import cli
 from support.continuity import agent
 from support.handoff import digest
 from support.reset import ResetFixture
-from support.retry import STRATEGY, UPGRADE, UPGRADE_REASON
+from support.retry import STRATEGY, UPGRADE, UPGRADE_REASON, upgrade_reason
 
 
 class ResetTest(ResetFixture):
@@ -141,3 +141,26 @@ runpy.run_path(sys.argv[0], run_name='__main__')'''
         self.assertIn('Stream integer counts', self.form)
         self.assertIn('value="deny" checked', self.form)
         self.assertTrue(self.objective()['retry']['exhausted'])
+
+
+class ArchitectResetTest(ResetFixture):
+    """ADR-048: the budget of an author of another gate is the owner's to renew, as an implementer's is."""
+    mode, gate = 'full', 'architecture'
+    capability = ('retained', '--model', UPGRADE, *upgrade_reason('architecture'))
+    cut = True
+
+
+    def test_the_owner_renews_an_architect_whose_strategy_was_cut_off(self):
+        state = self.objective()
+        self.assertEqual((state['gate'], state['attempts'][-1]['disposition'], state['actions'], state['canBlock'],
+                          state['resetAction']), ('architecture', 'INTERRUPTED', ['exhausted'], True, 'request_reset'))
+        self.request()
+        self.cli(*self.apply, status=1, violation='approval_required')
+        self.answer()
+        self.cli(*self.apply)
+        renewed = self.objective()
+        self.assertEqual((renewed['resetAction'], renewed['resetAvailable']), ('resume_authorized', False))
+        self.assertEqual([renewed['retry'][k] for k in ('round', 'roundStalls', 'totalStalls')], [2, 0, 3])
+        self.resume()
+        self.stall(5)
+        self.assertEqual(self.objective()['retry']['totalStalls'], 4)
