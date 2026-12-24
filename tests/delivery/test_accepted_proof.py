@@ -144,3 +144,14 @@ class AcceptedProofTest(ProofFixture):
         # A decision that left the route is not worked on, and its objective holds nothing.
         self.factory('run', 'route', self.record, '--mode', 'full', '--staged', '--reason', 'Two boundaries')
         self.assertEqual(self.answers(), (['review'], False, False))
+
+    def test_the_reviewed_patch_applied_again_is_no_correction(self):
+        """The checkout changed, and the tests the review bound did not: the gate would take the same proof for them."""
+        self.halted_then_proved()
+        self.write_tests(3, OWNED)
+        self.decide(patch=['test_counts.py'])
+        self.tests.unlink()
+        self.work('tests', 4, tests=OWNED)
+        self.prepare('proof', 5, violation='retry_halted')
+        self.work('tests', 5, tests=CORRECTED)
+        self.assertEqual(self.answers(), (['repair'], False, True))

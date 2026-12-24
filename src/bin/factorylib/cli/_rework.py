@@ -5,10 +5,12 @@ attempt's work required again (corrected, authored), and RetryBudget whether its
 """
 import hashlib
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from ..core import Failure
 from ..delivery.assignment import PRODUCER_LANES, read_dispatch
 from ..delivery.ticket import UNKNOWN, added, authored, corrected, effects_unknown, identity
+from ..runtime import git
 from ._progress import _file, _product, _tree, patched_paths
 from ._publication import worktree_input
 from .handoff import _REVIEWERS, writer_ledger
@@ -82,7 +84,7 @@ def _changed(opened, inputs, latest, earlier, others, later):
         return _present(tree, name)
 
     if (corrected(paths, record, [_record(tree, a) for a in later], present, added(paths, patches))
-            or authored(paths, record, [_record(tree, a) for a in others], present)):
+            or authored(paths, record, [_record(tree, a) for a in others])):
         return True
     # An architecture document or a plan has no path in the checkout: its author is who handed it in first.
     known = {item['sha256'] for a in earlier for item in a.get('evidence', [])}
@@ -133,7 +135,8 @@ def _present(tree, name):
 
 
 def _reviewed(tree, root, inputs, latest, record):
-    """The checkout paths a review binding holds as its deliverable, each with the digest it bound (UNKNOWN for a patch),
+    """The checkout paths a review binding holds as its deliverable, each with the digest it bound (UNKNOWN for a patch that
+    applies to no bound revision),
     and the digests of an architecture or plan deliverable that names no path."""
     artifacts = {item['path']: item['sha256'] for item in inputs['artifact']}
     if 'snapshot' in inputs:
@@ -151,20 +154,40 @@ def _reviewed(tree, root, inputs, latest, record):
     return paths, documents
 
 
+def _applied(tree, retained, names, revision):
+    """What a retained patch makes of each of these paths on this revision, by digest; None when it does not apply. It is
+    applied to copies in a temporary folder: neither the checkout nor its repository changes."""
+    from .closure import _git
+    committed = {name: entry for name, entry in _tree(tree, revision) if name in names}
+    with TemporaryDirectory() as folder:
+        for name, (mode, oid) in committed.items():
+            if mode == '120000':
+                return None
+            target = Path(folder, name)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(_git(tree, 'cat-file', 'blob', oid))
+        before = {name: _present(Path(folder), name) for name in names}
+        applied = git(folder, 'apply', '--', str(retained), check=False)
+        after = {name: _present(Path(folder), name) for name in names}
+    # Git skips the files of a patch in a folder that some repository holds: that shows nothing either.
+    return after if applied.returncode == 0 and after != before else None
+
+
 def _paths(tree, root, item, inputs, record):
     """The checkout paths of one retained artifact, from the first source that answers: where it was captured, the files of
     its patch, or the only product path that held these bytes in a bound revision, or when the attempt was dispatched or done."""
     origin = worktree_input(item)
     if origin:
         return {origin: item['sha256']}
-    patched = patched_paths(tree, root / item['path'])
-    if patched:
-        return dict.fromkeys(patched, UNKNOWN)
     retained = root / item['path']
+    revisions = [inputs[name] for name in ('revision', 'baseline_revision') if len(inputs.get(name) or '') == 40]
+    patched = patched_paths(tree, retained)
+    if patched:
+        return next(filter(None, (_applied(tree, retained, patched, revision) for revision in revisions)),
+                    dict.fromkeys(patched, UNKNOWN))
     oid = _file(retained.parent, retained.name, 'sha1')[1]
     same = {name for name, entry in record['base'].get('dirty', {}).items() if _digest(entry) == item['sha256']}
     same.update(name for name, state in record['changed'].items() if state == item['sha256'])
-    for revision in {inputs.get('revision'), inputs.get('baseline_revision')}:
-        if revision and len(revision) == 40:
-            same.update(name for name, entry in _tree(tree, revision) if entry[1] == oid[1] and _product(name))
+    for revision in revisions:
+        same.update(name for name, entry in _tree(tree, revision) if entry[1] == oid[1] and _product(name))
     return dict.fromkeys(same, item['sha256']) if len(same) == 1 else {}

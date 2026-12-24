@@ -81,56 +81,42 @@ class ReworkFactsTest(unittest.TestCase):
         self.assertFalse(found('v2'), 'no completed attempt left it')
         self.assertFalse(found(UNKNOWN, writer))
         self.assertFalse(found('v2', writer, paths={}), 'the change is not in what the review bound')
-
-    def test_a_patch_is_compared_with_what_the_attempt_left(self):
-        writer = record(began='v1', captured=['v2'])
-
-        def found(latest, present='v2', later=writer):
-            return corrected({TESTS: UNKNOWN}, latest, [later], lambda name: present)
-
-        self.assertTrue(found(record(began='v1')))
-        self.assertTrue(found(record(began='v1', captured=['v1'])))
-        self.assertTrue(found(record(began='v0', changed='v1')))
-        self.assertFalse(found(record(began='v2', captured=['v0'])), 'an old capture is not what the attempt left')
-        self.assertFalse(found(record(began='v1', unread=True)))
-        self.assertFalse(found(record(began=UNKNOWN)))
+        self.assertFalse(found('v2', writer, paths={TESTS: UNKNOWN}), 'nothing shows what the review bound')
 
     def test_only_a_new_file_of_the_same_kind_joins_what_the_review_bound(self):
         beside = 'tests/test_more.py'
-        reviewed = {TESTS: UNKNOWN}
+        reviewed = {TESTS: 'same'}
         self.assertEqual(added(reviewed, [{TESTS, beside, 'tests/notes.md', 'counts.py'}, {'tests/test_other.py'}]), {beside})
-        self.assertEqual(added({**reviewed, 'tests/test_first.py': UNKNOWN}, [{TESTS, beside}]), set(), 'not the same tests')
+        self.assertEqual(added({**reviewed, 'tests/test_first.py': 'same'}, [{TESTS, beside}]), set(), 'not the same tests')
         self.assertEqual(added({}, [{beside}]), set())
         writer = dict(record(began=None), changed={beside: 'v1'})
 
-        def found(began):
+        def found(began, captured=None):
             latest = dict(record(), began=lambda name: began if name == beside else 'same')
+            latest['captured'] = {beside: {captured}} if captured else {}
             return corrected(reviewed, latest, [writer], lambda name: 'v1' if name == beside else 'same', [beside])
 
         self.assertTrue(found(None))
         self.assertFalse(found('v0'), 'the file was there: the patch only carries it')
+        self.assertFalse(found(None, 'draft'), 'what it left is unknown: it handed in a file that it may have taken back')
 
     def test_only_the_worker_that_wrote_the_rejected_bytes_is_their_author(self):
-        def wrote(latest, *others, reviewed='v1', present='v1'):
-            return authored({TESTS: reviewed}, latest, others, lambda name: present)
+        def wrote(latest, *others, reviewed='v1'):
+            return authored({TESTS: reviewed}, latest, others)
 
-        author = record(began='v0', changed='v1')
-        for reviewed in ('v1', UNKNOWN):
-            self.assertTrue(wrote(author, reviewed=reviewed))
-            self.assertTrue(wrote(author, record(began='v1', captured=['v1']), reviewed=reviewed),
+        for author in (record(began='v0', changed='v1'), record(began='v0', captured=['v1'])):
+            self.assertTrue(wrote(author))
+            self.assertTrue(wrote(author, record(began='v1', captured=['v1'])),
                             'a proof worker that attaches the tests it ran is no second author')
-            self.assertTrue(wrote(author, record(began='v0', changed='v0.5'), reviewed=reviewed))
-            self.assertFalse(wrote(record(began='v1'), reviewed=reviewed))
-            self.assertFalse(wrote(record(began='v1', captured=['v1']), reviewed=reviewed))
-            self.assertFalse(wrote(author, record(began='v0', changed='v1'), reviewed=reviewed),
+            self.assertTrue(wrote(author, record(began='v0', changed='v0.5')))
+            self.assertFalse(wrote(author, record(began='v0', changed='v1')),
                              'two workers at once: the checkout does not show which one wrote it')
-            self.assertFalse(wrote(author, record(began='v0', unread=True), reviewed=reviewed),
-                             'an interrupted writer can have left it')
-            self.assertFalse(wrote(record(began=UNKNOWN, changed='v1'), reviewed=reviewed))
-        self.assertTrue(wrote(record(began='v0', captured=['v1'])))
-        self.assertTrue(wrote(record(began='v0', captured=['v1']), reviewed=UNKNOWN), 'the checkout still holds it')
-        self.assertFalse(wrote(record(began='v0', captured=['draft']), reviewed=UNKNOWN), 'a draft it took back')
-        self.assertFalse(wrote(record(began='v0', captured=['draft'])), 'it captured a draft that no review bound')
+            self.assertFalse(wrote(author, record(began='v0', unread=True)), 'an interrupted writer can have left it')
+            self.assertFalse(wrote(author, reviewed='v2'), 'it wrote something that the review did not bind')
+            self.assertFalse(wrote(author, reviewed=UNKNOWN))
+        self.assertFalse(wrote(record(began='v1')))
+        self.assertFalse(wrote(record(began='v1', captured=['v1'])))
+        self.assertFalse(wrote(record(began=UNKNOWN, changed='v1')))
 
     def test_only_a_standing_request_for_changes_authorizes_the_correction(self):
         def asked(action, *rejections):
