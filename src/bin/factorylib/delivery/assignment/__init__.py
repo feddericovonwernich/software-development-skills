@@ -7,7 +7,7 @@ from .model import (
     FEEDBACK_FIELDS, HANDOFF_DISPOSITION, HANDOFFS, IMPEDIMENT_CATEGORIES, IMPEDIMENT_FIELDS, LANES, OUTCOME_DISPOSITIONS,
     OUTCOME_IDENTITY, PLANNER, PLANNER_LANE, PRODUCER_LANES, RETIRABLE_VIOLATIONS, REVIEW_LANES, REVIEW_MODES, REVIEW_SEATS,
     REVIEWER, REVIEWER_SEATS, SAFE_STOPS, SHA256, TICKET_ORCHESTRATOR, WORKER, WRITER_LANES, lane_seat, model_seat, process_seat,
-    completion_requirement, disposition_of, implementation, incomplete, needs_change, progress_decision, stale_proof,
+    completion_requirement, disposition_of, implementation, incomplete, needs_change, partial_needs_check, progress_decision, stale_proof,
     substantiated,
     validate_progress,
     # Progress
@@ -48,6 +48,8 @@ from .model import (
     NOT_OUTPUT, authored_twin, evidence_directory, execution_output,
     # Feedback
     authorized_assignments, entry_ids, feedback_entries, sanitized,
+    # What agents read (ADR-050)
+    handoff_view, task_sheet,
     # Session names (ADR-044)
     coordinator_label, coordinator_name, factory_writer, owner_name, session_name,
 )

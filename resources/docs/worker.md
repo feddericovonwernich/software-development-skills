@@ -1,18 +1,18 @@
 # Working an assignment
 
-For a dispatched worker or reviewer, on either harness. Your dispatch names your assignment, your writable `scratch_dir` and what completing it requires; `factory_assignment_context` returns them. Examples write `$F` for the factory CLI: `.software-factory/bin/factory` in an installation, `src/bin/factory` in a source checkout ([CLI](factory-records.md#cli)).
+For a dispatched worker or reviewer, on either harness. `factory_assignment_context` returns your assignment. An author, fixer or verifier gets a task sheet: the task, its details, how to finish and where to work. It holds all you act on; open the dispatch file it names only to look up a revision, digest or binding. Examples write `$F` for the factory CLI: `.software-factory/bin/factory` in an installation, `src/bin/factory` in a source checkout ([CLI](factory-records.md#cli)).
 
 ## Produce
 
-Use `factory_assignment_context` in a dispatched worker, on either harness. Producers submit Markdown and evidence with `factory_submit_outcome` or explain a blocker with `factory_report_blocker`. For early capture use `factory_capture_evidence`; pass its retained relative path in `evidence_refs`.
+Producers submit Markdown and evidence with `factory_submit_outcome` or explain a blocker with `factory_report_blocker`. For early capture use `factory_capture_evidence`; pass its retained relative path in `evidence_refs`.
 
-When the dispatch binds a check, run it with `factory_run_check` and act on its `action` ([observed checks](ticket/rounds.md#observed-checks)). Never type or copy a check's output: capture the file the run wrote.
+When the dispatch binds a check, run it with `factory_run_check` and act on its `action` ([observed checks](ticket/rounds.md#observed-checks)); when it passed, submit the `evidence` paths it returned as `evidence_refs`. Never type or copy a check's output: capture the file the run wrote.
 
 The native tools have CLI equivalents, using retained paths:
 
 ```sh
-"$F" --root "$WORKTREE" assignment context "$DISPATCH"
-"$F" --root "$WORKTREE" assignment run-check "$DISPATCH"   # only when the dispatch binds a check
+"$F" --root "$WORKTREE" assignment context "$DISPATCH" --text
+"$F" --root "$WORKTREE" assignment run-check "$DISPATCH"   # only when the dispatch binds a check; then complete with --evidence-ref for each evidence path it returned
 "$F" --root "$WORKTREE" assignment complete "$DISPATCH" --body result.md --evidence check-output.txt
 # Instead of completion when blocked:
 "$F" --root "$WORKTREE" assignment block "$DISPATCH" --body blocker.md

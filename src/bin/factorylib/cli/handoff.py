@@ -4,8 +4,9 @@ import hashlib
 import json
 from pathlib import Path, PurePosixPath
 
-from . import _progress
+from . import _progress, _scratch
 from .._layout import layout
+from .._records import publish
 from ._publication import verify_receipt
 from .artifact import _assignment
 from .binding import inspect_binding
@@ -13,7 +14,7 @@ from ..core import Failure, component, json_safe, result
 # REVIEW_SEATS, check_approval_evidence, contributes and plan_review stay importable here for review and gate.
 from ..delivery.assignment import (
     REVIEW_LANES, REVIEW_SEATS, SHA256, check_approval_evidence, check_evidence_list, check_evidence_reference,
-    check_verdict, check_verdict_evidence, check_writer_ledger, contributes, plan_review, read_dispatch, read_outcome,
+    check_verdict, check_verdict_evidence, check_writer_ledger, contributes, handoff_view, plan_review, read_dispatch, read_outcome,
     read_validation,
     require_accepted_digest, require_attempt, require_attestation, require_complete_evidence, require_independent,
     require_latest_round, require_mutable_round, require_outcome_identity, require_outcome_status,
@@ -130,6 +131,11 @@ def _independent(opened, brief, writer):
 
 
 def _validate(path, assignment, attempt, worktree=None):
+    return _read(path, assignment, attempt, worktree)[:2]
+
+
+def _read(path, assignment, attempt, worktree=None):
+    """A validated original: its metadata, its digest and its body, all from the same bytes."""
     component(assignment)
     require_attempt(attempt)
     fields, _, opened, tree = _round(path, worktree)
@@ -164,7 +170,7 @@ def _validate(path, assignment, attempt, worktree=None):
         if identity['role'] not in _REVIEWERS:
             dispatch, _ = read_dispatch(Path(paths['dispatch']))
             _progress.validate(tree, dispatch, metadata, 'outcome_sha256' in entry)
-        return metadata, digest
+        return metadata, digest, body
     except (OSError, UnicodeError, KeyError, StopIteration, TypeError) as exc:
         raise Failure('invalid_handoff', 'Cannot validate assignment handoff') from exc
 
@@ -173,9 +179,30 @@ def validate_one(path: Path, assignment: str, attempt: int):
     return _validate(path, assignment, attempt)[0]
 
 
-def validate(args):
-    metadata, digest = _validate(args.round_file, args.assignment, args.attempt, args.root)
+def _validation(metadata, digest):
     return result({'outcome': metadata, 'sha256': digest}, judgment_required=('Verify actual writer attribution, allowed changes, technical meaning and fresh-context isolation.',))
+
+
+def validate(args):
+    return _validation(*_validate(args.round_file, args.assignment, args.attempt, args.root))
+
+
+def read(args):
+    """Validate one handoff, save the complete validation in its scratch directory and show what a decision needs.
+
+    Reading accepts nothing: `accept --validation` compares the saved file with a validation of its own.
+    """
+    metadata, digest, body = _read(args.round_file, args.assignment, args.attempt, args.root)
+    validation = _validation(metadata, digest)
+    root = Path(_round(args.round_file, args.root)[2]['delivery_root'])
+    # One file per attempt and digest, so that reading another original never replaces this one.
+    path = _scratch.create(root, args.assignment) / f'validation-{args.attempt}-{digest}.json'
+    try:
+        publish(path, json.dumps(json_safe(validation), ensure_ascii=False, allow_nan=False) + '\n')
+    except FileExistsError:
+        _check_validation(path, path.parent, validation)
+    view = handoff_view(metadata, body, digest=digest, validation=path, judgments=validation['judgment_required'])
+    return result({'view': view, 'validation': str(path), 'sha256': digest}, judgment_required=validation['judgment_required'])
 
 
 def _unique_object(pairs):
@@ -322,7 +349,7 @@ def accept(args):
         current = validate(args)
         digest = current['data']['sha256']
         if args.validation is not None:
-            _check_validation(args.validation, root / 'scratch' / args.assignment, current)
+            _check_validation(args.validation, _scratch.path(root, args.assignment), current)
         require_attestation(args.writer, args.digest, current['data']['outcome']['writer'], digest)
         fields, body, _, _ = _round(path, args.root)
         item = next(item for item in fields['assignments'] if item.get('assignment') == args.assignment and item.get('attempt') == args.attempt)
@@ -348,11 +375,14 @@ def accept(args):
 
 def register(parser):
     actions = parser.add_subparsers(required=True)
-    for name, handler in (('validate', validate), ('accept', accept)):
+    for name, handler in (('validate', validate), ('read', read), ('accept', accept)):
         action = actions.add_parser(name)
         action.add_argument('round_file')
         action.add_argument('assignment')
         action.add_argument('attempt', type=int)
+        if name == 'read':
+            action.add_argument('--text', dest='view', action='store_const', const='view',
+                                help='Print only the view, as Markdown')
         if name == 'accept':
             proof = action.add_mutually_exclusive_group(required=True)
             proof.add_argument('--digest')

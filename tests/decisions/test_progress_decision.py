@@ -27,7 +27,7 @@ from factorylib.cli import _progress
 from factorylib.delivery.assignment import (
     completion_requirement, progress_decision, publication_inputs, remaining_checks, validate_progress,
 )
-from factorylib.delivery.ticket import assignment_brief, check_continuation
+from factorylib.delivery.ticket import assignment_brief, check_continuation, dispatch_body
 
 PROOF = [{'path': 'proof.log', 'sha256': 'b' * 64}]
 OUTPUT = 'c' * 64
@@ -56,7 +56,7 @@ def progress(changed):
     return observed
 
 
-def published(dispatch, *, changed, executed, requested='COMPLETE', receipt=None):
+def published(dispatch, *, changed, executed, requested='COMPLETE', receipt=None, **extra):
     """The disposition publication records, and the original validation then reads.
 
     `receipt` is the latest observed run of a bound check (support.receipts.run), passing by default.
@@ -64,7 +64,7 @@ def published(dispatch, *, changed, executed, requested='COMPLETE', receipt=None
     dispatch = {'progress_baseline': {}, **dispatch}
     observed = progress(changed)
     fields = {'status': 'COMPLETE' if requested == 'COMPLETE' else 'BLOCKED', 'disposition': requested,
-              'evidence': list(PROOF)}
+              'evidence': list(PROOF), **extra}
     try:
         disposition = progress_decision(dispatch, fields, (requested, None), observed, PROOF, PROOF,
                                         lambda fresh: [OUTPUT] if executed else [], receipt or run())
@@ -114,6 +114,17 @@ class CompletionRequirementTest(unittest.TestCase):
         }
         answers = {key: published(DISPATCHES[key[0]], changed=key[1], executed=key[2]) for key in matrix}
         self.assertEqual(answers, matrix)
+
+    def test_the_sheet_asks_for_a_passing_check_where_publication_does(self):
+        """PARTIAL with a real change: a checkpoint needs an observed pass, other work with a bound check does not."""
+        bound = dict(check=CHECK, progress_baseline={'protected': PROTECTED}, decision='Count the runs')
+        for name, needed in (('checkpoint author', True), ('ordinary fixer', False)):
+            dispatch = {**DISPATCHES[name], **bound}
+            for kind, credited in (('passed', True), ('failed', not needed)):
+                answer = published(dispatch, changed=True, executed=True, requested='PARTIAL', receipt=run(kind),
+                                   handoff=dict(category='dependency_repair', reason='Repair the shared schema'))[0]
+                self.assertEqual(answer, 'PARTIAL' if credited else 'refused: continuation_required', (name, kind))
+            self.assertEqual('the bound check passes on it, and the rest waits' in dispatch_body(dispatch, 'Do it.\n')[1], needed)
 
     def test_a_retained_verification_completes_or_cites_its_failed_run(self):
         verify = DISPATCHES['retained verification']

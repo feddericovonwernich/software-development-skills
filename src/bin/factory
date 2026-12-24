@@ -121,7 +121,9 @@ def main():
     except (TypeError, ValueError):
         status = 1
         output = json.dumps(result({}, violations=[{'code': 'invalid_output', 'message': 'Factory result contains unsupported data'}]))
-    print(output)
+    # `--text` prints the one Markdown view an agent reads. A refusal is always the complete JSON.
+    view = getattr(args, 'view', None) if status == 0 else None
+    print(report['data'][view].rstrip('\n') if view else output)
     return status
 
 

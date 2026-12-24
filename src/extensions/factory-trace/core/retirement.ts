@@ -14,7 +14,7 @@ const absent = (path: string) => !lstatSync(path, { throwIfNoEntry: false });
 export function workerPrompt(dispatch: string, reviewer: boolean) {
   const task = reviewer
     ? 'Review only the assigned packet. Submit your decision with factory_submit_verdict.'
-    : 'Create or edit the work files authorized by the dispatch. Publish evidence and outcomes only through the factory submission tools.';
+    : 'It returns your task: carry it out, then use factory_submit_outcome, or factory_report_blocker if you cannot.';
   return `Call factory_assignment_context for ${dispatch}. ${task} Reply only with the assigned outcome path and status.`;
 }
 

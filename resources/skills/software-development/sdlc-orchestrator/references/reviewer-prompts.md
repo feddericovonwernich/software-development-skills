@@ -44,7 +44,7 @@ For a proposed **Not Applicable** slice, both seats independently verify success
 
 ## Code Reviewer A Contextual
 
-Review the implementation diff, ordinary affected documentation or the no-docs rationale, approved architecture and tests, previous code issues, and current check results. Confirm approved tests were not weakened. Credit each checkpoint's evidence to the unit its dispatch assigned under `## Assigned unit`. Only the accepted `integrate` checkpoint proves integrated behavior; storage, milestone or recheck proof does not.
+Review the implementation diff, ordinary affected documentation or the no-docs rationale, approved architecture and tests, previous code issues, and current check results. Confirm approved tests were not weakened. Credit each checkpoint's evidence to the unit its dispatch assigned under `## Task` (`## Assigned unit` in earlier dispatches). Only the accepted `integrate` checkpoint proves integrated behavior; storage, milestone or recheck proof does not.
 
 ## Code Reviewer B Fresh
 
