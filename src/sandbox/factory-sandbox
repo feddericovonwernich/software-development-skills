@@ -8,7 +8,8 @@ joins its web service to the factory's network, and gives the factory a project 
 login NAME gives a factory its logins, or new ones: a client of this machine's OMP gateway, and a Claude Code token and a GitHub
 login that you approve in the browser. models NAME lets it use the models its map names. withdrawn notes that you withdrew old
 Claude Code tokens.
-image builds the image that create uses, and prints its name.
+image builds the image that create uses, and prints its name. With --project it has the tools that a local project declares.
+bring NAME PATH brings a local project into a running factory; create NAME --project PATH does both. The local project stays as it is.
 """
 import argparse
 import contextlib
@@ -27,7 +28,7 @@ import tarfile
 import time
 import uuid
 
-from sandboxlib import github, logins
+from sandboxlib import github, logins, project, toolchain, waiting
 from sandboxlib.host import (
     ATTEMPTS, INTERRUPTIONS, LABEL, SOURCE, Interrupted, Refused, alone, ask, container_of, containers, factory_of,
     in_factory, interrupted, port_of, run, state_folder,
@@ -265,6 +266,31 @@ def create(name, own_image, memory, cpus):
     return f'{given}\n{name} runs. Open it with `factory-sandbox attach {name}`'
 
 
+def project_image(asked):
+    """The image with the tools that a project declares, and what they are."""
+    return toolchain.image(image(), asked.files)
+
+
+def create_for(name, path, leave, own_image, memory, cpus):
+    """A factory with the project of this machine in it. What the project itself refuses is said before anything is made."""
+    asked = project.inspect(path)
+    project.ready(asked, leave)
+    if not own_image:
+        own_image, tools = project_image(asked)
+        print(f'{own_image} has {tools}', flush=True)
+    again = f'`factory-sandbox bring {name} {shlex.quote(str(asked.root))}{" --leave-runs" if leave else ""}`'
+    try:
+        print(create(name, own_image, memory, cpus), flush=True)
+    except (Refused, Interrupted) as reason:
+        if name in containers():
+            raise Refused(f'{reason}. Then use {again}') from None
+        raise
+    try:
+        return project.bring(name, asked, leave)
+    except (Refused, Interrupted) as reason:
+        raise Refused(f'{reason}. {name} runs. If the project is not in it, use {again}') from None
+
+
 def start(name):
     with alone():
         container = container_of(name)['Id']
@@ -329,12 +355,15 @@ def attach(name, command):
                        command[0] if len(command) == 1 else shlex.join(command) or 'herdr'])
 
 
-def listing():
-    rows = [('NAME', 'STATE', 'PORT', 'IMAGE')]
-    rows += [(name, found['State']['Status'], str(port_of(found)), found['Config']['Image'])
-             for name, found in sorted(containers().items())]
+def listing(brief=False):
+    """This machine's factories, and below them who waits for the owner and for what."""
+    rows, below = [('NAME', 'STATE', 'SHOWS', 'PORT', 'IMAGE')], []
+    for name, found in sorted(containers().items()):
+        state, details = waiting.look(found['Id'], brief) if found['State']['Running'] else ('-', [])
+        rows.append((name, found['State']['Status'], state, str(port_of(found)), found['Config']['Image']))
+        below += ['', f'{name} {state}:', *(f'  {line}' for line in details)] if details else []
     table = ['  '.join(cell.ljust(max(len(row[i]) for row in rows)) for i, cell in enumerate(row)).rstrip() for row in rows]
-    return '\n'.join([*table, *logins.pending()])
+    return '\n'.join([*table, *below, *logins.pending()])
 
 
 def main():
@@ -345,14 +374,22 @@ def main():
     command.add_argument('--image', help="an image of the project's own, built FROM the one `image` makes")
     command.add_argument('--memory', default='8g', help='limit for the factory and the containers of its tests (default: 8g)')
     command.add_argument('--cpus', default='4', help='processors for the same (default: 4)')
+    command.add_argument('--project', help='bring this local project into it, with an image that has the tools it declares')
+    command.add_argument('--leave-runs', action='store_true', help='with --project, as for bring')
+    command = actions.add_parser('bring', help='bring a local project into a running factory, without changing it here')
+    command.add_argument('name')
+    command.add_argument('project')
+    command.add_argument('--leave-runs', action='store_true', help='the work under way there ends, and nobody goes on with it')
     for action, about in (('start', 'start a stopped factory'), ('stop', 'stop a factory and keep its data'),
                           ('delete', 'delete a factory and its data, after you type its name')):
         actions.add_parser(action, help=about).add_argument('name')
     command = actions.add_parser('attach', help="open a factory's Herdr, or run a command in it")
     command.add_argument('name')
     command.add_argument('command', nargs=argparse.REMAINDER, help='instead of herdr, such as bash')
-    actions.add_parser('list', help="this machine's factories")
-    actions.add_parser('image', help='build the image that create uses')
+    command = actions.add_parser('list', help="this machine's factories, and which of them waits for you")
+    command.add_argument('--brief', action='store_true', help='without the last lines of the screens that wait')
+    command = actions.add_parser('image', help='build the image that create uses')
+    command.add_argument('--project', help='one with the Node and the package manager that this local project declares')
     command = actions.add_parser('telemetry', help="connect a running factory to this machine's Langfuse")
     command.add_argument('name')
     command.add_argument('--replace', action='store_true', help='replace the credentials the factory already has')
@@ -365,9 +402,11 @@ def main():
     for number in INTERRUPTIONS:
         if signal.getsignal(number) != signal.SIG_IGN:  # As under nohup.
             signal.signal(number, interrupted)
-    does = {'create': lambda: create(args.name, args.image, args.memory, args.cpus), 'start': lambda: start(args.name),
+    does = {'create': lambda: create_for(args.name, args.project, args.leave_runs, args.image, args.memory, args.cpus)
+            if args.project else create(args.name, args.image, args.memory, args.cpus),
+            'bring': lambda: project.bring(args.name, project.inspect(args.project), args.leave_runs), 'start': lambda: start(args.name),
             'stop': lambda: stop(args.name), 'delete': lambda: delete(args.name), 'attach': lambda: attach(args.name, args.command),
-            'list': listing, 'image': image,
+            'list': lambda: listing(args.brief), 'image': lambda: project_image(project.inspect(args.project))[0] if args.project else image(),
             'telemetry': lambda: telemetry(args.name, args.replace), 'login': lambda: login(args.name, args.only),
             'models': lambda: logins.models(args.name), 'withdrawn': logins.withdrawn}
     try:

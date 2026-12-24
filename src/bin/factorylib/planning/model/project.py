@@ -70,6 +70,36 @@ def lifecycle(body):
     return tail[:next_heading.start() if next_heading else len(tail)].strip()
 
 
+_LOG = 'DEVELOPMENT-LOG.md'
+
+
+def _inside(path):
+    """Whether a path is a relative Markdown path of a repository, outside hidden folders such as the factory's."""
+    parts = path.split('/') if isinstance(path, str) else ()
+    return bool(parts) and parts[-1].endswith('.md') and all(
+        part and not part.startswith('.') and '\\' not in part and part.isprintable() for part in parts)
+
+
+def development_log(metadata, tracked, unusable):
+    """Where a project's development log goes in one checkout (ADR-047): {path, source}, and what was found if undecided.
+
+    tracked are the files of that name in the checkout, and unusable(path) says why a file cannot be there, or None.
+    """
+    declared = metadata.get('developmentLog')
+    found = [path for path in tracked if path.split('/')[-1] == _LOG and _inside(path)]
+    if 'developmentLog' in metadata:
+        if not _inside(declared):
+            _invalid('developmentLog must be a relative path of a Markdown file, outside hidden folders')
+        path, source = declared, 'declared'
+    elif len(found) == 1:
+        path, source = found[0], 'existing'
+    else:
+        return dict(path=None, source='undecided', found=found)
+    if reason := unusable(path):
+        raise Failure('unsafe_path', f'The development log {reason}: {path}')
+    return dict(path=path, source=source)
+
+
 def policies_support_numbering(ticket_rules, requirement_rules):
     """Whether the vault's governing policies support per-type tickets and separate intake numbering."""
     return ('Per-type' in ticket_rules and 'nextTicketNumbers' in ticket_rules

@@ -51,6 +51,11 @@ def note_text(metadata, body):
                                 width=float("inf")) + "---\n" + body
 
 
+def unpublished(entry):
+    """Whether a file is what a publication that was cut leaves behind: its temporary file, which nobody reads."""
+    return entry.name.startswith(tempfile.gettempprefix()) and entry.is_file()
+
+
 def publish(path: Path, text: str):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)

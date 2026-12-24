@@ -37,6 +37,9 @@ from .model import (
     successor_eligible, survives, ticket_dispatch_attempt, ticket_handoff_state, ticket_outcome_matches,
     ticket_owner, ticket_state, transfer_action, validate_hold_events, validate_steps, verified_rounds,
     writers_closed,
+    # Starting a ticket over (ADR-047)
+    STATEMENTS, base_problem, held_restart, kept_start, names_restart, next_restart_state, require_bound_start,
+    require_restart_history, require_restarted, restart_basis, restart_event_valid, standing_restart,
     # Upgrade
     check_upgrade_prompt, check_upgrade_receipt, check_upgrade_reservation, require_attachable, require_current_build,
     require_native_owner, require_original_host, require_prompt_target, require_startup_pane,
@@ -60,6 +63,7 @@ from .model import (
     branch_name, check_problems, content_problems, matching_pull, note_authorized, problem, publication,
     publication_overlay, pull_problems, pull_request_body, pull_request_title, require_destination,
 )
+from .runs import delivered, run_tickets
 from .records import (
     parse_archive_manifest, parse_closure_manifest, parse_coordination_event, parse_legacy_receipt,
     parse_legacy_request, parse_pin, parse_recovery_event, read_brief, read_hold_event, read_journal, read_report,

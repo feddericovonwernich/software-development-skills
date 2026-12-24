@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -11,6 +12,11 @@ from support import run_layout as layout
 from support.permission_ledger import record_grant
 from support.handoff import metadata
 from support.vault import INTAKE, TICKET, ticket_project
+from support.cli import FACTORY
+
+sys.path.insert(0, str(FACTORY.parent))
+from factorylib.cli import _restart, recovery
+from factorylib.core import Failure
 
 
 class RecoveryTest(unittest.TestCase):
@@ -36,7 +42,8 @@ class RecoveryTest(unittest.TestCase):
         self.manifest.write_text(json.dumps(dict(limit=1, tickets=[item], holds=[])))
         self.check = ('schedule', 'check', self.manifest, '--ticket', self.ticket)
         self.prepare = ('assignment', 'prepare-ticket', 'demo', self.ticket, '--manifest', self.manifest,
-                        '--body', self.body, '--branch', 'next-delivery', '--base', 'HEAD')
+                        '--body', self.body, '--branch', 'next-delivery', '--base', 'shared')
+        self.git('branch', 'shared')
         self.old = self.base / 'temporary plan'
         self.git('worktree', 'add', '-q', '--detach', self.old)
         brief = self.old / layout.RUNS / 'lost/factory/factory-run.md'
@@ -115,10 +122,64 @@ class RecoveryTest(unittest.TestCase):
         self.cli(*launch)
         reserve = ('assignment', 'reserve-ticket', self.factory, layout.RUN, self.ticket, '--attempt', '1', '--digest')
         self.cli(*reserve, '0' * 64, status=1, violation='dispatch_digest')
+        self.cli(*reserve, prepared['sha256'], status=1, violation='branch_exists')  # Its worktree is made by the launch (ADR-047).
+        self.git('worktree', 'remove', '--force', successor)
+        self.git('branch', '-qD', 'next-delivery')
         self.cli(*reserve, prepared['sha256'])
         self.cli(*reserve, prepared['sha256'], status=1, violation='launch_conflict')
         self.cli('recovery', 'reauthorize', *self.decide, '--previous', renewed['digest'],
                  status=1, violation='launch_conflict')
+
+    def test_a_retired_orphan_whose_note_moved_on_starts_over_and_is_then_adopted(self):
+        ready = self.note.read_bytes()
+        commit = ('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qam', 'Note')
+        self.git('switch', '-qc', 'csv-recovery-plan')
+        self.note.write_bytes(ready.replace(b'status: Ready', b'status: In Progress'))
+        self.git(*commit)
+        restart = ('ticket', 'restart', 'demo', self.ticket, '--authorized-by', 'owner', '--reason', 'Its planning is gone')
+        self.preserve()
+        self.cli(*restart, *self.clear, status=1, violation='recovery_hold')  # Not retired yet.
+        self.cli('recovery', 'retire', *self.decide, *self.clear)
+        self.cli('recovery', 'adopt', *self.decide, status=1)
+        started = self.cli(*restart)
+        self.assertEqual(self.note.read_bytes(), ready)
+        self.git(*commit)
+        self.cli(*self.check, status=1, violation='ticket_not_eligible')  # Held until it is adopted.
+        self.git('switch', '-qc', 'older', 'shared')  # Ready too, and not what was started over.
+        self.cli('recovery', 'adopt', *self.decide, status=1, violation='recovery_hold')
+        self.git('switch', '-q', 'csv-recovery-plan')
+        managed = self.factory.read_bytes()
+        self.factory.write_text('# Factory run\n')
+        self.cli('recovery', 'adopt', *self.decide, status=1, violation='recovery_hold')  # While a new run can still do it.
+        self.factory.write_bytes(managed)
+        adopted = self.cli('recovery', 'adopt', *self.decide)
+        self.assertEqual(self.cli(*restart), started)  # The same decision, until its first dispatch.
+        # Its planning was merged by squash: nothing here has the commit of the decision, so this run's owner decides again.
+        self.git('switch', '-q', '--orphan', 'squashed')
+        self.git('checkout', '-q', 'csv-recovery-plan', '--', '.')
+        self.git(*commit)
+        self.git('branch', '-qM', 'csv-recovery-plan')  # The same name and the same notes.
+        self.cli(*self.check, status=1, violation='ticket_not_eligible')
+        self.cli('recovery', 'reauthorize', *self.decide, '--previous', adopted['digest'], status=1, violation='recovery_hold')
+        orphan = recovery.current(self.root, self.ticket)
+        for successor, allowed in ((orphan['successor'], True), ('competing', False)):
+            with self.subTest(successor=successor), patch.object(recovery, 'current', return_value=dict(orphan, successor=successor)), \
+                    patch.object(_restart, '_append', side_effect=KeyboardInterrupt), \
+                    self.assertRaises(KeyboardInterrupt if allowed else Failure):
+                _restart.restart(SimpleNamespace(root=self.root, slug='demo', id=self.ticket, authorized_by='owner', reason='x',
+                                                 writers_inactive=False, effects_cleared=False))
+        started = self.cli(*restart)
+        prepared = self.save(self.prepared, *self.prepare)
+        self.cli(*restart, status=1, violation='recovery_hold')
+        fields = metadata(Path(prepared['dispatch']))
+        self.assertEqual((fields['recovery'], fields['restart']), (adopted['digest'], started['restart']))
+        self.assertEqual(self.save(self.prepared, *self.prepare), prepared)
+        self.cli(*self.pin)
+        launch = ('assignment', 'inspect-ticket', self.factory, layout.RUN, self.ticket, '--attempt', '1', '--launch')
+        self.cli(*launch, status=1, violation='invalid_recovery')  # The adoption was for the decision before.
+        Path(prepared['dispatch']).with_name('tmpabc').write_text('An earlier publication was cut')
+        self.cli('recovery', 'reauthorize', *self.decide, '--previous', adopted['digest'])
+        self.cli(*launch)
 
     def test_authorized_refresh_keeps_old_snapshot_and_needs_new_decision(self):
         old = self.preserve()

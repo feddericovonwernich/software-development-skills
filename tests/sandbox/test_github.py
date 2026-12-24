@@ -11,6 +11,7 @@ import threading
 import unittest
 
 from support import ROOT
+from support.sandbox_docker import copy_run_reader
 
 ONE, TWO = '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'
 A, B = (f'gho_{letter * 36}' for letter in 'AB')
@@ -82,6 +83,7 @@ class GitHubTest(unittest.TestCase):
         self.addCleanup(self.server.shutdown)
         self.program = self.root / 'src/sandbox/factory-sandbox'
         shutil.copytree(ROOT / 'src/sandbox', self.program.parent, ignore=shutil.ignore_patterns('__pycache__'))
+        copy_run_reader(self.program.parents[2])
         module = self.program.parent / 'sandboxlib/github.py'
         module.write_text(module.read_text().replace("'https://api.github.com'", f"'http://127.0.0.1:{self.server.server_port}'"))
         for name, body in (('docker', DOCKER), ('gh', GH), ('xdg-open', '#!/bin/sh\n')):

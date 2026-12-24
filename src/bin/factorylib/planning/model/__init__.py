@@ -7,7 +7,7 @@ from .bodies import (
     field, meaningful, patch_text, section,
 )
 from .project import (
-    PROCESS_IMPROVEMENT, lifecycle, policies_support_numbering, process_improvement_type, validate_project,
+    PROCESS_IMPROVEMENT, development_log, lifecycle, policies_support_numbering, process_improvement_type, validate_project,
 )
 from .identity import (
     CODE, NUMBER, TICKET_ID, filename_id, link_target, note_matches, only_note, planning_id, ticket_type,
@@ -25,8 +25,8 @@ from .readiness import (
 from .transitions import (
     BLOCKER_NOTE_SECTIONS, STATUSES, TRANSITIONS, admit_transition, blocker_note_additions, blocker_note_drift, blocking_record, journal_pin,
     require_authorization,
-    require_brief_pin, require_closure, require_pin_identity, require_preflight, require_recovery_branch,
-    single_pin,
+    ready_version, require_brief_pin, require_closure, require_pin_identity, require_preflight, require_recovery_branch,
+    require_restartable, single_pin,
 )
 from .questions import (
     ANSWER_BINDING_FIELDS, answer_source_conflicts, binding_sequence, canonical_sequence, check_original,

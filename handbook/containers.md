@@ -9,6 +9,7 @@ Each factory can run in a container of its own, with its own Docker, home, netwo
 - A Linux host on x86-64 with Docker, Compose, OpenSSH and [Sysbox](https://github.com/nestybox/sysbox) 0.7.2. With Docker 29.5 or later, Sysbox needs `"features": {"time-namespaces": false}` in `/etc/docker/daemon.json`.
 - OMP 19.1.1 or later, signed in to `openai-codex` on that host, Claude Code and `gh` installed there, and a systemd user session, which keeps the model gateway running. `loginctl enable-linger` keeps it running after you log out.
 - Update every factory installed directly on that host. An older one that starts recreates the shared Langfuse without the containers' networks; running `software-factory-langfuse` from an updated installation or checkout restores them.
+- Python 3.11 or later with PyYAML, as for a factory installed on the host.
 - Run the commands from a checkout of this repository. `factory-sandbox` is never installed.
 
 ## Make one and connect to it
@@ -25,13 +26,42 @@ src/sandbox/factory-sandbox delete sales            # for good, once you type it
 
 The first `create` builds the image, which downloads about 1 GB: the harnesses, Herdr, Bun, `gh` and Docker at fixed versions, and the rest, such as Git and Python, from Ubuntu 24.04. `create` also starts this machine's Langfuse and gives the factory a project of its own in it. Then it gives the factory its [model logins](#model-logins) and its [GitHub login](#github-login), and you approve one for Claude Code and one for GitHub in the browser. If one of these last steps fails the factory stays, and `factory-sandbox telemetry sales` or `factory-sandbox login sales` repeats it.
 
-Then clone the project, in the factory, into a folder of `/factory/work` or of the home, `/factory/home`: only `/factory` survives a new container. Detach from Herdr as usual, and the factory goes on working. After `stop`, a crash or a reboot of the host, use `start`, then `start-software-factory --resume-run RUN_ID` in the project. Containers do not start by themselves with the host.
+To have your project in it, [bring it](#bring-a-project-in), also as part of `create`. A project that is only on GitHub can be cloned in the factory instead, into a folder of `/factory/work` or of the home, `/factory/home`: only `/factory` survives a new container. Detach from Herdr as usual, and the factory goes on working. After `stop`, a crash or a reboot of the host, use `start`, then `start-software-factory --resume-run RUN_ID` in the project. Containers do not start by themselves with the host.
 
 `delete` removes the container, its network and its data: the clone with everything you have not pushed, the run records, the logins and the Docker data. Its traces stay in Langfuse, and you withdraw its Claude Code token yourself. Its [GitHub login](#github-login) is deleted here but stays valid on GitHub.
 
 Nobody has to trust the project in Claude Code: in a container, each lane's launcher records that for the repository it starts in ([harnesses](harnesses.md#claude-code-lanes)). The project's own `.claude/settings.json`, with its hooks, therefore runs without a question, so put a factory only on repositories you trust with the tokens you give it.
 
 The memory and processor limits, and one of 16384 processes, cover the factory and the containers of its tests together. The proxies of your Docker configuration are not passed on, because they may hold a login.
+
+## Bring a project in
+
+```sh
+src/sandbox/factory-sandbox create sales --project ~/code/shop    # its image, the factory and the project in it
+src/sandbox/factory-sandbox bring sales ~/code/shop               # into a factory that runs
+```
+
+`bring` copies every local branch and tag with its history, pushed or not, and the factory installed in the project, to `/factory/work/shop`. Without an installed factory it installs this checkout's. Then it sets `origin` if the factory's login can use it, and installs the dependencies from the lock file, which runs the project's own scripts in the container. **It only reads your checkout, and runs nothing of it.** Work there stays yours: `bring` is for the first time, and later changes travel through GitHub.
+
+It names what stays, without contents: uncommitted and untracked files, ignored files such as `.env`, stashes, notes, submodules, local Git settings and the factory's private run records. Copy what the project needs, such as an `.env`, yourself.
+
+**Work under way is not moved.** If a run was not released, or a ticket's delivery is unfinished, `bring` refuses and names it. Finish it there. If you end it there instead, and nobody goes on with it, repeat the command with `--leave-runs`. Each such ticket then waits in the factory until you tell the coordinator to [start it over](../resources/docs/recovery/orphans.md#start-a-ticket-over).
+
+If the last step fails, the project is there without its dependencies, and the command prints how to repeat that step. A failure before it leaves nothing of the project. Only one project is brought at a time.
+
+## See who waits for you
+
+`list` shows for each running factory the first of these that applies:
+
+| Shows | When |
+|---|---|
+| `waits for you` | an agent asks a question or for an approval. Below the table are its name and the last lines of its screen |
+| `unknown` | its agents, a project or its records could not be read |
+| `works` | an agent works |
+| `stands still` | nobody works and there is unfinished work. It may be waiting for an answer it asked for in plain text: attach and look |
+| `quiet` | none of these |
+
+`list --brief` leaves the screens out, for a shared screen or a log. It reads and changes nothing in the factory.
 
 ## Model logins
 
@@ -64,7 +94,14 @@ Each factory has its own login of `gh`, which Git uses too. `factory-sandbox` ru
 
 ## Add the project's own tools
 
-Build an image from the one `factory-sandbox image` names, and pass it to `create`:
+`create --project` builds the image by itself for a project of Node, and `factory-sandbox image --project PATH` builds only the image and prints its name. It reads the committed files:
+
+- **Node** from `.nvmrc` or `.node-version`, else `engines.node`: an exact version, a major, or major and minor.
+- **pnpm** from `packageManager` in `package.json`, at an exact version. **npm** is the one inside that Node.
+
+This machine downloads both from nodejs.org and the npm registry and checks them against their checksums. Anything else, such as a range, Yarn, or a lock file of pnpm without `packageManager`, is refused with what to change. A project with only npm's lock file needs no declaration.
+
+For other tools, build an image from the one `factory-sandbox image` names, and pass it to `create`, also with `--project`:
 
 ```sh
 base=$(src/sandbox/factory-sandbox image)

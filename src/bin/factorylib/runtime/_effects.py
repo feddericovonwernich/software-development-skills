@@ -47,9 +47,10 @@ def export_commit(root, commit, folder):
             'checkout-index', '--all', f'--prefix={folder}/', env=index)
 
 
-def push_commit(root, commit, branch):
-    """Push exactly this commit to `origin`'s branch, never by force."""
-    _change(root, 'git', 'push', '--porcelain', '--no-follow-tags', 'origin', f'{commit}:refs/heads/{branch}')
+def push_commit(root, commit, branch, *, new):
+    """Push exactly this commit to `origin`'s branch, never over anything: a new branch only while the remote has none of that name."""
+    absent = [f'--force-with-lease=refs/heads/{branch}:'] if new else []  # Empty: the remote refuses if the branch exists by then.
+    _change(root, 'git', 'push', '--porcelain', '--no-follow-tags', *absent, 'origin', f'{commit}:refs/heads/{branch}')
 
 
 def open_pull_request(root, where, *, branch, base, title, body):

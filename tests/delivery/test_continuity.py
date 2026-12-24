@@ -297,7 +297,8 @@ class ReviewerContinuityTest(TestCase):
 class TicketContinuityTest(StructuredHerdr, HandoffFixture):
     # Reuse the real managed journal fixture without inheriting its unrelated tests.
     fixture = journal_fixture.JournalFixture
-    git, cli, save, start = fixture.git, fixture.cli, fixture.save, fixture.start
+    git, cli, save = fixture.git, fixture.cli, fixture.save
+    plan, first_dispatch, start = fixture.plan, fixture.first_dispatch, fixture.start
     ticket = fixture.ticket
 
     def setUp(self):

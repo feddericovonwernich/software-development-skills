@@ -13,6 +13,7 @@ import threading
 import unittest
 
 from support import ROOT
+from support.sandbox_docker import copy_run_reader
 
 ONE, TWO = '0000000a-0000-4000-8000-00000000000a', '0000000b-0000-4000-8000-00000000000b'
 SHIPPED = ['openai-codex/gpt-6-luna', 'openai-codex/gpt-6.2-sol']
@@ -116,6 +117,7 @@ class LoginsTest(unittest.TestCase):
         self.addCleanup(server.shutdown)
         program = self.root / 'src/sandbox'
         shutil.copytree(ROOT / 'src/sandbox', program, ignore=shutil.ignore_patterns('__pycache__'))
+        copy_run_reader(self.root)
         logins = (program / 'sandboxlib/logins.py').read_text()
         for port in ('3038', '3039'):
             logins = logins.replace(f"'127.0.0.1:{port}'", f"'127.0.0.1:{server.server_port}'")

@@ -28,7 +28,7 @@ stage: 1
 class PublicationDecisionTest(unittest.TestCase):
     def test_the_destination_is_the_dispatched_branch(self):
         for ref, name in (('main', 'main'), ('origin/main', 'main'), ('refs/heads/release/1', 'release/1'),
-                          ('refs/remotes/origin/main', 'main'), ('a' * 40, None), ('abcdef1', None), ('HEAD', None), ('refs/tags/v1', None)):
+                          ('refs/remotes/origin/main', 'main'), ('refs/heads/origin/main', 'origin/main'), ('a' * 40, None), ('abcdef1', None), ('HEAD', None), ('refs/tags/v1', None)):
             self.assertEqual(ticket.branch_name(ref), name)
         ticket.require_destination('work', 'work', 'main', 'main')
         for checked_out, branch, base, default in (('', 'work', 'main', 'main'), ('other', 'work', 'main', 'main'), ('main', 'main', 'dev', 'main'),

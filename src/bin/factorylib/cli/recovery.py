@@ -7,15 +7,16 @@ import os
 from pathlib import Path
 
 from . import _preserve
+from . import _restart
 from . import schedule
 from ._durable import _publish, history, store
-from .._records import producer
+from .._records import producer, unpublished
 from ..core import Failure, component, result
 from ..delivery.ticket import (
     RECOVERY_STEPS as _STEPS, holds_extend, parse_archive_manifest, parse_pin, parse_recovery_event,
     read_ticket_dispatch, read_ticket_outcome, recovery_event_valid, recovery_step, require_bound_adoption,
     require_initial_successor, require_new_run, require_orphan_pin, require_ready_successor, require_resolved_holds,
-    require_same_retry, require_successor, successor_eligible,
+    require_bound_start, require_restart_history, require_restarted, require_same_retry, require_successor, successor_eligible,
 )
 from .round import locked
 
@@ -63,6 +64,7 @@ def eligible(state, root, run):
 
 def require_access(root, ticket, run, worktree=None, *, standalone=False):
     state = current(root, ticket)
+    require_restarted(_restart.standing(root, ticket), run, str(root), recovered=bool(state), standalone=standalone)
     if not state:
         return None
     require_successor(state, str(root), run, standalone=standalone,
@@ -102,17 +104,29 @@ def _planning_pin(root, ticket):
     require_ready_successor(facts)
     planning['project'] = Path(planning['path']).parents[1] / 'project.md'
     pins = {key: hashlib.sha256(Path(planning[key]).read_bytes()).hexdigest() for key in ('source', 'path', 'project')}
-    return dict(pins, branch=planning_branch(root))
+    restarted = _restart.current(root, ticket)
+    return dict(pins, branch=planning_branch(root), **({'restart': restarted['restart']} if restarted else {}))
 
 
 def check_start(root, ticket, run, worktree, index):
     state = require_access(root, ticket, run, worktree, standalone=not index)
-    if state:
+    restarted = _restart.current(root, ticket)
+    if state or restarted:
         from .._layout import layout
+        from ..runtime import revision
         path = Path(layout('factory', run, ticket, index)['dispatch'])
+        if restarted:
+            _restart.require_recording(index, run)
+            if not os.path.lexists(f'{path}.launch.json'):  # Only the reservation asks for the permission and the new branch.
+                raise Failure('recovery_hold', 'A restarted ticket starts from the launch that its coordinator reserved; reserve it first')
         fields, _ = read_ticket_dispatch(path)
-        require_initial_successor(fields, run, ticket)
+        if state:
+            require_initial_successor(fields, run, ticket)
         check_dispatch(root, fields, launch=True, worktree=worktree)
+        head = revision(worktree, 'HEAD')
+        if fields.get('base_revision', head) != head:
+            raise Failure('dispatch_identity', f"This delivery must start from {fields['base_revision'][:12]}, and its checkout is at {head[:12]}. "
+                                               'Do not move it; ask who made it')
     return state
 
 
@@ -183,6 +197,7 @@ def _verify_orphan(root, state):
 def check_dispatch(root, fields, *, launch=False, worktree=None):
     state = require_access(root, fields['ticket'], fields['run'], worktree)
     require_bound_adoption(fields, state)
+    require_bound_start(fields, _restart.standing(root, fields['ticket']), str(root))
     if state:
         from ._ticket_inspection import _repository
         if _repository(fields['repository']) != state['source']['git_common_dir']:
@@ -220,8 +235,12 @@ def _apply(args, directory, state, brief):
             if target == 'adopted':
                 assignment = brief.parent / args.ticket
                 if os.path.lexists(assignment) and (args.action != 'reauthorize' or assignment.is_symlink()
-                        or any(p.name != 'ticket-dispatch.md' for p in assignment.iterdir())):
+                        or any(p.name != 'ticket-dispatch.md' and not unpublished(p) for p in assignment.iterdir())):
                     raise Failure('launch_conflict', 'No recovery decision may override a reserved launch')
+                # Otherwise the ticket would have a successor here that its restart does not let start.
+                if restarted := _restart.standing(args.root, args.ticket):
+                    _restart.require_recording(brief, run)
+                    require_restart_history(restarted)
                 fields['planning'] = _planning_pin(args.root, args.ticket)
     if retry:
         require_same_retry(state, fields)
@@ -239,7 +258,8 @@ def _apply(args, directory, state, brief):
 def _recover(args):
     component(args.ticket)
     if args.action == 'status':
-        return current(args.root, args.ticket) or {'state': 'unregistered'}
+        restarted = _restart.current(args.root, args.ticket)
+        return {**(current(args.root, args.ticket) or {'state': 'unregistered'}), **({'restart': restarted} if restarted else {})}
     component(args.run)
     if args.action == 'inspect':
         source = _preserve.inspect_source(args.root, args.worktree, args.run, args.ticket)
@@ -254,6 +274,11 @@ def _recover(args):
 
 def register(parser):
     commands = parser.add_subparsers(dest='action', required=True)
+    action = commands.add_parser('leave', help='note that a ticket has an earlier delivery in the checkout this project came from')
+    action.add_argument('ticket')
+    action.add_argument('--branch', action='append', default=[], metavar='NAME=COMMIT')
+    action.add_argument('--found', required=True, help='what the other checkout holds of it')
+    action.set_defaults(handler=_restart.leave)
     for name in ('status', 'inspect', *_STEPS):
         action = commands.add_parser(name)
         action.set_defaults(handler=_recover)

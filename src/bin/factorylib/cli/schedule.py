@@ -14,6 +14,7 @@ from .._layout import RUNS, ignored, layout, layout_component, validation_pass
 from ._ticket_inspection import blocked_resume
 from ..core import Failure, component, parse_input, result
 from ..delivery import schedule as model
+from ..delivery.ticket import held_restart
 
 
 # What the lock itself keeps in the factory's folder: the lock, those of ended coordinators and unfinished writes.
@@ -316,6 +317,7 @@ def inspect(args):
         judgments.extend(pending)
     if resumed:
         judgments.append(model.RESUME_JUDGMENT)
+    from ._restart import standing as restarted
     from .recovery import _read, eligible as adopted, store, surviving_holds
     base = store(args.root, create=False)
     recoveries = {}
@@ -331,9 +333,14 @@ def inspect(args):
                     if event['state'] != 'resolved':
                         holds.append(model.held_effects(event.get('attempt', path.name), event.get('effects', [])))
     run = os.environ.get('SOFTWARE_FACTORY_RUN_ID')
-    orphaned = {ticket[0]['id'] for ticket in tickets
-                if recoveries.get(ticket[0]['id']) and not adopted(recoveries[ticket[0]['id']], args.root, run)}
-    active, available, eligible, held, conflicts = model.eligibility(limit, tickets, holds, resumed, orphaned)
+    stopped = {}
+    for identifier in by_id:
+        recovery = recoveries.get(identifier)
+        if recovery and not adopted(recovery, args.root, run):
+            stopped[identifier] = 'orphan recovery requires an authorized successor'
+        elif reason := held_restart(restarted(args.root, identifier), run, str(args.root), recovered=bool(recovery)):
+            stopped[identifier] = reason
+    active, available, eligible, held, conflicts = model.eligibility(limit, tickets, holds, resumed, stopped)
     return result({'limit': limit, 'active': active, 'available_slots': available,
                    'eligible': eligible, 'held': held, 'conflicts': conflicts,
                    **({'resumed': resumed} if resumed else {})}, judgment_required=judgments)

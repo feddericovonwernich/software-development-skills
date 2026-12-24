@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import _merge, _outgoing, _permissions, execution
+from . import _baseline, _merge, _outgoing, _permissions, execution
 from .. import runtime
 from .._layout import layout
 from ..core import Failure, result
@@ -76,7 +76,7 @@ def push(args):
     if not case.dispatches:
         return _standalone(args, permission)
     _destination(case)
-    problems, remote = [], runtime.remote_tip(case.root, case.branch)
+    problems, remote, fields = [], runtime.remote_tip(case.root, case.branch), case.dispatches[-1][2]
     base = runtime.fetch_branch(case.root, case.base)
     changes = _outgoing.outgoing(case.root, case.planning, base, case.head)
     problems += _outgoing.findings(changes, str(case.root), case.branch)
@@ -84,17 +84,34 @@ def push(args):
                                                       check=False).returncode:
         problems.append(problem('not_fast_forward', f'The remote {case.branch} is at {remote[:12]}, which this checkout does not '
                                                     'contain; it is never overwritten'))
+    elif _baseline.foreign_remote(case.planning, case.root, fields, remote, case.head):
+        problems.append(problem('branch_exists', f'The remote already has a branch {case.branch} at {remote[:12]}, which this '
+                                                 'delivery did not push. This ticket started over on a new branch; ask who made it'))
     found = publication(permission, problems, next_step=CORRECT, branch=case.branch, base=case.base, head=case.head,
                         uncommitted=_uncommitted(case.root), state='pushed' if remote == case.head else 'not_pushed')
-    if args.check or found['state'] == 'pushed':
+
+    def note(does, *kind):
+        if 'base_revision' in fields:
+            does(case.planning, case.root, fields, case.head, *kind)
+    if args.check:
+        return result(found)
+    if found['state'] == 'pushed':
+        note(_baseline.note_push, 'seen')
         return result(found)
     if found['answer'] != 'allowed':
         return _merge.refusal(found)
     _require_publisher(case)
     with _fence(case, 'push'):
-        runtime.push_commit(case.root, case.head, case.branch)
+        note(_baseline.note_push, 'sent')
+        try:
+            runtime.push_commit(case.root, case.head, case.branch, new=not remote)
+        except Failure:
+            if runtime.remote_tip(case.root, case.branch) != case.head:  # It answers, and has not taken it.
+                note(_baseline.forget_push)
+            raise
     if runtime.remote_tip(case.root, case.branch) != case.head:
         raise Failure('push_unconfirmed', f'GitHub does not show {case.head[:12]} at {case.branch}; run this command again')
+    note(_baseline.note_push, 'seen')
     return result(dict(found, state='pushed'))
 
 

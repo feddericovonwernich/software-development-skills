@@ -156,4 +156,9 @@ if [[ -n $name ]]; then
     (( i < 40 )) || printf 'software-factory: Herdr did not recognize the coordinator in time to name it %s\n' "$name" >&2
   fi
 fi
+# Herdr refuses to open inside itself, and the one this ran in already shows the new workspace.
+if [[ ${HERDR_ENV:-} == 1 ]]; then
+  printf 'software-factory: the coordinator was launched in this Herdr, in pane %s of the workspace "%s"\n' "$pane" "$label"
+  exit 0
+fi
 exec herdr

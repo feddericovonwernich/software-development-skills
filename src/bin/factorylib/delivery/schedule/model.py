@@ -286,11 +286,11 @@ def require_resume_binding(prior, attempt, dispatch_sha):
         raise Failure('invalid_resume', 'Attempt or dispatch digest differs from current ownership')
 
 
-def eligibility(limit, tickets, holds, resumed, orphaned):
+def eligibility(limit, tickets, holds, resumed, stopped):
     """Which tickets may start now and why the others are held.
 
     tickets are (item, paths, effects, unknown path, unknown effects), holds (attempt, effects, unknown),
-    resumed the IDs being resumed and orphaned the IDs whose recovery has no authorized successor.
+    resumed the IDs being resumed and stopped the reasons why recovery holds a ticket, by ID.
     Returns the active IDs, available slots, eligible IDs, held reasons by ID and pairwise conflicts.
     """
     active = [ticket for ticket in tickets if ticket[0]['active']]
@@ -307,8 +307,8 @@ def eligibility(limit, tickets, holds, resumed, orphaned):
         item, paths, effects, unknown_path, unknown_effects = ticket
         identifier = item['id']
         reasons = []
-        if identifier in orphaned:
-            reasons.append('orphan recovery requires an authorized successor')
+        if identifier in stopped:
+            reasons.append(stopped[identifier])
         if item['active']:
             reasons.append('already active')
         elif available == 0:

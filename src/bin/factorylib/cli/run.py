@@ -63,6 +63,8 @@ def _brief_body(data, planning, history):
     if history:
         dispatch, _ = read_ticket_dispatch(Path(history[-1]['dispatch']))
         assignment = f"`{dispatch['repository']}` at `{dispatch['base']}`"
+        if 'base_revision' in dispatch:
+            assignment += f", started over from `{dispatch['base_revision']}`"
     return template.read_text(encoding='utf-8').format(
         **data, factory_index=data['factory_run'] or 'standalone', delivery_git=delivery,
         planning_git=delivery if data['planning_root'] == data['worktree'] else _git_snapshot(root),

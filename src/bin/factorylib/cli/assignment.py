@@ -2,16 +2,17 @@
 
 from contextlib import nullcontext
 import hashlib
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import _permissions, execution
+from . import _baseline, _permissions, _restart, execution
 from .._layout import layout
 from ..core import Failure, component, result
 from ..delivery.assignment import factory_writer, owner_name, require_accepted_digest
 from ..delivery.gate import read_round
 from ..delivery.ticket import (
-    blocked_reconciliation, read_ticket_dispatch, require_distinct_replacement, require_reconciled_ticket, ticket_claim,
+    blocked_reconciliation, kept_start, read_ticket_dispatch, require_distinct_replacement, require_reconciled_ticket, ticket_claim,
 )
 from ..planning import field, read_note, section
 from .handoff import validate_one
@@ -74,7 +75,6 @@ def reconcile_round(args):
 
 def prepare_ticket(args):
     """Publish the first assignment from the selected, validated planning ticket."""
-    import os
     from . import schedule
     from . import ticket
     from .artifact import _read_body
@@ -110,6 +110,11 @@ def prepare_ticket(args):
         fields['intake'] = {key: intake[key] for key in ('id', 'sha256')}
     from .recovery import require_access
     recovery = require_access(args.root, args.ticket, run)
+    restarted = _restart.standing(args.root, args.ticket)
+    started, doubts = _baseline.first_attempt(args, fields, Path(paths['dispatch']), recovery, restarted)
+    fields.update(started)
+    if 'restart' in started:
+        _restart.require_recording(factory_run, run)
     if not recovery:
         _permissions.require(_permissions.answer(args.root, args.slug, 'next-ticket', ticket=args.ticket, run=run))
     else:
@@ -121,11 +126,12 @@ def prepare_ticket(args):
     inspected = inspect_ticket(SimpleNamespace(root=args.root, worktree=None, **fields), draft_fields=fields)
     if Path(paths['record']).exists() or Path(paths['dispatch'] + '.launch.json').exists() or Path(paths['outcome']).exists():
         raise Failure('launch_conflict', 'Assignment already launched or settled; reconcile the original')
-    inspected['sha256'] = publish_or_recover(Path(paths['dispatch']), render(fields, body))
+    with _restart.starting(args.root, args.ticket, run, started['restart']) if 'restart' in started else nullcontext():
+        inspected['sha256'] = publish_or_recover(Path(paths['dispatch']), render(fields, body))
     declared = field(section(read_note(Path(readiness['data']['path']))[1], 'Scope and ownership'), 'Dependencies')
     judgment = (f"The ticket's own Dependencies say: {declared or 'nothing'}. Confirm that the manifest names each ticket "
                 'that must be merged before this one',)
-    return result(inspected, judgment_required=(*readiness['judgment_required'], *selection['judgment_required'], *judgment))
+    return result(inspected, judgment_required=(*readiness['judgment_required'], *selection['judgment_required'], *judgment, *doubts))
 
 
 def _prepare_replacement(args):
@@ -163,6 +169,7 @@ def _prepare_replacement(args):
                                          lambda: _dispatches(factory_run, run, args.ticket))
             fields = {key: previous[key] for key in ('run', 'ticket', 'factory_run', 'record', 'writer',
                                                      'repository', 'branch', 'base')}
+            fields.update(kept_start(previous))
             fields.update(attempt=attempt, assignment=assignment, orchestrator=owner,
                           outcome=paths['outcome'], resume_outcome_sha256=prior['outcome_sha256'])
             from .recovery import require_access
@@ -181,7 +188,6 @@ def _prepare_replacement(args):
 
 def reserve_ticket(args):
     """Claim a checked native launch under the same ownership lock as recovery decisions."""
-    import os
     from . import schedule
     from .journal import _check_launch
     from .recovery import require_access
@@ -204,7 +210,9 @@ def reserve_ticket(args):
                 if attempt < args.attempt:
                     execution.require_closed(path)
             worktree = opened['worktree']
-        elif not require_access(planning, ticket['ticket'], ticket['run']):
+        elif 'base_revision' in ticket:
+            _baseline.require_new_branch(ticket['repository'], ticket['branch'])
+        if args.attempt == 1 and not require_access(planning, ticket['ticket'], ticket['run']):
             slug = _permissions.project_of(ticket)
             named = read_ticket_dispatch(Path(ticket['dispatch']))[0].get('intake')
 
@@ -258,6 +266,7 @@ def register(parser):
     action.add_argument('--allow-pi', action='store_true')
     for field in ('branch', 'base', 'manifest', 'body'):
         action.add_argument('--' + field, required=True)
+    action.add_argument('--base-revision', help='the commit of the base that a ticket which starts over begins from; its tip if absent')
     action.set_defaults(handler=prepare_ticket)
     action = actions.add_parser('prepare-replacement')
     action.add_argument('ticket')

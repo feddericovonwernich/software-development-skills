@@ -15,6 +15,13 @@ UUID = re.compile(r'[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}')
 ATTEMPTS = 120
 # The terminal closing or a request to end must undo a creation too, as Ctrl-C does.
 INTERRUPTIONS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+# Without a Herdr there is no pane, and so no lane. One that does not answer may have some.
+AGENTS = '''pgrep -u "$(id -u)" -x herdr > /dev/null
+case $? in
+    0) herdr agent list ;;
+    1) echo '{"result": {"agents": []}}' ;;
+    *) exit 1 ;;
+esac'''
 
 
 class Refused(Exception):
@@ -29,16 +36,22 @@ def interrupted(number, frame):
     raise Interrupted('interrupted')
 
 
-def run(*command, input=None, errors='strict'):
-    """What a command prints, line endings included. Its own diagnostics go to this program's."""
+def run(*command, input=None, errors='strict', seconds=None):
+    """What a command prints, line endings included, if it ends in time. Its own diagnostics go to this program's."""
     data = input.encode() if isinstance(input, str) else input
     with subprocess.Popen([str(part) for part in command], stdout=subprocess.PIPE,
                           stdin=None if data is None else subprocess.PIPE) as child:
         try:
-            printed, _ = child.communicate(data)
+            printed, _ = child.communicate(data, timeout=seconds)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.communicate()
+            raise Refused(f'{Path(str(command[0])).name} {command[1] if len(command) > 1 else ""} gave no answer in {seconds} seconds') from None
         except Interrupted:
             # Let it clean up: while it issues keys, software-factory-langfuse has a container that holds them.
             child.terminate()
+            if child.stdin:
+                child.stdin.close()  # What it started may read on, and would wait for the rest.
             child.communicate()
             raise
     if child.returncode:

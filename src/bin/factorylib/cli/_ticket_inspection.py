@@ -10,7 +10,7 @@ from . import execution
 from .._layout import layout
 from ..core import Failure, component
 from ..delivery.ticket import (
-    PREFLIGHT, check_dispatch_refs, orchestrator, read_brief, read_ticket_dispatch, recorded_pairing,
+    PREFLIGHT, check_dispatch_refs, kept_start, orchestrator, read_brief, read_ticket_dispatch, recorded_pairing,
     require_active_ticket, require_blocked_run,
     require_current_scope, require_dispatch_identity, require_matched_blocked, require_no_answer_binding,
     require_preserved_refs, require_resumable_status,
@@ -116,7 +116,7 @@ def _inspect_ticket(args, *, draft_fields=None, locked_owner=None):
     return {**identity, 'dispatch': str(dispatch), 'planning_root': str(planning), 'feedback': paths['feedback'],
             'assignment': assignment, 'sha256': digest,
             'writer': fields['writer'], 'orchestrator': owner,
-            'repository': repository, 'branch': fields['branch'], 'base': fields['base']}
+            'repository': repository, 'branch': fields['branch'], 'base': fields['base'], **kept_start(fields)}
 
 
 def _current_scope(opened, owner, replacement=None):

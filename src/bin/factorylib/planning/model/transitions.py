@@ -2,7 +2,8 @@
 import re
 
 from ...core import Failure
-from .bodies import patch_text
+from .bodies import field, patch_text
+from .readiness import RESUMABLE
 
 STATUSES = ('Draft', 'Ready', 'In Progress', 'Blocked', 'Done', 'Cancelled')
 TRANSITIONS = {('Ready', 'In Progress'), ('Blocked', 'In Progress'),
@@ -37,6 +38,20 @@ def admit_transition(old, to, reason, body):
     problem = patch_text(body) if to in RECORDING else None
     if problem:
         raise Failure('patch_text', problem)
+
+
+def require_restartable(status, *, left):
+    """Refuse to start over a ticket whose status shows no interrupted delivery. One left behind may never have noted its start."""
+    if status not in (*RESUMABLE, *(('Ready',) if left else ())):
+        raise Failure('invalid_transition', f'A ticket starts over from In Progress or Blocked, not from {status}')
+
+
+def ready_version(identifier, versions):
+    """The commit and blob of a ticket's newest Ready version; versions are (commit, blob, note), newest first."""
+    for commit, blob, (metadata, body) in versions:
+        if metadata.get('status') == 'Ready' and field(body, 'Ticket ID') == identifier:
+            return commit, blob
+    raise Failure('no_ready_version', 'This branch never held the ticket as Ready at this path; plan it again')
 
 
 def require_brief_pin(brief, opened):

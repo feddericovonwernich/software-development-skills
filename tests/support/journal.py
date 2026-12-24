@@ -44,7 +44,8 @@ class JournalFixture(unittest.TestCase):
         destination.write_bytes(proc.stdout)
         return json.loads(proc.stdout)['data']
 
-    def start(self):
+    def plan(self):
+        """An acquired schedule and a committed Ready ticket, selected and with its permission to start."""
         self.factory.unlink()  # The layout fixture supplies a legacy index.
         self.cli('schedule', 'acquire')
         self.cli(*self.init)
@@ -58,9 +59,14 @@ class JournalFixture(unittest.TestCase):
         self.item = dict(id=self.ticket, active=False, pi_authorized=False, dependencies=[], writes=[], effects=[])
         self.manifest.write_text(json.dumps(dict(limit=1, tickets=[dict(self.item, project='demo')], holds=[])))
         record_grant(self.root, self.run_id, [self.ticket], 'next-ticket')
-        prepared = self.save(self.prepared, 'assignment', 'prepare-ticket', 'demo', self.ticket,
-                             '--manifest', self.manifest, '--body', self.body, '--branch', 'delivery',
-                             '--base', getattr(self, 'base_ref', 'HEAD'))
+
+    def first_dispatch(self, *options, branch='delivery'):
+        return ('assignment', 'prepare-ticket', 'demo', self.ticket, '--manifest', self.manifest, '--body', self.body,
+                '--branch', branch, '--base', getattr(self, 'base_ref', 'HEAD'), *options)
+
+    def start(self):
+        self.plan()
+        prepared = self.save(self.prepared, *self.first_dispatch())
         self.orchestrator = prepared['orchestrator']  # The factory names the ticket's owner (ADR-044).
         return prepared
 

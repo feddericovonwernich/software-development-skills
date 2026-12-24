@@ -80,6 +80,8 @@ nextIntakeNumber: 1
 ---
 ```
 
+A project whose structure has rules may say where its development log goes, as a path from the root of the repository: `developmentLog: docs/DEVELOPMENT-LOG.md`.
+
 ---
 
 ## Ticket Types

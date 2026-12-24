@@ -27,7 +27,7 @@ Before design, inspect when present:
 - `REQUIREMENTS-CONSTITUTION.md`, `TICKETS-CONSTITUTION.md`, `OBSIDIAN-USAGE.md`, `obsidian-vault/docs/PROJECT-DOCS-GUIDE.md`;
 - project metadata, related intakes, epics and tickets, and existing `docs/<project>` pages;
 - relevant source, manifests, configuration, schemas, APIs, tests and deployment files;
-- `DEVELOPMENT-LOG.md` when work may create a durable decision;
+- the development log, where `factory project log SLUG` says, when work may create a durable decision;
 - the application lifecycle policy and the project's recorded stage, core outcome and operating boundaries.
 
 Use the CLI for deterministic inspection; read its full JSON envelope and preserve human judgment:
