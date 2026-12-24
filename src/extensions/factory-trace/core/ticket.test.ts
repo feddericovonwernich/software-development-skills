@@ -7,7 +7,7 @@ import { context, trace } from '@opentelemetry/api';
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 import factory from '../index';
 import { requireUnusedName } from './runtime';
-import { acquireSchedule, idleAgent, layoutProcess, removeScratch, setupLayout, unheldName, writeTicketDispatch } from './launch-fixture.test';
+import { acquireSchedule, allowStart, idleAgent, layoutProcess, removeScratch, setupLayout, unheldName, writeTicketDispatch } from './launch-fixture.test';
 import { reviewerB, ticketOrchestrator, worker } from '../../../../resources/factory-models.json';
 
 const saved = { ...process.env };
@@ -54,6 +54,7 @@ test.each([
   const isTicket = name === 'herdr_ticket_spawn';
   const fixture = setupLayout(isTicket ? 1 : 2);
   const nativeOwner = isTicket && !mismatch && !failPrompt;
+  if (isTicket) allowStart(fixture);
   if (nativeOwner) {
     Object.assign(process.env, { SOFTWARE_FACTORY_COMPONENT: 'factory_orchestrator',
       SOFTWARE_FACTORY_STARTUP_MODEL: model, SOFTWARE_FACTORY_EXECUTION_PROTOCOL: '1', SOFTWARE_FACTORY_OWNER_SESSION: '/stale' });

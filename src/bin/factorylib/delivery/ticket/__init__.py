@@ -54,6 +54,11 @@ from .model import (
     verification_route,
     # The final commit closure binds (ADR-026)
     approved_test_decisions, approved_tests, final_commit,
+    # Decisions the factory takes and publishing the reviewed change (ADR-045)
+    decision_view, decisions_text, in_force, recorded, require_closable_decisions, require_reviewed_decisions,
+    require_complete_adr, require_reviewed_intake, withdrawn,
+    branch_name, check_problems, content_problems, matching_pull, note_authorized, problem, publication,
+    publication_overlay, pull_problems, pull_request_body, pull_request_title, require_destination,
 )
 from .records import (
     parse_archive_manifest, parse_closure_manifest, parse_coordination_event, parse_legacy_receipt,

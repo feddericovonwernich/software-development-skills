@@ -35,7 +35,7 @@ from .questions import (
     require_plain_draft, sequence_file,
 )
 from .docs import (
-    DOC_SECTIONS, doc_links, implementation_references, missing_sections, placeholder,
+    DOC_SECTIONS, adr_gaps, doc_links, implementation_references, missing_sections, placeholder,
 )
 from .allocation import (
     PI_EVIDENCE, IssuedIds, advance_counter, allocate_number, allocation_type, filed_feedback, filing_location,
@@ -46,4 +46,13 @@ from .allocation import (
 from .bootstrap import (
     KEY, SLUG, bootstrap_types, default_types, new_project, require_project_identity, require_reuse_root_alone,
     require_scaffold, require_workspace_slug, strictly_inside,
+)
+from .content import (
+    counters_only, intake_confirmed, permission_record_project, planning_kind, planning_problems,
+)
+from .permissions import (
+    APPROVE, FIELD, OWNER_ONLY, PERMISSIONS, applied_grant, check_permission_event, form_facts, grant_event,
+    kept_permissions, merge_checks, narrowed_record, permission_answer, permission_names, permission_state, record_body,
+    record_fields, record_standing, record_view, record_write, require_fresh_request, start_answer, withdrawal_event,
+    without_ticket_grant,
 )

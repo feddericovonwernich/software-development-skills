@@ -60,6 +60,6 @@ from .records import (
     read_dispatch, read_feedback, read_outcome, read_settlement, read_validation,
 )
 from .model import (
-    checkpoint_violations, delivery_violations, in_scope, is_run_evidence, planning_violations,
-    preflight_judgment, preflight_violations, scope_paths,
+    checkpoint_violations, credentials, delivery_violations, in_scope, is_run_evidence, outgoing_violations,
+    planning_violations, preflight_judgment, preflight_violations, scope_paths, workflow_violation,
 )

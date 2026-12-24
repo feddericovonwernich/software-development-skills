@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 from .._layout import layout, validation_pass
 from .._records import publish, render
-from ._ticket_dispatches import _dispatches, _factory_paths, _orchestrator
+from ._ticket_dispatches import _dispatches, _factory_paths, _orchestrator, replacement_provenance
 from ._ticket_inspection import inspect_ticket
 from ._ticket_ownership import ownership
 from ..core import Failure, component, result
@@ -197,6 +197,7 @@ def bind_answer(args):
         request = SimpleNamespace(**scope, root=args.root, attempt=latest[0] + 1, worktree=opened['worktree'])
         if 'recovery' in latest[2]:
             fields['recovery'] = latest[2]['recovery']
+        fields.update(replacement_provenance(attempts))
         ticket = inspect_ticket(request, draft_fields=fields)
         path = Path(ticket['dispatch'])
         if any(os.path.lexists(p) for p in (path, str(path) + '.launch.json', ticket['outcome'])):

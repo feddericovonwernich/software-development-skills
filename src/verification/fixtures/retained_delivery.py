@@ -210,6 +210,8 @@ class Delivery:
         self.journal = self.cli('journal', 'init', '--body', self.scope)['factory_run']
         prepared = self.scratch / 'first.json'
         names = ('--writer', 'factory', '--orchestrator', 'original') if self.chosen else ()
+        from support.permission_ledger import record_grant  # `offline` puts tests/ on the path.
+        record_grant(self.project, self.run_id, [self.ticket], 'next-ticket')
         first = self.cli('assignment', 'prepare-ticket', 'demo', self.ticket, '--manifest', selection,
                          '--body', self.brief, *names, '--branch', 'delivery', '--base', self.baseline, save=prepared)
         pin = self.cli('journal', 'pin', prepared)
@@ -302,7 +304,7 @@ class Delivery:
     def review(self, gate, scope, producer, task, **draft):
         """Bind the producer's artifact and evidence, and approve it with two independent reviewers."""
         artifact, evidence, *_ = (e['path'] for e in delivery.note(producer)['evidence'])
-        inputs = dict(requirements=[self.requirements], artifact=[artifact], technical_artifact=artifact,
+        inputs = dict(requirements=self.requirements, artifact=[artifact], technical_artifact=artifact,
                       evidence=[evidence], **draft)
         if scope == 'plan':
             inputs.update(slices=list(SLICES), evidence=[])
@@ -319,8 +321,10 @@ class Delivery:
 
     def design(self):
         ledger = self.produce('architecture', 'ticket')
-        self.requirements = self.work('evidence', 'capture', self.record, self.scope,
-                                      (Path(ledger).parent / 'evidence/requirements.md').relative_to(self.root))['path']
+        intake, = (self.project / 'obsidian-vault/tickets-system/demo/intakes').glob('*.md')
+        self.requirements = [self.work('evidence', 'capture', self.record, source,
+                                       (Path(ledger).parent / 'evidence' / name).relative_to(self.root))['path']
+                             for source, name in ((self.scope, 'requirements.md'), (intake, 'intake.md'))]
 
         def write(directory):
             design = directory / 'design.md'

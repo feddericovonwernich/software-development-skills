@@ -23,7 +23,7 @@ from ..delivery.assignment import (
     require_review_input, require_review_token,
 )
 from ..delivery.gate import obligations_footer, read_round, review_obligations
-from ..delivery.ticket import dispatch_body, read_brief
+from ..delivery.ticket import decisions_text, dispatch_body, read_brief
 from .handoff import _REVIEWERS, _round, _validate, production_inputs, require_mutable, writer_ledger
 from .round import accepted_inputs, layout_args, locked, publish_or_recover, replace
 
@@ -182,6 +182,7 @@ def prepare(args):
             staged = fields['scope'] == 'plan' or fields['scope'].startswith('slice-')
             body += '\n\n' + obligations_footer(review_obligations(fields['gate'], fields['scope'], staged,
                                                                     bool(fields.get('checklist'))))
+            body += '\n\n' * ('decisions' in fields) + decisions_text(fields.get('decisions'))
             body += ('\n\n## Publish your verdict\n\n'
                      'Predecessor RED means the original behavior should fail the new assertion, not that '
                      'the candidate failed. Evidence and artifact labels describe the bound purpose, not a verdict. '

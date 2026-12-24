@@ -39,12 +39,35 @@ A launch refuses a name another live Herdr agent holds, before it claims anythin
 
 ## Owner decisions through the native ask
 
-Some recoveries need the human owner's decision on a form the CLI returns as `data.form` (`execution legacy-request`, `review inactivity-request`, `retry reset-request`). The scheduling owner presents it through its harness's native ask, in the same session that will apply it, and the apply command reads the answer from that session's transcript:
+Standing permissions and some recoveries need the human owner's decision on a form the CLI returns as `data.form` (`permission request`, `execution legacy-request`, `review inactivity-request`, `retry reset-request`). The scheduling owner presents it through its harness's native ask, in the same session that will apply it, and the apply command reads the answer from that session's transcript:
 
 - **OMP:** the `ask` tool, with `data.form` unchanged.
 - **Claude Code:** `AskUserQuestion` with exactly one question: `data.form` verbatim, never shortened or reformatted. Its options are the form's choices, each labelled exactly as the form labels it (for example `Keep blocked` and the approving label). Ask nothing else in that call.
 
 Only the approving label, chosen in that answer, counts. A chat reply, an edited or split form, denial or cancellation is not approval. Never answer for the owner.
+
+## The owner's standing permissions
+
+What the owner lets the factory do without asking is kept per project. The owner grants it on a form, the factory keeps each answer in a private ledger under the planning repository's Git common directory (`software-factory/v1/permissions`), and `standing-permissions.md` in the project's vault folder shows it. One command answers, for every role and also after a resume:
+
+```sh
+"$F" --root "$PLANNING" permission check merge demo              # the project
+"$F" --root "$WORKTREE" permission check push "$RECORD"          # a pinned ticket; its lanes always name it
+```
+
+| Permission | Lets the factory |
+|---|---|
+| `decide` | take an implementation decision itself, with an ADR that its reviewers judge |
+| `model-logins` | use its own model logins in a product test, within the ticket's exposure and effects |
+| `commit`, `push`, `pull-request` | commit approved work, push its branch, open its pull request |
+| `merge` | merge a reviewed ticket, or a planning pull request, whose approved checks are green |
+| `next-ticket` | start the next ready ticket |
+
+- The answer is `allowed`, `ask` or `owner`, with `reason` and `next`. Without a grant for the project or for that ticket, after a withdrawal, or with a record that differs from the ledger, it is `ask`. A ledger that cannot be read allows nothing: the command fails. `owner` means that no permission can cover it: `new-credentials`, `new-live-service`, `unrecoverable-deletion`, `weaken-gate`, `bypass-protection`.
+- Nothing else grants: not a dispatch, a brief, a journal, an intake, an ADR, a note or an earlier answer. Never edit `standing-permissions.md` or the ledger. Removing a name from the file by hand takes that permission away; adding one gives nothing.
+- The coordinator asks with `permission request SLUG --grant NAME`, presents `data.form` through the native ask, and applies the answer with `permission apply SLUG --request SHA`. `--ticket ID` limits it to those tickets of this run. `permission withdraw SLUG NAME --reason TEXT` takes one back at once, without a form.
+- Another clone of the project does not have the ledger, so there the answer is `ask` until the owner confirms the form once.
+- The rules of each action are with the action: commits and publication in [git-workspace-delivery](../skills/software-development/git-workspace-delivery/SKILL.md), decisions and model logins in the [shared workflow](../skills/software-development/sdlc-orchestrator/workflow.md).
 
 ## Durable coordination history
 
@@ -59,4 +82,4 @@ The CLI retains a sibling `.receipt.json` before publishing each worker outcome 
 This records an original; it does not attest that the writer performed the work or that evidence supports the result. Validate the outcome and evidence independently before an observed-writer `handoff accept`. Final-verification reports follow the [closure guide](factory-closure.md#closure-json-and-retained-report).
 
 
-On either harness, the factory's write guard blocks direct file-tool mutations of `.software-factory/` and managed `.sdlc/orchestrations/` records. On Claude Code it also denies any tool the factory does not map (`unmapped_tool`). Use the CLI, not shell workarounds. Keep temporary inputs outside managed paths or in the current run's `scratch/<assignment-id>/` (component name if no assignment). Optional feedback belongs only in the authorized assignment file. The planning coordinator can maintain its index and create new ticket dispatches; the assigned ticket owner can create its completion handoff. Use `assignment block-ticket` for a blocked ticket. These controls prevent mistakes, not arbitrary shell or subprocess writes. Receipts are consistency checks, not signatures or proof against an unrestricted same-user writer.
+On either harness, the factory's write guard blocks direct file-tool mutations of `.software-factory/` and managed `.sdlc/orchestrations/` records. On Claude Code it also denies any tool the factory does not map (`unmapped_tool`). It refuses `standing-permissions.md` in every lane, and any shell command that merges a pull request, force-pushes or changes branch protection; a dispatched ticket's lanes are also refused `git push` and `gh pr create`, because `publish` checks what leaves. Use the CLI, not shell workarounds. Keep temporary inputs outside managed paths or in the current run's `scratch/<assignment-id>/` (component name if no assignment). Optional feedback belongs only in the authorized assignment file. The planning coordinator can maintain its index and create new ticket dispatches; the assigned ticket owner can create its completion handoff. Use `assignment block-ticket` for a blocked ticket. These controls prevent mistakes, not arbitrary shell or subprocess writes. Receipts are consistency checks, not signatures or proof against an unrestricted same-user writer.

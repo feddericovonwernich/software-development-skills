@@ -48,6 +48,16 @@ def _dispatches(factory_run, run, ticket):
     return found
 
 
+def replacement_provenance(dispatches):
+    """What every replacement's dispatch carries over: the intake the ticket started from, and what its last attempt waits on.
+
+    A ticket that an earlier release dispatched names neither, and its replacements do not invent them.
+    """
+    rows = sorted(dispatches, key=lambda row: row[0])
+    found = {'dependencies': rows[-1][2].get('dependencies'), 'intake': rows[0][2].get('intake')}
+    return {key: value for key, value in found.items() if value is not None}
+
+
 def _launch(path, expected=None):
     claim = Path(str(path) + '.launch.json')
     if execution.state(path) == 'uncertain':

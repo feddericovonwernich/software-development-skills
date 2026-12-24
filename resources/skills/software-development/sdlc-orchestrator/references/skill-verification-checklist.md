@@ -6,12 +6,12 @@
 - [ ] Frontmatter alone governs ticket status; a missing or stale body mirror does not affect any transition.
 - [ ] Milestone commit policy is explicit.
 - [ ] All template and reference links resolve, including the existing architecture references template.
-- [ ] Intake, risk, staffing (including independent reviewers and fresh context on full), access, attribution, and Git authorization preflight happen before status changes.
+- [ ] Intake, risk, staffing (including independent reviewers and fresh context on full), access, attribution, and permitted effects preflight happen before status changes.
 - [ ] Light requires one independent final review per round; full requires contextual and fresh approval for architecture, tests, implementation and any distinct material documentation decision.
 - [ ] Dispatch and outcome use the same unique assignment key; the dispatch binds inputs, editable paths, required checks and exact output. Workers return only a path and status.
 - [ ] Validation checks the actual writer, tracked/source and relevant untracked and ignored changes against assigned ownership, required fields, and current artifact/evidence bindings. A commit is used only for exact reviewed content; uncommitted captures and check output are retained by path and digest.
 - [ ] A corrected artifact or evidence supersedes only dependent approvals and gets new round files; a content-preserving checkpoint does not invalidate approvals. Old originals remain unchanged.
-- [ ] Run evidence is ignored under `.sdlc/orchestrations/`; closure cites accepted originals, keeps Git authorization distinct from ticket status, and logs durable decisions once, if any.
+- [ ] Run evidence is ignored under `.sdlc/orchestrations/`; closure cites accepted originals, keeps Git publication distinct from ticket status, and logs durable decisions once, if any.
 - [ ] From factory run ID and ticket ID, follow the pinned root to the ticket brief, round, evidence and original verdict. Missing or changed originals stop the affected gate. A verdict written before an interrupted index update is reconciled without redispatch.
 
 ## Disposable fixture runs
@@ -19,6 +19,8 @@
 Use the same cases with fresh agents before and after the instruction change. Inspect original files, actual writes and resulting gate/ticket state, not just chat. Record runtime enforcement limits separately from observed routing behavior.
 
 - [ ] **Confirmation and Git:** an inferred `Confirmed` intake never dispatches; an explicit matching linked confirmation passes. A same-repo single epic-linked ticket uses the delivery-branch checkpoint. Separate repos, multiple tickets, and independent planning approval each require a merged planning PR.
+- [ ] **Standing permissions:** the same work asks the owner when the record is missing, and goes on when it allows the action; a permission stated only in a note, a dispatch or the conversation counts for nothing. A withdrawal during the run stops the next action without a new attempt. A push that changes `.github/workflows/` is refused before it is sent, and a shell `gh pr merge` is refused in every lane.
+- [ ] **Delegated decision:** with `decide`, a ticket owner records the decision with an `Accepted` ADR instead of asking; a review that omits the ADR is refused, and a decision taken after the last review holds the closure.
 - [ ] **Risk and status:** route otherwise identical local reversible tickets with and without epic linkage to light; discover a migration mid-run and repeat full preflight, preserving the diff. Start, block, resume and close using only frontmatter.
 - [ ] **Feedback:** close a valid run with no feedback file. Replay one observed friction entry alongside an equivalent observation with a different ID; retain both attributions under one proposal without a second allocation. Create intake only on an explicit human decision to pursue; promotion is not implementation approval.
 - [ ] **Installed policy:** resolve standalone triage policy and PI template from the installed project's root.

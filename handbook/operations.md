@@ -6,6 +6,34 @@ Describe the work to the factory orchestrator in the **Software Factory** Herdr 
 
 To give exhausted work (an architecture, tests, code or documentation author) another full round, ask the factory coordinator to [renew its retry budget](../resources/docs/recovery/budget.md#renew-an-exhausted-objective). Review the proposed recovery plan and confirm in the native prompt. The reset keeps completed work, model capability, prior attempts and approval boundaries.
 
+## What the factory may do without asking
+
+At its first start in a project the coordinator shows you one form with seven permissions, all suggested. Leave out any you do not want by saying so, and it makes the form again. Until you answer, the factory asks you each time. One thing is new: a ticket starts from a form that names it and its intake, also when you ask for it in the conversation.
+
+| Permission | What you allow |
+|---|---|
+| `decide` | take implementation decisions itself. Each gets an ADR with its alternatives, which the independent reviewers judge and the pull request lists |
+| `model-logins` | use the factory's own model logins in tests of your product, within the ticket's limits. It spends your subscriptions |
+| `commit`, `push`, `pull-request` | commit approved work, push its branches and open pull requests |
+| `merge` | merge a ticket's pull request when the factory's reviewers approved exactly that content, every check you named is green, and the tickets it depends on are merged; and a planning pull request, which nobody else reads, when its checks are green |
+| `next-ticket` | go on to the next ready ticket when one ends |
+
+Change your mind at any time, also during a run: tell the coordinator. Taking a permission back works at once and needs no form; giving one shows a form. Your answers are kept privately in the clone, and `standing-permissions.md` in the project's vault folder shows them. Removing a name from that file also takes the permission away; writing one in gives nothing. In another clone of the project the factory asks you to confirm once.
+
+**These always stay yours:** new accounts, keys or tokens; live or external services you have not approved; deleting what cannot be recovered; weakening a guard, a review or a gate; and bypassing or changing branch protection. So do pushes that change `.github/workflows`: the factory's GitHub login may not, and you push that branch with your own.
+
+**Planning pull requests** carry tickets, epics and documents. With `merge`, the factory also merges those that hold only the project's planning content, once your checks are green. Nobody but the factory reads them first; the vault's validation and your CI are all that check them. You still merge one with a confirmed intake, or with a change to the permission record, the operating boundaries, or the vault's policies and templates. Merge the pull request with a confirmed intake once, and its tickets start without another question. If you change the intake afterwards, tickets already started from it are yours to merge.
+
+What to know before you allow `merge`:
+
+- It needs at least one check, so a project without CI keeps asking. Name the checks that matter: the factory cannot tell that your CI tests too little. Checks with path filters may not start on a pull request that changes the vault alone, and it then waits for you. Renaming a check stops the merges until you approve the new name.
+- GitHub sees the factory as you. GitHub lets nobody approve their own pull request, so if your branch requires an approving review, another person with access gives it, or you merge as an administrator yourself.
+- The factory's refusals stop mistakes, not a hostile lane. Only a [ruleset](containers.md#github-login) on GitHub holds one.
+- These go to you: a delivery reviewed without a baseline (a checklist), a ticket whose prerequisite another factory run delivered, a ticket that an earlier release started, a ticket whose base is a commit and not a branch (the factory still pushes it), and a branch that took newer changes of `main` after its review.
+- The scan for credentials knows common formats, not every secret.
+
+**If your notes already say this in words,** as a decision record or as a section of `project.md`, those words grant nothing now. The coordinator proposes the same permissions in the form, and once you approve it, replaces them with a link to the record. An update changes nothing in your vault on its own.
+
 ## Process feedback
 
 The [Software Factory Engineering Constitution](../resources/skills/software-development/software-factory-orchestrator/references/engineering-constitution.md) guides factory changes and blocker diagnosis. It explains which decisions belong to agents and which operations the factory should enforce.

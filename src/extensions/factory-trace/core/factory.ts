@@ -3,6 +3,7 @@
 import type { Host } from './host';
 import { FACTORY } from './cli';
 import { installAccessAudit } from './access';
+import { installPublicationGuard } from './publication-guard';
 import { installWriteGuard } from './write-guard';
 import { installUpgrade, installUpgradeHost } from './upgrade';
 import { installWorkerTools } from './worker-tools';
@@ -31,6 +32,7 @@ export function installFactory(host: Host) {
   if (startupModel) installStartupCheck(host, startupModel, component, dispatch, assignment);
   if (component === components.factory_orchestrator && startupModel) installOwnerBinding(host);
   installWriteGuard(host, component);
+  installPublicationGuard(host, component);
   const deferSettlement = installContinuity(host, factory, component);
   if (component === components.ticket_orchestrator) installUpgradeHost(host, factory);
   const channel = process.env.SOFTWARE_FACTORY_CUSTOMER_CHANNEL;

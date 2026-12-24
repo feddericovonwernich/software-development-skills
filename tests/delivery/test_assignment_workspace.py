@@ -58,9 +58,21 @@ class WorkspaceCheckTest(unittest.TestCase):
         self.assertFalse(model.is_run_evidence('.sdlc/orchestrations-old'))
         problems, _ = model.checkpoint_violations([], ['.sdlc/orchestrations'], True, True, ['src'])
         self.assertEqual([p['code'] for p in problems], ['run_evidence_staged', 'red_checkpoint'])
-        problems, judgment = model.delivery_violations(['x'], ['.sdlc/orchestrations/a'], [])
-        self.assertEqual([p['code'] for p in problems], ['outside_scope', 'run_evidence_outgoing'])
+        problems, judgment = model.delivery_violations(['x'], [])
+        self.assertEqual([p['code'] for p in problems], ['outside_scope'])
         self.assertEqual(len(judgment), 3)
+        change = dict(commit='a' * 40, path='.sdlc/orchestrations/a', removed=False, credentials=set(), unpublished=False)
+        self.assertEqual([p['code'] for p in model.outgoing_violations([change])], ['run_evidence_outgoing'])
+        self.assertEqual(model.outgoing_violations([dict(change, removed=True)]), [])
+
+    def test_the_owners_permission_settles_a_commit_and_nothing_else(self):
+        asked = dict(answer='ask', reason='Nothing granted', next='Ask')
+        for permission, count, text in ((None, 1, 'commit authorization'), (asked, 2, 'commit authorization'),
+                                        (dict(answer='allowed'), 1, 'milestone approval')):
+            _, judgment = model.checkpoint_violations([], [], False, False, ['src'], permission)
+            self.assertEqual(len(judgment), count)
+            self.assertIn(text, judgment[0])
+        self.assertNotIn('authorization', judgment[0])
 
 
 if __name__ == '__main__':

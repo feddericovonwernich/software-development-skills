@@ -33,7 +33,7 @@ def preflight_violations(branch, base, base_is_ancestor, outside_scope):
 
 def preflight_judgment(base, scope):
     """What the coordinator still has to judge after a work branch's preflight."""
-    judgment = ['Confirm branch ownership, scope, worktree isolation and separate commit, push and PR authorizations']
+    judgment = ['Confirm branch ownership, scope, and worktree isolation; `permission check` says what the owner allows']
     if not base:
         judgment.append('Identify and verify the agreed base')
     if not scope:
@@ -69,8 +69,11 @@ def planning_violations(mismatch, pr, pr_evidence):
     return problems, judgment
 
 
-def checkpoint_violations(outside, evidence, red, all_commits_green, scope):
-    """What a milestone checkpoint refuses, and what it leaves to judgment."""
+def checkpoint_violations(outside, evidence, red, all_commits_green, scope, permission=None):
+    """What a milestone checkpoint refuses, and what it leaves to judgment.
+
+    permission is the owner's standing answer for commits (ADR-045), or None outside a factory's delivery.
+    """
     problems = []
     if outside:
         problems.append({'code': 'outside_scope', 'message': 'Staged changes include paths outside the declared scope'})
@@ -79,21 +82,26 @@ def checkpoint_violations(outside, evidence, red, all_commits_green, scope):
     if red and all_commits_green:
         problems.append({'code': 'red_checkpoint',
                          'message': 'A standalone RED checkpoint conflicts with the all-commits-green policy'})
-    judgment = ['Confirm milestone approval, commit authorization, and whether staged content belongs to scope']
+    if permission and permission['answer'] == 'allowed':
+        judgment = ['Confirm milestone approval and whether staged content belongs to scope']
+    else:
+        judgment = ['Confirm milestone approval, commit authorization, and whether staged content belongs to scope']
+        if permission:
+            judgment.append(f"The owner has not allowed this commit: {permission['reason']}. {permission['next']}")
     if not scope:
         judgment.append('Identify the approved scope')
     return problems, judgment
 
 
-def delivery_violations(outside, outgoing, scope):
-    """What an outgoing delivery check refuses, and what it leaves to judgment."""
+def delivery_violations(outside, scope):
+    """What an outgoing delivery check refuses about its scope, and what it leaves to judgment.
+
+    What no branch may carry out is `outgoing_violations`' and `workflow_violation`'s.
+    """
     problems = []
     if outside:
         problems.append({'code': 'outside_scope', 'message': 'Outgoing changes include paths outside the declared scope'})
-    if any(is_run_evidence(p) for p in outgoing):
-        problems.append({'code': 'run_evidence_outgoing',
-                         'message': 'Outgoing changes include local orchestration evidence'})
-    judgment = ['Verify exact-revision approvals, GREEN checks, outgoing history, and separate publication authorizations',
+    judgment = ['Verify exact-revision approvals, GREEN checks and outgoing history; `permission check` says whether to push',
                 'Confirm actual pushed and PR states independently; local upstream is not proof of publication']
     if not scope:
         judgment.append('Identify the approved scope')

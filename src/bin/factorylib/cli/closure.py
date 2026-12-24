@@ -185,9 +185,31 @@ def _validate(data, opened, brief, current=None, reports=None):
             if key == final and mode == 'light' and inputs['proof']['baseline'] != data['baseline']:
                 fail('Corrected light baseline differs from final verification')
             expected.append({'path': link, 'binding': old['binding']})
+    if data.get('decisions', []) != _decisions(opened, brief, selected[last]['path'], current, final, last, revision):
+        fail('Closure must bind the decisions in force with their reviewed ADRs')
     if data.get('superseded_rounds', []) != expected:
         fail('Superseded decisions must match the recorded approved originals in order')
     return verified
+
+
+def _decisions(opened, brief, link, current, final, last, revision):
+    """The delegated decisions this closure binds, each judged by its last review (ADR-045)."""
+    if not brief.get('decisions'):
+        return []
+    from . import decision
+    root = Path(opened['worktree'])
+    inputs = {key: current[key]['inspection']['inputs'] for key in (final, last)}
+    snapshots = [found for found in inputs.values() if 'snapshot' in found]
+
+    def delivered(adr):
+        for found in snapshots:
+            if found['snapshot'].get(adr):
+                return {item['path']: item['sha256'] for item in found['artifact']}[found['snapshot'][adr]['artifact']]
+        if 'snapshot' in inputs[final]:
+            return None
+        state = committed(root, revision, adr)
+        return state and state[1]
+    return decision.closed_over(opened, brief, last=link, inputs=inputs[last], delivered=delivered)
 
 
 def _retain(delivery, digest, raw):
@@ -219,6 +241,9 @@ def _prepare(args, opened, brief, reports):
 
     data = closure_manifest(opened['record'], opened['ticket'], route, brief['renewals'], current, args.passed,
                             args.baseline, _head(Path(opened['worktree'])))
+    decisions = _decisions(opened, brief, link, current, final, last, data['revision'])
+    if decisions:
+        data['decisions'] = decisions
     _validate(data, opened, brief, current, reports)
     return data
 
@@ -251,6 +276,8 @@ def prepare(args):
         manifest = _retain(root, digest, raw)
         fields = {key: data[key] for key in ('record', 'ticket', 'revision', 'checks')}
         fields.update(run=opened['run'], writer=owner['owner'], status='COMPLETE', closure_sha256=digest)
+        if 'decisions' in data:
+            fields['decisions'] = data['decisions']
         links = brief['reports']
         if reuses_report(previous, digest, owner, links, len(brief['rounds'])):
             link = links[-1]

@@ -1,10 +1,10 @@
-"""Planning: projects, intakes, tickets, questions and project docs, their records and decisions.
+"""Planning: projects, intakes, tickets, questions, project docs and the owner's permissions, their records and decisions.
 
 Other packages use this API, never the modules behind it.
 """
 from .model import (
     DOC_SECTIONS, REPLAY_OWNER, RESUMABLE, ROLES, IssuedIds,
-    admit_planning, admit_transition, advance_counter, allocate_number, allocation_type, answer_source_conflicts,
+    admit_planning, admit_transition, adr_gaps, advance_counter, allocate_number, allocation_type, answer_source_conflicts,
     binding_sequence, blocker_note_additions, blocker_note_drift, blocking_record, bootstrap_types, canonical_epic_violations, canonical_sequence, check_original,
     checklist_violations, default_types, digest, doc_links, epic_parent_violations, field, filed_feedback,
     filename_id, filing_location, fill_pi_evidence, implementation_references, intake_violations,
@@ -21,4 +21,13 @@ from .model import (
     scenario_violations, section, sequence_file, single_pin, source_intake_id, strictly_inside,
     ticket_content_judgments, ticket_content_violations, ticket_identity_violations, ticket_type, validate_project, wiki_links,
 )
-from .records import parse_metadata, parse_unique_metadata, read_note, read_policies
+from .model import (
+    APPROVE as APPROVE_PERMISSIONS, FIELD as PERMISSIONS_FIELD, OWNER_ONLY, PERMISSIONS, applied_grant, form_facts,
+    grant_event, kept_permissions, merge_checks, narrowed_record, permission_answer, permission_names,
+    permission_record_project, permission_state, planning_kind, planning_problems, record_standing, record_write, require_fresh_request, start_answer, withdrawal_event,
+    without_ticket_grant,
+)
+from .records import (
+    confirmed_intake, parse_metadata, parse_permission_event, parse_permission_request, parse_unique_metadata, permissions_record,
+    permissions_view, project_versions_settled, read_note, read_policies,
+)

@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from support import journal
 from support import run_layout as layout
+from support.permission_ledger import record_grant
 from support.handoff import metadata
 from support.vault import INTAKE, TICKET, ticket_project
 
@@ -170,6 +171,7 @@ class RecoveryTest(unittest.TestCase):
         self.assertIn('DEM-T-002', self.cli('schedule', 'candidates', self.manifest)['held'])
 
     def test_hold_blocks_already_pinned_launch_and_ledger_tamper(self):
+        record_grant(self.root, self.run_id, [self.ticket], 'next-ticket')
         self.save(self.prepared, *self.prepare)
         self.cli(*self.pin)
         self.cli('recovery', 'hold', *self.source)

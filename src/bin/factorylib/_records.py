@@ -42,7 +42,11 @@ def render_note(fields: dict, body: str) -> str:
     The project commits its vault notes, and its formatter checks them; delivery records stay out of commits
     and keep render's style, so a record replayed by a newer build still has the bytes it was published with.
     """
-    metadata = {**fields, **producer()}
+    return note_text({**fields, **producer()}, body)
+
+
+def note_text(metadata, body):
+    """A vault note with exactly this frontmatter, in _NoteDumper's style."""
     return "---\n" + yaml.dump(metadata, Dumper=_NoteDumper, allow_unicode=True, sort_keys=False,
                                 width=float("inf")) + "---\n" + body
 

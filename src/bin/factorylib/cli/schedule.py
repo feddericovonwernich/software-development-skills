@@ -218,8 +218,10 @@ def require_owner(root):
 
 
 def acquire(args):
+    from ._permissions import projects
     with _ownership(args.root, acquire=True) as (owner, _, _):
-        return owner
+        found = projects(args.root)
+        return dict(owner, permissions=found) if found else owner
 
 
 def release(args):
@@ -278,6 +280,12 @@ def _manifest(path, root, selected=None):
         if hold:
             holds.append(hold)
     return limit, tickets, holds
+
+
+def dependencies(root, manifest, ticket, slug):
+    """The tickets this one waits on, as the manifest that selected it names them."""
+    _, tickets, _ = _manifest(manifest, root, (ticket, slug) if slug else None)
+    return [dependency['id'] for item, *_ in tickets if item['id'] == ticket for dependency in item['dependencies']]
 
 
 def inspect(args):
