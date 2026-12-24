@@ -13,7 +13,7 @@ from .identity import (
     CODE, NUMBER, TICKET_ID, filename_id, link_target, note_matches, only_note, planning_id, ticket_type,
 )
 from .intake import (
-    DEMO_FIELDS, DEMO_SECTION, INTAKE_FIELDS, INTAKE_SECTIONS, REPLAY_OWNER, intake_violations, scope_violations, source_intake_id,
+    DEMO_FIELDS, DEMO_SECTION, INTAKE_FIELDS, INTAKE_SECTIONS, REPLAY_OWNER, intake_of, intake_violations, scope_violations, source_intake_id,
 )
 from .confirmation import (
     CONFIRM, CONFIRM_FIELD, answered, check_confirmation_event, confirmation_answer, confirmation_asks, confirmation_event, confirmed_text,

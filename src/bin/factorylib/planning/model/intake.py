@@ -11,9 +11,15 @@ DEMO_SECTION = 'Demo contract (for delivery intake)'
 DEMO_FIELDS = ('Actor, action, and observable result', 'Approved verification target and exposure (usable before the review gate; separate from release target if needed)', 'Steps or command to replay', 'Decision the result informs', 'First show-or-rescope checkpoint', REPLAY_OWNER)
 
 
+def intake_of(identifier, project_meta):
+    """Whether this is the ID of an intake of this project."""
+    key = project_meta.get('projectKey')
+    return isinstance(key, str) and bool(re.fullmatch(planning_id(re.escape(key), 'R'), identifier))
+
+
 def _identity(require, identifier, meta, body, project_meta, project):
     key = project_meta.get('projectKey')
-    require(isinstance(key, str) and bool(re.fullmatch(planning_id(re.escape(key), 'R'), identifier)), 'Intake ID must belong to this project')
+    require(intake_of(identifier, project_meta), 'Intake ID must belong to this project')
     require(meta.get('projectKey') == key, 'Intake projectKey must match project')
     require(field(body, 'Project Note') == f'[[tickets-system/{project}/project]]', 'Project Note must identify this project')
     require(meta.get('entity') == 'request-intake', 'Expected request-intake entity')
@@ -22,13 +28,15 @@ def _identity(require, identifier, meta, body, project_meta, project):
 def scope_violations(identifier, meta, body, project_meta, project, text, misplaced=()):
     """What an intake lacks before its owner can confirm it. text is what they confirm, so the scope has to be in there.
 
-    misplaced are the factory's own lists outside their place: they would count, and its next edit would end the confirmation.
+    misplaced are the factory's own parts that are not as the template writes them: they would count, and its next edit would end the
+    confirmation.
     """
     violations, require = _collector('incomplete_scope')
     _identity(require, identifier, meta, body, project_meta, project)
     require(meaningful(meta.get('source')), 'Source is required')
     for name in misplaced:
-        require(False, f'Move {name} to its place in the template, and leave no other section of that name')
+        require(False, f'{name} would count, though the factory edits it: write the sections and the frontmatter as the template does, '
+                       'in its order, each once, with its labels and with plain `key: value` lines')
     place = 'in the text that the owner confirms'
     for name in INTAKE_FIELDS:
         require(name == 'Confirmation method' or meaningful(field(text, name)), f'{name} is required {place}')

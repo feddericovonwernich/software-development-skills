@@ -135,6 +135,18 @@ class IntakeConfirmationTest(PermissionsFixture):
         self.assertEqual(self.cli(*shown, request['request'])['asks'], request['asks'])
         self.cli(*shown, 'a' * 64, status=1, violation='confirmation_request')
 
+    def test_an_answer_without_a_call_of_its_own_for_each_page_leaves_the_ledger_whole(self):
+        self.intake.write_text(self.original.replace('Local summary', 'Local summary' + ' and one more receipt' * 1_500))
+        request = self.ask_to_confirm('DEM-R-001')
+        self.assertGreater(len(request['asks']), 1)
+        for ask in request['asks']:
+            transcripts.write(self.session, [transcripts.omp_ask(ask['html'], 'same')])
+        transcripts.write(self.session, [transcripts.omp_answer('intake_confirmation', CONFIRM, call='same')])
+        self.confirm_apply(request, status=1)
+        self.assertEqual(list(self.ledger.glob('event-*')), [])
+        self.confirm()
+        self.assertEqual(self.standing(), 'confirmed')
+
     def test_a_damaged_ledger_confirms_nothing(self):
         self.confirm()
         event = self.ledger / 'event-000001.json'

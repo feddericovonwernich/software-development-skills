@@ -50,7 +50,10 @@ def planning_requirements(opened):
 
 
 def check_planning(opened, brief, ticket_path=None):
-    admit_planning(planning_requirements(opened), brief, ticket_path, waiting=awaits_intake(brief))
+    """The planning requirements as they are now, once they match the brief."""
+    planning = planning_requirements(opened)
+    admit_planning(planning, brief, ticket_path, waiting=awaits_intake(brief))
+    return planning
 
 
 def validate(args, identity_only=False):

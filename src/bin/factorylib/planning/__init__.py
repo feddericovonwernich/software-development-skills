@@ -29,10 +29,10 @@ from .model import (
     without_ticket_grant,
 )
 from .model import (
-    CONFIRM, CONFIRM_FIELD, answered, confirmation_answer, confirmation_asks, confirmation_event, fitting, form_text, how_to_confirm, last_confirmed, misplaced_lists,
-    require_same_scope, scope_violations, text_digest, unconfirmation_event,
+    CONFIRM, CONFIRM_FIELD, answered, confirmation_answer, confirmation_asks, confirmation_event, fitting, form_text, how_to_confirm, last_confirmed,
+    intake_of, require_same_scope, scope_violations, text_digest, unconfirmation_event,
 )
 from .records import (
-    confirmed_intake, intake_text, parse_confirmation_event, parse_confirmation_request, parse_metadata, parse_permission_event, parse_permission_request, parse_unique_metadata, permissions_record,
+    confirmed_intake, intake_text, misplaced, parse_confirmation_event, parse_confirmation_request, parse_metadata, parse_permission_event, parse_permission_request, parse_unique_metadata, permissions_record,
     permissions_view, project_versions_settled, read_note, read_policies,
 )

@@ -9,6 +9,7 @@ from html import escape
 import re
 
 from ...core import Failure
+from .bodies import section_start
 from .identity import planning_id
 from .intake import DEMO_SECTION, REPLAY_OWNER
 
@@ -40,6 +41,9 @@ _ORDER = ('Conversation Evidence', 'System Understanding', 'Requirement Atoms', 
           _READINESS, 'Notes')
 _AFTER = {'Related Notes': 0, 'Conversation Context': 0, 'Confirmation Evidence': 1, 'Decomposition Proposal': 6, 'Traceability Plan': 6,
           'Definition of Ready Checklist': 8}
+# What starts each of them, as the vault reads its sections. The two it never reads need their whole name, which are common words.
+_STARTS = [re.compile(r'(?:#{1,6} +)?' + name + r'(?: [(/].*)?:?' if name in ('Open Questions', 'Notes') else section_start(name)) for name in _ORDER]
+_LIST_START = re.compile('(?:#{1,6} +)?(' + '|'.join(_AFTER) + r')(?: \(|:|$)')
 _IN_LIST = re.compile(r'$|[ \t]|[-*+](?: |$)|\d+[.)](?: |$)')
 
 
@@ -57,24 +61,24 @@ def _in_place(name, number, sections):
 def _counted(body):
     """The lines of a body that count: all but the factory's own, each left out only where and as the template writes it.
 
-    Also the lists that count only because of where they stand.
+    Also the lists that count only because of where they stand or how their label is written.
     """
     lines = [line.rstrip() for line in body.replace('\r\n', '\n').replace('\r', '\n').split('\n')]
-    sections = [(number, place) for number, line in enumerate(lines) if not line.startswith('# ') for place, name in enumerate(_ORDER)
-                if re.fullmatch(re.escape(name) + r'(?: [(/].*)?', _label(line) or '')]
+    sections = [(number, place) for number, line in enumerate(lines) for place, start in enumerate(_STARTS) if start.fullmatch(line)]
     place, seen, inside, kept, misplaced = None, set(), False, [], []
     for number, line in enumerate(lines):
         if inside and _IN_LIST.match(line):
             continue
         label, inside = _label(line), False
         bare = re.sub(r'^\s*(?:#{1,6} +|- +)?', '', line)
-        named = _LISTS.get(label) or next((name for name in (*_FIELDS, *_LISTS.values()) if bare.startswith(name + ':')), None)
+        listed = _LIST_START.match(line)
+        named = _LISTS.get(label) or listed and listed[1] or next((name for name in (*_FIELDS, *_LISTS.values()) if bare.startswith(name + ':')), None)
         first = named not in seen
         seen.add(named)
         if label is not None and not line.startswith('# '):  # The note's title is no section.
             place = label
-        if first and label in _LISTS:
-            inside = _in_place(named, number, sections)
+        if first and named in _AFTER and (label in _LISTS or listed):
+            inside = label in _LISTS and _in_place(named, number, sections)
             if inside:
                 line = ''
             else:
@@ -103,7 +107,7 @@ def confirmed_text(entries, body):
 
 
 def misplaced_lists(body):
-    """The factory's own lists that stand outside their place, so that they count and the factory's next edit of one would too."""
+    """The factory's own lists that are not where and as the template writes them, so that they count and its next edit would too."""
     return _counted(body)[1]
 
 

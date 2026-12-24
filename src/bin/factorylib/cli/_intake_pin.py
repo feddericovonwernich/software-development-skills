@@ -2,7 +2,6 @@
 from contextlib import contextmanager
 import hashlib
 from pathlib import Path
-import re
 
 from . import _confirmations, _ledger, _permissions
 from .._layout import layout
@@ -11,15 +10,18 @@ from ..core import Failure
 from ..delivery.ticket import (
     brief_intake, pending_intake, pinned_intake, read_brief, read_ticket_dispatch, require_no_handoff, require_pinnable,
 )
-from ..planning import planning_id
+from ..planning import intake_of
+from .project import project_dir
 
 
 @contextmanager
-def settled(opened, planning, named):
+def settled(opened, planning, named, *, assigned=True):
     """What the brief says of the intake, while the confirmation behind it holds still: (its pin or None, Intake's answer).
 
     named is the ID that the ticket's dispatch names, or None from a release that named none: the ticket's link then says it.
+    A delivery that was not assigned to anyone cannot wait: nobody could pin it later.
     """
+    from .ticket import _project
     if not opened['factory_run']:
         yield None, None
         return
@@ -29,9 +31,14 @@ def settled(opened, planning, named):
     root, slug = opened['planning_root'], _permissions.project_of(opened)
     with _ledger.held(root, slug, wait=_ledger.WAIT):
         intake = _confirmations.source(root, slug, opened['ticket'])
+        if str(intake['path']) != planning['source']:
+            raise Failure('invalid_route', 'The ticket came from another intake note a moment ago; run this command again')
         found = _confirmations.answer(root, slug, intake)
-        if not named and not re.fullmatch(planning_id(code='R'), intake['id']):
-            raise Failure('intake_unknown', f"{intake['path']} has no Request Intake ID, and the dispatch names none; the coordinator restores it")
+        if not named and not intake_of(intake['id'], _project(project_dir(root, slug))):
+            raise Failure('intake_unknown', f"{intake['path']} has no Request Intake ID of this project, and no dispatch names one; the coordinator "
+                                            'restores it, and then the same command goes on')
+        if not assigned:
+            _confirmations.require(found)
         if named and intake['id'] != named:
             yield pending_intake(named), other_intake(named, intake['id'])
         elif found['answer'] != 'confirmed':
@@ -74,7 +81,7 @@ def pin(args):
     from .artifact import owner_reports
     from .run import _brief_owner
     from .round import locked, replace, validate_history
-    from .ticket import check_planning, planning_requirements
+    from .ticket import check_planning
     opened = layout('open', str(Path(args.record).absolute()), '--worktree', str(args.root))
     path = Path(opened['ticket_run'])
     with locked(Path(opened['record']).parent), locked(path.parent):
@@ -85,8 +92,7 @@ def pin(args):
             return dict(intake=brief['intake'])
         _brief_owner(opened, brief)
         require_no_handoff(*owner_reports(opened, brief), 'intake')
-        check_planning(opened, brief)
-        planning = planning_requirements(opened)  # No round rests on the earlier ones yet, and the correction can change them.
+        planning = check_planning(opened, brief)  # No round rests on the earlier ones yet, and the correction can change them.
         with settled(opened, planning, waiting) as (intake, found):
             if intake['state'] != 'pinned':
                 raise Failure('confirmation_required', f"{found['reason']}. {found['next']}", {'intake': found})

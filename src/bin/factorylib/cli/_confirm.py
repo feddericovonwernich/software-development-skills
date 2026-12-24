@@ -7,7 +7,7 @@ from . import _approval, _confirmations, _durable, _ledger, _runtime
 from .. import runtime
 from ..core import Failure, component
 from ..planning import (
-    CONFIRM, CONFIRM_FIELD, applied_grant, confirmation_asks, confirmation_event, fitting, form_text, misplaced_lists, require_same_scope,
+    CONFIRM, CONFIRM_FIELD, answered, applied_grant, confirmation_asks, confirmation_event, fitting, form_text, misplaced, require_same_scope,
     scope_violations, unconfirmation_event,
 )
 from ..planning.records import read_note
@@ -23,9 +23,10 @@ FORM_LIMIT = 16_000  # Characters of text, on one form of OMP and in one request
 def _confirmable(folder, project, identifier):
     """An intake as the owner would confirm it, and what it lacks for that."""
     path, _, _ = resolve(folder, identifier, 'Request Intake ID')
-    intake = _confirmations.seen(path, path.read_bytes())
-    meta, body = read_note(path)
-    return intake, scope_violations(identifier, meta, body, project, folder.name, intake['text'], misplaced_lists(body))
+    raw = path.read_bytes()
+    intake = _confirmations.seen(path, raw)
+    meta, body = read_note(path, raw=raw)
+    return intake, scope_violations(identifier, meta, body, project, folder.name, intake['text'], misplaced(raw))
 
 
 def _waiting(root, slug):
@@ -130,6 +131,8 @@ def apply(args):
             approvals = _approval.verify_asks(Path(data['session']), _asks(events, data, args.request), data['offset'], key=args.request,
                                               field=CONFIRM_FIELD, label=CONFIRM)
             event = confirmation_event(data, len(events) + 1, args.request, approvals)
+            if not answered(event, data, slug):  # The ledger would count as damaged with it.
+                raise Failure('confirmation_request', 'The answers do not name one call of their own for each page; make a new request')
             _ledger.append(_ledger.folder(root, 'intakes', slug), event)
         return dict(sequence=event['sequence'], intakes=[row['id'] for row in event['intakes']],
                     evidence=f'- Confirming phrase/event: "{CONFIRM}" on the form of the factory, confirmation '

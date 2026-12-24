@@ -13,9 +13,14 @@ def meaningful(value):
     return bool(value and not re.search(r'\.\.\.|…|<[^>]+>|\[[A-Z][A-Z /_-]*\]', str(value)))
 
 
+def section_start(name):
+    """The pattern of a line that starts the section of this name."""
+    return r'(?i:(?:#{1,6}[ \t]+)?' + re.escape(name) + r'[^\n]*)'
+
+
 def section(body, name):
     """The text of a named section, up to the next heading or field label ('' when absent)."""
-    match = re.search(r'(?im)^(?:#{1,6}[ \t]+)?' + re.escape(name) + r'[^\n]*:?[ \t]*\n', body)
+    match = re.search('(?m)^' + section_start(name) + r'\n', body)
     if not match:
         return ''
     tail = body[match.end():]

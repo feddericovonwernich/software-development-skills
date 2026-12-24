@@ -26,7 +26,7 @@ class IntakeSurfacesTest(PermissionsFixture):
 
     def started(self):
         """Whether a delivery that begins now would be pinned."""
-        with _intake_pin.settled(self.opened, dict(path='note'), 'DEM-R-001') as (pin, _):
+        with _intake_pin.settled(self.opened, dict(source=str(self.intake)), 'DEM-R-001') as (pin, _):
             return pin['state'] == 'pinned'
 
     def merged(self, raw=None):

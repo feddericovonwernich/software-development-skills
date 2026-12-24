@@ -95,8 +95,11 @@ class BriefTest(unittest.TestCase):
         (folder / 'intakes').mkdir()
         (folder / 'intakes/DEM-R-001-run-summary.md').write_text(vault.INTAKE)
         (folder / 'tickets/DEM-T-001-run-summary.md').write_text(vault.TICKET)
+        # Nobody was assigned this delivery, so nobody could pin its intake later.
+        again = ('run', 'init', layout.RUN, 'DEM-T-001', '--record', self.factory.parent / 'DEM-T-001/delivery.json')
+        self.cli(*again, status=1, violation='confirmation_required')
         record_confirmation(self.planning, ['DEM-T-001'])
-        pin = self.cli('run', 'init', layout.RUN, 'DEM-T-001', '--record', self.factory.parent / 'DEM-T-001/delivery.json')
+        pin = self.cli(*again)
         self.assertEqual(pin['intake']['state'], 'pinned')
         self.cli('round', 'create', pin['record'], 'final', '1', '--mode', 'light',
                  '--decision', 'Implement', '--binding', 'a' * 64, status=1, violation='invalid_route')

@@ -121,7 +121,7 @@ def init(args):
     opened = _access(data, planning, str(latest) if history else None)
     body = _brief_body(data, planning, history)
     from ._intake_pin import named_intake, settled
-    with settled(data, planning, named_intake(history[0]['dispatch']) if history else None) as (intake, confirmation):
+    with settled(data, planning, named_intake(history[0]['dispatch']) if history else None, assigned=bool(history)) as (intake, confirmation):
         publish(Path(data['ticket_run']), render({'run': data['run'], 'ticket': data['ticket'],
                                                   'record': data['record'], 'owner': history[0]['owner'] if history else args.owner,
                                                   'ownership': history,

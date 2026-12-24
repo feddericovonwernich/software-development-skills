@@ -14,7 +14,7 @@ from support.permissions import PermissionsFixture
 from support.ticket import refuses
 
 sys.path.insert(0, str(FACTORY.parent))
-from factorylib.cli import _intake_pin
+from factorylib.cli import _intake_pin, ticket
 from factorylib.delivery import ticket as model
 
 DIGEST = 'a' * 64
@@ -180,11 +180,34 @@ class IntakePinTest(PermissionsFixture):
         opened = dict(factory_run=str(self.factory), planning_root=str(self.root), ticket=self.ticket, delivery_root=str(self.base))
         self.intake.rename(self.intake.with_name('other.md')).write_text(original.replace('ID: DEM-R-001', 'ID:'))
         self.note.write_text(self.note.read_text().replace('DEM-R-001-run-summary', 'other'))
-        settled = _intake_pin.settled(opened, dict(path=str(self.note)), None)
-        refuses(self, 'intake_unknown', settled.__enter__)
+        planning = ticket.planning_requirements(opened)
+        for wrong in ('', ' XYZ-R-001', ' DEM-T-001'):  # The owner could confirm none of them for this project.
+            self.intake.with_name('other.md').write_text(original.replace('ID: DEM-R-001', f'ID:{wrong}'))
+            refuses(self, 'intake_unknown', _intake_pin.settled(opened, planning, None).__enter__)
         self.intake.with_name('other.md').write_text(original)
-        with _intake_pin.settled(opened, dict(path=str(self.note)), None) as (pin, _):
+        with _intake_pin.settled(opened, planning, None) as (pin, _):
             self.assertEqual((pin['id'], pin['state']), ('DEM-R-001', 'pinned'))
+        refuses(self, 'invalid_route', _intake_pin.settled(opened, dict(planning, source=str(self.intake)), None).__enter__)
+
+    def test_a_start_without_an_assignment_cannot_wait_for_the_owner(self):
+        opened = dict(factory_run=str(self.factory), planning_root=str(self.root), ticket=self.ticket, delivery_root=str(self.base))
+        planning = ticket.planning_requirements(opened)
+        with _intake_pin.settled(opened, planning, None, assigned=False) as (pin, _):
+            self.assertEqual(pin['state'], 'pinned')
+        self.withdraw_intake()
+        refuses(self, 'confirmation_required', _intake_pin.settled(opened, planning, None, assigned=False).__enter__)
+
+    def test_the_requirements_that_match_the_brief_are_the_ones_that_are_kept(self):
+        opened = dict(planning_root=str(self.root), ticket=self.ticket)
+        seen, read = ticket.planning_requirements(opened), ticket.planning_requirements
+
+        def moving(asked):
+            found = read(asked)
+            self.note.rename(self.note.with_name('DEM-T-001-another.md'))
+            return found
+        with patch.object(ticket, 'planning_requirements', moving):
+            kept = ticket.check_planning(opened, dict(planning=seen, intake=model.pending_intake('DEM-R-001'), routes=[]))
+        self.assertEqual(kept, seen)
 
     def test_another_intake_is_never_pinned(self):
         original = self.note.read_text()
@@ -204,7 +227,7 @@ class IntakePinTest(PermissionsFixture):
             publish(path, text)
             raise KeyboardInterrupt
         opened = dict(factory_run=str(self.factory), planning_root=str(self.root), ticket=self.ticket, delivery_root=str(self.base))
-        planning = dict(path=str(self.note))
+        planning = ticket.planning_requirements(opened)
         with patch.object(_intake_pin, 'publish', cut), self.assertRaises(KeyboardInterrupt), \
                 _intake_pin.settled(opened, planning, 'DEM-R-001'):
             pass

@@ -11,7 +11,8 @@ import yaml
 from .._records import note_text
 from ..core import Failure, UniqueSafeLoader, load_note
 from .model import (
-    check_confirmation_event, check_permission_event, confirmed_text, counters_only, field, intake_confirmed, record_body, record_fields, record_view, validate_project,
+    check_confirmation_event, check_permission_event, confirmed_text, counters_only, field, intake_confirmed, misplaced_lists, record_body, record_fields,
+    record_view, validate_project,
 )
 
 
@@ -90,13 +91,21 @@ def _comments(raw):
 def intake_text(raw):
     """The text of an intake note, given as bytes, that its owner confirms."""
     _, body = load_note(None, raw=raw)
+    return confirmed_text(_entries(raw), body)
+
+
+def misplaced(raw):
+    """What the factory keeps in this intake note but not as the template writes it, so that it counts: see misplaced_lists."""
+    _, body = load_note(None, raw=raw)
+    whole = [key for key, _ in _entries(raw)] == [None]
+    return [*(['The frontmatter'] if whole else []), *misplaced_lists(body)]
+
+
+def _entries(raw):
+    """Each top-level key of a note's frontmatter with its text as written, by the positions that YAML itself reads; None for the rest."""
     lines = raw.decode().splitlines(keepends=True)
     end = next(number for number, line in enumerate(lines) if number and line.strip() == '---')
-    return confirmed_text(_entries(''.join(lines[1:end])), body)
-
-
-def _entries(frontmatter):
-    """Each top-level key of a frontmatter with its text as written, by the positions that YAML itself reads; None for the rest."""
+    frontmatter = ''.join(lines[1:end])
     root = yaml.compose(frontmatter, Loader=UniqueSafeLoader)
     if root.flow_style or any(isinstance(event, yaml.AliasEvent) for event in yaml.parse(frontmatter, Loader=UniqueSafeLoader)):
         return [(None, frontmatter)]  # A key does not own its text alone.

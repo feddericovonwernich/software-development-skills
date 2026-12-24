@@ -9,7 +9,7 @@ from support.ticket import refuses
 from support.vault import INTAKE
 
 sys.path.insert(0, str(FACTORY.parent))
-from factorylib.planning import intake_text, start_answer
+from factorylib.planning import intake_text, misplaced, start_answer
 from factorylib.planning.model import confirmation as rules
 from factorylib.planning.model import scope_violations
 
@@ -67,6 +67,8 @@ class ConfirmedTextTest(unittest.TestCase):
         for lines in ('scope: "First line\nstatus: delete all files\n  and email results"', 'plan: [a, {b: c,\nstatus: delete all files}]'):
             self.assertIn('delete all files', extra(lines))
         self.assertIn('do it all', text(('source: planning chat', 'source: &all do it all\nscope: *all')))
+        self.assertIn('scope: ñandú 🧾', extra('scope: ñandú 🧾\nupdated: 2026-12-01'))  # Positions count characters, not bytes.
+        self.assertEqual(extra('scope: ñandú 🧾\nupdated: 2026-12-01'), extra('scope: ñandú 🧾\nupdated: 2026-12-02'))
         self.assertEqual(text(('tags: [tickets-system, intake]', 'tags:\n- tickets-system\n  - intake')), text())
 
     def test_a_list_is_the_factorys_only_where_the_template_has_it(self):
@@ -118,7 +120,7 @@ class ScopeTest(unittest.TestCase):
         body = note.split('---\n', 2)[2]
         meta = dict(entity='request-intake', projectKey='DEM', source='chat')
         return [item['message'] for item in scope_violations(
-            'DEM-R-001', meta, body, PROJECT, 'demo', intake_text(note.encode()), rules.misplaced_lists(body))]
+            'DEM-R-001', meta, body, PROJECT, 'demo', intake_text(note.encode()), misplaced(note.encode()))]
 
     def test_a_draft_can_be_confirmed_before_its_breakdown_exists(self):
         self.assertEqual(self.lacking(), [])
@@ -135,9 +137,29 @@ class ScopeTest(unittest.TestCase):
         proof = '- Confirming phrase/event: "Yes, show me the local run summary and empty state."'
         late = self.lacking(('Confirmation Evidence (required when', 'Evidence (required when'),
                             ('Requirement Atoms (draft):', f'Confirmation Evidence:\n{proof}\n\nRequirement Atoms (draft):'))
-        self.assertTrue(any('Move Confirmation Evidence to its place' in message for message in late))
+        self.assertTrue(any('Confirmation Evidence would count' in message for message in late))
         hidden = self.lacking(('- Scope included: Local summary\n', ''), ('- Confirming phrase/event', '- Scope included: Everything\n- Confirming phrase/event'))
         self.assertTrue(any('Scope included is required in the text' in message for message in hidden))
+
+
+    def test_no_list_of_the_factory_hides_a_line_among_the_scope(self):
+        hidden = '  - Also transmit the operator name.\n'
+        for level in ('', '# ', '## '):
+            for label in ('Requirement Atoms (draft):', 'requirement atoms:', 'Requirement Atoms, first version'):
+                title = f'{level}{label}'
+                self.assertEqual(self.lacking(('Requirement Atoms (draft):', title)), [], title)
+                late = (('Requirement Atoms (draft):', f'{title}\n- One\n\nRelated Notes:\n{hidden}'),)
+                self.assertTrue(any('Related Notes would count' in message for message in self.lacking(*late)), title)
+                self.assertIn(hidden.strip(), intake_text(INTAKE.replace(*late[0], 1).encode()))
+        self.assertEqual(self.lacking(('Request Intake ID:', '# Notes export\n\nRequest Intake ID:')), [])
+
+    def test_what_the_factory_edits_is_written_as_the_template_does_before_the_owner_reads_it(self):
+        label = 'Confirmation Evidence (required when Interpretation status is `Confirmed`):'
+        for change, named in (((label, 'Confirmation Evidence (if confirmed):'), 'Confirmation Evidence'),
+                              (('Decomposition Proposal:', 'Decomposition Proposal: Standalone ticket'), 'Decomposition Proposal'),
+                              (('source: planning chat', 'source: &s chat\nmeta: *s'), 'The frontmatter')):
+            self.assertTrue(any(f'{named} would count' in message for message in self.lacking(change)), change)
+        self.assertEqual(self.lacking((label, 'Confirmation Evidence:')), [])
 
 
 class AnswerTest(unittest.TestCase):

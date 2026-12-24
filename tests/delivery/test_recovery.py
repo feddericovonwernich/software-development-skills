@@ -49,8 +49,10 @@ class RecoveryTest(unittest.TestCase):
         brief = self.old / layout.RUNS / 'lost/factory/factory-run.md'
         brief.parent.mkdir(parents=True)
         brief.write_text('# Factory run\nLayout: round-first-v1\n')
+        record_confirmation(self.root, [self.ticket])  # For the lost run only: the owner takes it back.
         with patch.object(self, 'root', self.worktree), patch.dict(os.environ, SOFTWARE_FACTORY_RUN_ID='lost'):
             self.cli('run', 'init', 'lost', self.ticket, '--factory-run', brief, '--owner', 'old-owner')
+        self.cli('intake', 'withdraw', 'demo', 'DEM-R-001', '--reason', 'That run was lost')
         self.candidate = self.worktree / 'candidate.py'
         self.candidate.write_text('print(42)\n')
         self.old.rename(self.base / 'quarantine')
