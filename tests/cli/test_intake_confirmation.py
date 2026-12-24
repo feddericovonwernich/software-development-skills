@@ -97,8 +97,11 @@ class IntakeConfirmationTest(PermissionsFixture):
             (self.folder / f'tickets/DEM-T-00{number}-more.md').write_text(
                 ticket.replace('DEM-T-001', f'DEM-T-00{number}').replace('DEM-R-001-run-summary', name)
                 .replace('status: Ready', 'status: Draft' if number == 4 else 'status: Ready'))
+        (self.folder / 'tickets/DEM-T-005-more.md').write_text(
+            ticket.replace('DEM-T-001', 'DEM-T-005').replace('DEM-R-001-run-summary', 'DEM-R-009-nowhere'))
         request = self.ask_to_confirm()
         self.assertEqual((request['intakes'], request['left']), (['DEM-R-001', 'DEM-R-002'], []))
+        self.assertIn('DEM-T-005-more', request['lacking'])  # It holds nobody else up.
         self.assertIn('Scope included', request['lacking']['DEM-R-003'][0])
         self.answer(request['asks'])
         self.confirm_apply(request)

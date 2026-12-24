@@ -8,8 +8,7 @@ from .. import runtime
 from ..core import Failure, component
 from ..planning import (
     CONFIRM, CONFIRM_FIELD, applied_grant, confirmation_asks, confirmation_event, fitting, form_text, parse_confirmation_request,
-    require_same_scope,
-    scope_violations, unconfirmation_event,
+    require_same_scope, scope_violations, unconfirmation_event,
 )
 from ..planning.records import read_note
 from .intake import linked, resolve
@@ -31,17 +30,21 @@ def _confirmable(root, slug, identifier):
 
 
 def _waiting(root, slug):
-    """The intakes that a Ready ticket comes from and that the owner has not confirmed as they are, each once."""
-    folder, found = project_dir(root, slug), {}
+    """The intakes that a Ready ticket comes from and that the owner has not confirmed as they are, and the tickets without one."""
+    folder, found, broken = project_dir(root, slug), {}, {}
     for note in sorted((folder / 'tickets').glob('*.md')):
         metadata, body = read_note(note)
         if metadata.get('status') != 'Ready':
             continue
-        path = linked(folder, body, 'Source intake', '')
-        intake = _confirmations.seen(path, path.read_bytes())
+        try:
+            path = linked(folder, body, 'Source intake', '')
+            intake = _confirmations.seen(path, path.read_bytes())
+        except Failure as exc:  # That ticket cannot start; the others still can.
+            broken[note.stem] = [str(exc)]
+            continue
         if _confirmations.answer(root, slug, intake)['answer'] != 'confirmed':
             found[intake['id']] = None
-    return list(found)
+    return list(found), broken
 
 
 def _texts(root, slug, identifiers):
@@ -65,8 +68,9 @@ def request(args):
     if bool(args.id) == args.ready or len(set(args.id)) != len(args.id):
         raise Failure('usage', 'Name each intake once, or use --ready for those that waiting tickets come from')
     with _ownership(root) as (owner, _, _), _ledger.held(root, slug):
-        rows, lacking = [], {}
-        for identifier in _waiting(root, slug) if args.ready else [component(name) for name in args.id]:
+        rows = []
+        identifiers, lacking = _waiting(root, slug) if args.ready else ([component(name) for name in args.id], {})
+        for identifier in identifiers:
             intake, violations = _confirmable(root, slug, identifier)
             if not violations:
                 rows.append({key: intake[key] for key in ('id', 'title', 'text')})

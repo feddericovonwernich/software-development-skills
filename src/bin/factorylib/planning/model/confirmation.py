@@ -128,7 +128,8 @@ def confirmation_answer(events, slug, identifier, text):
     last = next((event for event in reversed(events) if event.get('id') == identifier
                  or any(row['id'] == identifier for row in event.get('intakes', ()))), None)
     if last is None:
-        answer, reason = 'unconfirmed', f'The owner has not confirmed the intake {identifier} here'
+        answer, reason = 'unconfirmed', (f'The owner has not confirmed the intake {identifier} here; with `--ready` in place of its ID, one '
+                                         'request covers every intake that a waiting ticket comes from')
     elif last['kind'] == 'withdrawal':
         answer, reason = 'withdrawn', f"The owner withdrew the intake {identifier}: {last['reason']}"
     elif last_confirmed(events, identifier) == text:
