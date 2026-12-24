@@ -211,11 +211,17 @@ def _depth(line):
     return -1 if _label(line) is not None else len(line) - len(line.lstrip())
 
 
-def _place(lines, number):
-    """What the line stands under: the nearest line above that starts a section or is indented less, without its mark."""
-    depth = _depth(lines[number])
-    above = next((line for line in reversed(lines[:number]) if line.strip() and _depth(line) < depth), '')
-    return re.sub(r'^\s*(?:#{1,6} +|[-*+] +|\d+[.)] +)?', '', above).rstrip(':')
+def _places(lines):
+    """What each line stands under: the nearest line above that starts a section or is indented less, without its mark."""
+    places, open_ = [], []
+    for line in lines:
+        depth = _depth(line)
+        above = [name for other, name in open_ if other < depth]
+        places.append(above[-1] if above else '')
+        if line.strip():
+            open_ = [row for row in open_ if row[0] < depth]
+            open_.append((depth, re.sub(r'^\s*(?:#{1,6} +|[-*+] +|\d+[.)] +)?', '', line).rstrip(':')))
+    return places
 
 
 def changed_lines(events, intakes):
@@ -226,10 +232,10 @@ def changed_lines(events, intakes):
         if before is None or before == row['text']:
             continue
         sides = {'-': before.split('\n'), '+': row['text'].split('\n')}
-        at, changes[row['id']] = dict.fromkeys(sides, 0), []
+        places, at, changes[row['id']] = {sign: _places(lines) for sign, lines in sides.items()}, dict.fromkeys(sides, 0), []
         for line in difflib.ndiff(*sides.values()):
             if line[0] in sides:
-                changes[row['id']].append((line[0], _place(sides[line[0]], at[line[0]]), line[2:]))
+                changes[row['id']].append((line[0], places[line[0]][at[line[0]]], line[2:]))
             for sign in sides:
                 at[sign] += line[0] in (sign, ' ')
     return changes
@@ -269,23 +275,29 @@ def _rows(line):
 
 def _notice(changes, pages):
     """What stands right above the choices of an OMP form: each changed line under its place, or how many there are and where."""
-    shown, before, alike = [], None, False
+    shown, before, texts = [], None, {'-': set(), '+': set()}
     for name, lines in changes.items():
         for sign, place, line in lines:
             if (name, place) != before:
                 shown.append(f"{name} changed since you confirmed it{place and f', under {place}'}:")
                 before = name, place
             shown.append(_KINDS[sign] + (line.strip() or '(empty line)'))
-            alike |= bool(line.strip()) and any((place, line.strip()) == (other, text.strip()) for kind, other, text in lines if kind != sign)
+            if line.strip():
+                texts[sign].add((name, place, line.strip()))
+    alike = texts['-'] & texts['+']
     if not alike and sum(map(_rows, shown)) <= NOTICE_ROWS:
         return '\n'.join(shown)
-    names = ', '.join(changes)
-    signs = [sign for lines in changes.values() for sign, _, _ in lines]
-    return (f"{names if _rows(names) == 1 else f'{len(changes)} of these intakes'} changed since you confirmed "
-            f"{'it' if len(changes) == 1 else 'them'}. Lines removed: {signs.count('-')}, added: {signs.count('+')}, empty lines included."
-            f"{' Some were only moved or indented.' if alike else ''} "
-            + ('They are above, before the whole text: scroll up to read them.' if pages == 1 else
-               f'They stand before the whole text of each intake, on one or more of these {pages} pages.'))
+    names, rows = ', '.join(changes), [(sign, line.strip()) for lines in changes.values() for sign, _, line in lines]
+    removed, added, empty = (sum(kind in row for row in rows) for kind in ('-', '+', ''))
+    lead = (f"{names if _rows(names) == 1 else f'{len(changes)} of these intakes'} changed since you confirmed "
+            f"{'it' if len(changes) == 1 else 'them'}.")
+    if empty == len(rows):
+        return f'{lead} Only empty lines were removed ({removed}) or added ({added}): no word changed.'
+    # The list before the whole text has neither the empty lines nor the indentation, as on Claude Code.
+    return (f"{lead} Lines removed: {removed}, added: {added}. {f'All but the empty ones ({empty})' if empty else 'They'} are listed "
+            + ('above, before the whole text: scroll up to read them.' if pages == 1 else
+               f'before the whole text of each intake, on one or more of these {pages} pages.')
+            + (' Some were only moved or indented: the list leaves indentation out, the whole text shows it.' if alike else ''))
 
 
 def _units(text):

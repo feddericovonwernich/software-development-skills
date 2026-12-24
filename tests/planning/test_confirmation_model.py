@@ -297,18 +297,22 @@ class PagesTest(unittest.TestCase):
 
     def test_a_change_that_does_not_fit_there_is_counted_whole(self):
         five = ''.join(f'{number}\n' for number in range(5))
-        self.assertEqual(self.above({'A': 'x\n'}, {'A': five + '\nx\n'}), [
-            '<pre>A changed since you confirmed it. Lines removed: 0, added: 6, empty lines included. They are above, before the whole text: scroll '
-            'up to read them.</pre>'])
+        self.assertEqual(self.above({'A': 'x\n'}, {'A': five + '6\nx\n'}), [
+            '<pre>A changed since you confirmed it. Lines removed: 0, added: 6. They are listed above, before the whole text: scroll up to read '
+            'them.</pre>'])
         self.assertEqual(self.above({'A': 'x\n'}, {'A': five + 'x\n'})[0].count('Added: '), 5)
         for wide in ('word ' * 80, '中' * 200, 'x' * 400, 'a\t' * 110, ('y' * 71 + ' ') * 5):
-            self.assertIn('Lines removed: 1, added: 1,', *self.above({'A': 'x\n'}, {'A': wide.strip() + '\n'}))
+            self.assertIn('Lines removed: 1, added: 1.', *self.above({'A': 'x\n'}, {'A': wide.strip() + '\n'}))
+
+    def test_the_notice_says_what_the_list_above_leaves_out(self):
+        self.assertIn('added: 7. All but the empty ones (1) are listed above', *self.above({'A': 'x\n'}, {'A': '1\n2\n3\n\n4\n5\n6\nx\n'}))
         for before, now in (('P:\n  - a\n  - b\n', 'P:\n    - a\n    - b\n'), ('P:\n- a\n- b\n', 'P:\n- b\n- a\n')):
-            self.assertIn('Some were only moved or indented.', *self.above({'A': before}, {'A': now}))
+            self.assertIn('Some were only moved or indented: the list leaves indentation out, the whole text shows it.', *self.above({'A': before}, {'A': now}))
         many = [f'{"LONG" * 6}-R-00{number}' for number in range(4)]
-        counted, = self.above(dict.fromkeys(many, 'One\nTwo\n'), dict.fromkeys(many, 'One\n\nTwo\n'))
-        self.assertIn('4 of these intakes changed since you confirmed them. Lines removed: 0, added: 4,', counted)
-        self.assertLessEqual(rules._rows(counted), rules.NOTICE_ROWS)
+        self.assertEqual(self.above(dict.fromkeys(many, 'One\nTwo\n'), dict.fromkeys(many, 'One\n\nTwo\n')), [
+            '<pre>4 of these intakes changed since you confirmed them. Only empty lines were removed (0) or added (4): no word changed.</pre>'])
+        longest = rules._notice({'I' * 72: [('-', '', 'a'), ('+', '', '  a'), *[('+', '', '')] * 9000]}, 100)
+        self.assertLessEqual(rules._rows(longest), rules.NOTICE_ROWS)
 
     def test_a_notice_on_several_pages_does_not_say_which_one_holds_the_change(self):
         for before, now in (({'A': 'x\n'}, {'A': 'y\n' * 900}), ({'B': 'x\n' * 9}, {'A': 'new\n' * 240, 'B': 'y\n' * 9})):
