@@ -159,14 +159,23 @@ def _reviewed(tree, root, inputs, latest, record):
     return paths, documents
 
 
+def _unquoted(name):
+    """A file name as a patch header writes it: Git quotes an unusual one as a C string, which a bytes literal reads. A
+    line of a commit message can look like a header, so what does not read as a quoted name stays as it is."""
+    if name.startswith(b'"'):
+        try:
+            name = ast.literal_eval('b' + ''.join(chr(byte) if byte < 128 else f'\\{byte:03o}' for byte in name))
+        except (ValueError, SyntaxError):
+            pass
+    return os.fsdecode(name)
+
+
 def _applied(tree, retained, names, revision):
     """The content a retained patch gives each of these paths on this revision, by digest; None when it does not apply.
     It is applied to copies in a temporary folder: neither the checkout nor its repository changes."""
     from .closure import _git
     moved = re.findall(rb'^(?:rename|copy) from (.+)$', retained.read_bytes(), re.MULTILINE)
-    # Git quotes an unusual name as a C string, which a bytes literal reads.
-    sources = names | {os.fsdecode(ast.literal_eval('b' + name.decode('ascii')) if name.startswith(b'"') else name)
-                       for name in moved}
+    sources = names | {_unquoted(name) for name in moved}
     with TemporaryDirectory() as folder:
         folder = Path(folder).resolve()
         for name, (mode, oid) in _tree(tree, revision):

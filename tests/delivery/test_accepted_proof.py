@@ -201,3 +201,9 @@ class AcceptedProofTest(ProofFixture):
             bound = dict(artifact=artifacts, revision=base, baseline_revision=self.base)
             found = _rework._reviewed(self.root, self.delivery, bound, dict(gate='code', scope='slice-01'), {})
             self.assertEqual(found, ({'test_new.py': expected}, set()))
+
+    def test_a_patch_names_its_old_files_as_git_quotes_them(self):
+        for written, name in ((b'test_old.py', 'test_old.py'), (b'"test_a\\303\\261o.py"', 'test_año.py'),
+                              ('"test_año\\"old.py"'.encode(), 'test_año"old.py'),
+                              (b'"old" to "new"', '"old" to "new"'), (b'"old', '"old')):
+            self.assertEqual(_rework._unquoted(written), name)
