@@ -28,7 +28,7 @@ _REPORT_LIMIT = 16 * 1024 * 1024
 
 
 def bind(metadata, path):
-    """Bind the check in the coordinator's JSON file to an implementation dispatch, and return its body section."""
+    """Bind the check in the coordinator's JSON file to an implementation dispatch."""
     path = Path(path).absolute()
     if path.resolve() != path or not path.is_file():
         raise Failure('unsafe_path', 'The check must be a regular file, not a symlink')
@@ -37,11 +37,7 @@ def bind(metadata, path):
     except (UnicodeError, ValueError) as exc:
         raise Failure('invalid_check', 'The check must be a JSON object') from exc
     approved = set(metadata.get('progress_baseline', {}).get('protected', {}))
-    metadata['check'] = check = check_binding(raw, implementation=implementation(metadata), approved=approved)
-    return ('\n\n## Observed check\n\n'
-            'This dispatch binds a check. Run it with `factory_run_check`; only a run the factory observed proves '
-            f"it. Report: JUnit at `{check['report']['path']}`. Do not run it in place of the factory or copy its "
-            'output; publication attaches the observed run to your outcome.\n')
+    metadata['check'] = check_binding(raw, implementation=implementation(metadata), approved=approved)
 
 
 def _paths(tree, dispatch):

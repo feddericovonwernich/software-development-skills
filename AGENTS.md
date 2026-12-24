@@ -21,6 +21,7 @@ Read this file first, then only what your task needs from the table below.
 | Designing a workflow transition, and independently before approving changes to authority, recovery, eligibility or publication | [decision-ownership-review](.agent/skills/decision-ownership-review/SKILL.md); include its verdict and equivalent-input evidence in the review, and resolve competing policy implementations before approval |
 | Planning, running, resuming or diagnosing a live verification (also after compaction or session replacement) | [software-factory-verification](.agent/skills/software-factory-verification/SKILL.md); work from this checkout, not the customer repository |
 | Writing or changing tests, or a guard rule | [tests/README.md](tests/README.md) and [deterministic-guards](.agent/skills/deterministic-guards/SKILL.md) |
+| Changing the text agents receive: dispatches, task sheets, hand-off views, launch prompts, the dispatch template | [instruction-evals](.agent/skills/instruction-evals/SKILL.md): measure it on the seats' models |
 | Changing the workflow or a factory skill | the [shared workflow](resources/skills/software-development/sdlc-orchestrator/workflow.md), the single source of truth for ticket delivery and review gates |
 | Changing what installed lanes read about records and recovery | the [factory guides](resources/docs/README.md). They hold only guides that lanes follow; plans, audits and analyses go in the PR or issue |
 | Changing the CLI's modules | the [factorylib map](.agent/skills/domain-model/references/factorylib.md) |

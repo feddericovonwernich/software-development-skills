@@ -6,10 +6,11 @@ import os
 import re
 from pathlib import Path
 
+from . import _scratch
 from ..core import Failure, parse_input
 from ..delivery.assignment import (
     BLOCK_DISPOSITIONS, REVIEW_LANES, read_dispatch, remaining_checks, require_complete_evidence, require_producer,
-    require_worker, source_purpose,
+    require_worker, source_purpose, task_sheet,
 )
 from .evidence import _capture, _reject_symlinks, _round_dir
 
@@ -86,6 +87,10 @@ def _submit(args):
     dispatch, paths, root = registered(args)
     if args.operation == 'context':
         _, body = read_dispatch(Path(paths['dispatch']))
+        scratch = _scratch.path(root, dispatch['assignment'])
+        feedback = os.environ.get('SOFTWARE_FACTORY_FEEDBACK_ROOT')
+        sheet = task_sheet(dispatch, body, worktree=args.root, scratch=scratch, path=paths['dispatch'],
+                           feedback=feedback and Path(feedback) / f"{dispatch['assignment']}.md")
         if dispatch['role'] in REVIEW_LANES:
             from .dispatch import review_sources
             from .handoff import review_inputs
@@ -103,8 +108,10 @@ def _submit(args):
                 if purpose is not None:
                     source['purpose'] = purpose
                 sources.append(source)
+        if args.view and sheet is None:
+            raise Failure('invalid_dispatch', 'A reviewer has no task sheet; read its context without --text')
         return {**dispatch, 'body': body, 'delivery_root': str(root), 'round_file': paths['round'],
-                'scratch_dir': str(root / 'scratch' / dispatch['assignment']), 'evidence_dir': paths['evidence']}
+                'scratch_dir': str(scratch), 'evidence_dir': paths['evidence'], **({'sheet': sheet} if sheet else {})}
     if args.operation == 'capture':
         return _retain(args.root, root, paths, args.evidence or args.authored_evidence,
                        authored=args.authored_evidence is not None)
@@ -150,6 +157,9 @@ def register(actions):
         action = actions.add_parser(operation)
         action.add_argument('dispatch', type=Path)
         action.set_defaults(handler=_submit, operation=operation)
+        if operation == 'context':
+            action.add_argument('--text', dest='view', action='store_const', const='sheet',
+                                help='Print only the task sheet of an author, fixer or verifier, as Markdown')
         if operation == 'capture':
             source = action.add_mutually_exclusive_group(required=True)
             source.add_argument('--evidence', type=Path)

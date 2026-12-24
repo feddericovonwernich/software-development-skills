@@ -54,6 +54,10 @@ export function installWorkerTools(host: Host, factory: string, role: unknown, a
         { cwd, signal, env: { ...process.env } });
       const response = code === 0 && JSON.parse(stdout);
       if (response.ok !== true) throw new Error(stderr.trim() || stdout.trim() || `Factory ${action} failed`);
+      if (action === 'context' && typeof response.data?.sheet === 'string') {
+        // A producer reads its task sheet; the record it was rendered from stays in the dispatch file (ADR-050).
+        return { content: [{ type: 'text' as const, text: response.data.sheet }] };
+      }
       if (action === 'context' && response.data && typeof response.data === 'object' && !Array.isArray(response.data)) {
         // OMP clips wide lines, so one compact line hides everything after its first 768 bytes. Print one field
         // per line, led by what the worker acts on: its review source handles, or the paths it may write and retain.

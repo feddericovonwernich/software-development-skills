@@ -4,7 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from . import _lanes, execution
+from . import _lanes, _scratch, execution
 from .._layout import layout
 from ._publication import receipt_bytes, receipt_path, verify_receipt
 from .._records import publish, render
@@ -13,10 +13,9 @@ from .retry import dispatch_slot
 from .ticket import check_planning
 from ..core import Failure, component, resource
 from ..delivery.assignment import (
-    LANES, RETIRABLE_VIOLATIONS, binds_review_token, check_dispatch_binding, check_dispatch_identity, check_launch_claim,
-    completion_requirement,
-    check_launch_identity, check_launch_state, check_ledger_entry, check_settlement, check_writer_entry,
-    artifact_roles, check_writer_ledger, claimed, competing_writer, evidence_roles, lane_attempt, launch_identity,
+    LANES, RETIRABLE_VIOLATIONS, artifact_roles, binds_review_token, check_dispatch_binding, check_dispatch_identity,
+    check_launch_claim, check_launch_identity, check_launch_state, check_ledger_entry, check_settlement, check_writer_entry,
+    check_writer_ledger, completion_requirement, claimed, competing_writer, evidence_roles, lane_attempt, launch_identity,
     lane_seat, launch_view, model_seat, needs_approved_inputs, needs_approved_tests, needs_inactive_writer, parse_launch_claim, read_dispatch,
     read_outcome, read_settlement, require_after_prerequisites, require_after_tests, require_assignable,
     require_attempt, require_claimed_producer, require_complete_original, require_inactive_writer,
@@ -168,13 +167,14 @@ def prepare(args):
             if args.verify_retained:
                 from ._verification import admit
                 admit(opened, brief, metadata)  # ADR-022: the objective binds the retained candidate it admits.
-            assignment, body = dispatch_body(metadata, body)
         if args.check:
             from ._observed_check import bind
-            body += bind(metadata, args.check)  # ADR-023: only an observed run of this check proves it.
+            bind(metadata, args.check)  # ADR-023: only an observed run of this check proves it.
             if args.verify_retained:
                 from ._verification import bind_candidate
                 bind_candidate(metadata, args.root)
+        if args.role not in _REVIEWERS:
+            assignment, body = dispatch_body(metadata, body)
         if args.role in _REVIEWERS:
             from .handoff import review_inputs
             inputs = review_inputs(target, Path(opened['delivery_root']))
@@ -200,6 +200,7 @@ def prepare(args):
                            earned=earned(opened, brief, fields, args.role, args.prerequisite)) as model:
             if model:
                 metadata['model'] = model
+            scratch = _scratch.create(root, args.assignment)
             digest = publish_or_recover(Path(target['dispatch']), render(metadata, body))
             if args.role in _REVIEWERS:
                 _review_packet(target, Path(opened['delivery_root']), create_inputs=inputs)
@@ -208,8 +209,7 @@ def prepare(args):
                                 'outcome': target['outcome'], 'sha256': digest})
             replace(path, fields, round_body)
     return {'dispatch': target['dispatch'], 'outcome': target['outcome'], 'sha256': assignments[-1]['sha256'],
-            'writer': args.writer, 'assignment': assignment,
-            'scratch_dir': str(Path(opened['delivery_root']) / 'scratch' / args.assignment),
+            'writer': args.writer, 'assignment': assignment, 'scratch_dir': str(scratch),
             'completion': completion_requirement(metadata), 'check': metadata.get('check')}
 
 

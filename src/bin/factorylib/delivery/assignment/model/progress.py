@@ -47,6 +47,11 @@ def completion_requirement(dispatch):
                        'dispatch binds a recheck or a retained verification.')
 
 
+def partial_needs_check(dispatch):
+    """Whether PARTIAL, too, needs a passing observed run: a checkpoint credits it like a completion, other work does not."""
+    return bool(dispatch.get('persistence')) and completion_requirement(dispatch)['proof'] == 'observed_check'
+
+
 def impediment_of(fields):
     if 'impediment' not in fields:
         return None
@@ -195,7 +200,8 @@ def _checkpoint(dispatch, requirement, fields, disposition, impediment, progress
             if not any(pair['before'] != pair['after'] and pair['after'] not in excluded.get(name, ())
                        for name, pair in progress['fingerprints'].items()):
                 _continue('Make a substantive scoped product change, not a cosmetic edit or reversion.')
-    if advance and requirement['proof'] == 'observed_check':
+    observed = partial_needs_check(dispatch) if disposition == 'PARTIAL' else requirement['proof'] == 'observed_check'
+    if advance and observed:
         executed = _credit_check(dispatch, progress, receipt)
     else:
         executed = proof(advance)

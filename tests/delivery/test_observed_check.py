@@ -19,7 +19,7 @@ class ObservedCheckTest(ObservedCheckFixture):
         self.storage()
         fields = metadata(Path(self.dispatch))
         self.assertEqual(fields['check']['test'][2:4], ['junit.py', 'test_summary.py'])
-        self.assertIn('## Observed check', Path(self.dispatch).read_text())
+        self.assertIn('Run the bound check with `factory_run_check`', Path(self.dispatch).read_text())
         first = self.run_check()
         self.assertEqual((first['passed'], first['summary']), (True, dict(tests=2, failures=0, errors=0, skipped=0)))
         self.assertFalse((self.f.root / 'report.xml').exists())
@@ -62,6 +62,18 @@ class ObservedCheckTest(ObservedCheckFixture):
         self.refused('The product changed after the observed run', renamed)
         self.assertTrue(self.run_check()['passed'])
         self.complete()
+
+    def test_the_paths_a_passing_run_returns_complete_the_task(self):
+        """What the task sheet tells the worker to submit, and nothing else."""
+        self.storage()
+        refs = [part for item in self.run_check()['evidence'] for part in ('--evidence-ref', item['path'])]
+        passing = self.product.read_bytes()
+        self.product.write_text('def count(runs): return 1 + len(runs) - 1\n')
+        with self.assertRaises(AssertionError):
+            self.submit('complete', *refs)
+        self.assertFalse(self.original.exists())
+        self.product.write_bytes(passing)
+        self.assertEqual(self.submit('complete', *refs), 'COMPLETE')
 
     def test_replayed_and_cross_attempt_receipts_are_refused(self):
         self.storage()

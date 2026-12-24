@@ -10,7 +10,7 @@ from .vocabulary import (
 )
 from .progress import (
     approved_input_refs, approved_verdict, approved_verdicts, disposition_of, impediment_of, implementation, incomplete,
-    completion_requirement, needs_change, path_unchanged, progress_decision, publication_inputs,
+    completion_requirement, needs_change, partial_needs_check, path_unchanged, progress_decision, publication_inputs,
     require_unchanged_progress,
     snapshot_protection, stale_proof, status_of, substantiated, tracks_progress, validate_progress,
 )
@@ -55,6 +55,7 @@ from .checks import (
 )
 from .evidence import NOT_OUTPUT, authored_twin, evidence_directory, execution_output
 from .feedback import FEEDBACK_FIELDS, authorized_assignments, entry_ids, feedback_entries, sanitized
+from .sheet import handoff_view, task_sheet
 from .naming import coordinator_label, coordinator_name, factory_writer, owner_name, session_name
 from .outgoing import credentials, outgoing_violations, workflow_violation
 from .workspace import (

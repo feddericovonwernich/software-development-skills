@@ -140,6 +140,11 @@ test('a writer sees its scratch and evidence paths within the width OMP shows', 
   expect(JSON.parse(raw).data).toEqual(context);
 });
 
+test('a writer reads its task sheet as plain text, without the record it came from', async () => {
+  const sheet = '# Assignment `count-1`\n\nCount the runs.\n';
+  expect(await worker('author', pin, cwd, undefined, { sheet, binding: 'c'.repeat(64) }).text('assignment_context')).toBe(sheet);
+});
+
 test('the bound check runs through the CLI with no input and no default call timeout', async () => {
   const timeout = spyOn(AbortSignal, 'timeout');
   const { call } = worker('author');
