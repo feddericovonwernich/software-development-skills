@@ -100,6 +100,14 @@ class ConfirmedTextTest(unittest.TestCase):
         self.assertNotIn(replay, text())
         self.assertIn(replay, text((f'- {replay}\n', ''), ('- Local only', f'- {replay}')))
 
+    def test_a_field_of_the_factory_is_left_out_at_every_heading_level(self):
+        replay = rules.REPLAY_OWNER + ': DEM-T-001'
+        for level, added in (('', ''), ('# ', ''), ('## ', ''), ('###### ', ''), ('', ' (draft)')):
+            headed = INTAKE.replace('Readiness for Decomposition:', f'{level}Readiness for Decomposition{added}:').replace(
+                'Demo contract (', level + 'Demo contract (')
+            for shown in (replay, 'Interpretation status'):
+                self.assertNotIn(shown, text(note=headed), level)
+
     def test_the_template_itself_leaves_out_only_what_the_factory_fills_in(self):
         template = (ROOT / 'resources/obsidian-vault/tickets-system/templates/request-intake-template.md').read_text()
         note = template.replace('Title:', 'Title: A').replace('\nOwner:', '\nOwner: B', 1)
@@ -157,9 +165,14 @@ class ScopeTest(unittest.TestCase):
         label = 'Confirmation Evidence (required when Interpretation status is `Confirmed`):'
         for change, named in (((label, 'Confirmation Evidence (if confirmed):'), 'Confirmation Evidence'),
                               (('Decomposition Proposal:', 'Decomposition Proposal: Standalone ticket'), 'Decomposition Proposal'),
+                              ((label, 'Confirmation evidence:'), 'Confirmation Evidence'),
+                              (('- Interpretation status', '- Decided: yes\n\nLater:\n- Interpretation status'), 'Interpretation status'),
                               (('source: planning chat', 'source: &s chat\nmeta: *s'), 'The frontmatter')):
             self.assertTrue(any(f'{named} would count' in message for message in self.lacking(change)), change)
         self.assertEqual(self.lacking((label, 'Confirmation Evidence:')), [])
+        phrase = 'Demo contract agreed with Sam on the phone.'
+        late = self.lacking(('Readiness for Decomposition:', f'{phrase}\n\nReadiness for Decomposition:'))
+        self.assertTrue(any(f'Decomposition Proposal would count because of the line "{phrase}"' in message for message in late))
 
 
 class AnswerTest(unittest.TestCase):
@@ -199,7 +212,7 @@ class AnswerTest(unittest.TestCase):
         for changed, asked, slug in (
                 (dict(event, approvals=[APPROVAL]), request, 'demo'), (dict(event, approvals=[APPROVAL] * 2), request, 'demo'),
                 (dict(event, approvals=[APPROVAL, dict(APPROVAL, call='2', session='t')]), request, 'demo'),
-                (dict(event, sequence=3), request, 'demo'), (dict(event, run='q'), request, 'demo'), (event, request, 'other'),
+                (dict(event, approvals=[APPROVAL, dict(APPROVAL, call=17)]), request, 'demo'), (dict(event, sequence=3), request, 'demo'), (dict(event, run='q'), request, 'demo'), (event, request, 'other'),
                 (event, None, 'demo'), (event, dict(request, intakes=[]), 'demo')):
             self.assertFalse(rules.answered(changed, asked, slug))
 

@@ -31,8 +31,8 @@ def settled(opened, planning, named, *, assigned=True):
     root, slug = opened['planning_root'], _permissions.project_of(opened)
     with _ledger.held(root, slug, wait=_ledger.WAIT):
         intake = _confirmations.source(root, slug, opened['ticket'])
-        if str(intake['path']) != planning['source']:
-            raise Failure('invalid_route', 'The ticket came from another intake note a moment ago; run this command again')
+        if (str(intake['path']), intake['replay_owner']) != (planning['source'], planning['replay_owner']):
+            raise Failure('invalid_route', "The ticket's intake or its replay owner changed while this ran; run this command again")
         found = _confirmations.answer(root, slug, intake)
         if not named and not intake_of(intake['id'], _project(project_dir(root, slug))):
             raise Failure('intake_unknown', f"{intake['path']} has no Request Intake ID of this project, and no dispatch names one; the coordinator "

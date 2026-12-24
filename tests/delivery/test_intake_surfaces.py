@@ -12,7 +12,7 @@ from support.cli import FACTORY
 from support.permissions import PermissionsFixture
 
 sys.path.insert(0, str(FACTORY.parent))
-from factorylib.cli import _confirmations, _intake_pin, _planning_merge, publish
+from factorylib.cli import _confirmations, _intake_pin, _planning_merge, publish, ticket
 from factorylib.core import Failure
 
 
@@ -26,7 +26,7 @@ class IntakeSurfacesTest(PermissionsFixture):
 
     def started(self):
         """Whether a delivery that begins now would be pinned."""
-        with _intake_pin.settled(self.opened, dict(source=str(self.intake)), 'DEM-R-001') as (pin, _):
+        with _intake_pin.settled(self.opened, ticket.planning_requirements(self.opened), 'DEM-R-001') as (pin, _):
             return pin['state'] == 'pinned'
 
     def merged(self, raw=None):

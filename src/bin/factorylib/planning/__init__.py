@@ -3,7 +3,7 @@
 Other packages use this API, never the modules behind it.
 """
 from .model import (
-    DOC_SECTIONS, REPLAY_OWNER, RESUMABLE, ROLES, IssuedIds,
+    DOC_SECTIONS, RESUMABLE, ROLES, IssuedIds,
     admit_planning, admit_transition, adr_gaps, advance_counter, allocate_number, allocation_type, answer_source_conflicts,
     binding_sequence, blocker_note_additions, blocker_note_drift, blocking_record, bootstrap_types, canonical_epic_violations, canonical_sequence, check_original,
     checklist_violations, default_types, development_log, digest, doc_links, epic_parent_violations, field, filed_feedback,
@@ -30,7 +30,7 @@ from .model import (
 )
 from .model import (
     CONFIRM, CONFIRM_FIELD, answered, confirmation_answer, confirmation_asks, confirmation_event, fitting, form_text, how_to_confirm, last_confirmed,
-    intake_of, require_same_scope, scope_violations, text_digest, unconfirmation_event,
+    intake_of, replay_owner, require_same_scope, scope_violations, text_digest, unconfirmation_event,
 )
 from .records import (
     confirmed_intake, intake_text, misplaced, parse_confirmation_event, parse_confirmation_request, parse_metadata, parse_permission_event, parse_permission_request, parse_unique_metadata, permissions_record,

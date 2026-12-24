@@ -11,7 +11,7 @@ import re
 from ...core import Failure
 from .bodies import section_start
 from .identity import planning_id
-from .intake import DEMO_SECTION, REPLAY_OWNER
+from .intake import REPLAY_OWNER
 
 CONFIRM_FIELD = 'intake_confirmation'
 CONFIRM = 'Confirm this scope'
@@ -21,7 +21,7 @@ LEFT_OUT = ('Not part of what you confirm, because the factory keeps it: status,
 
 # What the factory itself keeps in an intake. Everything else counts, a section nobody thought of included.
 _KEYS = ('entity', 'version', 'status', 'tags', 'projectKey', 'created', 'updated', 'source', 'factoryBuild', 'factorySourceRevision')
-_READINESS = 'Readiness for Decomposition'
+_READINESS, _DEMO = 'Readiness for Decomposition', 'Demo contract'
 _FIELDS = {  # Each one-line field: the section it belongs to, None for the top of the note, and the values the vault gives it.
     'Request Intake ID': (None, planning_id(code='R') + '|<full project R ID assigned when filed; Unallocated only for an unfiled '
                                                         'draft>|Unallocated|'),
@@ -29,7 +29,7 @@ _FIELDS = {  # Each one-line field: the section it belongs to, None for the top 
     'Interpretation status': (_READINESS, r'Unconfirmed|Confirmed|Unconfirmed \| Confirmed|'),
     'Decomposition decision': (_READINESS, r'Not Ready|Ready|Not Ready \| Ready|'),
     'Confirmation method': (_READINESS, '.*'),
-    REPLAY_OWNER: (DEMO_SECTION, '.*'),
+    REPLAY_OWNER: (_DEMO, '.*'),
 }
 _LISTS = {  # Each list: its label, and the same with what the template adds to it.
     label: name for name, added in (
@@ -37,13 +37,13 @@ _LISTS = {  # Each list: its label, and the same with what the template adds to 
         ('Confirmation Evidence', ' (required when Interpretation status is `Confirmed`)'), ('Decomposition Proposal', ''),
         ('Traceability Plan', ''), ('Definition of Ready Checklist', '')) for label in (name, name + added)}
 # The sections that count, in the template's order, and after how many of them each list has its place.
-_ORDER = ('Conversation Evidence', 'System Understanding', 'Requirement Atoms', 'Assumptions to Validate', 'Open Questions', 'Demo contract',
+_ORDER = ('Conversation Evidence', 'System Understanding', 'Requirement Atoms', 'Assumptions to Validate', 'Open Questions', _DEMO,
           _READINESS, 'Notes')
 _AFTER = {'Related Notes': 0, 'Conversation Context': 0, 'Confirmation Evidence': 1, 'Decomposition Proposal': 6, 'Traceability Plan': 6,
           'Definition of Ready Checklist': 8}
 # What starts each of them, as the vault reads its sections. The two it never reads need their whole name, which are common words.
 _STARTS = [re.compile(r'(?:#{1,6} +)?' + name + r'(?: [(/].*)?:?' if name in ('Open Questions', 'Notes') else section_start(name)) for name in _ORDER]
-_LIST_START = re.compile('(?:#{1,6} +)?(' + '|'.join(_AFTER) + r')(?: \(|:|$)')
+_LIST_START = re.compile('(?:#{1,6} +)?(?:' + '|'.join(f'({name})' for name in _AFTER) + r')(?: \(|:|$)', re.I)
 _IN_LIST = re.compile(r'$|[ \t]|[-*+](?: |$)|\d+[.)](?: |$)')
 
 
@@ -53,15 +53,15 @@ def _label(line):
     return found[2] if found and (found[1] or found[3] and line[0].isalpha()) else None
 
 
-def _in_place(name, number, sections):
-    """Whether a list stands between the same counted sections as in the template. sections are (line number, place in _ORDER)."""
-    return all((place < _AFTER[name]) == (line < number) for line, place in sections)
+def _displacing(name, number, sections):
+    """The line numbers of the counted sections that a list is not between as in the template. sections: line number, place in _ORDER."""
+    return [line for line, place in sections if (place < _AFTER[name]) != (line < number)]
 
 
 def _counted(body):
     """The lines of a body that count: all but the factory's own, each left out only where and as the template writes it.
 
-    Also the lists that count only because of where they stand or how their label is written.
+    Also each of the factory's own that counts because of where it stands or how it is written.
     """
     lines = [line.rstrip() for line in body.replace('\r\n', '\n').replace('\r', '\n').split('\n')]
     sections = [(number, place) for number, line in enumerate(lines) for place, start in enumerate(_STARTS) if start.fullmatch(line)]
@@ -72,22 +72,25 @@ def _counted(body):
         label, inside = _label(line), False
         bare = re.sub(r'^\s*(?:#{1,6} +|- +)?', '', line)
         listed = _LIST_START.match(line)
-        named = _LISTS.get(label) or listed and listed[1] or next((name for name in (*_FIELDS, *_LISTS.values()) if bare.startswith(name + ':')), None)
+        named = _LISTS.get(label) or listed and [*_AFTER][listed.lastindex - 1] or next((name for name in (*_FIELDS, *_LISTS.values()) if bare.startswith(name + ':')), None)
         first = named not in seen
         seen.add(named)
-        if label is not None and not line.startswith('# '):  # The note's title is no section.
-            place = label
+        if label is not None and (not line.startswith('# ') or number in dict(sections)):  # The note's title is no section.
+            place = next((_ORDER[index] for start, index in sections if start == number), label)
         if first and named in _AFTER and (label in _LISTS or listed):
-            inside = label in _LISTS and _in_place(named, number, sections)
+            displacing = _displacing(named, number, sections)
+            inside = label in _LISTS and not displacing
             if inside:
                 line = ''
             else:
-                misplaced.append(named)
+                misplaced.append(f'{named} would count' + (f' because of the line "{lines[displacing[0]]}"' if displacing else ''))
         elif first and named in _FIELDS:
             where, values = _FIELDS[named]
             found = re.fullmatch(r'(?:- )?' + re.escape(named) + r':[ \t]*(.*)', line)
             if found and re.fullmatch(values, found[1]) and (place == where or found[1] == '' and place == named):
                 line = ''
+            else:
+                misplaced.append(f'{named} would count')
         kept.append(line)
     return kept, misplaced
 
@@ -106,8 +109,8 @@ def confirmed_text(entries, body):
     return re.sub(r'\n{3,}', '\n\n', '\n'.join(lines)).strip('\n') + '\n'
 
 
-def misplaced_lists(body):
-    """The factory's own lists that are not where and as the template writes them, so that they count and its next edit would too."""
+def misplaced_parts(body):
+    """What the factory keeps in a body, but not where or as the template writes it: each counts, and the factory's next edit would too."""
     return _counted(body)[1]
 
 
@@ -140,13 +143,14 @@ def check_confirmation_event(event, sequence):
 
 
 def answered(event, request, slug):
-    """Whether a confirmation is the owner's whole answer to its retained request, at the place of the ledger it was made for."""
+    """Whether a confirmation is complete and the owner's whole answer to its request, at the place of the ledger it was made for."""
     try:
+        check_confirmation_event(event, event['sequence'])
         calls = {approval['call'] for approval in event['approvals']}
         return (all(request[key] == value for key, value in dict(
                     slug=slug, run=event['run'], ledger=event['sequence'] - 1, intakes=event['intakes'], pages=len(event['approvals'])).items())
                 and len(calls) == request['pages'] and all(approval['session'] == request['session'] for approval in event['approvals']))
-    except (KeyError, TypeError):
+    except (KeyError, TypeError, Failure):
         return False
 
 

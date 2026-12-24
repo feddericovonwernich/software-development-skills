@@ -144,6 +144,13 @@ class IntakeConfirmationTest(PermissionsFixture):
         transcripts.write(self.session, [transcripts.omp_answer('intake_confirmation', CONFIRM, call='same')])
         self.confirm_apply(request, status=1)
         self.assertEqual(list(self.ledger.glob('event-*')), [])
+        for call in ('   ', 17):  # No name either, which the ledger would refuse to read.
+            request = self.ask_to_confirm('DEM-R-001')
+            for ask in request['asks']:
+                transcripts.write(self.session, [transcripts.omp_ask(ask['html'], call),
+                                                 transcripts.omp_answer('intake_confirmation', CONFIRM, call=call)])
+            self.confirm_apply(request, status=1)
+            self.assertEqual(list(self.ledger.glob('event-*')), [])
         self.confirm()
         self.assertEqual(self.standing(), 'confirmed')
 

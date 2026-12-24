@@ -11,7 +11,7 @@ import yaml
 from .._records import note_text
 from ..core import Failure, UniqueSafeLoader, load_note
 from .model import (
-    check_confirmation_event, check_permission_event, confirmed_text, counters_only, field, intake_confirmed, misplaced_lists, record_body, record_fields,
+    check_confirmation_event, check_permission_event, confirmed_text, counters_only, field, intake_confirmed, misplaced_parts, record_body, record_fields,
     record_view, validate_project,
 )
 
@@ -95,10 +95,10 @@ def intake_text(raw):
 
 
 def misplaced(raw):
-    """What the factory keeps in this intake note but not as the template writes it, so that it counts: see misplaced_lists."""
+    """What the factory keeps in this intake note but not as the template writes it, so that it counts: see misplaced_parts."""
     _, body = load_note(None, raw=raw)
     whole = [key for key, _ in _entries(raw)] == [None]
-    return [*(['The frontmatter'] if whole else []), *misplaced_lists(body)]
+    return [*(['The frontmatter would count'] if whole else []), *misplaced_parts(body)]
 
 
 def _entries(raw):

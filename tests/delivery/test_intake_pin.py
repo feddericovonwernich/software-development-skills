@@ -187,7 +187,8 @@ class IntakePinTest(PermissionsFixture):
         self.intake.with_name('other.md').write_text(original)
         with _intake_pin.settled(opened, planning, None) as (pin, _):
             self.assertEqual((pin['id'], pin['state']), ('DEM-R-001', 'pinned'))
-        refuses(self, 'invalid_route', _intake_pin.settled(opened, dict(planning, source=str(self.intake)), None).__enter__)
+        for moved in (dict(source=str(self.intake)), dict(replay_owner='DEM-T-009')):  # What was read before is no longer so.
+            refuses(self, 'invalid_route', _intake_pin.settled(opened, {**planning, **moved}, None).__enter__)
 
     def test_a_start_without_an_assignment_cannot_wait_for_the_owner(self):
         opened = dict(factory_run=str(self.factory), planning_root=str(self.root), ticket=self.ticket, delivery_root=str(self.base))

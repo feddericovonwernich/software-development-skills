@@ -10,9 +10,9 @@ import yaml
 from ..core import Failure, UniqueSafeLoader, component, result
 from ..delivery.ticket import awaits_intake, read_brief, require_no_handoff, require_pinned_intake
 from ..planning import (
-    REPLAY_OWNER, RESUMABLE, ROLES, admit_planning, admit_transition, canonical_epic_violations, checklist_violations,
+    RESUMABLE, ROLES, admit_planning, admit_transition, canonical_epic_violations, checklist_violations,
     epic_parent_violations, field, journal_pin, names_ticket, parent_epic, pi_evidence_violations,
-    pi_feedback_entries, planning_ticket, readiness_template, replay_required, require_authorization, require_brief_pin,
+    pi_feedback_entries, planning_ticket, readiness_template, replay_owner, replay_required, require_authorization, require_brief_pin,
     require_closure, require_pin_identity, require_preflight, require_recovery_branch, resumes, scenario_violations,
     section, single_pin, blocking_record, ticket_content_judgments, ticket_content_violations, ticket_identity_violations,
     ticket_type, wiki_links,
@@ -43,7 +43,7 @@ def planning_requirements(opened):
         raise Failure('invalid_ticket', 'Expected a canonical ticket and ownership role')
     source = linked(folder, body, 'Source intake', '')
     _, intake = read_note(source)
-    owner = field(section(intake, 'Demo contract (for delivery intake)'), REPLAY_OWNER)
+    owner = replay_owner(intake)
     stems = {link: Path(link).stem for link in wiki_links(owner)}
     return {'path': str(path), 'role': role, 'source': str(source), 'replay_owner': owner,
             'replay_required': replay_required(owner, stems, _project(folder), identifier)}

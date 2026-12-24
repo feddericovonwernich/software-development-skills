@@ -11,6 +11,11 @@ DEMO_SECTION = 'Demo contract (for delivery intake)'
 DEMO_FIELDS = ('Actor, action, and observable result', 'Approved verification target and exposure (usable before the review gate; separate from release target if needed)', 'Steps or command to replay', 'Decision the result informs', 'First show-or-rescope checkpoint', REPLAY_OWNER)
 
 
+def replay_owner(body):
+    """The ticket that an intake says replays its demo."""
+    return field(section(body, DEMO_SECTION), REPLAY_OWNER)
+
+
 def intake_of(identifier, project_meta):
     """Whether this is the ID of an intake of this project."""
     key = project_meta.get('projectKey')
@@ -35,7 +40,7 @@ def scope_violations(identifier, meta, body, project_meta, project, text, mispla
     _identity(require, identifier, meta, body, project_meta, project)
     require(meaningful(meta.get('source')), 'Source is required')
     for name in misplaced:
-        require(False, f'{name} would count, though the factory edits it: write the sections and the frontmatter as the template does, '
+        require(False, f'{name}, though the factory edits it: write the sections and the frontmatter as the template does, '
                        'in its order, each once, with its labels and with plain `key: value` lines')
     place = 'in the text that the owner confirms'
     for name in INTAKE_FIELDS:

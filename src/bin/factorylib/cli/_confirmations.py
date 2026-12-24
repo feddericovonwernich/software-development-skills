@@ -5,7 +5,7 @@ from pathlib import Path
 from . import _durable, _ledger
 from ..core import Failure, component
 from ..planning import (
-    answered, confirmation_answer, field, intake_text, link_target, parse_confirmation_event, parse_confirmation_request, read_note, source_intake_id, text_digest,
+    answered, confirmation_answer, field, intake_text, link_target, parse_confirmation_event, parse_confirmation_request, read_note, replay_owner, source_intake_id, text_digest,
 )
 from .project import project_dir
 
@@ -31,10 +31,10 @@ def requested(folder, key):
 
 
 def seen(path, raw):
-    """What these bytes of an intake's note say: its ID and title, the text its owner confirms, and the digest of the bytes."""
+    """What these bytes of an intake's note say: its ID and title, the text its owner confirms, who replays its demo, and their digest."""
     _, body = read_note(path, raw=raw)
     text = intake_text(raw)
-    return dict(path=path, id=source_intake_id(body, Path(path).stem), title=field(body, 'Title'), text=text,
+    return dict(path=path, id=source_intake_id(body, Path(path).stem), title=field(body, 'Title'), text=text, replay_owner=replay_owner(body),
                 text_sha256=text_digest(text), sha256=hashlib.sha256(raw).hexdigest())
 
 

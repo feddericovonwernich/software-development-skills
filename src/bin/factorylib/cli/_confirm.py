@@ -132,7 +132,7 @@ def apply(args):
                                               field=CONFIRM_FIELD, label=CONFIRM)
             event = confirmation_event(data, len(events) + 1, args.request, approvals)
             if not answered(event, data, slug):  # The ledger would count as damaged with it.
-                raise Failure('confirmation_request', 'The answers do not name one call of their own for each page; make a new request')
+                raise Failure('confirmation_request', 'The answers do not each name a call of their own; make a new request')
             _ledger.append(_ledger.folder(root, 'intakes', slug), event)
         return dict(sequence=event['sequence'], intakes=[row['id'] for row in event['intakes']],
                     evidence=f'- Confirming phrase/event: "{CONFIRM}" on the form of the factory, confirmation '
