@@ -169,8 +169,8 @@ class AcceptedProofTest(ProofFixture):
 
     def test_a_reviewed_patch_is_read_on_the_revision_its_tests_start_from(self):
         def commit(text, message):
-            (self.root / 'test_old.py').write_text(text)
-            self.git('add', 'test_old.py')
+            (self.root / 'test_año.py').write_text(text)
+            self.git('add', 'test_año.py')
             self.git('commit', '--no-gpg-sign', '-qm', message)
             return self.git('rev-parse', 'HEAD')
 
@@ -179,18 +179,25 @@ class AcceptedProofTest(ProofFixture):
         later = commit(cases.replace('test_0()', 'test_zero()'), 'Another name, far from the change')
         # The reviewed patch renames the file and corrects its last case; it applies to both commits.
         self.git('checkout', '-q', base)
-        self.git('mv', 'test_old.py', 'test_new.py')
+        self.git('mv', 'test_año.py', 'test_new.py')
         (self.root / 'test_new.py').write_text(cases.replace('* 11) == 11', '* 11) == 12'))
         patch = self.delivery / 'rename.diff'
         patch.write_text(self.git('diff', '-M', 'HEAD') + '\n')
-        self.assertIn('rename from test_old.py', patch.read_text())
+        self.assertIn('rename from "test_a\\303\\261o.py"', patch.read_text())
         expected = digest(self.root / 'test_new.py')
         item = dict(path='rename.diff', sha256=digest(patch))
 
-        def read(scope, **inputs):
-            return _rework._paths(self.root, self.delivery, item, inputs, {}, scope)
+        def read(gate, scope, **inputs):
+            return _rework._paths(self.root, self.delivery, item, inputs, {}, (gate, scope))
 
-        self.assertEqual(read('ticket', revision=later, baseline_revision=base), {'test_new.py': expected})
-        self.assertEqual(read('slice-01', revision=base, baseline_revision=later), {'test_new.py': expected})
-        self.assertNotEqual(read('slice-01', revision=later), {'test_new.py': expected})
-        self.assertEqual(read('ticket', revision=base, baseline_revision=self.base), {'test_new.py': UNKNOWN})
+        self.assertEqual(read('tests', 'ticket', revision=later, baseline_revision=base), {'test_new.py': expected})
+        self.assertEqual(read('tests', 'slice-01', revision=base, baseline_revision=later), {'test_new.py': expected})
+        self.assertEqual(read('code', 'slice-01', revision=later, baseline_revision=base), {'test_new.py': expected})
+        self.assertNotEqual(read('tests', 'slice-01', revision=later), {'test_new.py': expected})
+        self.assertEqual(read('tests', 'ticket', revision=base, baseline_revision=self.base), {'test_new.py': UNKNOWN})
+        # The file bound beside a patch that does not apply still shows its bytes, in either order.
+        copy = dict(path='delivery/evidence/worktree/' + expected + '/test_new.py', sha256=expected)
+        for artifacts in ([item, copy], [copy, item]):
+            bound = dict(artifact=artifacts, revision=base, baseline_revision=self.base)
+            found = _rework._reviewed(self.root, self.delivery, bound, dict(gate='code', scope='slice-01'), {})
+            self.assertEqual(found, ({'test_new.py': expected}, set()))

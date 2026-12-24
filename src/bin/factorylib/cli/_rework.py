@@ -3,6 +3,7 @@
 The owners decide: GateRound whether the review asks for a change (corrections), TicketDelivery whether that makes the
 attempt's work required again (corrected, authored), and RetryBudget whether its success admits the dispatch.
 """
+import ast
 import hashlib
 import os
 from pathlib import Path
@@ -139,7 +140,7 @@ def _present(tree, name):
 
 def _reviewed(tree, root, inputs, latest, record):
     """The checkout paths a review binding holds as its deliverable, each with the digest it bound (UNKNOWN for a patch that
-    does not apply to the revision the tests start from),
+    does not apply to the revision its work starts from),
     and the digests of an architecture or plan deliverable that names no path."""
     artifacts = {item['path']: item['sha256'] for item in inputs['artifact']}
     if 'snapshot' in inputs:
@@ -150,8 +151,9 @@ def _reviewed(tree, root, inputs, latest, record):
     chosen = [technical] if technical else [] if latest['gate'] == 'tests' and not document else list(artifacts)
     paths, documents = {}, set()
     for name in chosen:
-        found = _paths(tree, root, dict(path=name, sha256=artifacts[name]), inputs, record, latest['scope'])
-        paths.update(found)
+        found = _paths(tree, root, dict(path=name, sha256=artifacts[name]), inputs, record, (latest['gate'], latest['scope']))
+        # A file bound beside its patch shows its bytes, whether the patch applies or not.
+        paths.update((path, state) for path, state in found.items() if state is not UNKNOWN or path not in paths)
         if document and not found:
             documents.add(artifacts[name])
     return paths, documents
@@ -162,7 +164,9 @@ def _applied(tree, retained, names, revision):
     It is applied to copies in a temporary folder: neither the checkout nor its repository changes."""
     from .closure import _git
     moved = re.findall(rb'^(?:rename|copy) from (.+)$', retained.read_bytes(), re.MULTILINE)
-    sources = names | {os.fsdecode(name) for name in moved}
+    # Git quotes an unusual name as a C string, which a bytes literal reads.
+    sources = names | {os.fsdecode(ast.literal_eval('b' + name.decode('ascii')) if name.startswith(b'"') else name)
+                       for name in moved}
     with TemporaryDirectory() as folder:
         folder = Path(folder).resolve()
         for name, (mode, oid) in _tree(tree, revision):
@@ -180,7 +184,7 @@ def _applied(tree, retained, names, revision):
     return after if applied.returncode == 0 and after != before else None
 
 
-def _paths(tree, root, item, inputs, record, scope):
+def _paths(tree, root, item, inputs, record, decision):
     """The checkout paths of one retained artifact, from the first source that answers: where it was captured, the files of
     its patch, or the only product path that held these bytes in a bound revision, or when the attempt was dispatched or done."""
     origin = worktree_input(item)
@@ -189,7 +193,7 @@ def _paths(tree, root, item, inputs, record, scope):
     retained = root / item['path']
     patched = patched_paths(tree, retained)
     if patched:
-        start = inputs.get(predecessor_field(scope))
+        start = inputs.get(predecessor_field(*decision))
         found = _applied(tree, retained, patched, start) if start and len(start) == 40 else None
         return found or dict.fromkeys(patched, UNKNOWN)
     oid = _file(retained.parent, retained.name, 'sha1')[1]
