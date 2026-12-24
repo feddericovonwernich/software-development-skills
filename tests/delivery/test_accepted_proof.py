@@ -205,5 +205,7 @@ class AcceptedProofTest(ProofFixture):
     def test_a_patch_names_its_old_files_as_git_quotes_them(self):
         for written, name in ((b'test_old.py', 'test_old.py'), (b'"test_a\\303\\261o.py"', 'test_año.py'),
                               ('"test_año\\"old.py"'.encode(), 'test_año"old.py'),
-                              (b'"old" to "new"', '"old" to "new"'), (b'"old', '"old')):
+                              (b'"old" to "new"', '"old" to "new"'), (b'"old', '"old'),
+                              (b'"old.py", "new.py"', '"old.py", "new.py"'), (b'"old.py",', '"old.py",'),
+                              (b'"\\x"', '"\\x"')):
             self.assertEqual(_rework._unquoted(written), name)

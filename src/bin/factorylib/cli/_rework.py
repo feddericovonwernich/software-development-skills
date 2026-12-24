@@ -162,7 +162,7 @@ def _reviewed(tree, root, inputs, latest, record):
 def _unquoted(name):
     """A file name as a patch header writes it: Git quotes an unusual one as a C string, which a bytes literal reads. A
     line of a commit message can look like a header, so what does not read as a quoted name stays as it is."""
-    if name.startswith(b'"'):
+    if re.fullmatch(rb'"(?:[^"\\]|\\.)*"', name):
         try:
             name = ast.literal_eval('b' + ''.join(chr(byte) if byte < 128 else f'\\{byte:03o}' for byte in name))
         except (ValueError, SyntaxError):
