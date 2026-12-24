@@ -90,9 +90,19 @@ def _comments(raw):
 def intake_text(raw):
     """The text of an intake note, given as bytes, that its owner confirms."""
     _, body = load_note(None, raw=raw)
-    lines = raw.decode().splitlines()
+    lines = raw.decode().splitlines(keepends=True)
     end = next(number for number, line in enumerate(lines) if number and line.strip() == '---')
-    return confirmed_text(lines[1:end], body)
+    return confirmed_text(_entries(''.join(lines[1:end])), body)
+
+
+def _entries(frontmatter):
+    """Each top-level key of a frontmatter with its text as written, by the positions that YAML itself reads; None for the rest."""
+    root = yaml.compose(frontmatter, Loader=UniqueSafeLoader)
+    if root.flow_style or any(isinstance(event, yaml.AliasEvent) for event in yaml.parse(frontmatter, Loader=UniqueSafeLoader)):
+        return [(None, frontmatter)]  # A key does not own its text alone.
+    starts = [(key.value if isinstance(key, yaml.ScalarNode) else None, key.start_mark.index) for key, _ in root.value]
+    ends = [*(start for _, start in starts), len(frontmatter)]
+    return [(None, frontmatter[:ends[0]]), *((key, frontmatter[start:end]) for (key, start), end in zip(starts, ends[1:]))]
 
 
 def parse_confirmation_event(raw, sequence):

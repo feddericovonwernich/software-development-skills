@@ -29,10 +29,9 @@ class IntakeSurfacesTest(PermissionsFixture):
         with _intake_pin.settled(self.opened, dict(path='note'), 'DEM-R-001') as (pin, _):
             return pin['state'] == 'pinned'
 
-    def merged(self):
-        """Whether a delivery pinned to the text of the note as it is may be merged."""
-        raw = self.intake.read_bytes()
-        text = _confirmations.seen(self.intake, raw)
+    def merged(self, raw=None):
+        """Whether a delivery pinned to this text, or to that of the note as it is, may be merged."""
+        text = _confirmations.seen(self.intake, raw or self.intake.read_bytes())
         pin = dict(id='DEM-R-001', state='pinned', sha256=text['text_sha256'], text=f"intake-{text['text_sha256']}.md")
         with patch.object(publish, 'read_brief', return_value=(dict(intake=pin), '')), \
                 patch.object(publish, 'pinned_text', return_value=text['text']):
@@ -74,15 +73,16 @@ class IntakeSurfacesTest(PermissionsFixture):
             event.unlink()
         self.expect('unconfirmed')
 
-    def test_a_note_that_cannot_be_read_is_confirmed_for_nobody(self):
-        self.intake.write_text(self.intake.read_text().replace('entity: request-intake', 'entity: [request-intake'))
-        for name, holds in self.surfaces():
-            with self.subTest(surface=name):
-                if name == 'planning merge':
-                    self.assertEqual(_planning_merge._intake(self.root, 'demo', self.intake, self.intake.read_bytes()), 'unreadable')
-                    continue
-                with self.assertRaises((Failure, AssertionError)):
-                    holds()
+    def test_a_note_that_cannot_be_read_stops_every_command(self):
+        original = self.intake.read_bytes()
+        self.intake.write_bytes(original.replace(b'entity: request-intake', b'entity: [request-intake'))
+        for command in (('intake', 'validate', 'demo', 'DEM-R-001'), ('permission', 'check', 'next-ticket', 'demo', '--ticket', self.ticket)):
+            self.cli(*command, status=1, violation='invalid_frontmatter')
+        for holds in (self.started, lambda: self.merged(original)):  # The ticket's requirements are read with it.
+            with self.assertRaises(Failure) as caught:
+                holds()
+            self.assertEqual(caught.exception.code, 'invalid_frontmatter')
+        self.assertEqual(_planning_merge._intake(self.root, 'demo', self.intake, self.intake.read_bytes()), 'unreadable')
 
     def test_a_damaged_ledger_stops_every_command(self):
         event = self.ledger / 'event-000001.json'

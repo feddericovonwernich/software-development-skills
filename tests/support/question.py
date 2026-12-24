@@ -7,6 +7,7 @@ import yaml
 from support import handoff
 from support import rounds
 from support import run_layout as layout
+from support import vault
 
 
 class QuestionFixture(unittest.TestCase):
@@ -34,7 +35,9 @@ class QuestionFixture(unittest.TestCase):
                     'attempt': attempt, 'orchestrator': f'worker-{attempt}', 'writer': writer,
                     'repository': str(self.planning), 'base': 'HEAD', 'branch': 'delivery',
                     'factory_run': str(self.factory), 'record': paths['record'], 'outcome': paths['outcome'],
-                    'intake': {'id': 'PAY-R-001'}}  # These cases need no planning note, and so wait for their intake.
+                    'intake': {'id': 'DEM-R-001'}}  # Nobody confirmed it, so these deliveries wait for it.
+        if not (self.planning / 'obsidian-vault').exists():
+            vault.start_ticket(self.planning, layout.TICKET)
         if draft:  # ADR-044: the factory names the replacement owner and its assignment.
             del identity['assignment'], identity['orchestrator']
         else:

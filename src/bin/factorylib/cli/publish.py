@@ -246,7 +246,9 @@ def _merge_problems(case, where, pull, permission, facts):
         _merge.gather(problems, state)
     facts['base_tip'] = tip = runtime.fetch_branch(case.root, case.base)
     exempt = PlanningExemption(case.opened, case.head, tip)
-    facts['carries_intake'] = exempt.intake in runtime.changed(case.root, tip, case.head)
+    # Against the commit both share, as GitHub joins them: the base may hold the same text for now.
+    start = runtime.git(case.root, 'merge-base', tip, case.head).stdout.strip()
+    facts['carries_intake'] = exempt.intake in runtime.changed(case.root, start, case.head)
     _merge.gather(problems, lambda: _outgoing.findings(_outgoing.outgoing(case.root, case.planning, tip, case.head),
                                                        str(case.root), case.branch))
     if accepted:

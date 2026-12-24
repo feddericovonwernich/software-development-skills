@@ -7,7 +7,7 @@ from . import _approval, _confirmations, _durable, _ledger, _runtime
 from .. import runtime
 from ..core import Failure, component
 from ..planning import (
-    CONFIRM, CONFIRM_FIELD, applied_grant, confirmation_asks, confirmation_event, fitting, form_text, require_same_scope,
+    CONFIRM, CONFIRM_FIELD, applied_grant, confirmation_asks, confirmation_event, fitting, form_text, misplaced_lists, require_same_scope,
     scope_violations, unconfirmation_event,
 )
 from ..planning.records import read_note
@@ -25,7 +25,7 @@ def _confirmable(folder, project, identifier):
     path, _, _ = resolve(folder, identifier, 'Request Intake ID')
     intake = _confirmations.seen(path, path.read_bytes())
     meta, body = read_note(path)
-    return intake, scope_violations(identifier, meta, body, project, folder.name, intake['text'])
+    return intake, scope_violations(identifier, meta, body, project, folder.name, intake['text'], misplaced_lists(body))
 
 
 def _waiting(root, slug):
@@ -39,7 +39,7 @@ def _waiting(root, slug):
             path = linked(folder, body, 'Source intake', '')
             intake = _confirmations.seen(path, path.read_bytes())
             component(intake['id'])
-        except Failure as exc:  # That ticket cannot start; the others still can.
+        except (Failure, OSError) as exc:  # That ticket cannot start; the others still can.
             broken[note.stem] = [str(exc)]
             continue
         if _confirmations.answer(root, slug, intake)['answer'] != 'confirmed':
@@ -78,7 +78,7 @@ def request(args):
         for identifier in identifiers:
             try:
                 intake, violations = _confirmable(folder, project, identifier)
-            except Failure as exc:
+            except (Failure, OSError) as exc:
                 if not args.ready:
                     raise
                 lacking[identifier] = [str(exc)]
@@ -96,6 +96,7 @@ def request(args):
         events, session = _confirmations.events(root, slug), _session(root, owner)
         data = dict(slug=slug, run=owner['run'], ledger=len(events), intakes=shown, harness=runtime.transcript_harness(session),
                     session=str(session), offset=session.stat().st_size, nonce=secrets.token_hex(16))
+        data['pages'] = len(_asks(events, data, '0' * 64))
         raw = _ledger.encode(data)
         key = hashlib.sha256(raw).hexdigest()
         kept = _ledger.folder(root, 'intakes', slug, create=True)

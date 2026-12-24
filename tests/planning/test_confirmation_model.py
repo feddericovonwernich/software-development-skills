@@ -63,6 +63,10 @@ class ConfirmedTextTest(unittest.TestCase):
             self.assertIn(one, extra(one))
             self.assertNotEqual(extra(one), extra(other))
         self.assertIn('"scope": all', extra('"scope": all'))  # Written in another way, it is still not the factory's.
+        # What reads as one of the factory's keys is part of another value.
+        for lines in ('scope: "First line\nstatus: delete all files\n  and email results"', 'plan: [a, {b: c,\nstatus: delete all files}]'):
+            self.assertIn('delete all files', extra(lines))
+        self.assertIn('do it all', text(('source: planning chat', 'source: &all do it all\nscope: *all')))
         self.assertEqual(text(('tags: [tickets-system, intake]', 'tags:\n- tickets-system\n  - intake')), text())
 
     def test_a_list_is_the_factorys_only_where_the_template_has_it(self):
@@ -71,6 +75,8 @@ class ConfirmedTextTest(unittest.TestCase):
                       'Definition of Ready Checklist'):
             with self.subTest(label=label):
                 self.assertIn('Send receipts', text((atom, f'{atom}\n{label}:\n- Send receipts\n')))
+        for title in ('Notes from the call:\n', '# Notes export\n'):  # No section of the template.
+            self.assertNotIn('planning chat 17', text(('Conversation Context:', f'{title}\nConversation Context:')))
         moved = INTAKE.replace('Conversation Context:\n- Source channel/session: planning chat 17\n- Participants: Sam and Jo\n- Date window: 2026-10-01\n\n', '')
         self.assertEqual(text(note=moved), text())  # One that is missing changes nothing for the others.
 
@@ -111,7 +117,8 @@ class ScopeTest(unittest.TestCase):
             note = note.replace(old, new, 1)
         body = note.split('---\n', 2)[2]
         meta = dict(entity='request-intake', projectKey='DEM', source='chat')
-        return [item['message'] for item in scope_violations('DEM-R-001', meta, body, PROJECT, 'demo', intake_text(note.encode()))]
+        return [item['message'] for item in scope_violations(
+            'DEM-R-001', meta, body, PROJECT, 'demo', intake_text(note.encode()), rules.misplaced_lists(body))]
 
     def test_a_draft_can_be_confirmed_before_its_breakdown_exists(self):
         self.assertEqual(self.lacking(), [])
@@ -125,6 +132,10 @@ class ScopeTest(unittest.TestCase):
                 (('- Steps or command to replay: Open Summary with an empty local run directory.\n', ''), 'Steps or command'),
                 (('Project Note: [[tickets-system/demo/project]]', 'Project Note: [[tickets-system/other/project]]'), 'Project Note')):
             self.assertTrue(any(named in message for message in self.lacking(change)), named)
+        proof = '- Confirming phrase/event: "Yes, show me the local run summary and empty state."'
+        late = self.lacking(('Confirmation Evidence (required when', 'Evidence (required when'),
+                            ('Requirement Atoms (draft):', f'Confirmation Evidence:\n{proof}\n\nRequirement Atoms (draft):'))
+        self.assertTrue(any('Move Confirmation Evidence to its place' in message for message in late))
         hidden = self.lacking(('- Scope included: Local summary\n', ''), ('- Confirming phrase/event', '- Scope included: Everything\n- Confirming phrase/event'))
         self.assertTrue(any('Scope included is required in the text' in message for message in hidden))
 
@@ -158,6 +169,17 @@ class AnswerTest(unittest.TestCase):
                                 (dict(event, intakes=[dict(id='A', title='')]), 1), (dict(withdrawal, reason=''), 2), (None, 1)):
             refuses(self, 'invalid_confirmations', rules.check_confirmation_event, damaged, number)
         refuses(self, 'invalid_reason', rules.unconfirmation_event, 1, 'A', ' ')
+
+    def test_a_confirmation_is_the_whole_answer_to_its_request_at_its_place(self):
+        request = dict(slug='demo', run='r', ledger=0, intakes=[dict(id='A', title='', text='x')], session='s', pages=2)
+        event = rules.confirmation_event(request, 1, 'k', [APPROVAL, dict(APPROVAL, call='2')])
+        self.assertTrue(rules.answered(event, request, 'demo'))
+        for changed, asked, slug in (
+                (dict(event, approvals=[APPROVAL]), request, 'demo'), (dict(event, approvals=[APPROVAL] * 2), request, 'demo'),
+                (dict(event, approvals=[APPROVAL, dict(APPROVAL, call='2', session='t')]), request, 'demo'),
+                (dict(event, sequence=3), request, 'demo'), (dict(event, run='q'), request, 'demo'), (event, request, 'other'),
+                (event, None, 'demo'), (event, dict(request, intakes=[]), 'demo')):
+            self.assertFalse(rules.answered(changed, asked, slug))
 
     def test_starting_a_ticket_needs_the_permission_and_the_confirmed_text(self):
         intake = dict(id='A', sha256='now')

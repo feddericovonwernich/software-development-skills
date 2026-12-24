@@ -14,6 +14,9 @@ from ..runtime import git
 from .round import locked
 
 
+NO_CHECKOUT = {'store': 'missing'}  # No factory keeps records there, unlike a store that is there and unsafe.
+
+
 def _private(path, create):
     if create:
         path.mkdir(mode=0o700, exist_ok=True)
@@ -32,14 +35,14 @@ def store(root, *, create=True):
     """The planning repository owns the archive, not a particular linked checkout."""
     root = Path(root)
     if any(os.environ.get(key) for key in ('GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE')):
-        raise Failure('unsafe_store', 'Resolve factory storage without Git directory overrides')
+        raise Failure('unsafe_store', 'Resolve factory storage without Git directory overrides', NO_CHECKOUT)
     repo = git(root, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir', check=False)
     if repo.returncode and not create and not os.path.lexists(root / '.git'):
         return None
     paths = repo.stdout.splitlines()
     if (repo.returncode or len(paths) != 2 or paths[0] != str(root) or root.resolve() != root
             or (root / '.git').is_symlink()):
-        raise Failure('unsafe_store', 'Expected the planning Git checkout root')
+        raise Failure('unsafe_store', 'Expected the planning Git checkout root', NO_CHECKOUT)
     common = Path(paths[1])
     if not common.is_dir() or common.resolve() != common:
         raise Failure('unsafe_store', 'Unsafe Git common directory')

@@ -5,7 +5,7 @@ from pathlib import Path
 from . import _durable, _ledger
 from ..core import Failure, component
 from ..planning import (
-    confirmation_answer, field, intake_text, link_target, parse_confirmation_event, parse_confirmation_request, read_note, source_intake_id, text_digest,
+    answered, confirmation_answer, field, intake_text, link_target, parse_confirmation_event, parse_confirmation_request, read_note, source_intake_id, text_digest,
 )
 from .project import project_dir
 
@@ -16,7 +16,7 @@ def events(root, slug):
     folder = _ledger.folder(root, 'intakes', slug)
     found = _ledger.events(folder, parse_confirmation_event, damaged)
     for event in found:
-        if event['kind'] == 'confirmation' and (requested(folder, event['request']) or {}).get('intakes') != event['intakes']:
+        if event['kind'] == 'confirmation' and not answered(event, requested(folder, event['request']), slug):
             raise damaged
     return found
 

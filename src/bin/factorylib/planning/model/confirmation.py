@@ -55,10 +55,14 @@ def _in_place(name, number, sections):
 
 
 def _counted(body):
-    """The lines of a body that count: all but the factory's own, each left out only where and as the template writes it."""
+    """The lines of a body that count: all but the factory's own, each left out only where and as the template writes it.
+
+    Also the lists that count only because of where they stand.
+    """
     lines = [line.rstrip() for line in body.replace('\r\n', '\n').replace('\r', '\n').split('\n')]
-    sections = [(number, place) for number, line in enumerate(lines) for place, name in enumerate(_ORDER) if (_label(line) or '').startswith(name)]
-    place, seen, inside, kept = None, set(), False, []
+    sections = [(number, place) for number, line in enumerate(lines) if not line.startswith('# ') for place, name in enumerate(_ORDER)
+                if re.fullmatch(re.escape(name) + r'(?: [(/].*)?', _label(line) or '')]
+    place, seen, inside, kept, misplaced = None, set(), False, [], []
     for number, line in enumerate(lines):
         if inside and _IN_LIST.match(line):
             continue
@@ -69,34 +73,38 @@ def _counted(body):
         seen.add(named)
         if label is not None and not line.startswith('# '):  # The note's title is no section.
             place = label
-        if first and label in _LISTS and _in_place(named, number, sections):
-            inside = True
-            line = ''
+        if first and label in _LISTS:
+            inside = _in_place(named, number, sections)
+            if inside:
+                line = ''
+            else:
+                misplaced.append(named)
         elif first and named in _FIELDS:
             where, values = _FIELDS[named]
             found = re.fullmatch(r'(?:- )?' + re.escape(named) + r':[ \t]*(.*)', line)
             if found and re.fullmatch(values, found[1]) and (place == where or found[1] == '' and place == named):
                 line = ''
         kept.append(line)
-    return kept
+    return kept, misplaced
 
 
-def _spelled(frontmatter):
+def _spelled(entries):
     """The frontmatter that counts, as it is written: YAML reads several spellings as one value. A comment always counts."""
-    own = False
-    for line in frontmatter:
-        key = re.match(r'([A-Za-z_][\w.-]*):(?=\s|$)', line)
-        if key:
-            own = key[1] in _KEYS
-        elif line.strip() and not re.match(r'\s|#|-(?=\s|$)', line):
-            own = False  # It continues no value.
-        yield from (comment.strip() for comment in re.findall(r'(?:^|\s)#.*$', line)) if own else (line.rstrip(),)
+    for key, written in entries:
+        for line in written.splitlines():
+            yield from (comment.strip() for comment in re.findall(r'(?:^|\s)#.*$', line)) if key in _KEYS else (line.rstrip(),)
 
 
-def confirmed_text(frontmatter, body):
-    """The text of an intake that its owner confirms, from the lines of its frontmatter and its body."""
-    lines = [*_spelled(frontmatter), '', *_counted(body)]
+def confirmed_text(entries, body):
+    """The text of an intake that its owner confirms. entries are those of its frontmatter: each top-level key, None for what
+    belongs to none, with its part of the text as written."""
+    lines = [*_spelled(entries), '', *_counted(body)[0]]
     return re.sub(r'\n{3,}', '\n\n', '\n'.join(lines)).strip('\n') + '\n'
+
+
+def misplaced_lists(body):
+    """The factory's own lists that stand outside their place, so that they count and the factory's next edit of one would too."""
+    return _counted(body)[1]
 
 
 def text_digest(text):
@@ -125,6 +133,17 @@ def check_confirmation_event(event, sequence):
     if not valid:
         raise Failure('invalid_confirmations', 'The ledger of confirmed intakes is damaged; none counts as confirmed until it is reconciled')
     return event
+
+
+def answered(event, request, slug):
+    """Whether a confirmation is the owner's whole answer to its retained request, at the place of the ledger it was made for."""
+    try:
+        calls = {approval['call'] for approval in event['approvals']}
+        return (all(request[key] == value for key, value in dict(
+                    slug=slug, run=event['run'], ledger=event['sequence'] - 1, intakes=event['intakes'], pages=len(event['approvals'])).items())
+                and len(calls) == request['pages'] and all(approval['session'] == request['session'] for approval in event['approvals']))
+    except (KeyError, TypeError):
+        return False
 
 
 def confirmation_event(request, sequence, key, approvals):

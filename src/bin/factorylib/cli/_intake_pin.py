@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import hashlib
 from pathlib import Path
+import re
 
 from . import _confirmations, _ledger, _permissions
 from .._layout import layout
@@ -10,6 +11,7 @@ from ..core import Failure
 from ..delivery.ticket import (
     brief_intake, pending_intake, pinned_intake, read_brief, read_ticket_dispatch, require_no_handoff, require_pinnable,
 )
+from ..planning import planning_id
 
 
 @contextmanager
@@ -21,16 +23,15 @@ def settled(opened, planning, named):
     if not opened['factory_run']:
         yield None, None
         return
-    if not planning and not named:  # A brief without an intake would pass for one from before.
-        raise Failure('intake_unknown', f"The planning checkout has no note for {opened['ticket']}, and its dispatch names no intake; "
-                                        'the coordinator restores the ticket and its source intake there first')
-    if not planning:
-        yield pending_intake(named), None
-        return
+    if not planning:  # Its handoff, its replacement and its pin would all miss the ticket.
+        raise Failure('intake_unknown', f"The planning checkout has no note for {opened['ticket']}; the coordinator restores it and its source "
+                                        'intake there, and then the same command goes on')
     root, slug = opened['planning_root'], _permissions.project_of(opened)
     with _ledger.held(root, slug, wait=_ledger.WAIT):
         intake = _confirmations.source(root, slug, opened['ticket'])
         found = _confirmations.answer(root, slug, intake)
+        if not named and not re.fullmatch(planning_id(code='R'), intake['id']):
+            raise Failure('intake_unknown', f"{intake['path']} has no Request Intake ID, and the dispatch names none; the coordinator restores it")
         if named and intake['id'] != named:
             yield pending_intake(named), other_intake(named, intake['id'])
         elif found['answer'] != 'confirmed':
@@ -84,13 +85,12 @@ def pin(args):
             return dict(intake=brief['intake'])
         _brief_owner(opened, brief)
         require_no_handoff(*owner_reports(opened, brief), 'intake')
+        check_planning(opened, brief)
         planning = planning_requirements(opened)  # No round rests on the earlier ones yet, and the correction can change them.
         with settled(opened, planning, waiting) as (intake, found):
             if intake['state'] != 'pinned':
-                raise Failure('confirmation_required', f"{found['reason']}. {found['next']}" if found else
-                              'The planning checkout has no note for this ticket', {'intake': found})
+                raise Failure('confirmation_required', f"{found['reason']}. {found['next']}", {'intake': found})
             brief.update(planning=planning, intake=intake)
-            check_planning(opened, brief)
             replace(path, brief, f"{body}\n\nThe intake {intake['id']} is pinned to {intake['text']}. Source: {planning['source']}. "
                                  f"Replay owner: {planning['replay_owner'] or 'none'}.\n")
         return dict(intake=intake)

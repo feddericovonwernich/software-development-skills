@@ -392,6 +392,25 @@ class PublishTest(PublishingFixture):
         self.publish('merge', status=1, violation='base_moved')
         self.assertEqual(self.gh_calls('PUT'), [])
 
+    def test_a_base_that_already_holds_the_carried_text_may_not_move_either(self):
+        self.ready()
+        note, original = self.intake.relative_to(self.root), self.intake.read_text()
+        carried = original.replace('planning chat 17', 'planning chat 18')
+        self.commit(note, carried)
+        self.git('push', '-qf', 'origin', 'delivery', cwd=self.worktree)
+        self.git('checkout', '-qb', 'edit', 'origin/main', cwd=self.worktree)
+        self.commit(note, carried)  # The same change, so the two tips agree for now.
+        self.git('push', '-q', 'origin', 'edit:main', cwd=self.worktree)
+        self.commit(note, original.replace('Private local sandbox', 'Production'))
+        later = self.head()
+        self.git('push', '-q', 'origin', 'edit', cwd=self.worktree)
+        self.git('checkout', '-q', 'delivery', cwd=self.worktree)
+        self.assertEqual(self.problems(), [])
+        remote = str(self.hub / f'remotes/{NAME}.git')
+        self.set_github(during=dict(request='repo view', run=['git', '-C', remote, 'update-ref', 'refs/heads/main', later]))
+        self.publish('merge', status=1, violation='base_moved')
+        self.assertEqual(self.gh_calls('PUT'), [])
+
     def test_a_delivery_from_before_the_pins_is_judged_by_the_text_its_dispatch_names(self):
         self.ready()
         case, original = publish._case(self.record), self.intake.read_text()

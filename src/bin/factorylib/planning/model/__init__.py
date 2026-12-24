@@ -16,8 +16,8 @@ from .intake import (
     DEMO_FIELDS, DEMO_SECTION, INTAKE_FIELDS, INTAKE_SECTIONS, REPLAY_OWNER, intake_violations, scope_violations, source_intake_id,
 )
 from .confirmation import (
-    CONFIRM, CONFIRM_FIELD, check_confirmation_event, confirmation_answer, confirmation_asks, confirmation_event, confirmed_text,
-    fitting, form_text, how_to_confirm, last_confirmed, require_same_scope, text_digest, unconfirmation_event,
+    CONFIRM, CONFIRM_FIELD, answered, check_confirmation_event, confirmation_answer, confirmation_asks, confirmation_event, confirmed_text,
+    fitting, form_text, how_to_confirm, last_confirmed, misplaced_lists, require_same_scope, text_digest, unconfirmation_event,
 )
 from .readiness import (
     OWNERSHIP_FIELDS, PI_EVIDENCE_FIELDS, RESUMABLE, ROLES, WIKI_LINK, admit_planning, planning_holds,

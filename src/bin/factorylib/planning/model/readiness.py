@@ -63,7 +63,7 @@ def planning_holds(planning, brief, *, waiting=False):
     """
     pinned = brief.get('planning')
     if waiting:
-        return pinned is None or bool(planning) and planning['path'] == pinned['path']
+        return bool(planning) and planning['path'] == pinned['path']
     return planning == pinned
 
 

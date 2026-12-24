@@ -33,7 +33,8 @@ def record_confirmation(root, tickets, slug='demo'):
     folder = _folder(root, 'intakes', slug)
     sequence = len(list(folder.glob('event-*.json'))) + 1
     rows = {intake['id']: intake for intake in (source_intake(Path(root), slug, ticket) for ticket in tickets)}
-    raw = json.dumps(dict(run='run-1', intakes=list(rows.values()), sequence=sequence)).encode()
+    raw = json.dumps(dict(slug=slug, run='run-1', ledger=sequence - 1, intakes=list(rows.values()), harness='omp', session='owner', offset=0,
+                          nonce=str(sequence), pages=1)).encode()
     requests = folder / 'requests'
     requests.mkdir(mode=0o700, exist_ok=True)
     request = requests / f'{hashlib.sha256(raw).hexdigest()}.json'

@@ -112,9 +112,14 @@ class IntakeConfirmationTest(PermissionsFixture):
         (self.folder / 'tickets/DEM-T-006-more.md').write_text(
             ticket.replace('DEM-T-001', 'DEM-T-006').replace('DEM-R-001-run-summary', 'other'))
         (self.folder / 'tickets/DEM-T-007-more.md').write_text('---\nstatus: [\n---\n')
+        locked = self.folder / 'intakes/DEM-R-008-locked.md'
+        locked.write_text(self.original.replace('DEM-R-001', 'DEM-R-008'))
+        (self.folder / 'tickets/DEM-T-008-more.md').write_text(
+            ticket.replace('DEM-T-001', 'DEM-T-008').replace('DEM-R-001-run-summary', 'DEM-R-008-locked'))
+        locked.chmod(0)
         request = self.ask_to_confirm()
         self.assertEqual(request['intakes'], ['DEM-R-001', 'DEM-R-002'])
-        self.assertLessEqual({'DEM-T-005-more', 'DEM-T-006-more', 'DEM-T-007-more'}, set(request['lacking']))
+        self.assertLessEqual({'DEM-T-005-more', 'DEM-T-006-more', 'DEM-T-007-more', 'DEM-T-008-more'}, set(request['lacking']))
         self.assertIn('Scope included', request['lacking']['DEM-R-003'][0])
         self.answer(request['asks'])
         self.confirm_apply(request)
@@ -153,6 +158,25 @@ class IntakeConfirmationTest(PermissionsFixture):
             found = self.cli('intake', 'validate', 'demo', 'DEM-R-001')
         self.assertEqual(found['confirmation']['answer'], 'unconfirmed')
         self.assertIn('No ledger', found['confirmation']['reason'])
+        self.ledger.chmod(0o755)  # A ledger that is there and open to others is no absent one.
+        self.cli('intake', 'validate', 'demo', 'DEM-R-001', status=1, violation='unsafe_store')
+
+    def test_a_confirmation_copied_after_a_withdrawal_restores_nothing(self):
+        self.confirm()
+        self.withdraw_intake()
+        copied = dict(json.loads((self.ledger / 'event-000001.json').read_text()), sequence=3)
+        event = self.ledger / 'event-000003.json'
+        event.write_text(json.dumps(copied))
+        event.chmod(0o400)
+        self.cli('intake', 'validate', 'demo', 'DEM-R-001', status=1, violation='invalid_confirmations')
+
+    def test_answers_in_another_session_confirm_nothing(self):
+        request = self.ask_to_confirm('DEM-R-001')
+        with patch.object(self, 'session', self.session.with_name('other.jsonl')):
+            self.answer(request['asks'])
+        self.confirm_apply(request, status=1, violation='approval_required')
+        self.answer(request['asks'])
+        self.confirm_apply(request)
 
     def test_another_clone_has_to_ask(self):
         self.confirm()

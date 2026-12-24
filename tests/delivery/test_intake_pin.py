@@ -162,6 +162,30 @@ class IntakePinTest(PermissionsFixture):
             self.cli('run', 'init', self.run_id, self.ticket, '--record', self.record, '--owner', self.orchestrator, status=1)
         self.assertEqual((self.delivery / 'ticket-run.md').read_bytes(), before)
 
+    def test_the_ticket_must_be_there_and_stay_the_same_until_the_pin(self):
+        self.withdraw_intake()
+        kept = self.note.read_text()
+        self.note.unlink()
+        self.begin(status=1, violation='intake_unknown')
+        self.note.write_text(kept)
+        self.delivery = Path(self.work('run', 'init', self.run_id, self.ticket, '--record', self.record, '--owner', self.orchestrator)['delivery_root'])
+        self.confirm()
+        moved = self.note.rename(self.note.with_name('DEM-T-001-another.md'))
+        self.pin_intake(status=1, violation='invalid_route')
+        moved.rename(self.note)
+        self.pin_intake()
+
+    def test_an_earlier_dispatch_needs_an_intake_with_an_id(self):
+        original = self.intake.read_text()
+        opened = dict(factory_run=str(self.factory), planning_root=str(self.root), ticket=self.ticket, delivery_root=str(self.base))
+        self.intake.rename(self.intake.with_name('other.md')).write_text(original.replace('ID: DEM-R-001', 'ID:'))
+        self.note.write_text(self.note.read_text().replace('DEM-R-001-run-summary', 'other'))
+        settled = _intake_pin.settled(opened, dict(path=str(self.note)), None)
+        refuses(self, 'intake_unknown', settled.__enter__)
+        self.intake.with_name('other.md').write_text(original)
+        with _intake_pin.settled(opened, dict(path=str(self.note)), None) as (pin, _):
+            self.assertEqual((pin['id'], pin['state']), ('DEM-R-001', 'pinned'))
+
     def test_another_intake_is_never_pinned(self):
         original = self.note.read_text()
         self.intake.with_name('DEM-R-002-other.md').write_text(self.intake.read_text().replace('DEM-R-001', 'DEM-R-002'))

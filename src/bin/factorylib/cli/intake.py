@@ -63,7 +63,7 @@ def validate(args):
     try:
         confirmation = _confirmations.answer(args.root, args.slug, _confirmations.seen(path, path.read_bytes()))
     except Failure as exc:
-        if exc.code != 'unsafe_store':  # A project outside a planning checkout has no ledger; its notes can still be checked.
+        if exc.details.get('store') != 'missing':  # A project outside a planning checkout has no ledger; its notes can still be checked.
             raise
         confirmation = dict(id=identifier, answer='unconfirmed', sha256=None, reason=f'No ledger can be read here: {exc}', next='')
     return result({'id': identifier, 'path': str(path), 'confirmation': confirmation}, judgment_required=('Assess whether user evidence confirms the interpreted scope, requirements, decomposition and demo boundaries.',), violations=violations)

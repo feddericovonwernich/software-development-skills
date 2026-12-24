@@ -19,11 +19,16 @@ def _identity(require, identifier, meta, body, project_meta, project):
     require(meta.get('entity') == 'request-intake', 'Expected request-intake entity')
 
 
-def scope_violations(identifier, meta, body, project_meta, project, text):
-    """What an intake lacks before its owner can confirm it. text is what they confirm, so the scope has to be in there."""
+def scope_violations(identifier, meta, body, project_meta, project, text, misplaced=()):
+    """What an intake lacks before its owner can confirm it. text is what they confirm, so the scope has to be in there.
+
+    misplaced are the factory's own lists outside their place: they would count, and its next edit would end the confirmation.
+    """
     violations, require = _collector('incomplete_scope')
     _identity(require, identifier, meta, body, project_meta, project)
     require(meaningful(meta.get('source')), 'Source is required')
+    for name in misplaced:
+        require(False, f'Move {name} to its place in the template, and leave no other section of that name')
     place = 'in the text that the owner confirms'
     for name in INTAKE_FIELDS:
         require(name == 'Confirmation method' or meaningful(field(text, name)), f'{name} is required {place}')
