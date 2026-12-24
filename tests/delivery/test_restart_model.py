@@ -30,21 +30,18 @@ class RestartModelTest(unittest.TestCase):
                 self.assertEqual(bool(held_restart(kind and state(kind), *place, recovered=recovered)), held)
 
     def test_a_start_that_nothing_is_left_of_and_a_restart_elsewhere(self):
-        def standing(kind, place=PLACE, contains=True, dispatched=True, traces=()):
-            return standing_restart(state(kind, decided=dict(head='c' * 40, branch='plan')), *place, contains=lambda commit: contains,
-                                    dispatched=lambda: dispatched, traces=lambda: list(traces))
-        later, elsewhere = ('later', '/planning'), ('later', '/else')
+        def standing(kind, contains=True, used=True):
+            return standing_restart(state(kind, decided=dict(head='c' * 40, branch='plan')), contains=lambda commit: contains, used=lambda: used)
         self.assertEqual(standing('started')['kind'], 'started')
-        self.assertEqual(standing('started', later, traces=['run x'])['kind'], 'started')
-        self.assertEqual(standing('started', later)['kind'], 'restored')
-        self.assertEqual(standing('started', dispatched=False, traces=['run x'])['kind'], 'restored')
-        self.assertTrue(held_restart(standing('started', contains=False, dispatched=False), *PLACE, recovered=True))
-        self.assertIsNone(standing_restart(None, *PLACE, contains=None, dispatched=None, traces=None))
-        for place in (PLACE, elsewhere):
+        self.assertEqual(standing('started', used=False)['kind'], 'restored')
+        self.assertTrue(held_restart(standing('started', contains=False, used=False), *PLACE, recovered=True))
+        self.assertFalse(held_restart(standing('started', contains=False), *PLACE, recovered=True))
+        self.assertIsNone(standing_restart(None, contains=None, used=None))
+        for place in (PLACE, ('later', '/else')):
             with self.subTest(place=place):
-                self.assertFalse(held_restart(standing('restored', place), *place, recovered=False))
+                self.assertFalse(held_restart(standing('restored'), *place, recovered=False))
                 for kind in ('restart', 'restored'):
-                    self.assertIn('lacks its commit', held_restart(standing(kind, place, contains=False), *place, recovered=False))
+                    self.assertIn('lacks its commit', held_restart(standing(kind, contains=False), *place, recovered=False))
 
     def test_a_dispatch_names_the_restart_and_its_commit(self):
         fields = dict(run='run', restart='r', base_revision='a' * 40)

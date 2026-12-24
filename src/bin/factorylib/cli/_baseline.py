@@ -48,7 +48,9 @@ def require_unused_branch(repository, branch, base):
     """Refuse a first attempt on an existing branch that holds commits its base does not."""
     if not _commit(repository, f'refs/heads/{branch}'):
         return
-    starts = _tips(repository, base) or [start for start in [_commit(repository, base)] if start]
+    starts = _tips(repository, base)
+    if not starts and branch_name(str(base)) in (None, str(base)):  # Otherwise it says which branch it means, and that one is not here.
+        starts = [start for start in [_commit(repository, base)] if start]
     if not starts:
         raise Failure('dispatch_identity', f'The branch {branch} exists, and its base {base} is not here to compare them; fetch it first')
     extra = runtime.git(repository, 'rev-list', '--count', f'refs/heads/{branch}', f'^{starts[0]}').stdout.strip()
@@ -90,13 +92,14 @@ def judge_base(repository, base, revision, old):
     remote's default branch. If origin has it with that commit, only a person knows whether it is a branch that others share.
     """
     shared, default = _shared(repository, base), _commit(repository, 'refs/remotes/origin/HEAD')
+    seen = runtime.git(repository, 'for-each-ref', '--count=1', 'refs/remotes/origin').stdout.strip()
     refusal, doubts = base_problem([(name, tip, _only(repository, tip, shared)) for name, tip in old],
                                    _only(repository, revision, shared))
     for name, tip in old:
         if refusal or not _commit(repository, tip) or not _contains(repository, revision, tip) or default and not _only(repository, tip, default):
             continue
-        if default and not shared and name == branch_name(str(base)):
-            refusal = f'{base} is a branch of the earlier delivery, with commits that the default branch of origin lacks'
+        if seen and not shared and name == branch_name(str(base)):
+            refusal = f'{base} is a branch of the earlier delivery, and origin has no such branch'
         elif shared:
             doubts.append(f'{base} holds {tip[:12]}, the last commit of the earlier delivery on {name}, and '
                           + ("origin's default branch lacks it" if default else "origin's default branch is not known here"))

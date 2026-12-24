@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import tempfile
 
 from . import _durable, schedule
 from .. import runtime
@@ -48,11 +49,11 @@ def current(root, ticket):
     return state
 
 
-def standing(root, ticket, run):
-    """The state as it counts for this run here, which can differ from the last event: see standing_restart."""
+def standing(root, ticket):
+    """The state as it counts here, which can differ from the last event: see standing_restart."""
     state = current(root, ticket)
     return standing_restart(
-        state, run, str(root), traces=lambda: traces(root, ticket, state), dispatched=lambda: _dispatched(root, ticket, run),
+        state, used=lambda: _used(root, ticket, state),
         contains=lambda commit: not runtime.git(root, 'merge-base', '--is-ancestor', commit, 'HEAD', check=False).returncode)
 
 
@@ -81,7 +82,7 @@ def starting(root, ticket, run, restart):
     """
     base = _durable.store(root)
     with locked(base):
-        state = standing(root, ticket, run)
+        state = standing(root, ticket)
         require_restarted(state, run, str(root), recovered=False, standalone=False)
         if names_restart(state, run, str(root)) != restart:
             raise Failure('recovery_hold', 'This ticket was started over again meanwhile; prepare it again')
@@ -120,27 +121,34 @@ def _archived(root, ticket, run, *, prepared):
                if prepared or event['action'] not in ('assignment prepare-ticket', 'journal pin') for item in event['files'])
 
 
-def _dispatched(root, ticket, run):
-    """Whether this run's own first dispatch of the ticket is here, or was once claimed for a launch."""
-    folder = Path(root) / RUNS / run / 'factory' / ticket
-    if folder.is_dir() and any(entry.name.startswith('ticket-dispatch.md') for entry in folder.iterdir()):
+def _used(root, ticket, state):
+    """Whether the first dispatch that a start announced is there, or was once claimed for a launch: only then is the restart used up."""
+    folder = Path(state['planning_root']) / RUNS / state['run'] / 'factory' / ticket
+    # A publication that was cut leaves the folder, and perhaps the temporary file that would have become the dispatch.
+    if folder.is_dir() and any(not entry.name.startswith(tempfile.gettempprefix()) for entry in folder.iterdir()):
         return True
-    return (_durable.store(root) / 'archive' / run).is_dir() and _archived(root, ticket, run, prepared=False)
+    return (_durable.store(root) / 'archive' / state['run']).is_dir() and _archived(root, ticket, state['run'], prepared=False)
+
+
+def waits(root, ticket):
+    """Whether the ledger still holds a ticket for a start: it was left behind, or no first dispatch used its restart up."""
+    state = current(root, ticket)
+    return bool(state) and (state['kind'] != 'started' or not _used(root, ticket, state))
 
 
 def traces(root, ticket, state=None):
     """Every run of this repository with a dispatch, claim, pin, reservation, brief or archived record of the ticket.
 
-    state is that of a restart. If its first dispatch is gone, what the archive keeps of the preparation alone is no delivery:
-    without a launch claim nobody ever worked on it.
+    state is that of a restart. If its start did not use it up, what is left of that preparation is no delivery: without a
+    launch claim nobody ever worked on it.
     """
-    found, lost = [], None
-    if state and state['kind'] == 'started' and not os.path.lexists(Path(state['planning_root']) / RUNS / state['run'] / 'factory' / ticket):
-        lost = state['run']
+    found, lost = [], state['run'] if state and state['kind'] == 'started' and not _used(root, ticket, state) else None
     try:
         for worktree in _worktrees(root):
             runs = worktree / RUNS
             for run in sorted(runs.iterdir()) if runs.is_dir() else ():
+                if run.name == lost and str(worktree) == state['planning_root']:
+                    continue
                 if run.is_dir() and ticket in run_tickets(run, parse_pin):
                     found.append(f'run {run.name} in {worktree}')
         archive = _durable.store(root) / 'archive'
@@ -195,7 +203,7 @@ def restart(args):
     with schedule._ownership(args.root) as (owner, _, _):
         branch, base = recovery.planning_branch(args.root), _durable.store(args.root)
         with locked(base), locked(folder):
-            state = standing(args.root, args.id, owner['run'])
+            state = standing(args.root, args.id)
             if not state or state['kind'] in ('left', 'started') or state.get('elsewhere'):
                 state = _decide(args, base, state, path, owner['run'], branch)
             decided, original = state['decided'], path.read_bytes()

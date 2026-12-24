@@ -5,11 +5,12 @@ from .host import SOURCE, Refused
 
 
 def readers():
-    """How a ticket note's status and a delivery's unresolved effects are read, for signs()."""
+    """How a note's status, a delivery's unresolved effects and a waiting restart are read, for signs()."""
     code = str(SOURCE / 'bin')
     if code not in sys.path:
         sys.path.append(code)
     try:
+        from factorylib.cli import _restart
         from factorylib.cli.hold import holds_at
         from factorylib.core import Failure
         from factorylib.planning import read_note
@@ -27,4 +28,10 @@ def readers():
             return [hold['attempt'] for hold in holds_at(run) if hold['state'] != 'resolved']
         except Failure as reason:
             raise ValueError(f'the external effects of {run}: {reason}') from None
-    return dict(read=status, effects=effects)
+
+    def waits(root, ticket, _):
+        try:
+            return _restart.waits(root, ticket)
+        except Failure as reason:
+            raise ValueError(f'the restart of {ticket}: {reason}') from None
+    return dict(read=status, effects=effects, waits=waits)

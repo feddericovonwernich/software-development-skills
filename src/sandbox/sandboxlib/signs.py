@@ -151,16 +151,18 @@ def open_effects(run):
 def _again(tree, judge, ticket, read):
     """Whether a checkout took a ticket up again: it was finished already where the histories of the checkout and the judge part.
 
-    An old checkout still shows the status of its time, and says nothing. What cannot be read there is not taken for old.
+    An old checkout still shows the status of its time, and says nothing. One without a common history, or where that cannot be
+    read, is not taken for old.
     """
     head = text(judge, 'rev-parse', '--verify', 'HEAD')
-    for commit in text(tree, 'merge-base', '--all', 'HEAD', head, check=False).split():
+    common = text(tree, 'merge-base', '--all', 'HEAD', head, check=False).split()
+    for commit in common:
         try:
             if committed_notes(tree, read, commit, ticket).get(ticket, ('',))[0] in FINISHED:
                 return True
         except (Unreadable, ValueError):
             return True
-    return False
+    return not common
 
 
 def _finished(trees, judges, read):
@@ -196,7 +198,7 @@ def _folders(path):
     return sorted(entry for entry in path.iterdir() if entry.is_dir()) if path.is_dir() else []
 
 
-def _signs(root, anywhere, read, effects):
+def _signs(root, anywhere, read, effects, waits):
     runs, tickets, refused = [], {}, []
     trees = {tree: (committed_notes(tree, read), written_notes(tree, read)) for tree in worktrees(root)}
     finished = _finished(trees, trees if anywhere else [tree for tree in trees if tree.samefile(root)], read)
@@ -232,24 +234,31 @@ def _signs(root, anywhere, read, effects):
     for folder in _folders(store / 'restarts'):
         events = _ledger(folder)
         branches = [tuple(branch) for event in events for branch in event.get('branches', ())]
-        if events[-1]['kind'] != 'started' or folder.name not in tickets:  # A start is noted just before its dispatch exists.
+        waiting = waits(root, folder.name, events)
+        if waiting or folder.name not in tickets:  # A start is noted just before its dispatch exists.
             add(folder.name, 'it was left behind before' if events[-1]['kind'] == 'left' else 'it was restarted and has no first dispatch',
                 # What holds a ticket moves with it, whatever its note says.
-                branches, held=not anywhere and events[-1]['kind'] != 'started')
+                branches, held=not anywhere and waiting)
         else:
             tickets[folder.name]['branches'] |= set(branches)
     return dict(runs=runs, refused=refused, tickets={
         ticket: dict(found=entry['found'], branches=sorted(map(list, entry['branches']))) for ticket, entry in sorted(tickets.items())})
 
 
-def signs(root, anywhere=False, read=plain_status, effects=open_effects):
+def waits_plainly(root, ticket, events):
+    """Whether a restart ledger still holds its ticket, by its last event alone; `bring` asks the factory's own code."""
+    return events[-1]['kind'] != 'started'
+
+
+def signs(root, anywhere=False, read=plain_status, effects=open_effects, waits=waits_plainly):
     """The signs of unfinished work in a project: runs, tickets with their old branches, and what nobody may leave as it is.
 
     A ticket is finished when the commit that this checkout is on says so, or, with anywhere, that of any of its worktrees.
-    read gives a note's status and effects a delivery's unresolved ones: `bring` decides with the factory's own code.
+    read gives a note's status, effects a delivery's unresolved ones, and waits says whether a restart ledger still holds its
+    ticket: `bring` decides with the factory's own code.
     """
     try:
-        return _signs(Path(root), anywhere, read, effects)
+        return _signs(Path(root), anywhere, read, effects, waits)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as reason:
         raise Unreadable(f'a record of {root} cannot be read: {reason}') from None
 

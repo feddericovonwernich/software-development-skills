@@ -220,7 +220,7 @@ class RestartTest(RestartFixture):
         self.cli(*self.pin)
 
         def kind():
-            return _restart.standing(self.root, self.ticket, 'other')['kind']
+            return _restart.standing(self.root, self.ticket)['kind']
         self.assertEqual(kind(), 'started')
         folder, away = self.factory.parent / self.ticket, self.base / 'away'
         index = self.factory.read_bytes()

@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -11,6 +12,11 @@ from support import run_layout as layout
 from support.permission_ledger import record_grant
 from support.handoff import metadata
 from support.vault import INTAKE, TICKET, ticket_project
+from support.cli import FACTORY
+
+sys.path.insert(0, str(FACTORY.parent))
+from factorylib.cli import _restart, recovery
+from factorylib.core import Failure
 
 
 class RecoveryTest(unittest.TestCase):
@@ -148,17 +154,27 @@ class RecoveryTest(unittest.TestCase):
         self.git('switch', '-q', '--orphan', 'squashed')
         self.git('checkout', '-q', 'csv-recovery-plan', '--', '.')
         self.git(*commit)
+        self.git('branch', '-qM', 'csv-recovery-plan')  # The same name and the same notes.
         self.cli(*self.check, status=1, violation='ticket_not_eligible')
         self.cli('recovery', 'reauthorize', *self.decide, '--previous', adopted['digest'], status=1, violation='recovery_hold')
-        with patch.dict(os.environ, SOFTWARE_FACTORY_RUN_ID='competing'):
-            self.cli(*restart, status=1)
+        orphan = recovery.current(self.root, self.ticket)
+        for successor, allowed in ((orphan['successor'], True), ('competing', False)):
+            with self.subTest(successor=successor), patch.object(recovery, 'current', return_value=dict(orphan, successor=successor)), \
+                    patch.object(_restart, '_append', side_effect=KeyboardInterrupt), \
+                    self.assertRaises(KeyboardInterrupt if allowed else Failure):
+                _restart.restart(SimpleNamespace(root=self.root, slug='demo', id=self.ticket, authorized_by='owner', reason='x',
+                                                 writers_inactive=False, effects_cleared=False))
         started = self.cli(*restart)
-        self.cli('recovery', 'reauthorize', *self.decide, '--previous', adopted['digest'])
         prepared = self.save(self.prepared, *self.prepare)
         self.cli(*restart, status=1, violation='recovery_hold')
         fields = metadata(Path(prepared['dispatch']))
         self.assertEqual((fields['recovery'], fields['restart']), (adopted['digest'], started['restart']))
         self.assertEqual(self.save(self.prepared, *self.prepare), prepared)
+        self.cli(*self.pin)
+        launch = ('assignment', 'inspect-ticket', self.factory, layout.RUN, self.ticket, '--attempt', '1', '--launch')
+        self.cli(*launch, status=1, violation='invalid_recovery')  # The adoption was for the decision before.
+        self.cli('recovery', 'reauthorize', *self.decide, '--previous', adopted['digest'])
+        self.cli(*launch)
 
     def test_authorized_refresh_keeps_old_snapshot_and_needs_new_decision(self):
         old = self.preserve()

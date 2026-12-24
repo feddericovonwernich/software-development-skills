@@ -29,16 +29,14 @@ def next_restart_state(state, event, digest):
                 restart=digest if event['kind'] == 'restart' else event.get('restart'))
 
 
-def standing_restart(state, run, root, *, contains, dispatched, traces):
-    """The state as it counts for a run in the checkout root. contains(commit) says whether that checkout's history has it.
+def standing_restart(state, *, contains, used):
+    """The state as it counts in a checkout. contains(commit) says whether that checkout's history has it.
 
-    A start used the restart up only if its dispatch is there: dispatched() says so for this run's own, and traces() lists what
-    is left of another's. A restart belongs to the history it was decided on:
+    A start used the restart up only if its dispatch was published, which used() says. A restart belongs to the history it was decided on:
     a checkout without it can hold an older Ready version, which the owner did not look at. There the state is `elsewhere`.
     """
-    if state and state['kind'] == 'started':
-        used = dispatched if (state['run'], state['planning_root']) == (run, root) else traces
-        state = state if used() else dict(state, kind='restored')
+    if state and state['kind'] == 'started' and not used():
+        state = dict(state, kind='restored')
     if state and state['kind'] in ('restart', 'restored') and not contains(state['decided']['head']):
         state = dict(state, elsewhere=True)
     return state

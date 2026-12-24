@@ -64,7 +64,7 @@ def eligible(state, root, run):
 
 def require_access(root, ticket, run, worktree=None, *, standalone=False):
     state = current(root, ticket)
-    require_restarted(_restart.standing(root, ticket, run), run, str(root), recovered=bool(state), standalone=standalone)
+    require_restarted(_restart.standing(root, ticket), run, str(root), recovered=bool(state), standalone=standalone)
     if not state:
         return None
     require_successor(state, str(root), run, standalone=standalone,
@@ -104,16 +104,21 @@ def _planning_pin(root, ticket):
     require_ready_successor(facts)
     planning['project'] = Path(planning['path']).parents[1] / 'project.md'
     pins = {key: hashlib.sha256(Path(planning[key]).read_bytes()).hexdigest() for key in ('source', 'path', 'project')}
-    return dict(pins, branch=planning_branch(root))
+    restarted = _restart.current(root, ticket)
+    return dict(pins, branch=planning_branch(root), **({'restart': restarted['restart']} if restarted else {}))
 
 
 def check_start(root, ticket, run, worktree, index):
     state = require_access(root, ticket, run, worktree, standalone=not index)
-    if state:
+    restarted = _restart.current(root, ticket)
+    if state or restarted:
         from .._layout import layout
         path = Path(layout('factory', run, ticket, index)['dispatch'])
+        if restarted and not os.path.lexists(path):  # A legacy coordinator journal needs none for other tickets.
+            raise Failure('recovery_hold', 'A restarted ticket starts from the dispatch that names its new branch and base; prepare it first')
         fields, _ = read_ticket_dispatch(path)
-        require_initial_successor(fields, run, ticket)
+        if state:
+            require_initial_successor(fields, run, ticket)
         check_dispatch(root, fields, launch=True, worktree=worktree)
     return state
 
@@ -185,7 +190,7 @@ def _verify_orphan(root, state):
 def check_dispatch(root, fields, *, launch=False, worktree=None):
     state = require_access(root, fields['ticket'], fields['run'], worktree)
     require_bound_adoption(fields, state)
-    require_bound_start(fields, _restart.standing(root, fields['ticket'], fields['run']), str(root))
+    require_bound_start(fields, _restart.standing(root, fields['ticket']), str(root))
     if state:
         from ._ticket_inspection import _repository
         if _repository(fields['repository']) != state['source']['git_common_dir']:
@@ -226,7 +231,7 @@ def _apply(args, directory, state, brief):
                         or any(p.name != 'ticket-dispatch.md' for p in assignment.iterdir())):
                     raise Failure('launch_conflict', 'No recovery decision may override a reserved launch')
                 # Otherwise the ticket would have a successor here that its restart does not let start.
-                require_restart_history(_restart.standing(args.root, args.ticket, run))
+                require_restart_history(_restart.standing(args.root, args.ticket))
                 fields['planning'] = _planning_pin(args.root, args.ticket)
     if retry:
         require_same_retry(state, fields)
