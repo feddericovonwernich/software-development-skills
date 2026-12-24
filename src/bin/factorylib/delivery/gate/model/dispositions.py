@@ -117,7 +117,8 @@ def rejection_route(disposition, facts):
     if disposition is None or disputed:
         if facts['disputes'] >= DISPUTE_BOUND:
             return route('adjudicate', 'owner', 'The same artifact and binding were rejected again after a dispute. '
-                         'The owner adjudicates; block with the decision. Do not request another review.',
+                         'The owner adjudicates; block with the decision. Do not request another review '
+                         'of this binding; bind the owner\'s answer in a new round.',
                          ['assignment', 'block-ticket', record, '--decision', 'DECISION'], can_block=True)
     if disposition is None:
         return route('triage', 'coordinator', f"Record the disposition of the rejecting verdict of {', '.join(roles)} "
@@ -153,11 +154,6 @@ def rejection_route(disposition, facts):
                      'question, or block with the decision.', can_block=True)
     return route('ask', 'owner', 'An external decision holds this review: ask the owner, or block with the decision.',
                  can_block=True)
-
-
-def change_requested(route):
-    """Whether the current rejection asks the artifact to change (a genuine defect), not a dispute or a hold."""
-    return bool(route) and route.get('disposition') == 'artifact_defect'
 
 
 def corrections(route, rejections):

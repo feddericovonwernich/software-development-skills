@@ -7,8 +7,8 @@ import hashlib
 from pathlib import Path
 
 from ..core import Failure
-from ..delivery.assignment import read_dispatch
-from ..delivery.ticket import UNKNOWN, authored, corrected, effects_unknown, identity
+from ..delivery.assignment import PRODUCER_LANES, read_dispatch
+from ..delivery.ticket import UNKNOWN, added, authored, corrected, effects_unknown, identity
 from ._progress import _file, _product, _tree, patched_paths
 from ._publication import worktree_input
 from .handoff import _REVIEWERS, writer_ledger
@@ -16,10 +16,13 @@ from .hold import holds_at
 
 
 def earned(opened, brief, fields, role, prerequisite):
-    """What dispatch_slot asks of a halted budget for this dispatch: the delivery, and the attempts whose success counts."""
+    """What dispatch_slot asks of a halted budget for this dispatch: the delivery, and the attempts whose success counts;
+    None where no success can admit it."""
     if role in _REVIEWERS:
         from .retry import lane_verdicts
         return opened, lambda: lane_verdicts(opened, prerequisite, (fields['gate'], fields['scope'], role))
+    if role not in PRODUCER_LANES:
+        return None  # A verifier is no attempt of the objective: it neither earns nor spends its success.
     return opened, lambda: required_again(opened, brief, fields['gate'], fields['scope'], prerequisite)
 
 
@@ -73,14 +76,13 @@ def _changed(opened, inputs, latest, earlier, others, later):
     tree, root = Path(opened['worktree']), Path(opened['delivery_root'])
     record = _record(tree, latest)
     paths, documents = _reviewed(tree, root, inputs, latest, record)
-    for attempt in later:
-        for item in attempt.get('evidence', []):
-            # A later patch of the same deliverable adds the files the correction added.
-            names = patched_paths(tree, root / item['path'])
-            if names & paths.keys():
-                paths.update((name, UNKNOWN) for name in names - paths.keys())
-    if (corrected(paths, record, [_record(tree, a) for a in later], lambda name: _present(tree, name))
-            or authored(paths, record, [_record(tree, a) for a in others])):
+    patches = [patched_paths(tree, root / item['path']) for a in later for item in a.get('evidence', [])]
+
+    def present(name):
+        return _present(tree, name)
+
+    if (corrected(paths, record, [_record(tree, a) for a in later], present, added(paths, patches))
+            or authored(paths, record, [_record(tree, a) for a in others], present)):
         return True
     # An architecture document or a plan has no path in the checkout: its author is who handed it in first.
     known = {item['sha256'] for a in earlier for item in a.get('evidence', [])}

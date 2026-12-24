@@ -28,6 +28,8 @@ class AcceptedProofTest(ProofFixture):
         # An identity that another round registered could settle the attempt: it is refused.
         path = self.next_round()
         self.prepare('proof', 3, path=path, assignment='tests-3', violation='assignment_reused')
+        # A verifier is no attempt of the objective: it cannot spend its success.
+        self.prepare('proof', 5, path=path, role='verifier', violation='retry_halted')
         path, prepared = self.prepare('proof', 5, path=path)
         self.assertEqual(metadata(path)['assignments'][0]['prerequisite'], 'proof')
         after = self.budget()
@@ -38,13 +40,14 @@ class AcceptedProofTest(ProofFixture):
         self.assertEqual({key: self.budget()[key] for key in SPENT}, {key: before[key] for key in SPENT})
         # One success, one dispatch: the next one needs another review that asks for a change, and the change.
         self.prepare('proof', 6, violation='retry_halted')
-        # Both verdicts are still required.
         self.decide()
-        self.assertEqual(self.pending(), [('tests', 'ticket')])
         self.write_tests(4, OWNED + '# one more case\n')
         self.work('proof', 6)
         self.record_retry(6, 'resolved', '--actual-model', UPGRADE)
-        self.decide('APPROVED')
+        # Both verdicts are still required: with one of them, the decision is not approved.
+        path, evidence = self.decide(None)
+        self.assertEqual(self.pending(), [('tests', 'ticket')])
+        self.publish(path, 'fresh-b', evidence, attempt=self.number)
         self.assertEqual((self.pending(), self.answers()), ([], (['review'], False, False)))
 
     def test_a_stall_after_the_success_goes_to_the_owner(self):
@@ -117,7 +120,8 @@ class AcceptedProofTest(ProofFixture):
     def test_a_patch_ties_an_added_test_file_to_the_correction(self):
         self.halted_then_proved()
         self.decide(patch=True)
-        self.work('tests', 3, files={'notes.md': 'Counting runs\n'})
+        self.work('tests', 3, files={'notes.md': 'Counting runs\n'},
+                  handed_in=[self.patch('test_counts.py', 'notes.md', files={'notes.md': 'Counting runs\n'})])
         self.prepare('proof', 5, violation='retry_halted')
         # The writer hands in the file it added, and the patch of all its tests.
         path, prepared = self.prepare('tests', 4)

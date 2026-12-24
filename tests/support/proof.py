@@ -67,7 +67,7 @@ class ProofFixture(ClosureFixture):
 
     def decide(self, verdict='REQUEST_CHANGES', *, proof=None, patch=False, violation=None):
         """Review every accepted original so far, on the observation of proof (the latest original's by default).
-        Reviewer A approves, and Reviewer B gives verdict."""
+        Reviewer A approves, and Reviewer B gives verdict; without one, B has not answered yet."""
         self.number += 1
         source = self.patch(self.tests.name) if patch else self.tests
         tests = self.retain(source.name, source.read_text())
@@ -83,11 +83,15 @@ class ProofFixture(ClosureFixture):
             self.number -= 1
             return None
         self.publish(path, 'contextual-a', evidence, attempt=self.number)
+        if verdict is None:
+            return path, evidence
         self.publish(path, 'fresh-b', evidence, attempt=self.number, verdict=verdict)
         return path
 
-    def patch(self, *names):
-        """A patch that adds these checkout files, kept outside the checkout."""
+    def patch(self, *names, files=()):
+        """A patch that adds these checkout files, kept outside the checkout; files are written first."""
+        for name, text in dict(files).items():
+            (self.root / name).write_text(text)
         path = self.delivery / 'tests.diff'
         path.write_text(''.join(subprocess.run(['git', 'diff', '--no-index', '/dev/null', name], cwd=self.root, text=True,
                                                capture_output=True, timeout=10).stdout for name in names))

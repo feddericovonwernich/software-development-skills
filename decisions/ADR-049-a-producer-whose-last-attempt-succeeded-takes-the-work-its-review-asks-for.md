@@ -34,7 +34,7 @@ Options considered:
 - **TicketDelivery: is this attempt's work affected?** The attempt is the objective's latest, completed and accepted, without checkpoints, and the decision's latest review bound it. The decision is on the active route and no effect is unknown. For the checkout paths that the review bound as its deliverable, one of these holds:
   - *`corrected`*: the path now differs from what the review bound, and holds what a later completed attempt of the decision recorded. A proof of the old content is stale.
   - *`authored`*: the attempt wrote what the review bound. It recorded those bytes and did not begin with them, and no other worker of the decision can explain them.
-- **RetryBudget: does the success admit the dispatch?** `review_resolution`, unchanged: the budget is halted and holds no attempt, and its latest settlement resolved this attempt, which the halted budget itself had admitted. The preparation names that resolution, as a review lane's does, and takes an identity that no round registered.
+- **RetryBudget: does the success admit the dispatch?** `review_resolution`, unchanged: the budget is halted and holds no attempt, and its latest settlement resolved this attempt, which the halted budget itself had admitted. The preparation names that resolution, as a review lane's does, and takes an identity that no round registered. Only an author or a fixer can take it: a verifier is no attempt of the objective.
 
 The objective then answers `repair` with `resolvedProgress`. Nothing is renewed: the stalls and both reservations stay spent. One success admits one dispatch, whose settlement replaces it. After a stall the objective is `exhausted`, and the owner's reset is next.
 
@@ -50,6 +50,7 @@ The answer is asked again when an interrupted preparation is replayed and when t
 - The fresh proof, both independent verdicts and every gate decide as before.
 - The offered work does not keep a ticket from blocking, as `review` did not. The same correction can be another worker's, or can wait on a decision that is itself being corrected.
 - The records show that a file changed, not who changed it. Where two workers overlapped, or one was interrupted, no author is shown and the work goes to the owner's reset. This can cost the owner a form for work that was plainly one worker's.
-- A correction that only adds a file is recognized when its writer hands in a patch that also covers a file the review bound. Otherwise it leads to the owner's reset.
+- A correction that only adds a file is recognized when its writer hands in a patch that also covers a file the review bound, and the new file is beside it with the same suffix. Any other added file leads to the owner's reset, and a file that was already there never counts.
+- A checkpoint plan whose rejection was disputed is no longer reopened on that rejection. After a repeated dispute the owner adjudicates, and their answer is bound in a new review round, as for every other decision.
 - A round whose two reservations were both retired before launch still demonstrates nothing and answers `reconcile`, as before. Accepting it would let a coordinator reach the owner's stop without trying either.
 - ADR-048's second and third dead ends have other causes, a budget shared by two decisions and a renewed decision whose latest round is a producer round. They remain.

@@ -16,7 +16,7 @@ from .objectives import (
     registered_plan, require_integration, require_same_prerequisite, require_unplanned, select_checkpoint, survives,
     validate_steps,
 )
-from .rework import UNKNOWN, authored, corrected, exhaustion_demonstrated, identity
+from .rework import UNKNOWN, added, authored, corrected, exhaustion_demonstrated, identity
 from .units import assignment_brief, dispatch_body
 from .blockage import awaited_review, bears_on_blockage, blockage_rows, check_blockable, delivery_next, waiting_objectives
 from .blocked_status import (

@@ -30,15 +30,28 @@ def _shows(record, name, state):
             or state in record['captured'].get(name, ()))
 
 
-def corrected(paths, latest, later, present):
+def added(paths, patches):
+    """The paths a correction may have added to what the review bound: those a later patch of the same files covers too,
+    beside one of them and of its kind (same folder, same suffix). patches: the paths of each patch."""
+    def kind(name):
+        folder, _, base = name.rpartition('/')
+        return folder, base.rpartition('.')[2]
+
+    beside = {kind(name) for name in paths}
+    return {name for names in patches if names & paths.keys() for name in names - paths.keys()
+            if kind(name) in beside}
+
+
+def corrected(paths, latest, later, present, new=()):
     """Whether a reviewed path was corrected after the review: it differs from what the review bound, and it is what a
-    later completed attempt of the decision recorded.
+    later completed attempt of the decision recorded. A path in new counts only if the latest attempt left it absent.
 
     paths: {path: the state the review bound}, UNKNOWN where a patch gives no bytes: then what the latest attempt left
     stands for it; present(path) observes the checkout. A change that was reverted, that an unfinished attempt left or
     that nobody recorded corrects nothing.
     """
-    for name, reviewed in paths.items():
+    fresh = {name: None for name in new if _left(latest, name) is None}
+    for name, reviewed in {**paths, **fresh}.items():
         before = _left(latest, name) if reviewed is UNKNOWN else reviewed
         after = present(name)
         if (before is not UNKNOWN and after is not UNKNOWN and after != before
@@ -47,16 +60,18 @@ def corrected(paths, latest, later, present):
     return False
 
 
-def authored(paths, latest, others):
+def authored(paths, latest, others, present):
     """Whether the attempt wrote a reviewed path: it recorded the bytes the review bound and did not begin with them.
-    Where a patch gives no bytes, only what it measured counts.
+    Where a patch gives no bytes, it recorded what it measured, or what it handed in and the
+    checkout still holds.
 
     A checkout shows that a path changed, not who changed it. So nobody else may explain the change: another worker of the
     decision that did not begin with those bytes either, and that recorded them or left no measurement, makes it unproven.
     """
     for name, reviewed in paths.items():
         if reviewed is UNKNOWN:
-            wrote = latest['changed'].get(name, UNKNOWN)
+            now = present(name)
+            wrote = latest['changed'].get(name, now if _shows(latest, name, now) else UNKNOWN)
         else:
             wrote = reviewed if _shows(latest, name, reviewed) else UNKNOWN
         if wrote is UNKNOWN or latest['began'](name) in (wrote, UNKNOWN):

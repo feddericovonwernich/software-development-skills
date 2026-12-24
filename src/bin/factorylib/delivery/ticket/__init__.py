@@ -46,7 +46,7 @@ from .model import (
     require_upgradable_delivery, require_upgrade_host, require_upgrade_pin, require_upgraded_session, upgrade_action,
     upgrade_held, upgrade_hold, upgrade_receipt, upgrade_reservation,
     # Whether a completed attempt must be worked on again (ADR-049)
-    UNKNOWN, authored, corrected, identity,
+    UNKNOWN, added, authored, corrected, identity,
     # Assigned units
     assignment_brief, dispatch_body,
     # Blockage

@@ -17,7 +17,7 @@ sys.path.insert(0, str(FACTORY.parent))
 from factorylib.delivery.gate import corrections
 from factorylib.delivery.retry import budget, check_resolution, review_resolution
 from factorylib.delivery.ticket import (
-    UNKNOWN, admit_recovery, authored, check_blockable, corrected, delivery_next, exhaustion_demonstrated,
+    UNKNOWN, added, admit_recovery, authored, check_blockable, corrected, delivery_next, exhaustion_demonstrated,
     objective_decision,
 )
 
@@ -95,9 +95,22 @@ class ReworkFactsTest(unittest.TestCase):
         self.assertFalse(found(record(began='v1', unread=True)))
         self.assertFalse(found(record(began=UNKNOWN)))
 
+    def test_only_a_new_file_of_the_same_kind_joins_what_the_review_bound(self):
+        beside = 'tests/test_more.py'
+        reviewed = {TESTS: UNKNOWN}
+        self.assertEqual(added(reviewed, [{TESTS, beside, 'tests/notes.md', 'counts.py'}, {'tests/test_other.py'}]), {beside})
+        writer = dict(record(began=None), changed={beside: 'v1'})
+
+        def found(began):
+            latest = dict(record(), began=lambda name: began if name == beside else 'same')
+            return corrected(reviewed, latest, [writer], lambda name: 'v1' if name == beside else 'same', [beside])
+
+        self.assertTrue(found(None))
+        self.assertFalse(found('v0'), 'the file was there: the patch only carries it')
+
     def test_only_the_worker_that_wrote_the_rejected_bytes_is_their_author(self):
-        def wrote(latest, *others, reviewed='v1'):
-            return authored({TESTS: reviewed}, latest, others)
+        def wrote(latest, *others, reviewed='v1', present='v1'):
+            return authored({TESTS: reviewed}, latest, others, lambda name: present)
 
         author = record(began='v0', changed='v1')
         for reviewed in ('v1', UNKNOWN):
@@ -113,7 +126,8 @@ class ReworkFactsTest(unittest.TestCase):
                              'an interrupted writer can have left it')
             self.assertFalse(wrote(record(began=UNKNOWN, changed='v1'), reviewed=reviewed))
         self.assertTrue(wrote(record(began='v0', captured=['v1'])))
-        self.assertFalse(wrote(record(began='v0', captured=['v1']), reviewed=UNKNOWN))
+        self.assertTrue(wrote(record(began='v0', captured=['v1']), reviewed=UNKNOWN), 'the checkout still holds it')
+        self.assertFalse(wrote(record(began='v0', captured=['draft']), reviewed=UNKNOWN), 'a draft it took back')
         self.assertFalse(wrote(record(began='v0', captured=['draft'])), 'it captured a draft that no review bound')
 
     def test_only_a_standing_request_for_changes_authorizes_the_correction(self):

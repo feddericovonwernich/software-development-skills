@@ -15,6 +15,7 @@ class ResetFixture(StructuredHerdr, unittest.TestCase):
     mode, gate = 'light', 'final'  # The decision whose author exhausts its budget, and the capability it spends.
     capability = ('upgraded', '--model', UPGRADE, *UPGRADE_REASON)
     cut = False  # Whether the strategy attempt loses its session before it publishes anything.
+    works = False  # Whether the strategy attempt succeeds instead of stalling.
     handoff = True  # A case that publishes its own handoff stops on the exhausted, still In Progress objective.
 
     ticket = fixture.ticket
@@ -51,17 +52,20 @@ class ResetFixture(StructuredHerdr, unittest.TestCase):
         self.record_retry(4, 'strategy', *STRATEGY)
         self.stall(4)
         if self.handoff:
-            self.transition('Blocked')
-            self.delivery('assignment', 'block-ticket', self.record, '--attempt', '1', '--body', self.body,
-                          '--decision', 'Authorize one full round to try streaming counts?')
-            self.save(self.inspection, *self.inspect)
-            self.cli(*self.accept)
+            self.hand_off()
         self.reason = self.base / 'reason'
         self.reason.write_text('Repeated count overflow at the offline boundary')
         self.plan = self.base / 'plan'
         self.plan.write_text('Stream integer counts instead of buffering the full history')
         self.request_args = ('retry', 'reset-request', self.record, 'counts', '--reason', self.reason,
                              '--recovery-plan', self.plan)
+
+    def hand_off(self):
+        self.transition('Blocked')
+        self.delivery('assignment', 'block-ticket', self.record, '--attempt', '1', '--body', self.body,
+                      '--decision', 'Authorize one full round to try streaming counts?')
+        self.save(self.inspection, *self.inspect)
+        self.cli(*self.accept)
 
     def observe(self, *agents, extra_panes=()):
         # A missing legacy host is not evidence of inactivity. Keep ordinary
@@ -101,12 +105,14 @@ class ResetFixture(StructuredHerdr, unittest.TestCase):
                               '--expected', 'A fresh author can start')
             return
         self.log.write_text(f'Attempt {number}: count exceeded the limit')
-        self.delivery('assignment', 'block', prepared['dispatch'], '--body', self.body, '--evidence', self.log)
+        works = self.works and number == 4
+        self.delivery('assignment', 'complete' if works else 'block', prepared['dispatch'], '--body', self.body,
+                      '--evidence', self.log)
         self.delivery('handoff', 'accept', self.round_file, assignment, str(number), '--writer', writer,
                       '--digest', digest(Path(prepared['outcome'])))
         if number >= 3:
             self.assertEqual(metadata(Path(prepared['dispatch']))['model'], UPGRADE)
-        self.record_retry(number, 'stalled', *(['--actual-model', UPGRADE] if number >= 3 else []))
+        self.record_retry(number, 'resolved' if works else 'stalled', *(['--actual-model', UPGRADE] if number >= 3 else []))
 
     def request(self):
         data = self.cli(*self.request_args)
@@ -127,7 +133,7 @@ class ResetFixture(StructuredHerdr, unittest.TestCase):
     def objective(self):
         return self.delivery('objective', 'inspect', self.record, 'counts')['objectives'][0]
 
-    def resume(self):
+    def resume(self, number=2):
         saved = self.base / 'reconciliation.json'
         self.save(saved, *self.reconcile)
         item = dict(self.item, status='Blocked', queue=None, confirmed=True, planning_verified=True)
@@ -138,4 +144,4 @@ class ResetFixture(StructuredHerdr, unittest.TestCase):
         self.delivery('run', 'handover', self.record, '--attempt', '2', '--owner', prepared['orchestrator'],
                       '--dispatch-sha256', prepared['sha256'], '--reserve')
         self.transition('In Progress', '--preflight')
-        self.round_file = self.new_round(2)
+        self.round_file = self.new_round(number)
