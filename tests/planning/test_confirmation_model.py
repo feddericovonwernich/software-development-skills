@@ -306,6 +306,10 @@ class PagesTest(unittest.TestCase):
 
     def test_the_notice_says_what_the_list_above_leaves_out(self):
         self.assertIn('added: 7. All but the empty ones (1) are listed above', *self.above({'A': 'x\n'}, {'A': '1\n2\n3\n\n4\n5\n6\nx\n'}))
+        for mark in '-+':  # A line that is only a mark is no change of its own kind.
+            marked = {'A': f'{mark}\n1\n2\n3\n4\n5\nx\n'}
+            self.assertIn('Lines removed: 0, added: 6. They', *self.above({'A': 'x\n'}, marked))
+            self.assertIn('Lines removed: 6, added: 0. They', *self.above(marked, {'A': 'x\n'}))
         for before, now in (('P:\n  - a\n  - b\n', 'P:\n    - a\n    - b\n'), ('P:\n- a\n- b\n', 'P:\n- b\n- a\n')):
             self.assertIn('Some were only moved or indented: the list leaves indentation out, the whole text shows it.', *self.above({'A': before}, {'A': now}))
         many = [f'{"LONG" * 6}-R-00{number}' for number in range(4)]

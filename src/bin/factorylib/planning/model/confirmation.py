@@ -288,7 +288,8 @@ def _notice(changes, pages):
     if not alike and sum(map(_rows, shown)) <= NOTICE_ROWS:
         return '\n'.join(shown)
     names, rows = ', '.join(changes), [(sign, line.strip()) for lines in changes.values() for sign, _, line in lines]
-    removed, added, empty = (sum(kind in row for row in rows) for kind in ('-', '+', ''))
+    removed, empty = sum(sign == '-' for sign, _ in rows), sum(not text for _, text in rows)
+    added = len(rows) - removed
     lead = (f"{names if _rows(names) == 1 else f'{len(changes)} of these intakes'} changed since you confirmed "
             f"{'it' if len(changes) == 1 else 'them'}.")
     if empty == len(rows):
