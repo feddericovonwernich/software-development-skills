@@ -5,13 +5,13 @@ It is derived from the decisions closure verified, with closure's own functions,
 import hashlib
 from pathlib import Path
 
-from . import _durable
+from . import _confirmations, _durable
 from .. import runtime
 from ._final_commit import approved_state
 from ..core import Failure
 from ..delivery.gate import read_round
 from ..delivery.ticket import (
-    approved_test_decisions, approved_tests, content_problems, final_decisions, note_authorized, parse_closure_manifest,
+    approved_test_decisions, approved_tests, brief_intake, content_problems, final_decisions, note_authorized, parse_closure_manifest,
     problem, publication_overlay, read_brief,
 )
 from ..planning import confirmed_intake, permission_record_project, project_versions_settled, read_note
@@ -102,7 +102,8 @@ def differences(root, reviewed, head, tip, *, exempt=lambda content, path, start
     problems = content_problems(expected=expected, reviewed=touched, actual=actual, base=base, before=before,
                                 exempt=lambda path: exempt(content, path, start))
     changes = sorted(path for path in paths if actual[path] not in base[path])
-    return problems + owner_content(content, changes, start, tip, head), changes
+    held = [path for path in changes if not exempt(content, path, start)]
+    return problems + owner_content(content, held, start, tip, head), changes
 
 
 def owner_content(content, paths, start, tip, head):
@@ -116,27 +117,44 @@ def owner_content(content, paths, start, tip, head):
     return found
 
 
-def planning_exemption(opened, head):
-    """What a ticket's own branch may change beyond the reviewed content: its note as authorized, and the counters."""
-    planning = Path(opened['planning_root'])
-    note = Path((planning_requirements(opened) or {}).get('path', planning / 'none'))
-    if runtime.repository(Path(opened['worktree'])) != runtime.repository(planning):
-        return lambda content, path, start: False
-    own = note.relative_to(planning).as_posix()
-    project = (note.parent.parent / 'project.md').relative_to(planning).as_posix()
+class PlanningExemption:
+    """What a ticket's own branch may change beyond the reviewed content: its note as authorized, the counters, and the intake it
+    is built from, with the text its brief pins. tip is the commit of the base the branch goes to; `intake` is that note's path."""
 
-    def retained(status):
-        raw = _durable.transitioned_ticket(planning, opened['run'], opened['ticket'], note, status)
-        return None if raw is None else read_note(note, raw=raw)
+    def __init__(self, opened, head, tip):
+        self.opened, self.head, self.tip, self.intake = opened, head, tip, None
+        self.planning = Path(opened['planning_root'])
+        found = planning_requirements(opened)
+        if found is None or runtime.repository(Path(opened['worktree'])) != runtime.repository(self.planning):
+            self.note = self.own = self.project = None
+            return
+        self.note = Path(found['path'])
+        self.own, self.project, self.intake = (path.relative_to(self.planning).as_posix() for path in (
+            self.note, self.note.parent.parent / 'project.md', Path(found['source'])))
 
-    def exempt(content, path, start):
-        raw = content.raw(head, path)
-        if raw is None or content.entry(head, path)[0] != '100644':
+    def _retained(self, status):
+        raw = _durable.transitioned_ticket(self.planning, self.opened['run'], self.opened['ticket'], self.note, status)
+        return None if raw is None else read_note(self.note, raw=raw)
+
+    def _built_from(self, content, start, raw):
+        """Whether the head's intake is the pinned text, on a base that has not changed the note since the branch left it."""
+        if content.state(self.tip, self.intake) not in (content.state(start, self.intake), content.state(self.head, self.intake)):
+            return False  # GitHub would join both changes into a text that nobody confirmed.
+        pin = brief_intake(read_brief(Path(self.opened['ticket_run']))[0])
+        seen = _confirmations.seen(Path(self.intake), raw)
+        return bool(pin) and (seen['id'], seen['text_sha256']) == (pin['id'], pin.get('sha256'))
+
+    def __call__(self, content, path, start):
+        if path not in (self.own, self.project, self.intake):
             return False
-        if path == own:
-            try:
-                return note_authorized(read_note(note, raw=raw), retained('In Progress'), retained('Done'))
-            except Failure:
-                return False
-        return path == project and project_versions_settled(content.raw(start, path), raw)
-    return exempt
+        raw = content.raw(self.head, path)
+        if raw is None or content.entry(self.head, path)[0] != '100644':
+            return False
+        try:
+            if path == self.own:
+                return note_authorized(read_note(self.note, raw=raw), self._retained('In Progress'), self._retained('Done'))
+            if path == self.intake:
+                return self._built_from(content, start, raw)
+        except Failure:
+            return False
+        return project_versions_settled(content.raw(start, path), raw)

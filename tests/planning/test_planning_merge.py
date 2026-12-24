@@ -1,8 +1,10 @@
 """Merging a project's planning branch, which nobody reviews: vault validation and CI judge it (ADR-045)."""
 import json
 import subprocess
+import sys
 import unittest
 
+from support.cli import FACTORY
 from support.github import NAME, GitHubFixture
 from support.permissions import PermissionsFixture
 from support.vault import TICKET
@@ -95,6 +97,47 @@ class PlanningMergeTest(GitHubFixture, PermissionsFixture):
         self.propose()
         self.assertEqual(self.merge()['state'], 'merged')
 
+    def test_an_intake_goes_with_the_text_the_owner_confirmed_and_no_other(self):
+        self.granted()
+        note = f'{VAULT}/intakes/DEM-R-001-run-summary.md'
+        original = (self.root / note).read_text()
+
+        def asked():
+            self.propose()
+            found = self.merge('--check')
+            return [item['code'] for item in found['problems']], found.get('next') or ''
+        self.commit(f'{VAULT}/intakes/DEM-R-002-more.md', original.replace('DEM-R-001', 'DEM-R-002'))
+        self.commit(note, original.replace('Local summary', 'Local summary and receipts'))
+        codes, following = asked()
+        self.assertEqual(codes, ['intake_unconfirmed'] * 2)
+        self.assertIn('intake confirm-request demo DEM-R-001 DEM-R-002', following)  # One form for both.
+        self.confirm('DEM-R-001', 'DEM-R-002')
+        self.assertEqual(asked()[0], [])
+        self.withdraw_intake('DEM-R-002')
+        codes, following = asked()
+        self.assertEqual((codes, 'DEM-R-001' in following), (['intake_unconfirmed'], False))
+        self.confirm('DEM-R-002')
+        # What an earlier commit of the branch held is not judged: only what the merge leaves.
+        self.commit(note, original.replace('Local summary', 'Everything'))
+        self.commit(note, original.replace('Local summary', 'Local summary and receipts'))
+        self.assertEqual(asked()[0], [])
+        self.assertEqual(self.merge()['state'], 'merged')
+        self.update()
+        self.git('rm', '-q', note)
+        self.git('commit', '-qm', 'Drop it')
+        self.assertIn('owner_content', asked()[0])  # Removing one stays the owner's.
+
+    def test_a_confirmation_taken_back_while_it_runs_stops_the_merge(self):
+        self.granted()
+        note = f'{VAULT}/intakes/DEM-R-001-run-summary.md'
+        self.commit(note, (self.root / note).read_text().replace('chat 17', 'chat 18'))
+        self.propose()
+        self.assertEqual(self.held(), [])
+        factory = [sys.executable, str(FACTORY), '--root', str(self.root), 'intake', 'withdraw', 'demo', 'DEM-R-001', '--reason', 'No']
+        self.set_github(during=dict(request='repo view', run=factory))
+        self.merge(status=1, violation='intake_unconfirmed')
+        self.assertEqual(self.gh_calls('PUT')[1:], [])
+
     def test_without_the_projects_merge_permission_it_asks(self):
         self.commit(f'{VAULT}/tickets/DEM-T-002-more.md', DRAFT)
         self.propose()
@@ -122,11 +165,13 @@ class PlanningMergeTest(GitHubFixture, PermissionsFixture):
                 (f'{VAULT}/project.md', project.replace('  T: 1', '  T: 1  # The factory may merge'), ['owner_content']),
                 (f'{VAULT}/project.md', project.replace('  T: 1', '  T: 1\n  BUG: 1'), ['owner_content']),
                 (f'{VAULT}/project.md', project.replace('  T: 1', '  T: 7'), []),
-                (f'{VAULT}/intakes/DEM-R-001-run-summary.md', intake + '\nMore scope.\n', ['owner_content']),
-                (f'{VAULT}/intakes/DEM-R-001-run-summary.md', intake.replace('Confirmed', 'Draft'), ['owner_content']),
-                (f'{VAULT}/intakes/DEM-R-002-more.md', intake.replace('DEM-R-001', 'DEM-R-002'), ['owner_content']),
+                (f'{VAULT}/intakes/DEM-R-001-run-summary.md', intake + '\nMore scope.\n', ['intake_unconfirmed']),
+                (f'{VAULT}/intakes/DEM-R-001-run-summary.md', intake.replace('chat 17', 'chat 18'), []),
+                (f'{VAULT}/intakes/DEM-R-001-run-summary.md', intake.replace('Confirmed', 'Draft'), []),
+                (f'{VAULT}/intakes/DEM-R-002-more.md', intake.replace('DEM-R-001', 'DEM-R-002'), ['intake_unconfirmed']),
+                (f'{VAULT}/intakes/DEM-R-002-more.md', intake.replace('entity: request-intake', 'entity: [request-intake'), None),
                 (f'{VAULT}/tickets/DEM-R-003-more.md', intake.replace('DEM-R-001', 'DEM-R-003'), None),
-                ('obsidian-vault/docs/demo/DEM-R-003-more.md', intake.replace('DEM-R-001', 'DEM-R-003'), ['owner_content']),
+                ('obsidian-vault/docs/demo/DEM-R-003-more.md', intake.replace('DEM-R-001', 'DEM-R-003'), ['intake_unconfirmed']),
                 (f'{VAULT}/tickets/DEM-T-001-copy.md', TICKET, ['ambiguous_id']),
                 (f'{VAULT}/tickets/DEM-T-002-more.md', ready.replace('User Story:', 'Story:'), ['invalid_ticket']),
                 (f'{VAULT}/tickets/DEM-T-002-more.md', '---\nstatus: [\n---\n', None),
@@ -140,7 +185,7 @@ class PlanningMergeTest(GitHubFixture, PermissionsFixture):
                 found = self.held()
                 self.assertEqual(found, codes) if codes is not None else self.assertTrue(found)
                 if 'DEM-R-003' in name:
-                    self.assertIn('owner_content', found)  # Confirmed, in whatever folder it lies.
+                    self.assertIn('intake_unconfirmed', found)  # Confirmed, in whatever folder it lies.
                 self.git('reset', '-q', '--hard', start)
 
     def test_removals_links_and_modes_are_the_owners(self):

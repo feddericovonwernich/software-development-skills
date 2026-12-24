@@ -166,7 +166,8 @@ def seed(run, manifest, build):
     # A customer-supplied working edit, not a worker outcome, commitment or approval.
     (worktree / SCRIPT).write_text(FILES[SCRIPT].replace('int(bool(header)) + ', ''))
     originals = {f'candidate/{SCRIPT}': delivery.digest(worktree / SCRIPT)}
-    for name in ('factory-record', 'ticket-run.md'):
+    # The brief and, from a build that pins it (ADR-046), the confirmed text of the intake beside it.
+    for name in ('factory-record', 'ticket-run.md', *(path.name for path in (worktree / relative).glob('intake-*.md'))):
         originals[f'evidence/{name}'] = delivery.digest(worktree / relative / name)
     planning = _inventory(plan / relative / 'factory')
     plan.rename(quarantine)

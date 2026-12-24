@@ -11,7 +11,7 @@ import yaml
 from .._records import note_text
 from ..core import Failure, UniqueSafeLoader, load_note
 from .model import (
-    check_permission_event, counters_only, field, intake_confirmed, record_body, record_fields, record_view, validate_project,
+    check_confirmation_event, check_permission_event, confirmed_text, counters_only, field, intake_confirmed, record_body, record_fields, record_view, validate_project,
 )
 
 
@@ -82,11 +82,35 @@ def confirmed_intake(raw):
     return metadata.get('entity') == 'request-intake' and intake_confirmed(metadata, field(body, 'Interpretation status'))
 
 
+def _comments(raw):
+    """What the frontmatter says beside its values. Text after a `#` within a value is taken for a comment too."""
+    return re.findall(r'(?m)(?:^|\s)#.*$', raw.decode().split('\n---', 1)[0])
+
+
+def intake_text(raw):
+    """The text of an intake note, given as bytes, that its owner confirms."""
+    metadata, body = load_note(None, raw=raw)
+    return confirmed_text(metadata, _comments(raw), body)
+
+
+def parse_confirmation_event(raw, sequence):
+    """One event of a ledger of confirmed intakes, refused unless it is complete and in its place."""
+    try:
+        event = json.loads(raw)
+    except ValueError:
+        event = None
+    return check_confirmation_event(event, sequence)
+
+
+def parse_confirmation_request(raw):
+    """A request to confirm intakes, whose bytes its key already verified."""
+    return json.loads(raw)
+
+
 def _project_version(raw):
     metadata, body = load_note(None, raw=raw)
     validate_project(metadata)
-    header = raw.decode().split('\n---', 1)[0]
-    return dict(metadata=metadata, body=body, comments=re.findall(r'(?m)(?:^|\s)#.*$', header))
+    return dict(metadata=metadata, body=body, comments=_comments(raw))
 
 
 def project_versions_settled(before, after):

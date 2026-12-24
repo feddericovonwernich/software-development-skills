@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import _baseline, _permissions, _restart, execution
+from . import _baseline, _confirmations, _permissions, _restart, execution
 from .._layout import layout
 from ..core import Failure, component, result
 from ..delivery.assignment import factory_writer, owner_name, require_accepted_digest
@@ -17,6 +17,7 @@ from ..delivery.ticket import (
 from ..planning import field, read_note, section
 from .handoff import validate_one
 from .run import resume_check
+from ._intake_pin import other_intake
 from ._ticket_dispatches import _attempt, _dispatches, _factory_paths, _launch, replacement_provenance
 from ._ticket_reconciliation import reconcile_ticket
 from ._ticket_inspection import _inspect_ticket, inspect_ticket
@@ -94,7 +95,7 @@ def prepare_ticket(args):
     body = _read_body(args.body)
     if not body.strip():
         raise Failure('invalid_source', 'Describe the approved scope, authority and required proof')
-    from ._session_names import names_dependencies, published_ticket
+    from ._session_names import names_dependencies, published_intake, published_ticket
     # An interrupted preparation, perhaps by an earlier release, is published again under the names it recorded.
     # Otherwise the factory names the owner and writes as the project's coordinator (ADR-044).
     names = published_ticket(Path(paths['dispatch']))
@@ -106,8 +107,8 @@ def prepare_ticket(args):
                   branch=args.branch, base=args.base)
     if names_dependencies(Path(paths['dispatch'])):
         fields['dependencies'] = schedule.dependencies(args.root, args.manifest, args.ticket, args.slug)
-        intake = _permissions.source_intake(args.root, args.slug, args.ticket)
-        fields['intake'] = {key: intake[key] for key in ('id', 'sha256')}
+        # Its text is pinned when the delivery starts, so that a correction until then strands nothing (ADR-046).
+        fields['intake'] = published_intake(Path(paths['dispatch'])) or dict(id=_confirmations.source(args.root, args.slug, args.ticket)['id'])
     from .recovery import require_access
     recovery = require_access(args.root, args.ticket, run)
     restarted = _restart.standing(args.root, args.ticket)
@@ -118,6 +119,7 @@ def prepare_ticket(args):
     if not recovery:
         _permissions.require(_permissions.answer(args.root, args.slug, 'next-ticket', ticket=args.ticket, run=run))
     else:
+        _confirmations.require(_confirmations.answer(args.root, args.slug, _confirmations.source(args.root, args.slug, args.ticket)))
         fields['recovery'] = recovery.get('adoption', recovery['digest'])
         body += (f"\n\nSuccessor to orphan `{recovery['source']['run']}`. Candidate only: "
                  f"`{recovery['archive']}/candidate` (read-only, snapshot `{recovery['snapshot']}`). "
@@ -192,7 +194,7 @@ def reserve_ticket(args):
     from .journal import _check_launch
     from .recovery import require_access
 
-    ticket, fence, same_intake = inspect_ticket(args), nullcontext(), lambda asked: None
+    ticket, fence = inspect_ticket(args), nullcontext()
     planning = Path(ticket['planning_root'])
     with schedule._ownership(planning) as (owner, _, _):
         checked = _inspect_ticket(args, locked_owner=owner)
@@ -212,21 +214,25 @@ def reserve_ticket(args):
             worktree = opened['worktree']
         elif 'base_revision' in ticket:
             _baseline.require_new_branch(ticket['repository'], ticket['branch'])
-        if args.attempt == 1 and not require_access(planning, ticket['ticket'], ticket['run']):
+        if args.attempt == 1:
             slug = _permissions.project_of(ticket)
             named = read_ticket_dispatch(Path(ticket['dispatch']))[0].get('intake')
+            adopted = require_access(planning, ticket['ticket'], ticket['run'])
 
-            def same_intake(asked=None):
-                now = named and _permissions.source_intake(planning, slug, ticket['ticket'])
-                if named and ({key: now[key] for key in named} != named or asked and asked['intake'] != named):
-                    raise Failure('intake_changed', f"The intake {named['id']} changed since this ticket was prepared. Put back the "
-                                                    'text the dispatch names, and let the change be a later ticket')
-            same_intake()  # First the text: a form for another one would not let this dispatch go on.
-            # The owner may have taken it back since the preparation; a new grant lets this same dispatch go on.
-            fence = _permissions.fence(planning, slug, lambda: _permissions.pinned(ticket, 'next-ticket'))
+            def asked():
+                """Whether it may start now, from the intake the dispatch names; `run init` then pins the text."""
+                intake = _confirmations.source(planning, slug, ticket['ticket'])
+                if named and intake['id'] != named['id']:
+                    other = other_intake(named['id'], intake['id'])
+                    raise Failure('intake_changed', f"{other['reason']}. {other['next']}")
+                if adopted:  # The owner decided its start when they adopted it, and still confirms what it is built from.
+                    _confirmations.require(_confirmations.answer(planning, slug, intake))
+                    return dict(answer='allowed')
+                return _permissions.pinned(ticket, 'next-ticket')
+            asked()  # At once when the owner took it back since the preparation; a new answer lets this same dispatch go on.
+            fence = _permissions.fence(planning, slug, asked)
         claim = ticket_claim(ticket, ticket['orchestrator'], args.digest)
-        with fence as asked:
-            same_intake(asked)  # The answer can take a while, and is about the text it read.
+        with fence:
             ticket.update(execution.reserve(claim, args.digest, worktree))
     return ticket
 

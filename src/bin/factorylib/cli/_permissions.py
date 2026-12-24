@@ -1,17 +1,15 @@
 """The owner's standing permissions: the ledger and record behind every `permission check` (ADR-045)."""
 from contextlib import contextmanager
-import hashlib
-import json
 import os
 from pathlib import Path
 import tempfile
 
-from . import _durable
+from . import _confirmations, _ledger
 from .. import runtime
-from ..core import Failure, component
+from ..core import Failure
 from ..planning import (
-    field, narrowed_record, parse_permission_event, permission_answer, permission_state, permissions_view, read_note,
-    record_standing, record_write, source_intake_id, start_answer, without_ticket_grant,
+    narrowed_record, parse_permission_event, permission_answer, permission_state, permissions_view, record_standing,
+    record_write, start_answer, without_ticket_grant,
 )
 from .project import project_dir
 
@@ -21,34 +19,13 @@ STANDALONE = 'A standalone run has no coordinator and no standing permissions: t
 
 def directory(root, slug, *, create=False):
     """The project's private ledger folder, shared by every worktree of the clone; None outside a Git checkout."""
-    base = _durable.store(Path(root), create=create)
-    if base is None:
-        return None
-    return _durable._private(_durable._private(base / 'permissions', create) / component(slug), create)
+    return _ledger.folder(root, 'permissions', slug, create=create)
 
 
 def ledger(root, slug):
     """Every event of the project's ledger, in order."""
-    folder = directory(root, slug)
-    if folder is None or not folder.is_dir():
-        return []
-    names = sorted(name for name in os.listdir(folder) if name.startswith('event-'))
-    if names != [event_name(number) for number in range(1, len(names) + 1)]:
-        raise Failure('invalid_permissions', 'The permission ledger is damaged; no permission is in force until it is reconciled')
-    return [parse_permission_event(_durable._read(folder / name, private=True), number)
-            for number, name in enumerate(names, 1)]
-
-
-def event_name(sequence):
-    return f'event-{sequence:06}.json'
-
-
-def encode(data):
-    return json.dumps(data, sort_keys=True, separators=(',', ':')).encode()
-
-
-def append(folder, event):
-    _durable._publish(folder / event_name(event['sequence']), encode(event))
+    return _ledger.events(directory(root, slug), parse_permission_event, Failure(
+        'invalid_permissions', 'The permission ledger is damaged; no permission is in force until it is reconciled'))
 
 
 # The project's record
@@ -125,37 +102,23 @@ def answer(root, slug, action, *, ticket=None, run=None):
     found = permission_answer(action, state, *views, ticket=ticket, run=run)
     if action == 'next-ticket' and ticket and found['answer'] == 'allowed':
         grant = state['tickets'].get(ticket, dict(grants={}))['grants'].get(action) or {}
-        seen = source_intake(root, slug, ticket)
+        seen = _confirmations.source(root, slug, ticket)
         project = permission_answer(action, without_ticket_grant(state, ticket, action), *views, ticket=ticket, run=run)
-        found = start_answer(found, project, (grant.get('intake') or {}).get('sha256'),
-                             dict(seen, on_base=lambda: on_planning_base(root, seen)))
-        found['intake'] = {key: seen[key] for key in ('id', 'sha256')}  # The text this answer is about.
+        found = start_answer(found, project, grant.get('intake'), seen, _confirmations.answer(root, slug, seen))
+        found['intake'] = {key: seen[key] for key in ('id', 'text_sha256')}  # The text this answer is about.
     return found
 
 
-# The intake a ticket is drawn from
-
-def source_intake(root, slug, ticket):
-    """The ticket's source intake in this planning checkout: its path, ID, title and the digest of its bytes."""
-    from .intake import linked, resolve
-    folder = project_dir(root, slug)
-    source = linked(folder, resolve(folder, ticket, 'Ticket ID')[2], 'Source intake', '')
-    raw = source.read_bytes()
-    _, body = read_note(source, raw=raw)
-    return dict(path=source, id=source_intake_id(body, source.stem), title=field(body, 'Title'),
-                sha256=hashlib.sha256(raw).hexdigest())
-
-
 def on_planning_base(root, intake):
-    """Whether the default branch of the planning repository, read from its remote now, holds this intake as it was read.
+    """Whether the default branch of the planning repository, read from its remote now, holds this same text of an intake.
 
-    The file is not read again: it can change during the fetch. A remote that cannot be read proves nothing, so it does not.
+    A remote that cannot be read proves nothing, so it does not.
     """
     relative = intake['path'].relative_to(root).as_posix()
     try:
         base = runtime.fetch_branch(root, runtime.remote_default(root))
         held = runtime.git(root, 'rev-parse', '--verify', '--quiet', f'{base}:{relative}', check=False).stdout.strip()
-        return bool(held) and hashlib.sha256(runtime.blob(root, held)).hexdigest() == intake['sha256']
+        return bool(held) and _confirmations.seen(intake['path'], runtime.blob(root, held))['text'] == intake['text']
     except Failure:
         return False
 
@@ -176,18 +139,10 @@ def project_of(opened):
     return Path(planning['path']).parent.parent.name
 
 
-FENCE_WAIT = 20  # Seconds. Another command's push can hold the ledger for long, and a launch waits a minute at most.
-
-
 @contextmanager
 def fence(root, slug, ask):
-    """Hold the ledger during one effect, after asking again: a withdrawal counts before the effect or waits for it."""
-    from .round import locked
-    folder = directory(Path(root), slug)
-    if folder is None or not folder.is_dir():
-        yield require(ask())  # Nothing was ever granted here, so this refuses.
-        return
-    with locked(folder, wait=FENCE_WAIT):
+    """Hold the project's ledgers during one effect, after asking again: a withdrawal counts before the effect or waits for it."""
+    with _ledger.held(root, slug, wait=_ledger.WAIT):
         yield require(ask())
 
 

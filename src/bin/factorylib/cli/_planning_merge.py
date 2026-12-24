@@ -5,14 +5,14 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 
-from . import _merge, _outgoing, _permissions, docs, ticket
+from . import _confirmations, _merge, _outgoing, _permissions, docs, ticket
 from .. import runtime
 from .._layout import RUNS
 from ..core import Failure, component, result
 from ..delivery.ticket import matching_pull, problem, publication, read_ticket_dispatch, ticket_dispatch_attempt
 from ..planning import (
-    confirmed_intake, field, filename_id, filing_location, permission_record_project, planning_kind, planning_problems, project_versions_settled,
-    read_note, ticket_type,
+    confirmed_intake, field, filename_id, filing_location, how_to_confirm, permission_record_project, planning_kind, planning_problems,
+    project_versions_settled, read_note, ticket_type,
 )
 from .intake import resolve
 from .project import project_dir
@@ -42,7 +42,7 @@ def merge(args):
                  uncommitted=runtime.git(root, 'status', '--porcelain').stdout.splitlines())
     if pull and pull['merged']:
         return result(publication(asked, [], state='merged', **facts))
-    problems = []
+    problems, carried = [], _carried(root, where, pulls, base)
     if pull is None:
         problems.append(problem('no_pull_request', f'{branch} has no pull request at {head[:12]}; push it and open one'))
     else:
@@ -54,10 +54,9 @@ def merge(args):
     if runtime.git(root, 'merge-base', '--is-ancestor', tip, head, check=False).returncode:
         problems.append(problem('base_moved', f'{base} moved on; merge it into {branch} and push again'))
     else:
-        _merge.gather(problems, lambda: _content(root, slug, tip, head, _carried(root, where, pulls, base)))
+        _merge.gather(problems, lambda: _content(root, slug, tip, head, carried))
         _merge.gather(problems, lambda: _validated(root, slug, tip, head, args.implementation_root))
-    found = publication(asked, problems, next_step='The owner merges it on GitHub, or the coordinator corrects what the problems '
-                                                   'name and proposes the rest apart', state='open' if pull else 'missing', **facts)
+    found = publication(asked, problems, next_step=_next(slug, problems), state='open' if pull else 'missing', **facts)
     if args.check:
         return result(found)
     if found['answer'] != 'allowed':
@@ -69,6 +68,9 @@ def merge(args):
             # The validation judged the head as what the base will hold, which is so only while the base has not moved.
             if runtime.remote_tip(root, base) != tip:
                 raise Failure('base_moved', f'{base} moved on while this ran; merge it into {branch} and push again')
+            changed = [item for item in _content(root, slug, tip, head, carried) if 'intake' in item]
+            if changed:  # The owner took it back, or confirmed another text, while this ran.
+                raise Failure('intake_unconfirmed', f"{changed[0]['message']}. {how_to_confirm(slug, [changed[0]['intake']])}")
             yield answer
     return result(dict(found, **_merge.merge(root, where, pull, head, branch, base, asked['checks'], fence)))
 
@@ -101,6 +103,18 @@ def _filing(root, slug, revision):
     return filing_location('intake', False, read_note(Path('project.md'), raw=shown.encode())[0], slug)
 
 
+def _intake(root, slug, path, raw):
+    """What the owner said of an intake as this commit has it: None for any other note and for one that is not Confirmed."""
+    if not confirmed_intake(raw):
+        return None
+    try:
+        return _confirmations.answer(root, slug, _confirmations.seen(Path(path), raw))
+    except Failure as exc:
+        if exc.code == 'invalid_confirmations':
+            raise
+        return 'unreadable'
+
+
 def _content(root, slug, tip, head, carried):
     """What in the difference or in an outgoing commit is the owner's to merge."""
     commits = _outgoing.outgoing(root, root, tip, head, carried=carried)
@@ -109,18 +123,23 @@ def _content(root, slug, tip, head, carried):
     def judged(change, final):
         def raw(oid):
             return runtime.blob(root, oid) if oid else None
-        kind = planning_kind(change['path'], change['mode'], slug, intakes) if not change['removed'] else (
-            planning_kind(change['path'], '100644', slug, intakes))
-        # An intake counts as one wherever it is filed: a ticket's link finds it in any folder of the project.
-        versions = [raw(oid) for oid in (*change['parents'], change['oid'])] if kind else []
+        kind = planning_kind(change['path'], '100644' if change['removed'] else change['mode'], slug, intakes)
         settled = kind == 'project' and not change['removed'] and any(
-            project_versions_settled(before, versions[-1]) for before in versions[:-1])
-        return dict(path=change['path'], kind=kind, final=final, removed=change['removed'], settled=settled,
-                    confirmed=any(map(confirmed_intake, versions)))
+            project_versions_settled(raw(before), raw(change['oid'])) for before in change['parents'])
+        # An intake counts as one wherever it is filed: a ticket's link finds it in any folder of the project.
+        intake = _intake(root, slug, change['path'], raw(change['oid'])) if kind and final and not change['removed'] else None
+        return dict(path=change['path'], kind=kind, final=final, removed=change['removed'], settled=settled, intake=intake)
     judgments = [judged(change, True) for change in _final(root, tip, head)] + [judged(change, False) for change in commits]
     scanned = [item for item in _outgoing.findings(commits, str(root), 'the planning branch')
                if not permission_record_project(item.get('path', ''))]
     return [*planning_problems(judgments), *scanned]
+
+
+def _next(slug, problems):
+    """Who does what: one form for the intakes that wait for their confirmation, and otherwise the owner's own merge."""
+    waiting = dict.fromkeys(item['intake'] for item in problems if 'intake' in item)
+    return ' '.join([*([how_to_confirm(slug, waiting) + '.'] if waiting else []),
+                     'The owner merges it on GitHub, or the coordinator corrects what the problems name and proposes the rest apart'])
 
 
 # The vault's own validation, on the commit and not on the checkout

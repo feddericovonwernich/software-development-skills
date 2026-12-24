@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 
+from . import _confirmations
 from . import _preserve
 from . import _restart
 from . import schedule
@@ -16,7 +17,8 @@ from ..delivery.ticket import (
     RECOVERY_STEPS as _STEPS, holds_extend, parse_archive_manifest, parse_pin, parse_recovery_event,
     read_ticket_dispatch, read_ticket_outcome, recovery_event_valid, recovery_step, require_bound_adoption,
     require_initial_successor, require_new_run, require_orphan_pin, require_ready_successor, require_resolved_holds,
-    require_bound_start, require_restart_history, require_restarted, require_same_retry, require_successor, successor_eligible,
+    require_bound_start, require_restart_history, require_restarted, require_same_retry, require_successor,
+    same_planning, successor_eligible,
 )
 from .round import locked
 
@@ -103,7 +105,8 @@ def _planning_pin(root, ticket):
     facts = schedule._planning(root, {'id': ticket}, slug)
     require_ready_successor(facts)
     planning['project'] = Path(planning['path']).parents[1] / 'project.md'
-    pins = {key: hashlib.sha256(Path(planning[key]).read_bytes()).hexdigest() for key in ('source', 'path', 'project')}
+    pins = {key: hashlib.sha256(Path(planning[key]).read_bytes()).hexdigest() for key in ('path', 'project')}
+    pins['intake'] = _confirmations.source(root, slug, ticket)['id']
     restarted = _restart.current(root, ticket)
     return dict(pins, branch=planning_branch(root), **({'restart': restarted['restart']} if restarted else {}))
 
@@ -203,7 +206,7 @@ def check_dispatch(root, fields, *, launch=False, worktree=None):
         if _repository(fields['repository']) != state['source']['git_common_dir']:
             raise Failure('invalid_recovery', 'Successor must use the same implementation repository')
     if state and launch and fields['attempt'] == 1:
-        if _planning_pin(root, fields['ticket']) != state['planning']:
+        if not same_planning(state['planning'], _planning_pin(root, fields['ticket'])):
             raise Failure('invalid_recovery', 'Planning changed after successor authorization')
         _verify_orphan(root, state)
 

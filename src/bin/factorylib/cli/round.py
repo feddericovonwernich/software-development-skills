@@ -21,7 +21,9 @@ from ..delivery.gate import (
     check_planned_slice, check_round_request, check_staged_scope, check_unregistered, historical_inputs, record_decision,
     route_change, validate_history,
 )
-from ..delivery.ticket import read_brief, require_reviewed_decisions, require_reviewed_intake
+from ..delivery.ticket import (
+    brief_intake, read_brief, require_pinned_intake, require_reviewed_decisions, require_reviewed_intake,
+)
 
 
 @contextmanager
@@ -106,10 +108,13 @@ def route(brief, mode, checklist, reason, *, factory_run, predecessor=None,
     return brief['routes'][-1]
 
 
-def started_intake(opened):
-    """The intake the ticket's own dispatch names, or None for a standalone run or one of an earlier release."""
+def started_intake(opened, brief):
+    """The intake text the delivery is built from: the one its brief pins, or the note that a dispatch of an earlier release names."""
+    pinned = brief_intake(brief)
+    if pinned or not opened['factory_run']:
+        return pinned
     from ._ticket_dispatches import _dispatches
-    rows = _dispatches(opened['factory_run'], opened['run'], opened['ticket']) if opened['factory_run'] else []
+    rows = _dispatches(opened['factory_run'], opened['run'], opened['ticket'])
     return next((row[2]['intake'] for row in sorted(rows, key=lambda row: row[0]) if row[2].get('intake')), None)
 
 
@@ -135,6 +140,7 @@ def create(args):
         brief_fields, body = read_brief(brief)
         frozen = validate_history(brief_fields)
         check_brief_record(brief_fields, str(record))
+        require_pinned_intake(brief_fields, 'open a round')
         from .artifact import owner_reports, require_linked_report
         require_linked_report(brief.parent, brief_fields)
         from ..delivery.ticket import require_no_handoff
@@ -177,7 +183,7 @@ def create(args):
             from . import decision
             bound, decisions = decision.bound_digests(inputs), decision.view(opened, brief_fields)
             if args.gate != 'inputs':
-                require_reviewed_intake(args.gate, args.scope, active, started_intake(opened), decision.bound_digests(inputs, 'requirements'))
+                require_reviewed_intake(args.gate, args.scope, active, started_intake(opened, brief_fields), decision.bound_digests(inputs, 'requirements'))
             if decisions:
                 require_reviewed_decisions(decisions, bound)
                 decision.require_complete(opened, decisions)

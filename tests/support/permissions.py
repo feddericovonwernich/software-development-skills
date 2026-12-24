@@ -60,6 +60,28 @@ class PermissionsFixture(StructuredHerdr, unittest.TestCase):
         self.reply(request['form'])
         return self.apply(request)
 
+    def ask_to_confirm(self, *intakes, **kwargs):
+        """The request for the owner to confirm these intakes, or those that waiting tickets come from."""
+        return self.cli('intake', 'confirm-request', 'demo', *(intakes or ('--ready',)), **kwargs)
+
+    def answer(self, asks, *, approved=True):
+        """The owner answers each native ask of a request to confirm, in order."""
+        for ask in asks:
+            self.calls += 1
+            transcripts.write(self.session, [transcripts.omp_ask(ask['html'], f'call-{self.calls}'), transcripts.omp_answer(
+                'intake_confirmation', 'Confirm this scope', approved=approved, call=f'call-{self.calls}')])
+
+    def confirm_apply(self, request, **kwargs):
+        return self.cli('intake', 'confirm-apply', 'demo', '--request', request['request'], **kwargs)
+
+    def confirm(self, *intakes):
+        request = self.ask_to_confirm(*(intakes or ('DEM-R-001',)))
+        self.answer(request['asks'])
+        return self.confirm_apply(request)
+
+    def withdraw_intake(self, intake='DEM-R-001'):
+        return self.cli('intake', 'withdraw', 'demo', intake, '--reason', 'The owner said so')
+
     def withdraw(self, *names, ticket=None):
         return self.cli('permission', 'withdraw', 'demo', *names, '--reason', 'The owner said so',
                         *(('--ticket', ticket) if ticket else ()))

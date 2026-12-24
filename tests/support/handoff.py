@@ -131,6 +131,10 @@ class HandoffFixture(unittest.TestCase):
         if not violation:
             return Path(created['round'])
 
+    def pinned_text(self):
+        """The confirmed intake of a delivery that is pinned to one: every review is given it (ADR-046)."""
+        pinned = metadata(self.delivery / 'ticket-run.md').get('intake') or {}
+        return [{'path': pinned['text'], 'sha256': pinned['sha256']}] if pinned.get('state') == 'pinned' else []
 
     def design_inputs(self, producer, evidence):
         source = self.root / 'design.md'
@@ -138,7 +142,7 @@ class HandoffFixture(unittest.TestCase):
         dest = (producer.parent / 'evidence/design.md').relative_to(self.delivery)
         self.factory('evidence', 'capture', self.record, source, dest)
         item = {k: evidence[k] for k in ('path', 'sha256')}
-        return {'requirements': [item], 'artifact': [{'path': str(dest), 'sha256': digest(source)}],
+        return {'requirements': [item, *self.pinned_text()], 'artifact': [{'path': str(dest), 'sha256': digest(source)}],
                 'technical_artifact': str(dest), 'evidence': [item]}
 
     def review_round(self, gate='final', mode='light', scope='ticket', *, fixer=False, plan=False):

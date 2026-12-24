@@ -325,6 +325,9 @@ class Delivery:
         self.requirements = [self.work('evidence', 'capture', self.record, source,
                                        (Path(ledger).parent / 'evidence' / name).relative_to(self.root))['path']
                              for source, name in ((self.scope, 'requirements.md'), (intake, 'intake.md'))]
+        pinned = delivery.note(self.root / 'ticket-run.md').get('intake')  # A build from before ADR-046 pins none.
+        if pinned:
+            self.requirements[1] = pinned['text']
 
         def write(directory):
             design = directory / 'design.md'

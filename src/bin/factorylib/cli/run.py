@@ -120,12 +120,15 @@ def init(args):
     planning = planning_requirements(data)
     opened = _access(data, planning, str(latest) if history else None)
     body = _brief_body(data, planning, history)
-    publish(Path(data['ticket_run']), render({'run': data['run'], 'ticket': data['ticket'],
-                                              'record': data['record'], 'owner': history[0]['owner'] if history else args.owner,
-                                              'ownership': history,
-                                              'planning': planning,
-                                              'routes': [], 'renewals': [], 'rounds': [], 'reports': []}, body))
-    return opened
+    from ._intake_pin import named_intake, settled
+    with settled(data, planning, named_intake(history[0]['dispatch']) if history else None) as (intake, confirmation):
+        publish(Path(data['ticket_run']), render({'run': data['run'], 'ticket': data['ticket'],
+                                                  'record': data['record'], 'owner': history[0]['owner'] if history else args.owner,
+                                                  'ownership': history,
+                                                  'planning': planning,
+                                                  **({'intake': intake} if intake else {}),
+                                                  'routes': [], 'renewals': [], 'rounds': [], 'reports': []}, body))
+    return {**opened, **({'intake': {**intake, 'confirmation': confirmation}} if intake else {})}
 
 
 def handover(args):
@@ -405,6 +408,8 @@ def register(parser):
     action.add_argument('--record')
     action.add_argument('--owner', default='orchestrator')
     action.set_defaults(handler=init)
+    from ._intake_pin import register as register_pin
+    register_pin(actions)
     action = actions.add_parser('brief')
     action.add_argument('record')
     action.add_argument('--body', required=True)

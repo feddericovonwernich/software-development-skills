@@ -111,6 +111,22 @@ def check_session_header(header, planning, kind, name):
         raise Failure('reset_held', 'Owner session identity changed')
 
 
+def require_same_choices(entries, question):
+    """Refuse an ask of this question whose choices, as the owner saw them, are not the ones the factory returned.
+
+    entries are those of `owner_approval`, from a harness whose adapter reports each native ask's one question as `asked`.
+    """
+    def choices(asked):
+        options = asked.get('options')
+        return asked.get('multiSelect') in (None, False), [
+            (option.get('label'), option.get('description')) if isinstance(option, dict) else None
+            for option in (options if isinstance(options, list) else [])]
+    for _, entry in entries:
+        for asked in (entry or {}).get('asked', ()):
+            if asked.get('question') == question['question'] and choices(asked) != choices(question):
+                raise Failure('reset_held', 'The choices shown to the owner are not the returned ones; make a new request and ask it as returned')
+
+
 def owner_approval(entries, form, *, field, label, session):
     """The owner's affirmative answer to this exact native ask form, or why there is none.
 

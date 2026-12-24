@@ -7,7 +7,7 @@ from ._claude import LANE_TOOLS as CLAUDE_LANE_TOOLS, SOCKET_LIMIT as CLAUDE_SOC
 from ._effects import (
     commit_file, edit_pull_request, export_commit, fetch_branch, fetch_pull, merge_pull_request, open_pull_request, push_commit,
 )
-from ._git import blob, changed, command, commit_changes, git, paths, pull_request, repository, revision, tree
+from ._git import blob, changed, command, commit_changes, git, paths, pull_request, repository, revision, tree, versions
 from ._github import (
     commit_checks, default_merge_method, github_repository, origin, pull_commits, pull_facts, pulls_of, remote_default, remote_tip,
 )

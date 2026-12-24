@@ -30,7 +30,7 @@ class ClosureReviews(HandoffFixture):
     def bind(self, name, revision, log):
         evidence = self.retain(name + '.log', log)
         inputs = {'revision': revision, 'baseline_revision': self.base,
-                  'requirements': [self.requirements],
+                  'requirements': [self.requirements, *self.pinned_text()],
                   'artifact': [self.artifacts[revision]], 'evidence': [evidence]}
         return inputs, evidence
 
@@ -203,6 +203,6 @@ class ClosureReviews(HandoffFixture):
         files = {'summary': implementation or self.artifacts[self.head], 'test_summary.py': test}
         for name, entry in files.items():
             (self.root / name).write_bytes((self.delivery / entry['path']).read_bytes())
-        return dict(requirements=[self.requirements], artifact=list(files.values()), evidence=[evidence],
+        return dict(requirements=[self.requirements, *self.pinned_text()], artifact=list(files.values()), evidence=[evidence],
                     baseline_revision=self.base, technical_artifact=test['path'],
                     snapshot={k: dict(mode='100644', artifact=v['path']) for k, v in files.items()}), evidence

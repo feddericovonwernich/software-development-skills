@@ -1,18 +1,21 @@
 """Push a ticket's branch, open its pull request and merge it, as far as the owner's permissions go (ADR-045)."""
+from contextlib import contextmanager
+import hashlib
 import os
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import _baseline, _merge, _outgoing, _permissions, execution
+from . import _baseline, _confirmations, _merge, _outgoing, _permissions, execution
 from .. import runtime
 from .._layout import layout
 from ..core import Failure, result
 from ..delivery.assignment import FACTORY_ORCHESTRATOR
 from ..delivery.ticket import (
-    branch_name, decisions_text, in_force, matching_pull, problem, publication, pull_request_body, pull_request_title,
+    branch_name, brief_intake, decisions_text, in_force, matching_pull, problem, publication, pull_request_body, pull_request_title,
     read_brief, require_destination,
 )
-from ._candidate import candidate, differences, planning_exemption
+from ._candidate import candidate, differences, PlanningExemption
+from ._intake_pin import pinned_text
 from ._ticket_dispatches import _dispatches
 
 CORRECT = 'Correct the branch, or resolve what the problem names, and run this command again'
@@ -214,8 +217,18 @@ def merge(args):
         return _merge.refusal(found)
     from .schedule import require_owner
     require_owner(case.planning)
-    done = _merge.merge(case.root, where, pull, case.head, case.branch, case.base, permission['checks'],
-                        lambda: _fence(case, 'merge'))
+
+    @contextmanager
+    def fence():
+        with _fence(case, 'merge') as answer:
+            changed = _intake(case)
+            if changed:
+                raise Failure(changed[0]['code'], changed[0]['message'])
+            # The base's version of an intake this branch carries was judged at that tip.
+            if facts['carries_intake'] and runtime.remote_tip(case.root, case.base) != facts['base_tip']:
+                raise Failure('base_moved', f'{case.base} moved on while this ran, and this branch carries its intake; run this command again')
+            yield answer
+    done = _merge.merge(case.root, where, pull, case.head, case.branch, case.base, permission['checks'], fence)
     return result(dict(found, **done))
 
 
@@ -231,12 +244,14 @@ def _merge_problems(case, where, pull, permission, facts):
                                                           permission.get('checks', []))
             return found
         _merge.gather(problems, state)
-    tip = runtime.fetch_branch(case.root, case.base)
+    facts['base_tip'] = tip = runtime.fetch_branch(case.root, case.base)
+    exempt = PlanningExemption(case.opened, case.head, tip)
+    facts['carries_intake'] = exempt.intake in runtime.changed(case.root, tip, case.head)
     _merge.gather(problems, lambda: _outgoing.findings(_outgoing.outgoing(case.root, case.planning, tip, case.head),
                                                        str(case.root), case.branch))
     if accepted:
         _merge.gather(problems, lambda: differences(case.root, candidate(case.opened), case.head, tip,
-                                                    exempt=planning_exemption(case.opened, case.head))[0])
+                                                    exempt=exempt)[0])
     _merge.gather(problems, _intake, case)
     _merge.gather(problems, _dependencies, case, where)
     return problems
@@ -254,17 +269,42 @@ def _accepted(case):
 
 
 def _intake(case):
-    """The intake the ticket was built from is still the one in planning, and the owner's merges put it on the base."""
+    """The text the ticket was built from is the one the owner wants now."""
+    pin = brief_intake(read_brief(Path(case.opened['ticket_run']))[0])
+    slug = _permissions.project_of(case.opened)
+    if pin and pin['state'] != 'pinned':
+        return [problem('intake_pending', f"The delivery was never pinned to a confirmed text of the intake {pin['id']}")]
+    if pin:
+        intake = dict(id=pin['id'], text=pinned_text(case.opened, pin))
+    else:
+        intake, unknown = _started_from(case, slug)
+        if unknown:
+            return [problem('intake_unknown', unknown)]
+    found = _confirmations.answer(case.planning, slug, intake)
+    if found['answer'] == 'confirmed':
+        return []
+    if found['answer'] == 'unconfirmed' and not pin:  # From before ADR-046, and the owner was not asked here since.
+        if _permissions.on_planning_base(case.planning, intake):
+            return []
+        return [problem('intake_not_on_base', f"The intake {intake['id']} is not on the planning base with the text this ticket started "
+                                              'from; the owner first merges the pull request that carries it, which the coordinator opens '
+                                              'if there is none')]
+    return [problem('intake_changed', f"{found['reason']}, so the delivery does not cover what they want now")]
+
+
+def _started_from(case, slug):
+    """The intake version that every dispatch of an earlier release names, from Git, or why it is not known."""
     named = [row[2].get('intake') for row in case.dispatches]
-    if None in named or any(found != named[0] for found in named):
-        return [problem('intake_unknown', 'The dispatches do not name one intake text that the ticket was built from')]
-    now = _permissions.source_intake(case.planning, _permissions.project_of(case.opened), case.opened['ticket'])
-    if {key: now[key] for key in ('id', 'sha256')} != named[0]:
-        return [problem('intake_changed', f"The intake {now['id']} changed after this ticket started, so the delivery does not cover it")]
-    if not _permissions.on_planning_base(case.planning, now):
-        return [problem('intake_not_on_base', f"The intake {now['id']} is not on the planning base with this text; the owner first "
-                                              'merges the pull request that carries it, which the coordinator opens if there is none')]
-    return []
+    if None in named or 'sha256' not in named[0] or any(found != named[0] for found in named):
+        return None, 'The dispatches do not name one intake text that the ticket was built from'
+    now = _confirmations.source(case.planning, slug, case.opened['ticket'])
+    if now['id'] == named[0]['id']:
+        if now['sha256'] == named[0]['sha256']:
+            return now, None
+        for raw in runtime.versions(case.planning, now['path'].relative_to(case.planning).as_posix()):
+            if hashlib.sha256(raw).hexdigest() == named[0]['sha256']:
+                return _confirmations.seen(now['path'], raw), None
+    return None, f"Git does not hold the text of the intake {named[0]['id']} that this ticket started from"
 
 
 def _dependencies(case, where):
@@ -295,7 +335,7 @@ def _dependency(case, where, ticket):
     for pull in merged:
         runtime.fetch_pull(case.root, pull['number'], pull['head'])
         held, _ = differences(case.root, reviewed, pull['head'], pull['base_sha'],
-                              exempt=planning_exemption(other.opened, pull['head']))
+                              exempt=PlanningExemption(other.opened, pull['head'], pull['base_sha']))
         held = [item for item in held if item['code'] != 'owner_content']  # What the owner merged, they decided.
         if not held:
             return []

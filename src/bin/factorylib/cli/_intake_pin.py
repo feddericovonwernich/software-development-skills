@@ -1,0 +1,98 @@
+"""Pin the confirmed text of a delivery's intake in its brief: at `run init`, or once the owner confirms it (ADR-046)."""
+from contextlib import contextmanager
+import hashlib
+from pathlib import Path
+
+from . import _confirmations, _ledger, _permissions
+from .._layout import layout
+from .._records import publish
+from ..core import Failure
+from ..delivery.ticket import (
+    brief_intake, pending_intake, pinned_intake, read_brief, read_ticket_dispatch, require_no_handoff, require_pinnable,
+)
+
+
+@contextmanager
+def settled(opened, planning, named):
+    """What the brief says of the intake, while the confirmation behind it holds still: (its pin or None, Intake's answer).
+
+    named is the ID that the ticket's dispatch names, or None from a release that named none: the ticket's link then says it.
+    """
+    if not opened['factory_run'] or not planning and not named:
+        yield None, None
+        return
+    if not planning:
+        yield pending_intake(named), None
+        return
+    root, slug = opened['planning_root'], _permissions.project_of(opened)
+    with _ledger.held(root, slug, wait=_ledger.WAIT):
+        intake = _confirmations.source(root, slug, opened['ticket'])
+        found = _confirmations.answer(root, slug, intake)
+        if named and intake['id'] != named:
+            yield pending_intake(named), other_intake(named, intake['id'])
+        elif found['answer'] != 'confirmed':
+            yield pending_intake(intake['id']), found
+        else:
+            pin = pinned_intake(intake['id'], intake['text_sha256'])
+            _retain(Path(opened['delivery_root']) / pin['text'], intake['text'])
+            yield pin, found
+
+
+def other_intake(named, linked):
+    """The answer for a ticket that links to another intake than the one its start named."""
+    return dict(id=named, answer='changed', reason=f'The ticket now links to the intake {linked}, and its dispatch names {named}',
+                next=f'Put the link to {named} back; what comes from another intake is another ticket')
+
+
+def _retain(path, text):
+    try:
+        publish(path, text)
+    except FileExistsError:
+        if path.is_symlink() or not path.is_file() or path.read_bytes() != text.encode():
+            raise Failure('original_mismatch', f'{path} does not hold the confirmed text it is named after') from None
+
+
+def named_intake(dispatch):
+    """The ID of the intake that a ticket's dispatch names, or None."""
+    return (read_ticket_dispatch(Path(dispatch))[0].get('intake') or {}).get('id')
+
+
+def pinned_text(opened, pin):
+    """The text a brief pins, verified against its digest."""
+    path = Path(opened['delivery_root']) / pin['text']
+    if path.is_symlink() or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != pin['sha256']:
+        raise Failure('intake_missing', f'The delivery no longer holds the confirmed text it is pinned to: {path}')
+    return path.read_text(encoding='utf-8')
+
+
+def pin(args):
+    from .artifact import owner_reports
+    from .run import _brief_owner
+    from .round import locked, replace, validate_history
+    from .ticket import check_planning, planning_requirements
+    opened = layout('open', str(Path(args.record).absolute()), '--worktree', str(args.root))
+    path = Path(opened['ticket_run'])
+    with locked(Path(opened['record']).parent), locked(path.parent):
+        brief, body = read_brief(path)
+        validate_history(brief)
+        waiting = require_pinnable(brief_intake(brief), brief)
+        if waiting is None:
+            return dict(intake=brief['intake'])
+        _brief_owner(opened, brief)
+        require_no_handoff(*owner_reports(opened, brief), 'intake')
+        planning = planning_requirements(opened)  # No round rests on the earlier ones yet, and the correction can change them.
+        with settled(opened, planning, waiting) as (intake, found):
+            if intake['state'] != 'pinned':
+                raise Failure('confirmation_required', f"{found['reason']}. {found['next']}" if found else
+                              'The planning checkout has no note for this ticket', {'intake': found})
+            brief.update(planning=planning, intake=intake)
+            check_planning(opened, brief)
+            replace(path, brief, f"{body}\n\nThe intake {intake['id']} is pinned to {intake['text']}. Source: {planning['source']}. "
+                                 f"Replay owner: {planning['replay_owner'] or 'none'}.\n")
+        return dict(intake=intake)
+
+
+def register(actions):
+    action = actions.add_parser('pin-intake', help='pin the text of the intake once the owner confirmed it')
+    action.add_argument('record')
+    action.set_defaults(handler=pin)

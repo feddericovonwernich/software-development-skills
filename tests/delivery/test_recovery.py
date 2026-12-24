@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from support import journal
 from support import run_layout as layout
-from support.permission_ledger import record_grant
+from support.permission_ledger import record_confirmation, record_grant
 from support.handoff import metadata
 from support.vault import INTAKE, TICKET, ticket_project
 from support.cli import FACTORY
@@ -97,6 +97,8 @@ class RecoveryTest(unittest.TestCase):
         self.assertEqual(Path(saved['archive'], 'candidate/candidate.py').read_bytes(), self.candidate.read_bytes())
         with patch.dict(os.environ, SOFTWARE_FACTORY_RUN_ID='competing'):
             self.cli(*self.check, status=1, violation='ticket_not_eligible')
+        self.cli(*self.prepare, status=1, violation='confirmation_required')  # The owner adopted it, and still confirms its scope.
+        record_confirmation(self.root, [self.ticket])
         prepared = self.save(self.prepared, *self.prepare)
         self.assertEqual(metadata(Path(prepared['dispatch']))['recovery'], adopted['digest'])
         self.cli(*self.pin)
@@ -169,6 +171,7 @@ class RecoveryTest(unittest.TestCase):
                 _restart.restart(SimpleNamespace(root=self.root, slug='demo', id=self.ticket, authorized_by='owner', reason='x',
                                                  writers_inactive=False, effects_cleared=False))
         started = self.cli(*restart)
+        record_confirmation(self.root, [self.ticket])
         prepared = self.save(self.prepared, *self.prepare)
         self.cli(*restart, status=1, violation='recovery_hold')
         fields = metadata(Path(prepared['dispatch']))

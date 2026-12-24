@@ -164,10 +164,16 @@ class PlanningContentTest(unittest.TestCase):
         self.assertFalse(project_versions_settled(None, PROJECT.encode()))
 
     def test_what_stays_the_owners(self):
-        plain = dict(path='p', kind='ticket', final=True, removed=False, settled=False, confirmed=False)
+        plain = dict(path='p', kind='ticket', final=True, removed=False, settled=False, intake=None)
         self.assertEqual(planning_problems([plain, dict(plain, kind='project', settled=True)]), [])
-        for change in (dict(kind=None), dict(removed=True), dict(kind='project'), dict(kind='intake', confirmed=True)):
+        for change in (dict(kind=None), dict(removed=True), dict(kind='project'), dict(kind='intake', intake='unreadable')):
             self.assertEqual([item['code'] for item in planning_problems([dict(plain, **change)] * 2)], ['owner_content'])
+        for answer, codes in (('confirmed', []), ('changed', ['intake_unconfirmed']), ('withdrawn', ['intake_unconfirmed']),
+                              ('unconfirmed', ['intake_unconfirmed'])):
+            asked = dict(id='A', answer=answer, reason='Why')
+            found = planning_problems([dict(plain, kind='intake', intake=asked)])
+            self.assertEqual([item['code'] for item in found], codes)
+            self.assertEqual([item['intake'] for item in found], ['A'] * len(codes))
         self.assertEqual(planning_problems([dict(plain, removed=True, final=False)]), [])  # Added and removed by the branch itself.
 
 

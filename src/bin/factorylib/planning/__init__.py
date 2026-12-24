@@ -28,7 +28,11 @@ from .model import (
     permission_record_project, permission_state, planning_kind, planning_problems, record_standing, record_write, require_fresh_request, start_answer, withdrawal_event,
     without_ticket_grant,
 )
+from .model import (
+    CONFIRM, CONFIRM_FIELD, confirmation_answer, confirmation_asks, confirmation_event, fitting, form_text, how_to_confirm, last_confirmed,
+    require_same_scope, scope_violations, text_digest, unconfirmation_event,
+)
 from .records import (
-    confirmed_intake, parse_metadata, parse_permission_event, parse_permission_request, parse_unique_metadata, permissions_record,
+    confirmed_intake, intake_text, parse_confirmation_event, parse_confirmation_request, parse_metadata, parse_permission_event, parse_permission_request, parse_unique_metadata, permissions_record,
     permissions_view, project_versions_settled, read_note, read_policies,
 )

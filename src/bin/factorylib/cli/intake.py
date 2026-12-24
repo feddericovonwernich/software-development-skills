@@ -1,4 +1,4 @@
-"""Read-only validation of request intake notes."""
+"""Request intake notes: finding and validating them."""
 
 from ..core import Failure, component, result
 from ..planning import (
@@ -58,7 +58,10 @@ def validate(args):
     folder = project_dir(args.root, args.slug)
     identifier = component(args.id)
     path, meta, body, violations = validate_note(folder, identifier)
-    return result({'id': identifier, 'path': str(path)}, judgment_required=('Assess whether user evidence confirms the interpreted scope, requirements, decomposition and demo boundaries.',), violations=violations)
+    from . import _confirmations
+    # What delivery asks on top of a valid note: whether the owner confirmed exactly this text (ADR-046).
+    confirmation = _confirmations.answer(args.root, args.slug, _confirmations.seen(path, path.read_bytes()))
+    return result({'id': identifier, 'path': str(path), 'confirmation': confirmation}, judgment_required=('Assess whether user evidence confirms the interpreted scope, requirements, decomposition and demo boundaries.',), violations=violations)
 
 
 def register(parser):
@@ -69,3 +72,5 @@ def register(parser):
     action.add_argument('slug')
     action.add_argument('id')
     action.set_defaults(handler=validate)
+    from ._confirm import register as register_confirm
+    register_confirm(actions)

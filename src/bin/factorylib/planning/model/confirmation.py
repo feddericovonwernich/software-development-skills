@@ -1,0 +1,218 @@
+"""Intake confirmation: which text of an intake its owner confirms, and whether they confirmed it (ADR-046). Pure.
+
+The ledger's last event of an intake decides. Whoever asks gives the note's text as `confirmed_text` derives it, and composes
+the answer unchanged with facts of its own.
+"""
+import difflib
+import hashlib
+from html import escape
+import json
+import re
+
+from ...core import Failure
+from .identity import planning_id
+from .intake import DEMO_SECTION, REPLAY_OWNER
+
+CONFIRM_FIELD = 'intake_confirmation'
+CONFIRM = 'Confirm this scope'
+QUESTION = 'Is this what you want built?'
+LEFT_OUT = ('Not part of what you confirm, because the factory keeps it: status, IDs and links, where the request came from, how it '
+            'was confirmed, the ticket that replays the demo and the breakdown into tickets.')
+
+# What the factory itself keeps in an intake. Everything else counts, a section nobody thought of included.
+_KEYS = ('entity', 'version', 'status', 'tags', 'projectKey', 'created', 'updated', 'source', 'factoryBuild', 'factorySourceRevision')
+_READINESS = 'Readiness for Decomposition'
+_FIELDS = {  # Each one-line field: the section it belongs to, None for the top of the note, and the values the vault gives it.
+    'Request Intake ID': (None, planning_id(code='R') + '|<full project R ID assigned when filed; Unallocated only for an unfiled '
+                                                        'draft>|Unallocated|'),
+    'Project Note': (None, r'\[\[(?:tickets-system/[\w.-]+/project|\.\.\.)\]\]|'),
+    'Interpretation status': (_READINESS, r'Unconfirmed|Confirmed|Unconfirmed \| Confirmed|'),
+    'Decomposition decision': (_READINESS, r'Not Ready|Ready|Not Ready \| Ready|'),
+    'Confirmation method': (_READINESS, '.*'),
+    REPLAY_OWNER: (DEMO_SECTION, '.*'),
+}
+_LISTS = {  # Each list: its label, and the same with what the template adds to it.
+    label: name for name, added in (
+        ('Related Notes', ' (optional)'), ('Conversation Context', ''),
+        ('Confirmation Evidence', ' (required when Interpretation status is `Confirmed`)'), ('Decomposition Proposal', ''),
+        ('Traceability Plan', ''), ('Definition of Ready Checklist', '')) for label in (name, name + added)}
+_IN_LIST = re.compile(r'$|[ \t]|[-*+](?: |$)|\d+[.)](?: |$)')
+
+
+def _label(line):
+    """The section a line starts, or None: a heading, or a line of its own that ends in a colon."""
+    found = re.fullmatch(r'(#{1,6} +)?([^\s#-].*?)(:?)', line)
+    return found[2] if found and (found[1] or found[3] and line[0].isalpha()) else None
+
+
+def _counted(body):
+    """The lines of a body that count: all but the factory's own, each left out only where and as the template writes it."""
+    place, seen, inside, kept = None, set(), False, []
+    for line in body.replace('\r\n', '\n').replace('\r', '\n').split('\n'):
+        line = line.rstrip()
+        if inside and _IN_LIST.match(line):
+            continue
+        label, inside = _label(line), False
+        bare = re.sub(r'^\s*(?:#{1,6} +|- +)?', '', line)
+        named = _LISTS.get(label) or next((name for name in (*_FIELDS, *_LISTS.values()) if bare.startswith(name + ':')), None)
+        first = named not in seen
+        seen.add(named)
+        if label is not None and not line.startswith('# '):  # The note's title is no section.
+            place = label
+        if first and label in _LISTS:
+            inside = True
+            line = ''
+        elif first and named in _FIELDS:
+            where, values = _FIELDS[named]
+            found = re.fullmatch(r'(?:- )?' + re.escape(named) + r':[ \t]*(.*)', line)
+            if found and re.fullmatch(values, found[1]) and (place == where or found[1] == '' and place == named):
+                line = ''
+        kept.append(line)
+    return kept
+
+
+def confirmed_text(metadata, comments, body):
+    """The text of an intake that its owner confirms. metadata and comments are those of its frontmatter."""
+    extra = [f'{key}: {json.dumps(value, ensure_ascii=False, default=str)}' for key, value in metadata.items() if key not in _KEYS]
+    lines = [*extra, *(comment.strip() for comment in comments), '', *_counted(body)]
+    return re.sub(r'\n{3,}', '\n\n', '\n'.join(lines)).strip('\n') + '\n'
+
+
+def text_digest(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+# The ledger
+
+def check_confirmation_event(event, sequence):
+    """Refuse an event that is not the next complete one of its ledger."""
+    try:
+        valid = event['schema'] == 1 and event['sequence'] == sequence
+        if event['kind'] == 'confirmation':
+            valid = valid and event['intakes'] and event['request'] and event['approvals'] and all(
+                row['id'] and row['text'] and isinstance(row['title'], str) for row in event['intakes'])
+        else:
+            valid = valid and event['kind'] == 'withdrawal' and event['id'] and event['reason']
+    except (KeyError, TypeError):
+        valid = False
+    if not valid:
+        raise Failure('invalid_confirmations', 'The ledger of confirmed intakes is damaged; none counts as confirmed until it is reconciled')
+    return event
+
+
+def confirmation_event(request, sequence, key, approvals):
+    return dict(schema=1, sequence=sequence, kind='confirmation', request=key, run=request['run'], intakes=request['intakes'],
+                approvals=approvals)
+
+
+def unconfirmation_event(sequence, identifier, reason):
+    if not reason.strip():
+        raise Failure('invalid_reason', 'Say why the confirmation is withdrawn')
+    return dict(schema=1, sequence=sequence, kind='withdrawal', id=identifier, reason=reason.strip())
+
+
+def last_confirmed(events, identifier):
+    """The text of this intake that was confirmed last, also when it was withdrawn since, or None."""
+    return next((row['text'] for event in reversed(events) if event['kind'] == 'confirmation'
+                 for row in event['intakes'] if row['id'] == identifier), None)
+
+
+def how_to_confirm(slug, identifiers):
+    """Who asks the owner to confirm these intakes, and how: one request for all of them."""
+    return (f"The coordinator asks the owner with `factory intake confirm-request {slug} {' '.join(identifiers)}`, which shows the text in "
+            'the planning checkout; a ticket owner asks the coordinator with `question create`')
+
+
+def confirmation_answer(events, slug, identifier, text):
+    """Whether the owner has confirmed exactly this text: confirmed, changed, withdrawn or unconfirmed, and what to do."""
+    last = next((event for event in reversed(events) if event.get('id') == identifier
+                 or any(row['id'] == identifier for row in event.get('intakes', ()))), None)
+    if last is None:
+        answer, reason = 'unconfirmed', f'The owner has not confirmed the intake {identifier} here'
+    elif last['kind'] == 'withdrawal':
+        answer, reason = 'withdrawn', f"The owner withdrew the intake {identifier}: {last['reason']}"
+    elif last_confirmed(events, identifier) == text:
+        answer, reason = 'confirmed', f'The owner confirmed this text of the intake {identifier}'
+    else:
+        answer, reason = 'changed', f'The intake {identifier} is not the text that the owner confirmed'
+    following = '' if answer == 'confirmed' else how_to_confirm(slug, [identifier])
+    return dict(id=identifier, answer=answer, sha256=text_digest(text), reason=reason, next=following)
+
+
+# Requests and their form
+
+def fitting(intakes, limit):
+    """The intakes one request shows, in order, and the IDs left for the next one. The first always goes."""
+    size, shown = 0, []
+    for row in intakes:
+        size += len(row['text'])
+        if shown and size > limit:
+            break
+        shown.append(row)
+    return shown, [row['id'] for row in intakes[len(shown):]]
+
+
+def form_text(events, intakes):
+    """What the owner reads: each intake whole, after the lines that changed since the text they confirmed last."""
+    parts = []
+    for row in intakes:
+        before = last_confirmed(events, row['id'])
+        parts.append(f"{row['id']}: {row['title']}")
+        if before is not None and before != row['text']:
+            changes = [('Removed: ' if line[0] == '-' else 'Added: ') + line[2:].strip()
+                       for line in difflib.ndiff(before.split('\n'), row['text'].split('\n')) if line[:2] in ('- ', '+ ') and line[2:].strip()]
+            parts.append('\n'.join(['Changed since the text you confirmed before:', *changes, '', 'The whole text now:']))
+        parts.append(row['text'].strip('\n'))
+    return '\n\n'.join([*parts, LEFT_OUT])
+
+
+def _units(text):
+    return len(text.encode('utf-16-le')) // 2  # As a harness counts characters.
+
+
+CUT, RESUMED = ' [cut]', '[continued] '
+
+
+def paged(text, limit):
+    """The text in pages of at most so many characters, cut between lines, or inside a line that fits in none."""
+    pages, page = [], ''
+    pending = text.split('\n')
+    while pending:
+        line = pending.pop(0)
+        joined = f'{page}\n{line}' if page else line
+        if _units(joined) <= limit:
+            page = joined
+        elif page:
+            pages.append(page)
+            page = ''
+            pending.insert(0, line)
+        else:
+            room = (limit - len(CUT)) // 2 if _units(line) != len(line) else limit - len(CUT)
+            space = line.rfind(' ', len(RESUMED) + 1, room)
+            at = space if space > 0 else room
+            pages.append(line[:at] + CUT)
+            pending.insert(0, RESUMED + line[at:].lstrip(' '))
+    return [*pages, page] if page else pages
+
+
+def confirmation_asks(text, slug, key, *, plain, limit):
+    """The native asks that show the text, in order: plain text for Claude Code, a form for OMP. No two are equal."""
+    def shown(part, number, total):
+        head = f'Intake request {key}', f'{slug} / the scope you confirm, page {number} of {total}'
+        if plain:
+            return dict(questions=[dict(question='\n\n'.join(['\n'.join(head), part, QUESTION]), header='Intake', multiSelect=False, options=[
+                dict(label='Not yet', description='Nothing is confirmed'),
+                dict(label=CONFIRM, description='The factory builds this text, once every page is confirmed')])])
+        return dict(html=f'<form><p>{head[0]}</p><p>{head[1]}</p><pre>{escape(part, quote=False)}</pre><fieldset><legend>{QUESTION}</legend>'
+                         f'<label><input type="radio" name="{CONFIRM_FIELD}" value="deny" checked>Not yet</label>'
+                         f'<label><input type="radio" name="{CONFIRM_FIELD}" value="approve">{CONFIRM}</label></fieldset></form>')
+    room = limit - _units(shown('', 999, 999)['questions'][0]['question']) if plain else limit
+    parts = paged(text, room)
+    return [shown(part, number, len(parts)) for number, part in enumerate(parts, 1)]
+
+
+def require_same_scope(request, observed):
+    """Refuse a request whose ledger, coordinator or intakes changed since the owner saw its pages."""
+    changed = [key for key, value in observed.items() if request.get(key) != value]
+    if changed:
+        raise Failure('confirmation_stale', f"The {', '.join(changed)} changed since this request was made; make a new one")

@@ -115,7 +115,8 @@ def linked_handoff(reports, identity):
 
 
 AFTER_HANDOFF = {'In Progress': 'moves its ticket to In Progress', 'report': 'publishes another report revision',
-                 'round': 'registers another round'}
+                 'round': 'registers another round', 'decision': 'records or withdraws a decision',
+                 'intake': 'pins its intake'}
 
 
 def require_no_handoff(reports, identity, action):

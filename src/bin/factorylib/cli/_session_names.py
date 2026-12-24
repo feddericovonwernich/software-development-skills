@@ -157,6 +157,13 @@ def published_ticket(path):
     return names if all(names.values()) else None
 
 
+def published_intake(path):
+    """The intake as an interrupted `prepare-ticket` published it at path, perhaps from before ADR-046, or None."""
+    if path.is_symlink() or not path.is_file():
+        return None
+    return read_ticket_dispatch(path)[0].get('intake')
+
+
 def names_dependencies(path):
     """Whether the dispatch at path names what its ticket waits on: every one but those an earlier release published."""
     return path.is_symlink() or not path.is_file() or 'dependencies' in read_ticket_dispatch(path)[0]

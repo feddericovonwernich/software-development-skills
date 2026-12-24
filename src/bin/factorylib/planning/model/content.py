@@ -84,12 +84,14 @@ def planning_problems(changes):
     """Why a planning pull request is the owner's to merge.
 
     changes lists each path that differs from the base (`final`) or that an outgoing commit touches: `path`, `kind`
-    (planning_kind's answer), `removed`, `confirmed` for an intake Confirmed before or after, in whatever folder, and `settled`, whether
-    `project.md` differs in the counters only. A note that the branch itself added and removed again is gone, not removed.
+    (planning_kind's answer), `removed`, `settled`, whether `project.md` differs in the counters only, and `intake`: for a note that
+    says it is a Confirmed intake at the head, in whatever folder, Intake's answer about its text there, or `unreadable`. Commits in
+    between are not asked about their intakes: the base keeps only the last text. A note that the branch itself added and
+    removed again is gone, not removed.
     """
     found = {}
     for change in changes:
-        path = change['path']
+        path, code, following = change['path'], 'owner_content', {}
         if change['removed'] and change['final']:
             message = f'It removes or renames {path}, to which other notes may link'
         elif permission_record_project(path):
@@ -98,9 +100,12 @@ def planning_problems(changes):
             message = f'{path} is not planning content of this project'
         elif change['kind'] == 'project' and not change['settled']:
             message = f'{path} changes more than the counters'
-        elif change['confirmed']:
-            message = f'{path} is a Confirmed intake'
+        elif change['intake'] == 'unreadable':
+            message = f'{path} is an intake that cannot be read'
+        elif change['intake'] and change['intake']['answer'] != 'confirmed':
+            code, message = 'intake_unconfirmed', change['intake']['reason']
+            following = dict(intake=change['intake']['id'])
         else:
             continue
-        found.setdefault(path, dict(code='owner_content', path=path, message=message))
+        found.setdefault(path, dict(code=code, path=path, message=message, **following))
     return list(found.values())
