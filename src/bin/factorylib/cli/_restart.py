@@ -73,10 +73,18 @@ def _append(base, state, ticket, kind, **fields):
     return dict(next_restart_state(state, parse_recovery_event(raw), digest), sequence=number)
 
 
-def require_recording(factory_run):
-    """Refuse a coordinator journal of an older release: it records no reservation or claim, so nothing could say later that this started."""
-    if legacy_journal(Path(factory_run).read_bytes()):
+def require_recording(factory_run, run):
+    """Refuse a run whose coordinator journal cannot take this ticket's launch, before the ticket is bound to that run.
+
+    One of an older release records no reservation or claim, so nothing could say later that the delivery started.
+    """
+    from .journal import _open
+    path = Path(factory_run)
+    if not os.path.lexists(path):
+        raise Failure('invalid_journal', 'This run has no coordinator journal yet. Use `factory journal init` first, then repeat')
+    if path.is_file() and legacy_journal(path.read_bytes()):
         raise Failure('recovery_hold', 'The journal of this run is from an older release and records no launch. Start this ticket over from a new run')
+    _open(path, dict(run=run))
 
 
 @contextmanager
@@ -211,7 +219,7 @@ def restart(args):
     if path.absolute() != path.resolve():
         raise Failure('unsafe_path', 'Ticket path must not contain symlinks')
     with schedule._ownership(args.root) as (owner, _, _):
-        require_recording(owner['factory_run'])
+        require_recording(owner['factory_run'], owner['run'])
         branch, base = recovery.planning_branch(args.root), _durable.store(args.root)
         with locked(base), locked(folder):
             state = standing(args.root, args.id)

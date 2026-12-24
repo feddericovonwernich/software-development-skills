@@ -114,7 +114,7 @@ def prepare_ticket(args):
     started, doubts = _baseline.first_attempt(args, fields, Path(paths['dispatch']), recovery, restarted)
     fields.update(started)
     if 'restart' in started:
-        _restart.require_recording(factory_run)
+        _restart.require_recording(factory_run, run)
     if not recovery:
         _permissions.require(_permissions.answer(args.root, args.slug, 'next-ticket', ticket=args.ticket, run=run))
     else:

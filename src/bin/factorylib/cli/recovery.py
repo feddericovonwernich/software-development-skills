@@ -113,15 +113,20 @@ def check_start(root, ticket, run, worktree, index):
     restarted = _restart.current(root, ticket)
     if state or restarted:
         from .._layout import layout
+        from ..runtime import revision
         path = Path(layout('factory', run, ticket, index)['dispatch'])
         if restarted:
-            _restart.require_recording(index)
+            _restart.require_recording(index, run)
             if not os.path.lexists(f'{path}.launch.json'):  # Only the reservation asks for the permission and the new branch.
                 raise Failure('recovery_hold', 'A restarted ticket starts from the launch that its coordinator reserved; reserve it first')
         fields, _ = read_ticket_dispatch(path)
         if state:
             require_initial_successor(fields, run, ticket)
         check_dispatch(root, fields, launch=True, worktree=worktree)
+        head = revision(worktree, 'HEAD')
+        if fields.get('base_revision', head) != head:
+            raise Failure('dispatch_identity', f"This delivery must start from {fields['base_revision'][:12]}, and its checkout is at {head[:12]}. "
+                                               'Do not move it; ask who made it')
     return state
 
 
@@ -234,7 +239,7 @@ def _apply(args, directory, state, brief):
                     raise Failure('launch_conflict', 'No recovery decision may override a reserved launch')
                 # Otherwise the ticket would have a successor here that its restart does not let start.
                 if restarted := _restart.standing(args.root, args.ticket):
-                    _restart.require_recording(brief)
+                    _restart.require_recording(brief, run)
                     require_restart_history(restarted)
                 fields['planning'] = _planning_pin(args.root, args.ticket)
     if retry:

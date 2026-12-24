@@ -63,8 +63,14 @@ class RestartUseTest(RestartFixture):
         self.git('worktree', 'add', '-qb', 'by-hand', delivery, 'main')
         self.leave(('old-work', 'b' * 40))
         managed, legacy = self.factory.read_bytes(), b'# Factory run\nLayout: round-first-v1\n'
-        self.factory.write_bytes(legacy)
-        self.restart(status=1, violation='recovery_hold')
+        for unusable, violation in ((legacy, 'recovery_hold'), (b'', None), (managed[:len(managed) // 2], None),
+                                    (managed.replace(self.run_id.encode(), b'f' * 32), 'invalid_journal')):
+            self.factory.write_bytes(unusable)
+            with self.subTest(unusable=unusable[:20]):
+                self.restart(status=1, violation=violation)
+        self.factory.unlink()
+        self.restart(status=1, violation='invalid_journal')
+        self.assertEqual(_restart.current(self.root, self.ticket)['kind'], 'left')  # Nothing was decided.
         self.factory.write_bytes(managed)
         self.restart()
         self.factory.write_bytes(legacy)
@@ -77,6 +83,9 @@ class RestartUseTest(RestartFixture):
             recovery.check_start(*start)
         self.reserve(prepared)
         self.assertIsNone(recovery.check_start(*start))
+        self.git('-C', delivery, 'commit', '-q', '--allow-empty', '-m', 'Not where it was to start')
+        with self.assertRaisesRegex(Failure, 'must start from'):
+            recovery.check_start(*start)
         self.factory.write_bytes(legacy)
         with patch.object(self, 'root', delivery):
             self.cli('run', 'init', self.run_id, self.ticket, '--factory-run', self.factory, '--owner', 'owner',

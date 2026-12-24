@@ -44,7 +44,7 @@ A ticket whose earlier delivery is over, and whose note is not `Ready` or is hel
 | It was left behind where this project was brought from (`recovery status TICKET` shows `restart` as `left`), or nothing of it is here | `--writers-inactive --effects-cleared`: the owner states both for the other place, which the command cannot see |
 | Anything else | It refuses and names what is here. Its planning checkout still exists, so resume that run or ask the owner |
 
-As the scheduling owner, on the planning branch, with the note committed as it is, in a run whose coordinator journal is of this release (an older one is refused: start a new run):
+As the scheduling owner, on the planning branch, with the note committed as it is, in a run that has its coordinator journal (`factory journal init`) of this release (an older one is refused: start a new run):
 
 ```sh
 factory ticket restart SLUG TICKET --authorized-by OWNER --reason TEXT --writers-inactive --effects-cleared

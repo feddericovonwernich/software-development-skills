@@ -25,6 +25,7 @@ class StartsOver:
         self.drop_delivery()
         self.leave(('old-work', 'b' * 40))
         self.restart()
+        self.git('branch', '-qf', 'main', 'HEAD')  # Its planning is on the base, so the new delivery starts with it.
         prepared = self.save(self.prepared, *self.first_dispatch())
         self.orchestrator = prepared['orchestrator']
         self.git('worktree', 'add', '-qb', 'delivery', self.worktree, prepared['base_revision'])
