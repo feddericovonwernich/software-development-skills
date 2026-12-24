@@ -42,15 +42,17 @@ The shipped model map runs the coordinator on OMP; an installation can put that 
 
 | Left out | Where | Why |
 |---|---|---|
-| `entity`, `version`, `status`, `tags`, `projectKey`, `created`, `updated`, `source` | frontmatter | the factory's status, identity and provenance |
-| `Request Intake ID`, `Project Note`, `Interpretation status`, `Decomposition decision` | one line each, and only when the value has the form the vault gives it: an ID, one link, or one of the two states | identity, links, status |
-| `Confirmation method`, `Replay owner (…)` | one line each | provenance; the link to a ticket that exists only later |
+| `entity`, `version`, `status`, `tags`, `projectKey`, `created`, `updated`, `source`, `factoryBuild`, `factorySourceRevision` | frontmatter | the factory's status, identity and provenance |
+| `Request Intake ID`, `Project Note`, `Interpretation status`, `Decomposition decision` | one line each, and only with a value the vault gives it: an ID, one link, one of the two states, or the template's own placeholder | identity, links, status |
+| `Confirmation method`; `Replay owner (…)` inside the demo contract | one line each | provenance; the link to a ticket that exists only later |
 | `Related Notes`, `Conversation Context`, `Confirmation Evidence`, `Decomposition Proposal`, `Traceability Plan`, `Definition of Ready Checklist` | the label's line and the list under it | links, provenance, and the factory's own breakdown into tickets |
 
-- A list ends at the first line that is neither a list item nor indented. A paragraph written after one of these lists therefore counts.
+- **A label is left out only as the template writes it:** the exact label, with or without heading marks, with nothing after the colon where a list follows, and only the first time it appears. A second one, one with text after it, or one in another place counts.
+- A list ends at the first line that is neither blank, a list item nor indented. A paragraph written after one of these lists therefore counts.
+- **What the scope needs has to be in the text that counts.** The form is refused when a required field is empty there, so a scope line placed under `Confirmation Evidence` is reported and not silently lost.
 - Line endings, spaces at the end of a line and repeated blank lines do not count. Nothing else is normalised.
 - The conversation's quotes, constraints and non-goals, the assumptions, the open questions, the notes and the demo contract count.
-- **What is left out is scope for nobody.** The form says what it leaves out, and the reviewers of a ticket get the confirmed text instead of the note (below). So text hidden in the breakdown reaches neither the owner nor a reviewer as something the owner asked for.
+- **What is left out is scope for nobody.** The form says what it leaves out, and a ticket's delivery is pinned to the confirmed text, which is what its reviewers judge against (below). So text hidden in the breakdown reaches neither the owner nor a reviewer as something the owner asked for. A deferral belongs under `Scope excluded`, and the intake skill says so.
 
 ### Where a confirmation is kept
 
@@ -72,42 +74,53 @@ So going back to an older text does not bring its confirmation back. A damaged l
 
 ### How the owner confirms
 
-- **`intake confirm-request SLUG ID [ID ...]`** makes the form, and `--ready` makes it for every intake that a `Ready` ticket comes from and that has no confirmation in force. The note may still be a Draft: the form is how it becomes `Confirmed`. The command refuses a note that lacks what `intake validate` requires, apart from the confirmation itself, so the owner is not asked twice for a half-written scope.
-- **The form shows the whole text.** When another text of that intake is in force, it shows instead the lines that change, with their surroundings, and says that the rest is as they confirmed it. The digest always covers the whole text.
-- **It fits the coordinator's harness.** On OMP it is one form. On Claude Code it is plain text in pages of at most 1,900 characters, cut between lines; the command returns them in order with the two choices, and the coordinator asks them one by one. The confirmation exists only when every page was approved in that session, after the request was made. A page that is denied, missing, edited or asked twice confirms nothing.
+- **`intake confirm-request SLUG ID [ID ...]`** makes the form, and `--ready` makes it for every intake that a `Ready` ticket comes from and that has no confirmation in force. The note may still be a Draft: the form is how it becomes `Confirmed`. The command needs an allocated ID and a complete scope: the title, owner, problem, outcomes, scope included and excluded, conversation evidence, requirement atoms, and a demo contract without its replay owner. It does not ask for the breakdown, the traceability or the readiness decision, which come after the confirmation. `--ready` skips a note that lacks something and names it with what it lacks.
+- **The form always shows the whole text.** When another text of that intake was confirmed before, the lines that changed since come first.
+- **It fits the coordinator's harness.** On OMP it is one form. On Claude Code it is plain text in pages of at most 1,900 characters. A page is cut between lines, or at a space inside a line that does not fit, which both pages mark. Every page begins with the request's digest and its number, such as page 2 of 4, so no two are equal and none serves another request. The command returns the complete asks in order, choices and their descriptions included, and the coordinator makes them one by one.
+- **The confirmation exists only when every page was approved** in that session, after the request was made. A page that is denied, missing, edited or asked twice confirms nothing. On Claude Code the choices the owner saw, with their descriptions, must be exactly the ones the command returned: the adapter reports them, where today it reads only the question. On OMP they are part of the form.
 - **Several intakes share one request** while their text stays under 16,000 characters. The command names those it left for the next one. A single intake always fits.
-- **`intake confirm-apply SLUG --request SHA`** verifies the answers with the same `owner_approval` as every other form, in the scheduling owner's session, and appends the event. It refuses a request when the text of an intake or the ledger changed since. It returns the line for the note's `Confirmation Evidence`; the coordinator then sets the note to `Confirmed`, as today, which changes nothing that counts. `intake confirm-form` returns the same form again, so that the message-only customer channel admits it as it admits the permission form.
+- **`intake confirm-apply SLUG --request SHA`** verifies the answers with the same `owner_approval` as every other form, in the scheduling owner's session, and appends the event. It refuses a request when the text of an intake or the ledger changed since. A repeat after the event was written returns that event and changes nothing. It returns the line for the note's `Confirmation Evidence`; the coordinator then sets the note to `Confirmed`, as today, which changes nothing that counts. `intake confirm-form` returns the same form again, so that the message-only customer channel admits it as it admits the permission form.
 - **`intake withdraw SLUG ID --reason TEXT`** needs no form and counts at once. A mistake only causes a question.
 - **A standalone run** has no coordinator and no ledger to ask. Its user confirms in the conversation, as today.
+
+### What a ticket is built from
+
+**A factory delivery is pinned to a confirmed text when it is initialised.** `run init` already pins the ticket's requirements in the brief. For a factory's ticket it now also asks Intake about the source intake in the planning checkout. Only when the answer is `confirmed` does it write that text as a file of the delivery and name the intake, the file and its digest in the brief. That pin is the one record of what the ticket was built from:
+
+- **Every new delivery needs it,** whoever starts it: a first launch, a ticket started over, an orphan's successor, or `run init` by hand. A replacement of a delivery that already has a brief keeps its pin and asks nothing.
+- **The dispatch no longer names a digest,** only the intake's ID. An intake that the owner corrects between the preparation and the launch therefore strands nothing: the ticket starts from the text in force at that moment. The dispatch's own words may be older; the pinned text is what counts.
+- When the text is not confirmed, `run init` changes nothing and says what the coordinator has to do. The same command goes on afterwards.
 
 ### Who asks, and what for
 
 `intake validate` reports the answer for the note as it is, and no other command, skill or tool reads the ledger. The consumers compose that answer with facts they own:
 
-- **Starting a ticket.** `permission check next-ticket SLUG --ticket ID`, and so `prepare-ticket` and the first reservation, say `allowed` only when the permission allows it **and** the ticket's intake in the planning checkout is `confirmed`. Otherwise the answer is `ask`, and `next` names the intake and the command that makes its form. A ticket's own grant of `next-ticket` no longer names a digest: it says that the owner wants the ticket started, and the confirmation says from which text. This replaces ADR-045's rule about the planning base.
-- **The dispatch** names the intake and the digest of the confirmed text. The reservation refuses when that text is no longer the one in force. Every replacement carries it over.
+- **Starting a ticket.** `permission check next-ticket SLUG --ticket ID`, and so `prepare-ticket`, say `allowed` only when the permission allows it **and** the ticket's intake in the planning checkout is `confirmed`. Otherwise the answer is `ask`, and `next` names the intake and the command that makes its form. The first reservation asks again, so that no lane is launched in vain, and `run init` asks last. This replaces ADR-045's rule about the planning base.
+- **An orphan's successor** needs no permission to start, as today, because the owner decided to adopt it. Its intake must be confirmed like that of any other new delivery.
+- **A ticket's own grant** of `next-ticket` holds for the intake its form named, by ID. A grant from before this record also named a digest, and keeps to it. A grant holds only while everything it names is still so.
 - **Merging a planning pull request.** Every intake that the pull request adds or changes, and that says `Confirmed` at its head, must be `confirmed` as it stands there. Commits in between are not judged: the base keeps only the last one. An intake that goes back to Draft needs nothing, because no ticket starts from it. One that the pull request does not touch is not its concern. Removing a note stays the owner's.
-- **Merging a ticket's branch.** The text its dispatches name must be the one in force: when the owner has confirmed another one or withdrawn it since, the delivery does not cover what they want now, and they decide on GitHub. A branch may carry its own source intake, as the first commit of a single ticket in the same repository does: that note is exempt from the comparison with the reviewed content when it is `confirmed` as it stands at the head. Any other `Confirmed` intake on the branch follows the rule for planning pull requests.
-- **The reviewers of a ticket** compare its criteria with the confirmed text itself. `intake text RECORD --output FILE` writes the text that the ticket's dispatch names, and `round create` requires exactly that file among the requirements of the plan and final reviews, where it required the note. A criterion that asks for less than the text is a finding, as today; one that asks for something the text does not hold is now a finding too.
+- **Merging a ticket's branch.** The text its brief pins must be the one in force. When the owner has confirmed another one or withdrawn it since, the delivery does not cover what they want now, and they decide on GitHub.
+- **A ticket's branch that carries its own source intake,** as the first commit of a single ticket in the same repository does, may merge with it. That note is exempt from the comparison with the reviewed content when its text at the head is the pinned one and the base has not changed the note since the branch left it, which the command checks again just before the merge. Otherwise GitHub could join two versions into a third that nobody confirmed. Any other `Confirmed` intake on the branch must be `confirmed` as it stands at the head, on the same condition about the base, and be part of the reviewed change.
+- **The reviewers of a ticket** compare its criteria with the pinned text. `round create` requires that file among the requirements of the plan and final reviews, where it required the note. A criterion that asks for less than the text is a finding, as today; one that asks for something the text does not hold is now a finding too.
 
-Before each effect the command asks again and holds the project's lock while the effect happens, as ADR-045 does for permissions: the reservation, and both merges.
+Before each effect the command asks again and holds the project's lock while the effect happens, as ADR-045 does for permissions: the reservation, the pin, and both merges.
 
 ### Intakes confirmed before this
 
 They have no event, in AL and ACS as in any clone where the owner has not confirmed them, a container that a project was brought to included.
 
-- **Tickets already started go on without a question.** Their dispatches name no confirmed text. Their reviews, replacements, recovery and closure do not ask, and their merge keeps ADR-045's rule: the intake as the dispatch names it, unchanged and on the planning base. A ticket whose dispatch names no intake stays the owner's to merge, as today.
-- **A new ticket needs a confirmation.** The first refusal names `intake confirm-request SLUG --ready`: one request for all the intakes that waiting tickets come from. Starting a ticket over counts as new.
-- **A merge** that changes such an intake needs it too, also when only a link changed. The alternative, trusting the base's text, would need a second answer to the same question.
-- An orphan's successor does not ask, as today. When its intake has no confirmation in force, its dispatch names the note's digest, as before this record.
+- **Tickets already started go on without a question.** Their brief exists and pins no intake text. Their reviews, replacements and closure do not ask, and their review inputs stay what they were.
+- **Their merge** compares the text, not the bytes. The dispatch of such a ticket names the digest of the note; Git holds that version, because a launch requires the note to be committed, and `confirmed_text` derives its text.
+  - The owner has confirmed that text since: it merges.
+  - There is no event for the intake here: it merges when the planning base holds that same text, which is ADR-045's rule.
+  - The last event is another text or a withdrawal: the owner decides on GitHub.
+  - The dispatch names no intake, or Git does not hold the version: the owner decides, as today.
+- **A new delivery needs a confirmation.** The first refusal names `intake confirm-request SLUG --ready`: one request for all the intakes that waiting tickets come from. This includes a ticket that was prepared but has no brief when the factory is updated.
+- **A planning merge** that changes such an intake needs it too, also when only a link changed; `next` names the form, and that the owner can merge it on GitHub instead. The alternative, trusting the base's text, would need a second answer to the same question.
 
 ### The criteria remain the factory's
 
 The factory writes the acceptance criteria of a ticket from the intake, and the owner does not confirm them. This record does not change that limit. It gives the reviewers of the ticket the exact text the owner confirmed, and asks them to report what is missing from it and what is beyond it. It cannot tell whether they compared well.
-
-### The same limit on the permission form
-
-A permission request for several tickets can also pass 2,000 characters: one ticket with every permission takes 1,789 and the project's 1,787. On a Claude Code coordinator `permission request` therefore refuses a longer form and says to name fewer tickets, instead of returning one that the tool will not show.
 
 ## Options not taken
 
@@ -115,6 +128,9 @@ A permission request for several tickets can also pass 2,000 characters: one tic
 - **A short form with only the problem and the scope lines, and a digest of everything:** the requirement atoms are what gets built, and they would be confirmed unseen.
 - **A list of the sections that count:** a section with another name would be built without being shown.
 - **The digest of the whole file:** each new ticket and each status change would need a new confirmation. ADR-045 had to tell the coordinator to finish the breakdown before the first ticket; that rule goes away.
+- **Pinning the text in the dispatch:** a dispatch is an immutable original that the journal pins, so a corrected intake would strand every ticket prepared before the correction. It would also leave out a delivery that is initialised by hand.
+- **Letting an orphan's successor start from the note as it is:** a changed or withdrawn intake would be built through recovery.
+- **A form with only the changed lines:** shorter, but a line moved from the non-goals to the scope looks the same without its section.
 - **Counting the breakdown into tickets:** the factory writes it, and changes it when it adds or splits a ticket.
 - **Four questions in one Claude Code ask:** fewer calls, but `owner_approval` trusts one question with one answer, for every form of the factory. Pages asked one by one leave it as it is.
 - **Keeping the confirmation in the note or in a project file:** an edit or an old copy could bring it back. The permission record exists so that people can read what the factory may do; here the note already shows the text.
@@ -124,25 +140,27 @@ A permission request for several tickets can also pass 2,000 characters: one tic
 
 ## Decision ownership
 
-Question: has the owner confirmed exactly this text of this intake? Evidence: the ledger, and the note's bytes at the place the effect reads them (checkout, commit or dispatch). Policy owner: Intake (`planning/model/intake.py`).
+Question: has the owner confirmed exactly this text of this intake? Evidence: the ledger, and the note's bytes at the place the effect reads them (checkout or commit), or the text a brief pins. Policy owner: Intake (`planning/model/intake.py`).
 
 | Consumer | Before | After |
 |---|---|---|
 | `permission check next-ticket --ticket`, `prepare-ticket` | the planning base, or the digest a ticket's grant named | asks Intake |
-| First reservation | compares the note's bytes with the dispatch | asks Intake about the text the dispatch names |
+| First reservation | compares the note's bytes with the dispatch | asks Intake |
+| `run init` of a factory's ticket | nothing | asks Intake, and pins the text |
 | `publish merge SLUG` | any `Confirmed` intake is the owner's | asks Intake, for the version at the head |
-| `publish merge RECORD` | the note's bytes in planning and on the base | asks Intake about the text the dispatches name; the old rule only for dispatches that name none |
-| `round create` | the note's bytes | the digest the dispatch names |
+| `publish merge RECORD` | the note's bytes in planning and on the base | asks Intake about the pinned text; the planning base only for a delivery from before with no event here |
+| `round create` | the note's bytes | the digest the brief pins |
 | `intake validate`, `schedule check` | the word `Confirmed` in the note | unchanged: they judge whether the note is ready, not who confirmed it; `validate` also reports Intake's answer |
 | Skills and guides | confirm in the conversation | name the form for a factory, the conversation for a standalone run |
 
-Tests feed the same states to every one of these surfaces and require one answer: no event; confirmed; each left-out field changed; each counted part changed, an unknown section and frontmatter key included; changed and then restored after another confirmation; withdrawn; a note that cannot be read; a damaged ledger; a dispatch of each release. Each refusal is checked to name the intake and its next step. The pages are tested on both harnesses with a page denied, missing, out of the session, edited and repeated.
+Tests feed the same states to every one of these surfaces and require one answer: no event; confirmed; each left-out field changed; each counted part changed, an unknown section and frontmatter key included; a left-out label repeated, with text after it, or in another place; changed and then restored after another confirmation; withdrawn; a note that cannot be read; a damaged ledger; a delivery of each release, a successor and a restarted ticket included. Each refusal is checked to name the intake and its next step. The pages are tested on both harnesses with a page denied, missing, out of the session, edited, repeated, with other choices, and with a line longer than a page.
 
 ## Consequences
 
 - The owner reads the scope once, on the form, and is not asked again until it changes. A changed scope costs one form that shows the change.
 - With the project's `merge` and `next-ticket`, a confirmed intake goes from the form to a merged ticket without another question. What is always the owner's stays so.
 - After the update AL and ACS answer one request before their next new ticket. On a Claude Code coordinator a long intake takes several pages, about one for each 1,700 characters of text.
+- A ticket that starts from a corrected intake may have a dispatch and criteria written for the earlier text. Its plan reviewers get the text in force and are asked to say so.
 - A ticket can be added to an intake at any time without a new confirmation.
 - A better wording of a counted line is a change too. The factory cannot tell it from a change of scope.
-- **Known limits.** The content behind a link is not bound: what must hold has to be written in the intake. The factory knows that the owner approved a form that showed the text, not that they read it. A lane that can run a shell could forge the ledger, as any record of the factory. Another clone does not see a confirmation or a withdrawal made in this one. Claude Code's limit is observed behaviour: were it lower one day, its tool would refuse the page, and nothing would be confirmed.
+- **Known limits.** `run init` by hand, outside a managed launch, still does not ask `next-ticket` again for an ordinary ticket. It now does ask for the confirmation; the owner left the rest for a later change. The content behind a link is not bound: what must hold has to be written in the intake. The factory knows that the owner approved a form that showed the text, not that they read it. A lane that can run a shell could forge the ledger, as any record of the factory. Another clone does not see a confirmation or a withdrawal made in this one. Claude Code's limit is observed behaviour: were it lower one day, its tool would refuse the page, and nothing would be confirmed.
