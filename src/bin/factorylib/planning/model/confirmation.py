@@ -72,7 +72,7 @@ def _counted(body):
         label, inside = _label(line), False
         bare = re.sub(r'^\s*(?:#{1,6} +|- +)?', '', line)
         listed = _LIST_START.match(line)
-        named = _LISTS.get(label) or listed and [*_AFTER][listed.lastindex - 1] or next((name for name in (*_FIELDS, *_LISTS.values()) if bare.startswith(name + ':')), None)
+        named = _LISTS.get(label) or listed and [*_AFTER][listed.lastindex - 1] or next((name for name in (*_FIELDS, *_LISTS.values()) if bare.lower().startswith(name.lower() + ':')), None)
         first = named not in seen
         seen.add(named)
         if label is not None and (not line.startswith('# ') or number in dict(sections)):  # The note's title is no section.
@@ -89,7 +89,7 @@ def _counted(body):
             found = re.fullmatch(r'(?:- )?' + re.escape(named) + r':[ \t]*(.*)', line)
             if found and re.fullmatch(values, found[1]) and (place == where or found[1] == '' and place == named):
                 line = ''
-            else:
+            elif where:  # Those at the top of the note do not change once its ID is issued.
                 misplaced.append(f'{named} would count')
         kept.append(line)
     return kept, misplaced

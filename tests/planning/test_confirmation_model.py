@@ -166,10 +166,13 @@ class ScopeTest(unittest.TestCase):
         for change, named in (((label, 'Confirmation Evidence (if confirmed):'), 'Confirmation Evidence'),
                               (('Decomposition Proposal:', 'Decomposition Proposal: Standalone ticket'), 'Decomposition Proposal'),
                               ((label, 'Confirmation evidence:'), 'Confirmation Evidence'),
+                              (('- Interpretation status', '- interpretation status'), 'Interpretation status'),
+                              (('- Replay owner', '- replay owner'), 'Replay owner'),
                               (('- Interpretation status', '- Decided: yes\n\nLater:\n- Interpretation status'), 'Interpretation status'),
                               (('source: planning chat', 'source: &s chat\nmeta: *s'), 'The frontmatter')):
-            self.assertTrue(any(f'{named} would count' in message for message in self.lacking(change)), change)
+            self.assertTrue(any(message.startswith(named) and 'would count' in message for message in self.lacking(change)), change)
         self.assertEqual(self.lacking((label, 'Confirmation Evidence:')), [])
+        self.assertEqual(self.lacking(('Request Intake ID:', '## Identity\n\nRequest Intake ID:')), [])
         phrase = 'Demo contract agreed with Sam on the phone.'
         late = self.lacking(('Readiness for Decomposition:', f'{phrase}\n\nReadiness for Decomposition:'))
         self.assertTrue(any(f'Decomposition Proposal would count because of the line "{phrase}"' in message for message in late))
