@@ -118,6 +118,12 @@ def proof_findings(inputs, baseline, staged=False, outputs=None):
     return findings
 
 
+def predecessor_field(scope):
+    """The binding field that names the revision a decision's tests start from: a slice's exact predecessor, or the
+    baseline of a whole ticket. Its baseline proof is bound to it, and a patch of its tests applies to it."""
+    return 'revision' if scope.startswith('slice-') else 'baseline_revision'
+
+
 def staged_test_findings(current, scope, predecessor, commit):
     """Is a tests decision's baseline proof bound to the revision it must start from?
 
@@ -128,7 +134,7 @@ def staged_test_findings(current, scope, predecessor, commit):
     inputs = current['inspection']['inputs']
     staged = scope.startswith('slice-')
     findings = proof_findings(inputs, True, staged, proof_outputs(current))
-    field = 'revision' if staged else 'baseline_revision'
+    field = predecessor_field(scope)
     baseline = inputs.get(field)
     proof = inputs.get('proof') if isinstance(inputs.get('proof'), dict) else {}
     for name in ('baseline_setup_evidence', 'baseline_evidence'):
@@ -194,14 +200,14 @@ def renewal_findings(old, replacement, event, checks=()):
             return [_finding('renewal_unchanged', 'technical_artifact',
                              'The designated artifact was already bound by the superseded approval', 'fix')]
         if gate in ('tests', 'final') and scope != 'plan':
-            field = 'revision' if scope.startswith('slice-') else 'baseline_revision'
+            field = predecessor_field(scope)
             if not current.get(field) or field in prior and current[field] != prior[field]:
                 return [_finding('renewal_baseline', field,
                                  f'Bind the superseded approval\'s {field}' if field in prior else f'Bind {field}',
                                  'rebind', [{'revision': prior[field]}] if prior.get(field) else [])]
     # A new producer record or a renamed log is not a new observation.
     start = renewal_boundary(event)
-    predecessor = current.get('revision' if scope.startswith('slice-') else 'baseline_revision')
+    predecessor = current.get(predecessor_field(scope))
     fresh = {e['path']: e['sha256'] for e in current['evidence']
              if replacement['first_seen'][e['sha256']] >= start and
              (gate not in ('tests', 'final') or matches_baseline(replacement, e['sha256'], predecessor))}
@@ -309,7 +315,7 @@ def _with_candidates(current, predecessor, finding):
     if field == 'proof' or field.startswith('proof.') and field.endswith('_evidence'):
         inputs = current['inspection']['inputs']
         if current['gate'] == 'tests':
-            bound = 'revision' if current['scope'].startswith('slice-') else 'baseline_revision'
+            bound = predecessor_field(current['scope'])
             revision = predecessor or inputs.get(bound)
         else:
             revision = inputs.get('revision')

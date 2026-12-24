@@ -33,13 +33,16 @@ def _shows(record, name, state):
 def added(paths, patches):
     """The paths a correction may have added to what the review bound: those of a later patch that hands in every reviewed
     file again, beside one of them and of its kind (same folder, same suffix). GateRound knows the tests by that patch, so
-    with another file in it they need a new proof. patches: the paths of each patch."""
+    with another file in it they need a new proof. Nothing joins files whose reviewed state is unknown. patches: the paths
+    of each patch."""
     def kind(name):
         folder, _, base = name.rpartition('/')
         return folder, base.rpartition('.')[2]
 
+    if not paths or UNKNOWN in paths.values():
+        return set()
     beside = {kind(name) for name in paths}
-    return {name for names in patches if paths and names >= paths.keys() for name in names - paths.keys()
+    return {name for names in patches if names >= paths.keys() for name in names - paths.keys()
             if kind(name) in beside}
 
 

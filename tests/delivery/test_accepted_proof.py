@@ -1,9 +1,16 @@
 """A producer whose halted budget admitted a success takes the work a review makes necessary again (ADR-049)."""
 from pathlib import Path
+import subprocess
+import sys
 
-from support.handoff import metadata
+from support.cli import FACTORY
+from support.handoff import digest, metadata
 from support.proof import CORRECTED, ProofFixture
 from support.retry import STRATEGY, UPGRADE
+
+sys.path.insert(0, str(FACTORY.parent))
+from factorylib.cli import _rework
+from factorylib.delivery.ticket import UNKNOWN
 
 OWNED = CORRECTED + '# owned cleanup\n'
 SPENT = ('strategiesUsed', 'upgradesUsed', 'roundStalls')
@@ -13,6 +20,10 @@ class AcceptedProofTest(ProofFixture):
     def answers(self):
         found = self.objective()
         return found['actions'], found['resetAvailable'], bool(self.budget().get('resolvedProgress'))
+
+    def git(self, *args):
+        return subprocess.run(['git', '-c', 'user.name=Factory Test', '-c', 'user.email=factory@example.invalid', *args],
+                              cwd=self.root, check=True, text=True, capture_output=True, timeout=10).stdout.strip()
 
     def pending(self):
         """The decisions whose latest review is not approved."""
@@ -155,3 +166,31 @@ class AcceptedProofTest(ProofFixture):
         self.prepare('proof', 5, violation='retry_halted')
         self.work('tests', 5, tests=CORRECTED)
         self.assertEqual(self.answers(), (['repair'], False, True))
+
+    def test_a_reviewed_patch_is_read_on_the_revision_its_tests_start_from(self):
+        def commit(text, message):
+            (self.root / 'test_old.py').write_text(text)
+            self.git('add', 'test_old.py')
+            self.git('commit', '--no-gpg-sign', '-qm', message)
+            return self.git('rev-parse', 'HEAD')
+
+        cases = ''.join(f'def test_{n}(): assert count([1] * {n}) == {n}\n' for n in range(12))
+        base = commit(cases, 'Old tests')
+        later = commit(cases.replace('test_0()', 'test_zero()'), 'Another name, far from the change')
+        # The reviewed patch renames the file and corrects its last case; it applies to both commits.
+        self.git('checkout', '-q', base)
+        self.git('mv', 'test_old.py', 'test_new.py')
+        (self.root / 'test_new.py').write_text(cases.replace('* 11) == 11', '* 11) == 12'))
+        patch = self.delivery / 'rename.diff'
+        patch.write_text(self.git('diff', '-M', 'HEAD') + '\n')
+        self.assertIn('rename from test_old.py', patch.read_text())
+        expected = digest(self.root / 'test_new.py')
+        item = dict(path='rename.diff', sha256=digest(patch))
+
+        def read(scope, **inputs):
+            return _rework._paths(self.root, self.delivery, item, inputs, {}, scope)
+
+        self.assertEqual(read('ticket', revision=later, baseline_revision=base), {'test_new.py': expected})
+        self.assertEqual(read('slice-01', revision=base, baseline_revision=later), {'test_new.py': expected})
+        self.assertNotEqual(read('slice-01', revision=later), {'test_new.py': expected})
+        self.assertEqual(read('ticket', revision=base, baseline_revision=self.base), {'test_new.py': UNKNOWN})

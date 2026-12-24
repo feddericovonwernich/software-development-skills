@@ -18,7 +18,7 @@ from .model import (
     check_successor, check_unregistered, code_boundaries, contextual_route, current_target, evidence_start,
     executable, expected_reservation, fingerprint, first_route, frozen_keys, gate_folder, gate_sequence,
     held_prerequisites, historical_inputs, is_digest, latest_seats, link_producers, manifest_shape_valid,
-    matches_baseline, owner_approved, path_mode, posix_path, production_prefix, proof_findings, proof_outputs,
+    matches_baseline, predecessor_field, owner_approved, path_mode, posix_path, production_prefix, proof_findings, proof_outputs,
     proven_evidence, record_decision,
     renewal_boundary, renewal_findings, renewal_start, renewed, require_superseded, review_preflight, review_seats,
     round_approval, round_matches, round_pinned, round_shape_valid, route_change, safe_relative, sequence_prefix,

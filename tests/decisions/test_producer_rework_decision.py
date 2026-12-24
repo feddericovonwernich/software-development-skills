@@ -89,6 +89,7 @@ class ReworkFactsTest(unittest.TestCase):
         self.assertEqual(added(reviewed, [{TESTS, beside, 'tests/notes.md', 'counts.py'}, {'tests/test_other.py'}]), {beside})
         self.assertEqual(added({**reviewed, 'tests/test_first.py': 'same'}, [{TESTS, beside}]), set(), 'not the same tests')
         self.assertEqual(added({}, [{beside}]), set())
+        self.assertEqual(added({TESTS: UNKNOWN}, [{TESTS, beside}]), set(), 'the reviewed patch does not apply')
         writer = dict(record(began=None), changed={beside: 'v1'})
 
         def found(began, captured=None):
