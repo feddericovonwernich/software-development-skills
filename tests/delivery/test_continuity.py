@@ -7,6 +7,7 @@ from unittest.mock import patch
 from support import journal as journal_fixture
 from support.continuity import StructuredHerdr, agent, bind
 from support.handoff import HandoffFixture, digest, metadata
+from support.retry import capability
 from support.run_layout import RUN
 
 
@@ -206,7 +207,7 @@ class ReviewerContinuityTest(TestCase):
         f = ReviewFixture()
         self.addCleanup(f.doCleanups)
         f.setUp()
-        opus = 'claude-opus-5-5'
+        opus = capability('architectureReviewerA')[1]
         f.predecessor(managed=True, live=True, retained=opus)
         retry = ('retry', 'record', f.record, 'review', '--attempt', '1')
         f.factory(*retry, '--assignment', 'review-first', '--disposition', 'resolved', '--actual-model', opus,

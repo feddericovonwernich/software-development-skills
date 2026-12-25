@@ -7,6 +7,7 @@ from unittest.mock import patch
 from support.continuity import agent, bind
 from support.execution import authority
 from support.handoff import digest
+from support.retry import capability
 from support.review import ReviewFixture, _fingerprint, _native
 
 
@@ -93,7 +94,7 @@ class InterruptedSettlementTest(ReviewFixture):
 
     def test_an_unsettled_turn_reserves_no_strategy(self):
         # Neither writer is safe to name: the original may settle and continue, or be proven gone and replaced.
-        opus = 'claude-opus-5-5'
+        opus = capability('architectureReviewerA')[1]
         self.predecessor(live=True, retained=opus)
         self.factory('retry', 'record', self.record, 'review', '--assignment', 'review-first', '--attempt', '1',
                      '--disposition', 'resolved', '--actual-model', opus, '--reason', 'Verdict accepted')
@@ -106,7 +107,7 @@ class InterruptedSettlementTest(ReviewFixture):
             self.assertIn('strategyHeld', budget)
             self.assertNotIn('narrow', budget['actions'])
             self.factory(*strategy, status=1, violation='review_held')
-            self._reserve_a(1, status=1, violation='review_held')
+            self._reserve_a(1, runs=opus, status=1, violation='review_held')
         self.process.communicate(timeout=5)
         self.observe(self.producer)
         self.assertNotIn('strategyHeld', self.factory('retry', 'inspect', self.record, 'review'))

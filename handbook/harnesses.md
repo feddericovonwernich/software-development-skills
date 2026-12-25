@@ -17,7 +17,7 @@ Factory startup models are versioned in [`resources/factory-models.json`](../res
 | `reviewerA` | Contextual Reviewer A of every other gate, and the single reviewer on light | Claude Code `claude-sonnet-5-5` |
 | `reviewerB` | Fresh Reviewer B of every other gate | OMP `openai-codex/gpt-6.1-terra` |
 | `reviewChecker` | The checker that decides what blocks a test plan, tests or code round of a factory run, always a fresh session ([ADR-051](../decisions/ADR-051-a-checker-decides-what-blocks-a-review.md)) | Claude Code `claude-opus-5-6` |
-| `retryUpgradeModel` | A lane relaunched after an authorized upgrade: one model per harness | OMP `openai-codex/gpt-6.2-sol`, Claude Code `claude-opus-5-5` |
+| `retryUpgradeModel` | A lane relaunched after an authorized upgrade: one model per harness | OMP `openai-codex/gpt-6.2-sol`, Claude Code `claude-opus-5-6` |
 
 A worker's seat follows its workflow gate and review mode, not the pane role ([ADR-034](../decisions/ADR-034-reviewers-have-their-own-seats-and-each-pair-spans-two-model-families.md)). A map without some seat is refused at startup (`Missing model for …`), so a customized map from before the reviewer seats or the checker's must add them. Omit `model` on first ticket launches and structured worker launches. The factory rejects conflicting selections before reservation and applies an authorized worker upgrade from the retry record automatically. Startup fails rather than accepting a different model when the requested one is unavailable.
 
@@ -51,7 +51,7 @@ For example, to run the workers on Claude Code and keep both orchestrators and e
   "reviewerA": "openai-codex/gpt-6.1-terra",
   "reviewerB": {"harness": "claude", "model": "claude-sonnet-5-5"},
   "reviewChecker": {"harness": "claude", "model": "claude-opus-5-6"},
-  "retryUpgradeModel": {"omp": "openai-codex/gpt-6.2-sol", "claude": "claude-opus-5-5"}
+  "retryUpgradeModel": {"omp": "openai-codex/gpt-6.2-sol", "claude": "claude-opus-5-6"}
 }
 ```
 

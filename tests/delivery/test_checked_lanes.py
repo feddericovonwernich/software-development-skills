@@ -71,13 +71,17 @@ class CheckedLanesTest(CheckedFixture):
         self.record_lane(slot, 'strategy', '--reason', 'Another way', '--expected', 'A ruling')
         self.stalled(self.prepare_lane(path, 'checker'))
         slot = dict(slot, assignment='checker-tests-round-02-4', attempt=4)
-        checker, stronger = _lanes.lane('reviewChecker')['model'], _lanes.projected_upgrade('claude-any')
-        self.record_lane(slot, 'upgraded', '--seat', 'reviewChecker', '--prior-model', checker, '--model', stronger,
+        # The checker already runs on the model an upgrade leads to, so its last attempt keeps it (ADR-034). An upgrade is
+        # offered as for every lane; recording it names the one that this lane takes.
+        model = _lanes.lane('reviewChecker')['model']
+        self.assertEqual(_lanes.projected_upgrade(model), model)
+        self.assertIn('upgrade', self.call('retry', 'inspect', self.record, 'tests-ticket-checker')['actions'])
+        self.record_lane(slot, 'retained', '--seat', 'reviewChecker', '--prior-model', model, '--model', model,
                          '--reason', 'Two stalls', '--expected', 'A ruling', '--authorizer', 'factory-policy',
-                         '--policy', 'one upgrade')
+                         '--policy', 'one retention')
         last = self.prepare_lane(path, 'checker')
         self.call('dispatch', 'settle', last['dispatch'], '--authorized', '--never-launched', '--reason', 'The session ended')
-        self.record_lane(last, 'stalled', '--actual-model', stronger)
+        self.record_lane(last, 'stalled', '--actual-model', model)
         status = self.statuses()['tests', 'ticket']
         self.assertEqual((status['next']['action'], status['next']['actor'], status['next']['canBlock']), ('exhausted', 'owner', True))
         self.assertEqual(status['next']['lane'], dict(role='checker', prerequisite='tests-ticket-checker', stop='exhausted'))
