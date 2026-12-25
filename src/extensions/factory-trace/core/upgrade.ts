@@ -8,7 +8,7 @@ import { components } from './vocabulary';
 
 async function upgrade(factory: string, cwd: string, ...args: string[]) {
   const { stdout, stderr, code } = await runProgram(factory, ['--root', cwd, 'upgrade', ...args],
-    { env: { ...process.env }, timeout: 60_000 });
+    { env: { ...process.env }, timeout: 300_000 }); // It checks the whole delivery, which takes a minute on a long one.
   if (code !== 0) throw new Error(`Ticket upgrade: ${stderr.trim() || stdout.trim()}; inspect the original before retrying`);
   const report = JSON.parse(stdout);
   if (!report.ok || !report.data) throw new Error('Unverified ticket upgrade response');
