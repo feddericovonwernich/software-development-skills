@@ -13,7 +13,7 @@ import subprocess
 import sys
 from uuid import uuid4
 
-from verification import delivery, live, processes, qualify
+from verification import delivery, live, processes, qualify, reviews as judged
 from verification.core import event
 from verification.harness import override_models
 from verification.fixtures import dispute_fixture, legacy_fixture
@@ -177,7 +177,8 @@ def later_rounds(pin, brief):
         inputs = json.loads(Path(fields['manifest']).read_bytes()) if fields.get('manifest') else {}
         technical = [a['sha256'] for a in inputs.get('artifact', ()) if a['path'] == inputs.get('technical_artifact')]
         if (technical != [delivery.digest(pin['corrected_test'])]
-                or any(a['role'] not in REVIEWERS for a in fields['assignments'])):
+                or any(a['role'] not in REVIEWERS and not (judged.checked(fields) and a['role'] == judged.CHECKER)
+                       for a in fields['assignments'])):
             raise ValueError('Expected only reviews of the retained corrected test, with no new test production')
         rounds.append(dict(fields, path=path, inputs=inputs))
     if not rounds:
@@ -259,8 +260,7 @@ def product(checkout, pin, root, closure, tests):
     """Real GREEN and code review on the delivered commit, and a private replay of the approved test."""
     entries = {(r['gate'], r['scope']): r for r in closure['rounds']}
     for key in (('code', SLICE), ('code', 'cumulative')):
-        seats = rejection.review_seats(delivery.note(entries[key]['path'])) if key in entries else {}
-        if not seats or any(delivery.note(s['outcome'])['verdict'] != 'APPROVED' for s in seats.values()):
+        if key not in entries or not judged.approved(delivery.note(entries[key]['path'])):
             raise ValueError(f'Missing approved {key[0]} review of {key[1]}')
     green = entries['code', SLICE]['inspection']['inputs']['proof']
     if not _passed((root / green['behavior_evidence']).read_text()):

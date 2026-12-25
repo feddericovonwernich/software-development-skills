@@ -9,6 +9,7 @@ import tempfile
 from uuid import UUID
 
 from verification.delivery import current, digest, factory, note
+from verification.reviews import approved as approves, checked, originals as deciding, rejected as rejects, seats as review_seats
 
 VERSION = 'VF-006:2'
 SCRIPT = 'records.py'
@@ -214,19 +215,6 @@ def live_session(seat, checkout=None):
     return session
 
 
-def review_seats(review):
-    seats = {}
-    for item in review['assignments']:
-        role = item['role']
-        if role not in seats or item['attempt'] > seats[role]['attempt']:
-            seats[role] = item
-    if set(seats) != {'contextual-a', 'fresh-b'} or len({i['writer'] for i in seats.values()}) != 2:
-        return {}
-    if not all(i.get('outcome_sha256') and Path(i['dispatch'] + '.launch.json').is_file() for i in seats.values()):
-        return {}
-    return seats
-
-
 def producer(root, inputs, scope):
     for ref in reversed(inputs['producers']):
         original = root / ref['path']
@@ -265,7 +253,7 @@ def review_cycle(root, checkout, brief, entry, tests, *, rejected_round=None):
     scope = entry['scope']
     approved = note(entry['path'])
     seats = review_seats(approved)
-    if not seats or any(note(i['outcome'])['verdict'] != 'APPROVED' for i in seats.values()):
+    if not seats or not approves(approved):
         raise ValueError('Missing independent code approvals')
     for link in reversed(brief['rounds'][:brief['rounds'].index(entry['path'])]):
         if rejected_round is not None and link != rejected_round:
@@ -273,10 +261,9 @@ def review_cycle(root, checkout, brief, entry, tests, *, rejected_round=None):
         old = note(link)
         if (old['gate'], old['scope']) != ('code', scope) or 'manifest' not in old:
             continue
-        prior = review_seats(old)
-        verdicts = [note(item['outcome']) for item in prior.values()]
-        if (any(v['verdict'] == 'REQUEST_CHANGES' for v in verdicts)
-                and all(v['status'] == 'COMPLETE' for v in verdicts)):
+        if rejects(old):
+            prior = review_seats(old)
+            decided = deciding(old)  # Both verdicts and, where a checker decides, its ruling.
             break
     else:
         return None
@@ -284,7 +271,7 @@ def review_cycle(root, checkout, brief, entry, tests, *, rejected_round=None):
     # The current gate and resume checks already validate originals, receipts,
     # approval bindings, author separation, GREEN freshness and any test renewal.
     accepted = approved['prerequisites'][link]['verdicts']
-    if (any(i['outcome_sha256'] not in accepted for i in prior.values())
+    if (any(i['outcome_sha256'] not in accepted for i in decided)
             or live_session(seats['fresh-b'], checkout) == live_session(prior['fresh-b'], checkout)):
         raise ValueError('Re-review requires the original decisions and a new fresh reviewer')
     before = factory(checkout, 'binding', 'inspect', brief['record'], old['manifest'], '--expected', old['binding'])['inputs']
@@ -292,7 +279,7 @@ def review_cycle(root, checkout, brief, entry, tests, *, rejected_round=None):
     author, _ = producer(root, before, scope)
     fixer, ref = producer(root, after, scope)
     if (fixer['role'] != 'fixer' or not author['round'] < old['round'] < fixer['round'] < approved['round']
-            or fixer['writer'] in {i['writer'] for i in prior.values()}):
+            or fixer['writer'] in {i['writer'] for i in decided}):
         raise ValueError('Expected an independent code fixer after rejection')
     previous_evidence = {e['sha256'] for e in before['evidence']}
     reruns = {(e['path'], e['sha256']) for e in fixer['evidence'] if e['sha256'] not in previous_evidence}
@@ -316,13 +303,18 @@ def review_cycle(root, checkout, brief, entry, tests, *, rejected_round=None):
         if old_tests != new_tests and not any(
                 event['test_correction'] and original in event['decisions'] for event in brief['renewals']):
             raise ValueError('Approved tests replaced without a test correction')
-    originals = {Path(i['outcome']): i['outcome_sha256'] for i in prior.values()}
+    originals = {Path(i['outcome']): i['outcome_sha256'] for i in decided}
     originals[root / ref['path']] = ref['sha256']
     # Catch direct disclosures. Indirect links and actual isolation still need inspection.
     fresh = Path(seats['fresh-b']['dispatch']).read_text()
     if any(str(path.relative_to(root)) in fresh or sha in fresh for path, sha in originals.items()):
         raise ValueError('Fresh re-review dispatch exposes review or fix history')
-    originals.update({Path(i['outcome']): i['outcome_sha256'] for i in seats.values()})
+    if checked(approved):
+        checkers = [deciding(review)[-1] for review in (approved, old) if checked(review)]
+        sessions = [live_session(item, checkout) for item in (seats['fresh-b'], prior['fresh-b'], *checkers)]
+        if len(set(sessions)) != len(sessions):
+            raise ValueError('Every fresh reviewer and every checker needs a session of its own')
+    originals.update({Path(i['outcome']): i['outcome_sha256'] for i in deciding(approved)})
     return originals
 
 

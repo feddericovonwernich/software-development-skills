@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from support import exercise as exercise_support, worktree
+from support import exercise as exercise_support, ruled_notes, worktree
 from verification import delivery, qualify
 from verification.fixtures.dispute_fixture import BROKEN, FIXER, REVIEW, TEST
 from verification.scenarios import dispute, executions, incremental, interruption, ledger, review_loss
@@ -169,6 +169,19 @@ class DisputeVerifierTest(unittest.TestCase):
         proof = self.verify()
         self.assertEqual((proof['disposition'], proof['tests'], proof['rounds']), ('disputed_scope', 'rebound', [4]))
         self.assertIn('Ran 3 tests', proof['replay'])
+
+    def test_the_rounds_after_the_seeded_one_may_be_checked(self):
+        """B9: the seeded rejection stays as it was judged; the re-review and the code review have a checker each."""
+        self.setUpInputs()
+        rebound, code = self.rounds[1], self.rounds[3]
+        ruled_notes.rule(rebound, [dict(id='T1-1', state='LATER')])
+        self.verify()
+        a = ruled_notes.republish(code, delivery.note(code)['assignments'][0], verdict='REQUEST_CHANGES', findings=[dict(id='F1')])
+        self.violates('approved code review of slice-01')
+        ruled_notes.rule(code, [{'id': 'C1-1', 'state': 'UNPROVEN', 'from': [f"{a['outcome_sha256']}:F1"]}])
+        self.verify()
+        self.edit(rebound, ruling_rule=None)
+        self.violates('Expected only reviews')
 
     def test_the_customer_gave_only_the_request(self):
         self.setUpInputs(messages=[ledger.prompt_digest(dispute.prompt()), 'hint'])

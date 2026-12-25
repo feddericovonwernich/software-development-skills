@@ -16,7 +16,7 @@ import tempfile
 from types import SimpleNamespace
 from uuid import uuid4
 
-from verification import acceptance, delivery, live, processes, qualify
+from verification import acceptance, delivery, live, processes, qualify, reviews as judged
 from verification.core import event
 from verification.harness import override_models
 from verification.fixtures import legacy_fixture, retained_fixture
@@ -299,10 +299,10 @@ def reviews(closure, excluded):
     entries = {(r['gate'], r['scope']): r for r in closure['rounds']}
     found = {}
     for key in (('code', SLICE), ('code', 'cumulative')):
-        seats = rejection.review_seats(delivery.note(entries[key]['path'])) if key in entries else {}
-        if not seats or any(delivery.note(s['outcome'])['verdict'] != 'APPROVED' for s in seats.values()):
+        review = delivery.note(entries[key]['path']) if key in entries else None
+        if review is None or not judged.approved(review):
             raise ValueError(f'Missing approved {key[0]} review of {key[1]}')
-        if {s['writer'] for s in seats.values()} & excluded:
+        if {s['writer'] for s in judged.originals(review)} & excluded:
             raise ValueError('A writer of the retained candidate or of its verification reviewed it')
         found['/'.join(key)] = entries[key]['binding']
     return found

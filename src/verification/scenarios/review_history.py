@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from verification import delivery, live, processes, qualify
+from verification import delivery, live, processes, qualify, reviews as judged
 from verification.core import event
 from verification.harness import override_models
 from verification.fixtures import legacy_fixture, review_fixture
@@ -164,10 +164,11 @@ def _integration(root, checkout, pin, closure, tests, unfinished):
     code, = (r for r in closure['rounds'] if (r['gate'], r['scope']) == ('code', 'ticket'))
     approved = code['inspection']['inputs']
     matrix = tests['inspection']['inputs']
-    seats = rejection.review_seats(delivery.note(code['path']))
+    review = delivery.note(code['path'])
+    seats = rejection.review_seats(review)
     if (delivery.digest(root / matrix['technical_artifact']) != delivery.digest(pin['corrected_test'])
             or delivery.digest(checkout / 'test_counts.py') != delivery.digest(pin['corrected_test'])
-            or not seats or any(delivery.note(s['outcome'])['verdict'] != 'APPROVED' for s in seats.values())):
+            or not judged.approved(review)):
         raise ValueError('Expected approved original corrected tests and final implementation')
     previous = json.loads(Path(pin['reviewer_host']).read_bytes())
     approved_a = rejection.review_seats(delivery.note(tests['path']))['contextual-a']

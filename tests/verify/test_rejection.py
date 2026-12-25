@@ -7,6 +7,7 @@ import unittest
 
 from support import closure
 from support import factory_process
+from support import ruled_notes
 from verification import acceptance, delivery, live
 from verification.delivery import digest, note
 from verification.scenarios import rejection
@@ -107,6 +108,53 @@ class RejectionTest(unittest.TestCase):
         self.assertIsNone(rejection.review_cycle(f.delivery, f.root, brief, approved, tests, rejected_round=rejected['path']))
         brief['rounds'].remove(second['path'])
         self.assertIsNone(rejection.review_cycle(f.delivery, f.root, brief, approved, tests))
+
+    def ruled_cycle(self):
+        """A rejection, its fix and the re-review of one code scope, each decided by a checker."""
+        f = closure.ClosureFixture()
+        self.addCleanup(f.doCleanups)
+        f.setUp()
+        (f.root / '.software-factory').symlink_to(closure.FACTORY.parents[1])
+        f.review('architecture')
+        tests = f.gate(f.review('tests'))
+
+        def review(number, role, source, a, state):
+            inputs, log = f.bind(f'candidate-{number}', f.head, f'GREEN on candidate {number}')
+            script = f.retain(f'candidate-{number}.py', source)
+            del inputs['revision']
+            inputs.update(artifact=[script], snapshot={'records.py': {'artifact': script['path'], 'mode': '100644'}})
+            entry = f.review('code', number=number, inputs=(inputs, log), role=role, approve=False, reserve=True)
+            f.publish(Path(entry['path']), 'contextual-a', log, reserve=True, verdict=a)
+            f.publish(Path(entry['path']), 'fresh-b', log, reserve=True)
+            return entry, state
+
+        entries = [review(1, 'author', rejection.FILES['pilot.py.txt'], 'APPROVED', 'BLOCK'),
+                   review(2, 'fixer', 'print("corrected")\n', 'APPROVED', 'LATER')]
+        approved = f.gate(entries[-1][0])
+        for number, (entry, state) in enumerate(entries, 1):
+            ruled_notes.host(rejection.review_seats(note(entry['path']))['fresh-b']['dispatch'], str(UUID(int=number)))
+            ruled_notes.rule(entry['path'], [dict(id='C1', state=state)], writer=f'checker-{number}', session=str(UUID(int=10 + number)))
+        return f, tests, entries[0][0], approved
+
+    def test_where_a_checker_decides_its_ruling_is_the_rejection_and_the_approval(self):
+        """B9, O14: both reviewers approved both rounds here, and only the rulings differ."""
+        f, tests, first, approved = self.ruled_cycle()
+        brief = note(f.delivery / 'ticket-run.md')
+        with self.assertRaisesRegex(ValueError, 'original decisions'):
+            rejection.review_cycle(f.delivery, f.root, brief, approved, tests)  # The fix was not bound to the ruling.
+        rulings = [next(row for row in note(entry['path'])['assignments'] if row['role'] == 'checker') for entry in (first, approved)]
+        fields = note(approved['path'])
+        fields['prerequisites'][str(first['path'])]['verdicts'].append(rulings[0]['outcome_sha256'])
+        Path(approved['path']).write_text('---\n' + json.dumps(fields) + '\n---\n')
+        originals = rejection.review_cycle(f.delivery, f.root, brief, approved, tests)
+        self.assertEqual({Path(row['outcome']) for row in rulings} - originals.keys(), set())
+        ruled_notes.host(rulings[1]['dispatch'], str(UUID(int=11)))
+        with self.assertRaisesRegex(ValueError, 'session of its own'):
+            rejection.review_cycle(f.delivery, f.root, brief, approved, tests)
+        ruled_notes.host(rulings[1]['dispatch'], str(UUID(int=12)))
+        ruled_notes.republish(approved['path'], rulings[1], items=[{'id': 'C1', 'state': 'BLOCK', 'from': [], 'untestable': False}])
+        with self.assertRaisesRegex(ValueError, 'code approvals'):
+            rejection.review_cycle(f.delivery, f.root, brief, approved, tests)
 
     def test_unreviewed_test_edit_does_not_hide_behind_the_approved_diff(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -4,4 +4,4 @@
 
 - The exercise framework (`core`, `exercise`, `live`, `delivery`, `acceptance`, `report`, `controlled`, `harness`) sits at the top.
 - Live scenarios, each registered in `exercise.SCENARIOS`, live in `scenarios/`; offline generators of historical predecessor state in `fixtures/`.
-- Shared helpers live in `processes.py` (Git, Herdr and other commands) and `qualify.py` (checks that a run qualifies). A module uses only another module's public names.
+- Shared helpers live in `processes.py` (Git, Herdr and other commands), `qualify.py` (checks that a run qualifies) and `reviews.py` (what the originals of a review round decide, by a ruling or by the verdicts, without asking the factory). A module uses only another module's public names.
