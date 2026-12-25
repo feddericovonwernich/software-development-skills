@@ -38,21 +38,23 @@ def _permission_kinds(event):
 
 
 def _given(brief, root, planning, slug):
-    """Every recorded answer as (what it is, its approval, the kinds it needs or None where only the owner can give it)."""
+    """Every recorded answer as (what it is, its approval, the kinds it needs or None where only the owner can give it, whether it
+    names the delegate)."""
     risky = _risky(brief)
     for path in sorted((Path(root) / 'owner-answers').glob('event-*.json')):
         event = json.loads(path.read_bytes())
-        yield f"answer {event['sequence']}", event.get('approval'), _answer_kinds(event, risky)
+        # An answer by a decision of the factory rests on a delegate's permission, and keeps only which delegation that was.
+        yield f"answer {event['sequence']}", event.get('approval'), _answer_kinds(event, risky), 'decision' not in event
     for path in sorted((Path(root) / 'retries').glob('*/record-*.md')):
         event = note(path)
         if event.get('disposition') == 'reset':
-            yield f'reset {path.parent.name}', event['approval'], ['budgets']
+            yield f'reset {path.parent.name}', event['approval'], ['budgets'], True
     for event in _ledger(planning, 'permissions', slug):
         if event['kind'] == 'grant':
-            yield f"permission {event['sequence']}", event['approval'], _permission_kinds(event)
+            yield f"permission {event['sequence']}", event['approval'], _permission_kinds(event), True
     for event in _ledger(planning, 'intakes', slug):
         for approval in event.get('approvals', ()):
-            yield f"intake confirmation {event['sequence']}", approval, ['intakes']
+            yield f"intake confirmation {event['sequence']}", approval, ['intakes'], True
 
 
 def delegated(brief, root):
@@ -61,12 +63,12 @@ def delegated(brief, root):
     slug, planning = ticket.parent.parent.name, ticket.parent
     named = {event['sequence']: event for event in _ledger(planning, 'delegations', slug) if event['kind'] == 'delegation'}
     found = []
-    for what, approval, kinds in _given(brief, root, planning, slug):
+    for what, approval, kinds, named_here in _given(brief, root, planning, slug):
         by = (approval or {}).get('delegate')
         if by is None:
             continue
         owner = named.get(by['delegation'])
-        if kinds is None or owner is None or owner['name'] != by['name'] or not set(kinds) <= set(owner['answers']):
-            raise ValueError(f"{what}: no delegation of the owner lets {by['name']} give it")
+        if kinds is None or owner is None or by.get('name') != (owner['name'] if named_here else None) or not set(kinds) <= set(owner['answers']):
+            raise ValueError(f"{what}: no delegation of the owner covers it")
         found.append(what)
     return found
