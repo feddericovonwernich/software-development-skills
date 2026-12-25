@@ -54,7 +54,7 @@ def _drift(tree, revision, fields):
 
 def _rejection(opened, brief, fields):
     """GateRound's route for the current rejection of the latest review of this code scope, or None (ADR-017)."""
-    from ._review_status import _rejection as route, lane_prerequisites, seat
+    from ._review_status import current_route as route, lane_prerequisites, seat
     root = Path(opened['delivery_root'])
     rounds = [(link, ledger) for link in brief['rounds'] for ledger in [writer_ledger(link, root, opened['record'])]
               if (ledger['gate'], ledger['scope']) == (fields['gate'], fields['scope'])]

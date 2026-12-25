@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from ..delivery.assignment import incomplete, read_dispatch
-from ..delivery.gate import contextual_recommendation, latest_seats
+from ..delivery.gate import contextual_recommendation, is_checked, latest_seats
 from ..delivery.retry import check_objective_settlement, reset_scope
 from ..delivery.ticket import (
     admit_recovery, check_blockable, check_continuation, check_plan_request, checkpoint_fields, close_objectives, closed,
@@ -261,10 +261,16 @@ def review_routes(opened, brief):
             # A submitted assignment must reconcile its own publication, never its predecessor.
             yield link, dict(dispatch=seat['dispatch'], action='reconcile', reason=str(exc), canBlock=False)
             continue
+        checked = is_checked(fields)
+        if checked:
+            from . import _checked
+            if _checked.answer(opened, brief, link, fields)['answer'] != 'staff':
+                continue  # At its limit no seat is staffed; its status says who decides (ADR-051).
         if state in ('absent', 'settled'):
             fresh = seats.get('fresh-b')
+            # A checked round staffs both seats whatever the first one says (O2).
             if (fresh and fresh.get('outcome_sha256') and fields['mode'] == 'full'
-                    and _validate(link, fresh['assignment'], fresh['attempt'])[0].get('verdict') == 'APPROVED'):
+                    and (checked or _validate(link, fresh['assignment'], fresh['attempt'])[0].get('verdict') == 'APPROVED')):
                 yield link, contextual_recommendation(link, fields, seat, next_route(opened, brief, fields))
         elif state in ('not_started', 'unclaimed'):
             decision = resolve(opened, seat['dispatch'])

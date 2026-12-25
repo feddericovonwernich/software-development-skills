@@ -7,10 +7,10 @@ from pathlib import Path, PurePath
 from .dispatch import launch_status, never_launched
 # handoff and gate ask technical_digest through this command.
 from ..delivery.gate import (
-    associate, candidate_evidence, check_current_binding, check_expected_binding, check_independence,
+    associate, candidate_evidence, check_answer, check_current_binding, check_expected_binding, check_independence,
     check_latest_handoff, check_ledger, check_linked, check_producer_order, check_producing_roles, check_production,
     check_review_evidence, check_review_inputs, check_review_round, code_boundaries, evidence_start, executable,
-    latest_seats, link_producers, posix_path, proven_evidence, require_superseded, retained_writers, review_seats,
+    is_checked, latest_seats, link_producers, posix_path, proven_evidence, require_superseded, retained_writers, review_seats,
     round_approval,
     technical_digest, tests_correction,
 )
@@ -228,7 +228,8 @@ def check_round(path: Path, expected_binding=None, *, reports=None, checked=None
     latest = latest_seats(assignments)
     reviewers = review_seats(latest, fields['mode'])
     inspection = retained_inputs(fields, Path(opened['delivery_root']))
-    check_review_round(latest, reviewers, inspection)
+    ruled = is_checked(fields)
+    check_review_round(latest, reviewers, inspection, ruled)
     for item in assignments:
         if item is not latest[item['role']] and item.get('outcome_sha256'):
             checked.outcome(path, item['assignment'], item['attempt'], tree)
@@ -240,12 +241,17 @@ def check_round(path: Path, expected_binding=None, *, reports=None, checked=None
     check_linked(str(path), links)
     authors, history, provenance = producers(
         fields, brief, links[:links.index(str(path))], opened, inputs, reports=reports, checked=checked)
-    check_independence(latest, reviewers, authors)
+    check_independence(latest, latest.keys() if ruled else reviewers, authors)
     for role, item in latest.items():
         check_writer(fields, role, item['writer'], history)
         outcome, digest = checked.outcome(path, item['assignment'], item['attempt'], tree)
-        check_latest_handoff(role, item, reviewers, outcome, digest)
-        check_approval_evidence(outcome, inputs['evidence'])
+        check_latest_handoff(role, item, reviewers, outcome, digest, ruled)
+        if not ruled or outcome['verdict'] == 'APPROVED':
+            check_approval_evidence(outcome, inputs['evidence'])
+    if ruled:
+        # The one answer decides, whatever the two verdicts say (ADR-051).
+        from ._checked import answer
+        check_answer(answer(opened, brief, path, fields, checked=checked, reports=reports))
     return {**fields, 'inspection': inspection, 'producer_writers': sorted(authors), **provenance}
 
 

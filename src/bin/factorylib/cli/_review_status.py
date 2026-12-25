@@ -5,9 +5,10 @@ from pathlib import Path
 from ..core import Failure
 from ..delivery.gate import (
     DISPUTED, REJECTING, REVIEWERS, check_dispute_bound, corrections, current_disposition, dispute_bound_reached, equivalence_key, open_disputes,
-    latest_seats, read_disposition, rejection_route, review_status, technical_digest,
+    is_checked, latest_seats, read_disposition, rejecting, rejection_route, review_status, ruling_route, technical_digest,
+    unsettled_approval,
 )
-from ..delivery.assignment import REVIEW_SEATS, require_on_route
+from ..delivery.assignment import CHECKER, REVIEW_SEATS, require_on_route
 from ..delivery.retry import governed_rows, reset_scope, review_resolution
 from ..delivery.ticket import effects_unknown, read_brief
 from .handoff import _validate, retained_inputs, writer_ledger
@@ -112,7 +113,8 @@ def _budgets(opened, root, ledgers, fields, link):
     latest = latest_seats(fields['assignments'])
     accepted = {item['dispatch'] for item in fields['assignments'] if item.get('outcome_sha256')}
     rows = []
-    for role, prerequisite in lane_prerequisites(ledgers, sorted(REVIEW_SEATS.get(fields['mode'], ()))).items():
+    lanes = {*REVIEW_SEATS.get(fields['mode'], ()), *([CHECKER] if is_checked(fields) else [])}
+    for role, prerequisite in lane_prerequisites(ledgers, sorted(lanes)).items():
         lane = fields['gate'], fields['scope'], role
         idle = role not in latest or seat(link, latest[role])['state'] in ('accepted', 'settled')
         budgets[role] = dict(prerequisite=prerequisite,
@@ -150,7 +152,7 @@ def rejections(opened, rounds):
             if item['role'] not in REVIEWERS or not item.get('outcome_sha256'):
                 continue
             verdict, _ = _validate(link, item['assignment'], item['attempt'])
-            if verdict.get('verdict') in REJECTING:
+            if verdict.get('verdict') in rejecting(is_checked(fields)):
                 record = read_disposition(item['outcome'])
                 yield dict(round=link, role=item['role'], assignment=item['assignment'], attempt=item['attempt'],
                            key=key, disposition=record and record['disposition'], record=record)
@@ -162,7 +164,7 @@ def _rejection(opened, brief, link, fields, rounds, seats, prerequisites):
     prerequisites: each reviewer role's own prerequisite (ADR-035), which a rereview of that role is dispatched under.
     """
     current = {(seat['assignment'], seat['attempt']) for seat in seats.values()
-               if seat.get('verdict') in REJECTING and seat.get('state') == 'accepted'}
+               if seat.get('verdict') in rejecting(is_checked(fields)) and seat.get('state') == 'accepted'}
     if not current:
         return None, None
     history = list(rejections(opened, rounds))
@@ -189,6 +191,17 @@ def _rejection(opened, brief, link, fields, rounds, seats, prerequisites):
     return disposition, route
 
 
+def current_route(opened, brief, link, fields, rounds, seats, prerequisites, answer=None):
+    """What stops the round and asks somebody to act: (disposition, route), or (None, None). In a checked round its one
+    answer says so, and only a BLOCKED verdict keeps its disposition's route (ADR-051). answer: that answer, once known."""
+    if is_checked(fields):
+        from . import _checked
+        answer = answer or _checked.answer(opened, brief, link, fields)
+        if answer['answer'] != 'operational':
+            return None, ruling_route(answer, opened['record'], str(link))
+    return _rejection(opened, brief, link, fields, rounds, seats, prerequisites)
+
+
 def requested_changes(opened, brief, rounds, outcome):
     """The latest review of one decision, when it bound this producer outcome: its inputs, and the verdicts that ask for a
     change of what it reviewed (GateRound's corrections). Later producer rounds do not answer it. rounds: the decision's
@@ -202,11 +215,16 @@ def requested_changes(opened, brief, rounds, outcome):
     if not any(item['sha256'] == outcome for item in inputs.get('producers', [])):
         return inputs, []
     seats = {role: seat(link, item) for role, item in latest_seats(fields['assignments']).items() if role in REVIEWERS}
-    _, route = _rejection(opened, brief, link, fields, rounds[:position + 1], seats, {})
-    rejecting = [item for item in seats.values() if item['state'] == 'accepted' and item['verdict'] in REJECTING]
+    _, route = current_route(opened, brief, link, fields, rounds[:position + 1], seats, {})
+    if (route or {}).get('ruled'):
+        # The ruling alone authorizes a correction, once: at the limit or while a question waits, nothing does.
+        ruling = latest_seats(fields['assignments'])[CHECKER] if route['action'] == 'correct' else None
+        return inputs, [ruling['outcome_sha256']] if ruling else []
+    rejected = [item for item in seats.values() if item['state'] == 'accepted'
+                and item['verdict'] in rejecting(is_checked(fields))]
     return inputs, corrections(route, [
         dict(sha256=item['outcome_sha256'], verdict=item['verdict'],
-             disposition=(read_disposition(item['outcome']) or {}).get('disposition')) for item in rejecting])
+             disposition=(read_disposition(item['outcome']) or {}).get('disposition')) for item in rejected])
 
 
 def admit_review(opened, brief, fields):
@@ -224,9 +242,17 @@ def facts(opened, brief, link, fields, ledgers, route, unknown):
     from .review import approval
     root = Path(opened['delivery_root'])
     decision = approval(link, fields['binding'])
+    base = dict(record=opened['record'], round=link, number=fields['round'], gate=fields['gate'], scope=fields['scope'],
+                mode=fields['mode'], binding=fields['binding'], approved=decision['approved'])
     if decision['approved']:
-        return dict(approved=True)
-    seats = {role: seat(link, item) for role, item in latest_seats(fields['assignments']).items() if role in REVIEWERS}
+        found = unsettled_approval(dict(base, budgets=_budgets(opened, root, ledgers, fields, link))) if is_checked(fields) else None
+        return found or base
+    answer = None
+    if is_checked(fields):
+        from . import _checked
+        answer = _checked.answer(opened, brief, link, fields)
+    seats = {role: seat(link, item) for role, item in latest_seats(fields['assignments']).items()
+             if role in (*REVIEWERS, CHECKER)}
     prerequisite = _prerequisite(ledgers)
     budgets = _budgets(opened, root, ledgers, fields, link)
     # The latest reviewer's budget, as its own lane projects it when the lane is required (ADR-035).
@@ -234,15 +260,14 @@ def facts(opened, brief, link, fields, ledgers, route, unknown):
     latest = budgets.get(role)
     retry = latest['retry'] if latest and latest['prerequisite'] == prerequisite else _retry(
         opened, root, prerequisite, role and (fields['gate'], fields['scope'], role), link)
-    disposition, rejection = _rejection(opened, brief, link, fields, ledgers, seats,
-                                        {role: budget['prerequisite'] for role, budget in budgets.items()})
+    disposition, rejection = current_route(opened, brief, link, fields, ledgers, seats,
+                                           {role: budget['prerequisite'] for role, budget in budgets.items()}, answer)
     # The decision-wide bound admission refuses by (admit_review), asked even without a current rejection.
     bound = dispute_bound_reached(list(rejections(opened, ledgers)), _key(fields, root))
-    return dict(record=opened['record'], round=link, number=fields['round'], gate=fields['gate'], scope=fields['scope'],
-                mode=fields['mode'], binding=fields['binding'], seats=seats,
+    return dict(base, seats=seats, **({'answer': answer} if answer else {}),
                 approval=dict(approved=decision['approved'],
                               failure=decision['failure'] and _error(decision['failure'])),
-                approved=decision['approved'], preflight=_preflight(opened, link), prerequisite=prerequisite,
+                preflight=_preflight(opened, link), prerequisite=prerequisite,
                 retry=retry, budgets=budgets,
                 route=route, disposition=disposition, rejection=rejection, disputeBound=bound,
                 effects_unknown=unknown, onRoute=_on_route(fields, brief))
@@ -286,6 +311,8 @@ def reviews(opened, brief):
                                            reason=f'Cannot inspect this review: {exc}', command=None)))
             continue
         if current.pop('approved'):
+            if 'next' in current:  # Approved, but one of its lanes still has an attempt to settle (B6).
+                statuses.append(current)
             continue
         statuses.append(review_status(current))
     return statuses

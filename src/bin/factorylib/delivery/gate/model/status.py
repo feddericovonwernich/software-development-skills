@@ -4,7 +4,7 @@ GateRound owns the answer. The facts come from its round ledger, the seats' acce
 approval (ADR-011), the staged proof preflight (ADR-018), the contextual route (ADR-019) and the retry budget
 of the prerequisite its reviewers are dispatched under. A command gathers them; every surface asks this.
 """
-from ...assignment import REVIEW_SEATS
+from ...assignment import CHECKER, REVIEW_SEATS
 from .dispositions import DISPUTE_BOUND, rejection_route
 
 # What a reviewer decides now, and what belongs to a later decision, by gate.
@@ -80,8 +80,13 @@ def _missing(facts):
 
 
 def _rejected(facts):
+    """The seats whose verdict routes the round. In a checked round only a BLOCKED one does, once both seats reported: its
+    ruling decides what a REQUEST_CHANGES is worth (ADR-051)."""
+    answer = facts.get('answer')
+    if answer and answer['answer'] != 'operational':
+        return []
     return [role for role, seat in sorted(facts['seats'].items())
-            if seat.get('state') == 'accepted' and seat.get('verdict') in ('REQUEST_CHANGES', 'BLOCKED')]
+            if seat.get('state') == 'accepted' and seat.get('verdict') in (('BLOCKED',) if answer else ('REQUEST_CHANGES', 'BLOCKED'))]
 
 
 def _role(step, facts):
@@ -179,6 +184,16 @@ def _budget(candidate, facts):
     return candidate
 
 
+def unsettled_approval(facts):
+    """The status of an approved checked round whose lanes still hold an attempt to settle, or None (B6): the next
+    decision's admission refuses while one does, so the review stays in sight until it is recorded."""
+    for role, budget in sorted(facts['budgets'].items()):
+        stale = (budget['retry'] or {}).get('staleAttempt')
+        if stale:
+            return dict(facts, rejected=[], next=_settle(role, budget['prerequisite'], stale, facts))
+    return None
+
+
 def review_status(facts):
     """The review status of one gate decision whose latest round is not approved, and its next action.
 
@@ -187,7 +202,8 @@ def review_status(facts):
     findings, or error); prerequisite and retry, the latest reviewer's budget, and budgets, each required review
     seat's own {prerequisite, retry} (ADR-035);
     route, the contextual recommendation for this round; rejection, rejection_route's answer for its
-    current rejection (ADR-017); effects_unknown; onRoute, whether the active route still has the decision. Returns
+    current rejection (ADR-017) or ruling_route's for a checked round, whose round_answer is answer (ADR-051);
+    effects_unknown; onRoute, whether the active route still has the decision. Returns
     the facts with next = {action, actor, canBlock, reason, command}.
     """
     record, link = facts['record'], facts['round']
@@ -201,7 +217,7 @@ def review_status(facts):
         prerequisite = unknown[0]['prerequisite']
         step = _next('reconcile', 'coordinator', f'The review prerequisite {prerequisite} has an ambiguous attempt.',
                      ['retry', 'inspect', record, prerequisite])
-    elif _rejected(facts):
+    elif facts.get('rejection') or _rejected(facts):
         # ADR-017: the route of the current rejection; without its facts, an untriaged one.
         step = facts.get('rejection') or rejection_route(None, dict(record=record, round=link, roles=_rejected(facts),
                                                                     disputes=0))
@@ -240,10 +256,15 @@ def review_status(facts):
             step = _next('launch', 'coordinator', f'Launch the prepared {role} dispatch.',
                          ['dispatch', 'inspect', seats[role]['dispatch']])
         elif state == 'submitted':
-            step = _next('accept', 'coordinator', f'Verify and accept the submitted {role} verdict.',
+            step = _next('accept', 'coordinator', f"Verify and accept the submitted {role} {'ruling' if role == CHECKER else 'verdict'}.",
                          ['handoff', 'accept', link, seats[role]['assignment'], str(seats[role]['attempt'])])
         else:
-            step = _next('await', 'reviewer', f'Wait for the {role} verdict.')
+            step = _next('await', 'reviewer', f"Wait for the {role} {'ruling' if role == CHECKER else 'verdict'}.")
+    elif (facts.get('answer') or {}).get('answer') == 'check':
+        step = _next('prepare', 'coordinator', 'Both verdicts are in: prepare the checker on this round.',
+                     ['dispatch', 'prepare', link, CHECKER, '--prerequisite',
+                      budgets.get(CHECKER, {}).get('prerequisite') or 'PREREQUISITE',
+                      '--assignment', 'ASSIGNMENT', '--attempt', 'ATTEMPT', '--body', 'BODY'])
     else:
         failure = facts['approval'].get('failure') or {}
         step = _next('reconcile', 'coordinator', f"The round is not approved: {failure.get('message', 'unknown')}",

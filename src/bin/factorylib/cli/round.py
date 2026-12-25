@@ -17,7 +17,7 @@ from .._records import publish, render
 from ..core import Failure, parse_frontmatter
 # Other commands ask the round rules they share through this module.
 from ..delivery.gate import (
-    PROOF_RULE, accepted_inputs, admit_round, check_brief_record, check_checklist_round, check_ordinal,
+    PROOF_RULE, RULING_RULE, accepted_inputs, admit_round, check_brief_record, check_checklist_round, check_ordinal,
     check_planned_slice, check_round_request, check_staged_scope, check_unregistered, historical_inputs, record_decision,
     route_change, validate_history,
 )
@@ -135,6 +135,7 @@ def create(args):
     if args.checklist:
         check_checklist_round(args.gate)
         fields['checklist'] = True
+    from . import _checked
     brief = Path(opened['ticket_run'])
     with locked(brief.parent):
         brief_fields, body = read_brief(brief)
@@ -155,6 +156,7 @@ def create(args):
                            factory_run=opened['factory_run'],
                            staged=args.scope != 'ticket', docs_required=args.gate == 'documentation')
             check_staged_scope(active, args.gate, args.scope)
+            _checked.require_settled_checkers(opened, brief_fields)
         from .handoff import _round
         latest, prior, superseded = {}, {}, None
         for link in brief_fields['rounds']:
@@ -192,6 +194,9 @@ def create(args):
             fields['prerequisites'] = prior
             # A review round created now holds its proof to execution output (ADR-025).
             fields['proof_rule'] = PROOF_RULE
+            if _checked.governed(opened, fields):
+                fields['ruling_rule'] = RULING_RULE  # A checker decides what blocks it (ADR-051).
+            _checked.admit_round(opened, brief_fields, fields, inputs)
             from .gate import verify_predecessors
             verify_predecessors(opened, fields, preflight={**fields, 'inspection': {'inputs': inputs}, **provenance})
         elif args.scope.startswith('slice-'):
@@ -199,6 +204,8 @@ def create(args):
             key = ('tests', 'plan')
             plan = verify(opened, 'full', 'full', key, None, None, producing=True)[key]
             check_planned_slice(args.scope, plan)
+        if not (args.manifest or args.review_inputs):
+            _checked.admit_round(opened, brief_fields, fields)
         if draft:
             fields['binding'] = binding_digest(inputs)
             retained = Path(paths['round']).with_name('binding.json')

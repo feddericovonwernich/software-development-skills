@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(FACTORY).parent))
 from factorylib.core import Failure
 from factorylib.delivery.gate import (
     answer_reason, check_gaps_answered, check_within_limit, checked_decision, fixer_gaps, is_checked, open_items, owed,
-    pins_ruling, round_answer, standing, unruled_findings,
+    pins_ruling, round_answer, ruling_route, standing, unruled_findings,
 )
 
 SEATS = ('contextual-a', 'fresh-b')
@@ -74,6 +74,9 @@ class CheckedRoundDecisionTest(unittest.TestCase):
         self.assertEqual({'answer': answer['answer'], **{key: answer[key] for key in facts}}, dict(answer=expected, **facts))
         if expected != 'approve':
             self.assertTrue(answer_reason(answer))
+        # O4, A2: only these three stop the round; a missing ruling or an approving one asks for nothing and vetoes nothing.
+        route = ruling_route(answer, 'record', 'round')
+        self.assertEqual(route and route['action'], expected if expected in ('correct', 'ask', 'limit') else None)
 
     def test_only_these_decisions_are_checked_and_only_in_a_factory_run(self):
         for gate, scope, checked in (('tests', 'plan', True), ('tests', 'slice-02', True), ('tests', 'ticket', True),

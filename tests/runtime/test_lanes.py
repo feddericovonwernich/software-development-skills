@@ -18,6 +18,7 @@ MAP = {'factoryOrchestrator': {'harness': 'claude', 'model': 'claude-opus-5-5'},
        'architectureReviewerA': {'harness': 'claude', 'model': 'claude-opus-5-5'},
        'architectureReviewerB': 'openai-codex/gpt-6.2-sol', 'worker': OMP,
        'reviewerA': {'harness': 'claude', 'model': 'claude-sonnet-5-5'}, 'reviewerB': 'openai-codex/gpt-6.1-terra',
+       'reviewChecker': {'harness': 'claude', 'model': 'claude-opus-5-6'},
        'retryUpgradeModel': {'omp': 'openai-codex/gpt-6.2-sol', 'claude': 'claude-opus-5-5'}}
 
 
@@ -82,7 +83,8 @@ class LaneTest(unittest.TestCase):
         with mock.patch.object(_lanes, 'configured_models', return_value=strings):
             self.assertEqual(_lanes.harnesses(), ['omp'])
         self.assertEqual(_lanes.SEATS, ('architecture', 'architectureReviewerA', 'architectureReviewerB',
-                                        'factoryOrchestrator', 'reviewerA', 'reviewerB', 'ticketOrchestrator', 'worker'))
+                                        'factoryOrchestrator', 'reviewChecker', 'reviewerA', 'reviewerB',
+                                        'ticketOrchestrator', 'worker'))
         # A map from before the architecture reviewers' seats is refused at startup, not run on another seat's model.
         older = {k: v for k, v in MAP.items() if k != 'architectureReviewerA'}
         with mock.patch.object(_lanes, 'configured_models', return_value=older):
@@ -110,6 +112,8 @@ class LaneTest(unittest.TestCase):
                 ('worker', 'code', None, 'worker'),
                 ('worker', 'code', 'contextual', 'reviewerA'),
                 ('worker', 'tests', 'fresh', 'reviewerB'),
+                ('worker', 'tests', 'checker', 'reviewChecker'),  # the checker of a decision (ADR-051)
+                ('worker', 'code', 'checker', 'reviewChecker'),
                 ('worker', 'final', 'independent', 'reviewerA'),
                 ('worker', 'documentation', 'fresh', 'reviewerB'),
                 ('ticket_orchestrator', 'architecture', 'contextual', 'ticketOrchestrator')):

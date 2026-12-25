@@ -17,9 +17,11 @@ HANDOFF_DISPOSITION = 'PARTIAL'
 
 # The lanes of a round: the role a dispatch is prepared for. Writers produce; the rest review.
 WRITER_LANES = ('author', 'fixer', 'verifier')
-LANES = (*WRITER_LANES, 'contextual-a', 'fresh-b', 'independent')
+# Not a seat of any workflow mode: it rules on the findings of a checked round's two seats (ADR-051).
+CHECKER = 'checker'
+LANES = (*WRITER_LANES, 'contextual-a', 'fresh-b', 'independent', CHECKER)
 # The review mode of each review lane, and the review lanes of each workflow mode.
-REVIEW_MODES = {'contextual-a': 'contextual', 'fresh-b': 'fresh', 'independent': 'independent'}
+REVIEW_MODES = {'contextual-a': 'contextual', 'fresh-b': 'fresh', 'independent': 'independent', CHECKER: 'checker'}
 REVIEW_SEATS = {'light': {'independent'}, 'full': {'contextual-a', 'fresh-b'}}
 REVIEW_LANES = set(REVIEW_MODES)
 # The assignment role a review dispatch reports; and the one a planning dispatch reports, with the lane it was prepared for.
@@ -33,7 +35,8 @@ COMPONENTS = (FACTORY_ORCHESTRATOR, TICKET_ORCHESTRATOR, WORKER)
 
 # The reviewers' own seats (ADR-034), by review mode: Reviewer A's seat also serves the single independent review
 # of light mode. The architecture gate has its own pair; authors and fixers run on `architecture` or `worker`.
-REVIEW_MODEL_SEATS = {'contextual': 'reviewerA', 'fresh': 'reviewerB', 'independent': 'reviewerA'}
+REVIEW_MODEL_SEATS = {'contextual': 'reviewerA', 'fresh': 'reviewerB', 'independent': 'reviewerA',
+                      'checker': 'reviewChecker'}
 ARCHITECTURE_REVIEW_SEATS = {'contextual': 'architectureReviewerA', 'fresh': 'architectureReviewerB',
                              'independent': 'architectureReviewerA'}
 # The seats only reviewers run on.

@@ -38,7 +38,7 @@ OMP_MAP['retryUpgradeModel'] = {'omp': SHIPPED['retryUpgradeModel']['omp']}
 def claude_map(**seats):
     return {'factoryOrchestrator': CLAUDE, 'ticketOrchestrator': CLAUDE, 'architecture': CLAUDE,
             'architectureReviewerA': CLAUDE, 'architectureReviewerB': CLAUDE, 'worker': CLAUDE,
-            'reviewerA': CLAUDE, 'reviewerB': CLAUDE,
+            'reviewerA': CLAUDE, 'reviewerB': CLAUDE, 'reviewChecker': CLAUDE,
             'retryUpgradeModel': 'claude-haiku-5-5', **seats}
 
 
@@ -166,7 +166,8 @@ class PreflightTest(unittest.TestCase):
         self.assertEqual(result['claude'], {'version': '2.1.352 (Claude Code)', 'models': ['claude-haiku-5-5']})
         self.assertEqual(self.command.call_args.args[0], ['claude', '--version'])
         self.omp.reset_mock()
-        self.assertEqual(ex.prerequisites(SHIPPED)['claude']['models'], ['claude-opus-5-5', 'claude-sonnet-5-5'])
+        self.assertEqual(ex.prerequisites(SHIPPED)['claude']['models'],
+                         ['claude-opus-5-5', 'claude-opus-5-6', 'claude-sonnet-5-5'])
         self.omp.assert_called_once()
         self.omp.reset_mock()
         mixed = ex.prerequisites(dict(omp, worker=CLAUDE, retryUpgradeModel=SHIPPED['retryUpgradeModel']))

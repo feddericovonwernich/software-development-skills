@@ -13,15 +13,15 @@ from .binding import inspect_binding
 from ..core import Failure, component, json_safe, result
 # REVIEW_SEATS, check_approval_evidence, contributes and plan_review stay importable here for review and gate.
 from ..delivery.assignment import (
-    REVIEW_LANES, REVIEW_SEATS, SHA256, check_approval_evidence, check_evidence_list, check_evidence_reference,
-    check_verdict, check_verdict_evidence, check_writer_ledger, contributes, handoff_view, plan_review, read_dispatch, read_outcome,
+    CHECKER, REVIEW_LANES, REVIEW_SEATS, SHA256, check_approval_evidence, check_evidence_list, check_evidence_reference,
+    check_findings, check_ruling_record, check_verdict, check_verdict_evidence, check_writer_ledger, contributes, handoff_view, plan_review, read_dispatch, read_outcome,
     read_validation,
     require_accepted_digest, require_attempt, require_attestation, require_complete_evidence, require_independent,
     require_latest_round, require_mutable_round, require_outcome_identity, require_outcome_status,
     require_production_history, require_producer_snapshot, require_seat, require_sha256, require_unfrozen_producer,
     requires_production_history, slice_predecessor, test_correction, writer_conflict,
 )
-from ..delivery.gate import VERDICTS, accepted_digests_valid, read_round, round_pinned, round_shape_valid
+from ..delivery.gate import VERDICTS, accepted_digests_valid, is_checked, read_round, round_pinned, round_shape_valid
 from ..delivery.ticket import read_brief
 from .evidence import _reject_symlinks
 from .round import accepted_inputs, historical_inputs, locked, replace, validate_history
@@ -118,8 +118,13 @@ def _evidence(items, root):
             raise Failure('invalid_evidence', 'Evidence is missing or its digest changed')
 
 
-def _validate_verdict(metadata, body, root):
+def _validate_verdict(metadata, body, root, dispatch, checked):
+    """Refuse a verdict or ruling that is not what its round asks for. checked: whether a checker rules on it (ADR-051)."""
+    if metadata['role'] == CHECKER:
+        return check_ruling_record(metadata, body, read_dispatch(Path(dispatch))[0])
     check_verdict(metadata, body, VERDICTS)
+    if checked and metadata.get('findings') != check_findings(metadata['verdict'], metadata.get('findings')):
+        raise Failure('invalid_verdict', 'A verdict of a checked round keeps its findings as its publication gave them')
     evidence = metadata.get('evidence', [])
     _evidence(evidence, root)
     check_verdict_evidence(metadata, evidence)
@@ -161,7 +166,7 @@ def _read(path, assignment, attempt, worktree=None):
         _independent(opened, brief, identity['writer'])
         root = Path(opened['delivery_root'])
         if identity['role'] in _REVIEWERS:
-            _validate_verdict(metadata, body, root)
+            _validate_verdict(metadata, body, root, paths['dispatch'], is_checked(fields))
         else:
             evidence = metadata.get('evidence', [])
             _evidence(evidence, root)
@@ -299,7 +304,10 @@ def require_mutable(brief, path, fields, role, writer, opened, *, launching=Fals
     observations = None
     if role in _REVIEWERS:
         if launching:
-            require_seat(role, fields['mode'])
+            require_seat(role, fields['mode'], checked=is_checked(fields))
+        elif is_checked(fields) and role != CHECKER:
+            from ._checked import require_open_snapshot
+            require_open_snapshot(brief, link, fields, Path(root))
         from .review import producers
         inputs = retained_inputs(fields, Path(root))['inputs']
         _, _, observations = producers(fields, brief, brief['rounds'][:brief['rounds'].index(link)], opened, inputs)

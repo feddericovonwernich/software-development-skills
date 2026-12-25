@@ -10,7 +10,8 @@
     "verifier",
     "contextual-a",
     "fresh-b",
-    "independent"
+    "independent",
+    "checker"
   ],
   "writer_lanes": [
     "author",
@@ -20,7 +21,8 @@
   "review_modes": {
     "contextual-a": "contextual",
     "fresh-b": "fresh",
-    "independent": "independent"
+    "independent": "independent",
+    "checker": "checker"
   },
   "review_seats": {
     "light": [

@@ -5,7 +5,7 @@ from pathlib import Path
 from .._records import publish
 from ..core import Failure, component, result
 from ..delivery.gate import (
-    DISPOSITIONS, REVIEWERS, check_disposition, disposition_path, read_disposition, render_disposition,
+    DISPOSITIONS, REVIEWERS, check_disposition, disposition_path, is_checked, read_disposition, render_disposition,
     technical_digest,
 )
 from ..delivery.ticket import read_brief, recorded_ownership
@@ -41,7 +41,7 @@ def dispose(args):
                        disposition=args.disposition, reason=args.reason, finding_refs=list(args.finding),
                        decided_by=recorded_ownership(brief)[0][-1]['owner'], question=_question(args.question))
         existing = read_disposition(item['outcome'])
-        record = check_disposition(request, verdict, existing)
+        record = check_disposition(request, verdict, existing, is_checked(fields))
         target = disposition_path(item['outcome'])
         if existing is None:
             publish(target, render_disposition(record))

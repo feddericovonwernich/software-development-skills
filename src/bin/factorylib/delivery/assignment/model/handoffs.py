@@ -1,6 +1,6 @@
 """Handoffs."""
 from ....core import Failure
-from .vocabulary import REVIEW_LANES, REVIEW_SEATS
+from .vocabulary import CHECKER, REVIEW_LANES, REVIEW_SEATS
 from .dispatch import PRODUCER_LANES, SHA256
 
 
@@ -36,9 +36,9 @@ def plan_review(fields):
     return (fields['gate'], fields['scope']) in (('architecture', 'ticket'), ('tests', 'plan'))
 
 
-def require_seat(role, mode):
-    """Refuse a review seat the workflow mode does not have."""
-    if mode not in ('light', 'full') or role not in REVIEW_SEATS[mode]:
+def require_seat(role, mode, *, checked=False):
+    """Refuse a review seat the workflow mode does not have. checked: whether a checker rules on this round (ADR-051)."""
+    if mode not in ('light', 'full') or role not in REVIEW_SEATS[mode] and not (checked and role == CHECKER):
         raise Failure('review_seats', 'Reviewer seat does not match the selected mode')
 
 
@@ -152,8 +152,8 @@ def require_production_history(fields, expected, historical):
 def writer_conflict(fields, role, prior_gate, prior_scope, prior_role, correcting_light=False):
     """The independence a writer's prior assignment breaks, as a Failure to raise, or None.
 
-    Reviewers stay distinct from producers and from the other review seat on overlapping work, and an
-    implementer may not correct tests.
+    Reviewers stay distinct from producers and from the other review seat on overlapping work, a checker from
+    everyone who worked on it, earlier checkers included (ADR-051), and an implementer may not correct tests.
     """
     gate, scope = fields['gate'], fields['scope']
     implementation_work = prior_gate in ('code', 'final')
@@ -161,7 +161,8 @@ def writer_conflict(fields, role, prior_gate, prior_scope, prior_role, correctin
                or prior_gate == 'final' and gate == 'tests' and scope != 'plan') and (
         scope == prior_scope or scope in ('ticket', 'cumulative') or prior_scope in ('ticket', 'cumulative'))
     review_conflict = overlap and ((role in REVIEW_LANES) != (prior_role in REVIEW_LANES) or
-                                   (role, prior_role) in (('contextual-a', 'fresh-b'), ('fresh-b', 'contextual-a')))
+                                   (role, prior_role) in (('contextual-a', 'fresh-b'), ('fresh-b', 'contextual-a'))
+                                   or CHECKER in (role, prior_role))
     test_conflict = (implementation_work and prior_role in PRODUCER_LANES and role in PRODUCER_LANES
                      and (gate == 'tests' and scope != 'plan' or gate == 'final' and correcting_light))
     if review_conflict:

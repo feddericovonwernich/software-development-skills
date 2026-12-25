@@ -92,7 +92,7 @@ def _submit(args):
         sheet = task_sheet(dispatch, body, worktree=args.root, scratch=scratch, path=paths['dispatch'],
                            feedback=feedback and Path(feedback) / f"{dispatch['assignment']}.md")
         if dispatch['role'] in REVIEW_LANES:
-            from .dispatch import review_sources
+            from ._review_packet import lane_sources, review_sources
             from .handoff import review_inputs
             inputs = review_inputs(paths, root)
             dispatch['bound_evidence'] = inputs['evidence']
@@ -108,6 +108,8 @@ def _submit(args):
                 if purpose is not None:
                     source['purpose'] = purpose
                 sources.append(source)
+            sources += [dict(kind=kind, path=str(path), purpose=purpose) for kind, path, _, purpose in lane_sources(paths)]
+            dispatch.pop('lane_inputs', None)
         if args.view and sheet is None:
             raise Failure('invalid_dispatch', 'A reviewer has no task sheet; read its context without --text')
         return {**dispatch, 'body': body, 'delivery_root': str(root), 'round_file': paths['round'],
@@ -131,6 +133,8 @@ def _submit(args):
             fields['impediment'] = args.impediment
         if args.handoff is not None:
             fields['handoff'] = args.handoff
+    elif args.gap_reasons is not None:
+        fields['gap_reasons'] = args.gap_reasons
     try:
         return _publish_outcome(root, paths, fields, body, tree=args.root, sources=(args.body,), retry=True)
     except Failure as exc:
@@ -169,6 +173,9 @@ def register(actions):
             action.add_argument('--evidence', dest='evidence_file', type=Path, action='append', default=[])
             action.add_argument('--evidence-ref', action='append', default=[])
             action.add_argument('--authored-evidence', type=Path)
+        if operation == 'complete':
+            action.add_argument('--gap-reasons', type=_details_json, metavar='JSON',
+                                help='why each gap of the ruling that was left unchanged stays, by its id')
         if operation == 'block':
             action.add_argument('--disposition', choices=BLOCK_DISPOSITIONS)
             action.add_argument('--impediment', type=_details_json, metavar='JSON')

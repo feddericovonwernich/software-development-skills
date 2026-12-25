@@ -3,7 +3,7 @@
 One module per concept. This package re-exports them, so `delivery.assignment` and its callers do not change.
 """
 from .vocabulary import (
-    BLOCK_DISPOSITIONS, COMPLETE_DISPOSITION, COMPONENTS, DISPOSITIONS, FACTORY_ORCHESTRATOR, HANDOFFS,
+    BLOCK_DISPOSITIONS, CHECKER, COMPLETE_DISPOSITION, COMPONENTS, DISPOSITIONS, FACTORY_ORCHESTRATOR, HANDOFFS,
     HANDOFF_DISPOSITION, IMPEDIMENT_CATEGORIES, IMPEDIMENT_FIELDS, LANES, ORCHESTRATOR_SEATS, OUTCOME_DISPOSITIONS,
     PLANNER, PLANNER_LANE, REVIEWER, REVIEW_LANES, REVIEW_MODES, REVIEW_SEATS, REVIEWER_SEATS, SAFE_STOPS, TICKET_ORCHESTRATOR, WORKER,
     WRITER_LANES, lane_seat, model_seat, process_seat,
@@ -15,9 +15,9 @@ from .progress import (
     snapshot_protection, stale_proof, status_of, substantiated, tracks_progress, validate_progress,
 )
 from .dispatch import (
-    PRODUCER_LANES, SHA256, artifact_roles, check_ledger_entry, evidence_roles, needs_approved_inputs, needs_approved_tests,
+    ANSWERS, CARRIED_GAPS, CHANGES, CLAIMS, OPEN_ITEMS, PRODUCER_LANES, SHA256, artifact_roles, check_ledger_entry, evidence_roles, needs_approved_inputs, needs_approved_tests,
     require_after_prerequisites, require_after_tests, require_assignable, require_attempt, require_new_assignment,
-    require_on_route, require_registered_round, require_review_input,
+    require_lane_inputs, require_on_route, require_registered_round, require_review_input,
 )
 from .launch import (
     RETIRABLE_VIOLATIONS, binds_review_token, check_dispatch_binding, check_dispatch_identity, check_launch_claim,
@@ -56,7 +56,8 @@ from .checks import (
 from .evidence import NOT_OUTPUT, authored_twin, evidence_directory, execution_output
 from .feedback import FEEDBACK_FIELDS, authorized_assignments, entry_ids, feedback_entries, sanitized
 from .rulings import (
-    CHECKER, ISSUE_FIELDS, MARKS, OPEN_STATES, STATES, UNTESTABLE, check_findings, check_ruling, finding_ref, short_ref,
+    ISSUE_FIELDS, MARKS, OPEN_STATES, RULING, STATES, UNTESTABLE, check_findings, check_gap_reasons, check_ruling,
+    check_ruling_record, finding_ref, ruling_fields, short_ref,
 )
 from .sheet import handoff_view, task_sheet
 from .naming import coordinator_label, coordinator_name, factory_writer, owner_name, session_name

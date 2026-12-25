@@ -8,11 +8,13 @@ GateRound's answer (gate/model/checked.py).
 import re
 
 from ....core import Failure
+from .dispatch import SHA256
 
-CHECKER = 'checker'
 STATES = ('BLOCK', 'GAP', 'LATER', 'WRONG', 'UNPROVEN', 'OWNER', 'CLOSED')
 # The states that leave something to take care of.
 OPEN_STATES = ('BLOCK', 'GAP', 'LATER', 'UNPROVEN', 'OWNER')
+# What a ruling's record holds where a reviewer's holds its verdict: it neither approves nor rejects.
+RULING = 'RULING'
 MARKS = ('now', 'later')
 UNTESTABLE = 'No test can show this:'
 _FINDING = {'id', 'mark', 'title', 'why', 'places', 'data_risk'}
@@ -193,3 +195,30 @@ def check_ruling(owes, items):
         found[item['id']] = item
     _check_coverage(found, owes)
     return list(found.values())
+
+
+def ruling_fields(dispatch, identity, items):
+    """The fields a ruling publishes: the assignment's identity, its items, and which of them another decision owns."""
+    return dict(identity, verdict=RULING, status='COMPLETE', evidence=[], items=check_ruling(dispatch['owes'], items),
+                carried=[item['id'] for item in dispatch['owes']['carried']])
+
+
+def check_ruling_record(metadata, body, dispatch):
+    """Refuse a ruling that is not exactly what its own dispatch asked for."""
+    if (not body.strip() or metadata.get('verdict') != RULING or metadata.get('status') != 'COMPLETE'
+            or metadata.get('evidence') != [] or not isinstance(metadata.get('binding'), str)
+            or not SHA256.fullmatch(metadata['binding']) or 'owes' not in dispatch):
+        _refuse('invalid_verdict', 'A ruling has a body, its assigned binding and the items its dispatch owes')
+    if metadata != dict(metadata, **ruling_fields(dispatch, {}, metadata.get('items'))):
+        _refuse('invalid_verdict', 'A ruling keeps its items in the form its publication gave them')
+
+
+def check_gap_reasons(dispatch, reasons):
+    """The reasons a fixer gives for the gaps it left as they were, refused unless its dispatch bound that gap."""
+    gaps = (dispatch.get('ruling') or {}).get('gaps', [])
+    if not isinstance(reasons, dict) or any(not isinstance(text, str) or not text.strip() for text in reasons.values()):
+        _refuse('invalid_outcome', 'Give the reason of each gap left unchanged as text')
+    unknown = sorted(set(reasons) - set(gaps))
+    if unknown:
+        _refuse('invalid_outcome', f"This assignment binds no gap {', '.join(unknown)}")
+    return {identity: reasons[identity].strip() for identity in gaps if identity in reasons}

@@ -23,7 +23,12 @@ def equivalence_key(gate, scope, technical_sha256, binding):
     return [gate, scope, technical_sha256, binding]
 
 
-def check_disposition(request, verdict, existing):
+def rejecting(checked):
+    """The verdicts whose disposition routes a round. In a checked round a ruling decides on a REQUEST_CHANGES (O12)."""
+    return ('BLOCKED',) if checked else REJECTING
+
+
+def check_disposition(request, verdict, existing, checked=False):
     """The disposition record to keep for this rejecting verdict, refused unless it may be recorded.
 
     request holds the record's fields; verdict is the accepted verdict ({verdict, status}); existing is the
@@ -32,6 +37,8 @@ def check_disposition(request, verdict, existing):
     """
     if verdict.get('verdict') not in REJECTING:
         raise Failure('disposition_not_rejection', 'Only an accepted rejecting verdict has a disposition')
+    if verdict['verdict'] not in rejecting(checked):
+        raise Failure('disposition_not_rejection', 'A checker rules on the findings of this round: only a BLOCKED verdict has a disposition')
     if request['disposition'] not in DISPOSITIONS:
         raise Failure('invalid_disposition', f"Use one of {', '.join(DISPOSITIONS)}")
     reason = request['reason']

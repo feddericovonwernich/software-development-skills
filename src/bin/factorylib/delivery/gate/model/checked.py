@@ -178,6 +178,31 @@ def check_within_limit(before):
                                      'or block the ticket with that decision')
 
 
+def ruling_route(answer, record, link):
+    """Who acts next on a round whose ruling, question or limit stops it, in the shape of rejection_route, or None: the
+    round then waits for its seats or its checker, is approved, or its BLOCKED verdict's own disposition routes it.
+
+    Without a ruling, or with an approving one, nothing asks for a correction and nothing is vetoed (O4, A2).
+    """
+    name = answer['answer']
+    if name not in ('correct', 'ask', 'limit'):
+        return None
+    reason = f'{answer_reason(answer)}.'
+
+    def route(action, actor, more, command=None, can_block=False):
+        return dict(action=action, actor=actor, canBlock=can_block, reason=f'{reason} {more}', command=command,
+                    disposition=None, disputed=False, ruled=True)
+
+    if name == 'correct':
+        return route('correct', 'coordinator', 'Dispatch the author or fixer: its task lists these items. The corrected artifact '
+                     'needs a new round, with both reviews and a ruling.')
+    if name == 'ask':
+        return route('ask', 'owner', 'Record the answer (review answer-request), or block with the question.',
+                     ['review', 'answer-request', record, link, '--item', answer['unanswered'][0], '--answer', 'ANSWER'], True)
+    return route('limit', 'owner', 'They may grant more rounds (review answer-request), or block with the decision.',
+                 ['review', 'answer-request', record, link, '--rounds', 'ROUNDS'], True)
+
+
 # Items across the ticket's decisions.
 
 def statements(history):
@@ -269,11 +294,19 @@ def carried_gaps(history, gate, scope):
     return [dict(item, round=row['round'], ruling=last['sha256']) for item in last['items'] if item['state'] == 'GAP']
 
 
-def owed(history, gate, scope, on_route, answered=()):
+def answered_items(history, answers):
+    """The ids of the OWNER items the owner has answered: the next ruling judges the work against each answer."""
+    known = {(item['ruling'], item['item']) for item in answers if item['kind'] == 'item'}
+    decided = [_decides(said) for said in statements(history).values()]
+    return sorted(found['item']['id'] for found in decided if found['item']['state'] == 'OWNER'
+                  and (found['ruling'], found['item']['id']) in known)
+
+
+def owed(history, gate, scope, on_route, answers=()):
     """What the next ruling of this decision must give a state (the `owes` of its dispatch).
 
     on_route(gate, scope): whether the active route still has a decision. A decision that left it hands its open items
-    and unruled findings to the next ruling of the same gate (N3, B2). answered: ids of answered OWNER items.
+    and unruled findings to the next ruling of the same gate (N3, B2). answers: the owner's.
     """
     carried = carried_gaps(history, gate, scope)
     inherited = {item['id'] for item in carried}
@@ -285,6 +318,7 @@ def owed(history, gate, scope, on_route, answered=()):
                     and decided['item']['state'] in OPEN_STATES)
         if (mine or departed) and identity not in inherited:
             items.append(decided['item'])
+    answered = {item['id'] for item in items}.intersection(answered_items(history, answers))
     findings = [item for item in unruled_findings(history)
                 if (item['gate'], item['scope']) == (gate, scope)
                 or item['gate'] == gate and not on_route(item['gate'], item['scope'])]

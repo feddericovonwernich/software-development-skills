@@ -1,29 +1,30 @@
 """Prepare immutable dispatches and register their exact assignments."""
 
 import hashlib
-import json
 from pathlib import Path
 
-from . import _lanes, _scratch, execution
+from . import _checked, _lanes, _scratch, execution
 from .._layout import layout
 from ._publication import receipt_bytes, receipt_path, verify_receipt
+from . import _review_packet as _packets
+from ._review_packet import packet as _review_packet, review_sources  # Continuity and submission ask them here.
 from .._records import publish, render
 from ._rework import earned
 from .retry import dispatch_slot
 from .ticket import check_planning
-from ..core import Failure, component, resource
+from ..core import Failure, component
 from ..delivery.assignment import (
-    LANES, RETIRABLE_VIOLATIONS, artifact_roles, binds_review_token, check_dispatch_binding, check_dispatch_identity,
+    LANES, RETIRABLE_VIOLATIONS, binds_review_token, check_dispatch_binding, check_dispatch_identity,
     check_launch_claim, check_launch_identity, check_launch_state, check_ledger_entry, check_settlement, check_writer_entry,
-    check_writer_ledger, completion_requirement, claimed, competing_writer, evidence_roles, lane_attempt, launch_identity,
+    check_writer_ledger, completion_requirement, claimed, competing_writer, lane_attempt, launch_identity,
     lane_seat, launch_view, model_seat, needs_approved_inputs, needs_approved_tests, needs_inactive_writer, parse_launch_claim, read_dispatch,
     read_outcome, read_settlement, require_after_prerequisites, require_after_tests, require_assignable,
     require_attempt, require_claimed_producer, require_complete_original, require_inactive_writer,
     require_never_launched, require_new_assignment, require_on_route, require_registered_round, require_retirable,
-    require_review_input, require_review_token,
+    require_review_token,
 )
-from ..delivery.gate import obligations_footer, read_round, review_obligations
-from ..delivery.ticket import decisions_text, dispatch_body, read_brief
+from ..delivery.gate import read_round
+from ..delivery.ticket import dispatch_body, read_brief
 from .handoff import _REVIEWERS, _round, _validate, production_inputs, require_mutable, writer_ledger
 from .round import accepted_inputs, layout_args, locked, publish_or_recover, replace
 
@@ -67,45 +68,6 @@ def _implementation_inputs(opened, fields, path, brief):
     return {'path': tests['path'], **accepted_inputs(tests)}
 
 
-def review_sources(paths, root, inputs):
-    policy = resource('skills/software-development/'
-                      'socratic-requirements-intake/references/application-lifecycle-policy.md')
-    for kind, path in [('dispatch', Path(paths['dispatch'])), ('lifecycle_policy', policy)]:
-        yield kind, path, hashlib.sha256(path.read_bytes()).hexdigest()
-    for category, kind in [('requirements', 'requirements'), ('artifact', 'current_artifact'),
-                           ('evidence', 'current_evidence')]:
-        for item in inputs[category]:
-            path = root / item['path']
-            # The binding admits only safe relative paths, so they always sit under the root.
-            require_review_input(item['path'], path.name, path.parent.name, path.relative_to(root).parts,
-                                 inputs.get('producers', []))
-            yield kind, path, item['sha256']
-
-
-def _evidence_roles(fields, inputs, verified, observations):
-    from .gate import matches_baseline
-    return evidence_roles(fields, inputs, verified, observations, matches_baseline)
-
-
-def _review_packet(paths, root, *, create_inputs=None):
-    from .handoff import review_inputs
-    inputs = create_inputs if create_inputs is not None else review_inputs(paths, root)
-    sources = {}
-    for kind, path, digest in review_sources(paths, root, inputs):
-        ref = hashlib.sha256(str(path).encode()).hexdigest()
-        sources.setdefault(ref, dict(path_ref=ref, source_kind=kind, source_ref=digest, allowed=True))
-    text = json.dumps(dict(version='sdlc-v1', sources=list(sources.values())))
-    packet = Path(paths['dispatch'] + '.audit.json')
-    if create_inputs is not None:
-        try:
-            publish(packet, text)
-        except FileExistsError:
-            pass  # Reconcile a prior publication before registering the dispatch.
-    if packet.resolve() != packet or not packet.is_file() or packet.read_bytes() != text.encode():
-        raise Failure('invalid_manifest', 'Missing or changed review access manifest')
-    return dict(audit_manifest=str(packet), audit_sha256=hashlib.sha256(text.encode()).hexdigest())
-
-
 def prepare(args):
     component(args.assignment)
     require_attempt(args.attempt)
@@ -147,6 +109,7 @@ def prepare(args):
         from ._review_continuation import admit_preparation
         # ADR-019: refuse a contextual dispatch no route admits; ADR-035: a continuation takes no retry model.
         continuing = admit_preparation(opened, brief, fields, args)
+        _checked.admit_lane(opened, brief, path, fields, args.role)  # ADR-051: the round's one answer, and its limit.
         if args.role in _REVIEWERS:
             from ._review_status import admit_review
             admit_review(opened, brief, fields)  # ADR-017: a repeated dispute is adjudicated, not reviewed again.
@@ -174,26 +137,10 @@ def prepare(args):
                 from ._verification import bind_candidate
                 bind_candidate(metadata, args.root)
         if args.role not in _REVIEWERS:
+            body += _checked.producer_inputs(opened, brief, fields, metadata)
             assignment, body = dispatch_body(metadata, body)
         if args.role in _REVIEWERS:
-            from .handoff import review_inputs
-            inputs = review_inputs(target, Path(opened['delivery_root']))
-            metadata['evidence_roles'] = _evidence_roles(fields, inputs, verified, observations)
-            metadata['artifact_roles'] = artifact_roles(inputs)
-            staged = fields['scope'] == 'plan' or fields['scope'].startswith('slice-')
-            body += '\n\n' + obligations_footer(review_obligations(fields['gate'], fields['scope'], staged,
-                                                                    bool(fields.get('checklist'))))
-            body += '\n\n' * ('decisions' in fields) + decisions_text(fields.get('decisions'))
-            body += ('\n\n## Publish your verdict\n\n'
-                     'Predecessor RED means the original behavior should fail the new assertion, not that '
-                     'the candidate failed. Evidence and artifact labels describe the bound purpose, not a verdict. '
-                     'Read review_sources in the JSON text from factory_assignment_context. For each ID call '
-                     'factory_review_source with {"source":"S1"} (replace S1 with that ID). Read the returned '
-                     'text directly, not .data. For omitted content use the exact packet path with :N-M:raw. '
-                     'Call factory_submit_verdict with verdict '
-                     '(APPROVED, REQUEST_CHANGES or BLOCKED) and body (your findings). For APPROVED cite '
-                     'only current_evidence source IDs in evidence_refs. Only architecture and tests/plan reviews '
-                     'may substitute evidence_not_applicable with a reason.\n')
+            body, inputs = _packets.describe(opened, brief, fields, metadata, target, body, verified, observations)
         with dispatch_slot(Path(opened['delivery_root']), args.prerequisite, args.assignment, args.attempt,
                            target['dispatch'], lane_seat(fields['gate'], args.role),
                            progress=bool(metadata.get('progress_from')), continuation=continuing,
@@ -399,6 +346,8 @@ def inspect(args):
             else:
                 digest = item['sha256']
         reservation = {}
+        if args.reserve:
+            _checked.admit_lane(opened, brief, paths['round'], ledger, role, str(path))
         if args.reserve and role in _REVIEWERS:
             from ._review_status import admit_review
             admit_review(opened, brief, ledger)

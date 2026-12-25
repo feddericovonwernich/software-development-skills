@@ -227,6 +227,8 @@ def set_route(args):
         active = route(brief, args.mode, args.checklist, args.reason, staged=args.staged,
                        factory_run=opened['factory_run'], predecessor=args.predecessor,
                        docs_required=args.docs_required, replay_required=args.replay_required)
+        from ._checked import require_settled_checkers
+        require_settled_checkers(opened, brief)
         scope = correction_scope(args.test_correction, args.correction_scope, active['staged'])
         if args.architecture_drift or args.test_correction:
             from .gate import affected_decisions
