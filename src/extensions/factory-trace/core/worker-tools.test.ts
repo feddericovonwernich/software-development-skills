@@ -276,6 +276,12 @@ test('a checker has only its context, its sources and its ruling', async () => {
   const item = { ...claim, id: 'T1', state: 'BLOCK', fix: 'Count zero.', from: ['abc:F1'], untestable: false };
   expect(await call('submit_ruling', { body, items: [item] })).toEqual(['artifact', 'ruling', pin, '--items', expect.any(String)]);
   expect(await call('submit_ruling', { body, items: [] })).toEqual(['artifact', 'ruling', pin, '--items', expect.any(String)]);
+  // A last look also writes the issues of what stays (ADR-052).
+  const issue = { title: 'Count is wrong', items: ['T1'], what: 'It counts one.', impact: 'Every reader.', done_when: 'It counts zero.' };
+  expect(await call('submit_ruling', { body, items: [{ ...item, state: 'LATER', serious: true }], issues: [issue] })).toEqual(
+    ['artifact', 'ruling', pin, '--items', expect.any(String), '--issues', expect.any(String)]);
+  await expect(call('submit_ruling', { body, items: [item], issues: [{ ...issue, items: [] }] })).rejects.toThrow();
+  await expect(call('submit_ruling', { body, items: [item], issues: [{ ...issue, labels: ['bug'] }] })).rejects.toThrow();
   await expect(call('submit_ruling', { body, items: [{ ...item, state: 'APPROVED' }] })).rejects.toThrow();
   await expect(call('submit_ruling', { body })).rejects.toThrow();
 });
