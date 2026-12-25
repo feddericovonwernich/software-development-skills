@@ -236,8 +236,10 @@ class CheckedFixture(PublishingFixture):
         root = self.reviews.root
         (root / 'findings.json').write_text(json.dumps(list(findings)))
         (root / 'cited.json').write_text(json.dumps([self.evidence] if verdict != 'BLOCKED' and self.evidence else []))
+        cited = ('--evidence', root / 'cited.json') if self.evidence or verdict == 'BLOCKED' else (
+            '--evidence-not-applicable', 'Nothing runs in a plan')
         self.call('artifact', 'verdict', prepared['dispatch'], '--verdict', verdict, '--body', root / 'body.md',
-                  '--evidence', root / 'cited.json', '--findings', root / 'findings.json', **expected)
+                  *cited, '--findings', root / 'findings.json', **expected)
         return prepared if expected or not accept else self.accepted(prepared)
 
     def both(self, path, a='APPROVED', b='APPROVED', found_a=(), found_b=()):

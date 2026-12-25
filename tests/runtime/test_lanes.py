@@ -112,7 +112,7 @@ class LaneTest(unittest.TestCase):
                 ('worker', 'code', None, 'worker'),
                 ('worker', 'code', 'contextual', 'reviewerA'),
                 ('worker', 'tests', 'fresh', 'reviewerB'),
-                ('worker', 'tests', 'checker', 'reviewChecker'),  # the checker of a decision (ADR-051)
+                ('worker', 'tests', 'checker', 'reviewChecker'),  # the checker's own seat (ADR-051, A13)
                 ('worker', 'code', 'checker', 'reviewChecker'),
                 ('worker', 'final', 'independent', 'reviewerA'),
                 ('worker', 'documentation', 'fresh', 'reviewerB'),

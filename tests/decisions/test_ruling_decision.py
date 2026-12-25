@@ -89,6 +89,7 @@ class RulingDecisionTest(unittest.TestCase):
         self.refused('invalid_ruling', check_ruling, owes(), [item('T1-1', 'DROP')], says='state must be')
 
     def test_a_code_review_has_no_gaps(self):
+        """N4: a missing test of the code decision blocks or is left for later; there is no later test review."""
         self.refused('invalid_ruling', check_ruling, owes('code', 'C'), [item('C1', 'GAP')], says='no gaps')
 
     def test_a_risk_to_data_is_never_deferred_and_never_lost_in_a_merge(self):
