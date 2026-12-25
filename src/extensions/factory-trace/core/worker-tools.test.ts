@@ -179,6 +179,16 @@ test('reviewers cannot run a check', () => {
   expect(worker('reviewer').names).not.toContain('factory_run_check');
 });
 
+test('a contextual reviewer is told where its problems go, with a checker and without', () => {
+  process.env.SOFTWARE_FACTORY_REVIEW_MODE = 'contextual';
+  const tools = new Map<string, { name: string; description: string }>();
+  installWorkerTools(ompHost({ zod: z, registerTool: (tool: { name: string; description: string }) => tools.set(tool.name, tool) } as never),
+    FACTORY, 'reviewer', () => pin);
+  const { description } = tools.get('factory_submit_verdict')!;
+  expect(description).toContain('Put new findings in body, unless your assignment asks for findings');
+  expect(description).toContain('only the coverage list and what you checked in body');
+});
+
 // VF-124 (#71): tests/delivery/test_retained_submission.py runs this against a reserved verification it prepared
 // through the CLI, so the native tools reach the real CLI. Without that dispatch there is nothing to run.
 const vf124 = process.env.FACTORY_VF124_DISPATCH;

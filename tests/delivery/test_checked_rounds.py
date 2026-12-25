@@ -108,12 +108,60 @@ class CheckedRoundTest(CheckedFixture):
         a, _ = self.both(path, a='REQUEST_CHANGES')
         self.rule(path, [item('T1', 'GAP', ref(a))])
         self.open_review('tests', self.last_inputs, violation='gaps_unanswered')
+        self.assertIn('Dispatch a fixer', self.next()['reason'])
+        self.prepare_lane(self.producing('tests'), 'author', status=1, violation='fixer_required')
         self.produce('tests', role='fixer', evidence=self.evidence)
         self.open_review('tests', self.last_inputs, violation='gaps_unanswered')
         self.produce('tests', role='fixer', reasons={'T1': 'The product cannot return less than zero.'}, evidence=self.evidence)
         path = self.open_review('tests', self.last_inputs)
-        self.both(path)
+        # Who judges the reasons reads them, and the fresh reviewer never does.
+        found, (a, b) = ref(a), (self.prepare_lane(path, 'contextual-a'), self.prepare_lane(path, 'fresh-b'))
+        self.verdict(path, 'contextual-a', prepared=a)
+        self.verdict(path, 'fresh-b', prepared=b)
         checker = self.prepare_lane(path, 'checker')
+        for prepared, reads in ((a, True), (checker, True), (b, False)):
+            reasons = Path(prepared['dispatch']).with_name('gap-reasons.md')
+            bound = [source['path'] for source in metadata(Path(prepared['dispatch'])).get('lane_inputs', [])]
+            self.assertEqual([reasons.is_file(), str(reasons.relative_to(self.reviews.delivery)) in bound], [reads, reads], prepared['role'])
+            if reads:
+                self.assertIn('T1 Item T1\n\nThe product cannot return less than zero.', reasons.read_text())
         self.rule(path, [], prepared=checker, status=1, violation='ruling_incomplete')
-        self.rule(path, [item('T1', 'GAP', ref(a))], prepared=checker)
+        self.rule(path, [item('T1', 'GAP', found)], prepared=checker)
         self.gate(path)  # A gap blocks once (O5, A5): it is a leftover now.
+
+    def test_what_a_lane_was_given_must_still_be_there_when_its_outcome_counts(self):
+        path = self.round_of_tests()
+        a, _ = self.both(path, a='REQUEST_CHANGES')
+        checker = self.prepare_lane(path, 'checker')
+        claims = Path(checker['dispatch']).with_name('claims.md')
+        given, items = claims.read_text(), [item('T1', 'LATER', ref(a))]
+
+        def changed(call, **expected):
+            claims.write_text(given.replace('contextual-a', 'fresh-b'))
+            call(status=1, violation='lane_source_changed', **expected)
+            claims.write_text(given)
+        changed(lambda **expected: self.rule(path, items, prepared=checker, **expected))
+        self.rule(path, items, prepared=checker, accept=False)
+        changed(lambda **expected: self.accepted(checker, **expected))
+        # A file that stays changed strands nobody: the ruling is retired, and the checker starts again.
+        claims.write_text('other')
+        self.call('dispatch', 'settle', checker['dispatch'], '--authorized', '--reason', 'Its claims changed', '--writer-inactive',
+                  '--digest', digest(Path(checker['outcome'])))
+        checker = self.prepare_lane(path, 'checker')
+        claims = Path(checker['dispatch']).with_name('claims.md')
+        given = claims.read_text()
+        self.rule(path, items, prepared=checker)
+        changed(lambda **expected: self.gate(path, **expected))
+        self.gate(path)
+
+    def test_a_checked_review_is_told_where_its_problems_go(self):
+        """The closing text asked for the findings in body, against the task above it; the checker reads only the entries."""
+        _, old = self.before_the_rule('before')
+        path = self.round_of_tests('after', role='fixer')
+        for role in ('contextual-a', 'fresh-b'):
+            text = Path(self.prepare_lane(path, role)['dispatch']).read_text()
+            self.assertIn('BLOCKED), findings (every problem, as entries) and body (only the coverage list and what you checked).', text)
+            self.assertNotIn('body (your findings)', text)
+        text = Path(old).with_name('dispatch.md').read_text()
+        self.assertIn('(APPROVED, REQUEST_CHANGES or BLOCKED) and body (your findings). For APPROVED', text)
+        self.assertNotIn('coverage list and what', text)

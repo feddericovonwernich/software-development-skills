@@ -6,12 +6,15 @@ lane through its dispatch and not through a coordinator's memory.
 """
 import difflib
 import hashlib
+from itertools import chain, count
 from pathlib import Path
 
 from . import _checked
 from .._records import publish
 from ..core import Failure, resource
-from ..delivery.assignment import ANSWERS, CARRIED_GAPS, CHANGES, CHECKER, CLAIMS, OPEN_ITEMS, short_ref
+from ..delivery.assignment import (
+    ANSWERS, CARRIED_GAPS, CHANGES, CHECKER, CLAIMS, GAP_REASONS, OPEN_ITEMS, UNTESTABLE, short_ref,
+)
 from ..delivery.gate import blocking
 
 _TEXTS = 'skills/software-development/sdlc-orchestrator/references/checked-review/'
@@ -70,10 +73,15 @@ def _finding(item):
 
 def _claims(fields, owes):
     source = 'plan' if fields['gate'] == 'tests' else 'test'
+    other = ''
+    if owes['carried'] and fields['gate'] == 'tests' and fields['scope'] != 'ticket':
+        other = (f"\n\nThis review is of {fields['scope']} alone. A gap that the plan puts in another slice stays GAP, with "
+                 f'untestable true and a fix that begins "{UNTESTABLE} the plan puts it in slice-NN" and names that slice. It '
+                 'does not hold this one, and the review of that slice gets it again.')
     return (f"# What this ruling owes a state\n\nDecision {fields['gate']}/{fields['scope']}, round {fields['round']}.\n\n"
             f"## Findings\n\n{_lines([_finding(item) for item in owes['findings']])}\n\n"
             f"## The list so far\n\n{_lines([_item(item) for item in owes['items']])}\n\n"
-            f"## Gaps the {source} review left open\n\n{_lines([_item(item) for item in owes['carried']])}\n")
+            f"## Gaps the {source} review left open\n\n{_lines([_item(item) for item in owes['carried']])}{other}\n")
 
 
 def _open_items(items, standing):
@@ -95,18 +103,34 @@ def _carried(fields, gaps):
     return f"{head}\n\n{_lines([_item(item) for item in gaps])}\n"
 
 
-def _bytes(root, inputs):
-    """The content a review bound, by the name its reader knows: a product path, or the name of a retained file."""
-    if inputs.get('snapshot'):
-        found = {name: entry and root / entry['artifact'] for name, entry in inputs['snapshot'].items()}
+def _retained(before, after):
+    """The retained files of two versions, each {name: path}. A name that a version has twice gets a number there, and a file
+    that did not change keeps its name in both, so that no file hides another."""
+    found, known = [], {}
+    for inputs in (before, after):
+        rows = [(Path(item['path']).name, item) for item in inputs['artifact']]
+        files = {}
+        for name, item in sorted(rows, key=lambda row: (row[0], row[1]['sha256']) not in known):
+            labels = chain([known.get((name, item['sha256'])), name], (f'{name} ({number})' for number in count(2)))
+            label = next(label for label in labels if label and label not in files)
+            files[label] = item['path']
+            known.setdefault((name, item['sha256']), label)
+        found.append(files)
+    return found
+
+
+def _versions(root, before, after):
+    """The content of two bound versions, by the name its reader knows: a product path, or the name of a retained file."""
+    if before.get('snapshot') and after.get('snapshot'):
+        found = [{name: entry and entry['artifact'] for name, entry in inputs['snapshot'].items()} for inputs in (before, after)]
     else:
-        found = {Path(item['path']).name: root / item['path'] for item in inputs['artifact']}
-    return {name: path.read_bytes() if path else None for name, path in found.items()}
+        found = _retained(before, after)
+    return [{name: (root / path).read_bytes() if path else None for name, path in files.items()} for files in found]
 
 
 def _changes(root, before, after):
     """changes.diff: what differs between two bound versions. A file that is not text is only named."""
-    old, new, parts = _bytes(root, before), _bytes(root, after), []
+    (old, new), parts = _versions(root, before, after), []
     for name in sorted({*old, *new}):
         pair = old.get(name), new.get(name)
         if pair[0] == pair[1]:
@@ -131,6 +155,13 @@ def _keep(root, target, name, text, purpose):
         if path.resolve() != path or not path.is_file() or path.read_bytes() != raw:
             raise Failure('original_mismatch', f'{path} differs from what this preparation would write') from None
     return dict(path=path.relative_to(root).as_posix(), sha256=hashlib.sha256(raw).hexdigest(), purpose=purpose)
+
+
+def _reasons(root, target, state):
+    """The fixer's reasons for the gaps it left, as a source of a lane that judges them, or nothing."""
+    given = [outcome for outcome in state['reasons'] if outcome['gap_reasons']]
+    return [_keep(root, target, GAP_REASONS, _checked.reasons_text(outcome, state['standing']['ruled']['rulings'][-1]['items']),
+                  'Why the fixer left gaps as they are') for outcome in given]
 
 
 def _original(root, path, digest, purpose):
@@ -162,6 +193,7 @@ def instructions(opened, brief, fields, metadata, target):
     if role == 'contextual-a':
         if ruled:
             sources.append(_keep(root, target, OPEN_ITEMS, _open_items(owes['items'], standing), 'Open and settled items'))
+        sources += _reasons(root, target, state)
         if owes['carried']:
             sources.append(_keep(root, target, CARRIED_GAPS, _carried(fields, owes['carried']),
                                  'Gaps an earlier review left open'))
@@ -172,6 +204,7 @@ def instructions(opened, brief, fields, metadata, target):
                 for item in state['verdicts']]
     if state['ruling']:
         sources.append(_original(root, state['ruling']['outcome'], state['ruling']['sha256'], 'The last ruling'))
+    sources += _reasons(root, target, state)
     if state['answers']:
         sources.append(_keep(root, target, ANSWERS, _checked.answers_text(state['answers']), "The owner's answers"))
     kind = 'plan' if fields['scope'] == 'plan' else fields['gate']

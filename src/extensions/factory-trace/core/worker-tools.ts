@@ -163,7 +163,7 @@ export function installWorkerTools(host: Host, factory: string, role: unknown, a
   } else if (reviewer) {
     host.registerTool({
       name: 'factory_submit_verdict', label: 'Submit review verdict',
-      description: 'Cite current_evidence IDs in evidence_refs. Omit unused fields. For architecture or a test plan without applicable evidence, give evidence_not_applicable instead. Put new findings in body.',
+      description: 'Cite current_evidence IDs in evidence_refs. Omit unused fields. For architecture or a test plan without applicable evidence, give evidence_not_applicable instead. Put new findings in body, unless your assignment asks for findings: then put every problem there, and only the coverage list and what you checked in body.',
       parameters: z.object({ ...submission, verdict,
         evidence_not_applicable: z.string().min(1).optional(), findings }).strict(),
       execute: (params, ctx) => run(ctx.cwd, ctx.signal, 'verdict', ['--verdict', params.verdict, ...evidence(params)], params.body, params.evidence_content,

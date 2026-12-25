@@ -12,6 +12,9 @@ from ..delivery.assignment import (
 from ..delivery.gate import is_checked, obligations_footer, review_obligations
 from ..delivery.ticket import decisions_text
 
+_BODY = ' and body (your findings)'
+# A checked round keeps findings as entries, so its body holds only what was checked (ADR-051).
+_CHECKED_BODY = ', findings (every problem, as entries) and body (only the coverage list and what you checked)'
 _PUBLISH = ('\n\n## Publish your verdict\n\n'
             'Predecessor RED means the original behavior should fail the new assertion, not that '
             'the candidate failed. Evidence and artifact labels describe the bound purpose, not a verdict. '
@@ -19,7 +22,7 @@ _PUBLISH = ('\n\n## Publish your verdict\n\n'
             'factory_review_source with {"source":"S1"} (replace S1 with that ID). Read the returned '
             'text directly, not .data. For omitted content use the exact packet path with :N-M:raw. '
             'Call factory_submit_verdict with verdict '
-            '(APPROVED, REQUEST_CHANGES or BLOCKED) and body (your findings). For APPROVED cite '
+            f'(APPROVED, REQUEST_CHANGES or BLOCKED){_BODY}. For APPROVED cite '
             'only current_evidence source IDs in evidence_refs. Only architecture and tests/plan reviews '
             'may substitute evidence_not_applicable with a reason.\n')
 
@@ -84,8 +87,9 @@ def describe(opened, brief, fields, metadata, target, body, verified, observatio
     obligations = obligations_footer(review_obligations(fields['gate'], fields['scope'], staged,
                                                         bool(fields.get('checklist'))))
     decisions = '\n\n' * ('decisions' in fields) + decisions_text(fields.get('decisions'))
+    publish = _PUBLISH
     if is_checked(fields):
         from ._lane_inputs import instructions
         body += instructions(opened, brief, fields, metadata, target)
-    body += '\n\n' + obligations + decisions
-    return body + ('' if metadata['role'] == CHECKER else _PUBLISH), inputs
+        publish = '' if metadata['role'] == CHECKER else _PUBLISH.replace(_BODY, _CHECKED_BODY)
+    return body + '\n\n' + obligations + decisions + publish, inputs

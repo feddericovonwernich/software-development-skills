@@ -8,4 +8,4 @@ Give every claim of both reviews exactly one state. Nothing is dropped without a
 - OWNER: only the owner can decide it, and this decision cannot advance without the answer. "why" is the question. A question that can wait is LATER or UNPROVEN, with the question in "why".
 - CLOSED: it was open, and the current version resolves it.
 
-Leave out only praise, statements of what was checked, and notes about work that belongs to a later step by the approved plan. Do not merge a real claim into a wrong one.
+Every finding gets a state, also one that asks for nothing here. A finding that is only about style, or about work that a later step of the approved plan does, is WRONG for this decision: quote the place it talks about, or the line of the plan that has the work. Do not merge a real claim into a wrong one.
