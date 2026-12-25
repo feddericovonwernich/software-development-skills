@@ -323,8 +323,10 @@ class CheckedFixture(PublishingFixture):
         slot = dict(path=path, role='checker', assignment=f'{name}-3', attempt=3)
         self.record_lane(slot, 'strategy', '--reason', 'Another way', '--expected', 'A ruling')
         self.stalled(self.prepare_lane(path, 'checker'))
-        # The checker already runs on the model an upgrade leads to, so its last attempt keeps it (ADR-034).
-        model = _lanes.lane('reviewChecker')['model']
+        # The checker already runs on the model an upgrade leads to, so its last attempt keeps it (ADR-034). An upgrade is
+        # offered as for every lane; recording it names the one that this lane takes.
+        fields, model = metadata(Path(path)), _lanes.lane('reviewChecker')['model']
+        self.assertIn('upgrade', self.call('retry', 'inspect', self.record, f"{fields['gate']}-{fields['scope']}-checker")['actions'])
         self.record_lane(dict(slot, assignment=f'{name}-4', attempt=4), 'retained', '--seat', 'reviewChecker', '--prior-model', model,
                          '--model', model, '--reason', 'Two stalls', '--expected', 'A ruling', '--authorizer', 'factory-policy',
                          '--policy', 'one retention')
