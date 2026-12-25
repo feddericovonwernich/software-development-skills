@@ -71,7 +71,8 @@ class DisputeVerifierTest(unittest.TestCase):
         dispatch = note(self.root / folder / role / 'dispatch.md', writer=writer)
         save(Path(dispatch + '.launch.json'), {})
         save(Path(dispatch + '.audit.json'), dict(sources=[dict(source_ref=ref) for ref in sources]))
-        outcome = note(self.root / folder / role / 'verdict.md', verdict=verdict, status='COMPLETE')
+        outcome = note(self.root / folder / role / 'verdict.md', verdict=verdict, status='COMPLETE', writer=writer,
+                       binding=folder.removesuffix('-review'))
         return dict(role=role, writer=writer, attempt=1, assignment=writer, dispatch=dispatch, sha256=delivery.digest(dispatch),
                     outcome=outcome, outcome_sha256=delivery.digest(outcome))
 

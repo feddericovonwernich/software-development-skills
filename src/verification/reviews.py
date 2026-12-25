@@ -42,9 +42,19 @@ def seats(review):
     return latest if all(map(_published, latest.values())) else {}
 
 
-def _refs(item):
+def _original(review, item):
+    """One accepted original of a checked round, replaced ones included, when it is still what the round recorded."""
+    fields = note(item['outcome'])
+    names = [name for name in ('role', 'assignment', 'attempt') if name in fields and name in item]
+    if (digest(item['outcome']) != item['outcome_sha256'] or fields.get('binding') != review['binding']
+            or fields.get('writer') != item['writer'] or any(fields[name] != item[name] for name in names)):
+        raise ValueError(f"{item['outcome']} is not the original that its round accepted")
+    return fields
+
+
+def _refs(review, item):
     """The findings of one accepted verdict, as a ruling names them."""
-    return {f"{item['outcome_sha256']}:{finding['id']}" for finding in note(item['outcome']).get('findings', ())}
+    return {f"{item['outcome_sha256']}:{finding['id']}" for finding in _original(review, item).get('findings', ())}
 
 
 def ruling(review):
@@ -56,22 +66,22 @@ def ruling(review):
     item = _latest(review).get(CHECKER) if checked(review) else None
     if item is None or not _published(item):
         return None, None
-    original = note(item['outcome'])
+    original = _original(review, item)
     others = {row['writer'] for row in review['assignments'] if row['role'] != CHECKER}
-    if (digest(item['outcome']) != item['outcome_sha256'] or original['verdict'] != 'RULING' or original['status'] != 'COMPLETE'
-            or original['binding'] != review['binding'] or original['writer'] != item['writer'] or item['writer'] in others):
+    if original['verdict'] != 'RULING' or original['status'] != 'COMPLETE' or item['writer'] in others:
         raise ValueError('The ruling is no original of an independent checker of this round')
     items = original['items']
     accepted = [row for row in review['assignments'] if row['role'] == CHECKER and _published(row)]
-    named = {ref for row in accepted for entry in note(row['outcome'])['items'] for ref in entry['from']}
-    owed = {ref for row in review['assignments'] if row['role'] in SEATS and row.get('outcome_sha256') for ref in _refs(row)}
+    named = {ref for row in accepted for entry in _original(review, row)['items'] for ref in entry['from']}
+    owed = {ref for row in review['assignments'] if row['role'] in SEATS and row.get('outcome_sha256') for ref in _refs(review, row)}
     if any(entry['state'] not in _STATES for entry in items) or not owed <= named:
         raise ValueError('The ruling leaves a finding of its round without a state')
     return item, items
 
 
 def _verdicts(review):
-    found = [note(item['outcome']) for item in seats(review).values()]
+    read = (lambda item: _original(review, item)) if checked(review) else (lambda item: note(item['outcome']))
+    found = [read(item) for item in seats(review).values()]
     return found if found and all(verdict['status'] == 'COMPLETE' for verdict in found) else []
 
 

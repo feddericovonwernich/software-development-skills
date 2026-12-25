@@ -22,7 +22,7 @@ class SyntheticRoundTest(unittest.TestCase):
             dispatch.write_text(role)
             Path(f'{dispatch}.launch.json').write_text('{}')
             found = [dict(id='F1')] if says != 'APPROVED' else []
-            outcome.write_text('---\n' + json.dumps(dict(status='COMPLETE', verdict=says, findings=found)) + '\n---\n')
+            outcome.write_text('---\n' + json.dumps(dict(status='COMPLETE', verdict=says, findings=found, binding='one', writer=role)) + '\n---\n')
             rows.append(dict(role=role, writer=role, attempt=1, dispatch=str(dispatch), outcome=str(outcome),
                              outcome_sha256=delivery.digest(outcome)))
         self.finding = f"{rows[0]['outcome_sha256']}:F1"
@@ -64,7 +64,7 @@ class SyntheticRoundTest(unittest.TestCase):
                 reviews.approved(dict(review, ruling_rule=unknown))
 
     def test_a_ruling_must_be_an_independent_original_that_covers_every_finding(self):
-        for changes, pattern in ((dict(writer='fresh-b'), 'independent'), (dict(binding='other'), 'independent'),
+        for changes, pattern in ((dict(writer='fresh-b'), 'original'), (dict(binding='other'), 'original'),
                                  (dict(verdict='APPROVED'), 'independent'), ({'from': []}, 'without a state')):
             with self.subTest(changes=changes):
                 self.write('code', 'ticket', 'REQUEST_CHANGES')
@@ -76,6 +76,30 @@ class SyntheticRoundTest(unittest.TestCase):
         Path(row['outcome']).write_text(Path(row['outcome']).read_text().replace('LATER', 'CLOSED'))
         with self.assertRaisesRegex(ValueError, 'original'):
             self.judged()
+
+    def test_every_original_that_took_part_is_still_what_the_round_accepted(self):
+        """Only the last ruling was compared: a changed verdict or an earlier ruling still decided the round."""
+        self.rule('OWNER')
+        ruled_notes.rule(self.path, [dict(id='T1', state='CLOSED')], attempt=2, writer='checker-2')
+        self.assertEqual(self.judged(), (True, False))
+        for row in delivery.note(self.path)['assignments']:
+            outcome = Path(row['outcome'])
+            kept, fields = outcome.read_text(), delivery.note(outcome)
+            with self.subTest(writer=row['writer'], attempt=row['attempt']):
+                outcome.write_text(kept + 'Added later.\n')
+                with self.assertRaisesRegex(ValueError, 'not the original'):
+                    self.judged()
+                outcome.write_text(kept)
+            for name in ('writer', 'binding'):
+                with self.subTest(writer=row['writer'], differs=name):
+                    ledger = self.path.read_text()
+                    ruled_notes.republish(self.path, row, **{name: 'another'})
+                    with self.assertRaisesRegex(ValueError, 'not the original'):
+                        self.judged()
+                    self.path.write_text(ledger)
+                    outcome.write_text(kept)
+            self.assertEqual(fields, delivery.note(outcome))
+        self.assertEqual(self.judged(), (True, False))
 
     def test_a_second_ruling_after_the_owner_answered_decides(self):
         self.rule('OWNER')

@@ -197,7 +197,7 @@ class ReviewRecoveryTest(unittest.TestCase):
                         reservationDigest='reservation', verdictDigest='verdict')
         save(control / 'old.1.settled.json', original)
         b = dict(role='fresh-b', writer='fresh', attempt=1, dispatch=str(self.folder / 'fresh'),
-                 outcome=note(self.folder / 'b.md', status='COMPLETE', verdict='APPROVED', binding='fixed'))
+                 outcome=note(self.folder / 'b.md', status='COMPLETE', verdict='APPROVED', binding='fixed', writer='fresh'))
         b['outcome_sha256'] = delivery.digest(b['outcome'])
         save(Path(b['dispatch'] + '.launch.json'), {})
         info = {}
@@ -214,7 +214,7 @@ class ReviewRecoveryTest(unittest.TestCase):
                      authorized=True, never_launched=True)
                 return row, None
             note(Path(row['outcome']), verdict=verdict, status='BLOCKED' if verdict == 'BLOCKED' else 'COMPLETE',
-                 binding=binding)
+                 binding=binding, writer=row['writer'])
             row['outcome_sha256'] = delivery.digest(row['outcome'])
             save(folder / 'verdict.md.receipt.json', dict(dispatch_sha256=row['sha256'], outcome_sha256=row['outcome_sha256']))
             before = prior['assignment']

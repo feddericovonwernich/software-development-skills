@@ -68,7 +68,8 @@ class RetainedVerifierTest(unittest.TestCase):
     def seat(self, folder, role, writer, verdict):
         dispatch = note(self.root / folder / role / 'dispatch.md', writer=writer)
         save(Path(dispatch + '.launch.json'), {})
-        outcome = note(self.root / folder / role / 'verdict.md', verdict=verdict, status='COMPLETE')
+        outcome = note(self.root / folder / role / 'verdict.md', verdict=verdict, status='COMPLETE', writer=writer,
+                       binding=folder.removesuffix('-review'))
         return dict(role=role, writer=writer, attempt=1, dispatch=dispatch, outcome=outcome,
                     outcome_sha256=delivery.digest(outcome))
 
