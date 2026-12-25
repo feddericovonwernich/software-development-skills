@@ -137,8 +137,9 @@ def session_entries(path, offset):
 def approval_entries(path, offset, name=DEFAULT):
     """(raw line, entry) for each transcript line from offset, the entry as the owner-approval decision reads it:
     None for a line that is not an entry, otherwise `{'asks': [(call, form)], 'results': [result]}` with each
-    result `{'call', 'ok', 'answers': [(question, label)], 'confirmed': {question}}`. Only the harness's
-    native ask and its answer are carried; a chat message is not a decision."""
+    result `{'call', 'ok', 'answers': [(question, label)], 'confirmed': {question}, 'delegated':
+    {question}}`: what the harness says was approved, and by which choice. Claude Code reports the label alone, so there both hold
+    its question. Only the harness's native ask and its answer are carried; a chat message is not a decision."""
     convert = adapter(name).approval_entry
     for raw, entry in session_entries(path, offset):
         yield raw, convert(entry)

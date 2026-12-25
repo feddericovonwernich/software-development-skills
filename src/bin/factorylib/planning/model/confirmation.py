@@ -10,6 +10,7 @@ import re
 
 from ...core import Failure
 from .bodies import section_start
+from .delegation import answerer, attributed, delegate_label, delegate_limits, delegate_note, given_by, with_delegate, within
 from .identity import planning_id
 from .intake import REPLAY_OWNER
 
@@ -149,7 +150,9 @@ def answered(event, request, slug):
         calls = {approval['call'] for approval in event['approvals']}
         return (all(request[key] == value for key, value in dict(
                     slug=slug, run=event['run'], ledger=event['sequence'] - 1, intakes=event['intakes'], pages=len(event['approvals'])).items())
-                and len(calls) == request['pages'] and all(approval['session'] == request['session'] for approval in event['approvals']))
+                and len(calls) == request['pages'] and all(approval['session'] == request['session'] and attributed(approval, request)
+                                                           and given_by(approval) == given_by(event['approvals'][0])
+                                                           for approval in event['approvals']))
     except (KeyError, TypeError, Failure):
         return False
 
@@ -163,6 +166,28 @@ def unconfirmation_event(sequence, identifier, reason):
     if not reason.strip():
         raise Failure('invalid_reason', 'Say why the confirmation is withdrawn')
     return dict(schema=1, sequence=sequence, kind='withdrawal', id=identifier, reason=reason.strip())
+
+
+def _last_confirmation(events, identifier):
+    return next((event for event in reversed(events) if event['kind'] == 'confirmation'
+                 and any(row['id'] == identifier for row in event['intakes'])), None)
+
+
+def by_owner(events, intakes):
+    """Whether the owner themselves gave the last confirmation of each of these intakes."""
+    found = [_last_confirmation(events, row['id']) for row in intakes]
+    return not any(event and given_by(event['approvals'][0]) for event in found)
+
+
+def delegable_confirmation(events, identifiers):
+    """What a delegation must hold for its delegate to confirm these intakes: (its kinds, ''), or ([], why only the owner can)."""
+    last = {}
+    for event in events:
+        last.update({name: event['kind'] for name in [event.get('id'), *(row['id'] for row in event.get('intakes', ()))] if name})
+    back = [name for name in identifiers if last.get(name) == 'withdrawal']
+    if back:
+        return [], f"{', '.join(back)}: the confirmation was withdrawn, and only the owner gives it again"
+    return ['intakes'], ''
 
 
 def last_confirmed(events, identifier):
@@ -179,7 +204,7 @@ def how_to_confirm(slug, identifiers):
 
 def confirmation_answer(events, slug, identifier, text):
     """Whether the owner has confirmed exactly this text: confirmed, changed, withdrawn or unconfirmed, and what to do."""
-    last = next((event for event in reversed(events) if event.get('id') == identifier
+    given, last = {}, next((event for event in reversed(events) if event.get('id') == identifier
                  or any(row['id'] == identifier for row in event.get('intakes', ()))), None)
     if last is None:
         answer, reason = 'unconfirmed', (f'The owner has not confirmed the intake {identifier} here; with `--ready` in place of its ID, one '
@@ -187,11 +212,12 @@ def confirmation_answer(events, slug, identifier, text):
     elif last['kind'] == 'withdrawal':
         answer, reason = 'withdrawn', f"The owner withdrew the intake {identifier}: {last['reason']}"
     elif last_confirmed(events, identifier) == text:
-        answer, reason = 'confirmed', f'The owner confirmed this text of the intake {identifier}'
+        given = given_by(last['approvals'][0])
+        answer, reason = 'confirmed', f"{answerer(last['approvals'][0])} confirmed this text of the intake {identifier}"
     else:
-        answer, reason = 'changed', f'The intake {identifier} is not the text that the owner confirmed'
+        answer, reason = 'changed', f"The intake {identifier} is not the text that {within(last['approvals'][0])} confirmed"
     following = '' if answer == 'confirmed' else how_to_confirm(slug, [identifier])
-    return dict(id=identifier, answer=answer, sha256=text_digest(text), reason=reason, next=following)
+    return dict(id=identifier, answer=answer, sha256=text_digest(text), reason=reason, next=following, **given)
 
 
 # Requests and their form
@@ -244,14 +270,15 @@ def changed_lines(events, intakes):
 _KINDS = {'-': 'Removed: ', '+': 'Added: '}
 
 
-def form_text(intakes, changes):
-    """What the owner reads: each intake whole, after the lines that changed since the text they confirmed last."""
+def form_text(intakes, changes, *, own=True):
+    """What the owner reads: each intake whole, after the lines that changed since the text that was confirmed last. own: whether
+    they confirmed that one themselves."""
     parts = []
     for row in intakes:
         parts.append(f"{row['id']}: {row['title']}")
         if row['id'] in changes:
             lines = [_KINDS[sign] + line.strip() for sign, _, line in changes[row['id']] if line.strip()]
-            parts.append('\n'.join(['Changed since the text you confirmed before:', *lines, '', 'The whole text now:']))
+            parts.append('\n'.join([f"Changed since the text {'you' if own else 'that was'} confirmed before:", *lines, '', 'The whole text now:']))
         parts.append(row['text'].strip('\n'))
     return '\n\n'.join([*parts, LEFT_OUT])
 
@@ -273,25 +300,27 @@ def _rows(line):
     return rows
 
 
-def _notice(changes, pages):
-    """What stands right above the choices of an OMP form: each changed line under its place, or how many there are and where."""
+def _notice(changes, pages, own=True, room=NOTICE_ROWS):
+    """What stands right above the choices of an OMP form: each changed line under its place, or how many there are and where.
+    own: whether the owner confirmed the last text themselves; room: the rows it may take."""
+    it, them = ('you confirmed it', 'you confirmed them') if own else ('it was confirmed', 'they were confirmed')
     shown, before, texts = [], None, {'-': set(), '+': set()}
     for name, lines in changes.items():
         for sign, place, line in lines:
             if (name, place) != before:
-                shown.append(f"{name} changed since you confirmed it{place and f', under {place}'}:")
+                shown.append(f"{name} changed since {it}{place and f', under {place}'}:")
                 before = name, place
             shown.append(_KINDS[sign] + (line.strip() or '(empty line)'))
             if line.strip():
                 texts[sign].add((name, place, line.strip()))
     alike = texts['-'] & texts['+']
-    if not alike and sum(map(_rows, shown)) <= NOTICE_ROWS:
+    if not alike and sum(map(_rows, shown)) <= room:
         return '\n'.join(shown)
     names, rows = ', '.join(changes), [(sign, line.strip()) for lines in changes.values() for sign, _, line in lines]
     removed, empty = sum(sign == '-' for sign, _ in rows), sum(not text for _, text in rows)
     added = len(rows) - removed
-    lead = (f"{names if _rows(names) == 1 else f'{len(changes)} of these intakes'} changed since you confirmed "
-            f"{'it' if len(changes) == 1 else 'them'}.")
+    lead = (f"{names if _rows(names) == 1 else f'{len(changes)} of these intakes'} changed since "
+            f'{it if len(changes) == 1 else them}.')
     if empty == len(rows):
         return f'{lead} Only empty lines were removed ({removed}) or added ({added}): no word changed.'
     # The list before the whole text has neither the empty lines nor the indentation, as on Claude Code.
@@ -330,20 +359,29 @@ def paged(text, limit):
     return [*pages, page] if page else pages
 
 
-def confirmation_asks(text, slug, key, *, plain, limit, changes):
-    """The native asks that show the text, in order: plain text for Claude Code, a form for OMP. No two are equal."""
+def confirmation_asks(text, slug, key, *, plain, limit, changes, own=True, offered=None):
+    """The native asks that show the text, in order: plain text for Claude Code, a form for OMP. No two are equal. own: whether the
+    owner confirmed the last text themselves; offered: the delegate whose choice each page also has."""
+    said = [delegate_limits(offered['name']), delegate_note(offered)] if offered else []
+    label = delegate_label(offered, CONFIRM) if offered else ''
+
     def shown(part, number, total, notice=''):
         head = f'Intake request {key}', f'{slug} / the scope you confirm, page {number} of {total}'
         if plain:
-            return dict(questions=[dict(question='\n\n'.join(['\n'.join(head), part, QUESTION]), header='Intake', multiSelect=False, options=[
+            return dict(questions=[dict(question='\n\n'.join(['\n'.join([*head, *said]), part, QUESTION]), header='Intake', multiSelect=False, options=[
                 dict(label='Not yet', description='Nothing is confirmed'),
-                dict(label=CONFIRM, description='The factory builds this text, once every page is confirmed')])])
-        return dict(html=f'<form><p>{head[0]}</p><p>{head[1]}</p><pre>{escape(part, quote=False)}</pre>{notice}<fieldset><legend>{QUESTION}</legend>'
-                         f'<label><input type="radio" name="{CONFIRM_FIELD}" value="deny" checked>Not yet</label>'
-                         f'<label><input type="radio" name="{CONFIRM_FIELD}" value="approve">{CONFIRM}</label></fieldset></form>')
+                dict(label=CONFIRM, description='The factory builds this text, once every page is confirmed'),
+                *([dict(label=label, description='The same, given for the owner')] if offered else [])])])
+        about = f'<p>{said[0]}</p>' if offered else ''
+        form = (f'<form><p>{head[0]}</p><p>{head[1]}</p>{about}<pre>{escape(part, quote=False)}</pre>{notice}'
+                f'<fieldset><legend>{QUESTION}</legend>'
+                f'<label><input type="radio" name="{CONFIRM_FIELD}" value="deny" checked>Not yet</label>'
+                f'<label><input type="radio" name="{CONFIRM_FIELD}" value="approve">{CONFIRM}</label></fieldset></form>')
+        return dict(html=with_delegate(form, offered, field=CONFIRM_FIELD, label=CONFIRM))
     room = limit - _units(shown('', 999, 999)['questions'][0]['question']) if plain else limit
     parts = paged(text, room)
-    notice = f'<pre>{escape(_notice(changes, len(parts)), quote=False)}</pre>' if changes and not plain else ''
+    room_left = max(NOTICE_ROWS - (_rows(said[1]) + _rows(label) if offered else 0), 1)
+    notice = f'<pre>{escape(_notice(changes, len(parts), own, room_left), quote=False)}</pre>' if changes and not plain else ''
     return [shown(part, number, len(parts), notice) for number, part in enumerate(parts, 1)]
 
 

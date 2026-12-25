@@ -10,9 +10,10 @@ def pending_intake(identifier):
     return dict(id=identifier, state=PENDING)
 
 
-def pinned_intake(identifier, digest):
-    """The pin of a text, which the delivery keeps in a file named by its digest."""
-    return dict(id=identifier, state=PINNED, sha256=digest, text=f'intake-{digest}.md')
+def pinned_intake(identifier, digest, *, by_delegate=False):
+    """The pin of a text, which the delivery keeps in a file named by its digest. by_delegate: the owner's delegate confirmed it, so a
+    new account, key or live service that it names still needs the owner."""
+    return dict(id=identifier, state=PINNED, sha256=digest, text=f'intake-{digest}.md', **(dict(delegate=True) if by_delegate else {}))
 
 
 def brief_intake(brief):
@@ -23,7 +24,8 @@ def brief_intake(brief):
     if isinstance(found, dict) and isinstance(found.get('id'), str) and found['id']:
         digest = found.get('sha256')
         if found == pending_intake(found['id']) or (
-                isinstance(digest, str) and re.fullmatch('[0-9a-f]{64}', digest) and found == pinned_intake(found['id'], digest)):
+                isinstance(digest, str) and re.fullmatch('[0-9a-f]{64}', digest)
+                and found == pinned_intake(found['id'], digest, by_delegate=found.get('delegate') is True)):
             return found
     raise Failure('invalid_brief', 'The brief names no valid intake')
 

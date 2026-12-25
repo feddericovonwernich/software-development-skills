@@ -26,8 +26,8 @@ def omp_ask(form, call='call-1'):
     return dict(type='message', message=dict(role='assistant', content=[part]))
 
 
-def omp_answer(field, label, *, approved=True, call='call-1'):
-    text = 'User answers:\n' + json.dumps({field: 'approve' if approved else 'deny'})
+def omp_answer(field, label, *, approved=True, call='call-1', value='approve'):
+    text = 'User answers:\n' + json.dumps({field: value if approved else 'deny'})
     return dict(type='message', message=dict(
         role='toolResult', toolName='ask', toolCallId=call, isError=False,
         details=dict(answers=[dict(name=field, answer=label if approved else KEEP)]),

@@ -244,7 +244,7 @@ def _result(entry, part, attributable):
     answers = answered.get('answers') if isinstance(answered, dict) else None
     answers = list(answers.items()) if isinstance(answers, dict) else []
     return dict(call=part.get('tool_use_id'), ok=part.get('is_error') in (None, False) and bool(answers),
-                answers=answers, confirmed={question for question, _ in answers})
+                answers=answers, confirmed={question for question, _ in answers}, delegated={question for question, _ in answers})
 
 
 def approval_entry(entry):

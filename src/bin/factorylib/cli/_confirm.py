@@ -3,11 +3,12 @@ import hashlib
 from pathlib import Path
 import secrets
 
-from . import _approval, _confirmations, _durable, _ledger, _runtime
+from . import _approval, _confirmations, _delegations, _durable, _ledger, _runtime
 from .. import runtime
 from ..core import Failure, component
 from ..planning import (
-    CONFIRM, CONFIRM_FIELD, answered, applied_grant, changed_lines, confirmation_asks, confirmation_event, fitting, form_text, misplaced, require_same_scope,
+    CONFIRM, CONFIRM_FIELD, answered, applied_grant, by_owner, changed_lines, confirmation_asks, confirmation_event,
+    delegable_confirmation, fitting, form_text, misplaced, require_same_scope,
     scope_violations, unconfirmation_event,
 )
 from ..planning.records import read_note
@@ -60,8 +61,9 @@ def _texts(root, slug, identifiers):
 
 def _asks(events, data, key):
     harness, changes = data['harness'], changed_lines(events, data['intakes'])
-    return confirmation_asks(form_text(data['intakes'], changes), data['slug'], key, plain=harness == PLAIN,
-                             limit=LIMITS.get(harness, FORM_LIMIT), changes=changes)
+    own = by_owner(events, data['intakes'])
+    return confirmation_asks(form_text(data['intakes'], changes, own=own), data['slug'], key, plain=harness == PLAIN,
+                             limit=LIMITS.get(harness, FORM_LIMIT), changes=changes, own=own, offered=data.get('delegate'))
 
 
 def _session(root, owner):
@@ -97,12 +99,14 @@ def request(args):
         events, session = _confirmations.events(root, slug), _session(root, owner)
         data = dict(slug=slug, run=owner['run'], ledger=len(events), intakes=shown, harness=runtime.transcript_harness(session),
                     session=str(session), offset=session.stat().st_size, nonce=secrets.token_hex(16))
+        offered, alone = _delegations.offering(root, lambda: slug, lambda: delegable_confirmation(events, [row['id'] for row in shown]))
+        data.update(offered)
         data['pages'] = len(_asks(events, data, '0' * 64))
         raw = _ledger.encode(data)
         key = hashlib.sha256(raw).hexdigest()
         kept = _ledger.folder(root, 'intakes', slug, create=True)
         _durable._publish(_durable._private(kept / 'requests', True) / f'{key}.json', raw)
-        return dict(request=key, asks=_asks(events, data, key), intakes=[row['id'] for row in shown], left=left, lacking=lacking)
+        return dict(request=key, asks=_asks(events, data, key), intakes=[row['id'] for row in shown], left=left, lacking=lacking, **alone)
 
 
 def _requested(root, slug, key):
@@ -129,14 +133,17 @@ def apply(args):
                 run=owner['run'], session=str(_session(root, owner)), ledger=len(events),
                 intakes=_texts(root, slug, [row['id'] for row in data['intakes']])))
             approvals = _approval.verify_asks(Path(data['session']), _asks(events, data, args.request), data['offset'], key=args.request,
-                                              field=CONFIRM_FIELD, label=CONFIRM)
+                                              field=CONFIRM_FIELD, label=CONFIRM, offered=data.get('delegate'),
+                                              standing=lambda: _delegations.events(root, slug))
             event = confirmation_event(data, len(events) + 1, args.request, approvals)
             if not answered(event, data, slug):  # The ledger would count as damaged with it.
                 raise Failure('confirmation_request', 'The answers do not each name a call of their own; make a new request')
             _ledger.append(_ledger.folder(root, 'intakes', slug), event)
-        return dict(sequence=event['sequence'], intakes=[row['id'] for row in event['intakes']],
+        credited = _delegations.credited(event['approvals'][0])
+        by = ", given by the owner's delegate" if credited else ''  # The note can be public, so it holds no name.
+        return dict(sequence=event['sequence'], intakes=[row['id'] for row in event['intakes']], **credited,
                     evidence=f'- Confirming phrase/event: "{CONFIRM}" on the form of the factory, confirmation '
-                             f"{event['sequence']} of {slug} in run {event['run']}")
+                             f"{event['sequence']} of {slug} in run {event['run']}{by}")
 
 
 def withdraw(args):

@@ -294,7 +294,7 @@ class AnswerTest(unittest.TestCase):
             got = start_answer(found, other, granted, intake, confirmed)
             self.assertEqual((got['answer'], got['scope']), (answer, scope), (granted, confirmed))
         self.assertEqual(start_answer(project, project, None, intake, no)['next'], 'Confirm')
-        self.assertIn('is not the one the owner allowed', start_answer(ticket, ask, dict(id='B'), intake, yes)['reason'])
+        self.assertIn('is not the one this ticket was allowed to start from', start_answer(ticket, ask, dict(id='B'), intake, yes)['reason'])
 
 
 class PagesTest(unittest.TestCase):

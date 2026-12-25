@@ -213,7 +213,7 @@ def check_ruling_finished(found, unfinished):
         raise Failure('ruling_unfinished', f"The checker {', '.join(unfinished)} has not finished: accept its ruling, or settle "
                                            'it (dispatch settle), before the decision goes on')
     if found and found['answer'] == 'check' and found['owner']:
-        raise Failure('ruling_due', f"The owner answered {', '.join(found['owner'])}: prepare the checker on the same round first, "
+        raise Failure('ruling_due', f"There is an answer to {', '.join(found['owner'])}: prepare the checker on the same round first, "
                                     'which judges the work against the answer')
 
 

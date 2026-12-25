@@ -4,15 +4,15 @@ from html import escape
 from pathlib import Path
 import secrets
 
-from . import _approval, _confirmations, _durable, _ledger, _permissions, _runtime
+from . import _approval, _confirmations, _delegations, _durable, _ledger, _permissions, _runtime
 from .._layout import layout
 from ..core import Failure, component, result
 from ..delivery.assignment import TICKET_ORCHESTRATOR, WORKER
 from ..delivery.ticket import filing_where
 from ..planning import (
-    APPROVE_PERMISSIONS, FILE_ISSUES, PERMISSIONS_FIELD, applied_grant, form_facts, grant_event, kept_permissions, merge_checks,
+    APPROVE_PERMISSIONS, FILE_ISSUES, PERMISSIONS_FIELD, applied_grant, delegable_grant, form_facts, grant_event, kept_permissions, merge_checks,
     parse_permission_request, permission_names, permission_state, issue_repository, permissions_record, permissions_view,
-    require_fresh_request, withdrawal_event,
+    require_fresh_request, with_delegate, withdrawal_event,
 )
 from .intake import resolve
 from .project import project_dir
@@ -26,13 +26,15 @@ def _form(state, data, key):
                     for heading, lines in form_facts(state, data))
     record = '' if data['tickets'] else (f"<p>The factory writes this in {_permissions.RECORD} of the project and commits that "
                                          f"file on the branch {escape(data['branch'])}.</p>")
-    return (f"<form><p>Permission request {key}</p><p>{data['slug']} / what this factory may do without asking you</p>"
-            f'{facts}{record}<p>Always yours: new accounts, keys or tokens; live or external services not approved yet; deleting '
+    offered = data.get('delegate')
+    form = (f"<form><p>Permission request {key}</p><p>{data['slug']} / what this factory may do without asking you</p>"
+            f"{facts}{record}<p>Always {'with the owner' if offered else 'yours'}: new accounts, keys or tokens; live or external services not approved yet; deleting "
             'what cannot be recovered; weakening a guard, a review or a gate; an administrator bypass or a change to branch '
             'protection. You can withdraw any of this at any time.</p>'
             '<fieldset><legend>Allow this?</legend>'
             f'<label><input type="radio" name="{PERMISSIONS_FIELD}" value="deny" checked>Keep asking me</label>'
             f'<label><input type="radio" name="{PERMISSIONS_FIELD}" value="approve">{APPROVE_PERMISSIONS}</label></fieldset></form>')
+    return with_delegate(form, offered, field=PERMISSIONS_FIELD, label=APPROVE_PERMISSIONS)
 
 
 def _filing(root, owner, tickets, names):
@@ -86,10 +88,12 @@ def request(args):
             data = _observed(args.root, args.slug, owner, events, tickets, names)
             data.update(tickets=tickets, permissions=names, checks=checks, intakes=intakes, nonce=secrets.token_hex(16),
                         offset=Path(data['session']).stat().st_size)
+            offered, alone = _delegations.offering(args.root, lambda: args.slug, lambda: delegable_grant(events, data))
+            data.update(offered)
             raw = _ledger.encode(data)
             key = hashlib.sha256(raw).hexdigest()
             _durable._publish(_durable._private(ledger / 'requests', True) / f'{key}.json', raw)
-            return dict(request=key, form=_form(permission_state(events), data, key))
+            return dict(request=key, form=_form(permission_state(events), data, key), **alone)
 
 
 def _requested(root, slug, key):
@@ -119,13 +123,14 @@ def apply(args):
             observed = _observed(args.root, args.slug, owner, events, data['tickets'], data['permissions'])
             require_fresh_request(data, dict(observed, intakes=_intakes(args.root, args.slug, data['intakes'])))
             approval = _approval.verify(Path(data['session']), _form(permission_state(events), data, args.request),
-                                        data['offset'], field=PERMISSIONS_FIELD, label=APPROVE_PERMISSIONS)
+                                        data['offset'], field=PERMISSIONS_FIELD, label=APPROVE_PERMISSIONS,
+                                        offered=data.get('delegate'), standing=lambda: _delegations.events(args.root, args.slug))
             text = None if data['tickets'] else permissions_record(data['permissions'], data['checks'], args.request)
             event = grant_event(dict(data, record=text), len(events) + 1, args.request, approval)
             _ledger.append(ledger, event)
             events.append(event)
         report = dict(sequence=event['sequence'], tickets=event['tickets'], permissions=event['permissions'],
-                      checks=event['checks'])
+                      checks=event['checks'], **_delegations.credited(event['approval']))
         if not event['tickets']:
             if any(later['kind'] != 'declined' and not later['tickets'] for later in events[event['sequence']:]):
                 raise Failure('permission_stale', 'A later choice of the owner replaced this one; run `factory permission record`')

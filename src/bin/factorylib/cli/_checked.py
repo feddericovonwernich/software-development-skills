@@ -12,6 +12,7 @@ from ..delivery.gate import (
     checked_decision, fixer_gaps, is_checked, latest_seats, owed, pins_ruling, round_answer, standing, technical_digest,
     to_resolve, unpinned_limit,
 )
+from ..planning import delegate_limits, given_by, within
 
 
 def ledger(link, root, fields):
@@ -165,12 +166,24 @@ def reasons_text(outcome, items):
             f'A reason is a claim: check it against the files.\n\n{rows}\n')
 
 
+def answers_title(given):
+    return 'Answers to what the last ruling asked' if any(given_by(item.get('approval')) for item in given) else "The owner's answers"
+
+
+def _source(item):
+    """Who stands behind an answer, where that is not the owner's own."""
+    who, by_delegate = within(item.get('approval')), given_by(item.get('approval'))
+    if item.get('adr'):
+        return (f"\n\nDecided by the factory, with the permission of {who}: `{item['adr']}`" if by_delegate else
+                f"\n\nDecided by the factory, with the owner's standing permission: `{item['adr']}`")
+    return f"\n\nGiven by {who}. {delegate_limits(by_delegate['approval']['delegate']['name'])}" if by_delegate else ''
+
+
 def answers_text(given):
-    """The owner's answers to the questions of the last ruling, for its checker."""
-    return "# The owner's answers\n\nJudge the work against each answer and give its item another state.\n\n" + '\n\n'.join(
+    """The answers to the questions of the last ruling, for its checker, each with who gave it."""
+    return f"# {answers_title(given)}\n\nJudge the work against each answer and give its item another state.\n\n" + '\n\n'.join(
         f"## {item['item']} {item['question']['title']}\n\nQuestion: {item['question']['why']}\n\nAnswer: {item['answer']}"
-        + (f"\n\nDecided by the factory, with the owner's standing permission: `{item['adr']}`" if item.get('adr') else '')
-        for item in given) + '\n'
+        + _source(item) for item in given) + '\n'
 
 
 # What may be opened, prepared, launched and accepted.

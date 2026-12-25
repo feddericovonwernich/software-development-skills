@@ -12,7 +12,7 @@ NAME = 'omp'
 # An exact OMP model: provider/model, as the launcher passes it with --model.
 MODEL = re.compile(r'[a-zA-Z0-9_.-]+/[^\s\x00-\x1f\x7f\ufeff]+')
 # OMP's ask tool answers with this text; the factory trusts it only beside the structured answers.
-_ANSWER = re.compile(r'User answers:\s*\{\s*"([^"]*)"\s*:\s*"approve"\s*\}\s*')
+_ANSWER = re.compile(r'User answers:\s*\{\s*"([^"]*)"\s*:\s*"(approve|delegate)"\s*\}\s*')
 
 
 def session_header(path, *, limit=65536):
@@ -81,13 +81,14 @@ def approval_entry(entry):
         details = message.get('details')
         answers = details.get('answers') if isinstance(details, dict) else None
         content = message.get('content', [])
+        said = [match.groups() for part in (content if isinstance(content, list) else [])
+                if isinstance(part, dict) and part.get('type') == 'text'
+                for match in [_ANSWER.fullmatch(part.get('text', '')) if isinstance(part.get('text', ''), str) else None] if match]
         results.append(dict(
             call=message.get('toolCallId'),
             ok=message.get('toolName') == 'ask' and message.get('isError') is False,
             answers=[(answer.get('name'), answer.get('answer')) if isinstance(answer, dict) else (None, None)
                      for answer in (answers if isinstance(answers, list) else [])],
-            confirmed={match[1] for part in (content if isinstance(content, list) else [])
-                       if isinstance(part, dict) and part.get('type') == 'text'
-                       for match in [_ANSWER.fullmatch(part.get('text', '')) if isinstance(part.get('text', ''), str)
-                                     else None] if match}))
+            confirmed={name for name, value in said if value == 'approve'},
+            delegated={name for name, value in said if value == 'delegate'}))
     return dict(asks=asks, results=results)

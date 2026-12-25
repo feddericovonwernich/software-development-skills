@@ -110,8 +110,8 @@ def require_answered(found):
     closure is made, a corrective ticket is that end."""
     fix = [entry['item']['id'] for entry in found if entry['goes'] == 'fix' and entry['end'] is None]
     if fix:
-        raise closure_failure(f"The owner wants {', '.join(fix)} fixed now: correct it in the decision that owns the work. If the ticket "
-                              'was closed before they said so, record its corrective ticket (leftover end RECORD ID --ticket ID)')
+        raise closure_failure(f"{', '.join(fix)} is to be fixed now, as answered: correct it in the decision that owns the work. If the ticket "
+                              'was closed before that answer, record its corrective ticket (leftover end RECORD ID --ticket ID)')
     asked = [entry['item']['id'] for entry in found if entry['item'].get('serious') and entry['goes'] is None]
     if asked:
         raise closure_failure(f"{', '.join(asked)}: serious on the finished product, so the owner decides first "

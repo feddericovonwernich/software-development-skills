@@ -44,7 +44,7 @@ def settled(opened, planning, named, *, assigned=True):
         elif found['answer'] != 'confirmed':
             yield pending_intake(intake['id']), found
         else:
-            pin = pinned_intake(intake['id'], intake['text_sha256'])
+            pin = pinned_intake(intake['id'], intake['text_sha256'], by_delegate='approval' in found)
             _retain(Path(opened['delivery_root']) / pin['text'], intake['text'])
             yield pin, found
 
@@ -61,6 +61,18 @@ def _retain(path, text):
     except FileExistsError:
         if path.is_symlink() or not path.is_file() or path.read_bytes() != text.encode():
             raise Failure('original_mismatch', f'{path} does not hold the confirmed text it is named after') from None
+
+
+def confirmed_by(pin):
+    """What a brief adds in words when the owner's delegate confirmed the text it is pinned to."""
+    return (", which the owner's delegate confirmed. A new account, key or live service, a deletion that cannot be undone and a weaker "
+            'check still need the owner, also when the text names them') if pin.get('delegate') else ''
+
+
+def pin_words(pin):
+    """The same, for a brief that says nothing of its pin in words otherwise."""
+    said = pin and confirmed_by(pin)
+    return f"\n\nThe intake {pin['id']} is pinned to {pin['text']}{said}.\n" if said else ''
 
 
 def named_intake(dispatch):
@@ -97,7 +109,7 @@ def pin(args):
             if intake['state'] != 'pinned':
                 raise Failure('confirmation_required', f"{found['reason']}. {found['next']}", {'intake': found})
             brief.update(planning=planning, intake=intake)
-            replace(path, brief, f"{body}\n\nThe intake {intake['id']} is pinned to {intake['text']}. Source: {planning['source']}. "
+            replace(path, brief, f"{body}\n\nThe intake {intake['id']} is pinned to {intake['text']}{confirmed_by(intake)}. Source: {planning['source']}. "
                                  f"Replay owner: {planning['replay_owner'] or 'none'}.\n")
         return dict(intake=intake)
 

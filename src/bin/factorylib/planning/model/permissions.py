@@ -4,6 +4,7 @@ The ledger's events decide, with their parameters; the project's versioned recor
 Every consumer asks `answer` through `factory permission check` and composes it unchanged.
 """
 from ...core import Failure
+from .delegation import answerer, given_by
 
 FILE_ISSUES = 'file-issues'
 # What the owner can allow, each with what it lets the factory do.
@@ -130,7 +131,7 @@ def _after(state, event):
         row = tickets.setdefault(ticket, dict(grants={}, limits=[]))
         if granted:
             row['grants'].update({name: dict(run=event['run'], checks=event['checks'] if name == 'merge' else [],
-                                             intake=event.get('intakes', {}).get(ticket), **_filing([name], event)) for name in names})
+                                             intake=event.get('intakes', {}).get(ticket), **_filing([name], event), **given_by(event.get('approval'))) for name in names})
             row['limits'] = _ordered(set(row['limits']) - set(names))
         else:
             row['grants'] = {name: grant for name, grant in row['grants'].items() if name not in names}
@@ -317,7 +318,8 @@ def permission_answer(action, state, committed, current, *, ticket=None, run=Non
         return report('ask', 'ticket', f'The owner set this limit for {ticket}', ask)
     grant = row['grants'].get(action)
     if grant and run and grant['run'] == run:
-        return report('allowed', 'ticket', f'The owner allowed it for {ticket} in this factory run')
+        return dict(report('allowed', 'ticket', f"{answerer(grant.get('approval'))} allowed it for {ticket} in this factory run"),
+                    **given_by(grant.get('approval')))
     standing, following = record_standing(state, committed, current)
     if standing == 'recorded' and action in state['project']['permissions']:
         if all(action in view['permissions'] for view in (committed, current)):
@@ -326,10 +328,46 @@ def permission_answer(action, state, committed, current, *, ticket=None, run=Non
     if standing == 'outdated' and action in state['project']['permissions']:
         return report('ask', None, 'The record in this checkout is not the approved one', following)
     if grant:
-        return report('ask', None, f'The owner allowed it for {ticket} in another factory run', ask)
+        return report('ask', None, f"{answerer(grant.get('approval'))} allowed it for {ticket} in another factory run", ask)
     reasons = dict(unrecorded='The project has no standing permissions', declined='The owner declined standing permissions',
                    unconfirmed='This clone has the record but not the approval')
     return report('ask', None, reasons.get(standing, 'The owner has not allowed it, or took it back'), ask)
+
+
+def _asks(found, reason, following):
+    """The answer that the factory asks after all, whoever allowed it before."""
+    kept = {name: value for name, value in found.items() if name != 'approval'}
+    return dict(kept, answer='ask', scope=None, reason=reason, next=following)
+
+
+def taken_back(events, views):
+    """The permissions that somebody took back and the owner has not given the project again: withdrawn, left out of a newer project
+    form, or gone from the project's record, which is how the owner takes one back by hand. views: that record, committed and on disk."""
+    taken, state = set(), permission_state([])
+    for event in events:
+        before, state = set(state['project']['permissions']), _after(state, event)
+        after = set(state['project']['permissions'])
+        taken = (taken | before | (set(event['permissions']) if event['kind'] == 'withdrawal' and not event['tickets'] else set())) - after
+    project = state['project']
+    return taken | {name for name in project['permissions'] for view in views
+                    if view is None or view['approval'] != project['approval'] or name not in view['permissions']}
+
+
+def delegable_grant(events, request):
+    """What a delegation must hold for its delegate to answer this request: (its kinds, ''), or ([], why only the owner can)."""
+    tickets, names, state = request['tickets'], request['permissions'], permission_state(events)
+    if not tickets:
+        return [], "Only the owner sets the permissions of the whole project: they would outlast a delegation"
+    limits = {name for ticket in tickets for name in state['tickets'].get(ticket, dict(limits=[]))['limits']}
+    back = _ordered((taken_back(events, request['views']) | limits) & set(names))
+    if back:
+        return [], f"{', '.join(back)}: this was taken back, or its record here is not the approved one, so only the owner gives it"
+    for ticket in tickets if 'merge' in names else ():
+        own = state['tickets'].get(ticket, dict(grants={}))['grants'].get('merge', dict(checks=[]))
+        approved = {*state['project']['checks'], *own['checks']}
+        if not approved or not approved <= set(request['checks']):
+            return [], f"Only the owner says which checks a merge needs. Approved for {ticket}: {', '.join(sorted(approved)) or 'none yet'}"
+    return ['ticket-permissions', *(['items'] if 'decide' in names else [])], ''
 
 
 def without_ticket_grant(state, ticket, action):
@@ -356,8 +394,8 @@ def file_answer(found, project, granted, allowed, where):
         found = project if project['answer'] == 'allowed' else found
     if found['scope'] == 'project' and holds(allowed):
         return found
-    return dict(found, answer='ask', scope=None, reason='The owner allowed it for another repository, or before this one was public',
-                next='The coordinator asks the owner with `factory permission request`')
+    return _asks(found, 'It was allowed for another repository, or before this one was public',
+                 'The coordinator asks the owner with `factory permission request`')
 
 
 def start_answer(found, project, granted, intake, confirmed):
@@ -371,8 +409,8 @@ def start_answer(found, project, granted, intake, confirmed):
     named = granted or {}
     if found['scope'] == 'ticket' and (named.get('id') != intake['id'] or named.get('sha256', intake['sha256']) != intake['sha256']):
         if project['answer'] != 'allowed':
-            return dict(project, reason=f"The intake {intake['id']} is not the one the owner allowed this ticket to start from")
+            return dict(project, reason=f"The intake {intake['id']} is not the one this ticket was allowed to start from")
         found = project
     if confirmed['answer'] != 'confirmed':
-        return dict(found, answer='ask', scope=None, reason=confirmed['reason'], next=confirmed['next'])
+        return _asks(found, confirmed['reason'], confirmed['next'])
     return found

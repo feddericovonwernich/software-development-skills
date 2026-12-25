@@ -218,7 +218,8 @@ def instructions(opened, brief, fields, metadata, target):
         sources.append(_original(root, state['ruling']['outcome'], state['ruling']['sha256'], 'The last ruling'))
     sources += _reasons(root, target, state)
     if state['answers']:
-        sources.append(_keep(root, target, ANSWERS, _checked.answers_text(state['answers']), "The owner's answers"))
+        sources.append(_keep(root, target, ANSWERS, _checked.answers_text(state['answers']),
+                             _checked.answers_title(state['answers'])))
     kind = 'plan' if fields['scope'] == 'plan' else fields['gate']
     later = f'\n\n{_LATER_ROUND}' if ruled else ''
     return (f"\n\nYou are the checker. Two reviewers looked at one version. You decide which of their problems block this "

@@ -61,7 +61,7 @@ from .rulings import (
 from .last_look import STAYS, check_last_look, owner_decides
 from .ruling_record import check_ruling_record, ruling_fields
 from .sheet import handoff_view, task_sheet
-from .naming import coordinator_label, coordinator_name, factory_writer, owner_name, session_name
+from .naming import coordinator_label, coordinator_name, factory_writer, names_session, owner_name, session_name
 from .outgoing import credentials, outgoing_violations, workflow_violation
 from .workspace import (
     checkpoint_violations, delivery_violations, in_scope, is_run_evidence, planning_violations,

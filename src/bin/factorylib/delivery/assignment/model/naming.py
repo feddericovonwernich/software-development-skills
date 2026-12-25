@@ -25,6 +25,12 @@ LANE_WORDS = {'author': 'author', 'fixer': 'fixer', 'verifier': 'verifier', 'con
 COORDINATOR_SUFFIX = '-factory'
 
 
+def names_session(name):
+    """Whether a name has the form of one that the factory gives its sessions."""
+    lanes = '|'.join(LANE_WORDS.values())
+    return bool(re.fullmatch(rf'.+{COORDINATOR_SUFFIX}|.+-owner-\d+(?:-\d+)?|.+-(?:{lanes})-\d+', name.casefold()))
+
+
 def decision_word(gate, scope):
     """The decision part of a worker's name: its gate, and its scope unless that is the whole ticket."""
     if (gate, scope) == ('tests', 'plan'):

@@ -46,6 +46,6 @@ from .model import (
 )
 from .model import (
     ANSWER_FIELD, APPROVE_ANSWER, check_answer_fresh, check_answer_request, check_decided_answer, check_owner_answer,
-    decided_item, item_subject, look_waiver, owner_answer, rounds_subject,
+    decided_item, delegable_answer, item_subject, look_waiver, owner_answer, rounds_subject,
 )
 from .model import retained_candidate, retained_writers
