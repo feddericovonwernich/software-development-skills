@@ -50,6 +50,8 @@ from .model import (
     authorized_assignments, entry_ids, feedback_entries, sanitized,
     # What agents read (ADR-050)
     handoff_view, task_sheet,
+    # Findings and rulings of a checked round (ADR-051)
+    CHECKER, ISSUE_FIELDS, MARKS, OPEN_STATES, STATES, UNTESTABLE, check_findings, check_ruling, finding_ref, short_ref,
     # Session names (ADR-044)
     coordinator_label, coordinator_name, factory_writer, owner_name, session_name,
 )
