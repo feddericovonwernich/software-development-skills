@@ -58,7 +58,7 @@ function worker(options: { mode?: string; component?: string; resumed?: boolean;
   const submitted = installRetirement(ompHost(pi), dispatch);
   hooks.session_start({}, ctx);
   hooks.before_agent_start({ reason: 'prompt', prompt: options.wrongPrompt ? 'other work' :
-    workerPrompt(dispatch, !!options.mode) }, ctx);
+    workerPrompt(dispatch, !!options.mode, options.mode) }, ctx);
   publish();
   const end = async (flags = {}, stopReason = 'stop') => {
     hooks.agent_end({ messages: [{ role: 'assistant', stopReason, content: [] }], ...flags }, ctx);
@@ -69,7 +69,7 @@ function worker(options: { mode?: string; component?: string; resumed?: boolean;
     submit: (path = outcome, hash = digest) => submitted(path, hash) };
 }
 
-test.each(['', 'fresh', 'independent'])('retires only once after terminal settlement: %s', async mode => {
+test.each(['', 'fresh', 'independent', 'checker'])('retires only once after terminal settlement: %s', async mode => {
   const w = worker({ mode });
   if (mode) Object.assign(w.agent.agent_session, { kind: 'id', value: w.state.session });
   w.submit();

@@ -76,6 +76,12 @@ query = dict(item.split('=', 1) for item in query.split('&') if item)
 parts = path.split('/')
 assert parts[0] == 'repos' and '/'.join(parts[1:3]).lower() == {name!r}, path
 parts = parts[3:]
+if parts == ['issues'] and method == 'GET':
+    assert query['state'] == 'all' and query['direction'] == 'desc', query
+    size, page = int(query['per_page']), int(query['page'])
+    listed = list(reversed(state.get('issues', [])))[size * (page - 1):size * page]
+    answer([dict(number=one['number'], html_url='https://github.com/{name}/issues/%d' % one['number'], body=one['body'],
+                 state=one.get('state', 'open'), **(dict(pull_request=dict()) if one.get('pull') else dict())) for one in listed])
 if query.get('page', '1') != '1':
     answer([] if parts[-1] not in ('runs', 'check-runs', 'status') else dict(workflow_runs=[], check_runs=[], statuses=[]))
 if not parts:
@@ -88,6 +94,12 @@ if parts == ['pulls'] and method == 'POST':
 if parts == ['pulls']:
     branch = query['head'].partition(':')[2]
     answer([shown(pull) for pull in state['pulls'] if pull['branch'] == branch])
+def issue(one):
+    return dict(number=one['number'], html_url='https://github.com/{name}/issues/%d' % one['number'], state=one.get('state', 'open'),
+                body=one['body'], **(dict(pull_request=dict()) if one.get('pull') else dict()))
+
+if parts[0] == 'issues' and method == 'GET':
+    answer(issue(next(one for one in state['issues'] if one['number'] == int(parts[1]))))
 if parts[0] == 'pulls':
     pull = next(pull for pull in state['pulls'] if pull['number'] == int(parts[1]))
     if parts[2:] == ['reviews']:
@@ -174,6 +186,13 @@ class GitHubFixture:
         state = self.github()
         state['pulls'][number - 1].update(values)
         self.save_github(state)
+
+    def create_issue(self, body, **values):
+        """An issue somebody creates in the repository: its URL."""
+        issues = self.github().get('issues', [])
+        issues.append(dict(number=len(issues) + 1, body=body, **values))
+        self.set_github(issues=issues)
+        return f'https://github.com/{NAME}/issues/{len(issues)}'
 
     def remote(self, *args):
         return self._hub_git(*args, at=self.hub / f'remotes/{NAME}.git')

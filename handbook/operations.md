@@ -38,6 +38,16 @@ What to know before you allow `merge`:
 
 **If your notes already say this in words,** as a decision record or as a section of `project.md`, those words grant nothing now. The coordinator proposes the same permissions in the form, and once you approve it, replaces them with a link to the record. An update changes nothing in your vault on its own.
 
+## What a review may ask you
+
+A third agent, the checker, decides what blocks a test plan, tests or code while your factory works on a ticket ([ADR-051](../decisions/ADR-051-a-checker-decides-what-blocks-a-review.md)). It can approve work although one of the two reviewers still asks for changes. The factory comes to you in three cases, each time on a form:
+
+- **A question only you can answer**, for example whether you asked for some behavior. The form shows the question and the answer it would record. The next ruling judges the work against that answer.
+- **The limit.** Five review rounds of one decision ended without approval. You can grant more rounds, or leave the ticket blocked and change the plan.
+- **Where a leftover goes.** Real problems that did not need fixing now are kept until each has an issue in the project's GitHub repository, or a Tech Debt ticket if it has none. The factory writes the text and creates the issue only with your word. You also decide where a claim that nobody proved goes, and anything about private data, security or lost data. A ticket can be Done while such a question waits; the factory run cannot end until you answer.
+
+To see what a ticket left behind, ask the coordinator, or run `factory leftover list RECORD`.
+
 ## Process feedback
 
 The [Software Factory Engineering Constitution](../resources/skills/software-development/software-factory-orchestrator/references/engineering-constitution.md) guides factory changes and blocker diagnosis. It explains which decisions belong to agents and which operations the factory should enforce.

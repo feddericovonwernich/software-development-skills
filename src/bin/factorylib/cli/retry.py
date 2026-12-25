@@ -299,6 +299,12 @@ def inspect(args):
         result["actions"] = [action for action in state["actions"]
                              if action not in ("narrow", "replace", "upgrade", "retain")]
         return result
+    from ._checked import routed_checker
+    if not routed_checker(opened, current):
+        result["offRoute"] = True  # No attempt of this checker can be prepared again (ADR-051).
+        result["actions"] = [action for action in state["actions"]
+                             if action not in ("narrow", "replace", "upgrade", "retain")]
+        return result
     if result["lanes"] and any(action in state["actions"] for action in ("narrow", "replace")):
         held = strategy_hold(state["prerequisite"], rows, _predecessor(opened))
         if held:
@@ -371,6 +377,9 @@ def record(args):
                              prior_model=args.prior_model, policy=args.policy, actual_model=args.actual_model,
                              configured_model=_lanes.projected_upgrade, seat=args.seat, runs_on=_lanes.runs_on,
                              registered=lambda: bool(registrations(opened, assignment=(assignment, args.attempt))))
+        if disposition in RESERVATIONS:
+            from ._checked import require_routed_checker
+            require_routed_checker(opened, governed_rows(prerequisite, registrations(opened)))
         if disposition in ("upgraded", "retained"):
             check_reserved_seat(args.seat, prerequisite, registrations(opened), lane_seat, reachable(opened))
         elif disposition in RESERVATIONS:

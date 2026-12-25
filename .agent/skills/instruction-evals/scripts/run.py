@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare ways of instructing a worker on small scripted jobs.
 
-    .agent/skills/instruction-evals/scripts/run.py --model openai-codex/gpt-6-luna --repeat 3 --out results.jsonl
+    .agent/skills/instruction-evals/scripts/run.py --model openai-codex/gpt-6.1-terra --repeat 3 --out results.jsonl
     .agent/skills/instruction-evals/scripts/run.py --report results.jsonl
 
 Runs real models through the installed omp or claude, so it costs money and is not part of the tests. Every job runs in its own

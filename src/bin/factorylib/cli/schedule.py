@@ -226,7 +226,10 @@ def acquire(args):
 
 
 def release(args):
+    from .leftover import require_run_finished
     with _ownership(args.root) as (owner, parent, lock):
+        if not getattr(args, 'unfinished', False):
+            require_run_finished(owner['factory_run'])
         # Out of its place first and whole: an interruption must not leave a lock that names nobody.
         released = STAGING + secrets.token_hex(12)
         os.rename('owner.lock', released, src_dir_fd=parent, dst_dir_fd=parent)
@@ -359,7 +362,9 @@ def check(args):
 def register(parser):
     actions = parser.add_subparsers(required=True)
     actions.add_parser('acquire').set_defaults(handler=acquire)
-    actions.add_parser('release').set_defaults(handler=release)
+    action = actions.add_parser('release')
+    action.add_argument('--unfinished', action='store_true', help='stop now and go on later in this run')
+    action.set_defaults(handler=release)
     for name in ('inspect', 'candidates', 'conflicts'):
         action = actions.add_parser(name)
         action.add_argument('manifest')

@@ -24,6 +24,7 @@ COMMANDS = {
     'intake': 'cli.intake',
     'journal': 'cli.journal',
     'objective': 'cli.objective',
+    'leftover': 'cli.leftover',
     'permission': 'cli.permission',
     'project': 'cli.project',
     'publish': 'cli.publish',

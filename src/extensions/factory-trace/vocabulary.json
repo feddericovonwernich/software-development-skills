@@ -10,7 +10,8 @@
     "verifier",
     "contextual-a",
     "fresh-b",
-    "independent"
+    "independent",
+    "checker"
   ],
   "writer_lanes": [
     "author",
@@ -20,7 +21,8 @@
   "review_modes": {
     "contextual-a": "contextual",
     "fresh-b": "fresh",
-    "independent": "independent"
+    "independent": "independent",
+    "checker": "checker"
   },
   "review_seats": {
     "light": [
@@ -49,6 +51,20 @@
     "APPROVED",
     "REQUEST_CHANGES",
     "BLOCKED"
+  ],
+  "checker_lane": "checker",
+  "finding_marks": [
+    "now",
+    "later"
+  ],
+  "ruling_states": [
+    "BLOCK",
+    "GAP",
+    "LATER",
+    "WRONG",
+    "UNPROVEN",
+    "OWNER",
+    "CLOSED"
   ],
   "records": {
     "outcome": "outcome.md",

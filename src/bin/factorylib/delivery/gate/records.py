@@ -59,3 +59,31 @@ def read_disposition(outcome):
 def render_disposition(record):
     """The bytes of a disposition record."""
     return json.dumps(record, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+
+
+def parse_answer_request(raw):
+    """What the owner is asked about a checked decision (`owner-answers/requests/<digest>.json`), from its bytes."""
+    try:
+        request = json.loads(raw)
+    except (UnicodeError, ValueError) as exc:
+        raise Failure('invalid_answer', 'Malformed request to the owner') from exc
+    if not isinstance(request, dict) or not isinstance(request.get('session'), str):
+        raise Failure('invalid_answer', 'Malformed request to the owner')
+    return request
+
+
+def parse_owner_answer(raw, sequence):
+    """One event of a delivery's ledger of owner's answers (ADR-051): review rounds granted to a decision at its limit, the
+    answer to one OWNER item of a ruling, or where one leftover goes."""
+    try:
+        event = json.loads(raw)
+    except (UnicodeError, ValueError) as exc:
+        raise Failure('invalid_answers', "Malformed owner's answer") from exc
+    fields = {'rounds': {'gate': str, 'scope': str, 'round': str, 'rounds': int},
+              'item': {'gate': str, 'scope': str, 'round': str, 'ruling': str, 'item': str, 'answer': str},
+              'leftover': {'ruling': str, 'item': str, 'goes': str}}
+    if (not isinstance(event, dict) or event.get('sequence') != sequence or event.get('kind') not in fields
+            or any(type(event.get(name)) is not kind for name, kind in fields[event['kind']].items())
+            or event['kind'] == 'rounds' and event['rounds'] < 1):
+        raise Failure('invalid_answers', "Malformed owner's answer")
+    return event

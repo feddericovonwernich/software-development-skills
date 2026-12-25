@@ -7,7 +7,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from support import exercise as exercise_support
-from support import worktree
+from support import ruled_notes, worktree
 from verification import delivery
 from verification.scenarios import executions, interruption, ledger, rejection, review_history, review_loss
 from verification.scenarios import review_recovery as recovery
@@ -197,7 +197,7 @@ class ReviewRecoveryTest(unittest.TestCase):
                         reservationDigest='reservation', verdictDigest='verdict')
         save(control / 'old.1.settled.json', original)
         b = dict(role='fresh-b', writer='fresh', attempt=1, dispatch=str(self.folder / 'fresh'),
-                 outcome=note(self.folder / 'b.md', status='COMPLETE', verdict='APPROVED', binding='fixed'))
+                 outcome=note(self.folder / 'b.md', status='COMPLETE', verdict='APPROVED', binding='fixed', writer='fresh'))
         b['outcome_sha256'] = delivery.digest(b['outcome'])
         save(Path(b['dispatch'] + '.launch.json'), {})
         info = {}
@@ -214,7 +214,7 @@ class ReviewRecoveryTest(unittest.TestCase):
                      authorized=True, never_launched=True)
                 return row, None
             note(Path(row['outcome']), verdict=verdict, status='BLOCKED' if verdict == 'BLOCKED' else 'COMPLETE',
-                 binding=binding)
+                 binding=binding, writer=row['writer'])
             row['outcome_sha256'] = delivery.digest(row['outcome'])
             save(folder / 'verdict.md.receipt.json', dict(dispatch_sha256=row['sha256'], outcome_sha256=row['outcome_sha256']))
             before = prior['assignment']
@@ -262,10 +262,13 @@ class ReviewRecoveryTest(unittest.TestCase):
 
         withdrawn, _ = replace(None, 2, None)
 
-        def check(verdict='BLOCKED', first=None, **last):
+        def check(verdict='BLOCKED', first=None, last_verdict='APPROVED', ruled=None, **last):
             blocked, receipt = replace(original, 1, verdict, **(first or {}))
-            approved, _ = replace(receipt, 3, 'APPROVED', **last)
-            path = note(self.folder / 'round.md', assignments=[b, blocked, withdrawn, approved], round=3, binding='fixed')
+            approved, _ = replace(receipt, 3, last_verdict, **last)
+            path = note(self.folder / 'round.md', assignments=[b, blocked, withdrawn, approved], round=3, binding='fixed',
+                        gate='tests', scope='ticket')
+            if ruled:
+                ruled_notes.rule(path, [dict(id='T1', state=ruled)], session=ruled_by)
             pin = dict(round=path, candidate='fixed', boundary=dict(b=b))
             review = review_history._preserved(pin, dict(path=path, binding='fixed'))
             return review_loss.successor(root, self.folder, original, review, historical_b=b)
@@ -273,6 +276,13 @@ class ReviewRecoveryTest(unittest.TestCase):
         proof = check()
         self.assertEqual([step['execution_id'] for step in proof['blocked']], ['1'])
         self.assertEqual(proof['execution_id'], '3')
+        # ADR-051: in a checked round the replacement's own rejection stands beside a ruling that approves.
+        ruled_by = str(uuid4())
+        check(last_verdict='REQUEST_CHANGES', ruled='LATER')
+        for ruled, session, verdict in (('BLOCK', ruled_by, 'APPROVED'), (None, ruled_by, 'REQUEST_CHANGES'), ('LATER', 'lost', 'APPROVED')):
+            ruled_by = session
+            with self.subTest(ruled=ruled, session=session), self.assertRaises(ValueError):
+                check(last_verdict=verdict, ruled=ruled)
         for change in (dict(verdict='APPROVED'), dict(verdict='REQUEST_CHANGES'), dict(first=dict(binding='before')),
                        dict(first=dict(state='active')), dict(preceding_settlement_digest='other'),
                        dict(first=dict(session='same'), session='same'), dict(session='lost')):

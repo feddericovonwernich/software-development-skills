@@ -18,7 +18,8 @@ MAP = {'factoryOrchestrator': {'harness': 'claude', 'model': 'claude-opus-5-5'},
        'architectureReviewerA': {'harness': 'claude', 'model': 'claude-opus-5-5'},
        'architectureReviewerB': 'openai-codex/gpt-6.2-sol', 'worker': OMP,
        'reviewerA': {'harness': 'claude', 'model': 'claude-sonnet-5-5'}, 'reviewerB': 'openai-codex/gpt-6.1-terra',
-       'retryUpgradeModel': {'omp': 'openai-codex/gpt-6.2-sol', 'claude': 'claude-opus-5-5'}}
+       'reviewChecker': {'harness': 'claude', 'model': 'claude-opus-5-6'},
+       'retryUpgradeModel': {'omp': 'openai-codex/gpt-6.2-sol', 'claude': 'claude-opus-5-6'}}
 
 
 def lane(models, seat, **options):
@@ -82,7 +83,8 @@ class LaneTest(unittest.TestCase):
         with mock.patch.object(_lanes, 'configured_models', return_value=strings):
             self.assertEqual(_lanes.harnesses(), ['omp'])
         self.assertEqual(_lanes.SEATS, ('architecture', 'architectureReviewerA', 'architectureReviewerB',
-                                        'factoryOrchestrator', 'reviewerA', 'reviewerB', 'ticketOrchestrator', 'worker'))
+                                        'factoryOrchestrator', 'reviewChecker', 'reviewerA', 'reviewerB',
+                                        'ticketOrchestrator', 'worker'))
         # A map from before the architecture reviewers' seats is refused at startup, not run on another seat's model.
         older = {k: v for k, v in MAP.items() if k != 'architectureReviewerA'}
         with mock.patch.object(_lanes, 'configured_models', return_value=older):
@@ -110,6 +112,8 @@ class LaneTest(unittest.TestCase):
                 ('worker', 'code', None, 'worker'),
                 ('worker', 'code', 'contextual', 'reviewerA'),
                 ('worker', 'tests', 'fresh', 'reviewerB'),
+                ('worker', 'tests', 'checker', 'reviewChecker'),  # the checker's own seat (ADR-051, A13)
+                ('worker', 'code', 'checker', 'reviewChecker'),
                 ('worker', 'final', 'independent', 'reviewerA'),
                 ('worker', 'documentation', 'fresh', 'reviewerB'),
                 ('ticket_orchestrator', 'architecture', 'contextual', 'ticketOrchestrator')):
@@ -121,7 +125,7 @@ class LaneTest(unittest.TestCase):
     def test_the_upgrade_model_follows_the_harness_the_lane_ran_on(self):
         with mock.patch.object(_lanes, 'configured_models', return_value=MAP):
             self.assertEqual(_lanes.upgrade_model(OMP), 'openai-codex/gpt-6.2-sol')
-            self.assertEqual(_lanes.upgrade_model('claude-sonnet-5-5'), 'claude-opus-5-5')
+            self.assertEqual(_lanes.upgrade_model('claude-sonnet-5-5'), 'claude-opus-5-6')
             self.assertEqual(_lanes.harnesses(), ['claude', 'omp'])
         # One model id is the upgrade target of the harness that runs it, and of no other.
         single = {**MAP, 'retryUpgradeModel': 'openai-codex/gpt-6.2-sol'}
@@ -164,7 +168,7 @@ class LaneTest(unittest.TestCase):
     def test_a_reservation_s_target_is_its_seat_s_harness_s(self):
         with mock.patch.object(_lanes, 'configured_models', return_value=MAP):
             reviewer = _lanes.seat_upgrade('reviewerA')
-            self.assertEqual(reviewer('claude-sonnet-5-5'), 'claude-opus-5-5')
+            self.assertEqual(reviewer('claude-sonnet-5-5'), 'claude-opus-5-6')
             # Claude Code's startup pin is OMP-shaped; it is not a model a Claude Code lane ran.
             for prior in ('anthropic/claude-sonnet-5-5', OMP):
                 with self.subTest(prior=prior), self.assertRaisesRegex(Failure, 'reviewerA runs on claude'):

@@ -12,6 +12,7 @@ from support import legacy as legacy_support
 from support.continuity import StructuredHerdr, agent, bind
 from support.execution import authority
 from support.handoff import HandoffFixture, digest, metadata
+from support.retry import capability, seat_model
 from verification import processes
 
 
@@ -95,14 +96,15 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
             self.factory('retry', 'record', self.record, prerequisite, '--assignment', 'review-first', '--attempt', '1',
                          '--disposition', 'strategy', '--reason', 'Re-review in a new turn', '--expected', 'A verdict')
         if retained:
-            # Launch the original on a retry model: two stalls, then Reviewer A's seat retains `retained` (ADR-034).
+            # Launch the original on a retry model: two stalls, then Reviewer A's seat reserves `retained` (ADR-034).
             # The stalls are unregistered, as on a ledger without structured stalls, so any seat may be reserved
             # (ADR-035).
             for n in (1, 2):
                 self.factory('retry', 'record', self.record, 'review', '--assignment', f'prior-{n}', '--attempt', str(n),
                              '--disposition', 'stalled')
             self.factory('retry', 'record', self.record, 'review', '--assignment', 'review-first', '--attempt', '1',
-                         '--disposition', 'retained', '--model', retained, '--prior-model', retained,
+                         '--disposition', capability('architectureReviewerA')[0], '--model', retained,
+                         '--prior-model', seat_model('architectureReviewerA'),
                          '--seat', 'architectureReviewerA', '--authorizer', 'owner', '--policy', 'approved',
                          '--reason', 'Two stalls', '--expected', 'A verdict')
             options = ('--prerequisite', 'review')
@@ -199,9 +201,10 @@ class ReviewFixture(StructuredHerdr, HandoffFixture):
         return self.factory('retry', 'record', self.record, 'review', '--assignment', assignment, '--attempt', str(n),
                             '--disposition', disposition, *fields, **expected)
 
-    def _reserve_a(self, n, **expected):
-        opus = 'claude-opus-5-5'
-        return self._retry(f'retry-{n}', n, 'retained', '--model', opus, '--prior-model', opus,
+    def _reserve_a(self, n, runs=seat_model('architectureReviewerA'), **expected):
+        """Reserve the retry model for Reviewer A's seat, whose lane runs `runs` under this budget."""
+        model = capability('architectureReviewerA')[1]
+        return self._retry(f'retry-{n}', n, 'retained' if runs == model else 'upgraded', '--model', model, '--prior-model', runs,
                            '--seat', 'architectureReviewerA', '--authorizer', 'owner', '--policy', 'approved',
                            '--reason', 'Two stalls', '--expected', 'A verdict', **expected)
 

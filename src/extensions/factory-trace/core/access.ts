@@ -5,7 +5,9 @@ import { deny, type Host } from './host';
 import { digest, emit, fingerprint, id } from './records';
 
 const freshKinds = ['dispatch', 'requirements', 'current_artifact', 'current_evidence', 'lifecycle_policy'];
-const sourceKinds = [...freshKinds, 'prior_verdict', 'review_ledger', 'fix_narrative', 'feedback', 'other'];
+// What only the contextual reviewer and the checker of a checked round are given (ADR-051): a fresh packet never grants it.
+const laneKind = 'lane_input';
+const sourceKinds = [...freshKinds, laneKind, 'prior_verdict', 'review_ledger', 'fix_narrative', 'feedback', 'other'];
 type Source = { source_kind: string; source_ref: string; allowed: boolean };
 type AuditManifest = { version: string; ref: string; sources: Map<string, Source> };
 
@@ -125,7 +127,7 @@ export function installAccessAudit(host: Host): AccessAudit {
     const source = audit.manifest?.sources.get(createHash('sha256').update(path).digest('hex'));
     let delivered = false;
     try {
-      if (!source?.allowed || !freshKinds.includes(source.source_kind) || !exactFile(path)) {
+      if (!source?.allowed || ![...freshKinds, ...(restricted ? [] : [laneKind])].includes(source.source_kind) || !exactFile(path)) {
         throw new Error('Not a current packet source');
       }
       const bytes = readFileSync(path);

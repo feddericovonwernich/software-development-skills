@@ -84,6 +84,20 @@ class HandoffViewTest(unittest.TestCase):
             self.assertIn(nothing, view)
             self.assertIn(f'\x60{shown}\x60', view)
 
+    def test_a_checked_round_shows_its_findings_its_items_and_the_reasons_of_a_fixer(self):
+        """ADR-051: whoever routes the round reads what was claimed and what was ruled, and from which claim."""
+        claim = dict(id='F1', title='Empty list', why='It counts\none.', places='a.py:1', data_risk=True)
+        found = self.view(verdict='REQUEST_CHANGES', findings=[dict(claim, mark='now')])
+        for shown in ('F1', 'to fix now', 'security', 'Empty list', 'why: It counts one.', 'where: a.py:1'):
+            self.assertIn(shown, found)
+        item = dict(claim, id='T1', state='BLOCK', fix='Count zero.', **{'from': [f'{SHA}:F1']}, untestable=False)
+        ruled = self.view(verdict='RULING', items=[item])
+        for shown in ('# RULING', 'T1', 'BLOCK', f'from {SHA[:12]}:F1', 'resolved when: Count zero.'):
+            self.assertIn(shown, ruled)
+        self.assertIn('Items: none', self.view(verdict='RULING', items=[]))
+        self.assertIn('Less than zero cannot happen.', self.view(gap_reasons={'T1': 'Less than zero cannot happen.'}))
+        self.assertNotIn('Findings', self.view(verdict='APPROVED', findings=[]))
+
     def test_evidence_is_listed_once_with_its_credit(self):
         proof, other = dict(path=f'e/{SHA}/a.log', sha256=SHA), dict(path='e/b.log', sha256='c' * 64)
         view = self.view(evidence=[proof, other], progress=dict(evidence=[proof['path'], other['path']], execution_proof=[SHA]))

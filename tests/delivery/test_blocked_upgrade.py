@@ -18,6 +18,7 @@ from support.continuity import agent
 from support.handoff import digest, metadata
 from support.install import start_factory
 from support.reset import ResetFixture
+from support.retry import UPGRADE, upgrade_reason
 from verification.exercise import build, install_bundle
 from verification.fixtures.legacy_fixture import upgrade
 
@@ -34,6 +35,8 @@ class BlockedUpgradeTest(ResetFixture):
         home = self.base / 'home'
         self.enterContext(patch.dict(os.environ, HOME=str(home), XDG_STATE_HOME=str(home / 'state')))
         install_bundle(self.root, EARLIER)
+        worker = json.loads((self.root / '.software-factory/bin/factory-models.json').read_text())['worker']
+        self.capability = ('upgraded', '--model', UPGRADE, *upgrade_reason('worker', worker))  # On the earlier build's map.
         # Lanes record the build they run on in every original they write.
         self.enterContext(patch.dict(os.environ, SOFTWARE_FACTORY_BUILD=build(self.root),
                                      SOFTWARE_FACTORY_SOURCE_REVISION=EARLIER))

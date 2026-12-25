@@ -234,11 +234,11 @@ test('herdr_spawn checks structured identity and round before reserving a worker
   expect(messages[1]).toContain('factory_submit_verdict');
   expect(existsSync(`${reviewer.dispatch}.launch.json`)).toBe(true);
 
-  // Architecture Reviewer A already runs its harness's upgrade target, on Claude Code: it retains it (ADR-034).
+  // Architecture Reviewer A upgrades to the target of its own harness, Claude Code (ADR-034).
   for (const n of ['1', '2']) {
     data('retry', 'record', record, 'review-a', '--assignment', `prior-a-${n}`, '--attempt', n, '--disposition', 'stalled');
   }
-  data('retry', 'record', record, 'review-a', '--assignment', 'code-a', '--attempt', '1', '--disposition', 'retained',
+  data('retry', 'record', record, 'review-a', '--assignment', 'code-a', '--attempt', '1', '--disposition', 'upgraded',
     '--model', upgrades.claude, '--prior-model', architectureReviewerA.model, '--seat', 'architectureReviewerA',
     '--authorizer', 'owner', '--policy', 'approved', '--reason', 'Two inconclusive reviews', '--expected', 'Name the gap');
   const contextual = data('dispatch', 'prepare', review.round, 'contextual-a', '--assignment', 'code-a',

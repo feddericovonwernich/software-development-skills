@@ -52,8 +52,8 @@ class PublishingFixture(GitHubFixture, PermissionsFixture):
             COMPONENT='ticket_orchestrator', RUN_ID=self.run_id, TICKET_ID=self.ticket, DELIVERY_RECORD=str(self.record),
             WORKER_NAME=self.orchestrator, ASSIGNMENT_ID=self.prepared_ticket['assignment'], ATTEMPT='1').items()})
 
-    def begin(self):
-        """Launch the ticket, commit its change and open its first round."""
+    def launch_ticket(self):
+        """Launch the ticket and open its run; self.reviews then holds its review steps."""
         claim = Path(self.pinned['dispatch'] + '.launch.json')
         claim.write_text(json.dumps(dict(dispatch=self.pinned['dispatch'], record=str(self.record), name=self.orchestrator,
                                          outcome=self.pinned['outcome'], dispatch_sha256=self.pinned['dispatch_sha256'])))
@@ -62,7 +62,12 @@ class PublishingFixture(GitHubFixture, PermissionsFixture):
         self.observe(owner, agent('w2:p1', 'ticket-session', 'original', 'done', self.worktree))
         with patch.object(self, 'root', self.worktree):
             opened = self.cli('run', 'init', self.run_id, self.ticket, '--factory-run', self.factory, '--owner', self.orchestrator)
-        f = self.reviews = Reviews(self.worktree, self.record, Path(opened['delivery_root']), self.orchestrator)
+        self.reviews = Reviews(self.worktree, self.record, Path(opened['delivery_root']), self.orchestrator)
+        return self.reviews
+
+    def begin(self):
+        """Launch the ticket, commit its change and open its first round."""
+        f = self.launch_ticket()
         f.factory('run', 'route', self.record, '--mode', 'light', '--predecessor', 'present', '--replay-required', '--reason', 'Local')
         f.round = Path(f.factory('round', 'create', self.record, 'final', '1', '--mode', 'light', '--binding', 'a' * 64,
                                  '--decision', 'Capture baseline')['round'])

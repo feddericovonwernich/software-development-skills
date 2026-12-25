@@ -10,11 +10,11 @@ from .._layout import layout
 from .._records import publish, render
 from ..core import Failure, parse_input
 from ..delivery.assignment import (
-    LANES, OUTCOME_IDENTITY, check_approval_evidence, checks_bound_references, dispatch_identity, merge_identity,
-    read_dispatch, require_bound_references, require_evidence_or_exception, require_reviewer, select_assignment,
-    verdict_fields,
+    CHECKER, LANES, OUTCOME_IDENTITY, check_approval_evidence, check_findings, check_gap_reasons, checks_bound_references,
+    dispatch_identity, merge_identity, read_dispatch, require_bound_references, require_evidence_or_exception,
+    require_reviewer, ruling_fields, select_assignment, verdict_fields,
 )
-from ..delivery.gate import VERDICTS, read_round, round_matches
+from ..delivery.gate import VERDICTS, is_checked, read_round, round_matches
 from ..delivery.ticket import (
     read_brief, read_report, report_attempt_valid, report_closes, report_final, report_index_valid, report_link_valid,
     report_omits_handoff, report_owner, report_valid, ticket_owner,
@@ -245,6 +245,8 @@ def _publish(args):
 def _verdict(args):
     dispatch, paths, root = _submission.registered(args)
     require_reviewer(dispatch['role'])
+    if dispatch['role'] == CHECKER:
+        raise Failure('invalid_dispatch', 'A checker submits a ruling (artifact ruling), never a verdict')
     body = _read_body(args.body)
     if not body.strip():
         raise Failure('invalid_verdict', 'Verdict body must not be blank')
@@ -256,7 +258,32 @@ def _verdict(args):
         require_bound_references(args.evidence_ref, {item['path'] for item in bound_evidence(paths, root)})
     evidence.extend(_submission.collect(args, root, paths))
     fields = verdict_fields(dispatch, args.verdict, evidence, args.evidence_not_applicable)
+    if args.findings is not None:
+        fields['findings'] = _read_json(args.findings)
     return _publish_outcome(root, paths, fields, body, retry=True)
+
+
+def _ruling(args):
+    """Publish a checker's ruling: one state for everything its dispatch owes (ADR-051)."""
+    dispatch, paths, root = _submission.registered(args)
+    if dispatch['role'] != CHECKER:
+        raise Failure('invalid_dispatch', 'Only the checker of a round submits a ruling')
+    body = _read_body(args.body)
+    if not body.strip():
+        raise Failure('invalid_verdict', 'A ruling needs a short summary as its body')
+    fields = ruling_fields(dispatch, {key: dispatch[key] for key in _IDENTITY}, _read_json(args.items))
+    return _publish_outcome(root, paths, fields, body, retry=True)
+
+
+def _review_fields(paths, fields):
+    """The findings or items of a review publication in their one form, whichever way it came in (A4)."""
+    if fields['role'] == CHECKER:
+        dispatch, _ = read_dispatch(Path(paths['dispatch']))
+        return fields.update(ruling_fields(dispatch, {}, fields.get('items')))
+    if is_checked(read_round(Path(paths['round']))[0]):
+        fields['findings'] = check_findings(fields.get('verdict'), fields.get('findings'))
+    elif 'findings' in fields:
+        raise Failure('invalid_verdict', 'This round has no checker: put your findings in the body')
 
 
 def _publish_outcome(root, paths, fields, body, *, tree=None, sources=(), retry=False):
@@ -264,7 +291,8 @@ def _publish_outcome(root, paths, fields, body, *, tree=None, sources=(), retry=
     _submission.check_worker(fields, paths)
     target = Path(paths['outcome'])
     if fields['role'] in _REVIEWERS:
-        _validate_verdict(fields, body, root)
+        _review_fields(paths, fields)
+        _validate_verdict(fields, body, root, paths['dispatch'], 'findings' in fields)
     if target.is_symlink():
         raise Failure("unsafe_path", "Artifact destination must not be a symlink")
     current = root
@@ -280,6 +308,8 @@ def _publish_outcome(root, paths, fields, body, *, tree=None, sources=(), retry=
                 dispatch, _ = read_dispatch(Path(paths['dispatch']))
                 if 'impediment' in fields:
                     _evidence(fields.get('evidence', []), root)
+                if 'gap_reasons' in fields:
+                    fields['gap_reasons'] = check_gap_reasons(dispatch, fields['gap_reasons'])
                 _progress.publish_fields(tree, dispatch, fields, sources)
             elif fields['verdict'] == 'APPROVED':
                 from .handoff import bound_evidence
@@ -320,4 +350,11 @@ def register(parser):
     action.add_argument('--authored-evidence', type=Path)
     action.add_argument('--evidence-ref', action='append', default=[])
     action.add_argument('--evidence-not-applicable', metavar='REASON')
+    action.add_argument('--findings', type=Path, help='JSON array file of the findings of a verdict in a checked round')
     action.set_defaults(handler=_verdict)
+
+    action = actions.add_parser('ruling', help="a checker's states for the findings of a checked round")
+    action.add_argument('dispatch', type=Path)
+    action.add_argument('--items', type=Path, required=True, help='JSON array file with one item per state')
+    action.add_argument('--body', required=True)
+    action.set_defaults(handler=_ruling)

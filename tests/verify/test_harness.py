@@ -38,7 +38,7 @@ OMP_MAP['retryUpgradeModel'] = {'omp': SHIPPED['retryUpgradeModel']['omp']}
 def claude_map(**seats):
     return {'factoryOrchestrator': CLAUDE, 'ticketOrchestrator': CLAUDE, 'architecture': CLAUDE,
             'architectureReviewerA': CLAUDE, 'architectureReviewerB': CLAUDE, 'worker': CLAUDE,
-            'reviewerA': CLAUDE, 'reviewerB': CLAUDE,
+            'reviewerA': CLAUDE, 'reviewerB': CLAUDE, 'reviewChecker': CLAUDE,
             'retryUpgradeModel': 'claude-haiku-5-5', **seats}
 
 
@@ -48,18 +48,18 @@ class ModelMapTest(unittest.TestCase):
         self.assertEqual(harness.harnesses(omp), {'omp'})
         self.assertEqual(harness.harnesses(SHIPPED), {'omp', 'claude'})
         # An upgrade object names one model per harness, each checked on its own harness (ADR-034).
-        self.assertEqual(harness.lanes(SHIPPED)['retryUpgradeModel.claude'], ('claude', 'claude-opus-5-5'))
+        self.assertEqual(harness.lanes(SHIPPED)['retryUpgradeModel.claude'], ('claude', 'claude-opus-5-6'))
         for bad in ({}, {'claude': 'openai-codex/gpt-6.2-sol'}, 'local/\ufeffsol', {'omp': 'local/\ufeffsol',
                                                                                     'claude': 'claude-opus-5-5'}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 harness.lanes(dict(SHIPPED, retryUpgradeModel=bad))
         # The fixtures read the upgrade of a lane in either form.
         self.assertEqual(harness.upgrade_for(SHIPPED), 'openai-codex/gpt-6.2-sol')
-        self.assertEqual(harness.upgrade_for(SHIPPED, 'reviewerA'), 'claude-opus-5-5')
+        self.assertEqual(harness.upgrade_for(SHIPPED, 'reviewerA'), 'claude-opus-5-6')
         self.assertEqual(harness.upgrade_for(dict(SHIPPED, retryUpgradeModel='openai-codex/gpt-6.2-sol')),
                          'openai-codex/gpt-6.2-sol')
         mixed = dict(omp, worker=CLAUDE, retryUpgradeModel=SHIPPED['retryUpgradeModel'])
-        self.assertEqual(harness.lanes(mixed)['retryUpgradeModel.claude'], ('claude', 'claude-opus-5-5'))
+        self.assertEqual(harness.lanes(mixed)['retryUpgradeModel.claude'], ('claude', 'claude-opus-5-6'))
         self.assertEqual(harness.harnesses(mixed), {'omp', 'claude'})
         # One id is the target of the worker's harness only; the candidate refuses a seat on another (ADR-034).
         self.assertEqual(harness.lanes(claude_map())['retryUpgradeModel'], ('claude', 'claude-haiku-5-5'))
@@ -166,11 +166,12 @@ class PreflightTest(unittest.TestCase):
         self.assertEqual(result['claude'], {'version': '2.1.352 (Claude Code)', 'models': ['claude-haiku-5-5']})
         self.assertEqual(self.command.call_args.args[0], ['claude', '--version'])
         self.omp.reset_mock()
-        self.assertEqual(ex.prerequisites(SHIPPED)['claude']['models'], ['claude-opus-5-5', 'claude-sonnet-5-5'])
+        self.assertEqual(ex.prerequisites(SHIPPED)['claude']['models'],
+                         ['claude-opus-5-5', 'claude-opus-5-6', 'claude-sonnet-5-5'])
         self.omp.assert_called_once()
         self.omp.reset_mock()
         mixed = ex.prerequisites(dict(omp, worker=CLAUDE, retryUpgradeModel=SHIPPED['retryUpgradeModel']))
-        self.assertEqual(mixed['claude']['models'], ['claude-haiku-5-5', 'claude-opus-5-5'])
+        self.assertEqual(mixed['claude']['models'], ['claude-haiku-5-5', 'claude-opus-5-6'])
         self.omp.assert_called_once()
         with self.assertRaisesRegex(ValueError, 'missing OMP model'):
             ex.prerequisites(dict(omp, worker='openai-codex/absent'))

@@ -81,7 +81,8 @@ def admit_verification(source, *, drift, rejection, holds, attempts, decision, b
     if rejection is not None and not rejection['disputed']:
         # ADR-017: only a rejection whose recorded disposition disputes its timing or scope leaves the candidate
         # standing. An untriaged rejection, or any other disposition, blocks verification.
-        return _refused('change_requested')
+        # A ruling's own route says who acts (ADR-051).
+        return _refused('change_requested', rejection['reason'] if rejection.get('ruled') else None)
     if effects_unknown(holds) or decision is not None and (
             decision['canBlock'] or decision['actions'] in (['reconcile'], ['settle'], ['exhausted'])):
         return _refused('objective_held')

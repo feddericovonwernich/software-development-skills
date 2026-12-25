@@ -12,7 +12,7 @@ import { executionCommand, reservedExecution, type Execution } from './execution
 import type { Host, ToolContext } from './host';
 import { closeUnsubmitted, idleHost, locate, nonDefault, ownHarness, promptAgent, promptLegacy, requireUnusedName, reserveWorkerPane,
   startAgent } from './runtime';
-import { components, expectedReviewModes, laneFor, launchClaim, roles } from './vocabulary';
+import { components, expectedReviewModes, laneFor, launchClaim, reviewMode, roles } from './vocabulary';
 import { assignmentEnv, assignmentFields, checkModel, detail, harnessEnv, launchEnv, layout, modelArg, modelId, observeLaunch, prompt,
   quote, reviewPath, ticketCommand, wrapper } from './launch';
 import { parentTrace } from './tracing';
@@ -85,8 +85,6 @@ async function checkRoundDispatch(cwd: string, params: {
   if (lstatSync(expected.outcome, { throwIfNoEntry: false })) throw new Error('An original outcome already exists; reconcile it instead of resubmitting');
   return expected;
 }
-
-const reviewMode = /^(contextual|fresh|independent)$/;
 
 // Registers herdr_review_continue, then herdr_spawn.
 export function installWorkerSpawn(host: Host) {
@@ -265,7 +263,7 @@ export function installWorkerSpawn(host: Host) {
         promptAttempted = true;
         prompting();
         const message = review ? reviewPrompt(review.assignment) :
-          dispatchDigest ? workerPrompt(dispatch, params.assignment_role === roles.reviewer) : prompt(dispatch);
+          dispatchDigest ? workerPrompt(dispatch, params.assignment_role === roles.reviewer, params.review_mode) : prompt(dispatch);
         const routed = execution
           ? await promptAgent(ctx.cwd, pane, session, message, review ? { pane, path: sessionFile } : undefined, lane) : undefined;
         if (!execution) await promptLegacy(name, message);

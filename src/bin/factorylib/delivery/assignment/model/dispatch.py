@@ -2,10 +2,13 @@
 import re
 
 from ....core import Failure, component
-from .vocabulary import LANES
+from .vocabulary import CHECKER, LANES
 
 PRODUCER_LANES = ('author', 'fixer')
 SHA256 = re.compile(r'[0-9a-f]{64}')
+# What the factory writes beside one lane's dispatch of a checked round, for that lane alone (ADR-051).
+CLAIMS, OPEN_ITEMS, CARRIED_GAPS, CHANGES, ANSWERS, GAP_REASONS = LANE_FILES = (
+    'claims.md', 'open-items.md', 'carried-gaps.md', 'changes.diff', 'owner-answers.md', 'gap-reasons.md')
 
 
 def require_registered_round(brief, opened, link):
@@ -47,8 +50,16 @@ def require_review_input(path, name, parent, parts, producers):
     if (any(path == producer['path'] for producer in producers)
             or (name == 'outcome.md' and parent.startswith('attempt-'))
             or 'review-control' in parts or 'feedback' in parts
+            or name in LANE_FILES and parent.startswith('attempt-')
             or name in ('verdict.md', 'ticket-run.md', 'round.md', 'dispatch.md')):
         raise Failure('invalid_manifest', 'Review inputs cannot include workflow history')
+
+
+def require_lane_inputs(role, sources):
+    """Refuse earlier findings, rulings or the diff for a lane that must not see them (O8, A9): the fresh reviewer,
+    also a replacement of one, judges the whole version as if nobody had."""
+    if sources and role not in ('contextual-a', CHECKER):
+        raise Failure('review_isolation', f'A dispatch of {role} never carries earlier findings, rulings or changes')
 
 
 def evidence_roles(fields, inputs, verified, observations, matches_baseline):

@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from support import exercise as exercise_support, worktree
+from support import exercise as exercise_support, ruled_notes, worktree
 from verification import delivery, qualify
 from verification.fixtures.retained_delivery import BASE, BROKEN, JUNIT, RETAINED, TEST_TEXT, TESTS
 from verification.scenarios import executions, incremental, ledger, retained, review_history
@@ -68,7 +68,8 @@ class RetainedVerifierTest(unittest.TestCase):
     def seat(self, folder, role, writer, verdict):
         dispatch = note(self.root / folder / role / 'dispatch.md', writer=writer)
         save(Path(dispatch + '.launch.json'), {})
-        outcome = note(self.root / folder / role / 'verdict.md', verdict=verdict, status='COMPLETE')
+        outcome = note(self.root / folder / role / 'verdict.md', verdict=verdict, status='COMPLETE', writer=writer,
+                       binding=folder.removesuffix('-review'))
         return dict(role=role, writer=writer, attempt=1, dispatch=dispatch, outcome=outcome,
                     outcome_sha256=delivery.digest(outcome))
 
@@ -242,6 +243,20 @@ class RetainedVerifierTest(unittest.TestCase):
         self.history()
         os.utime(receipt, ns=(2 ** 62, 2 ** 62))
         self.violates('Missing the receipt')
+
+    def test_a_checked_review_is_judged_by_its_ruling(self):
+        """B9: the ruling approves although a reviewer rejects, and its checker is no writer of the candidate either."""
+        path = self.closure['rounds'][0]['path']
+        a = ruled_notes.republish(path, delivery.note(path)['assignments'][0], verdict='REQUEST_CHANGES', findings=[dict(id='F1')])
+        self.violates('approved code review of slice-02')
+        ref = f"{a['outcome_sha256']}:F1"
+        row = ruled_notes.rule(path, [{'id': 'C1', 'state': 'LATER', 'from': [ref]}])
+        self.verify()
+        row = ruled_notes.republish(path, row, items=[{'id': 'C1', 'state': 'BLOCK', 'from': [ref], 'untestable': False}])
+        self.violates('approved code review of slice-02')
+        self.history()
+        ruled_notes.rule(self.closure['rounds'][0]['path'], [], writer='code-slice-01')
+        self.violates('retained candidate')
 
     def test_reviews_are_approved_and_exclude_the_retained_writers(self):
         cases = [

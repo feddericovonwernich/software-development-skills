@@ -11,7 +11,7 @@ import sys
 import tarfile
 import tempfile
 
-from verification import delivery, processes, qualify
+from verification import delivery, processes, qualify, reviews as judged
 from verification.scenarios import executions, interruption, rejection
 
 
@@ -96,6 +96,22 @@ def _decision_matches(outcome, intermediate):
         outcome['verdict'] == 'APPROVED' or intermediate and outcome['verdict'] == 'REQUEST_CHANGES')
 
 
+def _advanced(reviews, sessions, checkout):
+    """Where a checker decides, its own fresh session ruled on every round, and the last ruling approves."""
+    ruled = False
+    for review in reviews:
+        if not judged.checked(review):
+            continue
+        checker, _ = judged.ruling(review)
+        if checker is None or rejection.live_session(checker, checkout) in sessions:
+            raise ValueError('Expected the ruling of an independent, fresh checker on each checked review')
+        sessions.add(rejection.live_session(checker, checkout))
+        approves = judged.approved(review, ruled=ruled)
+        if approves is not (review is reviews[-1]):
+            raise ValueError('Expected the last ruling, and only that one, to approve')
+        ruled = True
+
+
 def _replacement(root, checkout, original, reviewed, a, final, *, continuing=False, intermediate=False):
     previous = original['assignment']
     start = Path(previous['host_start'])
@@ -107,7 +123,7 @@ def _replacement(root, checkout, original, reviewed, a, final, *, continuing=Fal
     old_settlement = start.with_name(f"{previous['assignment_id']}.{previous['attempt']}.settled.json")
     claim = json.loads(Path(str(dispatch) + '.launch.json').read_bytes())
     outcome = delivery.note(verdict)
-    decision = (_decision_matches(outcome, intermediate) if final
+    decision = (_decision_matches(outcome, intermediate or judged.checked(reviewed)) if final
                 else outcome['status'] == outcome['verdict'] == 'BLOCKED')
     if continuing:
         if ('restart_from' in current or 'restart_reason' in current or receipt['session'] != original['session']
@@ -141,7 +157,7 @@ def successor(root, checkout, original, reviewed, *, historical_b=None, prior_se
     b = seats['fresh-b']
     fresh_outcome = delivery.note(b['outcome'])
     if ((historical_b is not None and b != historical_b) or b['writer'] == original['name']
-            or fresh_outcome['binding'] != reviewed['binding'] or not _decision_matches(fresh_outcome, bool(later))
+            or fresh_outcome['binding'] != reviewed['binding'] or not _decision_matches(fresh_outcome, bool(later) or judged.checked(reviewed))
             or b['outcome_sha256'] != delivery.digest(b['outcome'])):
         raise ValueError('Missing original independent fresh approval')
     sessions = {original['session'], *prior_sessions}
@@ -155,7 +171,7 @@ def successor(root, checkout, original, reviewed, *, historical_b=None, prior_se
     chain = []
     attempt = 0
     for row in reviewed['assignments']:
-        if row is b or executions.unlaunched(row):
+        if row is b or executions.unlaunched(row) or judged.checked(reviewed) and row['role'] == judged.CHECKER:
             continue
         if (row['role'] != 'contextual-a' or row['attempt'] <= attempt or row['writer'] in writers
                 or not row.get('outcome_sha256')):
@@ -183,8 +199,9 @@ def successor(root, checkout, original, reviewed, *, historical_b=None, prior_se
         outcome = delivery.note(fresh['outcome'])
         intermediate = review is not later[-1]
         if (session in sessions or fresh['outcome_sha256'] != delivery.digest(fresh['outcome'])
-                or not _decision_matches(outcome, intermediate) or outcome['binding'] != review['binding']
-                or any(row not in (a, fresh) and not executions.unlaunched(row) for row in review['assignments'])):
+                or not _decision_matches(outcome, intermediate or judged.checked(review)) or outcome['binding'] != review['binding']
+                or any(row not in (a, fresh) and not executions.unlaunched(row) for row in review['assignments']
+                       if not (judged.checked(review) and row['role'] == judged.CHECKER))):
             raise ValueError('Expected an independent fresh approval on each subsequent binding')
         sessions.add(session)
         predecessor, link = _replacement(root, checkout, predecessor, review, a, True,
@@ -192,6 +209,7 @@ def successor(root, checkout, original, reviewed, *, historical_b=None, prior_se
         turns.append(predecessor)
         proof.setdefault('continuations', []).append(dict(**link, binding=review['binding'], fresh=fresh['outcome_sha256']))
     _review_turn(checkout, *turns)
+    _advanced([reviewed, *later], sessions, checkout)
     return dict(**proof, previous=original['verdictDigest'], binding=reviewed['binding'], fresh=b['outcome_sha256'])
 
 

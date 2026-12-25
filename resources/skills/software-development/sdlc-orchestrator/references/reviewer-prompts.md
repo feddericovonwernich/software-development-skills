@@ -14,6 +14,8 @@ Contextual reviewers receive the current inputs plus the relevant original findi
 When reviewing a plan or architecture handoff, challenge scope and ownership using the explicitly allowlisted, version-bound relevant sibling acceptance criteria and ownership and current implementation evidence; a recorded no-siblings determination is valid. Identify duplicate or unowned work and unsatisfied concrete dependencies, and check that each delivery outcome is independently reviewable. Cross-ticket integration evidence is not another implementation owner; shared files alone do not require splitting a coherent outcome. Fresh reviewers receive clean source-bound excerpts if full files expose review history.
 
 
+In a [checked round](../workflow.md#who-approves-a-round) the factory adds its own review instructions to the dispatch, and they decide what is worth reporting and what blocks. Use the sections below for what to look at, never to add another rule for rejecting.
+
 ## Light Final Reviewer
 
 Review the final diff and targeted test evidence against the ticket's acceptance criteria. Confirm the scope remains local and reversible. Apply the [execution boundary check](../workflow.md#execution-boundary-check): verify RED/GREEN where required and check applicable prerequisite or supplemental evidence separately. Request changes for any mismatch and flag newly discovered risk for reclassification.

@@ -2,7 +2,7 @@
 import re
 
 from ....core import Failure
-from ...assignment import LANES, REVIEW_SEATS
+from ...assignment import CHECKER, LANES, REVIEW_SEATS
 from .bindings import technical_digest
 from .paths import posix_path
 from .rounds import renewal_boundary
@@ -317,9 +317,10 @@ def review_seats(latest, mode):
     return reviewers
 
 
-def check_review_round(latest, reviewers, inspection):
-    """Refuse a review round with seats other than the reviewers', or without a retained binding manifest."""
-    if set(latest) != reviewers or inspection is None:
+def check_review_round(latest, reviewers, inspection, checked=False):
+    """Refuse a review round with seats other than the reviewers', or without a retained binding manifest. A round that a
+    checker rules on has that lane too (ADR-051)."""
+    if set(latest) - ({CHECKER} if checked else set()) != reviewers or inspection is None:
         raise Failure('invalid_round', 'Use a distinct post-author review with a retained binding manifest')
 
 
@@ -342,9 +343,12 @@ def check_independence(latest, reviewers, authors):
         raise Failure('review_independence', 'Reviewers must be distinct and independent of authors, fixers and verifiers')
 
 
-def check_latest_handoff(role, item, reviewers, outcome, digest):
-    """Refuse a latest handoff that is not explicitly accepted, not complete, or a review that does not approve."""
+def check_latest_handoff(role, item, reviewers, outcome, digest, checked=False):
+    """Refuse a latest handoff that is not explicitly accepted, not complete, or a review that does not approve. In a checked
+    round the ruling decides what a verdict means, so only its acceptance is asked."""
     if item.get('outcome_sha256') != digest:
         raise Failure('unaccepted_handoff', 'Latest handoff must be explicitly accepted')
+    if checked:
+        return
     if outcome['status'] != 'COMPLETE' or (role in reviewers and outcome.get('verdict') != 'APPROVED'):
         raise Failure('review_not_approved', 'Latest handoff does not approve advancing this gate')

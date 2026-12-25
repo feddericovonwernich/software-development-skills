@@ -5,7 +5,7 @@ decoded JSON); typed records come with the TicketDelivery aggregate.
 """
 import json
 
-from ...core import load_note
+from ...core import Failure, load_note
 
 
 def read_brief(path, *, raw=None):
@@ -61,6 +61,18 @@ def parse_recovery_event(raw):
 def parse_archive_manifest(raw):
     """A preserved archive's `manifest.json`, from its bytes."""
     return json.loads(raw)
+
+
+def parse_leftover_end(raw, sequence):
+    """One event of a delivery's ledger of leftovers (`leftovers/event-NNNNNN.json`): where one item of a ruling went."""
+    try:
+        event = json.loads(raw)
+    except (UnicodeError, ValueError) as exc:
+        raise Failure('invalid_leftovers', 'Malformed end of a leftover') from exc
+    if (not isinstance(event, dict) or event.get('sequence') != sequence or event.get('kind') not in ('issue', 'ticket', 'owner')
+            or any(not isinstance(event.get(name), str) or not event[name] for name in ('ruling', 'item', 'at'))):
+        raise Failure('invalid_leftovers', 'Malformed end of a leftover')
+    return event
 
 
 def parse_legacy_request(raw):

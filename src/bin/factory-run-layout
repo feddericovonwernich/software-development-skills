@@ -24,6 +24,7 @@ LANES = {
     "contextual-a": "review/contextual-a",
     "fresh-b": "review/fresh-b",
     "independent": "review/independent",
+    "checker": "review/checker",
 }
 
 

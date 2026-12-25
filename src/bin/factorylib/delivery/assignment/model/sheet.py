@@ -3,6 +3,7 @@
 The records keep every binding, digest and baseline; these views keep what their reader acts on, in plain text. They are
 presentation: they grant nothing, prove nothing, and no command reads them back.
 """
+from .rulings import short_ref
 from .vocabulary import REVIEW_LANES
 
 
@@ -74,6 +75,27 @@ def _worktree(progress):
     return lines
 
 
+def _claims(metadata):
+    """What a checked round adds: a reviewer's findings, a checker's items or a fixer's reasons (ADR-051)."""
+    def row(entry, label):
+        risk = ', private data, security or lost data at stake' if entry['data_risk'] else ''
+        source = f" (from {', '.join(short_ref(ref) for ref in entry['from'])})" if entry.get('from') else ''
+        return [f"  - \x60{entry['id']}\x60 {label}{risk}: {entry['title']}{source}",
+                *(f'    - {name}: {" ".join(entry[key].split())}' for name, key in (('why', 'why'), ('where', 'places'), ('resolved when', 'fix'))
+                  if entry.get(key))]
+    lines = []
+    if metadata.get('findings'):
+        lines += ['- Findings. The checker gives each a state, you do not:',
+                  *(line for entry in metadata['findings'] for line in row(entry, f"to fix {entry['mark']}"))]
+    if 'items' in metadata:
+        lines += ['- Items' + ('' if metadata['items'] else ': none'),
+                  *(line for entry in metadata['items'] for line in row(entry, entry['state']))]
+    if metadata.get('gap_reasons'):
+        lines += ['- Gaps left as they are. The next ruling judges the reasons:',
+                  *(f'  - \x60{identity}\x60: {" ".join(reason.split())}' for identity, reason in metadata['gap_reasons'].items())]
+    return lines
+
+
 def handoff_view(metadata, body, *, digest, validation, judgments):
     """One validated outcome or verdict, for the orchestrator that decides on it: the result first, the report whole."""
     result = metadata.get('verdict') or metadata.get('disposition') or metadata['status']
@@ -90,7 +112,7 @@ def handoff_view(metadata, body, *, digest, validation, judgments):
     progress = metadata.get('progress') or {}
     if progress:
         lines += _worktree(progress)
-    lines += _evidence(metadata, progress)
+    lines += [*_claims(metadata), *_evidence(metadata, progress)]
     lines += [f"- Original: \x60{metadata['outcome']}\x60", f'- SHA-256: \x60{digest}\x60',
               f'- Complete validation, for \x60handoff accept --validation\x60: \x60{validation}\x60', '',
               '## Yours to judge', '', *(f'- {item}' for item in judgments), '', '## Report', '', body.strip('\n'), '', '(end of report)']

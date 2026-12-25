@@ -285,7 +285,10 @@ class Delivery:
             worker.update(authority(launch))
             self.work('execution', 'activate', dispatch, env=worker)
         settle = contextual(self.root, launch) if role == 'contextual-a' else None
-        if evidence or not_applicable:
+        if role == 'checker':
+            items = retain_original(self.scratch / f'{name}-{attempt}.items.json', [])
+            self.work('artifact', 'ruling', dispatch, '--items', items, '--body', body, env=worker)
+        elif evidence or not_applicable:
             cited = ('--evidence-ref', evidence) if evidence else ('--evidence-not-applicable', not_applicable)
             self.work('artifact', 'verdict', dispatch, '--verdict', 'APPROVED', '--body', body, *cited, env=worker)
         else:
@@ -320,6 +323,8 @@ class Delivery:
             self.submit(ledger, role, f'{gate}-{scope}-{role[0]}', 'Offline independent assessment: ' + task,
                         evidence=None if scope == 'plan' else evidence,
                         not_applicable='The whole plan has no behaviour to observe yet' if scope == 'plan' else None)
+        if 'ruling_rule' in delivery.note(ledger):  # A build since ADR-051: the checker's ruling decides the round.
+            self.submit(ledger, 'checker', f'{gate}-{scope}-check', 'Offline ruling: neither reviewer found a mistake.')
         self.work('gate', 'check', ledger, '--binding', result['binding'])
         return dict(path=ledger, binding=result['binding'], evidence=evidence, artifact=artifact)
 

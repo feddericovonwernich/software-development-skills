@@ -16,7 +16,7 @@ from support import ROOT
 from support.sandbox_docker import copy_run_reader
 
 ONE, TWO = '0000000a-0000-4000-8000-00000000000a', '0000000b-0000-4000-8000-00000000000b'
-SHIPPED = ['openai-codex/gpt-6-luna', 'openai-codex/gpt-6.2-sol']
+SHIPPED = ['openai-codex/gpt-6.1-terra', 'openai-codex/gpt-6.2-sol']
 # Docker with the factories of `state.json`; what runs in one sees its own folder of `volumes` as /factory.
 DOCKER = f'''#!{sys.executable}
 import json, os, pathlib, subprocess, sys

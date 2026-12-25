@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { trace } from '@opentelemetry/api';
+import { reviewMode as mode } from './vocabulary';
 
 export const id = /^[a-zA-Z0-9_-]{1,96}$/;
 export const digest = /^[a-f0-9]{64}$/;
 export const ordinal = /^[1-9][0-9]{0,5}$/;
-const mode = /^(contextual|fresh|independent)$/;
 
 export function fingerprint(...values: string[]): string {
   return createHash('sha256').update(JSON.stringify(values)).digest('hex');
@@ -22,7 +22,7 @@ const contracts = {
   review_pair: { ...location, review_binding_id: digest, expected_modes: /^(independent|contextual,fresh)$/, review_policy_version: id },
   handoff: { ...location, assignment_id: id, attempt: ordinal,
     execution_status: /^(finished|failed|unknown)$/, outcome_status: /^(complete|blocked|missing|invalid|stale)$/, reason_code: /^(worker_failed|ambiguous|missing_file|invalid_file|stale_binding)$/,
-    outcome_ref: digest, ...pair, review_mode: mode, verdict: /^(approved|request_changes|blocked)$/ },
+    outcome_ref: digest, ...pair, review_mode: mode, verdict: /^(approved|request_changes|blocked|ruling)$/ },
   finding: { ...seat, finding_id: id, severity: /^(critical|important|minor|question)$/, evidence_ref: digest },
   adjudication: { review_pair_id: digest, first_finding_ref: digest, second_finding_ref: digest, disposition: /^(valid|duplicate|unsupported)$/, actionable: /^(true|false)$/ },
 } satisfies Record<string, Record<string, RegExp>>;

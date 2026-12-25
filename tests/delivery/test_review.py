@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from support.continuity import agent
 from support.handoff import HandoffFixture, digest, metadata
+from support.retry import capability, seat_model
 from support.review import ReviewFixture, _native
 
 
@@ -137,13 +138,13 @@ class ReviewTest(ReviewFixture):
         self.current = self.factory('dispatch', 'prepare', self.new_review, 'contextual-a', '--assignment', 'retry-3',
                                     '--attempt', '3', '--body', self.body,
                                     '--prerequisite', 'review')
-        self.assertEqual(self.factory('dispatch', 'inspect', self.current['dispatch'])['model'], 'claude-opus-5-5')
+        self.assertEqual(self.factory('dispatch', 'inspect', self.current['dispatch'])['model'], capability('architectureReviewerA')[1])
         self.resolve('replace')
 
     def test_a_continuation_takes_no_retry_model(self):
         # ADR-035: the original was launched as a fresh session on Reviewer A's retained model. Continuing it keeps
         # that session and its model, so the continuation names none, under the same prerequisite or another.
-        opus = 'claude-opus-5-5'
+        opus = capability('architectureReviewerA')[1]
         self.predecessor(live=True, retained=opus)
         self.assertEqual(self.launch['model'], opus)
         self.factory('retry', 'record', self.record, 'review', '--assignment', 'review-first', '--attempt', '1',
@@ -158,7 +159,7 @@ class ReviewTest(ReviewFixture):
     def test_a_series_that_cannot_be_walked_reserves_nothing(self):
         # Astra round 16: with a conflicting native settlement no preparation is admitted, so a strategy reserved
         # then could be neither spent nor retired. It is refused, the budget unchanged, until the series is restored.
-        opus = 'claude-opus-5-5'
+        opus = capability('architectureReviewerA')[1]
         self.predecessor(live=True, retained=opus)
         self.factory('retry', 'record', self.record, 'review', '--assignment', 'review-first', '--attempt', '1',
                      '--disposition', 'resolved', '--actual-model', opus, '--reason', 'Verdict accepted')
@@ -188,7 +189,7 @@ class ReviewTest(ReviewFixture):
 
     def test_a_continuation_cannot_leave_its_lanes_budget(self):
         # ADR-035: a review lane keeps its prerequisite, so a new one cannot shed a retained model or a halt.
-        opus = 'claude-opus-5-5'
+        opus = capability('architectureReviewerA')[1]
         self.predecessor(live=True, retained=opus)
         self.factory('retry', 'record', self.record, 'review', '--assignment', 'review-first', '--attempt', '1',
                      '--disposition', 'resolved', '--actual-model', opus, '--reason', 'Verdict accepted')
@@ -395,10 +396,10 @@ class ReviewTest(ReviewFixture):
                      '--reason', 'Stopped')
         self.factory('dispatch', 'settle', dispatch, '--authorized', '--writer-inactive', '--reason', 'No publication')
         retry('review-first', 1, 'stalled')
-        opus = 'claude-opus-5-5'
-        reserve = ('--model', opus, '--prior-model', opus, '--authorizer', 'owner', '--policy', 'approved',
+        opus = capability('architectureReviewerA')[1]
+        reserve = ('--model', opus, '--prior-model', seat_model('architectureReviewerA'), '--authorizer', 'owner', '--policy', 'approved',
                    '--reason', 'Two stalls', '--expected', 'A verdict')
-        retry('retry-2', 2, 'retained', *reserve, '--seat', 'architectureReviewerA')
+        retry('retry-2', 2, capability('architectureReviewerA')[0], *reserve, '--seat', 'architectureReviewerA')
         prepare = ('dispatch', 'prepare', self.review, 'contextual-a', '--assignment', 'retry-2', '--attempt', '2',
                    '--body', self.body, '--prerequisite', 'review')
         # ADR-044: the factory names the replacement after the lane's sessions, never the stalled original.

@@ -47,7 +47,8 @@ def github_repository(root):
     """The repository behind `origin`: its host, its full name as GitHub writes it and its default branch."""
     host, name = origin(root)
     found = api(root, host, f'repos/{name}')
-    return dict(host=host, name=found['full_name'], default=found['default_branch'])
+    return dict(host=host, name=found['full_name'], default=found['default_branch'],
+                issues=found.get('has_issues', True))
 
 
 def default_merge_method(root, where):
@@ -101,6 +102,26 @@ def pull_facts(root, where, number):
 def pull_commits(root, where, number):
     """The commits a pull request carried. GitHub lists at most 250; a longer one names only those."""
     return [item['sha'] for item in _all(root, where['host'], f"repos/{where['name']}/pulls/{number}/commits")]
+
+
+def _issue(item):
+    return dict(url=item['html_url'], state=item['state'], body=item.get('body') or '', pull_request='pull_request' in item)
+
+
+def issue_facts(root, where, number):
+    """One issue as GitHub has it now. GitHub also answers for a pull request there, and the facts say so."""
+    return _issue(api(root, where['host'], f"repos/{where['name']}/issues/{number}"))
+
+
+def issue_holding(root, where, text):
+    """The newest issue whose body holds this text, open or not, or None; and whether the whole list was read. After the
+    newest three thousand entries the search stops, and None then says nothing about the older ones."""
+    for page in range(1, _PAGES + 1):
+        found = api(root, where['host'], f"repos/{where['name']}/issues?state=all&sort=created&direction=desc&per_page={_PAGE}&page={page}")
+        match = next((issue for issue in map(_issue, found) if text in issue['body'] and not issue['pull_request']), None)
+        if match or len(found) < _PAGE:
+            return match, True
+    return None, False
 
 
 def _source(name):

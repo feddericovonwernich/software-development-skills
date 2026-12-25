@@ -15,7 +15,9 @@ def bears_on_blockage(review, *, closure=False):
     if closure and review.get('rejected') and review.get('disposition') is None and not review.get('route') \
             and not review.get('disputeBound') and not stale:
         return False
-    return bool(review.get('route') or review.get('rejected') or review.get('disputeBound') or stale
+    # A ruling that asks for changes or for the owner, and a decision at its limit, stop their review (ADR-051).
+    ruled = (review.get('rejection') or {}).get('ruled')
+    return bool(review.get('route') or review.get('rejected') or ruled or review.get('disputeBound') or stale
                 or review['next']['action'] == 'exhausted')
 
 

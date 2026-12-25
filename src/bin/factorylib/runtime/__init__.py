@@ -9,7 +9,7 @@ from ._effects import (
 )
 from ._git import blob, changed, command, commit_changes, git, paths, pull_request, repository, revision, tree, versions
 from ._github import (
-    commit_checks, default_merge_method, github_repository, origin, pull_commits, pull_facts, pulls_of, remote_default, remote_tip,
+    commit_checks, default_merge_method, github_repository, issue_facts, issue_holding, origin, pull_commits, pull_facts, pulls_of, remote_default, remote_tip,
 )
 from ._harness import (
     HARNESSES, Reference, approval_entries, harness, launched, model_harness, qualified, reference, seat_lane, session_header,

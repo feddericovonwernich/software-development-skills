@@ -85,6 +85,7 @@ Stop conditions: `<completion criteria, missing inputs, failed checks or boundar
 - Architect: prepend the [common outcome body](agent-outcome.md#outcome-body) to the proposed handoff using the [existing architecture references template](../../project-architecture-design/references/templates/ticket-architecture-references.template.md). Bind the proposal and living docs to exact content; record implementation blockers, not an approved handoff.
 - Test author: [test matrix](test-matrix.md).
 - Implementer, fixer or documentation author: [agent outcome](agent-outcome.md).
+- Checker: none. The factory writes its whole task; the body names the decision.
 - Reviewer: [review verdict](review-verdict.md). Independently assess criteria and evidence and choose a verdict explicitly. Never preselect approval, copy identity, paths or hashes, or write a helper script.
 
 If the outcome cannot be written, the handoff fails; chat does not substitute for the file. Authors and reviewers must not self-accept.

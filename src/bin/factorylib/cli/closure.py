@@ -19,6 +19,7 @@ from ..delivery.ticket import (
 )
 from .gate import matches_baseline, renewed, verify
 from .hold import holds_at
+from .leftover import require_closable
 from .review import check_round
 from .round import accepted_inputs, validate_history
 from .ticket import check_planning
@@ -152,6 +153,7 @@ def _validate(data, opened, brief, current=None, reports=None):
                          matches_baseline=lambda digest: matches_baseline(current[final], digest, baseline))
     if data['staged']:
         check_slice_proofs(data, current, baseline)
+    require_closable(opened, brief, reports)
     correction = current[final]['light_correction']
     if correction and 'decisions' not in correction['event']:
         if (not renewed(correction['original'], current[final], correction['event'], checks)

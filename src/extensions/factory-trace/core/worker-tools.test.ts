@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import factory from '../index';
 import { FACTORY } from './cli';
+import { installStartupCheck } from './session';
 import { installWorkerTools } from './worker-tools';
 import { prepareReview, reviewPrompt, type Reservation } from './continuation';
 import { ompHost } from '../omp/host';
@@ -100,6 +101,23 @@ test('ticket startup checks its own active tools, not worker publication tools',
   expect(errors).toHaveBeenCalledWith(expect.stringContaining('herdr_spawn'));
 });
 
+test('a reviewer or checker starts only with the tool its lane publishes with', () => {
+  spyOn(process, 'exit').mockImplementation(() => { throw new Error('refused startup'); });
+  spyOn(process.stderr, 'write').mockReturnValue(true);
+  for (const [mode, own, other] of [['checker', 'ruling', 'verdict'], ['fresh', 'verdict', 'ruling']]) {
+    for (const [name, starts] of [[own, true], [other, false]] as const) {
+      const start: Function[] = [];
+      Object.assign(process.env, { SOFTWARE_FACTORY_STARTUP_MODEL: 'local/model', SOFTWARE_FACTORY_REVIEW_MODE: mode });
+      const active = ['factory_assignment_context', 'factory_review_source', `factory_submit_${name}`];
+      installStartupCheck({ on: (event: string, fn: Function) => { if (event === 'sessionStart') start.push(fn); },
+        activeTools: () => active } as never, 'local/model', 'worker', pin, { assignment_role: 'reviewer', review_mode: mode! });
+      const launch = () => start.forEach(fn => fn({}, { agentKind: 'main', model: { provider: 'local', id: 'model' } }));
+      if (starts) launch();
+      else expect(launch).toThrow('refused startup');
+    }
+  }
+});
+
 test.each(['author', 'fixer', 'planner', 'verifier'])('%s only gets assignment operations on its own dispatch', async role => {
   const { names, call, cleaned } = worker(role);
   expect(names).toEqual(['factory_assignment_context', 'factory_capture_evidence', 'factory_report_blocker', 'factory_run_check',
@@ -159,6 +177,16 @@ test('the bound check runs through the CLI with no input and no default call tim
 
 test('reviewers cannot run a check', () => {
   expect(worker('reviewer').names).not.toContain('factory_run_check');
+});
+
+test('a contextual reviewer is told where its problems go, with a checker and without', () => {
+  process.env.SOFTWARE_FACTORY_REVIEW_MODE = 'contextual';
+  const tools = new Map<string, { name: string; description: string }>();
+  installWorkerTools(ompHost({ zod: z, registerTool: (tool: { name: string; description: string }) => tools.set(tool.name, tool) } as never),
+    FACTORY, 'reviewer', () => pin);
+  const { description } = tools.get('factory_submit_verdict')!;
+  expect(description).toContain('Put new findings in body, unless your assignment asks for findings');
+  expect(description).toContain('only the coverage list and what you checked in body');
 });
 
 // VF-124 (#71): tests/delivery/test_retained_submission.py runs this against a reserved verification it prepared
@@ -223,6 +251,41 @@ test('reviewers publish only verdicts; evidence sources are exclusive', async ()
   await expect(submit({ evidence_files: ['a'], evidence_refs: ['b'] })).rejects.toThrow('only one');
   await expect(submit({ evidence_content: body, evidence_not_applicable: 'none' })).rejects.toThrow('only one');
   await expect(submit({ evidence_refs: ['../other'] })).rejects.toThrow();
+});
+
+const problem = { id: 'F1', mark: 'now', title: 'Empty list', why: 'It counts one.', places: 'a.py:1', data_risk: false };
+
+test('a verdict carries its findings as entries, and none when the reviewer lists none', async () => {
+  for (const mode of ['contextual', 'fresh']) {
+    process.env.SOFTWARE_FACTORY_REVIEW_MODE = mode;
+    const { call } = worker('reviewer');
+    const verdict = { body, verdict: 'REQUEST_CHANGES', evidence_refs: ['a'], ...(mode === 'fresh' ? { evidence_not_applicable: '' } : {}) };
+    const bare = ['artifact', 'verdict', pin, '--verdict', 'REQUEST_CHANGES', '--evidence-ref', 'a'];
+    expect(await call('submit_verdict', verdict)).toEqual(bare);
+    expect(await call('submit_verdict', { ...verdict, findings: [problem] })).toEqual([...bare, '--findings', expect.any(String)]);
+    await expect(call('submit_verdict', { ...verdict, findings: [{ ...problem, mark: 'soon' }] })).rejects.toThrow();
+    await expect(call('submit_verdict', { ...verdict, findings: [{ ...problem, severity: 'high' }] })).rejects.toThrow();
+  }
+});
+
+test('a checker has only its context, its sources and its ruling', async () => {
+  process.env.SOFTWARE_FACTORY_REVIEW_MODE = 'checker';
+  const { names, call } = worker('reviewer');
+  expect(names).toEqual(['factory_assignment_context', 'factory_review_source', 'factory_submit_ruling']);
+  const { mark, ...claim } = problem;
+  const item = { ...claim, id: 'T1', state: 'BLOCK', fix: 'Count zero.', from: ['abc:F1'], untestable: false };
+  expect(await call('submit_ruling', { body, items: [item] })).toEqual(['artifact', 'ruling', pin, '--items', expect.any(String)]);
+  expect(await call('submit_ruling', { body, items: [] })).toEqual(['artifact', 'ruling', pin, '--items', expect.any(String)]);
+  await expect(call('submit_ruling', { body, items: [{ ...item, state: 'APPROVED' }] })).rejects.toThrow();
+  await expect(call('submit_ruling', { body })).rejects.toThrow();
+});
+
+test('a fixer gives the reason of each gap it leaves, only with a completed assignment', async () => {
+  const { call } = worker('fixer');
+  const done = { body, evidence_files: ['a'], gap_reasons: { T1: 'The product cannot return less than zero.' } };
+  expect(await call('submit_outcome', done)).toEqual(['assignment', 'complete', pin, '--gap-reasons',
+    JSON.stringify(done.gap_reasons), '--evidence', 'a']);
+  await expect(call('submit_outcome', { ...done, gap_reasons: { T1: ' ' } })).rejects.toThrow();
 });
 
 test('packet IDs read hashed paths and cite only evidence for the active dispatch', async () => {

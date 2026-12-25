@@ -30,6 +30,15 @@ Use `v=src/bin/factory-verify` from the development checkout. Use an approved, t
 - **Diagnostic**: authorized guidance to the coordinator is an intervention. Preserve before/after observations and distinguish recovery from success without assistance.
 - **Regression**: supply `--regression FILE` with the previous defect, trigger, expected refusal or recovery and independent evidence required. Run the same customer contract. A valid refusal may prove a guard but never proves delivery. Use a fresh exercise after a fix; never repin.
 
+## Checked reviews
+
+In a factory run a checker decides test plans, tests and code before the cumulative review ([ADR-051](../../../decisions/ADR-051-a-checker-decides-what-blocks-a-review.md)). Where a scenario asks for a rejection, an approval or both approvals of such a round, read its accepted ruling: a reviewer's `REQUEST_CHANGES` alone is no rejection, and an approving ruling stands beside one. `src/verification/reviews.py` judges the originals without asking the factory, and the checks of VF-006, VF-107–109, VF-118 and VF-126/127 use it. Rounds that a historical build seeded have no such rule and are judged by their verdicts. In the live run also check that:
+
+- the checker ran in its own fresh session after both verdicts were accepted, and neither wrote nor reviewed that work;
+- every `WRONG` and `UNPROVEN` item is what it says, by reading the finding and the place it names;
+- Reviewer B's packet holds no finding, ruling or open item;
+- each leftover has an end, and none was dropped without a later ruling.
+
 ## Harness
 
 Each seat of the model map runs on OMP or Claude Code ([ADR-030](../../../decisions/ADR-030-each-seat-names-its-harness-and-every-lane-starts-through-one-entry-point.md)). A run uses the candidate's map unless `create --models FILE` replaces it for that run only: the file names exactly the candidate's seats, and `create` pins its bytes and digest and `install` installs them ([ADR-032](../../../decisions/ADR-032-live-verification-puts-any-seat-on-either-harness.md)). Check a map with `$v preflight --models FILE`: OMP seats against the OMP catalog, Claude Code seats against the `claude` program, its version and the exact-id pattern. Claude Code has no offline catalog, so a wrong but well-formed id fails only at the lane's startup pin.

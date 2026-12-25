@@ -3,7 +3,7 @@
 Other packages use this API, never the modules behind it.
 """
 from .model import (
-    BLOCK_DISPOSITIONS, COMPLETE_DISPOSITION, COMPONENTS, DISPOSITIONS, EXECUTION_TERMINAL, FACTORY_ORCHESTRATOR,
+    BLOCK_DISPOSITIONS, CHECKER, COMPLETE_DISPOSITION, COMPONENTS, DISPOSITIONS, EXECUTION_TERMINAL, FACTORY_ORCHESTRATOR,
     FEEDBACK_FIELDS, HANDOFF_DISPOSITION, HANDOFFS, IMPEDIMENT_CATEGORIES, IMPEDIMENT_FIELDS, LANES, OUTCOME_DISPOSITIONS,
     OUTCOME_IDENTITY, PLANNER, PLANNER_LANE, PRODUCER_LANES, RETIRABLE_VIOLATIONS, REVIEW_LANES, REVIEW_MODES, REVIEW_SEATS,
     REVIEWER, REVIEWER_SEATS, SAFE_STOPS, SHA256, TICKET_ORCHESTRATOR, WORKER, WRITER_LANES, lane_seat, model_seat, process_seat,
@@ -20,6 +20,7 @@ from .model import (
     needs_inactive_writer, require_after_prerequisites, require_after_tests, require_assignable, require_attempt,
     never_launched_settlement, proves_never_launched, require_claimed_producer, require_complete_original,
     require_inactive_writer, require_never_launched,
+    ANSWERS, CARRIED_GAPS, CHANGES, CLAIMS, GAP_REASONS, OPEN_ITEMS, require_lane_inputs,
     require_new_assignment, require_on_route, require_registered_round, require_retirable, require_review_input,
     require_review_token,
     # Writer executions
@@ -50,6 +51,9 @@ from .model import (
     authorized_assignments, entry_ids, feedback_entries, sanitized,
     # What agents read (ADR-050)
     handoff_view, task_sheet,
+    # Findings and rulings of a checked round (ADR-051)
+    ISSUE_FIELDS, MARKS, OPEN_STATES, RULING, STATES, UNTESTABLE, check_findings, check_gap_reasons, check_ruling,
+    check_ruling_record, finding_ref, ruling_fields, short_ref,
     # Session names (ADR-044)
     coordinator_label, coordinator_name, factory_writer, owner_name, session_name,
 )

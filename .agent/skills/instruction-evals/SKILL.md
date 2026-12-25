@@ -9,8 +9,8 @@ Small jobs with the traps that stopped real workers, scored by a script. They co
 
 ```sh
 E=.agent/skills/instruction-evals/scripts
-$E/run.py --model openai-codex/gpt-6-luna --repeat 6 --out results.jsonl     # any omp model, or a claude-* one
-$E/run.py --model openai-codex/gpt-6-luna --arm before --arm now --case recheck --out results.jsonl
+$E/run.py --model openai-codex/gpt-6.1-terra --repeat 6 --out results.jsonl     # any omp model, or a claude-* one
+$E/run.py --model openai-codex/gpt-6.1-terra --arm before --arm now --case recheck --out results.jsonl
 $E/run.py --report results.jsonl
 ```
 

@@ -7,7 +7,10 @@ from .executions import execution_closed
 # The validation failures that let an authorized settlement retire a published but unsupported original.
 RETIRABLE_VIOLATIONS = ('invalid_frontmatter', 'outcome_identity', 'invalid_outcome', 'invalid_verdict',
                         'invalid_evidence', 'review_independence', 'missing_receipt', 'invalid_receipt',
-                        'progress_mismatch')
+                        'progress_mismatch',
+                        # A verdict or ruling whose lane was given other files than are there now, and a ruling on a round
+                        # that is no longer its decision's latest: neither can ever be accepted (ADR-051).
+                        'lane_source_changed', 'dispatch_stale')
 
 
 def check_launch_identity(item):
