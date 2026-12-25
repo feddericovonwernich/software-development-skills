@@ -150,14 +150,19 @@ def _check_state(item, where, gate, carried):
 
 
 def _check_coverage(found, owes):
-    """Whether every finding, item and carried gap the ruling owes has a state (O3, C4, C5)."""
+    """Whether every finding, item and carried gap the ruling owes has a state (O3, C4, C5). A carried gap has one under its
+    own id, or in the item for what was found of it: a mistake in the code, or a test that is still missing. An item that
+    asks for nothing now would let the gap disappear."""
+    takes = ('BLOCK',) if owes['gate'] == 'code' else ('BLOCK', 'GAP')
+    taken = {ref for item in found.values() if item['state'] in takes for ref in item['from']}
     named = {ref for item in found.values() for ref in item['from']}
     missing = [short_ref(item['ref']) for item in owes['findings'] if item['ref'] not in named]
     missing += [item['id'] for item in owes['items'] if item['id'] not in found]
-    missing += [item['id'] for item in owes['carried'] if item['id'] not in found and item['id'] not in named]
+    missing += [item['id'] for item in owes['carried'] if item['id'] not in found and item['id'] not in taken]
     if missing:
         _refuse('ruling_incomplete', f"Give every claim a state. Missing: {', '.join(missing)}. Name a finding in the "
-                                     'from of the item that decides it; restate an item under its own id')
+                                     'from of the item that decides it; restate an item under its own id; name a gap '
+                                     f"of the earlier review only in the from of a {' or '.join(takes)} item")
     for identity in owes.get('answered', ()):
         if found[identity]['state'] == 'OWNER':
             _refuse('ruling_incomplete', f'The owner answered {identity}: judge the work against the answer and give '

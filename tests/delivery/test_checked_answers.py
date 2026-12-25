@@ -70,22 +70,29 @@ class OwnerAnswerTest(CheckedFixture):
         self.call('gate', 'check', path, '--binding', metadata(path)['binding'], status=1, violation='invalid_answers')
 
     def test_the_factory_answers_only_an_implementation_question_and_only_by_permission(self):
-        path = self.round_of_tests()
-        a, _ = self.both(path, a='REQUEST_CHANGES', found_a=[finding(), finding('F2', data_risk=True)])
-        self.rule(path, [item('T1', 'OWNER', ref(a)), item('T2', 'OWNER', ref(a, 'F2'))])
-        decide = ('review', 'answer-decide', self.record, path, '--decision', '1', '--item')
         note = self.worktree / 'docs/ADR-001-zero.md'
         note.parent.mkdir()
-        note.write_text(ADR)
+        path = self.round_of_tests()
+        decide = ('review', 'answer-decide', self.record, path, '--item')
+
+        def record(name, *replaces):
+            (self.worktree / f'docs/{name}.md').write_text(ADR)
+            self.call('decision', 'record', self.record, '--question', f'Show zero, by {name}?', '--adr', f'docs/{name}.md', *replaces)
+        a, _ = self.both(path, a='REQUEST_CHANGES', found_a=[finding(), finding('F2', data_risk=True)])
+        checker = self.prepare_lane(path, 'checker')
         with self.as_owner():
-            self.call(*decide, 'T1', status=1, violation='permission_required')
+            self.call('decision', 'record', self.record, '--question', 'Zero?', '--adr', 'docs/none.md', status=1,
+                      violation='permission_required')
         self.grant('decide')
         with self.as_owner():
-            self.call(*decide, 'T1', status=1, violation='invalid_answer')
-            self.call('decision', 'record', self.record, '--question', 'Show zero?', '--adr', 'docs/ADR-001-zero.md')
-            self.call(*decide, 'T2', status=1, violation='owner_answer_required')
-            self.call(*decide, 'T1')
+            record('ADR-001-zero')  # While the checker still works: it cannot answer what nobody asked.
+        self.rule(path, [item('T1', 'OWNER', ref(a)), item('T2', 'OWNER', ref(a, 'F2'))], prepared=checker)
+        with self.as_owner():
+            self.call(*decide, 'T1', '--decision', '1', status=1, violation='invalid_answer')
+            self.call(*decide, 'T1', '--decision', '2', status=1, violation='invalid_answer')
+            record('ADR-002-zero')
+            self.call(*decide, 'T2', '--decision', '2', status=1, violation='owner_answer_required')
+            self.call(*decide, 'T1', '--decision', '2')
         self.owner_says(self.ask_item(path, 'T2'))
         checker = self.prepare_lane(path, 'checker')
-        self.assertIn('Show zero?', (Path(checker['dispatch']).parent / 'owner-answers.md').read_text())
-
+        self.assertIn('Show zero, by ADR-002-zero?', (Path(checker['dispatch']).parent / 'owner-answers.md').read_text())

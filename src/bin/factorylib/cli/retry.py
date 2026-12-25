@@ -299,6 +299,12 @@ def inspect(args):
         result["actions"] = [action for action in state["actions"]
                              if action not in ("narrow", "replace", "upgrade", "retain")]
         return result
+    from ._checked import routed_checker
+    if not routed_checker(opened, current):
+        result["offRoute"] = True  # No attempt of this checker can be prepared again (ADR-051).
+        result["actions"] = [action for action in state["actions"]
+                             if action not in ("narrow", "replace", "upgrade", "retain")]
+        return result
     if result["lanes"] and any(action in state["actions"] for action in ("narrow", "replace")):
         held = strategy_hold(state["prerequisite"], rows, _predecessor(opened))
         if held:

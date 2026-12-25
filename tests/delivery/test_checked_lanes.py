@@ -1,7 +1,5 @@
 """What a checked round asks of the lanes, the route and the rounds around it (ADR-051)."""
 from pathlib import Path
-import json
-from unittest.mock import patch
 
 from factorylib.cli import _checked, _lanes, _review_status
 from factorylib._layout import layout
@@ -16,16 +14,6 @@ class CheckedLanesTest(CheckedFixture):
         return self.call('run', 'route', self.record, '--mode', 'full', '--predecessor', 'present', '--replay-required',
                          '--reason', 'Slices', *flags, **expected)
 
-    def stalled(self, prepared, **expected):
-        """The lane's attempt ends without a ruling: its dispatch is settled and its stall recorded."""
-        self.call('dispatch', 'settle', prepared['dispatch'], '--authorized', '--never-launched', '--reason', 'The session ended')
-        self.record_lane(prepared, 'stalled', **expected)
-
-    def record_lane(self, prepared, disposition, *options, **expected):
-        fields = metadata(prepared['path'])
-        return self.call('retry', 'record', self.record, f"{fields['gate']}-{fields['scope']}-{prepared['role']}", '--assignment',
-                         prepared['assignment'], '--attempt', str(prepared['attempt']), '--disposition', disposition, *options, **expected)
-
     def test_a_route_change_waits_for_the_checker_it_would_remove(self):
         """C3: a ruling that arrives after its decision left the route would decide nothing and be lost."""
         path = self.round_of_tests()
@@ -39,6 +27,9 @@ class CheckedLanesTest(CheckedFixture):
         self.stalled(again)
         self.route('--staged')
         # Nothing could ever spend a reservation of that lane now.
+        offered = self.call('retry', 'inspect', self.record, 'tests-ticket-checker')
+        self.assertTrue(offered['haltEquivalent'])
+        self.assertFalse({'narrow', 'replace', 'upgrade', 'retain'}.intersection(offered['actions']), offered['actions'])
         nxt = dict(again, assignment='checker-new', attempt=again['attempt'] + 1)
         self.record_lane(nxt, 'strategy', '--reason', 'Another way', '--expected', 'A ruling', status=1, violation='invalid_route')
         # N3, B2: what the removed decision left goes to the next ruling of the same gate.
@@ -165,16 +156,10 @@ class CheckedLanesTest(CheckedFixture):
 
     def test_a_rejection_from_before_the_update_is_ruled_on_as_one_finding(self):
         """N9, B8: the round keeps its meaning, and the decision goes on under the rule with nothing forgotten."""
-        path = self.round_of_tests()
-        fields, body = metadata(path), path.read_text().rpartition('\n---\n')[2]
-        del fields['ruling_rule']  # As an earlier build wrote it.
-        path.write_text(f'---\n{json.dumps(fields)}\n---\n{body}')
+        path, old = self.before_the_rule('first')
         self.prepare_lane(path, 'checker', status=1, violation='review_seats')
-        prepared = self.prepare_lane(path, 'contextual-a')
-        with patch.object(self, 'submit_verdict', side_effect=self.plain_verdict):
-            old = self.contextual(prepared, 'REQUEST_CHANGES', ())
         self.assertEqual(self.next()['action'], 'triage')
-        self.call('review', 'dispose', path, '--assignment', prepared['assignment'], '--attempt', '1', '--disposition',
+        self.call('review', 'dispose', path, '--assignment', metadata(old)['assignment'], '--attempt', '1', '--disposition',
                   'artifact_defect', '--reason', 'Fix it')
         path = self.round_of_tests('second', role='fixer')
         self.assertEqual(metadata(path)['ruling_rule'], 1)
@@ -183,13 +168,6 @@ class CheckedLanesTest(CheckedFixture):
         self.rule(path, prepared=checker, status=1, violation='ruling_incomplete')
         self.rule(path, [item('T1', 'CLOSED', digest(old))], prepared=checker)
         self.gate(path)
-
-    def plain_verdict(self, prepared, verdict, findings, accept):
-        root = self.reviews.root
-        (root / 'cited.json').write_text('[]' if verdict == 'BLOCKED' else f'[{{"path": "{self.evidence["path"]}", "sha256": "{self.evidence["sha256"]}"}}]')
-        self.call('artifact', 'verdict', prepared['dispatch'], '--verdict', verdict, '--body', root / 'body.md', '--evidence',
-                  root / 'cited.json')
-        return prepared
 
 
 class CheckedSlicesTest(CheckedFixture):

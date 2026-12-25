@@ -14,7 +14,7 @@ from .retry import dispatch_slot
 from .ticket import check_planning
 from ..core import Failure, component
 from ..delivery.assignment import (
-    LANES, RETIRABLE_VIOLATIONS, binds_review_token, check_dispatch_binding, check_dispatch_identity,
+    CHECKER, LANES, RETIRABLE_VIOLATIONS, binds_review_token, check_dispatch_binding, check_dispatch_identity,
     check_launch_claim, check_launch_identity, check_launch_state, check_ledger_entry, check_settlement, check_writer_entry,
     check_writer_ledger, completion_requirement, claimed, competing_writer, lane_attempt, launch_identity,
     lane_seat, launch_view, model_seat, needs_approved_inputs, needs_approved_tests, needs_inactive_writer, parse_launch_claim, read_dispatch,
@@ -281,6 +281,8 @@ def settle(args):
             digest = hashlib.sha256(raw).hexdigest()
             try:
                 _validate(paths['round'], fields['assignment'], fields['attempt'], args.root)
+                if item['role'] == CHECKER:
+                    _checked.require_latest(read_brief(Path(opened['ticket_run']))[0], paths['round'], ledger, Path(opened['delivery_root']))
             except Failure as exc:
                 if exc.code not in RETIRABLE_VIOLATIONS:
                     raise

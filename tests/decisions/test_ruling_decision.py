@@ -118,6 +118,15 @@ class RulingDecisionTest(unittest.TestCase):
         self.refused('ruling_incomplete', check_ruling, owed, [], says='T3')
         self.refused('invalid_ruling', check_ruling, owes(carried=[dict(id='P1')]), [item('P1', 'LATER')], says='CLOSED')
 
+    def test_an_item_that_asks_for_nothing_now_does_not_take_a_carried_gap_away(self):
+        for owed, name, takes in ((owes('code', 'C', carried=[dict(id='T3')]), 'C1', ('BLOCK',)),
+                                  (owes(carried=[dict(id='T3')]), 'T1-1', ('BLOCK', 'GAP'))):
+            for state in takes:
+                self.assertEqual(check_ruling(owed, [item(name, state, 'T3')])[0]['from'], ['T3'])
+            for state in {'LATER', 'UNPROVEN', 'WRONG', 'CLOSED', 'OWNER'}:
+                with self.subTest(name=name, state=state):
+                    self.refused('ruling_incomplete', check_ruling, owed, [item(name, state, 'T3')], says='T3')
+
     def test_an_answered_question_gets_another_state(self):
         owed = owes(items=[dict(id='T1-1', state='OWNER')], answered=['T1-1'])
         self.refused('ruling_incomplete', check_ruling, owed, [item('T1-1', 'OWNER')], says='owner answered')

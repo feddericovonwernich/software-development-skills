@@ -20,7 +20,7 @@ from .model import (
     needs_inactive_writer, require_after_prerequisites, require_after_tests, require_assignable, require_attempt,
     never_launched_settlement, proves_never_launched, require_claimed_producer, require_complete_original,
     require_inactive_writer, require_never_launched,
-    ANSWERS, CARRIED_GAPS, CHANGES, CLAIMS, OPEN_ITEMS, require_lane_inputs,
+    ANSWERS, CARRIED_GAPS, CHANGES, CLAIMS, GAP_REASONS, OPEN_ITEMS, require_lane_inputs,
     require_new_assignment, require_on_route, require_registered_round, require_retirable, require_review_input,
     require_review_token,
     # Writer executions

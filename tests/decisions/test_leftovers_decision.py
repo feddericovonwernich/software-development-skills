@@ -104,24 +104,25 @@ class LeftoversDecisionTest(Refusing):
 
 class OwnerAnswerDecisionTest(Refusing):
     def test_rounds_are_granted_only_at_the_limit_of_the_latest_round(self):
-        """O6: also where the rounds that count are from before the rule, which have no answer of their own."""
-        at, below = dict(count=5, allowed=5), dict(count=4, allowed=5)
-        for found in (None, dict(answer='limit')):
-            self.assertEqual(rounds_subject(found, at, 'r5', 'r5', 2)['rounds'], 2)
-        for args in ((None, below, 'r5', 'r5', 2), (dict(answer='check'), at, 'r5', 'r5', 2), (None, at, 'r5', 'r4', 2)):
+        """O6: the latest round's one answer says so, also for a round from before the rule."""
+        at, limit = dict(count=5, allowed=5), dict(answer='limit')
+        self.assertEqual(rounds_subject(limit, at, 'r5', 'r5', 2)['rounds'], 2)
+        for args in ((None, at, 'r5', 'r5', 2), (dict(answer='check'), at, 'r5', 'r5', 2), (limit, at, 'r5', 'r4', 2)):
             self.refused('answer_not_due', rounds_subject, *args)
-        self.refused('invalid_answer', rounds_subject, None, at, 'r5', 'r5', 0)
+        self.refused('invalid_answer', rounds_subject, limit, at, 'r5', 'r5', 0)
 
     def test_a_decision_answers_only_what_is_the_factorys_to_decide(self):
         """N5: with an ADR recorded after the question was raised, and never for a data risk."""
         def found(**changes):
-            return dict(answer='ask', round='r1', unanswered=['T1'], row=dict(rulings=[dict(sha256='s', items=[entry(**changes)['item']])]))
-        decision = dict(number=2, question='Zero?', adr='docs/ADR-1.md', after_rounds=3)
-        event = decided_item(found(state='OWNER'), 'r1', 'T1', decision, 2, 'Text')
+            return dict(answer='ask', round='r1', unanswered=['T1'], row=dict(rulings=[
+                dict(sha256='s', decisions_before=known, items=[entry(**changes)['item']])]))
+        known, decision = 1, dict(number=2, question='Zero?', adr='docs/ADR-1.md')
+        event = decided_item(found(state='OWNER'), 'r1', 'T1', decision, 'Text')
         self.assertEqual((event['ruling'], event['decision']), ('s', 2))
-        self.refused('invalid_answer', decided_item, found(state='OWNER'), 'r1', 'T1', decision, 3, 'Text')
-        self.refused('invalid_answer', decided_item, found(state='OWNER'), 'r1', 'T1', None, 2, '')
-        self.refused('owner_answer_required', decided_item, found(state='OWNER', data_risk=True), 'r1', 'T1', decision, 2, 'Text')
+        self.refused('invalid_answer', decided_item, found(state='OWNER'), 'r1', 'T1', None, '')
+        self.refused('owner_answer_required', decided_item, found(state='OWNER', data_risk=True), 'r1', 'T1', decision, 'Text')
+        for known in (2, None):  # Recorded before the ruling, or a ruling that kept no count.
+            self.refused('invalid_answer', decided_item, found(state='OWNER'), 'r1', 'T1', decision, 'Text')
         self.refused('answer_not_due', item_subject, found(state='OWNER'), 'r1', 'T2', 'Yes')
         self.refused('answer_not_due', item_subject, None, 'r1', 'T1', 'Yes')
         request = dict(item_subject(found(state='OWNER'), 'r1', 'T1', 'Yes'), gate='tests', scope='ticket', round='r1')

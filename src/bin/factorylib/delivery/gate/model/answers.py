@@ -25,9 +25,9 @@ def _short(text):
 
 
 def rounds_subject(found, before, latest, link, rounds):
-    """What a grant of more review rounds binds. found: the answer for the decision's latest round, or None when it is not
-    a checked one (rounds from before the rule count too); before: standing() after that round; latest: its path."""
-    if link != latest or found and found['answer'] != 'limit' or before['count'] < before['allowed']:
+    """What a grant of more review rounds binds. found: the answer for the decision's latest round, or None when it has none;
+    before: standing() after that round; latest: its path."""
+    if link != latest or not found or found['answer'] != 'limit':
         raise Failure('answer_not_due', 'Only the latest round of a decision at its limit takes more review rounds')
     if type(rounds) is not int or rounds < 1:
         raise Failure('invalid_answer', 'Grant at least one review round')
@@ -47,14 +47,16 @@ def item_subject(found, link, identity, text):
     return dict(kind='item', ruling=ruling, item=identity, title=item['title'], question=item['why'], answer=_short(text))
 
 
-def decided_item(found, link, identity, decision, position, adr):
-    """The answer that a recorded decision gives to one OWNER item. decision: its entry in force, or None; position: how
-    many rounds the brief had when the item's round was opened; adr: the text of its ADR."""
+def decided_item(found, link, identity, decision, adr):
+    """The answer that a recorded decision gives to one OWNER item. decision: its entry in force, or None; adr: the text of
+    its ADR. The ruling's acceptance kept how many decisions the ticket had; one that does not say so takes no decision."""
     ruling, item = _question(found, link, identity)
     if item['data_risk']:
         raise Failure('owner_answer_required', 'Private data, security or lost data is at stake: only the owner answers this')
-    if decision is None or decision['after_rounds'] <= position:
-        raise Failure('invalid_answer', 'Record the decision that answers this item first, with its ADR (decision record)')
+    known = found['row']['rulings'][-1].get('decisions_before')
+    if decision is None or known is None or decision['number'] <= known:
+        raise Failure('invalid_answer', 'Record the decision that answers this item after the ruling that asks, with its ADR '
+                                        '(decision record)')
     return dict(kind='item', ruling=ruling, item=identity, answer=f"{decision['question']}\n\n{adr.strip()}",
                 decision=decision['number'], adr=decision['adr'])
 

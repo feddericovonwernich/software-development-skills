@@ -184,13 +184,19 @@ def _budget(candidate, facts):
     return candidate
 
 
-def unsettled_approval(facts):
-    """The status of an approved checked round whose lanes still hold an attempt to settle, or None (B6): the next
-    decision's admission refuses while one does, so the review stays in sight until it is recorded."""
+def unsettled_review(facts, unfinished=()):
+    """The status of a checked round that is over but whose lanes still hold an attempt to settle, or None (B6): the next
+    decision's admission refuses while one does, so the review stays in sight until it is recorded. A round is over once it
+    is approved, or once the active route no longer has its decision; unfinished then names its assignments that are
+    neither accepted nor settled."""
     for role, budget in sorted(facts['budgets'].items()):
         stale = (budget['retry'] or {}).get('staleAttempt')
         if stale:
             return dict(facts, rejected=[], next=_settle(role, budget['prerequisite'], stale, facts))
+    if unfinished:
+        return dict(facts, rejected=[], next=_next(
+            'reconcile', 'coordinator', f"The active route no longer has this decision: accept what {', '.join(unfinished)} "
+            'submitted, or settle the dispatch (dispatch settle). Nothing else is asked here.', None))
     return None
 
 

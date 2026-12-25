@@ -272,6 +272,28 @@ class CheckedFixture(PublishingFixture):
             'review_answer', 'Record this as my answer', approved=approved, call=call)])
         return self.cli('review', 'answer-apply', self.record, '--request', request['request'], **expected)
 
+    def stalled(self, prepared, **expected):
+        """The lane's attempt ends without a result: its dispatch is settled and its stall recorded."""
+        self.call('dispatch', 'settle', prepared['dispatch'], '--authorized', '--never-launched', '--reason', 'The session ended')
+        self.record_lane(prepared, 'stalled', **expected)
+
+    def record_lane(self, prepared, disposition, *options, **expected):
+        fields = metadata(prepared['path'])
+        return self.call('retry', 'record', self.record, f"{fields['gate']}-{fields['scope']}-{prepared['role']}", '--assignment',
+                         prepared['assignment'], '--attempt', str(prepared['attempt']), '--disposition', disposition, *options, **expected)
+
+    def before_the_rule(self, name, verdict='REQUEST_CHANGES'):
+        """A review round as an earlier build wrote it, with the fresh reviewer's plain verdict: (its path, the verdict)."""
+        path = self.round_of_tests(name, role='fixer' if self.producers else 'author')
+        fields, body = metadata(path), path.read_text().rpartition('\n---\n')[2]
+        del fields['ruling_rule']
+        path.write_text(f'---\n{json.dumps(fields)}\n---\n{body}')
+        prepared, root = self.prepare_lane(path, 'fresh-b'), self.reviews.root
+        (root / 'cited.json').write_text(json.dumps([self.evidence]))
+        self.call('artifact', 'verdict', prepared['dispatch'], '--verdict', verdict, '--body', root / 'body.md', '--evidence',
+                  root / 'cited.json')
+        return path, self.accepted(prepared)
+
     def rejected(self, name, state='BLOCK', **changes):
         """A round of tests whose ruling gives one item this state."""
         path = self.round_of_tests(name, role='fixer' if self.producers else 'author')

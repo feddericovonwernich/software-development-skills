@@ -184,7 +184,7 @@ def decide(args):
             require_complete(opened, [entry])
         text = (adr_bytes(opened['worktree'], entry['adr']) or b'').decode('utf-8', 'replace') if entry else ''
         found = decided_item(_checked.latest_answer(opened, brief, fields['gate'], fields['scope']), link, args.item, entry,
-                             brief['rounds'].index(link), text)
+                             text)
         event = dict(found, gate=fields['gate'], scope=fields['scope'], round=link, schema=1, sequence=len(recorded(opened)) + 1)
         _ledger.append(folder(root, create=True), event)
         return result(event, judgment_required=(

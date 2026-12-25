@@ -7,8 +7,8 @@ from .vocabulary import CHECKER, LANES
 PRODUCER_LANES = ('author', 'fixer')
 SHA256 = re.compile(r'[0-9a-f]{64}')
 # What the factory writes beside one lane's dispatch of a checked round, for that lane alone (ADR-051).
-CLAIMS, OPEN_ITEMS, CARRIED_GAPS, CHANGES, ANSWERS = LANE_FILES = (
-    'claims.md', 'open-items.md', 'carried-gaps.md', 'changes.diff', 'owner-answers.md')
+CLAIMS, OPEN_ITEMS, CARRIED_GAPS, CHANGES, ANSWERS, GAP_REASONS = LANE_FILES = (
+    'claims.md', 'open-items.md', 'carried-gaps.md', 'changes.diff', 'owner-answers.md', 'gap-reasons.md')
 
 
 def require_registered_round(brief, opened, link):

@@ -42,7 +42,7 @@ def item_prefix(gate, scope):
     if scope == 'plan':
         return 'P'
     letter = {'tests': 'T', 'code': 'C'}[gate]
-    return letter if scope == 'ticket' else f"{letter}{scope.removeprefix('slice-').lstrip('0') or '0'}-"
+    return letter if scope == 'ticket' else f"{letter}{scope.removeprefix('slice-')}-"  # slice-01 is not slice-001.
 
 
 # A decision's history. Each row is one review round, in order: round (its path), gate, scope, checked, verdicts (every
@@ -147,6 +147,18 @@ def round_answer(row, earlier, required, answers):
     return answer('limit' if ended >= allowed else 'correct', **found)
 
 
+def unpinned_limit(row, earlier, answers):
+    """The answer `limit` for a round from before the rule that ends its decision's last allowed round, or None. Everything
+    else about such a round is its two verdicts' to say, but five rounds are five rounds, whoever judged them."""
+    if not any(item['latest'] and item['verdict'] != 'APPROVED' for item in row['verdicts']):
+        return None
+    found = standing([*earlier, row], False, answers)
+    if found['count'] < found['allowed']:
+        return None
+    return dict(answer='limit', count=found['count'] - 1, ended=found['count'], allowed=found['allowed'], first=found['first'],
+                missing=[], ruling=None, blocks=[], gaps=[], owner=[], unanswered=[])
+
+
 _REFUSALS = {
     'staff': 'The round still needs the verdict of {missing}',
     'check': 'The round waits for the checker\'s ruling on its two verdicts',
@@ -178,6 +190,28 @@ def check_within_limit(before):
                                      'or block the ticket with that decision')
 
 
+def check_ruling_finished(found, unfinished):
+    """Refuse a new round and producer work of a decision whose ruling is still to come, also at its limit: a ruling that
+    lands on a superseded round would decide nothing, and its gaps would never block.
+
+    found: the answer for the latest round, or None. unfinished: the decision's checker assignments that are neither
+    accepted nor settled.
+    """
+    if unfinished:
+        raise Failure('ruling_unfinished', f"The checker {', '.join(unfinished)} has not finished: accept its ruling, or settle "
+                                           'it (dispatch settle), before the decision goes on')
+    if found and found['answer'] == 'check' and found['owner']:
+        raise Failure('ruling_due', f"The owner answered {', '.join(found['owner'])}: prepare the checker on the same round first, "
+                                    'which judges the work against the answer')
+
+
+def check_correction_role(found, role):
+    """Refuse an author where the ruling left gaps: only a fixer's accepted outcome answers them (check_gaps_answered)."""
+    if role == 'author' and found and found['answer'] == 'correct' and found['gaps']:
+        raise Failure('fixer_required', f"The ruling left {', '.join(found['gaps'])}: dispatch a fixer, who changes the tests or "
+                                        'gives a reason for each')
+
+
 def ruling_route(answer, record, link):
     """Who acts next on a round whose ruling, question or limit stops it, in the shape of rejection_route, or None: the
     round then waits for its seats or its checker, is approved, or its BLOCKED verdict's own disposition routes it.
@@ -194,8 +228,9 @@ def ruling_route(answer, record, link):
                     disposition=None, disputed=False, ruled=True)
 
     if name == 'correct':
-        return route('correct', 'coordinator', 'Dispatch the author or fixer: its task lists these items. The corrected artifact '
-                     'needs a new round, with both reviews and a ruling.')
+        who = 'a fixer' if answer['gaps'] else 'the author or a fixer'
+        return route('correct', 'coordinator', f'Dispatch {who}: the task lists these items. The corrected artifact needs a new '
+                     'round, with both reviews and a ruling.')
     if name == 'ask':
         return route('ask', 'owner', 'Record the answer (review answer-request), or block with the question.',
                      ['review', 'answer-request', record, link, '--item', answer['unanswered'][0], '--answer', 'ANSWER'], True)

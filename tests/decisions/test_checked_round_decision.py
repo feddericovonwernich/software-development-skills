@@ -211,6 +211,14 @@ class CheckedRoundDecisionTest(unittest.TestCase):
         return ([entry['ref'].rpartition(':')[2] for entry in found['findings']], [entry['id'] for entry in found['items']],
                 [entry['id'] for entry in found['carried']])
 
+    def test_every_decision_of_a_ticket_has_item_ids_of_its_own(self):
+        # slice-01 and slice-001 are two slices: as numbers they were one, and their items shared ids.
+        decisions = [('tests', 'plan')] + [(gate, scope) for gate in ('tests', 'code')
+                                           for scope in ('ticket', 'slice-1', 'slice-01', 'slice-001')]
+        prefixes = [owed([], *decision, lambda *_: True)['prefix'] for decision in decisions]
+        self.assertEqual(len(set(prefixes)), len(decisions), prefixes)
+        self.assertIn('T01-', prefixes)
+
     def test_no_finding_is_lost_with_its_round(self):
         # O3, A3: a replaced, blocked or rebound round keeps its findings, and an approval has some too.
         self.history.round(verdicts=('BLOCKED', None), findings=['F1'])

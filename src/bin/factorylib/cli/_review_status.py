@@ -6,7 +6,7 @@ from ..core import Failure
 from ..delivery.gate import (
     DISPUTED, REJECTING, REVIEWERS, check_dispute_bound, corrections, current_disposition, dispute_bound_reached, equivalence_key, open_disputes,
     is_checked, latest_seats, read_disposition, rejecting, rejection_route, review_status, ruling_route, technical_digest,
-    unsettled_approval,
+    unsettled_review,
 )
 from ..delivery.assignment import CHECKER, REVIEW_SEATS, require_on_route
 from ..delivery.retry import governed_rows, reset_scope, review_resolution
@@ -199,7 +199,12 @@ def current_route(opened, brief, link, fields, rounds, seats, prerequisites, ans
         answer = answer or _checked.answer(opened, brief, link, fields)
         if answer['answer'] != 'operational':
             return None, ruling_route(answer, opened['record'], str(link))
-    return _rejection(opened, brief, link, fields, rounds, seats, prerequisites)
+    disposition, route = _rejection(opened, brief, link, fields, rounds, seats, prerequisites)
+    if route and _on_route(fields, brief):
+        from . import _checked
+        limit = _checked.limit_before_rule(opened, brief, link, fields)
+        route = ruling_route(limit, opened['record'], str(link)) if limit else route
+    return disposition, route
 
 
 def requested_changes(opened, brief, rounds, outcome):
@@ -238,15 +243,21 @@ def admit_review(opened, brief, fields):
 
 
 def facts(opened, brief, link, fields, ledgers, route, unknown):
-    """The facts GateRound decides one pending review from (ADR-016). ledgers: the decision's rounds, in order."""
+    """The facts GateRound decides one pending review from (ADR-016), or None for a checked decision that left the route with
+    nothing to settle. ledgers: the decision's rounds, in order."""
     from .review import approval
     root = Path(opened['delivery_root'])
     decision = approval(link, fields['binding'])
     base = dict(record=opened['record'], round=link, number=fields['round'], gate=fields['gate'], scope=fields['scope'],
                 mode=fields['mode'], binding=fields['binding'], approved=decision['approved'])
     if decision['approved']:
-        found = unsettled_approval(dict(base, budgets=_budgets(opened, root, ledgers, fields, link))) if is_checked(fields) else None
+        found = unsettled_review(dict(base, budgets=_budgets(opened, root, ledgers, fields, link))) if is_checked(fields) else None
         return found or base
+    if is_checked(fields) and not _on_route(fields, brief):
+        # The route handed what this decision left to another ruling (N3, B2): only its own attempts are still to settle.
+        from . import _checked
+        return unsettled_review(dict(base, budgets=_budgets(opened, root, ledgers, fields, link)),
+                                [item['assignment'] for item in _checked.unfinished(opened, brief, fields)])
     answer = None
     if is_checked(fields):
         from . import _checked
@@ -310,8 +321,10 @@ def reviews(opened, brief):
                                  next=dict(action='reconcile', actor='coordinator', canBlock=False,
                                            reason=f'Cannot inspect this review: {exc}', command=None)))
             continue
-        if current.pop('approved'):
-            if 'next' in current:  # Approved, but one of its lanes still has an attempt to settle (B6).
+        if current is None:
+            continue
+        if current.pop('approved') or 'next' in current:
+            if 'next' in current:  # Over, but one of its lanes still has an attempt to settle (B6).
                 statuses.append(current)
             continue
         statuses.append(review_status(current))

@@ -119,7 +119,14 @@ def _evidence(items, root):
 
 
 def _validate_verdict(metadata, body, root, dispatch, checked):
-    """Refuse a verdict or ruling that is not what its round asks for. checked: whether a checker rules on it (ADR-051)."""
+    """Refuse a verdict or ruling that is not what its round asks for. checked: whether a checker rules on it (ADR-051).
+    What the factory gave the lane must still be what it read, whenever its outcome counts."""
+    if checked or metadata['role'] == CHECKER:
+        from ._review_packet import lane_sources
+        try:
+            list(lane_sources(dict(dispatch=dispatch)))
+        except Failure as exc:
+            raise Failure('lane_source_changed', str(exc)) from exc
     if metadata['role'] == CHECKER:
         return check_ruling_record(metadata, body, read_dispatch(Path(dispatch))[0])
     check_verdict(metadata, body, VERDICTS)
@@ -305,9 +312,10 @@ def require_mutable(brief, path, fields, role, writer, opened, *, launching=Fals
     if role in _REVIEWERS:
         if launching:
             require_seat(role, fields['mode'], checked=is_checked(fields))
-        elif is_checked(fields) and role != CHECKER:
-            from ._checked import require_open_snapshot
-            require_open_snapshot(brief, link, fields, Path(root))
+        elif is_checked(fields):
+            from . import _checked
+            admit = _checked.require_latest if role == CHECKER else _checked.require_open_snapshot
+            admit(brief, link, fields, Path(root))
         from .review import producers
         inputs = retained_inputs(fields, Path(root))['inputs']
         _, _, observations = producers(fields, brief, brief['rounds'][:brief['rounds'].index(link)], opened, inputs)
@@ -377,6 +385,9 @@ def accept(args):
                     readmit(opened, brief, {**dispatch, 'dispatch': item['dispatch']},
                             reserved=_claim(item) is not None)
             item['outcome_sha256'] = digest
+            if item['role'] == CHECKER:
+                # A decision that answers one of its questions is recorded after it, so with a higher number.
+                item['decisions_before'] = len(brief.get('decisions', []))
             replace(path, fields, body)
     return {'assignment': args.assignment, 'attempt': args.attempt, 'outcome_sha256': digest}
 

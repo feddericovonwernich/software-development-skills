@@ -6,10 +6,11 @@ closure call this module and decide nothing themselves.
 from pathlib import Path
 
 from ..core import Failure
-from ..delivery.assignment import CHECKER, REVIEW_SEATS, read_dispatch, require_on_route
+from ..delivery.assignment import CHECKER, REVIEW_SEATS, read_dispatch, require_latest_round, require_on_route
 from ..delivery.gate import (
-    REVIEWERS, carried_gaps, check_gaps_answered, check_within_limit, checked_decision, fixer_gaps,
-    is_checked, latest_seats, owed, pins_ruling, round_answer, standing, technical_digest,
+    REVIEWERS, carried_gaps, check_correction_role, check_gaps_answered, check_ruling_finished, check_within_limit,
+    checked_decision, fixer_gaps, is_checked, latest_seats, owed, pins_ruling, round_answer, standing, technical_digest,
+    unpinned_limit,
 )
 
 
@@ -43,7 +44,8 @@ def _verdicts(link, fields, outcome):
                      round=link)
         if item['role'] == CHECKER:
             found = outcome(link, item['assignment'], item['attempt'])[0]
-            rulings.append(dict(entry, attempt=item['attempt'], items=found['items'], carried=set(found['carried'])))
+            rulings.append(dict(entry, attempt=item['attempt'], items=found['items'], carried=set(found['carried']),
+                                decisions_before=item.get('decisions_before')))
         elif item['role'] in REVIEWERS:
             found = outcome(link, item['assignment'], item['attempt'])[0]
             verdicts.append(dict(entry, verdict=found['verdict'], latest=item is latest[item['role']],
@@ -87,12 +89,22 @@ def answer(opened, brief, link, fields, *, checked=None, reports=None):
 
 def latest_answer(opened, brief, gate, scope):
     """The answer for the decision's latest review round, or None when that round has none: an unchecked round is judged by
-    its verdicts, and one that was renewed or approved is over."""
+    its verdicts until its decision is at the limit, and one that was renewed or approved is over."""
     rows, renewed = history(opened, brief, decision=(gate, scope))
-    if not rows or not rows[-1]['checked'] or renewed:
+    if not rows or renewed:
         return None
-    found = round_answer(rows[-1], rows[:-1], REVIEW_SEATS['full'], answers(opened))
-    return None if found['answer'] == 'approve' else dict(found, round=rows[-1]['round'], row=rows[-1])
+    row, earlier = rows[-1], rows[:-1]
+    found = (round_answer(row, earlier, REVIEW_SEATS['full'], answers(opened)) if row['checked']
+             else unpinned_limit(row, earlier, answers(opened)))
+    return None if found is None or found['answer'] == 'approve' else dict(found, round=row['round'], row=row)
+
+
+def limit_before_rule(opened, brief, link, fields):
+    """The answer `limit` for this round from before the rule, or None: what status, admission and the owner's grant say."""
+    if not governed(opened, fields):
+        return None
+    found = latest_answer(opened, brief, fields['gate'], fields['scope'])
+    return found if found and not found['row']['checked'] and found['round'] == str(link) else None
 
 
 def before(opened, brief, gate, scope):
@@ -119,7 +131,8 @@ def owes(opened, brief, gate, scope, rows=None):
 
 def state(opened, brief, fields, link):
     """What the reviewer that continues and the checker of a checked round read: the decision's standing before the round,
-    what its next ruling owes, the verdicts behind that, its last ruling and the answers given to it."""
+    what its next ruling owes, the verdicts behind that, its last ruling, the answers given to it, and the reasons a fixer gave
+    for the gaps it left."""
     rows, _ = history(opened, brief)
     key = fields['gate'], fields['scope']
     mine = [row for row in rows if (row['gate'], row['scope']) == key]
@@ -128,12 +141,23 @@ def state(opened, brief, fields, link):
     digests = {item['ref'].partition(':')[0] for item in found['findings']}
     digests |= {item['sha256'] for item in mine[index]['verdicts']}
     given = answers(opened)
+    before_it = standing(mine[:index], mine[index]['renewed'], given)
+    ruled = before_it['ruled']
     questions = {item['id']: item for item in found['items'] if item['id'] in found['answered']}
-    return dict(standing=standing(mine[:index], mine[index]['renewed'], given), owes=found,
+    return dict(standing=before_it, owes=found,
+                reasons=_gap_outcomes(opened, brief, key, ruled['rulings'][-1]['sha256'])[-1:] if ruled else [],
                 verdicts=[item for row in rows for item in row['verdicts'] if item['sha256'] in digests],
                 ruling=next((row['rulings'][-1] for row in reversed(mine[:index + 1]) if row['rulings']), None),
                 answers=[dict(item, question=questions[item['item']]) for item in given
                          if item['kind'] == 'item' and item['item'] in questions])
+
+
+def reasons_text(outcome, items):
+    """The reasons of one accepted fixer outcome for the gaps it left as they were, for those who judge them."""
+    titles = {item['id']: item['title'] for item in items}
+    rows = '\n\n'.join(f'## {identity} {titles[identity]}\n\n{reason}' for identity, reason in outcome['gap_reasons'].items())
+    return (f"# Why gaps were left as they are\n\nThe fixer {outcome['assignment']} gave these reasons (outcome `{outcome['sha256']}`). "
+            f'A reason is a claim: check it against the files.\n\n{rows}\n')
 
 
 def answers_text(given):
@@ -159,10 +183,7 @@ def admit_round(opened, brief, fields, inputs=None):
         return
     decision = fields['gate'], fields['scope']
     current = before(opened, brief, *decision)
-    check_within_limit(current)
-    found = latest_answer(opened, brief, *decision)
-    if found:
-        _refuse_waiting(found)
+    _require_open(opened, brief, fields, current)
     needed = inputs is not None and fixer_gaps(current)
     if needed:
         from .handoff import retained_inputs
@@ -170,6 +191,17 @@ def admit_round(opened, brief, fields, inputs=None):
         ruled = retained_inputs(ledger(needed['round'], root, fields), root)['inputs']
         check_gaps_answered(needed, _gap_outcomes(opened, brief, decision, needed['ruling']),
                             technical_digest(ruled) != technical_digest(inputs))
+
+
+def _require_open(opened, brief, fields, current):
+    """Refuse new work on a decision whose checker or owner has to answer first, or that is at its limit. Returns the answer
+    for its latest round."""
+    found = latest_answer(opened, brief, fields['gate'], fields['scope'])
+    check_ruling_finished(found, [item['assignment'] for item in unfinished(opened, brief, fields) if item['role'] == CHECKER])
+    check_within_limit(current)
+    if found:
+        _refuse_waiting(found)
+    return found
 
 
 def _gap_outcomes(opened, brief, decision, ruling):
@@ -187,11 +219,12 @@ def _gap_outcomes(opened, brief, decision, ruling):
             bound = read_dispatch(Path(item['dispatch']))[0].get('ruling')
             outcome = _validate(link, item['assignment'], item['attempt'])[0]
             if bound and bound['sha256'] == ruling and outcome['status'] == 'COMPLETE':
-                found.append(dict(gap_reasons=outcome.get('gap_reasons', {})))
+                found.append(dict(gap_reasons=outcome.get('gap_reasons', {}), assignment=item['assignment'],
+                                  sha256=item['outcome_sha256']))
     return found
 
 
-def _unfinished(opened, brief, fields, but=None):
+def unfinished(opened, brief, fields, but=None):
     """The review assignments of a decision that are neither accepted nor settled."""
     from .dispatch import launch_status
     root = Path(opened['delivery_root'])
@@ -221,27 +254,36 @@ def admit_lane(opened, brief, link, fields, role, dispatch=None):
     if not governed(opened, fields):
         return
     if not is_checked(fields) and 'manifest' in fields:
-        return  # A round from before the rule finishes as it began.
+        # A round from before the rule finishes as it began, unless its decision is at the limit.
+        if limit_before_rule(opened, brief, link, fields):
+            check_within_limit(before(opened, brief, fields['gate'], fields['scope']))
+        return
     decision = fields['gate'], fields['scope']
     if 'manifest' not in fields:
-        if role in ('author', 'fixer'):
-            check_within_limit(before(opened, brief, *decision))
-            found = latest_answer(opened, brief, *decision)
-            if found:
-                _refuse_waiting(found)
+        check_correction_role(_require_open(opened, brief, fields, before(opened, brief, *decision)), role)
         return
     found = answer(opened, brief, link, fields)
     if found['answer'] == 'limit':
         check_within_limit(dict(count=found['ended'], allowed=found['allowed']))
     if role != CHECKER:
         return require_open_snapshot(brief, link, fields, Path(opened['delivery_root']))
-    waiting = [item['assignment'] for item in _unfinished(opened, brief, fields, dispatch)]
+    require_latest(brief, link, fields, Path(opened['delivery_root']))
+    waiting = [item['assignment'] for item in unfinished(opened, brief, fields, dispatch)]
     if waiting:
         raise Failure('review_unfinished', f"Finish or settle {', '.join(waiting)} first: the checker rules on a closed set "
                                            'of verdicts')
     if found['answer'] != 'check':
         raise Failure('ruling_not_due', 'A checker rules once both verdicts are accepted, neither is BLOCKED, and the round has '
                                         'no ruling, or the owner has answered every question of its last one')
+
+
+def require_latest(brief, link, fields, root):
+    """Refuse a checker's work on a round that is not its decision's latest: its ruling would decide nothing there."""
+    links = brief['rounds']
+    for later in links[links.index(str(link)) + 1:]:
+        current = ledger(later, root, fields)
+        if (current['gate'], current['scope']) == (fields['gate'], fields['scope']):
+            require_latest_round(current, fields)
 
 
 def require_open_snapshot(brief, link, fields, root):
@@ -265,21 +307,25 @@ def require_settled_checkers(opened, brief):
         fields = ledger(link, root, opened)
         if on_route(fields['gate'], fields['scope']):
             continue
-        waiting = [item for item in _unfinished(opened, dict(brief, rounds=[link]), fields) if item['role'] == CHECKER]
+        waiting = [item for item in unfinished(opened, dict(brief, rounds=[link]), fields) if item['role'] == CHECKER]
         keys = {item['prerequisite'] for item in fields['assignments'] if item['role'] == CHECKER}
         if waiting or any(retry.project(root, key)['held'] for key in keys):
             raise Failure('invalid_route', f"The checker of {fields['gate']}/{fields['scope']} has an attempt to settle before "
                                            'this change removes its decision')
 
 
-def require_routed_checker(opened, lanes):
-    """Refuse a reservation for a checker whose decision left the active route: nothing could ever spend it (C3). lanes:
-    the lanes its budget governs."""
+def routed_checker(opened, lanes):
+    """Whether a reservation of this budget could still be spent: not a checker's whose decision left the active route (C3).
+    lanes: the lanes the budget governs. Recording asks it, and inspection offers by it."""
     from ..delivery.ticket import read_brief
     if not lanes or any(lane['role'] != CHECKER for lane in lanes):
-        return
+        return True
     on_route = _routed(read_brief(Path(opened['ticket_run']))[0])
-    if not any(on_route(lane['gate'], lane['scope']) for lane in lanes):
+    return any(on_route(lane['gate'], lane['scope']) for lane in lanes)
+
+
+def require_routed_checker(opened, lanes):
+    if not routed_checker(opened, lanes):
         raise Failure('invalid_route', "The active route no longer has this checker's decision: a later ruling of the same gate takes "
                                        'over what it left open')
 
