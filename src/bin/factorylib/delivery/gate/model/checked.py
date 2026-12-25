@@ -7,7 +7,8 @@ pinned in a round when it is created: a round without the pin is judged by its t
 from ....core import Failure
 from ...assignment import OPEN_STATES, finding_ref
 
-RULING_RULE = 1
+RULING_RULE = 2  # New rounds. In one of rule 1 a gap holds again in the first ruling after each approval or renewal.
+RULING_RULES = 1, RULING_RULE
 ANSWERS = ('approve', 'staff', 'check', 'outdated', 'operational', 'correct', 'ask', 'limit')
 # How many review rounds a decision may end without approval before the owner is asked.
 ROUND_LIMIT = 5
@@ -32,7 +33,7 @@ def is_checked(fields):
     rule = fields.get('ruling_rule')
     if rule is None:
         return False
-    if type(rule) is not int or rule != RULING_RULE:
+    if type(rule) is not int or rule not in RULING_RULES:
         raise Failure('unsupported_rule', f'This factory does not know ruling rule {rule!r}')
     return True
 
@@ -45,8 +46,8 @@ def item_prefix(gate, scope):
     return letter if scope == 'ticket' else f"{letter}{scope.removeprefix('slice-')}-"  # slice-01 is not slice-001.
 
 
-# A decision's history. Each row is one review round, in order: round (its path), gate, scope, checked, verdicts (every
-# accepted verdict: {role, sha256, verdict, findings, latest}), rulings (every accepted ruling, in order: {sha256, items,
+# A decision's history. Each row is one review round, in order: round (its path), gate, scope, checked, rule (its
+# pin), verdicts (every accepted verdict: {role, sha256, verdict, findings, latest}), rulings (every accepted ruling, in order: {sha256, items,
 # carried}), renewed (whether the decision was renewed after the row before) and approved(), asked only when it matters.
 
 def _mine(history, gate, scope):
@@ -67,7 +68,7 @@ def _approved(row):
 
 
 def series(rows):
-    """The rounds of rows since the decision's last approval or renewal: those the limit and the first ruling count."""
+    """The rounds of rows since the decision's last approval or renewal: those the limit counts."""
     start = 0
     for index in reversed(range(len(rows))):
         if _approved(rows[index]):
@@ -79,23 +80,32 @@ def series(rows):
     return rows[start:]
 
 
+def first_ruling(row, earlier):
+    """Whether a round gets its decision's first ruling, in which a gap holds. An approval or a renewal does not start this again,
+    except in a round of rule 1. earlier: the decision's rounds before it."""
+    rows = ([] if row['renewed'] else series(earlier)) if row['rule'] == 1 else earlier
+    return not any(other['rulings'] for other in rows)
+
+
 def standing(earlier, renewed, answers):
     """Where a decision stands before its next round: count, the rounds that ended without approval; allowed, five and
-    what the owner granted; first, whether no round has been ruled on; ruled, the last round that has a ruling.
+    what the owner granted; ruled, the last of these rounds that has a ruling. An approval or a renewal starts them again, but
+    not batch: the last ruled round of all, if that was the first ruling, whose gaps a fixer answers.
 
     earlier: the decision's rounds, in order. renewed: whether it was renewed after them. answers: the owner's.
     """
     rows = [] if renewed else series(earlier)
     paths = {row['round'] for row in rows}
     granted = sum(item['rounds'] for item in answers if item['kind'] == 'rounds' and item['round'] in paths)
-    ruled = [row for row in rows if row['rulings']]
-    return dict(count=sum(1 for row in rows if row['verdicts']), allowed=ROUND_LIMIT + granted, first=not ruled,
-                ruled=ruled[-1] if ruled else None, only=len(ruled) == 1)
+    last = next((index for index in reversed(range(len(earlier))) if earlier[index]['rulings']), None)
+    batch = last is not None and first_ruling(earlier[last], earlier[:last])
+    return dict(count=sum(1 for row in rows if row['verdicts']), allowed=ROUND_LIMIT + granted,
+                ruled=next((row for row in reversed(rows) if row['rulings']), None), batch=earlier[last] if batch else None)
 
 
 def blocking(gate, scope, items, first):
     """The ids of a ruling's items that block its round: (blocks, gaps). A gap blocks only in the first ruling of a tests
-    decision, once, so that all are fixed in one batch (O5); never in a plan, nor when no test could show it (N6)."""
+    decision (first_ruling), once, so that all are fixed in one batch (O5); never in a plan, nor when no test could show it (N6)."""
     blocks = [item['id'] for item in items if item['state'] == 'BLOCK']
     gaps = [item['id'] for item in items if item['state'] == 'GAP' and not item['untestable']]
     return blocks, gaps if first and gate == 'tests' and scope != 'plan' else []
@@ -118,14 +128,14 @@ def round_answer(row, earlier, required, answers):
     so. A BLOCKED verdict keeps its own route, since it says the review could not be done.
     """
     gate, scope = row['gate'], row['scope']
-    before = standing(earlier, row['renewed'], answers)
+    before, first = standing(earlier, row['renewed'], answers), first_ruling(row, earlier)
     granted = sum(item['rounds'] for item in answers if item['kind'] == 'rounds' and item['round'] == row['round'])
     allowed = before['allowed'] + granted
     ended = before['count'] + 1  # This round, if it ends without approval.
     latest = {item['role']: item for item in row['verdicts'] if item['latest']}
     missing = sorted(set(required) - latest.keys())
     ruling = row['rulings'][-1] if row['rulings'] else None
-    facts = dict(answer=None, count=before['count'], ended=before['count'], allowed=allowed, first=before['first'], missing=missing,
+    facts = dict(answer=None, count=before['count'], ended=before['count'], allowed=allowed, first=first, missing=missing,
                  ruling=ruling and ruling['sha256'], blocks=[], gaps=[], owner=[], unanswered=[])
 
     def answer(name, **found):
@@ -146,7 +156,7 @@ def round_answer(row, earlier, required, answers):
     if ruling is None:
         return lane('check')
     owner, waiting = unanswered(ruling, answers)
-    blocks, gaps = blocking(gate, scope, ruling['items'], before['first'])
+    blocks, gaps = blocking(gate, scope, ruling['items'], first)
     found = dict(blocks=blocks, gaps=gaps, owner=owner, unanswered=waiting, ended=ended)
     if waiting:
         return answer('ask', **found)
@@ -166,8 +176,8 @@ def unpinned_limit(row, earlier, answers):
         return None
     if not any(item['latest'] and item['verdict'] != 'APPROVED' for item in row['verdicts']) and row['bound']():
         return None
-    return dict(answer='limit', count=found['count'] - bool(row['verdicts']), ended=found['count'], allowed=found['allowed'], first=found['first'],
-                missing=[], ruling=None, blocks=[], gaps=[], owner=[], unanswered=[])
+    return dict(answer='limit', count=found['count'] - bool(row['verdicts']), ended=found['count'], allowed=found['allowed'],
+                first=first_ruling(row, earlier), missing=[], ruling=None, blocks=[], gaps=[], owner=[], unanswered=[])
 
 
 _REFUSALS = {
@@ -225,9 +235,19 @@ def to_resolve(answer):
     return answer['blocks'], answer['gaps']
 
 
-def check_correction_role(found, role):
+def asked(found, before):
+    """The round whose ruling the next producer answers, and the ids of its (blocks, gaps), or (None, [], []). A renewal ends
+    what the latest round asked for, but the gaps of the first ruling are still answered once (fixer_gaps). found: the answer
+    for the latest round, or None once that is over; before: standing()."""
+    blocks, gaps = to_resolve(found)
+    if blocks or gaps:
+        return found['row'], blocks, gaps
+    needed = None if found else fixer_gaps(before)
+    return (before['batch'], [], needed['gaps']) if needed else (None, [], [])
+
+
+def check_correction_role(gaps, role):
     """Refuse an author where the ruling left gaps: only a fixer's accepted outcome answers them (check_gaps_answered)."""
-    _, gaps = to_resolve(found)
     if role == 'author' and gaps:
         raise Failure('fixer_required', f"The ruling left {', '.join(gaps)}: dispatch a fixer, who changes the tests or "
                                         'gives a reason for each')
@@ -389,9 +409,10 @@ def owed(history, gate, scope, on_route, answers=()):
 
 def fixer_gaps(before):
     """The ruling a fixer must have answered before the next review round, and its gaps, or None (B3, P2): the first
-    ruling of a tests decision that left gaps a test can show. before: standing() of the decision."""
-    row = before['ruled']
-    if row is None or not before['only']:
+    ruling of a tests decision that left gaps a test can show, also when the decision was renewed since. before: standing()
+    of the decision."""
+    row = before['batch']
+    if row is None:
         return None
     ruling = row['rulings'][-1]
     _, gaps = blocking(row['gate'], row['scope'], ruling['items'], True)

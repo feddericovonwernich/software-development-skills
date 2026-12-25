@@ -39,9 +39,9 @@ from .model import (
     rejecting, rejection_route,
 )
 from .model import (
-    ANSWERS, RULING_RULE, answer_reason, blocking, carried_gaps, check_answer,
-    check_correction_role, check_gaps_answered, check_ruling_finished, check_within_limit, checked_decision, fixer_gaps,
-    is_checked, open_items, owed, pins_ruling, round_answer, ruling_route, standing, to_resolve, unpinned_limit,
+    ANSWERS, RULING_RULE, answer_reason, asked, blocking, carried_gaps, check_answer,
+    check_correction_role, check_gaps_answered, check_ruling_finished, check_within_limit, checked_decision,
+    first_ruling, fixer_gaps, is_checked, open_items, owed, pins_ruling, round_answer, ruling_route, standing, to_resolve, unpinned_limit,
     unruled_findings,
 )
 from .model import (

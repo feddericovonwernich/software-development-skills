@@ -58,9 +58,9 @@ class SyntheticRoundTest(unittest.TestCase):
             self.assertEqual(self.judged(), (True, False))
 
     def test_a_round_without_its_ruling_neither_approves_nor_rejects(self):
-        review = dict(delivery.note(self.path), ruling_rule=1)
+        review = dict(delivery.note(self.path), ruling_rule=2)
         self.assertEqual((reviews.approved(review), reviews.rejected(review)), (False, False))
-        for unknown in (2, True):
+        for unknown in (3, True):
             with self.assertRaisesRegex(ValueError, 'Unknown ruling rule'):
                 reviews.approved(dict(review, ruling_rule=unknown))
 

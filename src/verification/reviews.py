@@ -18,9 +18,9 @@ _STATES = {'BLOCK', 'GAP', 'LATER', 'WRONG', 'UNPROVEN', 'OWNER', 'CLOSED'}
 def checked(review):
     """Whether a checker decides this round."""
     rule = review.get('ruling_rule')
-    if rule not in (None, 1) or isinstance(rule, bool):
+    if rule not in (None, 1, 2) or isinstance(rule, bool):
         raise ValueError(f'Unknown ruling rule {rule!r}')
-    return rule == 1
+    return rule is not None
 
 
 def _latest(review):
@@ -96,7 +96,8 @@ def _blocks(review, items, ruled):
 
 def approved(review, *, ruled=False):
     """Whether a round's originals approve it. ruled: whether an earlier round of the decision already has a ruling, so
-    that its missing tests had their one chance to block."""
+    that its missing tests had their one chance to block: any of its rounds, or under rule 1 those since its last approval or
+    renewal."""
     verdicts = _verdicts(review)
     if not verdicts:
         return False

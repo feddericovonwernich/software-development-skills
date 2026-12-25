@@ -10,7 +10,7 @@ Changed by [ADR-052](ADR-052-what-a-ticket-leaves-open-gets-a-last-look-and-beco
 
 ## Date
 
-2026-12-24
+2026-12-24. Changed on 2026-12-25: a gap holds a tests decision once, not once after each approval or renewal.
 
 ## Context
 
@@ -55,7 +55,7 @@ The owner decided four things before the design:
 
 "May this round advance, and if not, who acts next?" belongs to GateRound, inside `check_round`. It gives one of `approve`, `staff`, `check`, `outdated`, `operational`, `correct`, `ask` and `limit` (`delivery/gate/model/checked.py`). The review status, corrections, retained verification, blockage, `round create`, dispatch and closure take that answer.
 
-Checked decisions are `tests/plan`, `tests/slice-NN`, `tests/ticket`, `code/slice-NN` and `code/ticket` on the full path of a factory run. The round carries `ruling_rule: 1`. A standalone delivery stays as it was, since it has no journal and so no verified answer of its owner.
+Checked decisions are `tests/plan`, `tests/slice-NN`, `tests/ticket`, `code/slice-NN` and `code/ticket` on the full path of a factory run. The round carries `ruling_rule: 2` (`1` before the change of 2026-12-25). A standalone delivery stays as it was, since it has no journal and so no verified answer of its owner.
 
 ### The checker
 
@@ -67,11 +67,12 @@ Checked decisions are `tests/plan`, `tests/slice-NN`, `tests/ticket`, `code/slic
 
 ### What blocks
 
-- A `BLOCK` and an `OWNER` item block. A `GAP` blocks once, in the first ruling of a tests decision, so that all missing tests are written in one batch; not when no test could show the problem, and never in a plan. A fixer then changes the tests or gives a reason for each gap it leaves, and the next ruling judges the reasons. Only a fixer takes that correction.
+- A `BLOCK` and an `OWNER` item block. A `GAP` blocks once, in the first ruling a tests decision ever gets, so that all missing tests are written in one batch. An approval or a renewal starts the count of the rounds again, but makes no new first ruling. It does not block when no test could show the problem, and never in a plan. A fixer then changes the tests or gives a reason for each gap it leaves, and the next ruling judges the reasons. Only a fixer takes that correction.
 - A gap that an earlier gate left has two ends in a code ruling: `CLOSED` under its own id, or a `BLOCK` item that names it in `from`. A tests ruling states a plan's gap under its own id, or in the `from` of a `BLOCK` or a `GAP` item. An item that asks for nothing now would let the gap disappear.
 - The review of one slice is given every gap of the plan. One that the plan puts in another slice stays a `GAP` that no test of this slice can show: it does not hold this slice, the review of its own slice is given it again, and closure names it if none covers it.
 - A reviewer that reports `BLOCKED` could not review. The coordinator's disposition routes that as before.
 - Five review rounds may end without approval since the decision's last approval or renewal. The owner can grant more, or answer an `OWNER` item, on the factory's native form. An `OWNER` item about how to build the confirmed scope can be answered by a decision the factory may take itself, recorded after that ruling was accepted ([ADR-045](ADR-045-the-owner-s-standing-permissions-are-a-project-record-the-factory-asks.md)). An answer never approves: the next ruling judges the work against it.
+- The checker's claims file says in plain words whether a gap holds its round. Before, its instructions tied this to the number of the round, which says nothing about earlier rulings.
 
 ### Leftovers
 
@@ -80,6 +81,10 @@ TicketDelivery owns that nothing is lost (`delivery/ticket/model/leftovers.py`).
 ### Where the code asked for a choice
 
 - **The limit counts old rounds.** Rejected rounds from before the rule count for a decision that goes on under it. Not counting them would give a decision that already failed four times five more. When five of them stand before the first checked round, the decision is at its limit, although that last round itself has no rule: status, blockage, admission and the owner's grant all say so.
+- **A gap holds once in the whole life of a tests decision (changed on 2026-12-25).** At first a renewal also started the first ruling again. In two live deliveries a late finding reopened a plan or an earlier slice, and every renewed tests decision that builds on it was held again by gaps that were ruled on before or were small and new. This happened four times in two tickets. Each cost a correction and a full review of 10 to 25 minutes, and one of these corrections brought in a `BLOCK` that had not been there. The price: a gap that is found only after a renewal, also a new one that the renewed tests brought in, is written later or becomes an issue. A `BLOCK` still holds every time, the code review gets the open gap, and so does the last look.
+- **Gaps that no fixer answered before a renewal are still answered once.** The next fixer's task lists them, and the next review round waits for that answer. They do not hold the ruling after it.
+- **Only a ruling uses up the first one.** A round that ended without one, or one from before the checker, does not. One that ended as outdated after its ruling does, and a fixer still answers its gaps.
+- **Rounds of rule 1 keep their rule.** Judged by the new one, a round that a gap sent back would count as approved afterwards, and the factory would then refuse the corrected tests that followed, since nobody recorded a renewal of that approval. A delivery that runs takes the new rule with its next review round.
 - **A new round is refused while the owner is asked**, not only at the limit. A new round would throw away the question.
 - **What a ruling owes is fixed when the checker's dispatch is prepared.** A finding cannot arrive later, since the snapshot is closed. An owner's answer can, and the next ruling takes it.
 - **A decision that left the route asks for no work.** An attempt of it that is still open is settled first; then nobody is asked for a correction, a ruling or an answer there, and no retry is offered. It hands its open items to the next ruling of the same gate. Without such a ruling, closure still names them.
@@ -94,7 +99,7 @@ TicketDelivery owns that nothing is lost (`delivery/ticket/model/leftovers.py`).
 
 ## Results
 
-Measured before the change with made-up cases and with copies of real reviews, on the models of the seats: 12 loops of 24 rounds in which Reviewer B stayed fresh. The gate passed in all of them. In every round that was approved, Reviewer B still asked for changes, so without the checker none would have ended there. Not measured: Reviewer A continuing one session across rounds, which the factory does and the tests did not, and the states `OWNER` and `CLOSED` in a long series. The texts that ship are the measured ones with three changes: the names of the files a dispatch really has, no next step for the code checker, since the factory names it, and one sentence that keeps `OWNER` for a question the decision cannot advance without. The sentence about a plan's gap of another slice, the one about the fixer's reasons and the closing text of a checked review were added after these measurements. The first real ticket is to be read by a person, every `WRONG` and `UNPROVEN` item included.
+Measured before the change with made-up cases and with copies of real reviews, on the models of the seats: 12 loops of 24 rounds in which Reviewer B stayed fresh. The gate passed in all of them. In every round that was approved, Reviewer B still asked for changes, so without the checker none would have ended there. Not measured: Reviewer A continuing one session across rounds, which the factory does and the tests did not, and the states `OWNER` and `CLOSED` in a long series. The texts that ship are the measured ones with three changes: the names of the files a dispatch really has, no next step for the code checker, since the factory names it, and one sentence that keeps `OWNER` for a question the decision cannot advance without. The sentence about a plan's gap of another slice, the one about the fixer's reasons and the closing text of a checked review were added after these measurements. So was, on 2026-12-25, what the checker of tests is told about when a gap holds. The first real ticket is to be read by a person, every `WRONG` and `UNPROVEN` item included.
 
 ## Who writes the fixes
 
@@ -121,7 +126,7 @@ Not known: the projects were small and made up, and each loop ran once. Only fix
 
 - One agent can let a real problem pass. What stands against it: it must name a place for every "wrong", it cannot put off a data risk, the cumulative review looks at the whole ticket with two approvals, and every item it leaves is kept until it has an end.
 - Every checked round costs one more session, of a strong model.
-- Rounds created before the update are judged by their two verdicts forever. The code keeps both rules.
+- Rounds created before the update are judged by their two verdicts forever. The code keeps both rules, and since 2026-12-25 also the two about when a gap holds.
 - The model map has a new required entry. An update brings it; a map changed by hand is refused until the entry is added, as with every new seat.
 - Reviewers must give findings as entries with ids. A verdict that rejects without one is refused at publication.
 - A ticket with leftovers takes more steps to close, and a factory run can wait for its owner.

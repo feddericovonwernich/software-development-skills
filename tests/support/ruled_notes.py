@@ -32,7 +32,7 @@ def rule(path, items, *, writer='checker-1', attempt=1, session=None, **fields):
         items=[dict(dict(untestable=False, **{'from': []}), **item) for item in items]), **fields))
     row = dict(role='checker', assignment=writer, writer=writer, attempt=attempt, dispatch=dispatch,
                sha256=delivery.digest(dispatch), outcome=outcome, outcome_sha256=delivery.digest(outcome))
-    _note(path, dict(review, ruling_rule=1, assignments=[*review['assignments'], row]))
+    _note(path, dict(review, ruling_rule=2, assignments=[*review['assignments'], row]))
     return row
 
 

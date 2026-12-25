@@ -8,9 +8,9 @@ from pathlib import Path
 from ..core import Failure
 from ..delivery.assignment import CHECKER, LAST_LOOK, REVIEW_SEATS, read_dispatch, require_latest_round, require_on_route
 from ..delivery.gate import (
-    REVIEWERS, answer_reason, carried_gaps, check_correction_role, check_gaps_answered, check_ruling_finished, check_within_limit,
-    checked_decision, fixer_gaps, is_checked, latest_seats, owed, pins_ruling, round_answer, standing, technical_digest,
-    to_resolve, unpinned_limit,
+    REVIEWERS, answer_reason, asked, carried_gaps, check_correction_role, check_gaps_answered, check_ruling_finished,
+    check_within_limit, checked_decision, first_ruling, fixer_gaps, is_checked, latest_seats, owed, pins_ruling, round_answer,
+    standing, technical_digest, unpinned_limit,
 )
 from ..planning import DELEGATE_LIMITS, personal, within
 
@@ -78,7 +78,8 @@ def history(opened, brief, *, decision=None, checked=None, reports=None):
         if ('manifest' not in fields or fields.get('mode') != 'full' or fields.get('checklist') or not checked_decision(*key)
                 or decision is not None and key != tuple(decision)):
             continue
-        rows.append(dict(round=link, gate=key[0], scope=key[1], checked=is_checked(fields), renewed=renewed(key, index),
+        rows.append(dict(round=link, gate=key[0], scope=key[1], checked=is_checked(fields),
+                         rule=fields.get('ruling_rule'), renewed=renewed(key, index),
                          approved=approve(link, fields['binding']), bound=bound(fields),
                          **_verdicts(link, fields, checked.outcome)))
         last[key] = index
@@ -137,8 +138,8 @@ def owes(opened, brief, gate, scope, rows=None):
 
 def state(opened, brief, fields, link):
     """What the reviewer that continues and the checker of a checked round read: the decision's standing before the round,
-    what its next ruling owes, the verdicts behind that, its last ruling, the answers given to it, and the reasons a fixer gave
-    for the gaps it left."""
+    whether this round gets its first ruling, what that ruling owes, the verdicts behind it, the last ruling, the answers given
+    to it, and the reasons a fixer gave for the gaps it left."""
     rows, _ = history(opened, brief)
     key = fields['gate'], fields['scope']
     mine = [row for row in rows if (row['gate'], row['scope']) == key]
@@ -148,10 +149,10 @@ def state(opened, brief, fields, link):
     digests |= {item['sha256'] for item in mine[index]['verdicts']}
     given = answers(opened)
     before_it = standing(mine[:index], mine[index]['renewed'], given)
-    ruled = before_it['ruled']
+    answered = before_it['ruled'] or before_it['batch']  # After a renewal a fixer still answers the first ruling's gaps.
     questions = {item['id']: item for item in found['items'] if item['id'] in found['answered']}
-    return dict(standing=before_it, owes=found,
-                reasons=_gap_outcomes(opened, brief, key, ruled['rulings'][-1]['sha256'])[-1:] if ruled else [],
+    return dict(standing=before_it, first=first_ruling(mine[index], mine[:index]), owes=found, answered=answered,
+                reasons=_gap_outcomes(opened, brief, key, answered['rulings'][-1]['sha256'])[-1:] if answered else [],
                 verdicts=[item for row in rows for item in row['verdicts'] if item['sha256'] in digests],
                 ruling=next((row['rulings'][-1] for row in reversed(mine[:index + 1]) if row['rulings']), None),
                 answers=[dict(item, question=questions[item['item']]) for item in given
@@ -281,7 +282,8 @@ def admit_lane(opened, brief, link, fields, role, dispatch=None):
         return
     decision = fields['gate'], fields['scope']
     if 'manifest' not in fields:
-        check_correction_role(_require_open(opened, brief, fields, before(opened, brief, *decision)), role)
+        current = before(opened, brief, *decision)
+        check_correction_role(asked(_require_open(opened, brief, fields, current), current)[2], role)
         return
     found = answer(opened, brief, link, fields)
     if found['answer'] == 'limit':
@@ -365,11 +367,11 @@ def producer_inputs(opened, brief, fields, metadata):
     if fields['gate'] == 'tests' and (gaps := carried_gaps(rows, fields['gate'], fields['scope'])):
         text += ('\n\n## Gaps the plan review left to the tests\n\nCover each one that is in scope here, or say in your report why '
                  'not.\n\n' + '\n'.join(_row(item) for item in gaps))
-    found = latest_answer(opened, brief, fields['gate'], fields['scope'])
-    blocks, gaps = to_resolve(found)
-    if not blocks and not gaps:
+    decision = fields['gate'], fields['scope']
+    row, blocks, gaps = asked(latest_answer(opened, brief, *decision), before(opened, brief, *decision))
+    if row is None:
         return text
-    ruling = found['row']['rulings'][-1]
+    ruling = row['rulings'][-1]
     items = {item['id']: item for item in ruling['items']}
     metadata['ruling'] = dict(sha256=ruling['sha256'], blocks=blocks, gaps=gaps)
     text += ('\n\n## What the ruling asks for\n\nResolve every item below. Fix each everywhere it occurs, with the smallest change '

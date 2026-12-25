@@ -83,7 +83,18 @@ def _finding(item):
     return '\n'.join(rows + ([f"  Where: {item['places']}"] if item['places'] else []))
 
 
-def _claims(fields, owes):
+def _holds(fields, first):
+    """Whether a gap holds this round, in plain words: the checker is told what GateRound will do (blocking)."""
+    if fields['gate'] != 'tests' or fields['scope'] == 'plan':
+        return ''
+    if first:
+        return ('A GAP holds this round, unless no test could show it. This is the first ruling of this decision, so all missing '
+                'tests are written now, in one batch.\n\n')
+    return ('A GAP does not hold this round: an earlier round of this decision has a ruling already. State every gap all the same. '
+            'It stays open and goes on to the code review. Only a BLOCK or an OWNER item holds this round.\n\n')
+
+
+def _claims(fields, owes, first):
     source = 'plan' if fields['gate'] == 'tests' else 'test'
     other = ''
     if owes['carried'] and fields['gate'] == 'tests' and fields['scope'] != 'ticket':
@@ -91,15 +102,16 @@ def _claims(fields, owes):
                  f'untestable true and a fix that begins "{UNTESTABLE} the plan puts it in slice-NN" and names that slice. It '
                  'does not hold this one, and the review of that slice gets it again.')
     return (f"# What this ruling owes a state\n\nDecision {fields['gate']}/{fields['scope']}, round {fields['round']}.\n\n"
+            f"{_holds(fields, first)}"
             f"## Findings\n\n{_lines([_finding(item) for item in owes['findings']])}\n\n"
             f"## The list so far\n\n{_lines([_item(item) for item in owes['items']])}\n\n"
             f"## Gaps the {source} review left open\n\n{_lines([_item(item) for item in owes['carried']])}{other}\n")
 
 
 def _open_items(items, standing):
-    """The list a narrow review checks, and what it leaves alone. Gaps are open once, after the first ruling."""
+    """The list a narrow review checks, and what it leaves alone. Gaps are open once, after the decision's first ruling."""
     row = standing['ruled']
-    blocks, gaps = blocking(row['gate'], row['scope'], items, standing['only'])
+    blocks, gaps = blocking(row['gate'], row['scope'], items, row is standing['batch'])
     live = [item for item in items if item['id'] in {*blocks, *gaps}]
     settled = [item for item in items if item not in live]
     return (f'# Open items\n\n{_lines([_item(item) for item in live])}\n\n'
@@ -172,7 +184,7 @@ def _keep(root, target, name, text, purpose):
 def _reasons(root, target, state):
     """The fixer's reasons for the gaps it left, as a source of a lane that judges them, or nothing."""
     given = [outcome for outcome in state['reasons'] if outcome['gap_reasons']]
-    return [_keep(root, target, GAP_REASONS, _checked.reasons_text(outcome, state['standing']['ruled']['rulings'][-1]['items']),
+    return [_keep(root, target, GAP_REASONS, _checked.reasons_text(outcome, state['answered']['rulings'][-1]['items']),
                   'Why the fixer left gaps as they are') for outcome in given]
 
 
@@ -211,7 +223,7 @@ def instructions(opened, brief, fields, metadata, target):
                                  'Gaps an earlier review left open'))
         return f"\n\n{shipped_text('review-narrow' if ruled else 'review-full')}\n\n{_FINDINGS}"
     metadata['owes'] = _owed(owes)
-    sources.append(_keep(root, target, CLAIMS, _claims(fields, owes), 'What this ruling owes a state'))
+    sources.append(_keep(root, target, CLAIMS, _claims(fields, owes, state['first']), 'What this ruling owes a state'))
     sources += [_original(root, item['outcome'], item['sha256'], f"Verdict of {item['role']}, round {item['number']}")
                 for item in state['verdicts']]
     if state['ruling']:
