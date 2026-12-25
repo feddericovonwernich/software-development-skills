@@ -21,6 +21,8 @@ _FINDING = {'id', 'mark', 'title', 'why', 'places', 'data_risk'}
 # What the issue of a leftover states, when the checker can say it.
 ISSUE_FIELDS = ('rule', 'steps', 'expected', 'actual', 'impact')
 _ITEM = {'id', 'state', 'title', 'why', 'places', 'fix', 'from', 'data_risk', 'untestable', *ISSUE_FIELDS}
+# Fields that only one kind of ruling uses. Some harnesses fill in every optional field: left empty, it says nothing.
+_OPTIONAL = {'untestable', 'serious', *ISSUE_FIELDS}
 _ID = re.compile(r'[A-Za-z][A-Za-z0-9-]{0,31}')
 _QUOTE = re.compile(r'"[^"\n]+"|`[^`\n]+`|“[^”\n]+”|```.+?```', re.S)
 _SHORT = 12
@@ -64,7 +66,7 @@ def list_entries(entries, keys, what, code):
     for number, entry in enumerate(entries, 1):
         if not isinstance(entry, dict):
             _refuse(code, f'{what.capitalize()} {number} must be an object')
-        unknown = sorted(str(key) for key in entry.keys() - keys)
+        unknown = sorted(str(key) for key in entry.keys() - keys if key not in _OPTIONAL or not (entry[key] is False or entry[key] == ''))
         if unknown:
             _refuse(code, f"{what.capitalize()} {number} has unknown fields: {', '.join(unknown)}")
         identity = entry.get('id')

@@ -283,7 +283,7 @@ def _review_fields(paths, fields):
         return fields.update(ruling_fields(dispatch, {}, fields.get('items'), fields.get('issues')))
     if is_checked(read_round(Path(paths['round']))[0]):
         fields['findings'] = check_findings(fields.get('verdict'), fields.get('findings'))
-    elif fields.pop('findings', None):  # Some harnesses send every optional field, so an empty list says nothing.
+    elif fields.pop('findings', []) != []:  # Some harnesses fill in every optional field, so an empty list says nothing.
         raise Failure('invalid_verdict', 'This round has no checker: put your findings in the body')
 
 
