@@ -1,0 +1,189 @@
+"""Filing what a closed ticket leaves behind as issues of its repository, one creation at a time (ADR-052).
+
+Before each creation the factory looks for the items in the issues created since the delivery began, and notes that a request
+leaves. An answer that did not come is never a reason to send again: only the search, or the coordinator, can say so.
+"""
+from contextlib import contextmanager
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+from . import _last_look, _ledger, _permissions
+from .. import runtime
+from .._layout import layout
+from ..core import Failure, result
+from ..delivery.assignment import TICKET_ORCHESTRATOR, WORKER
+from ..delivery.ticket import (
+    check_issue, filing_digest, filing_where, held_items, issue_text, look_pin, plan_filing, require_read, search_since, was_sent,
+)
+from ..planning import FILE_ISSUES
+from .leftover import _brief, _view, ends, found_now, issue_at, machine, marker_of, record_end
+from .round import locked
+
+
+def _case(opened, brief, asking=None):
+    """What is still to file for this delivery, with the texts, where they go and what was merged. asking: an item the owner is
+    asked about, whose earlier answer does not count."""
+    from .publish import delivered_merge
+    look = _last_look.counting(opened, brief, _last_look.checked_rows(opened, brief))
+    if look is None:
+        raise Failure('leftover_not_due', 'Issues are written by the last look, and this ticket has none that counts (leftover list RECORD)')
+    root, closed = Path(opened['worktree']), bool(_last_look.closed_on(opened, brief))
+    repository = _permissions.issues_at(root)
+    merge = delivered_merge(opened, repository) if closed and repository else dict(commit=None, changed=False, differences=[])
+    where, marker = filing_where(repository), marker_of(opened, brief)
+    issues = plan_filing(look, found_now(opened, brief, asking=asking), where, merge, *machine(opened), marker)
+    return SimpleNamespace(opened=opened, brief=brief, root=root, closed=closed, repository=repository, where=where, merge=merge,
+                           marker=marker, issues=issues, digest=filing_digest(issues, where, merge))
+
+
+def titles(opened, brief):
+    """The titles of the issues that the permission alone would let this ticket file now."""
+    if not look_pin(brief) or not _last_look.closed_on(opened, brief):
+        return []
+    try:
+        found = _case(opened, brief)
+    except Failure as exc:
+        if exc.code == 'leftover_not_due':
+            return []
+        raise
+    return [issue['title'] for issue in found.issues if issue['basis'] == 'permission' and not issue['waits']]
+
+
+def answer_binding(opened, brief, entry, goes):
+    """What the owner's answer about a leftover also binds, and what its form shows them."""
+    if goes.startswith('https://'):
+        check_issue(issue_at(opened, goes), goes)
+        return {}
+    if goes != 'issue':
+        return {}
+    found = _case(opened, brief, entry['item']['id'])
+    issue = next((issue for issue in found.issues if entry['item']['id'] in issue['items']), None)
+    if issue is None:
+        raise Failure('leftover_ended', f"{entry['item']['id']} already has its end: {entry['end']['kind']}, {entry['end']['at']}")
+    return dict(found.where or {}, text=[issue['title'], issue['body']], differences=found.merge['differences'],
+                **(dict(merged=found.merge['commit']) if found.merge['changed'] else {}))
+
+
+def _require_coordinator(opened):
+    from .schedule import require_owner
+    if (os.environ.get('SOFTWARE_FACTORY_COMPONENT') in (TICKET_ORCHESTRATOR, WORKER)
+            or str(require_owner(Path(opened['planning_root']))) != opened['factory_run']):
+        raise Failure('schedule_owner', "The coordinator of the ticket's factory run files its leftovers")
+
+
+def _shown(found):
+    record = found.opened['record']
+    issues = [dict(title=issue['title'], body=issue['body'], items=issue['items'], allowed_by=issue['basis'], waits=issue['waits'] and dict(
+        issue['waits'], next=[f'review answer-request {record} --leftover {name} --goes issue|fix|PLACE|URL' for name in issue['waits']['items']]))
+        for issue in found.issues]
+    if found.where is None:
+        following = ('There is no GitHub repository with issues: make a Tech Debt ticket of each text, and record it for each of its items '
+                     f'(leftover end {record} ITEM --ticket ID)')
+    elif not found.merge['commit']:
+        following = 'File them once the pull request is merged. If this run ends without that merge: --read DIGEST --unmerged'
+    else:
+        following = f'leftover file {record} --read {found.digest}'
+    return dict(repository=found.where, merge=found.merge, issues=issues, digest=found.digest, next=following)
+
+
+def file(args):
+    opened = layout('open', str(Path(args.record).absolute()))
+    brief = _brief(opened)
+    found = _case(opened, brief)
+    if not found.closed:
+        raise Failure('leftover_not_due', 'The ticket is not closed yet: a correction can still remove what an issue would describe')
+    if args.check:
+        permission = _permissions.pinned(opened, FILE_ISSUES)
+        return result(dict(_shown(found), permission=permission), judgment_required=(
+            'Read every text before you file it: the repository may be public, and it must hold no private detail.',))
+    _require_coordinator(opened)
+    require_read(args.read, found.digest)
+    if found.where is None:
+        raise Failure('no_issue_repository', _shown(found)['next'])
+    if not found.merge['commit'] and not args.unmerged:
+        raise Failure('not_merged', _shown(found)['next'])
+    # What the owner allowed item by item does not wait for the permission.
+    for issue in sorted(found.issues, key=lambda issue: issue['basis'] != 'owner'):
+        names = [] if issue['waits'] else issue['items']
+        while names:
+            names = _create(found, issue, names, args.send_again)
+    return dict(leftovers=[_view(opened['record'], entry) for entry in found_now(opened, brief)],
+                waiting=[issue for issue in _shown(found)['issues'] if issue['waits']])
+
+
+@contextmanager
+def _authority(found, basis):
+    """Hold the ticket and the owner's permissions during one creation, after asking again."""
+    opened = found.opened
+    slug = _permissions.project_of(opened)
+    with locked(Path(opened['record']).parent), locked(Path(opened['delivery_root'])):
+        if basis == 'owner':
+            with _ledger.held(opened['planning_root'], slug, wait=_ledger.WAIT):
+                yield
+        else:
+            with _permissions.fence(opened['planning_root'], slug, lambda: _permissions.pinned(opened, FILE_ISSUES)):
+                yield
+
+
+def _create(found, issue, names, send_again):
+    """File these items of one issue with at most one request, and return those that need an issue of their own."""
+    opened, root, where = found.opened, found.root, found.repository
+    with _authority(found, issue['basis']):
+        entries = {entry['item']['id']: entry for entry in found_now(opened, found.brief)}
+        if filing_where(_permissions.issues_at(root)) != found.where or any(
+                entries[name]['end'] or entries[name]['goes'] != issue['goes'][name] for name in names):
+            raise Failure('filing_stale', 'The repository, or what is known of an item, changed since you read the texts: read them again '
+                                          '(leftover file --check)')
+        text = issue_text(issue['issue'], [entries[name] for name in names], found.marker, found.merge['commit'], *machine(opened))
+
+        def note(kind, at, which=names):
+            for name in which:
+                record_end(opened, entries[name], kind, at)
+
+        def settle(issues, sent):
+            """End what these issues hold. What a request did not bring into the issue it made is free to be filed."""
+            left, at = list(names), None
+            for one in issues:
+                held = [name for name in held_items(text['sections'], one['body']) if name in left]
+                if held:
+                    note('issue', one['url'], held)
+                    left, at = [name for name in left if name not in held], one['url']
+            if at:
+                note('unfiled', at, [name for name in left if name in sent])
+            return left
+
+        def search():
+            return runtime.issues_since(root, where, search_since(look_pin(found.brief)))
+        sent = [name for name in names if was_sent(entries[name], ends(opened))]
+        issues, complete = search()
+        left = settle(issues, sent)
+        if len(left) < len(names):
+            return left
+        if (sent or not complete) and not send_again:
+            raise _uncertain(found, names, 'an earlier request had no answer' if sent else 'GitHub lists too many issues to read them all')
+        note('request', found.where['repository'])
+        try:
+            made = runtime.issue_facts(root, where, runtime.create_issue(root, where, text['title'], text['body']))
+        except Failure as exc:
+            if exc.code == 'request_refused':
+                note('unfiled', str(exc)[-300:])
+                raise Failure('filing_refused', f'GitHub refused the issue, and nothing was filed: {exc}') from exc
+            try:
+                left = settle(search()[0], names)
+            except Failure:
+                left = names
+            if len(left) == len(names):
+                raise _uncertain(found, names, str(exc)) from exc
+            return left
+        left = settle([made], names)
+        if len(left) == len(names):
+            raise Failure('leftover_issue', f"{made['url']} does not hold the text that was sent for {', '.join(names)}. Look at it; the owner "
+                                            'can name the issue that covers an item (review answer-request --leftover ID --goes URL)')
+        return left
+
+
+def _uncertain(found, names, reason):
+    return Failure('filing_uncertain', f"It is not known whether {', '.join(names)} was filed ({reason}). Nothing is sent again by itself. "
+                                       f"Look at the newest issues of {found.where['repository']} on GitHub. If it is there, run this again later. If "
+                                       'it is not, run it with --send-again')

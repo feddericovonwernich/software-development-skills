@@ -42,21 +42,21 @@ def _refuse(code, message):
     raise Failure(code, message)
 
 
-def _text(entry, name, where, code, *, required=False):
+def text_of(entry, name, where, code, *, required=False):
     value = entry.get(name, '')
     if not isinstance(value, str) or (required and not value.strip()):
         _refuse(code, f'{where} needs {name} as nonblank text' if required else f'{where}: {name} must be text')
     return value.strip()
 
 
-def _flag(entry, name, where, code):
+def flag_of(entry, name, where, code):
     value = entry.get(name, False)
     if type(value) is not bool:
         _refuse(code, f'{where}: {name} must be true or false')
     return value
 
 
-def _entries(entries, keys, what, code):
+def list_entries(entries, keys, what, code):
     """entries as a list of mappings with known keys and distinct ids, or a refusal that says which one is wrong."""
     if not isinstance(entries, list):
         _refuse(code, f'Give the {what}s as a list')
@@ -84,12 +84,12 @@ def check_findings(verdict, findings):
     """
     code = 'invalid_findings'
     found = []
-    for where, entry in _entries(findings if findings is not None else [], _FINDING, 'finding', code):
+    for where, entry in list_entries(findings if findings is not None else [], _FINDING, 'finding', code):
         if entry.get('mark') not in MARKS:
             _refuse(code, f"{where}: mark must be {' or '.join(MARKS)}")
-        found.append(dict(id=entry['id'], mark=entry['mark'], title=_text(entry, 'title', where, code, required=True),
-                          why=_text(entry, 'why', where, code, required=True),
-                          places=_text(entry, 'places', where, code), data_risk=_flag(entry, 'data_risk', where, code)))
+        found.append(dict(id=entry['id'], mark=entry['mark'], title=text_of(entry, 'title', where, code, required=True),
+                          why=text_of(entry, 'why', where, code, required=True),
+                          places=text_of(entry, 'places', where, code), data_risk=flag_of(entry, 'data_risk', where, code)))
     if verdict != 'APPROVED' and not found:
         _refuse('findings_required', f'{verdict} in a checked round names its findings: give each an id, mark, title, '
                                      'why and places')
@@ -123,25 +123,31 @@ def _risks(owes):
     return risks | {item['id'] for item in [*owes['items'], *owes['carried']] if item.get('data_risk')}
 
 
-def _check_state(item, where, gate, carried):
-    """What each state must bring (N4): a reason nobody can check is no reason to drop a claim."""
+def check_shape(item, where):
+    """What each state must bring, in any ruling (N4): a reason nobody can check is no reason to drop a claim."""
     code, state = 'invalid_ruling', item['state']
-    if state == 'GAP' and gate != 'tests':
-        _refuse(code, f'{where}: a code review has no gaps. Give it BLOCK, LATER, WRONG or UNPROVEN')
     if state in ('WRONG', 'CLOSED') and not (item['places'] and _QUOTE.search(item['why'])):
         _refuse(code, f'{where} is {state}: quote the line that shows it in why, and name its file in places')
     if state in ('BLOCK', 'GAP') and not item['fix']:
         _refuse(code, f'{where} is {state}: say in fix what would resolve it')
     if state == 'UNPROVEN' and not item['fix']:
         _refuse(code, f'{where} is UNPROVEN: name in fix the smallest check that would settle it')
-    if item['data_risk'] and state in ('LATER', 'UNPROVEN'):
-        _refuse(code, f'{where} concerns private data, security or lost data: it cannot be {state}. Block it, ask the '
-                      'owner, or show that it is wrong')
     says = item['fix'].startswith(UNTESTABLE)
     if item['untestable'] != says or item['untestable'] and state != 'GAP':
         _refuse(code, f'{where}: a gap no test can show has untestable true and a fix that begins "{UNTESTABLE}"')
     if says and not item['fix'][len(UNTESTABLE):].strip():
         _refuse(code, f'{where}: give the reason why no test can show it')
+
+
+def _check_state(item, where, gate, carried):
+    """What a decision's ruling may say of an item at this gate."""
+    code, state = 'invalid_ruling', item['state']
+    if state == 'GAP' and gate != 'tests':
+        _refuse(code, f'{where}: a code review has no gaps. Give it BLOCK, LATER, WRONG or UNPROVEN')
+    check_shape(item, where)
+    if item['data_risk'] and state in ('LATER', 'UNPROVEN'):
+        _refuse(code, f'{where} concerns private data, security or lost data: it cannot be {state}. Block it, ask the '
+                      'owner, or show that it is wrong')
     if item['id'] in carried and gate == 'code' and state != 'CLOSED':
         _refuse(code, f"{where} was left by the test review. Close it if the product does not have the mistake; if it "
                       f"has it, give the mistake an item of its own with {item['id']} in from")
@@ -183,39 +189,23 @@ def check_ruling(owes, items):
     fresh = re.compile(re.escape(owes['prefix']) + r'[1-9][0-9]{0,3}')
     risks = _risks(owes)
     found = {}
-    for where, entry in _entries(items, _ITEM, 'item', code):
+    for where, entry in list_entries(items, _ITEM, 'item', code):
         if entry.get('state') not in STATES:
             _refuse(code, f"{where}: state must be one of {', '.join(STATES)}")
         if entry['id'] not in known and not fresh.fullmatch(entry['id']):
             _refuse(code, f"{where}: number new items {owes['prefix']}1, {owes['prefix']}2 and so on")
-        item = dict(id=entry['id'], state=entry['state'], title=_text(entry, 'title', where, code, required=True),
-                    why=_text(entry, 'why', where, code, required=True), places=_text(entry, 'places', where, code),
-                    fix=_text(entry, 'fix', where, code), **{'from': _sources(entry, where, owes)},
-                    data_risk=_flag(entry, 'data_risk', where, code),
-                    untestable=_flag(entry, 'untestable', where, code))
+        item = dict(id=entry['id'], state=entry['state'], title=text_of(entry, 'title', where, code, required=True),
+                    why=text_of(entry, 'why', where, code, required=True), places=text_of(entry, 'places', where, code),
+                    fix=text_of(entry, 'fix', where, code), **{'from': _sources(entry, where, owes)},
+                    data_risk=flag_of(entry, 'data_risk', where, code),
+                    untestable=flag_of(entry, 'untestable', where, code))
         # A merged item inherits the risk of what it was made from, and a restated one keeps its own.
         item['data_risk'] = item['data_risk'] or bool(risks & {item['id'], *item['from']})
-        item.update({name: text for name in ISSUE_FIELDS if (text := _text(entry, name, where, code))})
+        item.update({name: text for name in ISSUE_FIELDS if (text := text_of(entry, name, where, code))})
         _check_state(item, where, owes['gate'], carried)
         found[item['id']] = item
     _check_coverage(found, owes)
     return list(found.values())
-
-
-def ruling_fields(dispatch, identity, items):
-    """The fields a ruling publishes: the assignment's identity, its items, and which of them another decision owns."""
-    return dict(identity, verdict=RULING, status='COMPLETE', evidence=[], items=check_ruling(dispatch['owes'], items),
-                carried=[item['id'] for item in dispatch['owes']['carried']])
-
-
-def check_ruling_record(metadata, body, dispatch):
-    """Refuse a ruling that is not exactly what its own dispatch asked for."""
-    if (not body.strip() or metadata.get('verdict') != RULING or metadata.get('status') != 'COMPLETE'
-            or metadata.get('evidence') != [] or not isinstance(metadata.get('binding'), str)
-            or not SHA256.fullmatch(metadata['binding']) or 'owes' not in dispatch):
-        _refuse('invalid_verdict', 'A ruling has a body, its assigned binding and the items its dispatch owes')
-    if metadata != dict(metadata, **ruling_fields(dispatch, {}, metadata.get('items'))):
-        _refuse('invalid_verdict', 'A ruling keeps its items in the form its publication gave them')
 
 
 def check_gap_reasons(dispatch, reasons):

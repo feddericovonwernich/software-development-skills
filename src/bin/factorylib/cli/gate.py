@@ -12,7 +12,7 @@ from ..delivery.gate import (
     matches_baseline, path_mode, production_prefix, read_round, renewal_start, renewed, review_preflight,
     sequence_prefix, slice_predecessor, superseded_decisions, unsatisfied_predecessor, verify_sequence,
 )
-from ..delivery.ticket import read_brief
+from ..delivery.ticket import closure_route_mode, final_decisions, read_brief
 from ..runtime import revision as commit_revision
 from .handoff import _round, contributes, retained_inputs, validate_one, writer_ledger
 from .dispatch import launch_status
@@ -387,6 +387,20 @@ def verify(opened, mode, review_mode, target, path, binding, *, producing=False,
         require_review_ready(opened, review_candidate(path, reports=reports), renewals.get(target, ()),
                              keys[:-1], verified)
     return _verify_sequence(opened, latest, renewals, keys, verified, mode, review_mode, reports)
+
+
+def final_approvals(opened, brief, **options):
+    """The current approvals that a closure binds now: mode, final, last, link (the last decision's round) and current, or
+    None while the last decision has no round. It refuses while one of them is not approved."""
+    route = brief['routes'][-1]
+    mode = closure_route_mode(route)
+    final, last = final_decisions(mode, route['staged'], route['docs_required'])
+    for link in reversed(brief['rounds']):
+        fields, _ = read_round(Path(link))
+        if (fields.get('gate'), fields.get('scope')) == last:
+            current = verify(opened, mode, route['mode'], last, link, fields.get('binding'), **options)
+            return dict(mode=mode, final=final, last=last, link=link, current=current)
+    return None
 
 
 def _verify_sequence(opened, latest, renewals, keys, verified, mode, review_mode, reports=None):

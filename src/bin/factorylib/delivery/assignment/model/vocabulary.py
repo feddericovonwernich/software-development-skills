@@ -19,6 +19,8 @@ HANDOFF_DISPOSITION = 'PARTIAL'
 WRITER_LANES = ('author', 'fixer', 'verifier')
 # Not a seat of any workflow mode: it rules on the findings of a checked round's two seats (ADR-051).
 CHECKER = 'checker'
+# The folder of the rounds in which that checker looks once more at what the reviews left open. It is no gate (ADR-052).
+LAST_LOOK = 'last-look'
 LANES = (*WRITER_LANES, 'contextual-a', 'fresh-b', 'independent', CHECKER)
 # The review mode of each review lane, and the review lanes of each workflow mode.
 REVIEW_MODES = {'contextual-a': 'contextual', 'fresh-b': 'fresh', 'independent': 'independent', CHECKER: 'checker'}

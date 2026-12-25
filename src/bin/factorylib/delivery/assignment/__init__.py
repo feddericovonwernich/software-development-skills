@@ -4,7 +4,7 @@ Other packages use this API, never the modules behind it.
 """
 from .model import (
     BLOCK_DISPOSITIONS, CHECKER, COMPLETE_DISPOSITION, COMPONENTS, DISPOSITIONS, EXECUTION_TERMINAL, FACTORY_ORCHESTRATOR,
-    FEEDBACK_FIELDS, HANDOFF_DISPOSITION, HANDOFFS, IMPEDIMENT_CATEGORIES, IMPEDIMENT_FIELDS, LANES, OUTCOME_DISPOSITIONS,
+    FEEDBACK_FIELDS, HANDOFF_DISPOSITION, HANDOFFS, IMPEDIMENT_CATEGORIES, IMPEDIMENT_FIELDS, LANES, LAST_LOOK, OUTCOME_DISPOSITIONS,
     OUTCOME_IDENTITY, PLANNER, PLANNER_LANE, PRODUCER_LANES, RETIRABLE_VIOLATIONS, REVIEW_LANES, REVIEW_MODES, REVIEW_SEATS,
     REVIEWER, REVIEWER_SEATS, SAFE_STOPS, SHA256, TICKET_ORCHESTRATOR, WORKER, WRITER_LANES, lane_seat, model_seat, process_seat,
     completion_requirement, disposition_of, implementation, incomplete, needs_change, partial_needs_check, progress_decision, stale_proof,
@@ -54,6 +54,8 @@ from .model import (
     # Findings and rulings of a checked round (ADR-051)
     ISSUE_FIELDS, MARKS, OPEN_STATES, RULING, STATES, UNTESTABLE, check_findings, check_gap_reasons, check_ruling,
     check_ruling_record, finding_ref, ruling_fields, short_ref,
+    # The last look at what the reviews left open (ADR-052)
+    STAYS, check_last_look, owner_decides,
     # Session names (ADR-044)
     coordinator_label, coordinator_name, factory_writer, owner_name, session_name,
 )

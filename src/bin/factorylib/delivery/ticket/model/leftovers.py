@@ -10,11 +10,14 @@ import ipaddress
 import re
 
 from ....core import Failure
-from ...assignment import OPEN_STATES, credentials
+from ...assignment import OPEN_STATES, credentials, owner_decides
 from .closure import closure_failure
 
 # What only a ruling can end: closure waits for it.
 UNSETTLED = ('BLOCK', 'OWNER')
+ENDS = ('issue', 'ticket', 'owner')
+# What the ledger keeps of a creation on GitHub besides: a request left, and it is certain that it filed these items nowhere.
+SENDS = ('request', 'unfiled')
 _WHY_NOT_NOW = {
     'GAP': 'It did not hold the change: the review found no test that would show this mistake, not the mistake itself.',
     'LATER': 'The review judged it real, but unlikely in practice or of little harm, so it did not hold the change.',
@@ -48,11 +51,6 @@ def require_ruled(items, unruled):
         raise closure_failure(f'{names}: only a later ruling settles these')
 
 
-def owner_decides(item):
-    """Whether the owner says where a leftover goes: an issue is public, and an unproven claim may need none."""
-    return item['state'] == 'UNPROVEN' or item['data_risk']
-
-
 def _last(rows, entry, ruling):
     return next((row for row in reversed(rows) if row['item'] == entry['item']['id'] and (row['ruling'] == entry['ruling']) is ruling),
                 None)
@@ -62,19 +60,51 @@ def leftovers(items, events, answers):
     """Every open item a closed ticket leaves behind, with its end or None. items: GateRound's open items, each with the
     ruling that left it. events: the ledger of ends. answers: the owner's. An end holds for its own ruling only."""
     placed = [row for row in answers if row['kind'] == 'leftover']
-    filed = [row for row in events if row['kind'] != 'owner']
+    ends = [row for row in events if row['kind'] in ENDS]
+    filed = [row for row in ends if row['kind'] != 'owner']
     found = []
     for entry in items:
         if entry['item']['state'] not in OPEN_STATES or entry['item']['state'] in UNSETTLED:
             continue
-        event, answer, earlier = _last(events, entry, True), _last(placed, entry, True), _last(filed, entry, False)
+        event, answer, earlier = _last(ends, entry, True), _last(placed, entry, True), _last(filed, entry, False)
         end = None
         if event:
             end = dict(kind=event['kind'], at=event['at'])
-        if answer and answer['goes'] != 'issue' and (end is None or end['kind'] == 'owner'):
-            end = dict(kind='kept', at=answer['goes'])
-        found.append(dict(entry, end=end, goes=answer and answer['goes'], filed_before=earlier and earlier['at']))
+        if answer and answer['goes'] not in _words(entry) and (end is None or end['kind'] == 'owner'):
+            end = dict(kind='issue' if entry.get('look') and _is_url(answer['goes']) else 'kept', at=answer['goes'])
+        found.append(dict(entry, end=end, goes=answer and answer['goes'], answer=answer, filed_before=earlier and earlier['at']))
     return found
+
+
+def _words(entry):
+    """The owner's answers that are no end yet: file it, and after a last look also: fix it now."""
+    return ('issue', 'fix') if entry.get('look') else ('issue',)
+
+
+def _is_url(text):
+    return text.startswith('https://')
+
+
+def require_looked(look):
+    if look is None:
+        raise closure_failure('The reviews left something open: the checker looks at it once more in the finished product '
+                              '(leftover look RECORD)')
+
+
+def require_answered(found):
+    """Refuse a closure while the owner has not said what happens to a serious problem, or wants something fixed first."""
+    fix = [entry['item']['id'] for entry in found if entry['goes'] == 'fix']
+    if fix:
+        raise closure_failure(f"The owner wants {', '.join(fix)} fixed now: correct it in the decision that owns the work")
+    asked = [entry['item']['id'] for entry in found if entry['item'].get('serious') and entry['goes'] is None]
+    if asked:
+        raise closure_failure(f"{', '.join(asked)}: serious on the finished product, so the owner decides first "
+                              '(review answer-request RECORD --leftover ID --goes fix|issue|PLACE|URL)')
+
+
+def unfinished(found):
+    """The items whose ticket is Done and whose own end is still missing."""
+    return [entry for entry in found if entry['end'] is None or entry['end']['kind'] == 'owner']
 
 
 def require_ends(found):
@@ -91,12 +121,12 @@ def with_owner(found):
 
 
 def require_finished(waiting):
-    """Refuse the end of a factory run while a leftover waits for its owner. waiting: {ticket: [item id]}."""
+    """Refuse the end of a factory run while a leftover has no end. waiting: {ticket: [item id]}."""
     waiting = {ticket: names for ticket, names in waiting.items() if names}
     if waiting:
         names = '; '.join(f"{ticket}: {', '.join(ids)}" for ticket, ids in sorted(waiting.items()))
-        raise Failure('leftovers_open', f'These leftovers still wait for the owner: {names}. Ask the owner and record each end '
-                                        '(leftover list RECORD). To stop now and go on later in this run, use schedule release '
+        raise Failure('leftovers_open', f'These leftovers have no end yet: {names}. File them, or ask the owner about them '
+                                        '(leftover list RECORD names the command for each). To stop now and go on later in this run, use schedule release '
                                         '--unfinished', {'leftovers': waiting})
 
 
@@ -112,7 +142,9 @@ def require_end(entry, kind):
     item, end = entry['item'], entry['end']
     if end and end['kind'] != 'owner':
         raise Failure('leftover_ended', f"{item['id']} already has its end: {end['kind']}, {end['at']}")
-    if kind != 'owner':
+    if entry.get('look') and kind != 'ticket':
+        raise Failure('leftover_filed', f"{item['id']} was looked at once more: leftover file writes and files its issue")
+    if kind != 'owner' and not (kind == 'ticket' and entry['goes'] == 'fix' and entry.get('look')):
         require_issue_chosen(entry)
 
 
@@ -120,26 +152,29 @@ def require_issue_chosen(entry):
     """Refuse the public text or the issue of an item whose place the owner decides, until they chose an issue."""
     item = entry['item']
     if owner_decides(item) and entry['goes'] != 'issue':
-        why = 'concerns private data, security or lost data' if item['data_risk'] else 'is not proven'
+        why = ('concerns private data, security or lost data' if item['data_risk'] else
+               'is serious on the finished product' if item.get('serious') else 'is not proven')
         raise Failure('owner_answer_required', f"{item['id']} {why}: the owner decides where it goes (review answer-request --leftover)")
 
 
 def leftover_goes(entry, goes):
     """What the owner's answer to where a leftover goes binds."""
-    item = entry['item']
-    if not owner_decides(item):
+    item, looked = entry['item'], entry.get('look')
+    goes = ' '.join((goes or '').split())
+    if not owner_decides(item) and not (looked and (goes in _words(entry) or _is_url(goes))):
         raise Failure('answer_not_due', f"{item['id']} is a real problem: it becomes an issue, or waits with the owner until it is "
                                         'one. No other place ends it')
-    goes = ' '.join((goes or '').split())
     if not goes or len(goes) > 300 or not goes.isprintable():
         raise Failure('invalid_answer', "Say where it goes: 'issue', or the place where the owner keeps it")
     return dict(kind='leftover', ruling=entry['ruling'], item=item['id'], state=item['state'], title=item['title'],
                 question=item['why'], goes=goes)
 
 
-def leftover_marker(ticket, identity):
-    """The line that finds an item's issue again. It says nothing about the run."""
-    return f"<!-- factory-leftover:{hashlib.sha256(f'{ticket} {identity}'.encode()).hexdigest()[:24]} -->"
+def leftover_marker(ticket, identity, run=None):
+    """The line that finds an item's issue again. It says nothing about the run. With run it is this delivery's own, so a
+    ticket that starts over never takes an issue of its earlier delivery for its own."""
+    named = ' '.join(part for part in (ticket, identity, run) if part)
+    return f"<!-- factory-leftover:{hashlib.sha256(named.encode()).hexdigest()[:24]} -->"
 
 
 def _private_host(host):
@@ -185,7 +220,7 @@ def _address(match, host):
     return _UNCLEAR if '/' in named and _attached(_rest(match)) else '(a local address)'
 
 
-def _public(text, roots, home):
+def public_text(text, roots, home):
     """Text for a public issue: paths of the repository stay, paths and addresses of a machine and of the run go, nobody is
     notified."""
     for root in sorted((root for root in roots if '.sdlc' not in root), key=len, reverse=True):
@@ -214,7 +249,7 @@ def _seen(entry, inputs):
     return f"The {entry['gate']} review of {entry['scope']}, {at}"
 
 
-def leftover_text(entry, ticket, inputs, sources, roots, home):
+def leftover_text(entry, marker, inputs, sources, roots, home):
     """The issue the factory writes for a leftover: (title, body). inputs: what its round bound; sources: the findings behind
     the item; roots: the folders whose paths become the repository's; home: the user's."""
     item = entry['item']
@@ -227,9 +262,14 @@ def leftover_text(entry, ticket, inputs, sources, roots, home):
               ('What the reviewers wrote', '\n\n'.join(f"{source['title']}: {source['why']}" for source in sources)),
               ('Why not now', _WHY_NOT_NOW[item['state']]),
               ('Seen at', _seen(entry, inputs))]
-    body = '\n\n'.join(f'## {title}\n\n{_public(text, roots, home)}' for title, text in parts if text)
-    title = ('Check: ' if unproven else '') + _public(' '.join(item['title'].split()), roots, home)
-    return title if _UNCLEAR in title else title[:200], f'{body}\n\n{leftover_marker(ticket, item["id"])}\n'
+    body = '\n\n'.join(f'## {title}\n\n{public_text(text, roots, home)}' for title, text in parts if text)
+    title = ('Check: ' if unproven else '') + public_text(' '.join(item['title'].split()), roots, home)
+    return short_title(title), f'{body}\n\n{marker}\n'
+
+
+def short_title(title):
+    """A title GitHub takes, whole while a part of it still has to be refused."""
+    return title if _UNCLEAR in title else title[:200]
 
 
 def require_publishable(title, body):
@@ -242,8 +282,8 @@ def require_publishable(title, body):
                                              'the owner (leftover end --with-owner), who decides what may be written')
 
 
-def check_issue(found, url, marker):
-    """Whether the issue GitHub returned is this item's own and still open."""
+def check_issue(found, url, marker=''):
+    """Whether the issue GitHub returned is of this repository and still open and, with a marker, is this item's own."""
     if found['url'].lower() != url.lower() or found['pull_request']:
         raise Failure('leftover_issue', f'{url} is no issue of this repository')
     if marker not in found['body']:
@@ -252,11 +292,20 @@ def check_issue(found, url, marker):
         raise Failure('leftover_issue', f'{url} is closed. A problem that was fixed needs a later ruling, not a closed issue')
 
 
-def check_debt_ticket(body, identifier, marker):
-    if marker not in body or not re.search(r'^\W*Work Type\W*:\W*Tech Debt\W*$', body, re.M):
+def check_debt_ticket(body, identifier, marker, *, corrective=False):
+    if corrective:
+        if marker not in body:
+            raise Failure('leftover_ticket', f"{identifier} must hold the marker of the item it corrects: {marker}")
+    elif marker not in body or not re.search(r'^\W*Work Type\W*:\W*Tech Debt\W*$', body, re.M):
         raise Failure('leftover_ticket', f"{identifier} must have Work Type: Tech Debt and hold this item's text with its marker")
 
 
 def leftover_end(entry, kind, at, sequence):
-    """The ledger event of one end."""
+    """The ledger event of one end, or of a request to file the item (SENDS)."""
     return dict(schema=1, sequence=sequence, kind=kind, ruling=entry['ruling'], item=entry['item']['id'], at=at)
+
+
+def was_sent(entry, events):
+    """Whether a request to file this item left, and nothing is known of what came of it."""
+    last = _last([row for row in events if row['kind'] in SENDS], entry, True)
+    return bool(last) and last['kind'] == 'request' and entry['end'] is None

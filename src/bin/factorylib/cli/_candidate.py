@@ -20,10 +20,9 @@ from .gate import verify
 from .ticket import planning_requirements
 
 
-def _closure(opened):
-    """The accepted closure's manifest and the current decisions it binds."""
+def accepted_closure(opened, brief):
+    """The manifest of the accepted closure, as it was retained."""
     delivery = Path(opened['delivery_root'])
-    brief, _ = read_brief(Path(opened['ticket_run']))
     digest = (current_report(opened, brief) or {}).get('closure_sha256')
     path = delivery / f'closure-{digest}.json'
     if not digest or path.is_symlink() or not path.is_file():
@@ -31,7 +30,12 @@ def _closure(opened):
     raw = path.read_bytes()
     if hashlib.sha256(raw).hexdigest() != digest:
         raise Failure('candidate_unknown', 'The retained closure manifest changed')
-    data = parse_closure_manifest(raw)
+    return parse_closure_manifest(raw)
+
+
+def _closure(opened):
+    """The accepted closure's manifest and the current decisions it binds."""
+    data = accepted_closure(opened, read_brief(Path(opened['ticket_run']))[0])
     final, last = final_decisions(data['mode'], data['staged'], data.get('docs_required', False))
     for entry in data['rounds']:
         fields, _ = read_round(Path(entry['path']))

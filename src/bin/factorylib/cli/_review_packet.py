@@ -7,7 +7,7 @@ from .._layout import layout
 from .._records import publish
 from ..core import Failure, resource
 from ..delivery.assignment import (
-    CHECKER, artifact_roles, evidence_roles, read_dispatch, require_lane_inputs, require_review_input,
+    CHECKER, LAST_LOOK, artifact_roles, evidence_roles, read_dispatch, require_lane_inputs, require_review_input,
 )
 from ..delivery.gate import is_checked, obligations_footer, review_obligations
 from ..delivery.ticket import decisions_text
@@ -81,6 +81,9 @@ def describe(opened, brief, fields, metadata, target, body, verified, observatio
     from .gate import matches_baseline
     from .handoff import review_inputs
     inputs = review_inputs(target, Path(opened['delivery_root']))
+    if fields['gate'] == LAST_LOOK:
+        from ._last_look import instructions
+        return body + instructions(opened, brief, metadata, target), inputs
     metadata['evidence_roles'] = evidence_roles(fields, inputs, verified, observations, matches_baseline)
     metadata['artifact_roles'] = artifact_roles(inputs)
     staged = fields['scope'] == 'plan' or fields['scope'].startswith('slice-')

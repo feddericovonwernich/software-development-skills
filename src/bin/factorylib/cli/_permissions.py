@@ -8,9 +8,10 @@ from . import _confirmations, _ledger
 from .. import runtime
 from ..core import Failure
 from ..planning import (
-    narrowed_record, parse_permission_event, permission_answer, permission_state, permissions_view, record_standing,
+    FILE_ISSUES, file_answer, narrowed_record, parse_permission_event, permission_answer, permission_state, permissions_view, record_standing,
     record_write, start_answer, without_ticket_grant,
 )
+from ..delivery.ticket import filing_where
 from .project import project_dir
 
 RECORD = 'standing-permissions.md'
@@ -92,18 +93,39 @@ def _replace(path, text):
 
 # The one answer
 
-def answer(root, slug, action, *, ticket=None, run=None):
-    """Whether the owner allows this action now, read afresh from the ledger and both copies of the record."""
+def issues_at(root):
+    """The GitHub repository that takes the issues of this checkout, or None when its origin names none with issues."""
+    try:
+        host, _ = runtime.origin(root)
+    except Failure:
+        return None
+    try:
+        where = runtime.github_repository(root)
+    except Failure:
+        if host == 'github.com':
+            raise  # An answer that did not come is not the absence of a repository.
+        return None
+    return dict(where, **filing_where(where)) if where['issues'] else None
+
+
+def answer(root, slug, action, *, ticket=None, run=None, checkout=None):
+    """Whether the owner allows this action now, read afresh from the ledger and both copies of the record. checkout: the
+    delivery's own, whose repository takes its issues."""
     root = Path(root)
     events = ledger(root, slug)
     views = [permissions_view(text) for text in ((committed(root, slug), on_disk(root, slug)) if events else
                                                  (None, on_disk(root, slug)))]
     state = permission_state(events)
     found = permission_answer(action, state, *views, ticket=ticket, run=run)
-    if action == 'next-ticket' and ticket and found['answer'] == 'allowed':
-        grant = state['tickets'].get(ticket, dict(grants={}))['grants'].get(action) or {}
+    if found['answer'] != 'allowed' or action != FILE_ISSUES and not (action == 'next-ticket' and ticket):
+        return found
+    grant = state['tickets'].get(ticket, dict(grants={}))['grants'].get(action) or {}
+    project = permission_answer(action, without_ticket_grant(state, ticket, action), *views, ticket=ticket, run=run)
+    if action == FILE_ISSUES:
+        where = issues_at(Path(checkout or root))
+        found = file_answer(found, project, grant.get('repository'), state['project'].get('repository'), where)
+    else:
         seen = _confirmations.source(root, slug, ticket)
-        project = permission_answer(action, without_ticket_grant(state, ticket, action), *views, ticket=ticket, run=run)
         found = start_answer(found, project, grant.get('intake'), seen, _confirmations.answer(root, slug, seen))
         found['intake'] = {key: seen[key] for key in ('id', 'text_sha256')}  # The text this answer is about.
     return found
@@ -128,7 +150,8 @@ def pinned(opened, action):
     if not opened['factory_run']:
         found = permission_answer(action, permission_state([]), None, None)
         return found if found['answer'] == 'owner' else dict(found, reason=STANDALONE, next='Ask the user of this conversation')
-    return answer(opened['planning_root'], project_of(opened), action, ticket=opened['ticket'], run=opened['run'])
+    return answer(opened['planning_root'], project_of(opened), action, ticket=opened['ticket'], run=opened['run'],
+                  checkout=opened.get('worktree'))
 
 
 def project_of(opened):

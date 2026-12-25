@@ -48,7 +48,7 @@ def github_repository(root):
     host, name = origin(root)
     found = api(root, host, f'repos/{name}')
     return dict(host=host, name=found['full_name'], default=found['default_branch'],
-                issues=found.get('has_issues', True))
+                issues=found.get('has_issues', True), public=not found.get('private', False))
 
 
 def default_merge_method(root, where):
@@ -108,20 +108,51 @@ def _issue(item):
     return dict(url=item['html_url'], state=item['state'], body=item.get('body') or '', pull_request='pull_request' in item)
 
 
+def created_issue(raw):
+    """The number in GitHub's answer to a creation. One that cannot be read proves nothing about the issue."""
+    try:
+        return json.loads(raw)['number']
+    except (ValueError, KeyError, TypeError) as exc:
+        raise Failure('invalid_github_response', "Cannot read GitHub's answer to the new issue") from exc
+
+
 def issue_facts(root, where, number):
     """One issue as GitHub has it now. GitHub also answers for a pull request there, and the facts say so."""
     return _issue(api(root, where['host'], f"repos/{where['name']}/issues/{number}"))
 
 
+def _newest(root, where):
+    """The pages of the repository's issues and pull requests, newest first, and None when there may be more to read."""
+    for page in range(1, _PAGES + 1):
+        found = api(root, where['host'], f"repos/{where['name']}/issues?state=all&sort=created&direction=desc&per_page={_PAGE}&page={page}")
+        yield found
+        if len(found) < _PAGE:
+            return
+    yield None
+
+
 def issue_holding(root, where, text):
     """The newest issue whose body holds this text, open or not, or None; and whether the whole list was read. After the
     newest three thousand entries the search stops, and None then says nothing about the older ones."""
-    for page in range(1, _PAGES + 1):
-        found = api(root, where['host'], f"repos/{where['name']}/issues?state=all&sort=created&direction=desc&per_page={_PAGE}&page={page}")
+    for found in _newest(root, where):
+        if found is None:
+            return None, False
         match = next((issue for issue in map(_issue, found) if text in issue['body'] and not issue['pull_request']), None)
-        if match or len(found) < _PAGE:
+        if match:
             return match, True
-    return None, False
+    return None, True
+
+
+def issues_since(root, where, since):
+    """Every issue created since then, open or not, newest first; and whether the list reached back that far."""
+    issues = []
+    for found in _newest(root, where):
+        if found is None:
+            return issues, False
+        issues += [_issue(item) for item in found if item['created_at'] >= since and 'pull_request' not in item]
+        if any(item['created_at'] < since for item in found):
+            break
+    return issues, True
 
 
 def _source(name):

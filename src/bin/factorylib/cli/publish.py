@@ -329,19 +329,34 @@ def _dependency(case, where, ticket):
     other = _case(prior['delivery_record'])
     if other.base != case.base or runtime.origin(other.root) != runtime.origin(case.root):
         return [problem('dependency_elsewhere', 'it was delivered to another repository or base')]
+    pull, held = _merged(case, where, other)
+    if pull is None:
+        return [problem('dependency_unmerged', f'{other.branch} has no pull request merged into {case.base}')]
+    return [problem('dependency_differs', f"what was merged is not what was reviewed: {held[0]['message']}")] if held else []
+
+
+def _merged(case, where, other):
+    """The merged pull request of another ticket's delivery, seen from this checkout, or None; and how its content differs from
+    what was closed. One that does not differ goes before one that does."""
     merged = [pull for pull in runtime.pulls_of(case.root, where, other.branch) if pull['merged'] and pull['base'] == case.base
               and pull['repository'] == pull['head_repository'] == where['name']]
-    if not merged:
-        return [problem('dependency_unmerged', f'{other.branch} has no pull request merged into {case.base}')]
-    reviewed, held = candidate(other.opened), []
+    reviewed, held = merged and candidate(other.opened), []
     for pull in merged:
         runtime.fetch_pull(case.root, pull['number'], pull['head'])
         held, _ = differences(case.root, reviewed, pull['head'], pull['base_sha'],
                               exempt=PlanningExemption(other.opened, pull['head'], pull['base_sha']))
         held = [item for item in held if item['code'] != 'owner_content']  # What the owner merged, they decided.
         if not held:
-            return []
-    return [problem('dependency_differs', f"what was merged is not what was reviewed: {held[0]['message']}")]
+            return pull, []
+    return (merged[-1], held) if merged else (None, [])
+
+
+def delivered_merge(opened, where):
+    """How a closed delivery reached its base: {commit, changed, differences}, with commit None while it is not merged."""
+    case = _case(opened['record'], pushing=True)
+    case.base = case.base or where['default']
+    pull, held = _merged(case, where, case)
+    return dict(commit=pull and pull['merge_commit'], changed=bool(held), differences=[item['message'] for item in held])
 
 
 def register(parser):

@@ -147,8 +147,9 @@ def _settle(role, prerequisite, stale, facts):
                                                                                      prerequisite])
 
 
-def _budget(candidate, facts):
-    """A dispatching action under its reviewer's exhausted or halted budget becomes its escalation.
+def _budget(candidate, facts, role=None):
+    """A dispatching action under its reviewer's exhausted or halted budget becomes its escalation. role: the reviewer, where
+    the step does not say it.
 
     Each review seat has its own budget (ADR-035): the one its latest reviewer was dispatched under. A seat whose
     budget has spent its strategy and whose capability slot no lane can take (a continuing original reviewer takes
@@ -156,7 +157,7 @@ def _budget(candidate, facts):
     """
     if candidate['action'] not in _DISPATCHING:
         return candidate
-    role = _role(candidate, facts)
+    role = role or _role(candidate, facts)
     budget = (facts.get('budgets') or {}).get(role) or {}
     retry, prerequisite = budget.get('retry'), budget.get('prerequisite')
     if not retry:
@@ -216,6 +217,70 @@ def _outdated(facts):
                  ['round', 'create', facts['record'], facts['gate'], str(facts['number'] + 1), '--scope', facts['scope']])
 
 
+def _stopped(facts, budgets):
+    """The step of a review that no lane can work on: an unknown effect holds it, or a budget with an ambiguous attempt."""
+    if facts.get('effects_unknown'):
+        return _next('hold', 'coordinator', 'An unknown external effect holds every review launch: reconcile it. '
+                     'The ticket may stop meanwhile.', ['hold', 'inspect', facts['record']], can_block=True)
+    unknown = [budget for _, budget in sorted(budgets.items()) if budget['retry'] and budget['retry']['unknown']]
+    if not unknown:
+        return None
+    prerequisite = unknown[0]['prerequisite']
+    return _next('reconcile', 'coordinator', f'The review prerequisite {prerequisite} has an ambiguous attempt.',
+                 ['retry', 'inspect', facts['record'], prerequisite])
+
+
+def _pending(role, seat, link):
+    """The step of a lane that is prepared, at work or done, and not accepted yet."""
+    result = 'ruling' if role == CHECKER else 'verdict'
+    if seat['state'] == 'prepared':
+        return _next('launch', 'coordinator', f'Launch the prepared {role} dispatch.', ['dispatch', 'inspect', seat['dispatch']])
+    if seat['state'] == 'submitted':
+        return _next('accept', 'coordinator', f'Verify and accept the submitted {role} {result}.',
+                     ['handoff', 'accept', link, seat['assignment'], str(seat['attempt'])])
+    return _next('await', 'reviewer', f'Wait for the {role} {result}.')
+
+
+def _checker_step(link, budgets, reason):
+    return _next('prepare', 'coordinator', reason,
+                 ['dispatch', 'prepare', link, CHECKER, '--prerequisite', budgets.get(CHECKER, {}).get('prerequisite') or 'PREREQUISITE',
+                  '--assignment', 'ASSIGNMENT', '--attempt', 'ATTEMPT', '--body', 'BODY'])
+
+
+def look_status(facts):
+    """The status of the last look at what the reviews left open, once every gate is approved, or None where nothing waits
+    for it (ADR-052). It is no review: only what stops closure is asked here.
+
+    facts: as review_status reads them, with current, whether round looks at the product and the items as they are now;
+    asked, the ids of its items whose answer the owner owes before closure; fix, those the owner wants fixed now.
+    """
+    record, link, budgets = facts['record'], facts['round'], facts['budgets']
+    state = (facts['seats'].get(CHECKER) or {}).get('state', 'absent')
+    step, ruled = _stopped(facts, budgets), False
+    if step is None and not facts['current']:
+        step = _next('open_round', 'coordinator', 'Every gate is approved, and the reviews left items open: open the last look at them.',
+                     ['leftover', 'look', record])
+    elif step is None and state in ('absent', 'settled'):
+        step = _checker_step(link, budgets, 'Prepare the checker of the last look.')
+    elif step is None and state != 'accepted':
+        step = _pending(CHECKER, facts['seats'][CHECKER], link)
+    elif step is None and facts['fix']:
+        step, ruled = _next('correct', 'coordinator', f"The owner wants {', '.join(facts['fix'])} fixed now: open a round on the "
+                            'decision that owns the work, and renew its gates. A new last look follows.'), True
+    elif step is None and facts['asked']:
+        step, ruled = _next('ask', 'owner', f"{', '.join(facts['asked'])} is serious on the finished product: the owner says whether it is "
+                            'fixed now, becomes an issue or goes to a place of their own. Ask, or block with the question.',
+                            ['review', 'answer-request', record, '--leftover', facts['asked'][0], '--goes', 'fix|issue|PLACE|URL'],
+                            can_block=True), True
+    if step is None:
+        return None
+    step = _budget(step, facts, CHECKER)
+    if step['action'] == 'exhausted':
+        step['reason'] += (' Or the owner lets the ticket close without the last look, item by item (review answer-request '
+                           '--without-last-look).')
+    return dict(facts, rejected=[], rejection=dict(ruled=True) if ruled else None, next=step)
+
+
 def review_status(facts):
     """The review status of one gate decision whose latest round is not approved, and its next action.
 
@@ -230,15 +295,10 @@ def review_status(facts):
     """
     record, link = facts['record'], facts['round']
     budgets = facts.get('budgets') or {}
-    unknown = [budget for _, budget in sorted(budgets.items()) if budget['retry'] and budget['retry']['unknown']]
+    stopped = _stopped(facts, budgets)
     pending = [role for role, seat in sorted(facts['seats'].items()) if seat.get('state') in ('prepared', 'active', 'submitted')]
-    if facts.get('effects_unknown'):
-        step = _next('hold', 'coordinator', 'An unknown external effect holds every review launch: reconcile it. '
-                     'The ticket may stop meanwhile.', ['hold', 'inspect', record], can_block=True)
-    elif unknown:
-        prerequisite = unknown[0]['prerequisite']
-        step = _next('reconcile', 'coordinator', f'The review prerequisite {prerequisite} has an ambiguous attempt.',
-                     ['retry', 'inspect', record, prerequisite])
+    if stopped:
+        step = stopped
     elif facts.get('rejection') or _rejected(facts):
         # ADR-017: the route of the current rejection; without its facts, an untriaged one.
         step = facts.get('rejection') or rejection_route(None, dict(record=record, round=link, roles=_rejected(facts),
@@ -274,22 +334,9 @@ def review_status(facts):
                       budgets.get(roles[0], {}).get('prerequisite') or 'PREREQUISITE',
                       '--assignment', 'ASSIGNMENT', '--attempt', 'ATTEMPT', '--body', 'BODY'])
     elif pending:
-        seats = facts['seats']
-        role = pending[0]
-        state = seats[role]['state']
-        if state == 'prepared':
-            step = _next('launch', 'coordinator', f'Launch the prepared {role} dispatch.',
-                         ['dispatch', 'inspect', seats[role]['dispatch']])
-        elif state == 'submitted':
-            step = _next('accept', 'coordinator', f"Verify and accept the submitted {role} {'ruling' if role == CHECKER else 'verdict'}.",
-                         ['handoff', 'accept', link, seats[role]['assignment'], str(seats[role]['attempt'])])
-        else:
-            step = _next('await', 'reviewer', f"Wait for the {role} {'ruling' if role == CHECKER else 'verdict'}.")
+        step = _pending(pending[0], facts['seats'][pending[0]], link)
     elif (facts.get('answer') or {}).get('answer') == 'check':
-        step = _next('prepare', 'coordinator', 'Both verdicts are in: prepare the checker on this round.',
-                     ['dispatch', 'prepare', link, CHECKER, '--prerequisite',
-                      budgets.get(CHECKER, {}).get('prerequisite') or 'PREREQUISITE',
-                      '--assignment', 'ASSIGNMENT', '--attempt', 'ATTEMPT', '--body', 'BODY'])
+        step = _checker_step(link, budgets, 'Both verdicts are in: prepare the checker on this round.')
     else:
         failure = facts['approval'].get('failure') or {}
         step = _next('reconcile', 'coordinator', f"The round is not approved: {failure.get('message', 'unknown')}",

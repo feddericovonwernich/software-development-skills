@@ -7,9 +7,10 @@ import secrets
 from . import _approval, _checked, _durable, _ledger, _runtime
 from .._layout import layout
 from ..core import Failure, component, result
+from ..delivery.assignment import LAST_LOOK
 from ..delivery.gate import (
     ANSWER_FIELD, APPROVE_ANSWER, check_answer_fresh, check_answer_request, check_decided_answer, check_owner_answer,
-    decided_item, item_subject, owner_answer, parse_answer_request, parse_owner_answer, rounds_subject,
+    decided_item, item_subject, look_waiver, owner_answer, parse_answer_request, parse_owner_answer, rounds_subject,
 )
 from ..delivery.ticket import in_force, read_brief
 from .artifact import _read_body
@@ -54,7 +55,11 @@ def _form(data, key):
         + row('Your answer', f"{data['rounds']} more review round(s) for this decision"),
         'item': lambda: row('Item', f"{data['item']}, {data['title']}") + row('Question', data['question']) + row('Your answer', data['answer']),
         'leftover': lambda: row('Item', f"{data['item']} [{data['state']}], {data['title']}") + row('What was found', data['question'])
-        + row('Where it goes', data['goes']),
+        + row('Where it goes', data['goes']) + ''.join(row('What was merged differs from what was closed', line) for line in data.get('differences', ()))
+        + (row(f"The issue, in {data.get('repository') or 'a Tech Debt ticket'}", data['text'][0]) if data.get('text') else '')
+        + ''.join(f'<p>{escape(line)}</p>' for line in data.get('text', ('', ''))[1].splitlines() if line.strip()),
+        'look': lambda: row('The checker of the last look has no attempt left', 'you can renew it instead')
+        + row('Your answer', 'close this ticket without it, and give each open item its end one by one'),
     }[data['kind']]()
     return (f"<form><p>Review request {key}</p><p>{data['ticket']} / {data['gate']}/{data['scope']}, run {data['run']}</p>{about}"
             '<p>This approves no review: the next ruling judges the work against it.</p>'
@@ -78,6 +83,8 @@ def _subject(opened, brief, args):
     if getattr(args, 'leftover', None):
         from .leftover import owner_subject
         return owner_subject(opened, brief, args.leftover, args.goes)
+    if args.without_last_look:
+        return _without_look(opened, brief)
     link = str(Path(args.round_file or '').absolute())
     if link not in brief['rounds']:
         raise Failure('invalid_answer', "Name the decision's round file")
@@ -94,11 +101,18 @@ def _rounds(opened, brief, decision, link, rounds):
                           rows[-1]['round'] if rows else None, link, rounds)
 
 
+def _without_look(opened, brief):
+    from . import _last_look
+    return look_waiver(_last_look.status(opened, brief, False)), (LAST_LOOK, _last_look.SCOPE)
+
+
 def _again(opened, brief, data):
     """The same request made of the current state."""
     if data['kind'] == 'leftover':
         from .leftover import owner_subject
         return owner_subject(opened, brief, data['item'], data['goes'])
+    if data['kind'] == 'look':
+        return _without_look(opened, brief)
     decision = data['gate'], data['scope']
     subject = (_rounds(opened, brief, decision, data['round'], data['rounds']) if data['kind'] == 'rounds' else
                item_subject(_checked.latest_answer(opened, brief, *decision), data['round'], data['item'], data['answer']))
@@ -120,8 +134,9 @@ def _brief(opened):
 
 def request(args):
     if (args.item is None) != (args.answer is None) or (args.leftover is None) != (args.goes is None) or (
-            sum(value is not None for value in (args.rounds, args.item, args.leftover)) != 1):
-        raise Failure('usage', 'Ask for --rounds N, for --item ID with --answer FILE, or for --leftover ID with --goes WHERE')
+            sum(value is not None for value in (args.rounds, args.item, args.leftover, args.without_last_look or None)) != 1):
+        raise Failure('usage', 'Ask for --rounds N, for --item ID with --answer FILE, for --leftover ID with --goes WHERE, or for '
+                               '--without-last-look')
     with _ownership(args.root) as (owner, _, _):
         opened = _scheduled(args, owner)
         root = Path(opened['delivery_root'])
@@ -199,7 +214,9 @@ def register(actions):
     action.add_argument('--item', metavar='ID', help='an OWNER item of the last ruling')
     action.add_argument('--answer', type=Path, metavar='FILE', help="the owner's answer to that item, in their words")
     action.add_argument('--leftover', metavar='ID', help='an open item whose place the owner decides')
-    action.add_argument('--goes', metavar='WHERE', help="'issue', or the place where the owner keeps it")
+    action.add_argument('--goes', metavar='WHERE', help="'issue', the place where the owner keeps it, and after a last look also 'fix' (now) "
+                                                        'or the URL of the issue that covers it')
+    action.add_argument('--without-last-look', action='store_true', help='let the ticket close without it, once its checker has no attempt left')
     action.set_defaults(handler=request)
     action = actions.add_parser('answer-apply', help="record the owner's answer to a request")
     action.add_argument('record', type=Path)

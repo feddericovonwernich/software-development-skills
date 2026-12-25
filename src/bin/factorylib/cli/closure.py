@@ -13,11 +13,12 @@ from ..core import component, result
 from ..delivery.gate import read_round
 from ..delivery.ticket import (
     approved_matrix, check_closure_checks, check_renewal_flags, check_slice_proofs, closure_failure,
-    closure_manifest, closure_requirements, closure_route_mode, effects_unknown, final_decisions,
+    closure_manifest, closure_requirements, effects_unknown, final_decisions,
     parse_closure_manifest, read_brief, require_baseline_classification, require_closure_report, require_narrative,
     required_checks, reuses_report, verified_rounds,
 )
-from .gate import matches_baseline, renewed, verify
+from . import _last_look as last_look
+from .gate import final_approvals, matches_baseline, renewed, verify
 from .hold import holds_at
 from .leftover import require_closable
 from .review import check_round
@@ -153,7 +154,8 @@ def _validate(data, opened, brief, current=None, reports=None):
                          matches_baseline=lambda digest: matches_baseline(current[final], digest, baseline))
     if data['staged']:
         check_slice_proofs(data, current, baseline)
-    require_closable(opened, brief, reports)
+    if require_closable(opened, brief, current, reports) != data.get('last_look'):
+        fail('Closure must bind the last look that counts now')
     correction = current[final]['light_correction']
     if correction and 'decisions' not in correction['event']:
         if (not renewed(correction['original'], current[final], correction['event'], checks)
@@ -230,20 +232,16 @@ def _retain(delivery, digest, raw):
 def _prepare(args, opened, brief, reports):
     if not brief.get('routes'):
         fail('Record the delivery route before closure')
-    route = brief['routes'][-1]
-    mode = closure_route_mode(route)
-    final, last = final_decisions(mode, route['staged'], route['docs_required'])
-    for link in reversed(brief['rounds']):
-        fields, _ = read_round(Path(link))
-        if (fields.get('gate'), fields.get('scope')) == last:
-            current = verify(opened, mode, route['mode'], last, link, fields.get('binding'), reports=reports)
-            break
-    else:
+    approved = final_approvals(opened, brief, reports=reports)
+    if approved is None:
         fail('Missing final decision')
-
-    data = closure_manifest(opened['record'], opened['ticket'], route, brief['renewals'], current, args.passed,
+    current = approved['current']
+    data = closure_manifest(opened['record'], opened['ticket'], brief['routes'][-1], brief['renewals'], current, args.passed,
                             args.baseline, _head(Path(opened['worktree'])))
-    decisions = _decisions(opened, brief, link, current, final, last, data['revision'])
+    look = last_look.counting(opened, brief, last_look.checked_rows(opened, brief, reports), current)
+    if look:
+        data['last_look'] = last_look.binding(look)
+    decisions = _decisions(opened, brief, approved['link'], current, approved['final'], approved['last'], data['revision'])
     if decisions:
         data['decisions'] = decisions
     _validate(data, opened, brief, current, reports)

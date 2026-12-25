@@ -13,7 +13,7 @@ from . import _checked
 from .._records import publish
 from ..core import Failure, resource
 from ..delivery.assignment import (
-    ANSWERS, CARRIED_GAPS, CHANGES, CHECKER, CLAIMS, GAP_REASONS, OPEN_ITEMS, UNTESTABLE, short_ref,
+    ANSWERS, CARRIED_GAPS, CHANGES, CHECKER, CLAIMS, GAP_REASONS, LAST_LOOK, OPEN_ITEMS, UNTESTABLE, short_ref,
 )
 from ..delivery.gate import blocking
 
@@ -30,6 +30,7 @@ _CHECK = '''Check every claim against the files yourself. Reviewers can be wrong
 
 Merge the same or closely related problems into one item, and name every place it occurs, so that the author can fix the whole class at once.'''
 _LATER_ROUND = '''This is a later round. For each BLOCK and GAP item, check whether the current version resolves it (changes.diff shows what changed). Add a new item only if a change caused it, or if it is serious and you can show it by the rule above. Settled items (LATER, WRONG, UNPROVEN, CLOSED) stay settled unless there is new evidence, or a change undid what settled them.'''
+_READ = '''Read review_sources in the JSON text from factory_assignment_context, and call factory_review_source with each ID, such as {"source":"S1"}. Read every file in full; nothing can be run.'''
 
 
 def shipped_text(name):
@@ -39,7 +40,7 @@ def shipped_text(name):
 def _submit(prefix):
     return f'''## Submit your ruling
 
-Read review_sources in the JSON text from factory_assignment_context, and call factory_review_source with each ID, such as {{"source":"S1"}}. Read every file in full; nothing can be run.
+{_READ}
 
 {CLAIMS} lists what you owe a state. Then call factory_submit_ruling once, with body (a short summary) and items. Each item has:
 - id: a new item is {prefix}1, {prefix}2 and so on; an item of the list keeps its id;
@@ -51,6 +52,17 @@ Read review_sources in the JSON text from factory_assignment_context, and call f
 - untestable: true only for a gap whose fix begins "No test can show this:";
 - for a BLOCK, GAP, LATER or UNPROVEN, when you can say it: rule, steps, expected, actual, impact. The issue of an item that stays open is written from these.
 Include every item of the list with its current state. Keep each text short. The factory refuses a ruling that leaves a claim out.'''
+
+
+_SUBMIT_LOOK = f'''## Submit your ruling
+
+{_READ}
+
+{CLAIMS} lists the items. Then call factory_submit_ruling once, with body (a short summary), items and issues.
+
+Each item of the list is one entry of items, under its own id, with state, title, why, places, fix, data_risk and serious. from is [], and untestable is true only for a gap whose fix begins "{UNTESTABLE}".
+
+Each entry of issues has title, items (the ids it is about), what, steps, expected, actual, impact and done_when. A gap or an unproven claim has no steps, expected or actual unless they help: leave them out. Every item that stays is in exactly one issue, and no closed one is in any. When nothing stays, issues is [].'''
 
 
 def _lines(rows, empty='- none'):
@@ -213,3 +225,35 @@ def instructions(opened, brief, fields, metadata, target):
             f"decision. You did not write the version or the reviews, and you owe nothing to either side.\n\n"
             f"## What blocks\n\n{shipped_text(f'carry-{kind}')}\n\n{_CHECK}\n\n## States\n\n{shipped_text('sort')}{later}\n\n"
             f"{_submit(owes['prefix'])}")
+
+
+def _left_open(items):
+    def row(entry):
+        found = _lines([_finding(item) for item in entry['findings']], '- none kept')
+        return (f"## {entry['item']['id']}, left by the {entry['gate']} review of {entry['scope']}\n\n{_item(entry['item'])}\n\n"
+                f'What the reviewers wrote:\n\n{found}')
+    return '# What the reviews left open\n\n' + '\n\n'.join(row(entry) for entry in items) + '\n'
+
+
+def look_text(root, metadata, target, approvals, rows, items):
+    """The text the checker of a last look works by. approvals: the current decisions of the finished product; rows: the
+    history of its reviews; items: the open ones, each with its findings."""
+    metadata['owes'] = dict(gate=LAST_LOOK, items=[
+        {key: entry['item'][key] for key in ('id', 'state', 'from', 'data_risk')} for entry in items])
+    sources = {CLAIMS: _keep(root, target, CLAIMS, _left_open(items), 'The open items, with their findings')}
+    rulings = {ruling['sha256']: ruling for row in rows for ruling in row['rulings']}
+    for entry in items:
+        kept = rulings[entry['ruling']]
+        sources.setdefault(kept['sha256'], _original(root, kept['outcome'], kept['sha256'],
+                                                     f"Ruling of {entry['gate']}/{entry['scope']} that left {entry['item']['id']}"))
+        for finding in entry['findings']:
+            verdict = finding['verdict']
+            sources.setdefault(verdict['sha256'], _original(root, verdict['outcome'], verdict['sha256'],
+                                                            f"Verdict of {verdict['role']}, round {verdict['number']}"))
+    # The round binds what the final review read. A gap is closed by a test, and the documents belong to the product too.
+    for (gate, scope), approval in approvals.items():
+        if gate == 'documentation' or gate == 'tests' and scope != 'plan':
+            for item in approval['inspection']['inputs']['artifact']:
+                sources.setdefault(item['path'], dict(path=item['path'], sha256=item['sha256'], purpose=f'Approved {gate} of {scope}'))
+    metadata['lane_inputs'] = list(sources.values())
+    return f"\n\n{shipped_text('last-look')}\n\n{_SUBMIT_LOOK}\n"

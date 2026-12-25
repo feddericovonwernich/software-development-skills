@@ -64,12 +64,13 @@ def parse_archive_manifest(raw):
 
 
 def parse_leftover_end(raw, sequence):
-    """One event of a delivery's ledger of leftovers (`leftovers/event-NNNNNN.json`): where one item of a ruling went."""
+    """One event of a delivery's ledger of leftovers (`leftovers/event-NNNNNN.json`): where one item of a ruling
+    went, or that a request to file it left and what is known of it."""
     try:
         event = json.loads(raw)
     except (UnicodeError, ValueError) as exc:
         raise Failure('invalid_leftovers', 'Malformed end of a leftover') from exc
-    if (not isinstance(event, dict) or event.get('sequence') != sequence or event.get('kind') not in ('issue', 'ticket', 'owner')
+    if (not isinstance(event, dict) or event.get('sequence') != sequence or event.get('kind') not in ('issue', 'ticket', 'owner', 'request', 'unfiled')
             or any(not isinstance(event.get(name), str) or not event[name] for name in ('ruling', 'item', 'at'))):
         raise Failure('invalid_leftovers', 'Malformed end of a leftover')
     return event

@@ -5,6 +5,7 @@ import subprocess
 
 from ..core import Failure
 from ._git import git
+from ._github import created_issue
 
 
 def _change(root, *args, timeout=300, env=None):
@@ -63,15 +64,23 @@ def edit_pull_request(root, where, number, body):
             '-f', f'body={body}')
 
 
-def merge_pull_request(root, where, number, commit, method):
-    """Ask GitHub to merge this commit now. It neither waits, queues nor overrides a rule; GitHub refuses another head.
-
-    Only GitHub's own answer that it will not is a `request_refused`. A lost connection or a server error proves nothing.
-    """
+def _ask(root, where, method, path, *fields):
+    """One request that may not be repeated blindly. Only GitHub's own answer that it will not do it is a `request_refused`. A
+    lost connection or a server error proves nothing."""
     try:
-        _change(root, 'gh', 'api', '--hostname', where['host'], '--method', 'PUT', f"repos/{where['name']}/pulls/{number}/merge",
-                '-f', f'sha={commit}', '-f', f'merge_method={method}')
+        return _change(root, 'gh', 'api', '--hostname', where['host'], '--method', method, f"repos/{where['name']}/{path}",
+                       *(part for field in fields for part in ('-f', field)))
     except Failure as exc:
         if re.search(r'\(HTTP 4(?!08|29)\d\d\)', str(exc)):
             raise Failure('request_refused', str(exc)) from exc
         raise
+
+
+def merge_pull_request(root, where, number, commit, method):
+    """Ask GitHub to merge this commit now. It neither waits, queues nor overrides a rule; GitHub refuses another head."""
+    _ask(root, where, 'PUT', f'pulls/{number}/merge', f'sha={commit}', f'merge_method={method}')
+
+
+def create_issue(root, where, title, body):
+    """The number of the issue GitHub made of this text."""
+    return created_issue(_ask(root, where, 'POST', 'issues', f'title={title}', f'body={body}'))

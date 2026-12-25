@@ -289,14 +289,19 @@ def _closed_downstream(said, decided):
     return any(state in ('CLOSED', 'WRONG') for state in last.values())
 
 
-def open_items(history):
-    """Every item of the ticket that is still open, with the ruling that left it, in order of first statement."""
+def open_items(history, look=None):
+    """Every item of the ticket that is still open, with the ruling that left it, in order of first statement. look: the
+    accepted last look that counts now, or None: it is each item's latest statement (ADR-052)."""
     found = []
     for said in statements(history).values():
         decided = _decides(said)
         if decided['item']['state'] in OPEN_STATES and not _closed_downstream(said, decided):
             found.append(decided)
-    return found
+    if look is None:
+        return found
+    said = {item['id']: dict(item=item, ruling=look['sha256'], look=look['round']) for item in look['items']}
+    found = [dict(entry, **said.get(entry['item']['id'], {})) for entry in found]
+    return [entry for entry in found if entry['item']['state'] in OPEN_STATES]
 
 
 def unruled_findings(history, gate=None, scope=None):

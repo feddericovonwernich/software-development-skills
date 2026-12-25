@@ -76,16 +76,39 @@ query = dict(item.split('=', 1) for item in query.split('&') if item)
 parts = path.split('/')
 assert parts[0] == 'repos' and '/'.join(parts[1:3]).lower() == {name!r}, path
 parts = parts[3:]
+def issue(one):
+    return dict(number=one['number'], html_url='https://github.com/{name}/issues/%d' % one['number'], state=one.get('state', 'open'),
+                body=one['body'], created_at=one.get('created_at', '2100-01-01T00:00:00Z'),
+                **(dict(pull_request=dict()) if one.get('pull') else dict()))
+
 if parts == ['issues'] and method == 'GET':
     assert query['state'] == 'all' and query['direction'] == 'desc', query
     size, page = int(query['per_page']), int(query['page'])
-    listed = list(reversed(state.get('issues', [])))[size * (page - 1):size * page]
-    answer([dict(number=one['number'], html_url='https://github.com/{name}/issues/%d' % one['number'], body=one['body'],
-                 state=one.get('state', 'open'), **(dict(pull_request=dict()) if one.get('pull') else dict())) for one in listed])
+    if state.get('busy'):
+        # More was created since than anybody can list.
+        answer([issue(dict(number=9000, body='Another', pull=True))] * size)
+    if state.get('late'):
+        # The list does not show the newest issue yet.
+        state['late'] -= 1
+        save()
+        answer([issue(one) for one in list(reversed(state.get('issues', [])))[1:]])
+    answer([issue(one) for one in list(reversed(state.get('issues', [])))[size * (page - 1):size * page]])
+if parts == ['issues'] and method == 'POST':
+    how = state.pop('creating', None)
+    if how == 'refused':
+        save()
+        refuse('gh: Validation Failed (HTTP 422)')
+    if how != 'dropped':
+        body = fields['body'].replace(state.pop('without', chr(0)), '')  # An issue that does not hold all that was sent.
+        state.setdefault('issues', []).append(dict(number=len(state.get('issues', [])) + 1, title=fields['title'], body=body))
+    save()
+    if how in ('lost', 'dropped'):
+        refuse('gh: Bad gateway (HTTP 502)')
+    answer(issue(state['issues'][-1]))
 if query.get('page', '1') != '1':
     answer([] if parts[-1] not in ('runs', 'check-runs', 'status') else dict(workflow_runs=[], check_runs=[], statuses=[]))
 if not parts:
-    answer(dict(full_name={name!r}, default_branch='main'))
+    answer(dict(full_name={name!r}, default_branch='main', private=state.get('private', False), has_issues=state.get('has_issues', True)))
 if parts == ['pulls'] and method == 'POST':
     state['pulls'].append(dict(number=len(state['pulls']) + 1, state='open', branch=fields['head'], base=fields['base'],
                                title=fields['title'], body=fields['body']))
@@ -94,10 +117,6 @@ if parts == ['pulls'] and method == 'POST':
 if parts == ['pulls']:
     branch = query['head'].partition(':')[2]
     answer([shown(pull) for pull in state['pulls'] if pull['branch'] == branch])
-def issue(one):
-    return dict(number=one['number'], html_url='https://github.com/{name}/issues/%d' % one['number'], state=one.get('state', 'open'),
-                body=one['body'], **(dict(pull_request=dict()) if one.get('pull') else dict()))
-
 if parts[0] == 'issues' and method == 'GET':
     answer(issue(next(one for one in state['issues'] if one['number'] == int(parts[1]))))
 if parts[0] == 'pulls':

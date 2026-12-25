@@ -3,14 +3,19 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sys
 from unittest.mock import patch
 
+from support.cli import FACTORY
 from support.continuity import bind
 from support.execution import authority
 from support.handoff import digest, metadata
 from support import ROOT, transcripts
 from support.publishing import PublishingFixture
 from verification import processes
+
+sys.path.insert(0, str(FACTORY.parent))
+from factorylib.cli import _lanes
 
 FIXER_CHECK = (ROOT / 'resources/skills/software-development/sdlc-orchestrator/references/checked-review/fixer-check.md').read_text().strip()
 QUOTED = 'tests/test_summary.py:1 says "assert summary([]) == 0".'
@@ -259,12 +264,21 @@ class CheckedFixture(PublishingFixture):
             return listed or ([] if verdict == 'APPROVED' else [finding()])
         return (self.verdict(path, 'contextual-a', a, found(a, found_a)), self.verdict(path, 'fresh-b', b, found(b, found_b)))
 
-    def rule(self, path, items=(), *, prepared=None, accept=True, **expected):
+    def rule(self, path, items=(), *, prepared=None, accept=True, issues=None, **expected):
         prepared = prepared or self.prepare_lane(path, 'checker')
-        source = self.reviews.root / 'items.json'
+        source, written = self.reviews.root / 'items.json', self.reviews.root / 'issues.json'
         source.write_text(json.dumps(list(items)))
-        self.call('artifact', 'ruling', prepared['dispatch'], '--items', source, '--body', self.reviews.root / 'body.md', **expected)
+        written.write_text(json.dumps(issues))
+        self.call('artifact', 'ruling', prepared['dispatch'], '--items', source,
+                  *(['--issues', written] if issues is not None else []), '--body', self.reviews.root / 'body.md', **expected)
         return prepared if expected or not accept else self.accepted(prepared)
+
+    def closes_item_by_item(self):
+        """The delivery is one from before the last look: its brief pins no rule for its leftovers."""
+        path = self.reviews.delivery / 'ticket-run.md'
+        fields, body = metadata(path), path.read_text().rpartition('\n---\n')[2]
+        del fields['last_look']
+        path.write_text(f'---\n{json.dumps(fields)}\n---\n{body}')
 
     def ask_owner(self, *question, **expected):
         """The form the coordinator shows the owner for a checked decision."""
@@ -287,6 +301,23 @@ class CheckedFixture(PublishingFixture):
         """The lane's attempt ends without a result: its dispatch is settled and its stall recorded."""
         self.call('dispatch', 'settle', prepared['dispatch'], '--authorized', '--never-launched', '--reason', 'The session ended')
         self.record_lane(prepared, 'stalled', **expected)
+
+    def exhaust_checker(self, path):
+        """Every attempt of a round's checker ends without a result, until only the owner can renew its budget."""
+        for _ in range(2):
+            self.stalled(self.prepare_lane(path, 'checker'))
+        name = f'checker-{Path(path).parent.parent.name}-{Path(path).parent.name}'
+        slot = dict(path=path, role='checker', assignment=f'{name}-3', attempt=3)
+        self.record_lane(slot, 'strategy', '--reason', 'Another way', '--expected', 'A ruling')
+        self.stalled(self.prepare_lane(path, 'checker'))
+        # The checker already runs on the model an upgrade leads to, so its last attempt keeps it (ADR-034).
+        model = _lanes.lane('reviewChecker')['model']
+        self.record_lane(dict(slot, assignment=f'{name}-4', attempt=4), 'retained', '--seat', 'reviewChecker', '--prior-model', model,
+                         '--model', model, '--reason', 'Two stalls', '--expected', 'A ruling', '--authorizer', 'factory-policy',
+                         '--policy', 'one retention')
+        last = self.prepare_lane(path, 'checker')
+        self.call('dispatch', 'settle', last['dispatch'], '--authorized', '--never-launched', '--reason', 'The session ended')
+        self.record_lane(last, 'stalled', '--actual-model', model)
 
     def record_lane(self, prepared, disposition, *options, **expected):
         fields = metadata(prepared['path'])

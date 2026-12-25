@@ -5,8 +5,8 @@ identity in the records. It is at most 32 characters of [a-z0-9_-] and starts wi
 - the coordinator: `<key>-factory`, for its project key; it is also the writer of the project's ticket dispatches;
 - a ticket owner: `<ticket>-owner-<attempt>`;
 - a worker: `<ticket>-<decision>-<lane>-<n>`. The decision is the gate and scope (`arch`, `plan` for the tests plan,
-  `tests-s01`, `code-s01`, `code-all`, `docs`, `final`); the lane is `author`, `fixer`, `verifier`, `a`, `b`,
-  `review` or `check`; n counts the lane's sessions in that decision. A contextual Reviewer A that continues keeps its name.
+  `tests-s01`, `code-s01`, `code-all`, `docs`, `final`, `last` for the last look); the lane is `author`, `fixer`,
+  `verifier`, `a`, `b`, `review` or `check`; n counts the lane's sessions in that decision. A contextual Reviewer A that continues keeps its name.
 A name longer than 32 characters shortens the project key in its ticket part; one that cannot fit even so is refused.
 A standalone delivery's ticket ID need not be a planning ID: it is lowercased and shortened from its end instead.
 Every new name skips one the delivery's records already hold, so it never takes an earlier session's identity.
@@ -15,10 +15,11 @@ import re
 
 from ....core import Failure
 from ....planning import planning_id
+from .vocabulary import LAST_LOOK
 
 LIMIT = 32
 TICKET = re.compile(planning_id())
-GATE_WORDS = {'architecture': 'arch', 'documentation': 'docs'}
+GATE_WORDS = {'architecture': 'arch', 'documentation': 'docs', LAST_LOOK: 'last'}
 LANE_WORDS = {'author': 'author', 'fixer': 'fixer', 'verifier': 'verifier', 'contextual-a': 'a', 'fresh-b': 'b',
               'independent': 'review', 'checker': 'check'}
 COORDINATOR_SUFFIX = '-factory'
