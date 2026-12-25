@@ -54,12 +54,13 @@ class DelegatedAnswersTest(unittest.TestCase):
         self.answer('item', ruling=RULING, item='T2', approval=dict(call='c'))  # The owner's own.
         self.answer('look', approval=dict(call='c'))
         self.event(self.delivery / 'owner-answers', kind='item', ruling=RULING, item='T1', decision=1)
+        self.answer('item', ruling=RULING, item='T1', decision=2, approval=dict(delegate=dict(delegation=1)))  # By a delegate's `decide`.
         self.note(self.delivery / 'retries/counts/record-000001.md', dict(disposition='stalled'))
         self.note(self.delivery / 'retries/counts/record-000002.md', dict(disposition='reset', approval=BY))
         self.event(self.ledger('permissions'), kind='grant', approval=BY, tickets=['DEM-T-001'], permissions=['decide'])
         self.event(self.ledger('permissions'), kind='withdrawal', tickets=[], permissions=['decide'])
         self.event(self.ledger('intakes'), kind='confirmation', approvals=[BY, BY])
-        self.assertEqual(self.judged(), ['answer 1', 'answer 2', 'answer 3', 'reset counts', 'permission 1', 'intake confirmation 1',
+        self.assertEqual(self.judged(), ['answer 1', 'answer 2', 'answer 3', 'answer 7', 'reset counts', 'permission 1', 'intake confirmation 1',
                                          'intake confirmation 1'])
 
     def test_an_answer_that_no_delegation_covers_is_refused(self):
@@ -70,6 +71,7 @@ class DelegatedAnswersTest(unittest.TestCase):
                 (self.delivery / 'owner-answers', dict(kind='item', ruling=RULING, item='T2', approval=BY)),
                 (self.delivery / 'owner-answers', dict(kind='item', ruling=RULING, item='T1', approval=dict(delegate=dict(name='Alex', delegation=1)))),
                 (self.delivery / 'owner-answers', dict(kind='item', ruling=RULING, item='T1', approval=dict(delegate=dict(name='Robin', delegation=2)))),
+                (self.delivery / 'owner-answers', dict(kind='item', ruling=RULING, item='T1', approval=dict(delegate=dict(delegation=1)))),
                 (self.ledger('permissions'), dict(grants, tickets=[], permissions=['push']))):
             with self.subTest(fields=fields):
                 self.event(folder, **fields)
