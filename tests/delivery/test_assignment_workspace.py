@@ -43,17 +43,26 @@ class WorkspaceCheckTest(unittest.TestCase):
         codes = [p['code'] for p in model.preflight_violations(None, 'main', False, ['x'])]
         self.assertEqual(codes, ['base_not_ancestor', 'detached_head', 'outside_scope'])
         self.assertEqual([p['code'] for p in model.preflight_violations('main', 'main', True, [])], ['base_branch'])
+        # Without a base, only the HEAD is judged; the coordinator identifies the base.
+        self.assertEqual([p['code'] for p in model.preflight_violations(None, None, None, [])], ['detached_head'])
         self.assertEqual(len(model.preflight_judgment(None, [])), 3)
 
     def test_planning_needs_a_merged_pr_or_evidence(self):
-        problems, judgment = model.planning_violations(False, None, None)
-        self.assertEqual([p['code'] for p in problems], ['planning_pr_proof_missing'])
-        problems, _ = model.planning_violations(True, {'state': 'OPEN'}, None)
-        self.assertEqual([p['code'] for p in problems], ['planning_content_mismatch', 'planning_pr_not_merged'])
-        self.assertEqual(model.planning_violations(False, {'state': 'MERGED', 'mergedAt': 't'}, None)[0], [])
-        self.assertEqual(model.planning_violations(False, None, 'proof.md')[0], [])
+        merged = {'state': 'MERGED', 'mergedAt': 't'}
+        for mismatch, pr, evidence, codes, judged in (
+                (False, None, None, ['planning_pr_proof_missing'], []),
+                (True, merged, None, ['planning_content_mismatch'], ['Confirm the PR']),
+                (False, {**merged, 'state': 'OPEN'}, None, ['planning_pr_not_merged'], ['Confirm the PR']),
+                (False, {**merged, 'mergedAt': None}, None, ['planning_pr_not_merged'], ['Confirm the PR']),
+                (False, merged, None, [], ['Confirm the PR']), (False, None, 'proof.md', [], ['Verify merged planning PR evidence'])):
+            with self.subTest(mismatch=mismatch, pr=pr, evidence=evidence):
+                problems, judgment = model.planning_violations(mismatch, pr, evidence)
+                self.assertEqual([p['code'] for p in problems], codes)
+                self.assertEqual([item for item, words in zip(judgment, judged) if words not in item], [])
+                self.assertEqual(len(judgment), len(judged))
 
     def test_run_evidence_is_never_committed_or_published(self):
+        self.assertTrue(model.is_run_evidence('.sdlc/orchestrations'))
         self.assertTrue(model.is_run_evidence('.sdlc/orchestrations/run/x.md'))
         self.assertFalse(model.is_run_evidence('.sdlc/orchestrations-old'))
         problems, _ = model.checkpoint_violations([], ['.sdlc/orchestrations'], True, True, ['src'])
@@ -63,7 +72,10 @@ class WorkspaceCheckTest(unittest.TestCase):
         self.assertEqual(len(judgment), 3)
         change = dict(commit='a' * 40, path='.sdlc/orchestrations/a', removed=False, credentials=set(), unpublished=False)
         self.assertEqual([p['code'] for p in model.outgoing_violations([change])], ['run_evidence_outgoing'])
-        self.assertEqual(model.outgoing_violations([dict(change, removed=True)]), [])
+        # What a commit removes is not published, and never hides what the next one carries.
+        self.assertEqual([p['code'] for p in model.outgoing_violations([dict(change, removed=True),
+                                                                        dict(change, path='keys/server.p12')])],
+                         ['credential_outgoing'])
 
     def test_the_owners_permission_settles_a_commit_and_nothing_else(self):
         asked = dict(answer='ask', reason='Nothing granted', next='Ask')
@@ -73,6 +85,7 @@ class WorkspaceCheckTest(unittest.TestCase):
             self.assertEqual(len(judgment), count)
             self.assertIn(text, judgment[0])
         self.assertNotIn('authorization', judgment[0])
+        self.assertIn('approved scope', model.checkpoint_violations([], [], False, False, [])[1][-1])
 
 
 if __name__ == '__main__':

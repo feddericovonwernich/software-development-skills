@@ -21,7 +21,7 @@ class GitInspectionTest(InspectionFixture):
         git('add', 'staged.txt')
         (self.root / 'local notes.txt').write_text('private\n')
 
-        for args in [('inspect',), ('preflight', 'DEM-T-001')]:
+        for args in [('inspect',), ('preflight', 'DEM-T-001', '--base', 'HEAD')]:
             with self.subTest(args=args):
                 report = self.inspect('git', *args)
                 data = report['data']
@@ -31,4 +31,12 @@ class GitInspectionTest(InspectionFixture):
                 self.assertEqual(data['unstaged'], ['tracked.txt'])
                 self.assertEqual(data['untracked'], ['local notes.txt'])
                 if args[0] == 'preflight':
+                    self.assertEqual(data['base'], head)
+                    self.assertTrue(data['base_is_ancestor'])
                     self.assertTrue(report['judgment_required'])
+        invalid = self.inspect('git', 'preflight', 'DEM-T-001', '--base=--help', status=1)
+        self.assertEqual(invalid['violations'][0]['code'], 'invalid_revision')
+        git('switch', '--detach', '-q')
+        report = self.inspect('git', 'preflight', 'DEM-T-001', status=1)
+        self.assertIsNone(report['data']['branch'])
+        self.assertEqual([v['code'] for v in report['violations']], ['detached_head'])

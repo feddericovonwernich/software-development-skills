@@ -24,9 +24,30 @@ def brief(rounds=(), routes=(), renewals=(), **extra):
     return {'owner': 'coordinator', 'rounds': list(rounds), 'routes': list(routes), 'renewals': list(renewals), **extra}
 
 
+def proof(classification='red', names=('baseline_setup', 'baseline')):
+    """A complete bound proof: the baseline's, or with other names (setup and behavior) the GREEN one."""
+    value = {f'{name}_{suffix}': ('passed' if suffix == 'status' else f'{name}.log')
+             for name in names for suffix in ('status', 'evidence')}
+    return {**value, 'baseline': classification} if 'baseline' in names else value
+
+
 class FailureCase(unittest.TestCase):
     def refuses(self, code, function, *args, **kwargs):
         with self.assertRaises(Failure) as caught:
             function(*args, **kwargs)
         self.assertEqual(caught.exception.code, code)
         return caught.exception
+
+    def refuses_each(self, code, check, valid, *changes, message=''):
+        """check accepts the valid fields, and refuses them once any one of the changes replaces some."""
+        check(valid)
+        for change in changes:
+            with self.subTest(change=change):
+                self.assertIn(message, str(self.refuses(code, check, {**valid, **change})))
+
+    def false_each(self, predicate, valid, *changes):
+        """predicate holds for the valid fields, and for none of them once any one of the changes replaces some."""
+        self.assertTrue(predicate(valid))
+        for change in changes:
+            with self.subTest(change=change):
+                self.assertFalse(predicate({**valid, **change}))

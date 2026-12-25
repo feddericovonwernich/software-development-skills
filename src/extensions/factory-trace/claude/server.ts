@@ -5,7 +5,7 @@ import { inToolSpan } from '../core';
 import type { ToolContext, ToolDefinition } from '../core';
 
 type Message = { jsonrpc?: string; id?: string | number; method?: string; params?: any };
-export type Send = (message: Record<string, unknown>) => void;
+type Send = (message: Record<string, unknown>) => void;
 
 const text = (value: string) => ({ content: [{ type: 'text', text: value }] });
 const failed = (value: string) => ({ ...text(value), isError: true });

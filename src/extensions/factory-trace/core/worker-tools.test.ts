@@ -118,10 +118,12 @@ test('a reviewer or checker starts only with the tool its lane publishes with', 
   }
 });
 
-test.each(['author', 'fixer', 'planner', 'verifier'])('%s only gets assignment operations on its own dispatch', async role => {
-  const { names, call, cleaned } = worker(role);
-  expect(names).toEqual(['factory_assignment_context', 'factory_capture_evidence', 'factory_report_blocker', 'factory_run_check',
-    'factory_submit_outcome']);
+test('all producer roles get only assignment tools, scoped to the active dispatch', async () => {
+  const operations = ['factory_assignment_context', 'factory_capture_evidence', 'factory_report_blocker', 'factory_run_check',
+    'factory_submit_outcome'];
+  for (const role of ['fixer', 'planner', 'verifier']) expect(worker(role).names).toEqual(operations);
+  const { names, call, cleaned } = worker('author');
+  expect(names).toEqual(operations);
   await expect(call('assignment_context', { dispatch: '/other' })).rejects.toThrow();
   expect(await call('assignment_context')).toEqual(['assignment', 'context', pin]);
   expect(await call('capture_evidence', { evidence: 'test log' })).toEqual(['assignment', 'capture', pin, '--evidence', 'test log']);

@@ -31,8 +31,6 @@ _ARTIFACT = ('Identify the designated technical artifact by its role and digest,
              'captured it.')
 _CHECKLIST = 'This round verifies a checklist; it authorizes no implementation.'
 
-# A seat's state, as the ledger and its originals show it.
-SEAT_STATES = ('absent', 'prepared', 'active', 'submitted', 'accepted', 'settled')
 # The actions that dispatch another reviewer, and so spend the review prerequisite's budget.
 _DISPATCHING = ('prepare', 'rereview', 'open_round')
 # What a preflight remedy asks the coordinator to do.

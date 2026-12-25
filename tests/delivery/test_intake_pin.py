@@ -27,7 +27,7 @@ class BriefIntakeTest(unittest.TestCase):
         self.assertIsNone(model.require_pinned_intake({}, 'work'))
         self.assertEqual(model.require_pinned_intake(dict(intake=pinned), 'work'), pinned)
         refuses(self, 'intake_pending', model.require_pinned_intake, dict(intake=pending), 'work')
-        for damaged in (None, {}, 'R', dict(id='R'), dict(pending, id=''), dict(pending, sha256=DIGEST), dict(pinned, sha256='x'),
+        for damaged in (None, {}, 'R', dict(id='R'), dict(pending, id=''), dict(pending, sha256=DIGEST), dict(pinned, sha256='x'), model.pinned_intake('R', 'x'),
                         dict(pinned, text='other.md'), dict(pinned, state='pending')):
             refuses(self, 'invalid_brief', model.brief_intake, dict(intake=damaged))
 
@@ -94,6 +94,11 @@ class IntakePinTest(PermissionsFixture):
         self.assertEqual(digest(self.delivery / pin['text']), pin['sha256'])
         self.assertIn('Local summary', (self.delivery / pin['text']).read_text())
         self.assertEqual(metadata(Path(self.pinned['dispatch']))['intake'], dict(id='DEM-R-001'))
+        before = (self.delivery / 'ticket-run.md').read_bytes()  # A start that is repeated keeps the brief it has.
+        self.work('run', 'init', self.run_id, self.ticket, '--record', self.record, '--owner', self.orchestrator, status=1)
+        self.assertEqual((self.delivery / 'ticket-run.md').read_bytes(), before)
+        self.manifest.write_text(json.dumps(dict(limit=1, tickets=[dict(self.item, project='other')], holds=[])))
+        self.cli(*self.first_dispatch(), status=1, violation='invalid_manifest')
         self.round()
         self.intake.write_text(self.intake.read_text().replace('Local summary', 'Local summary and receipts'))
         self.confirm()
@@ -155,29 +160,33 @@ class IntakePinTest(PermissionsFixture):
         self.pin_intake(owner=(2, replaced['orchestrator'], replaced['assignment']))
         self.assertEqual(self.brief()['intake']['state'], 'pinned')
 
-    def test_a_start_that_is_repeated_keeps_the_brief_it_has(self):
-        self.begin()
-        before = (self.delivery / 'ticket-run.md').read_bytes()
-        with patch.object(self, 'root', self.worktree):
-            self.cli('run', 'init', self.run_id, self.ticket, '--record', self.record, '--owner', self.orchestrator, status=1)
-        self.assertEqual((self.delivery / 'ticket-run.md').read_bytes(), before)
-
-    def test_the_ticket_must_be_there_and_stay_the_same_until_the_pin(self):
-        self.withdraw_intake()
-        kept = self.note.read_text()
+    def test_the_ticket_must_be_there_and_name_the_same_intake_until_the_pin(self):
+        original = self.note.read_text()
+        self.intake.with_name('DEM-R-002-other.md').write_text(self.intake.read_text().replace('DEM-R-001', 'DEM-R-002'))
+        self.confirm('DEM-R-002')
         self.note.unlink()
         self.begin(status=1, violation='intake_unknown')
-        self.note.write_text(kept)
+        self.note.write_text(original.replace('DEM-R-001-run-summary', 'DEM-R-002-other'))
         self.delivery = Path(self.work('run', 'init', self.run_id, self.ticket, '--record', self.record, '--owner', self.orchestrator)['delivery_root'])
-        self.confirm()
+        self.assertEqual(self.brief()['intake'], dict(id='DEM-R-001', state='pending'))
+        self.pin_intake(status=1, violation='confirmation_required')  # Another intake is never pinned.
+        self.note.write_text(original)
         moved = self.note.rename(self.note.with_name('DEM-T-001-another.md'))
         self.pin_intake(status=1, violation='invalid_route')
         moved.rename(self.note)
         self.pin_intake()
+        self.assertEqual(self.brief()['intake']['state'], 'pinned')
 
-    def test_an_earlier_dispatch_needs_an_intake_with_an_id(self):
+    def test_a_start_that_cannot_wait_for_the_owner_needs_a_confirmed_intake_with_an_id(self):
         original = self.intake.read_text()
         opened = dict(factory_run=str(self.factory), planning_root=str(self.root), ticket=self.ticket, delivery_root=str(self.base))
+        planning = ticket.planning_requirements(opened)
+        with _intake_pin.settled(opened, planning, None, assigned=False) as (pin, _):
+            self.assertEqual(pin['state'], 'pinned')
+        self.withdraw_intake()
+        refuses(self, 'confirmation_required', _intake_pin.settled(opened, planning, None, assigned=False).__enter__)
+        self.confirm()
+        # A dispatch of an earlier release does not name its intake.
         self.intake.rename(self.intake.with_name('other.md')).write_text(original.replace('ID: DEM-R-001', 'ID:'))
         self.note.write_text(self.note.read_text().replace('DEM-R-001-run-summary', 'other'))
         planning = ticket.planning_requirements(opened)
@@ -190,14 +199,6 @@ class IntakePinTest(PermissionsFixture):
         for moved in (dict(source=str(self.intake)), dict(replay_owner='DEM-T-009')):  # What was read before is no longer so.
             refuses(self, 'invalid_route', _intake_pin.settled(opened, {**planning, **moved}, None).__enter__)
 
-    def test_a_start_without_an_assignment_cannot_wait_for_the_owner(self):
-        opened = dict(factory_run=str(self.factory), planning_root=str(self.root), ticket=self.ticket, delivery_root=str(self.base))
-        planning = ticket.planning_requirements(opened)
-        with _intake_pin.settled(opened, planning, None, assigned=False) as (pin, _):
-            self.assertEqual(pin['state'], 'pinned')
-        self.withdraw_intake()
-        refuses(self, 'confirmation_required', _intake_pin.settled(opened, planning, None, assigned=False).__enter__)
-
     def test_the_requirements_that_match_the_brief_are_the_ones_that_are_kept(self):
         opened = dict(planning_root=str(self.root), ticket=self.ticket)
         seen, read = ticket.planning_requirements(opened), ticket.planning_requirements
@@ -209,17 +210,6 @@ class IntakePinTest(PermissionsFixture):
         with patch.object(ticket, 'planning_requirements', moving):
             kept = ticket.check_planning(opened, dict(planning=seen, intake=model.pending_intake('DEM-R-001'), routes=[]))
         self.assertEqual(kept, seen)
-
-    def test_another_intake_is_never_pinned(self):
-        original = self.note.read_text()
-        self.intake.with_name('DEM-R-002-other.md').write_text(self.intake.read_text().replace('DEM-R-001', 'DEM-R-002'))
-        self.confirm('DEM-R-002')
-        self.note.write_text(original.replace('DEM-R-001-run-summary', 'DEM-R-002-other'))
-        self.begin()
-        self.assertEqual(self.brief()['intake'], dict(id='DEM-R-001', state='pending'))
-        self.pin_intake(status=1, violation='confirmation_required')
-        self.note.write_text(original)
-        self.pin_intake()
 
     def test_an_interrupted_start_pins_nothing_until_its_brief_exists(self):
         publish = _intake_pin.publish

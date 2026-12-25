@@ -84,17 +84,6 @@ class ObjectiveFixture(unittest.TestCase):
                 self.assertEqual(self.no_progress(), 'NO_PROGRESS')
                 self.record(number, 'stalled', *(['--actual-model', UPGRADE] if number == 3 else []))
 
-    def exhaust(self, *, authority=False):
-        self.strategy()
-        if authority:
-            self.stop('authorization', 'Export permission absent', 'Ask owner')
-            self.record(4, 'resolved', '--actual-model', UPGRADE, '--reason', 'Owner approved export',
-                        '--expected', 'Local export passes')
-        else:
-            self.assertEqual(self.no_progress(), 'NO_PROGRESS')
-            self.record(4, 'stalled', '--actual-model', UPGRADE)
-        self.prepare(5, violation='objective_held')
-
     def plan(self):
         plan = self.f.delivery / 'steps.json'
         plan.write_text(json.dumps([dict(id='storage', writes=['counts.py'], check='Empty count is zero'),

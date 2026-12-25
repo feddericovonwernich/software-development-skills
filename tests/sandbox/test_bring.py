@@ -291,18 +291,16 @@ class BringTest(SandboxFixture):
             self.project.write(name, content)
         self.project.commit('Package')
 
-    def test_its_dependencies_are_installed_at_the_final_place(self):
-        self.package()
-        self.script('inside/pnpm', '#!/bin/sh\nif [ "$1" = --version ]; then echo 10.4.1; else pwd > installed; echo "$@" >> installed; fi\n')
-        self.assertIn('Its dependencies are installed', self.bring())
-        self.assertEqual((self.place / 'installed').read_text(), f'{self.place}\ninstall --frozen-lockfile\n')
-
-    def test_a_failed_installation_keeps_the_project_and_says_how_to_repeat_it(self):
+    def test_dependency_installation_keeps_the_project_on_failure_and_runs_at_the_final_place(self):
         self.package()
         self.script('inside/pnpm', '#!/bin/sh\nif [ "$1" = --version ]; then echo 10.4.1; else exit 1; fi\n')
         said = self.bring(fails='without its dependencies')
         self.assertIn('factory-sandbox attach one -- ', said)
         self.assertTrue((self.place / 'package.json').exists())
+        self.empty('one')
+        self.script('inside/pnpm', '#!/bin/sh\nif [ "$1" = --version ]; then echo 10.4.1; else pwd > installed; echo "$@" >> installed; fi\n')
+        self.assertIn('Its dependencies are installed', self.bring())
+        self.assertEqual((self.place / 'installed').read_text(), f'{self.place}\ninstall --frozen-lockfile\n')
 
     def test_an_image_without_the_declared_manager_is_said(self):
         self.package()

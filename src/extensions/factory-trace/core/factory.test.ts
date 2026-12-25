@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { context, trace } from '@opentelemetry/api';
 import { installFactory, type HookContext, type HookEvent, type HookEvents, type Host, type ToolDefinition } from '.';
 import { installWriteGuard } from './write-guard';
-import { installCustomerChannel, installOwnerBinding } from './session';
+import { installCustomerChannel, installOwnerBinding, installStartupCheck } from './session';
 
 const saved = { ...process.env };
 afterEach(() => { mock.restore(); context.disable(); trace.disable(); process.env = { ...saved }; });
@@ -38,13 +38,16 @@ function factoryEnv(component: string) {
 
 test('the factory orchestrator installs its tools and neutral hooks on any host', () => {
   factoryEnv('factory_orchestrator');
-  const { host, tools, hooks } = neutralHost();
+  const { host, tools, hooks, fire } = neutralHost();
   installFactory(host);
   expect([...tools.keys()].sort()).toEqual(['factory_bind_delivery', 'factory_resume_ticket', 'factory_telemetry',
     'herdr_review_continue', 'herdr_spawn', 'herdr_ticket_spawn']);
   const neutral: HookEvent[] = ['beforeToolCall', 'afterToolResult', 'sessionStart', 'userInput', 'beforeAgentStart',
     'agentStart', 'agentEnd', 'sessionSwitch', 'sessionBranch', 'sessionTree', 'sessionClear', 'sessionShutdown'];
-  expect(hooks.length).toBeGreaterThan(0);
+  const check = (toolName: string, input: object) => fire('beforeToolCall', { toolName, input }, { cwd: process.cwd() });
+  for (const results of [check('write', { path: '.software-factory/settings' }), check('bash', { command: 'git push -f' })]) {
+    expect(results).toContainEqual(expect.objectContaining({ action: 'deny' }));
+  }
   for (const [event] of hooks) expect(neutral).toContain(event);
   for (const tool of tools.values()) {
     expect(tool.description.length).toBeGreaterThan(0);
@@ -78,6 +81,35 @@ test('the write guard allows or denies a neutral tool call with a reason', () =>
   }
 });
 
+test('main sessions require their own seat tools and the selected model', () => {
+  factoryEnv('worker');
+  const exit = spyOn(process, 'exit').mockImplementation(() => { throw new Error('startup refused'); });
+  const errors = spyOn(process.stderr, 'write').mockReturnValue(true);
+  const model = { provider: 'local', id: 'selected' };
+  for (const [component, role, required] of [
+    ['factory_orchestrator', '', ['herdr_ticket_spawn', 'factory_telemetry']],
+    ['worker', 'reviewer', ['factory_assignment_context', 'factory_review_source', 'factory_submit_verdict']],
+    ['worker', 'author', ['factory_assignment_context', 'factory_capture_evidence', 'factory_submit_outcome', 'factory_report_blocker']],
+    ['worker', '', []],
+  ] as const) {
+    const { host, fire } = neutralHost();
+    const active = [...required];
+    installStartupCheck({ ...host, activeTools: () => active }, 'local/selected', component, role ? '/dispatch' : undefined,
+      { assignment_role: role });
+    const start = () => fire('sessionStart', {}, { agentKind: 'main', model });
+    start();
+    if (required.length) {
+      const missing = active.pop();
+      expect(start).toThrow('startup refused');
+      expect(errors).toHaveBeenLastCalledWith(expect.stringContaining(missing!));
+      fire('sessionStart', {}, { agentKind: 'subagent', model });
+    }
+    expect(() => fire('sessionStart', {}, { agentKind: 'main', model: { ...model, id: 'other' } })).toThrow('startup refused');
+    expect(errors).toHaveBeenLastCalledWith(expect.stringContaining('software-factory-omp: required model local/selected'));
+    expect(exit).toHaveBeenLastCalledWith(1);
+  }
+});
+
 test('session hooks read only the neutral context', async () => {
   const { host, fire } = neutralHost();
   installOwnerBinding(host);
@@ -86,10 +118,45 @@ test('session hooks read only the neutral context', async () => {
   fire('sessionStart', {}, { agentKind: 'main', session });
   expect(process.env.SOFTWARE_FACTORY_OWNER_SESSION_ID).toBe('session-1');
   expect(process.env.SOFTWARE_FACTORY_OWNER_SESSION).toBe('/sessions/1.jsonl');
+  const replacement = { ...session, id: () => 'session-2', file: () => undefined };
+  fire('beforeAgentStart', {}, { agentKind: 'main', session: replacement });
+  expect(process.env.SOFTWARE_FACTORY_OWNER_SESSION_ID).toBe('session-2');
+  expect(process.env.SOFTWARE_FACTORY_OWNER_SESSION).toBeUndefined();
+  fire('sessionStart', {}, { agentKind: 'subagent', session });
+  expect(process.env.SOFTWARE_FACTORY_OWNER_SESSION_ID).toBe('session-2');
   const [, asked] = fire('beforeToolCall', { toolName: 'ask', input: {} }, { agentKind: 'main', session, cwd: '/' });
   expect(await asked).toEqual({ action: 'deny', reason: expect.stringContaining('Message-only customer') });
+  expect(process.env.SOFTWARE_FACTORY_OWNER_SESSION).toBe('/sessions/1.jsonl');
   const [, read] = fire('beforeToolCall', { toolName: 'read', input: {} }, { agentKind: 'main', session, cwd: '/' });
   expect(await read).toBeUndefined();
+});
+
+test('message channels admit only exact returned forms, with reset and legacy decisions restricted to reset runs', async () => {
+  const digest = 'b'.repeat(64);
+  let form = '';
+  const calls: string[][] = [];
+  spyOn(Bun, 'spawn').mockImplementation(((args: string[]) => {
+    calls.push(args.slice(4));
+    return { stdout: JSON.stringify({ ok: true, data: { form } }), stderr: '', exited: Promise.resolve(0) };
+  }) as typeof Bun.spawn);
+  for (const channel of ['message', 'message-reset']) {
+    const { host, fire } = neutralHost();
+    installCustomerChannel(host, channel);
+    const ask = (html: string) => fire('beforeToolCall', { toolName: 'ask', input: { html } }, { cwd: '/' })[0];
+    for (const [kind, domain, action] of [['Permission', 'permission', 'form'], ['Retry', 'retry', 'reset-form'],
+      ['Legacy', 'execution', 'legacy-form']] as const) {
+      form = `<form><p>${kind} request ${digest}</p><p>demo / T-1</p></form>`;
+      calls.length = 0;
+      if (channel === 'message' && kind !== 'Permission') {
+        expect(await ask(form)).toMatchObject({ action: 'deny' });
+        expect(calls).toEqual([]);
+      } else {
+        expect(await ask(form)).toBeUndefined();
+        expect(calls).toEqual([[domain, action, 'demo', '--request', digest]]);
+        expect(await ask(form.replace('T-1', 'T-2'))).toMatchObject({ action: 'deny' });
+      }
+    }
+  }
 });
 
 const confirmation = `

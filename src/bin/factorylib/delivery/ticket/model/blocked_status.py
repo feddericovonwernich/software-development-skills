@@ -97,8 +97,9 @@ def require_generic_report(fields, identity):
 def linked_handoff(reports, identity):
     """Whether these reports of one owner include its BLOCKED handoff: a report bound to its handoff_identity().
 
-    A report matching all but the launch claim fails closed (launch_claim_invalid) when the claim is unreadable
-    (claim_sha256 None) or differs from the one the report recorded; one that recorded none is not a handoff.
+    A matching dispatch with an unreadable current launch claim fails closed (launch_claim_invalid), even
+    when the report recorded none. With a readable claim, a report that recorded none is not a handoff;
+    a report that recorded a different claim fails closed.
     """
     if identity is None:
         return False

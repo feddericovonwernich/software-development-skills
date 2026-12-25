@@ -6,7 +6,7 @@ def scope_paths(values):
     """The declared scope, refused unless every entry is a repository-relative literal path."""
     for value in values:
         segments = value.split('/')
-        if (not value or value.startswith('/') or '..' in segments or value.startswith(':')
+        if (value.startswith(('/', ':')) or '..' in segments
                 or all(segment in ('', '.') for segment in segments)):
             raise Failure('invalid_path', f'Expected a repository-relative literal path: {value}')
     return values

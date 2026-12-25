@@ -12,9 +12,8 @@ from .reset import (
     check_reset_handoff, check_reset_scope, lane_subject, reset_binding, reset_event, reset_lane, reset_pin,
     reset_scope, reset_subject, reset_target, reset_text,
 )
-from .model import DISPOSITIONS, MODEL_ID, STALL_LIMIT, budget
 from .model import attempt_settlement, check_objective_settlement, partial_consumed  # Moved from cli/objective.py
-from .model import RESERVATIONS, check_new_identity, check_registered, governed, interrupted_preparation, registration
+from .model import RESERVATIONS, check_registered, governed, interrupted_preparation, registration
 from .lanes import (
-    check_governs, check_reserved_seat, check_review_budget, current_lanes, governed_rows, governed_seats,
+    check_governs, check_reserved_seat, check_review_budget, governed_rows,
 )

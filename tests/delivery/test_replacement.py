@@ -93,6 +93,8 @@ class ReplacementTest(unittest.TestCase):
         self.next.write_bytes(self.next.read_bytes().replace(
             f"orchestrator: {prepared['orchestrator']}\n".encode(), f'orchestrator: {chosen}\n'.encode()))
         self.assertEqual(metadata(self.next)['orchestrator'], chosen)
+        replay = self.cli(*self.args)
+        self.assertEqual((replay['orchestrator'], replay['assignment']), (chosen, prepared['assignment']))
         f.factory('run', 'handover', f.record, '--attempt', '2', '--owner', chosen,
                   '--dispatch-sha256', digest(self.next), '--reserve')
         self.reconcile(self.next, f.factory(*f.block[:4], '2', *f.block[5:]))
@@ -127,6 +129,10 @@ class ReplacementTest(unittest.TestCase):
         self.cli(*self.args, status=1, violation='capacity_exceeded')
         self.schedule()
         claim = Path(str(self.original) + '.launch.json')
+        duplicate = self.original.with_name('ticket-dispatch-01.md')
+        duplicate.write_bytes(self.original.read_bytes())
+        self.cli(*self.args, status=1, violation='dispatch_invalid')
+        duplicate.unlink()
         saved = json.loads(self.saved.read_bytes())
         for key in ('dispatch_sha256', 'outcome_sha256', 'assignment'):
             self.saved.write_text(json.dumps({**saved, 'data': {**saved['data'], key: '0' * 64}}))
@@ -152,5 +158,10 @@ class ReplacementTest(unittest.TestCase):
             path.unlink()
         self.assertFalse(self.next.exists())
         self.cli(*self.args)
+        original = self.ticket.read_text()
+        self.ticket.write_text(original.replace('[x]', '[ ]'))
+        self.cli('assignment', 'inspect-ticket', self.index, 'run-2', 'DEM-T-001', '--attempt', '2',
+                 status=1, violation='invalid_resume')
+        self.ticket.write_text(original)
         self.schedule(confirmed=False)
         self.cli(*self.args, status=1, violation='ticket_not_eligible')

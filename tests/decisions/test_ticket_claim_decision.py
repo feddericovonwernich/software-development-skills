@@ -8,15 +8,10 @@ a claim that named another feedback ledger while submission refused it.
 import json
 import os
 from pathlib import Path
-import sys
 import unittest
 from unittest.mock import patch
 
 from support import closure
-from support.cli import FACTORY
-
-sys.path.insert(0, str(FACTORY.parent))
-from factorylib.delivery.ticket import launch_claim, ticket_claim
 
 
 class TicketClaimDecisionTest(unittest.TestCase):
@@ -40,14 +35,3 @@ class TicketClaimDecisionTest(unittest.TestCase):
                       violation='launch_claim_invalid')
         f.factory(*f.block, status=1, violation='launch_claim_invalid')
         self.assertFalse(self.outcome.exists())
-
-
-class TicketClaimRuleTest(unittest.TestCase):
-    def test_the_claim_carries_feedback(self):
-        ticket = dict(dispatch='/d.md', record='/r.json', outcome='/o.md', assignment='ticket-1', attempt=1,
-                      feedback='/f.md', orchestrator='o')
-        expected = ticket_claim(ticket, 'o', 'a' * 64)
-        self.assertEqual(expected['feedback'], '/f.md')
-        legacy = {k: expected[k] for k in ('dispatch', 'record', 'outcome', 'name')}
-        self.assertFalse(launch_claim(legacy, expected))
-        self.assertTrue(launch_claim({**legacy, 'feedback': '/other.md'}, expected))

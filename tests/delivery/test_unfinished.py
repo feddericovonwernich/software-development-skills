@@ -15,6 +15,9 @@ from support.continuity import StructuredHerdr, agent, bind
 from support.execution import authority
 from support.handoff import digest
 from support.run_layout import RUN
+from support.ticket import refuses
+
+from factorylib.cli import _runtime
 
 
 class UnfinishedTest(StructuredHerdr, unittest.TestCase):
@@ -31,6 +34,7 @@ class UnfinishedTest(StructuredHerdr, unittest.TestCase):
                                      SOFTWARE_FACTORY_OWNER_SESSION_ID='owner', SOFTWARE_FACTORY_OWNER_SESSION=str(owner),
                                      SOFTWARE_FACTORY_BUILD='sha256:' + 'a' * 64))
         prepared = f.start()
+        self.unpinned = f.factory.read_bytes()
         pin = f.cli(*f.pin)
         self.record = pin['record']
         self.reserve = ('assignment', 'reserve-ticket', f.factory, RUN, f.ticket,
@@ -99,6 +103,7 @@ class UnfinishedTest(StructuredHerdr, unittest.TestCase):
         with patch.object(f, 'root', f.worktree), patch.dict(os.environ, resumed):
             attach = ('upgrade', 'attach', self.dispatch, '--path', self.transcript, '--id')
             f.cli(*attach, 'wrong', status=1)
+            f.cli(*attach, self.session, '--harness', 'claude', status=1, violation='upgrade_held')
             f.cli(*attach, self.session)
             f.cli(*attach, self.session, status=1)
             f.cli(*self.guard, status=1, violation='execution_stale')
@@ -129,6 +134,15 @@ class UnfinishedTest(StructuredHerdr, unittest.TestCase):
 
     def test_missing_brief_never_recommends_stopping_the_only_host(self):
         f = self.f
+        self.observe(self.owner, extra_panes=[self.shell])
+        active = Path(self.dispatch + '.execution.active.json')
+        saved = active.rename(f.base / 'saved-active.json')
+        f.cli(*self.resume, status=1, violation='upgrade_held')
+        saved.rename(active)
+        pinned = f.factory.read_bytes()
+        f.factory.write_bytes(self.unpinned)
+        f.cli(*self.resume, status=1, violation='upgrade_held')
+        f.factory.write_bytes(pinned)
         brief = Path(json.loads(Path(self.record).read_bytes())['delivery_root']) / 'ticket-run.md'
         brief.rename(f.base / 'saved-brief.md')
         idle = agent('w2:p1', self.session, f.orchestrator, 'idle', f.worktree)
@@ -140,6 +154,12 @@ class UnfinishedTest(StructuredHerdr, unittest.TestCase):
 
     def test_lost_startup_requires_missing_pane_and_keeps_reservation(self):
         f = self.f
+        # Only the active controller's own workspace writer is exempt from the inactivity fence.
+        controller = agent('w2:p1', self.session, f.orchestrator, 'working', f.worktree)
+        agents = {'w2:p1': controller}
+        _runtime.require_inactive((agents, agents), f.worktree, controller=self.dispatch)
+        agents['w2:p2'] = agent('w2:p2', 'other', 'worker', 'working', f.worktree)
+        refuses(self, 'execution_held', _runtime.require_inactive, (agents, agents), f.worktree, controller=self.dispatch)
         self.observe(self.owner, extra_panes=[self.shell])
         first = f.cli(*self.resume)
         host = agent(first['pane'], self.session, f.orchestrator, 'idle', f.worktree)

@@ -6,8 +6,8 @@ export const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 export const FACTORY = `${ROOT}bin/factory`;
 export const LAYOUT = `${ROOT}bin/factory-run-layout`;
 
-export type Outcome = { code: number; stdout: string; stderr: string; aborted: boolean };
-export type Options = {
+type Outcome = { code: number; stdout: string; stderr: string; aborted: boolean };
+type Options = {
   cwd?: string;
   env?: Record<string, string | undefined>;
   signal?: AbortSignal;

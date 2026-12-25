@@ -49,10 +49,18 @@ test('native packet reads check current grants, bytes and settlement', () => {
   start([grant(file, 'current_artifact')]);
   expect(call('factory_review_source', { source: 'S1' })).toBeUndefined();
   expect(audit.readSource(file)).toBe('current');
+  const linked = join(root, 'link');
+  linkSync(file, linked);
+  expect(() => audit.readSource(file)).toThrow('Not a current');
+  rmSync(linked);
   writeFileSync(file, 'different');
   expect(() => audit.readSource(file)).toThrow('changed');
   writeFileSync(file, 'current');
+  start([grant(file, 'current_artifact', false)]);
+  expect(() => audit.readSource(file)).toThrow('Not a current');
   start([grant(file, 'prior_verdict')]);
+  expect(() => audit.readSource(file)).toThrow('Not a current');
+  audit({ review_mode: 'contextual' }, policy);
   expect(() => audit.readSource(file)).toThrow('Not a current');
   audit();
   expect(() => audit.readSource(file)).toThrow('No active');
@@ -92,6 +100,13 @@ test('packet reads allow line ranges and raw content but not aliases or shadow f
   for (const suffix of [':raw', ':1-2', ':15', ':2-9:raw']) expect(read(file + suffix)).toBeUndefined();
   expect(read(`${root}/outside:1-2:raw`)?.block).toBe(true);
   writeFileSync(selector, 'current');
+  writeFileSync(`${file}:1-2`, 'shadow');
+  expect(read(`${file}:1-2:raw`)?.block).toBe(true);
+  for (const suffix of [':literal', ' ']) {
+    writeFileSync(file + suffix, 'current');
+    start([grant(file + suffix)]);
+    expect(read(file + suffix)?.block).toBe(true);
+  }
   const paths = [root, alias, selector, `${root}/./artifact`, `${root}/sub/../artifact`, 'artifact', `file://${file}`];
   start([grant(file), ...paths.map(path => grant(path))]);
   expect(read(file)).toBeUndefined();
@@ -106,6 +121,17 @@ test('missing, invalid, duplicate, unpinned-version and digest-mismatched polici
   expect(read(file)?.block).toBe(true);
   writeFileSync(policy, '{');
   audit(fresh, policy);
+  expect(read(file)?.block).toBe(true);
+  // A bad entry invalidates the whole packet, not just that entry.
+  const other = grant(join(root, 'other'));
+  for (const invalid of [{ path_ref: 'short' }, { allowed: 'yes' }, { source_kind: 'invented' }, { source_ref: 'short' }]) {
+    start([grant(file), { ...other, ...invalid }]);
+    expect(read(file)?.block).toBe(true);
+  }
+  start([grant(file)]);
+  const alias = join(root, 'policy-link');
+  symlinkSync(policy, alias);
+  audit(fresh, alias);
   expect(read(file)?.block).toBe(true);
   start([grant(file), grant(file)]);
   expect(read(file)?.block).toBe(true);
@@ -148,9 +174,30 @@ test('denials are counted without emitting file names or contents', async () => 
     read(file);
     read(policy);
     call('bash', { command: 'private command' });
+    audit.readSource(file);
+    const invalidBytes = new Uint8Array([0xff]);
+    writeFileSync(file, invalidBytes);
+    const invalidDigest = createHash('sha256').update(invalidBytes).digest('hex');
+    start([{ ...grant(file), source_ref: invalidDigest }]);
+    expect(() => audit.readSource(file)).toThrow();
+    start([grant(file)]);
+    expect(() => audit.readSource(policy)).toThrow();
+    writeFileSync(file, 'changed');
+    read(file);
     await provider.forceFlush();
     const spans = exporter.getFinishedSpans();
-    expect(spans.map(span => span.attributes['software_factory.result'])).toEqual([undefined, 'denied', 'denied']);
+    expect(spans[0]!.attributes['software_factory.context_policy_mode']).toBe('tool_allowlist');
+    expect(spans.filter(span => span.name === 'factory.context_access').map(({ attributes: a }) => [
+      a['software_factory.channel'], a['software_factory.policy_decision'], a['software_factory.result'],
+      a['software_factory.source_kind'], a['software_factory.source_ref'],
+    ])).toEqual([
+      ['file_tool', 'deny', 'denied', 'unknown', undefined],
+      ['other_tool', 'deny', 'denied', 'unknown', undefined],
+      ['file_tool', 'allow', 'delivered', 'current_artifact', sha('current')],
+      ['file_tool', 'deny', 'denied', 'current_artifact', invalidDigest],
+      ['file_tool', 'deny', 'denied', 'unknown', undefined],
+      ['file_tool', 'deny', 'denied', 'current_artifact', sha('current')],
+    ]);
     const attributes = JSON.stringify(spans.map(span => span.attributes));
     expect(attributes).not.toContain(root);
     expect(attributes).not.toContain('private command');

@@ -11,6 +11,11 @@ from guards.rules.tests import process_policy
 from support import journal
 from support import run_layout as layout
 from support.cli import FACTORY
+from support.ticket import refuses
+
+with patch.object(sys, 'path', [str(FACTORY.parent), *sys.path]):
+    from factorylib.cli import _durable
+    from factorylib.core import Failure
 
 
 class DurableCoordinationTest(unittest.TestCase):
@@ -65,6 +70,7 @@ class DurableCoordinationTest(unittest.TestCase):
         self.assertTrue(data['historical_only'])
         self.assertEqual(Path(data['archive']), self.common / 'v1/archive' / layout.RUN)
         self.assertNotIn('Approved this scope', json.dumps(data))
+        refuses(self, 'archive_conflict', _durable._append, self.root, layout.RUN, 'layout pin', {record: None})
         retained = {}
         for event in data['records']:
             self.assertEqual(event['planning_root'], str(self.planning))
@@ -74,6 +80,13 @@ class DurableCoordinationTest(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(raw).hexdigest(), item['sha256'])
                 self.assertEqual(path.stat().st_mode & 0o077, 0)
                 retained.setdefault(item['path'], []).append(raw)
+        ticket_bytes = expected[transition['path']]
+        saved = Path(data['archive']) / 'objects' / hashlib.sha256(ticket_bytes).hexdigest()
+        saved.chmod(0o600)
+        saved.write_bytes(ticket_bytes + b'\n')
+        with self.assertRaises(Failure) as refused:
+            _durable.transitioned_ticket(self.root, layout.RUN, self.ticket, transition['path'])
+        self.assertEqual(refused.exception.code, 'invalid_archive')
         self.assertIn(initial, retained[str(self.factory)])
         for path, raw in expected.items():
             self.assertIn(raw, retained[path])
@@ -107,6 +120,37 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         latest = self.cli(*self.history)['records'][-1]
         saved = Path(latest['files'][0]['saved'])
         self.assertEqual(saved.read_bytes(), original)
+        refuses(self, 'archive_conflict', _durable._append, self.root, layout.RUN, 'journal init', {self.factory: '0' * 64})
+        manifest = Path(latest['manifest'])
+        event = manifest.read_bytes()
+        manifest.chmod(0o600)
+        manifest.write_bytes(b'{')
+        self.cli(*self.history, status=1, violation='invalid_archive')
+        bad = manifest.rename(manifest.with_name(f'{manifest.name[:9]}{hashlib.sha256(b"{").hexdigest()}.json'))
+        self.cli(*self.history, status=1, violation='invalid_archive')
+        bad.unlink()
+        manifest.write_bytes(event)
+        manifest.chmod(0o400)
+        empty = manifest.parent.with_name('empty')
+        empty.mkdir(mode=0o700)
+        (empty / 'objects').mkdir(mode=0o700)
+        self.cli('archive', 'inspect', 'empty', status=1, violation='archive_missing')
+        # A restored object may have private permissions but belong to a different user.
+        # Supply that OS observation without requiring chown privileges.
+        fstat = os.fstat
+        obj = saved.stat()
+
+        def foreign_owner(fd):
+            info = fstat(fd)
+            if os.path.samestat(info, obj):
+                return os.stat_result((*info[:4], info.st_uid + 1, *info[5:]))
+            return info
+
+        with patch.object(os, 'fstat', foreign_owner), self.assertRaises(Failure) as refused:
+            _durable.history(self.root, layout.RUN)
+        self.assertEqual(refused.exception.code, 'unsafe_archive')
+        saved.chmod(0o644)
+        self.cli(*self.history, status=1, violation='unsafe_archive')
         saved.chmod(0o600)
         saved.write_bytes(b'corrupt')
         self.cli(*self.history, status=1, violation='invalid_archive')
@@ -122,9 +166,18 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         pin = self.root / layout.RUNS / 'standalone/layout.json'
         self.cli('hold', 'record', pin, 'external', '--effect', 'test')
         self.cli('archive', 'inspect', 'standalone', status=1, violation='archive_missing')
+        self.cli('archive', 'inspect', 'r' * 97, status=1, violation='invalid_component')
+        self.assertIsNone(_durable.store(self.base, create=False))
+        with self.assertRaises(Failure) as missing:
+            _durable.history(self.base, layout.RUN)
+        self.assertEqual(missing.exception.code, 'archive_missing')
+        with self.assertRaises(Failure) as refused:
+            _durable.store(self.base)
+        self.assertEqual(refused.exception.code, 'unsafe_store')
         self.assertFalse(self.common.exists())
         self.common.symlink_to(self.base, target_is_directory=True)
         self.cli('schedule', 'acquire', status=1, violation='unsafe_store')
         self.assertFalse((self.factory.parent / 'owner.lock').exists())
         self.cli(*self.history, status=1, violation='unsafe_store')
+        refuses(self, 'unsafe_store', _durable.transitioned_ticket, self.root, layout.RUN, self.ticket, pin)
         self.assertFalse((self.base / 'v1').exists())

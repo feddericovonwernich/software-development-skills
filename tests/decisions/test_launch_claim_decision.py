@@ -14,7 +14,8 @@ from support import rounds
 from support.cli import FACTORY
 
 sys.path.insert(0, str(FACTORY.parent))
-from factorylib.delivery.assignment import check_launch_claim, launch_identity
+from factorylib.cli.dispatch import launch_status
+from factorylib.core import Failure
 
 
 class LaunchClaimDecisionTest(unittest.TestCase):
@@ -30,6 +31,9 @@ class LaunchClaimDecisionTest(unittest.TestCase):
         dispatch = prepared['dispatch']
         claim = Path(dispatch + '.launch.json')
         identity = dict(dispatch=dispatch, outcome=prepared['outcome'], assignment='author-1', name=prepared['writer'])
+        with self.assertRaises(Failure) as rejected:
+            launch_status(dict(prepared, assignment='author-1', writer=None))
+        self.assertEqual(rejected.exception.code, 'invalid_assignment')
         claim.write_text(json.dumps(identity))
         self.assertEqual(self.factory('execution', 'inspect', dispatch)['state'], 'legacy')
         for changed in ({'name': 'other'}, {'outcome': str(self.root / 'other.md')}, {'assignment': 'author-2'}):
@@ -38,11 +42,3 @@ class LaunchClaimDecisionTest(unittest.TestCase):
                 launch = self.factory('execution', 'inspect', dispatch)
                 self.assertEqual(launch['state'], 'uncertain')
                 self.assertIn('Launch identity differs from the dispatch', launch['reason'])
-
-
-class LaunchClaimRuleTest(unittest.TestCase):
-    def test_both_readers_ask_one_check(self):
-        item = dict(dispatch='/d.md', outcome='/o.md', assignment='a1', writer='w1')
-        claim = dict(dispatch='/d.md', outcome='/o.md', assignment='a1', name='w1')
-        check_launch_claim(claim, launch_identity('/d.md', item))
-        check_launch_claim(claim, launch_identity('/d.md', {**item, 'orchestrator': 'w1'}), ticket=True)

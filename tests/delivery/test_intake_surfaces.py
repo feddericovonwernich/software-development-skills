@@ -73,7 +73,7 @@ class IntakeSurfacesTest(PermissionsFixture):
             event.unlink()
         self.expect('unconfirmed')
 
-    def test_a_note_that_cannot_be_read_stops_every_command(self):
+    def test_a_note_or_a_ledger_that_cannot_be_read_stops_every_command(self):
         original = self.intake.read_bytes()
         self.intake.write_bytes(original.replace(b'entity: request-intake', b'entity: [request-intake'))
         for command in (('intake', 'validate', 'demo', 'DEM-R-001'), ('permission', 'check', 'next-ticket', 'demo', '--ticket', self.ticket)):
@@ -83,8 +83,7 @@ class IntakeSurfacesTest(PermissionsFixture):
                 holds()
             self.assertEqual(caught.exception.code, 'invalid_frontmatter')
         self.assertEqual(_planning_merge._intake(self.root, 'demo', self.intake, self.intake.read_bytes()), 'unreadable')
-
-    def test_a_damaged_ledger_stops_every_command(self):
+        self.intake.write_bytes(original)
         event = self.ledger / 'event-000001.json'
         event.chmod(0o600)
         event.write_text('{}')

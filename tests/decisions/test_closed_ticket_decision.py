@@ -36,4 +36,5 @@ class ClosedRuleTest(unittest.TestCase):
         self.assertFalse(closed(closure, links, ['r1', 'r2', 'r3']))
         self.assertFalse(closed(dict(status='COMPLETE'), links, ['r1', 'r2']))
         self.assertFalse(closed(dict(closure, status='BLOCKED'), links, ['r1', 'r2']))
+        self.assertFalse(closed(closure, [], []))
         self.assertFalse(closed(None, [], []))

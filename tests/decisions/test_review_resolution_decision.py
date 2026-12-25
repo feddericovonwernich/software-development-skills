@@ -16,7 +16,7 @@ from support.cli import FACTORY
 sys.path.insert(0, str(FACTORY.parent))
 from factorylib.core import Failure
 from factorylib.delivery.gate import review_status
-from factorylib.delivery.retry import admit_dispatch, budget, check_ledger_record, review_resolution
+from factorylib.delivery.retry import admit_dispatch, budget, review_resolution
 
 
 def item(disposition, assignment, attempt, **fields):
@@ -78,7 +78,9 @@ class ReviewResolutionTest(unittest.TestCase):
     def test_without_an_accepted_resolution_the_lane_stays_halted(self):
         stalled = [*RESOLVED, progress(), item('stalled', 'review-again', 1)]
         unknown = [*RESOLVED, item('unknown', 'review-again', 1)]
+        never = [*STALLS, STRATEGY[0], item('resolved', 'review-first', 1)]
         for name, records, accepted in (('a later stall', stalled, ACCEPTED), ('an unaccepted verdict', RESOLVED, set()),
+                                        ('a strategy never prepared', never, ACCEPTED),
                                         ("another lane's verdict", RESOLVED, {('fresh-b-2', 2, 'round-07/b.md')}),
                                         ('the identity accepted on another round', RESOLVED,
                                          {('review-first', 1, 'round-03/a.md')}),
@@ -95,7 +97,7 @@ class ReviewResolutionTest(unittest.TestCase):
         state = budget([*stalled, reset], unexpected)
         self.assertEqual((state['haltEquivalent'], state['resolvedAttempt']), (False, None))
 
-    def test_replay_checks_the_resolution_a_preparation_names(self):
+    def test_replay_checks_the_resolution_a_reviews_preparation_names(self):
         budget([*RESOLVED, progress()], unexpected)
         for name, records in (('another attempt', [*RESOLVED, progress({**FIRST, 'attempt': 2})]),
                               ('another dispatch', [*RESOLVED, progress({**FIRST, 'dispatch': 'round-03/a.md'})]),
@@ -107,19 +109,12 @@ class ReviewResolutionTest(unittest.TestCase):
                               ('after a stall', [*STALLS, *STRATEGY, item('stalled', 'review-first', 1), progress()])):
             with self.subTest(name):
                 self.refused('retry_invalid', budget, records, unexpected)
-
-    def test_a_malformed_seat_is_an_invalid_record(self):
-        # The ledger refuses a seat that is not a name before replay asks whether it is a reviewer's.
-        fields = {**progress(), 'sequence': 1, 'prerequisite': 'review', 'seat': ['reviewerA']}
-        self.refused('retry_invalid', check_ledger_record, fields, 'review', 1)
-        check_ledger_record({**fields, 'seat': 'reviewerA'}, 'review', 1)
-
-    def test_an_objectives_progress_names_no_resolution(self):
         # An implementation objective's verified progress follows its accepted outcome (progress_from), not a review
         # resolution: its preparation replays without one, on its producer's seat.
         records = [*STALLS, item('prepared', 'fixer-3', 3, dispatch='round-05/fixer.md', seat='worker', continuation=False,
                                  verified_progress=True)]
         self.assertEqual(budget(records, unexpected)['pending']['assignment'], 'fixer-3')
+        self.refused('retry_invalid', budget, [*STALLS, dict(records[-1], resolution=FIRST)], unexpected)
 
     def test_inspection_and_admission_agree(self):
         # objective inspect's review status and dispatch prepare's admission, on the same ledgers and verdicts.

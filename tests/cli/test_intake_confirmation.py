@@ -126,6 +126,7 @@ class IntakeConfirmationTest(PermissionsFixture):
         self.assertEqual([self.standing(), self.standing('DEM-R-002')], ['confirmed', 'confirmed'])
         self.assertEqual(self.ask_to_confirm()['asks'], [])
         self.cli('intake', 'confirm-request', 'demo', 'DEM-R-003', status=1, violation='incomplete_scope')
+        self.cli('intake', 'confirm-request', 'demo', 'DEM-R-009', status=1)
         for wrong in ((), ('DEM-R-001', '--ready'), ('DEM-R-001', 'DEM-R-001')):
             self.cli('intake', 'confirm-request', 'demo', *wrong, status=2, violation='usage')
 

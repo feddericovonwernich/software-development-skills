@@ -28,10 +28,18 @@ class FactoryOwnershipTest(unittest.TestCase):
     def test_lifecycle_and_owner_check(self):
         with patch.object(sys, 'path', [str(FACTORY.parent), *sys.path]):
             from factorylib.cli.schedule import require_owner, Failure
+            from factorylib import _layout
+            from factorylib.cli.schedule import _ownership
         owner = self.factory('schedule', 'acquire')
         self.assertEqual(owner, {'run': self.run, 'pane': 'w7:p1', 'factory_run': str(self.brief)})
         self.assertEqual(json.loads(self.metadata.read_bytes()), owner)
         self.assertEqual(require_owner(self.root), self.brief)
+        checked = _layout._helper['_checked_roots']
+        with _layout.validation_pass():
+            earlier = checked.get()
+            with _ownership(self.root):
+                self.assertIsNot(checked.get(), earlier)
+            self.assertIs(checked.get(), earlier)
         self.brief.write_text('retained')
         with patch.dict(os.environ, HERDR_PANE_ID='w7:p2'):
             with self.assertRaises(Failure):
@@ -48,6 +56,19 @@ class FactoryOwnershipTest(unittest.TestCase):
     def test_failed_publication_leaves_no_partial_lock(self):
         with patch.object(sys, 'path', [str(FACTORY.parent), *sys.path]):
             from factorylib.cli import schedule
+        parent = os.open(self.root, os.O_DIRECTORY)
+        self.addCleanup(os.close, parent)
+        with patch('ctypes.CDLL', return_value=object()), self.assertRaises(schedule.Failure) as unsupported:
+            schedule._publish_lock(parent, 'missing-staging')
+        self.assertEqual(unsupported.exception.code, 'unsupported_platform')
+        with self.assertRaises(FileNotFoundError):
+            schedule._publish_lock(parent, 'missing-staging')
+        (self.root / 'owner.lock').mkdir()
+        (self.root / 'staging').mkdir()
+        with self.assertRaises(schedule.Failure) as conflict:
+            schedule._publish_lock(parent, 'staging')
+        self.assertEqual(conflict.exception.code, 'schedule_locked')
+        self.assertTrue((self.root / 'staging').is_dir())
         with patch.object(schedule, '_publish_lock', side_effect=OSError('publication failed')):
             with self.assertRaisesRegex(OSError, 'publication failed'):
                 schedule.acquire(self)
@@ -82,6 +103,12 @@ class FactoryOwnershipTest(unittest.TestCase):
     def test_preserve_unknown_and_incompatible_locks(self):
         self.lock.mkdir(parents=True)
         self.factory('schedule', 'acquire', status=1, violation='schedule_locked')
+        self.metadata.write_text('{')
+        self.factory('schedule', 'acquire', status=1, violation='schedule_locked')
+        alias = self.root / 'owner-copy'
+        alias.hardlink_to(self.metadata)
+        self.factory('schedule', 'acquire', status=1, violation='schedule_locked')
+        alias.unlink()
         self.metadata.write_text('{"pane":"w7:p1"}')
         self.factory('schedule', 'release', status=1)
         self.assertEqual(self.metadata.read_text(), '{"pane":"w7:p1"}')
@@ -131,75 +158,26 @@ class FactoryScheduleTest(unittest.TestCase):
         manifest.write_text(json.dumps({'limit': 2, 'tickets': tickets, 'holds': holds}))
         return self.factory('schedule', action, manifest, *args, status=status)
 
-    def test_ready_requires_confirmation_planning_and_every_dependency(self):
-        dependencies = [{'id': 'DEM-T-011', 'verified': True},
-                        {'id': 'DEM-T-012', 'verified': False}]
-        tickets = [self.ticket(1, dependencies=dependencies), self.ticket(2, confirmed=False),
-                   self.ticket(3, planning_verified=False), self.ticket(4, status='Draft')]
-        data = self.schedule(*tickets)
-        self.assertEqual(data['eligible'], [])
-        for ticket in tickets:
-            self.assertTrue(data['held'][ticket['id']])
-        self.assertIn('DEM-T-012', ' '.join(data['held']['DEM-T-001']))
-        dependencies[1]['verified'] = True
-        self.assertEqual(self.schedule(*tickets)['eligible'], ['DEM-T-001'])
+    # Every rule of eligibility and selection is the schedule model's own test. Here the command asks it about a manifest.
 
-    def test_pi_requires_separate_permission_even_when_relabelled(self):
-        pi = self.ticket(1, id='DEM-PI-001', queue='process-improvement')
-        self.assertEqual(self.schedule(pi)['eligible'], [])
-        self.assertEqual(self.schedule(dict(pi, id='DEM-T-001'))['eligible'], [])
-        self.assertEqual(self.schedule(dict(pi, queue='delivery'))['eligible'], [])
-        self.assertEqual(self.schedule(dict(pi, pi_authorized=True))['eligible'], [pi['id']])
-        queue_pi = self.ticket(2, queue='PI')
-        self.assertEqual(self.schedule(queue_pi)['eligible'], [])
-        self.assertEqual(self.schedule(dict(queue_pi, pi_authorized=True))['eligible'], [queue_pi['id']])
-
-    def test_active_and_stale_blocked_claims_both_consume_capacity(self):
-        tickets = [self.ticket(1, active=True, status='In Progress'),
-                   self.ticket(2, active=True, status='Blocked'), self.ticket(3)]
-        full = self.schedule(*tickets)
-        self.assertEqual(full['available_slots'], 0)
-        self.assertCountEqual(full['active'], ['DEM-T-001', 'DEM-T-002'])
-        self.assertEqual(full['eligible'], [])
-        spare = self.schedule(*tickets, args=('--limit', '3'))
-        self.assertEqual(spare['available_slots'], 0)
-        self.assertEqual(spare['limit'], 2)
-        reduced = self.schedule(*tickets, args=('--limit', '1'), action='inspect')
-        self.assertEqual(reduced['limit'], 1)
-        self.assertEqual(reduced['available_slots'], 0)
-
-    def test_exited_attempt_holds_only_affected_work_until_resolved(self):
-        tickets = [self.ticket(1, effects=['publish']), self.ticket(2, effects=['index'])]
+    def test_a_manifest_and_its_limit_decide_the_candidates(self):
         hold = {'attempt': 'attempt-1', 'effects': ['publish'], 'state': 'unknown'}
+        tickets = [self.ticket(1), self.ticket(2, dependencies=[{'id': 'DEM-T-012', 'verified': False}]),
+                   self.ticket(3, id='DEM-PI-001'), self.ticket(4, effects=['publish']), self.ticket(5, writes=['relative/path']),
+                   self.ticket(6, confirmed=False)]
         data = self.schedule(*tickets, holds=[hold])
-        self.assertEqual(data['available_slots'], 2)
-        self.assertEqual(data['eligible'], ['DEM-T-002'])
-        self.assertIn(hold['attempt'], ' '.join(data['held']['DEM-T-001']))
-        unknown = self.schedule(*tickets, holds=[dict(hold, effects=[])])
-        self.assertEqual(unknown['eligible'], [])
-        hold['state'] = 'resolved'
-        self.assertCountEqual(self.schedule(*tickets, holds=[hold])['eligible'],
-                              ['DEM-T-001', 'DEM-T-002'])
-
-    def test_unknown_scopes_do_not_grant_independence(self):
-        for scope in ({'writes': ['relative/path']}, {'writes': [str(self.root / '*.py')]},
-                      {'writes': [str(self.root / 'file?.py')]}, {'writes': [str(self.root / '[ab]')]},
-                      {'effects': ['unknown']}):
-            with self.subTest(scope=scope):
-                data = self.schedule(self.ticket(1, **scope))
-                self.assertEqual(data['eligible'], [])
-                self.assertTrue(data['held']['DEM-T-001'])
-
-    def test_verified_dependency_must_not_conflict_with_manifest_state(self):
-        dependency = self.ticket(1)
-        dependent = self.ticket(2, dependencies=[{'id': dependency['id'], 'verified': True}])
-        for state in ({'status': 'Ready'}, {'status': 'Done', 'active': True}):
-            with self.subTest(state=state):
-                data = self.schedule(dict(dependency, **state), dependent, action='inspect')
-                self.assertIn(dependent['id'], data['held'])
-                self.assertNotIn(dependent['id'], data['eligible'])
-        data = self.schedule(dict(dependency, status='Done'), dependent)
-        self.assertIn(dependent['id'], data['eligible'])
+        self.assertEqual((data['eligible'], data['limit'], data['available_slots']), (['DEM-T-001'], 2, 2))
+        for ticket, reason in zip(tickets[1:], ('DEM-T-012', 'process improvement', 'attempt-1', 'unknown write scope', 'not confirmed')):
+            self.assertIn(reason, ' '.join(data['held'][ticket['id']]))
+        self.assertIn('DEM-T-004', self.schedule(*tickets, holds=[dict(hold, state='resolved')])['eligible'])
+        # A stale claim of a Blocked ticket consumes capacity like any active one.
+        stale = self.ticket(7, active=True, status='Blocked')
+        self.assertEqual(self.schedule(*tickets, stale)['available_slots'], 1)
+        reduced = self.schedule(*tickets, stale, args=('--limit', '1'), action='inspect')
+        self.assertEqual((reduced['limit'], reduced['available_slots'], reduced['eligible']), (1, 0, []))
+        for refused in (dict(args=('--limit', '0')), dict(holds=[{'attempt': 'attempt-1'}])):
+            self.schedule(*tickets, **refused, status=1)
+        self.schedule(self.ticket(1, confirmed='false'), status=1)
 
     def test_equal_nested_and_symlinked_paths_and_shared_effects_conflict(self):
         directory = self.root / 'src'
@@ -224,33 +202,11 @@ class FactoryScheduleTest(unittest.TestCase):
                 self.assertTrue(active['held'][other['id']])
 
     def test_explicit_batch_must_fit_and_be_independent(self):
-        first = self.ticket(1, effects=['deploy'])
-        second = self.ticket(2)
-        third = self.ticket(3)
-        tickets = (first, second, third)
-        self.assertCountEqual(self.schedule(*tickets)['eligible'], [t['id'] for t in tickets])
+        first, second, third = self.ticket(1, effects=['deploy']), self.ticket(2), self.ticket(3)
         selection = ('--ticket', first['id'], '--ticket', second['id'])
-        data = self.schedule(*tickets, action='check', args=selection)
+        data = self.schedule(first, second, third, action='check', args=selection)
         self.assertEqual(data['selected'], [first['id'], second['id']])
-        self.schedule(*tickets, action='check', args=selection + ('--ticket', third['id']), status=1)
-        self.schedule(*tickets, action='check', args=('--ticket', first['id'], '--ticket', first['id']), status=1)
-        self.schedule(first, dict(second, writes=first['writes']), action='check', args=selection, status=1)
+        self.schedule(first, second, third, action='check', args=selection + ('--ticket', third['id']), status=1)
         self.schedule(first, dict(second, effects=['deploy']), action='check', args=selection, status=1)
-        self.schedule(dict(first, active=True), second, action='check',
-                      args=('--ticket', first['id']), status=1)
         self.schedule(first, dict(second, confirmed=False), action='check', args=selection, status=1)
         self.schedule(first, action='check', args=('--ticket', 'DEM-T-999'), status=1)
-        full = (dict(first, active=True), dict(second, active=True), third)
-        self.assertEqual(self.schedule(*full)['eligible'], [])
-        self.schedule(*full, action='check', args=('--ticket', third['id']), status=1)
-
-    def test_malformed_manifests_fail_closed(self):
-        missing = self.ticket(1)
-        del missing['active']
-        for tickets in ([missing], [self.ticket(1, confirmed='false')],
-                        [self.ticket(1, dependencies=[{'id': 'DEM-T-002'}])],
-                        [self.ticket(1), self.ticket(1)]):
-            with self.subTest(tickets=tickets):
-                self.schedule(*tickets, status=1)
-        self.schedule(self.ticket(1), holds=[{'attempt': 'attempt-1'}], status=1)
-        self.schedule(self.ticket(1), args=('--limit', '0'), status=1)

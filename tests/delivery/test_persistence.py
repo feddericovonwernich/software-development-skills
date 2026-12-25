@@ -132,6 +132,8 @@ class PersistenceTest(HandoffFixture):
         cli.parent.mkdir()
         cli.write_text('import {decide} from "../src/decision-barrier.ts"; console.log(decide("yes", "yes"));\n')
         captured = self.factory('assignment', 'capture', dispatch, '--authored-evidence', note)
+        recaptured = self.factory('assignment', 'capture', dispatch, '--evidence', self.delivery / captured['path'])
+        self.assertEqual(recaptured['path'], captured['path'])
         complete = ('assignment', 'complete', dispatch, '--body', self.body)
         for flag, value in (('--evidence-ref', captured['path']), ('--evidence', self.delivery / captured['path']),
                             ('--evidence', note)):

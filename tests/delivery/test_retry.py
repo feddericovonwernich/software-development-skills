@@ -2,6 +2,7 @@ import hashlib
 import json
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -18,6 +19,7 @@ with patch.object(sys, 'path', [str(rounds.FACTORY.parent), *sys.path]):
     from factorylib.core import Failure
     from factorylib.cli import _lanes
     from factorylib.cli.retry import dispatch_slot, project
+    from factorylib.cli.run import resume_check
 
 
 class FactoryRetryTest(unittest.TestCase):
@@ -48,6 +50,8 @@ class FactoryRetryTest(unittest.TestCase):
         stopped = self.inspect()
         self.assertEqual((stopped['consecutiveStalls'], stopped['totalStalls']), (1, 2))
         self.assertTrue(stopped['haltEquivalent'])
+        resumed = resume_check(SimpleNamespace(record=self.record, root=self.root))
+        self.assertTrue(any('compile' in step for step in resumed['judgment_required']))
         self.assertIn('upgrade', stopped['actions'])
         self.assertNotIn('continue', stopped['actions'])
         self.attempt(4, 'stalled', status=1, violation='retry_halted')
@@ -159,6 +163,12 @@ class FactoryRetryTest(unittest.TestCase):
             self.assertIsNone(model)
         self.attempt(4, 'stalled')
         self.assertEqual((self.inspect()['totalStalls'], self.inspect()['strategiesUsed']), (3, 0))
+        parent = self.delivery / 'retries'
+        moved = parent.rename(self.delivery / 'moved-retries')
+        parent.symlink_to(moved)
+        with self.assertRaises(Failure) as caught, dispatch_slot(*slot, preparing=False):
+            self.fail('Inspection followed a redirected retry ledger')
+        self.assertEqual(caught.exception.code, 'unsafe_path')
 
     def test_legacy_multiple_upgrades_remain_readable_but_do_not_replenish_budget(self):
         directory = self.delivery / 'retries' / 'compile'
@@ -188,76 +198,30 @@ class FactoryRetryTest(unittest.TestCase):
         self.assertEqual(self.factory('dispatch', 'inspect', prepared['dispatch'])['model'], 'local/later-reasoner')
         self.assertEqual({path: path.read_text() for path in originals}, originals)
 
-    def test_duplicate_attempt_cannot_replace_history_or_consume_second_stall(self):
-        self.attempt(1, 'stalled')
-        first = self.inspect()
-        self.attempt(1, 'stalled', status=1)
-        self.attempt(1, 'resolved', status=1)
-        self.assertEqual(self.inspect(), first)
-        self.attempt(2, 'stalled')
-        self.attempt(3, 'stalled', status=1)
-
-    def test_unknown_effects_hold_both_equivalent_and_upgraded_attempts(self):
-        self.attempt(1, 'unknown')
-        held = self.inspect()
-        self.attempt(2, 'stalled', status=1)
-        self.attempt(2, 'upgraded', '--model', 'reasoner', '--authorizer', 'orchestrator',
-                     '--expected', 'AC1 compiles without errors', status=1)
-        self.assertEqual(self.inspect(), held)
-        self.factory('run', 'resume-check', self.record, status=1)
-        self.attempt(1, 'resolved')
-        self.factory('run', 'resume-check', self.record)
-
     def test_resume_requires_original_brief_and_linked_round(self):
         self.factory('run', 'resume-check', self.record)
-        for path in (self.delivery / 'ticket-run.md', self.round):
+        for path, violation in ((self.delivery / 'ticket-run.md', 'brief_missing'), (self.round, 'round_missing')):
             with self.subTest(path=path):
                 original = path.read_bytes()
                 path.unlink()
-                self.factory('run', 'resume-check', self.record, status=1)
+                self.factory('run', 'resume-check', self.record, status=1, violation=violation)
                 self.assertFalse(path.exists())
                 path.write_bytes(original)
-
-    def test_resume_rejects_reserved_dispatch_without_outcome_or_rewriting(self):
-        instructions = self.root / 'reserved-instructions.md'
-        instructions.write_text('Implement AC1 and report the compile result.\n')
-        prepared = self.factory('dispatch', 'prepare', self.round, 'author',
-                                '--assignment', 'worker-reserved', '--attempt', '1',
-                                '--body', instructions)
-        dispatch = Path(prepared['dispatch'])
-        outcome = Path(prepared['outcome'])
-        launch = Path(f'{dispatch}.launch.json')
-        launch.write_text(json.dumps({
-            'dispatch': str(dispatch), 'outcome': str(outcome),
-            'name': prepared['writer'], 'assignment': 'worker-reserved',
-        }))
-        self.assertFalse(outcome.exists())
-        originals = {path: path.read_bytes() for path in (self.round, dispatch, launch)}
-
-        self.factory('run', 'resume-check', self.record, status=1)
-
-        self.assertFalse(outcome.exists())
-        self.assertTrue(launch.is_file())
-        self.assertEqual({path: path.read_bytes() for path in originals}, originals)
-
-    def test_resume_rejects_round_dispatch_hash_mismatch_without_rewriting(self):
-        instructions = self.root / 'hash-instructions.md'
-        instructions.write_text('Implement AC1 and report the compile result.\n')
-        prepared = self.factory('dispatch', 'prepare', self.round, 'author',
-                                '--assignment', 'worker-hash', '--attempt', '1',
-                                '--body', instructions)
-        dispatch = Path(prepared['dispatch'])
-        dispatch_bytes = dispatch.read_bytes()
-        round_text = self.round.read_text()
-        digest = prepared['sha256']
-        self.assertIn(digest, round_text)
-        self.round.write_text(round_text.replace(digest, '0' * 64, 1))
-        changed_round = self.round.read_bytes()
-
-        self.factory('run', 'resume-check', self.record, status=1)
-
-        self.assertEqual(dispatch.read_bytes(), dispatch_bytes)
-        self.assertEqual(self.round.read_bytes(), changed_round)
+        retries = self.delivery / 'retries'
+        retries.write_text('not a ledger')
+        unsafe, = resume_check(SimpleNamespace(root=self.root, record=self.record))['violations']
+        self.assertEqual(unsafe['code'], 'retry_path_unsafe')
+        self.assertTrue(unsafe['message'])
+        retries.unlink()
+        empty = self.root / 'empty'
+        empty.mkdir()
+        retries.symlink_to(empty)
+        self.factory('retry', 'inspect', self.record, 'compile', status=1, violation='unsafe_path')
+        retries.unlink()
+        retries.mkdir()
+        (retries / 'compile').symlink_to(empty)
+        self.factory('retry', 'inspect', self.record, 'compile', status=1, violation='retry_missing')
+        self.factory('run', 'resume-check', self.record, status=1, violation='retry_invalid')
 
     def test_resume_rechecks_dispatch_and_accepted_original_without_repair(self):
         body = self.root / 'instructions.md'
@@ -267,6 +231,21 @@ class FactoryRetryTest(unittest.TestCase):
                                 '--body', body)
         dispatch = Path(prepared['dispatch'])
         outcome = Path(prepared['outcome'])
+        launch = Path(f'{dispatch}.launch.json')
+        registered = self.round.read_bytes()
+        self.assertIn(prepared['sha256'].encode(), registered)
+        # A round that names another dispatch, or a claim whose outcome is missing, is refused and stays as it is.
+        for path, content in ((self.round, registered.replace(prepared['sha256'].encode(), b'0' * 64, 1)),
+                              (launch, json.dumps(dict(dispatch=str(dispatch), outcome=str(outcome), name=prepared['writer'],
+                                                       assignment='worker-1')).encode())):
+            with self.subTest(path=path.name):
+                path.write_bytes(content)
+                before = {item: item.read_bytes() for item in (self.round, dispatch, path)}
+                self.factory('run', 'resume-check', self.record, status=1)
+                self.assertFalse(outcome.exists())
+                self.assertEqual({item: item.read_bytes() for item in before}, before)
+                self.round.write_bytes(registered)
+        launch.unlink()
         evidence = 'architecture/round-01/evidence/compile.txt'
         body.write_text('AC1 compiled successfully.\n')
         self.factory('evidence', 'capture', self.record, body, evidence)

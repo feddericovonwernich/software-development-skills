@@ -80,50 +80,46 @@ class ExhaustedReviewHandoffTest(ReviewFixture):
         # Admission now admits the dispatch it refused.
         self.assertTrue(Path(self.dispatch(plan)['dispatch']).is_file())
 
-    def test_an_upstream_retry_still_to_settle_holds_the_ticket(self):
+    def planner(self):
+        planner, = [o for o in self.factory('objective', 'inspect', self.record)['objectives']
+                    if o['prerequisite'] == 'plan-fix']
+        return planner
+
+    def test_impediments_independent_work_and_retries_to_settle_still_hold_the_ticket(self):
+        # A second architecture fixer stopped with NO_PROGRESS: its work does not wait on the architecture review.
+        self.exhausted(extra=True, impediment=True)
+        extra = ('design-extra', 'repair, narrow, continue, replace, ask')
+        # The plan author's impediment is the coordinator's to repair and settle first: it waits on no review.
+        planner = self.planner()
+        self.assertEqual((planner['actions'], planner['dispatches'], planner['waitsFor']), (['repair', 'ask'], False, None))
+        self.assertEqual(self.held(), [('plan-fix', 'repair, ask'), extra])
+        self.factory('retry', 'record', self.record, 'plan-fix', '--assignment', 'plan-1', '--attempt', '1',
+                     '--disposition', 'resolved', '--reason', 'Fixture restored', '--expected', 'The plan loads it')
+        self.assertEqual(self.planner()['waitsFor']['gate'], 'architecture')
         # B's attempt on the renewed review has an outcome still to record: the plan producer's admission refuses on
         # that hold, so the plan waits on no review and holds the ticket (Astra review of #186).
-        self.exhausted()
         b, = [item for item in metadata(self.new_review)['assignments'] if item['role'] == 'fresh-b']
         record = ('retry', 'record', self.record, 'review-b', '--assignment', b['assignment'], '--attempt',
                   str(b['attempt']), '--disposition')
         self.factory(*record, 'unknown')
         self.assertIsNone(self.planner()['waitsFor'])
         rows = self.held('review_recovery')
-        self.assertIn(('plan-fix', 'repair, narrow, continue, replace, ask'), rows)
+        self.assertIn(('plan-fix', 'continue'), rows)
         self.assertEqual([action for target, action in rows if target.startswith('architecture/ticket')], ['reconcile'])
         # Once the coordinator records it, the plan waits on the review again, and A's state is unchanged.
         self.factory(*record, 'resolved')
-        self.assertEqual(self.planner()['waitsFor']['gate'], 'architecture')
-        review, = self.factory('objective', 'inspect', self.record)['reviews']
+        data = self.factory('objective', 'inspect', self.record)
+        review, = data['reviews']
         self.assertEqual((review['next']['action'], review['next']['canBlock'], review['next']['lane']['stop']),
                          ('exhausted', True, 'unreachable'))
-
-    def planner(self):
-        planner, = [o for o in self.factory('objective', 'inspect', self.record)['objectives']
-                    if o['prerequisite'] == 'plan-fix']
-        return planner
-
-    def test_independent_actionable_work_still_holds_the_ticket(self):
-        # A second architecture fixer stopped with NO_PROGRESS: its work does not wait on the architecture review.
-        self.exhausted(extra=True)
-        data = self.factory('objective', 'inspect', self.record)
         waits = {o['prerequisite']: o['waitsFor'] for o in data['objectives']}
         self.assertEqual((waits['design-extra'], waits['plan-fix']['gate']), (None, 'architecture'))
-        self.assertEqual(self.held(), [('design-extra', 'repair, narrow, continue, replace, ask')])
+        self.assertEqual(self.held(), [extra])
         # It can run now: a new architecture round admits its dispatch.
         producer = Path(self.factory('round', 'create', self.record, 'architecture', '6', '--mode', 'full', '--scope',
                                      'ticket', '--decision', 'Extend the design', '--binding', 'a' * 64)['round'])
         self.factory('dispatch', 'prepare', producer, 'fixer', '--prerequisite', 'design-extra', '--assignment',
                      'design-extra-2', '--attempt', '2', '--body', self.body)
-
-    def test_an_unsettled_impediment_still_holds_the_ticket(self):
-        # The plan author's impediment is the coordinator's to repair and settle first: it waits on no review.
-        self.exhausted(impediment=True)
-        planner, = [o for o in self.factory('objective', 'inspect', self.record)['objectives']
-                    if o['prerequisite'] == 'plan-fix']
-        self.assertEqual((planner['actions'], planner['dispatches'], planner['waitsFor']), (['repair', 'ask'], False, None))
-        self.assertEqual(self.held(), [('plan-fix', 'repair, ask')])
 
     def exhausted(self, *, extra=False, impediment=False, renewal=False):
         """The #185 sequence up to Reviewer A's owner stop. The stalls are recorded on A's prerequisite before its

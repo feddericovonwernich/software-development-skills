@@ -17,6 +17,16 @@ PI = (TICKET.replace('DEM-T-001', 'DEM-PI-001').replace('version: 1.4', 'version
 
 class FactoryVaultTest(VaultFixture):
     def test_confirmed_and_ready_still_require_judgment(self):
+        project = self.ticket.parents[1] / 'project.md'
+        templates = project.parents[1] / 'templates'
+        for path, domains in ((project, ('intake', 'ticket')), (templates, ('ticket',))):
+            saved = path.rename(path.with_suffix('.saved'))
+            path.symlink_to(saved)
+            for domain in domains:
+                report = self.validate(domain, 'DEM-R-001' if domain == 'intake' else 'DEM-T-001', 1)
+                self.assertEqual(report['violations'][0]['code'], 'unsafe_path')
+            path.unlink()
+            saved.rename(path)
         self.validate('intake', 'DEM-R-001')
         self.validate('ticket', 'DEM-T-001')
 
@@ -37,10 +47,12 @@ class FactoryVaultTest(VaultFixture):
         self.ticket.write_text(TICKET.replace('[x] Relevant sibling', '[ ] Relevant sibling'))
         self.validate('ticket', 'DEM-T-001', 1)
 
-    def test_ready_requires_confirmed_interpretation(self):
-        self.intake.write_text(INTAKE.replace('Interpretation status: Confirmed',
-                                              'Interpretation status: Unconfirmed'))
-        self.validate('ticket', 'DEM-T-001', 1)
+    def test_ready_requires_confirmed_interpretation_and_replay_steps(self):
+        for missing in ('Interpretation status: Confirmed', 'Open Summary with an empty local run directory.'):
+            with self.subTest(missing=missing):
+                self.intake.write_text(INTAKE.replace(missing, ''))
+                self.validate('intake', 'DEM-R-001', 1)
+                self.validate('ticket', 'DEM-T-001', 1)
 
     def test_conflicting_filename_ids(self):
         self.intake.rename(self.intake.with_name('DEM-R-002-run-summary.md'))
@@ -55,7 +67,16 @@ class FactoryVaultTest(VaultFixture):
     def test_source_must_resolve_to_actual_intake_path(self):
         self.ticket.write_text(TICKET.replace('intakes/DEM-R-001-run-summary',
                                               'intakes/DEM-R-001-wrong-slug'))
-        self.validate('ticket', 'DEM-T-001', 1)
+        report = self.validate('ticket', 'DEM-T-001', 1)
+        self.assertTrue(report['violations'][0]['message'])
+        alias = self.intake.with_name('DEM-R-001-wrong-slug.md')
+        alias.symlink_to(self.intake)
+        self.assertIn('does not resolve', self.validate('ticket', 'DEM-T-001', 1)['violations'][0]['message'])
+        alias.unlink()
+        (self.intake.parent.parent / 'alias').symlink_to(self.intake.parent, target_is_directory=True)
+        self.ticket.write_text(TICKET.replace('intakes/DEM-R-001-run-summary', 'alias/DEM-R-001-run-summary'))
+        mismatch, = self.validate('ticket', 'DEM-T-001', 1)['violations']
+        self.assertEqual(mismatch['code'], 'invalid_ticket')
 
     def test_ready_ticket_requires_complete_story_traceability_and_scenarios(self):
         for old, new in (

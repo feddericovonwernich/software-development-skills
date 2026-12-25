@@ -36,6 +36,13 @@ class FactoryReconcileTest(handoff.HandoffFixture):
         ledger = self.round.read_bytes()
         args = ('assignment', 'reconcile', self.round)
         self.factory(*args)
+        self.factory(*args[:2], self.root, status=1, violation='invalid_round')
+        for value in ('relative', None):
+            fields = handoff.metadata(self.round)
+            fields['record'] = value
+            self.round.write_text('---\n' + yaml.safe_dump(fields) + '---\n')
+            self.factory(*args, status=1, violation='invalid_round')
+            self.round.write_bytes(ledger)
         for path in (outcome, outcome.with_name('dispatch.md'), self.delivery / evidence['path']):
             with self.subTest(original=path):
                 original = path.read_bytes()
@@ -48,27 +55,22 @@ class FactoryReconcileTest(handoff.HandoffFixture):
 
 
 class ReplacementProvenanceTest(QuestionFixture):
-    provenance = dict(intake=dict(id='PAY-R-1', sha256='a' * 64), dependencies=['PAY-0'])
+    # The delivery started over on this commit (ADR-047).
+    provenance = dict(intake=dict(id='PAY-R-1', sha256='a' * 64), dependencies=['PAY-0'], base_revision='a' * 40)
 
-    def test_a_replacement_carries_the_intake_and_the_dependencies_over(self):
-        self.exchange()
-        bound = self.cli('question', 'bind-answer', self.record, '1', '--dispatch-draft', self.dispatch(2, draft=True))
-        kept = handoff.metadata(Path(bound['dispatch']))
-        self.assertEqual({key: kept[key] for key in self.provenance}, self.provenance)
-
-
-class ReplacementStartTest(QuestionFixture):
-    provenance = dict(base_revision='a' * 40)  # Of a delivery that started over (ADR-047).
-
-    def test_a_replacement_bound_to_an_answer_keeps_the_starting_commit(self):
+    def test_a_replacement_keeps_the_intake_dependencies_and_starting_commit(self):
         self.exchange()
         draft = self.dispatch(2, draft=True)
         original = draft.read_text()
         draft.write_text(original.replace('---\n', f"---\nbase_revision: {'b' * 40}\n", 1))
         args = ('question', 'bind-answer', self.record, '1', '--dispatch-draft', draft)
         self.cli(*args, status=1, violation='dispatch_identity')
+        for location in (self.planning / 'absent', self.planning / 'obsidian-vault'):
+            draft.write_text(original.replace(f'repository: {self.planning}', f'repository: {location}'))
+            self.cli(*args, status=1, violation='dispatch_identity')
         draft.write_text(original)
-        self.assertEqual(handoff.metadata(Path(self.cli(*args)['dispatch']))['base_revision'], 'a' * 40)
+        kept = handoff.metadata(Path(self.cli(*args)['dispatch']))
+        self.assertEqual({key: kept[key] for key in self.provenance}, self.provenance)
 
 
 class FactoryQuestionTest(QuestionFixture):
@@ -100,6 +102,8 @@ class FactoryQuestionTest(QuestionFixture):
         self.root = self.worktree
         self.assertEqual(self.cli('run', 'resume-check', self.record)['owner'], 'worker-1')
         self.assertEqual((data['orchestrator'], handoff.metadata(path)['assignment']), ('pay-1-owner-2',) * 2)
+        self.cli('run', 'handover', self.record, '--attempt', '2', '--dispatch-sha256', data['file_sha256'],
+                 status=2, violation='usage')
         self.cli('run', 'handover', self.record, '--owner', data['orchestrator'], '--attempt', '2',
                  '--dispatch-sha256', data['file_sha256'])
         self.root = self.planning
@@ -165,6 +169,10 @@ class FactoryQuestionTest(QuestionFixture):
         draft = self.dispatch(2, draft=True)
         args = ('question', 'bind-answer', self.record, '1', '--dispatch-draft', draft)
         q, a = Path(question['question']), Path(answer['answer'])
+        original = q.read_bytes()
+        q.write_bytes(original.replace(b'attempt: 1', b'attempt: 2'))
+        self.cli(*args, status=1, violation='answer_mismatch')
+        q.write_bytes(original)
         for path, before, after in (
                 (q, b'Which base?', b'Changed?'),
                 (q, b'writer: worker-1', b'writer: worker-2'),
@@ -197,6 +205,15 @@ class FactoryQuestionTest(QuestionFixture):
         alias.symlink_to(self.planning)
         (self.planning / 'invalid.md').write_bytes(b'\xff')
         self.cli(*args[:-1], alias / 'invalid.md', status=1, violation='unsafe_path')
+        self.cli(*args[:-1], self.planning, status=1, violation='invalid_draft')
+        for sequence in ('0', 'one'):
+            self.cli(*args[:3], sequence, *args[4:], status=1, violation='invalid_sequence')
+        brief = Path(json.loads(self.record.read_text())['delivery_root']) / 'ticket-run.md'
+        saved = brief.rename(brief.with_suffix('.original'))
+        brief.symlink_to(saved)
+        self.cli(*args, status=1, violation='invalid_brief')
+        brief.unlink()
+        saved.rename(brief)
         for path in (draft, Path(answer['answer']), self.record):
             moved = path.rename(path.with_suffix('.saved'))
             path.symlink_to(moved)
@@ -205,6 +222,11 @@ class FactoryQuestionTest(QuestionFixture):
             moved.rename(path)
         destination = self.ticket / 'ticket-dispatch-02.md'
         self.assertFalse(destination.exists())
+        for occupied in (Path(str(destination) + '.launch.json'), self.ticket / 'outcome-02.md'):
+            occupied.touch()
+            self.cli(*args, status=1, violation='dispatch_exists')
+            self.assertFalse(destination.exists())
+            occupied.unlink()
         destination.symlink_to(draft)
         saved = draft.read_bytes()
         self.cli(*args, status=1)
@@ -220,6 +242,22 @@ class FactoryQuestionTest(QuestionFixture):
             self.cli('question', 'answer', *self.scope, str(sequence), '--assignment', f'ticket-{attempt}',
                      '--writer', writer, '--body', self.body, status=status)
 
+        args = ('question', 'create', *self.scope, '--assignment', 'ticket-1', '--writer', 'worker-1', '--body')
+        self.cli(*args, self.ticket, status=1, violation='invalid_body')
+        link = self.root / 'link.md'
+        link.symlink_to(self.body)
+        self.cli(*args, link, status=1, violation='invalid_body')
+        original = self.body.read_bytes()
+        self.body.write_bytes(b'\xff')
+        self.cli(*args, self.body, status=1, violation='invalid_body')
+        self.body.write_bytes(original)
+        unsafe = self.ticket / 'question-01.md'
+        unsafe.symlink_to(self.body)
+        self.cli(*args, self.body, status=1, violation='question_corrupt')
+        unsafe.unlink()
+        unsafe.mkdir()
+        self.cli(*args, self.body, status=1, violation='question_corrupt')
+        unsafe.rmdir()
         create(1, 'worker-2', status=1)
         create(1, 'worker-1')
         first = self.ticket / 'question-01.md'
@@ -254,9 +292,23 @@ class FactoryQuestionTest(QuestionFixture):
                                      'name': 'worker-1', 'assignment': 'ticket-1'}))
         args = ('assignment', 'reconcile-ticket', *self.scope, '--attempt', '1',
                 '--dispatch-sha256', handoff.digest(dispatch))
+        moved = self.record.rename(self.record.with_suffix('.saved'))
+        self.cli(*args, status=1, violation='delivery_missing')
+        moved.rename(self.record)
+        original = self.record.read_bytes()
+        for key, value in (('run', 'another'), ('ticket', 'PAY-2'), ('factory_run', None)):
+            self.record.write_text(json.dumps({**json.loads(original), key: value}))
+            self.cli(*args, status=1, violation='invalid_layout')
+        self.record.write_bytes(original)
+        moved = dispatch.rename(dispatch.with_suffix('.original'))
+        self.cli(*args, status=1, violation='dispatch_missing')
+        moved.rename(dispatch)
         data = self.cli(*args)
         self.assertEqual((data['status'], data['writer']), ('claimed', 'worker-1'))
         outcome = Path(paths['outcome'])
+        outcome.symlink_to(dispatch)
+        self.cli(*args, status=1, violation='invalid_layout')
+        outcome.unlink()
         fields = {'run': layout.RUN, 'ticket': layout.TICKET, 'assignment': 'ticket-1',
                   'attempt': 1, 'writer': 'worker-1', 'status': 'COMPLETE'}
         outcome.write_text('---\n' + yaml.safe_dump(fields) + '---\nDone.\n')
@@ -288,6 +340,11 @@ class FactoryQuestionTest(QuestionFixture):
     def test_dispatch_author_cannot_be_its_orchestrator(self):
         path = self.ticket / 'ticket-dispatch.md'
         fields = handoff.metadata(path)
+        other = self.base / 'unrelated'
+        self.git('init', '-q', '-b', fields['branch'], other)
+        for tree in (self.planning, self.planning / 'obsidian-vault', self.base / 'missing', other):
+            self.cli('assignment', 'inspect-ticket', *self.scope, '--attempt', '1', '--worktree', tree,
+                     status=1, violation='dispatch_identity')
         fields['orchestrator'] = fields['writer']
         path.write_text('---\n' + yaml.safe_dump(fields) + '---\nDeliver AC1.\n')
         self.cli('question', 'create', *self.scope, '--assignment', 'ticket-1',

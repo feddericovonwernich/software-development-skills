@@ -3,11 +3,16 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
 from support import factory_process
 from support.cli import FACTORY
+
+sys.path.insert(0, str(FACTORY.parent))
+from factorylib.cli import _baseline, _durable
+from factorylib.core import Failure
 
 
 class FactoryGitPolicyTest(unittest.TestCase):
@@ -42,6 +47,32 @@ class FactoryGitPolicyTest(unittest.TestCase):
         self.assertEqual([v['code'] for v in report['violations']], [violation] if violation else [])
         return report['data']
 
+    def test_unpublished_branch_and_prior_push_identity(self):
+        self.git('update-ref', 'refs/remotes/origin/main', self.base)
+        self.git('switch', '-c', 'integration')
+        self.plan.write_text('Additional work\n')
+        tip = self.commit('Work on integration')
+        self.git('branch', 'delivery')
+        self.git('tag', 'integration', self.base)
+        # The tag does not define the branch's start. Only reusing the abandoned branch itself is refused.
+        _baseline.require_unused_branch(self.root, 'delivery', 'integration')
+        doubts = _baseline.judge_base(self.root, 'integration', tip, [('old', tip)])
+        self.assertIn('old', ' '.join(doubts))
+        with self.assertRaises(Failure) as refused:
+            _baseline.judge_base(self.root, 'integration', tip, [('integration', tip)])
+        self.assertEqual(refused.exception.code, 'abandoned_base')
+
+        # A sent note from an earlier release still protects a retry after a lost reply.
+        fields = dict(ticket='DEM-T-1', branch='delivery', base_revision=self.base)
+        identity = '\0'.join([str(self.root), 'DEM-T-1', 'delivery', self.base, 'None', 'None'])
+        key = hashlib.sha256(identity.encode()).hexdigest()[:32]
+        folder = _durable.store(self.root) / 'pushes'
+        folder.mkdir(mode=0o700)
+        note = dict(checkout=str(self.root), ticket='DEM-T-1', branch='delivery', commit=tip)
+        (folder / f'{key}-{tip}.sent').write_text(json.dumps(note) + '\n')
+        self.assertIs(_baseline.foreign_remote(self.root, self.root, fields, tip, 'a' * 40), False)
+        self.assertTrue(_baseline.foreign_remote(self.root, self.root, dict(fields, restart='new'), tip, 'a' * 40))
+
     def test_planning_compares_artifacts_across_independent_commits(self):
         self.git('switch', '-c', 'approved')
         self.plan.write_text('Revised\n')
@@ -57,6 +88,14 @@ class FactoryGitPolicyTest(unittest.TestCase):
         data = self.factory(*args)
         self.assertEqual((data['approved'], data['base']), (approved, merged))
         self.assertEqual(data['differences'], [])
+        missing = self.factory(*args, '--artifact', 'absent', violation='planning_content_mismatch')
+        self.assertEqual(missing['missing'], [{'revision': rev, 'path': 'absent'} for rev in (approved, merged)])
+        gh = self.root / 'gh'
+        gh.write_text('#!/bin/sh\necho "not JSON"\n')
+        gh.chmod(0o700)
+        self.env['PATH'] = f"{self.root}:{self.env['PATH']}"
+        self.factory(*args[:-2], '--pr', '42', violation='invalid_pr_response')
+        gh.unlink()
         self.plan.write_text('Unapproved change\n')
         self.commit('Change planning content')
         data = self.factory(*args, violation='planning_content_mismatch')
@@ -101,6 +140,10 @@ class FactoryGitPolicyTest(unittest.TestCase):
         self.assertEqual(data['changed'], ['src/main.py'])
         self.assertEqual(data['outside_scope'], [outside])
         self.assertEqual(data['commits'], [third, second, first])
+        self.git('branch', 'prior', first)
+        self.git('branch', '--set-upstream-to=prior')
+        unscoped = self.factory(*delivery[:-2])
+        self.assertEqual((unscoped['outside_scope'], unscoped['ahead'], unscoped['behind']), ([], 2, 0))
 
     def test_local_run_evidence_is_forbidden_even_inside_scope(self):
         evidence = '.sdlc/orchestrations/run-1/report.md'
@@ -130,3 +173,6 @@ class FactoryGitPolicyTest(unittest.TestCase):
         self.assertEqual(data['revision'], reviewed)
         self.assertEqual(data['sha256'], digest)
         self.factory('evidence', 'revision', 'HEAD', path.name, digest, violation='digest_mismatch')
+        for candidate in (str(path), '../review evidence.bin', ''):
+            self.factory('evidence', 'revision', reviewed, candidate, digest, violation='invalid_path')
+        self.factory('evidence', 'revision', reviewed, 'missing', digest, violation='evidence_invalid')

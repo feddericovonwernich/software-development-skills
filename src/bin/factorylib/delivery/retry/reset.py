@@ -145,4 +145,3 @@ def reset_event(state, sequence, request, approval):
     """The reset record that applies an approved request at this ledger sequence."""
     return dict(reset_binding(state), disposition='reset', sequence=sequence,
                 objective_history=True, request=request, approval=approval)
-# Moved from cli/objective.py

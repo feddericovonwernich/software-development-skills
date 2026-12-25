@@ -56,10 +56,16 @@ class ClaudeTranscriptTest(unittest.TestCase):
         empty = self.dir / 'empty.jsonl'
         write(empty, claude_header(SESSION, self.cwd)[:3])
         self.assertRaises(ValueError, runtime.session_header, empty, 'claude')
+        for entry in ([], dict(cwd=str(self.cwd)), dict(sessionId=SESSION, cwd=1),
+                      dict(sessionId='', cwd=str(self.cwd)), dict(sessionId=123, cwd=str(self.cwd))):
+            with self.subTest(entry=entry):
+                write(empty, [entry], mode='w')
+                self.assertRaises(ValueError, runtime.session_header, empty, 'claude')
 
     def test_session_matches_on_its_harness(self):
         path = runtime.Reference('claude', 'path', str(self.path))
         self.assertTrue(runtime.session_matches(path, {'id': SESSION, 'harness': 'claude'}, cwd=self.cwd))
+        self.assertEqual(runtime.transcript(path, self.cwd), self.path)
         self.assertFalse(runtime.session_matches(path, {'id': OTHER, 'harness': 'claude'}))
         self.assertFalse(runtime.session_matches(path, {'id': SESSION, 'harness': 'claude'}, cwd=self.dir))
         self.assertFalse(runtime.session_matches(path, {'id': SESSION}))
@@ -86,6 +92,8 @@ class ClaudeTranscriptTest(unittest.TestCase):
                 claude_answer(SESSION, self.cwd, FORM + ' ', LABEL))
         refuses(self, 'reset_held', self.approval, ask, claude_answer(SESSION, self.cwd, FORM, LABEL),
                 claude_answer(SESSION, self.cwd, FORM, LABEL))
+        ask['message']['content'][0]['input'] = {}
+        refuses(self, 'approval_required', self.approval, ask, claude_answer(SESSION, self.cwd, FORM, LABEL))
 
 
 class ClaudeLocateTest(StructuredHerdr, unittest.TestCase):
@@ -115,6 +123,10 @@ class ClaudeLocateTest(StructuredHerdr, unittest.TestCase):
                          ('idle', 'w1:p2'))
         self.assertEqual(self.locate(self.pane('w1:p2', ['claude', '--resume', SESSION])), ('working', 'w1:p2'))
         self.assertEqual(self.locate(launched, self.pane('w1:p4', ['claude', '--session-id', SESSION])), ('unknown', 'w1:p1'))
+        self.assertEqual(self.locate(self.pane('w1:p2', ['node', 'cli.js'], name='node')), ('unknown', 'w1:p1'))
+        self.assertEqual(self.locate(launched, refs=dict(self.refs, harness='other')), ('unknown', 'w1:p1'))
+        launched['process_info']['pane_id'] = 'w1:p3'
+        self.assertEqual(self.locate(launched), ('unknown', 'w1:p1'))
 
     def test_other_sessions_are_not_followed(self):
         for argv in (['claude', '--session-id', OTHER], ['claude', '--resume', SESSION, '--fork-session'],
@@ -128,14 +140,14 @@ class ClaudeLocateTest(StructuredHerdr, unittest.TestCase):
                    agent_session=dict(source='herdr:omp', agent='omp', kind='id', value=SESSION))
         self.assertEqual(self.locate(omp, original='w1:p9'), ('missing', 'w1:p9'))
 
-    def test_uncertain_foreground_is_unknown(self):
-        self.assertEqual(self.locate(self.pane('w1:p2', ['node', 'cli.js'], name='node')), ('unknown', 'w1:p1'))
-        self.assertEqual(self.locate(self.pane('w1:p2', ['claude', '--session-id', SESSION]),
-                                     refs=dict(self.refs, harness='other')), ('unknown', 'w1:p1'))
 
     def test_herdr_reference_corroborates(self):
         reported = self.pane('w1:p2', ['claude'], session=SESSION)
         self.assertEqual(self.locate(reported), ('working', 'w1:p2'))
+        path = Path(self.cwd) / f'{SESSION}.jsonl'
+        write(path, claude_header(SESSION, self.cwd))
+        self.assertEqual(runtime.locate(runtime.snapshot(), 'w1:p1', dict(self.refs, path=str(path))),
+                         ('working', 'w1:p2'))
         self.assertEqual(self.locate(self.pane('w1:p2', ['claude', '--session-id', SESSION], session=OTHER),
                                      original='w1:p9'), ('missing', 'w1:p9'))
 
@@ -174,6 +186,16 @@ class ClaudeOwnerApprovalTest(StructuredHerdr, unittest.TestCase):
         for row, owner in ((moved, None), (None, dict(self.owner, harness='omp')), (None, dict(self.owner, harness='x'))):
             with self.subTest(owner=owner), self.assertRaises(Failure):
                 self.session(row, owner)
+        for fields in (dict(pane='bad'), dict(session='relative'), dict(session_id=''), dict(session=str(self.transcript))):
+            with self.subTest(fields=fields), self.assertRaises(Failure) as caught:
+                self.session(owner={**self.owner, **fields})
+            self.assertEqual(caught.exception.code, 'continuity_owner')
+        self.transcript.unlink()
+        with self.assertRaisesRegex(Failure, 'original native session'):
+            self.session()
+        write(self.transcript, [dict(cwd=str(self.planning))], mode='w')
+        with self.assertRaisesRegex(Failure, 'verify owner session header'):
+            self.session()
         write(self.transcript, claude_header(OTHER, self.planning), mode='w')
         with self.assertRaises(Failure) as caught:
             self.session()

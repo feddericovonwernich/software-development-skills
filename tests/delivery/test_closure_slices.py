@@ -17,23 +17,6 @@ from factorylib.delivery.ticket import read_brief
 
 
 class ClosureSliceTest(ClosureFixture):
-    def test_staged_green_requires_current_setup_and_behavior_before_next_slice(self):
-        self.review('architecture')
-        self.review('tests', 'plan')
-        self.review('tests', 'slice-01', inputs=self.with_test_file(self.bind('before', self.base, 'Expected RED')))
-        rejected = self.bind('rejected', self.first, 'Setup passed; result incorrect')
-        self.review('code', 'slice-01', inputs=rejected, verdict='REQUEST_CHANGES')
-        current, log = self.bind('replacement', self.head, 'Setup passed; empty result correct')
-        current['evidence'].append(rejected[1])
-        proof = dict(setup_status='passed', behavior_status='passed',
-                     setup_evidence=log['path'], behavior_evidence=log['path'])
-        for number, name in enumerate(('setup_evidence', 'behavior_evidence'), 3):
-            bad = {**current, 'proof': {**proof, name: rejected[1]['path']}}
-            self.review('code', 'slice-01', number=number, inputs=(bad, log), violation='review_preflight')
-            self.matrix_dispatch(number, scope='slice-02', status=1)
-        self.gate(self.review('code', 'slice-01', number=5, inputs=(current, log)))
-        self.matrix_dispatch(5, scope='slice-02')
-
     def test_staged_correction_can_reapprove_plan_but_not_unchanged_slice_tests(self):
         self.review('architecture')
         plan = self.review('tests', 'plan')
@@ -68,31 +51,45 @@ class ClosureSliceTest(ClosureFixture):
         self.check('full', rounds, **staged, test_correction=True,
                    superseded_rounds=[{'path': r['path'], 'binding': r['binding']} for r in old])
 
-    def test_only_resolvable_green_or_bound_snapshot_unlocks_next_slice(self):
+    def test_only_a_current_resolvable_green_unlocks_the_next_slice(self):
         self.review('architecture')
         self.review('tests', 'plan')
-        self.review('tests', 'slice-01', inputs=self.with_test_file(self.bind('red', self.base, 'Expected failure')))
-        candidate, log = self.bind('green', self.first, 'Setup and behavior passed')
+        self.review('tests', 'slice-01', inputs=self.with_test_file(self.bind('before', self.base, 'Expected RED')))
+        rejected = self.bind('rejected', self.first, 'Setup passed; result incorrect')
+        self.review('code', 'slice-01', inputs=rejected, verdict='REQUEST_CHANGES')
+        current, log = self.bind('replacement', self.head, 'Setup passed; empty result correct')
+        current['evidence'].append(rejected[1])
+        proof = dict(setup_status='passed', behavior_status='passed',
+                     setup_evidence=log['path'], behavior_evidence=log['path'])
+        for number, name in enumerate(('setup_evidence', 'behavior_evidence'), 3):
+            bad = {**current, 'proof': {**proof, name: rejected[1]['path']}}
+            self.review('code', 'slice-01', number=number, inputs=(bad, log), violation='review_preflight')
+            self.matrix_dispatch(number, scope='slice-02', status=1)
+        self.gate(self.review('code', 'slice-01', number=5, inputs=(current, log)))
+        d = self.matrix_dispatch(5, scope='slice-02')
+        self.factory('dispatch', 'settle', d['dispatch'], '--authorized', '--never-launched', '--reason', 'Reopened')
+
+        candidate, green = self.bind('green', self.first, 'Setup and behavior passed')
         blob = subprocess.check_output(['git', 'rev-parse', 'HEAD:summary'], cwd=self.root, text=True).strip()
         # An unknown commit is refused by gate check.
-        self.gate(self.review('code', 'slice-01', number=2, inputs=({**candidate, 'revision': 'f' * 40}, log)), 1)
-        self.matrix_dispatch(2, scope='slice-02', status=1)
+        self.gate(self.review('code', 'slice-01', number=6, inputs=({**candidate, 'revision': 'f' * 40}, green)), 1)
+        self.matrix_dispatch(6, scope='slice-02', status=1)
         # The same log, already bound to another candidate, is not GREEN of this one: refused before review.
-        self.review('code', 'slice-01', number=3, inputs=({**candidate, 'revision': blob}, log),
+        self.review('code', 'slice-01', number=7, inputs=({**candidate, 'revision': blob}, green),
                     violation='review_preflight')
-        self.matrix_dispatch(3, scope='slice-02', status=1)
+        self.matrix_dispatch(7, scope='slice-02', status=1)
         candidate, log = self.bind('snapshot-green', self.first, 'Snapshot setup and behavior passed')
         del candidate['revision']
         candidate['snapshot'] = {'summary': {'mode': '100644', 'artifact': self.artifacts[self.first]['path']}}
-        good = self.review('code', 'slice-01', number=4, inputs=(candidate, log))
+        good = self.review('code', 'slice-01', number=8, inputs=(candidate, log))
         self.gate(good)
         before, evidence = self.bind('next', self.first, 'Snapshot loaded; expected failure')
         before['revision'] = good['revision']
         # The next slice starts from the approved snapshot, which the factory protects.
         (self.root / 'summary').write_text('Show nonempty run counts\n')
-        self.gate(self.review('tests', 'slice-02', number=4, inputs=self.with_test_file((before, evidence)), reserve=True))
+        self.gate(self.review('tests', 'slice-02', number=5, inputs=self.with_test_file((before, evidence)), reserve=True))
 
-    def test_unplanned_slice_cannot_poison_plan_or_prevent_revision(self):
+    def test_a_plan_survives_unplanned_slices_reapproval_and_revision(self):
         self.review('architecture')
         plan = self.review('tests', 'plan')
         self.gate(plan)
@@ -105,14 +102,24 @@ class ClosureSliceTest(ClosureFixture):
             self.assertEqual(brief.read_bytes(), before)
         self.gate(plan)
         self.factory('run', 'resume-check', self.record)
+
+        # Reassessed and unchanged: approving the plan again needs no execution.
+        self.factory('run', 'route', self.record, '--mode', 'full', '--reason', 'Reassess plan',
+                     '--test-correction', '--correction-scope', 'plan')
+        self.gate(plan, 1)
+        path = self.bound_review('tests', 'plan', 5, 'full', json.loads(Path(plan['manifest']).read_text()),
+                                 self.originals['tests', 'plan'])
+        self.approve_round(path, None, reason='Unchanged plan only')
+        self.factory('gate', 'check', path, '--binding', plan['binding'])
+
         revised = json.loads(Path(plan['manifest']).read_text())
         revised['slices'].insert(0, 'slice-03')
         matrix = self.retain('revised-plan.md', 'slice-03: load runs; slice-01: count runs; slice-02: empty runs')
         revised.update(artifact=[matrix], technical_artifact=matrix['path'])
-        producer = Path(self.factory('round', 'create', self.record, 'tests', '5', '--scope', 'plan',
+        producer = Path(self.factory('round', 'create', self.record, 'tests', '7', '--scope', 'plan',
                                      '--decision', 'Revise plan', '--binding', plan['binding'])['round'])
         self.originals['tests', 'plan'].append(self.publish(producer, 'fixer', matrix))
-        path = self.bound_review('tests', 'plan', 6, 'full', revised, self.originals['tests', 'plan'])
+        path = self.bound_review('tests', 'plan', 8, 'full', revised, self.originals['tests', 'plan'])
         self.approve_round(path, None, reason='Reordered independent proof')
         self.matrix_dispatch(1, scope='slice-03')
         self.factory('run', 'resume-check', self.record)
@@ -143,10 +150,23 @@ class ClosureSliceTest(ClosureFixture):
         self.factory('dispatch', 'reserve', d['dispatch'], '--digest', d['sha256'], status=1)
         self.assertFalse(Path(d['dispatch'] + '.launch.json').exists())
 
-    def test_staged_correction_preserves_plan_and_prior_green(self):
+    def test_staged_closure_and_a_slice_correction_preserve_plan_and_prior_green(self):
         rounds, staged = self.staged_rounds(self.review('architecture'))
+        self.check('full', rounds, **staged, status=1)
+        retry = ('retry', 'record', self.record, 'implement-slice-01', '--assignment', 'author-1',
+                 '--attempt', '1', '--disposition')
+        self.factory(*retry, 'unknown')
+        self.review('code', 'cumulative', number=3, violation='invalid_gate')
+        self.factory(*retry, 'resolved')
         rounds.append(self.review('code', 'cumulative', number=3))
-        self.check('full', rounds, **staged)
+        self.check_waiting_route()
+        result = self.check('full', rounds, **staged)
+        self.assertEqual({(r['gate'], r['scope']) for r in result['rounds']}, {
+            ('architecture', 'ticket'), ('tests', 'plan'), ('code', 'cumulative'),
+            ('tests', 'slice-01'), ('code', 'slice-01'), ('tests', 'slice-02'), ('code', 'slice-02'),
+        })
+        self.refuse_unproven_slices(rounds, staged)
+
         route = ('run', 'route', self.record, '--mode', 'full', '--reason', 'Second assertion', '--test-correction')
         for flags in ([], ['--correction-scope', 'slice-03'], ['--correction-scope', 'ticket']):
             self.factory(*route, *flags, status=1, violation='invalid_gate')
@@ -173,34 +193,11 @@ class ClosureSliceTest(ClosureFixture):
             baseline_setup_evidence=before[1]['path'], setup_evidence=after[1]['path'], behavior_evidence=after[1]['path'])
         self.check('full', rounds, **staged, test_correction=True, superseded_rounds=superseded,
                    checks=[{**c, 'evidence': cumulative[1]['path']} for c in self.checks])
+        self.review_documentation(rounds[-1])
 
-    def test_unchanged_plan_only_reapproval_needs_no_execution(self):
-        self.review('architecture')
-        plan = self.review('tests', 'plan')
-        self.factory('run', 'route', self.record, '--mode', 'full', '--reason', 'Reassess plan',
-                     '--test-correction', '--correction-scope', 'plan')
-        self.gate(plan, 1)
-        path = self.bound_review('tests', 'plan', 5, 'full', json.loads(Path(plan['manifest']).read_text()),
-                                 self.originals['tests', 'plan'])
-        self.approve_round(path, None, reason='Unchanged plan only')
-        self.factory('gate', 'check', path, '--binding', plan['binding'])
-
-    def test_staged_plan_slice_proofs_and_cumulative_review(self):
-        rounds, staged = self.staged_rounds(self.review('architecture'))
+    def refuse_unproven_slices(self, rounds, staged):
         proofs = staged['slice_proofs']
-        self.check('full', rounds, **staged, status=1)
-        retry = ('retry', 'record', self.record, 'implement-slice-01', '--assignment', 'author-1',
-                 '--attempt', '1', '--disposition')
-        self.factory(*retry, 'unknown')
-        self.review('code', 'cumulative', number=3, violation='invalid_gate')
-        self.factory(*retry, 'resolved')
-        rounds.append(self.review('code', 'cumulative', number=3))
-        self.check_waiting_route()
-        result = self.check('full', rounds, **staged)
-        self.assertEqual({(r['gate'], r['scope']) for r in result['rounds']}, {
-            ('architecture', 'ticket'), ('tests', 'plan'), ('code', 'cumulative'),
-            ('tests', 'slice-01'), ('code', 'slice-01'), ('tests', 'slice-02'), ('code', 'slice-02'),
-        })
+        proven = proofs['slice-02']['behavior_evidence']
         proofs['slice-01']['baseline_revision'] = self.first
         staged['baseline_revision'] = self.first
         checks = [{**check, 'revision': self.first} if check['name'] == 'baseline' else check
@@ -210,9 +207,12 @@ class ClosureSliceTest(ClosureFixture):
         staged['baseline_revision'] = self.base
         proofs['slice-02']['behavior_evidence'] = proofs['slice-01']['behavior_evidence']
         self.check('full', rounds, **staged, status=1)
+        proofs['slice-02']['behavior_evidence'] = proven
+
+    def review_documentation(self, cumulative):
         docs = self.review('documentation', reserve=True)
         original = self.originals['documentation', 'ticket'][0]
-        self.assertEqual(list(metadata(original)['approved_inputs']), [rounds[-1]['path']])
+        self.assertEqual(list(metadata(original)['approved_inputs']), [cumulative['path']])
         self.gate(docs)
         # No producer dispatches on the cumulative review: admission refuses one before it verifies the slices, all
         # approved here (Astra review of #186).

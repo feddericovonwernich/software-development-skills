@@ -2,7 +2,7 @@ import { expect, mock, spyOn, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { closeUnsubmitted, promptAgent, startAgent } from './runtime';
+import { closeUnsubmitted, locate, promptAgent, startAgent } from './runtime';
 
 test('the shared resolver routes a moved nameless session but holds duplicates, pane reuse and checkout drift', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'factory-runtime-'));
@@ -47,9 +47,60 @@ esac\n`, { mode: 0o700 });
       await expect(closeUnsubmitted(cwd, old.pane_id, 'worker-1')).rejects.toThrow('unique idle');
     }
     expect(sends).toHaveLength(1);
+    inventory(moved);
+    await closeUnsubmitted(cwd, old.pane_id, 'worker-1');
+    expect(sends.at(-1)).toEqual(['herdr', 'pane', 'close', moved.pane_id]);
   } finally {
     mock.restore();
     process.env = saved;
     rmSync(cwd, { recursive: true, force: true });
   }
+});
+
+test('a conflicting observation never routes a prompt, even when the CLI says done', async () => {
+  const pane = 'w1:p2', cwd = '/checkout', id = 'review-1';
+  const session = { source: 'herdr:omp', agent: 'omp', kind: 'id', value: id };
+  const agent = { pane_id: pane, cwd, agent_status: 'done', agent_session: session };
+  const sends: string[][] = [];
+  let observed: object | null = agent;
+  let status = 'done', ok = true, code = 0;
+  const spawn = spyOn(Bun, 'spawn').mockImplementation(((args: string[]) => {
+    if (args[0] === 'herdr') sends.push(args);
+    const data = { status, pane, agent: observed };
+    return { stdout: JSON.stringify({ ok, data }), stderr: '', exited: Promise.resolve(code) };
+  }) as typeof Bun.spawn);
+  try {
+    const send = (harness?: string) => promptAgent(cwd, pane, id, 'next', { pane, path: '/session' }, harness);
+    for (const change of [{ cwd: '/other' }, { pane_id: 'w1:p3' }, { agent_status: 'busy' }, { agent_session: undefined },
+      ...[{ source: 'other' }, { agent: 'claude' }, { value: 'other' }, { kind: 'path', value: '/other' }, { kind: 'unknown' }]
+        .map(fields => ({ agent_session: { ...session, ...fields } }))]) {
+      observed = { ...agent, ...change };
+      await expect(send()).rejects.toThrow('Conflicting runtime');
+    }
+    observed = null;
+    await expect(send()).rejects.toThrow('unique idle OMP');
+    status = 'working';
+    observed = { ...agent, agent_status: status };
+    await expect(send()).rejects.toThrow('unique idle OMP');
+    status = 'done';
+    observed = agent;
+    ok = false;
+    await expect(send()).rejects.toThrow('Conflicting runtime');
+    ok = true;
+    code = 1;
+    await expect(send()).rejects.toThrow('resolve');
+    code = 0;
+    await expect(locate(cwd, pane, id, undefined, AbortSignal.abort())).rejects.toThrow('resolve');
+    expect(sends).toEqual([]);
+    expect(await send()).toMatchObject({ pane_id: pane });
+    observed = { ...agent, agent_session: undefined, agent: 'omp' };
+    await expect(send()).rejects.toThrow('Conflicting runtime');
+    await expect(send('claude')).rejects.toThrow('Conflicting runtime');
+    observed = { ...agent, agent_session: { ...session, kind: 'path', value: '' } };
+    await expect(locate(cwd, pane, id)).rejects.toThrow('Conflicting runtime');
+    observed = { ...agent, agent_session: undefined, agent: 'claude' };
+    await send('claude');
+    expect(spawn.mock.calls.at(-2)![0].slice(-2)).toEqual(['--harness', 'claude']);
+    expect(sends).toEqual(Array(2).fill(['herdr', 'agent', 'prompt', pane, 'next']));
+  } finally { spawn.mockRestore(); }
 });

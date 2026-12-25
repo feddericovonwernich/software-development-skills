@@ -14,7 +14,7 @@ export type Entry = {
 };
 
 // One message of a finished agent turn.
-export type TurnMessage = { role: string; stopReason?: string; content: { type: string }[] };
+type TurnMessage = { role: string; stopReason?: string; content: { type: string }[] };
 
 // The native session hosting this agent.
 export interface Session {
@@ -30,7 +30,7 @@ export interface Session {
 export type Level = 'info' | 'warning' | 'error';
 
 // The terminal the human uses, when there is one.
-export interface Ui {
+interface Ui {
   notify(message: string, level: Level): void;
   // Observe (never consume) terminal input; returns the unsubscribe function.
   onTerminalInput?: (listener: () => undefined) => () => void;
@@ -64,7 +64,7 @@ export interface ToolContext {
   readonly session?: Session;
 }
 
-export type ToolResult = { content: { type: 'text'; text: string }[] };
+type ToolResult = { content: { type: 'text'; text: string }[] };
 
 // A native tool: a schema and a CLI client. The schema is built from the host's zod.
 export interface ToolDefinition<Params = any> {
@@ -80,14 +80,14 @@ export interface ToolDefinition<Params = any> {
 // `unmapped` marks a harness tool the registration has no core name for: the core cannot tell what it changes.
 export type ToolCallEvent = { toolName: string; input: Record<string, any>; unmapped?: boolean };
 export type ToolResultEvent = { toolName: string; content?: { type: string; text: string }[]; details?: unknown; isError?: boolean };
-export type InputEvent = { text: string; source?: string; images?: unknown[] };
-export type BeforeAgentStartEvent = { reason?: string; prompt?: string; images?: unknown[] };
-export type AgentEndEvent = { messages: TurnMessage[]; willContinue?: boolean; awaitingAsyncWork?: boolean };
+type InputEvent = { text: string; source?: string; images?: unknown[] };
+type BeforeAgentStartEvent = { reason?: string; prompt?: string; images?: unknown[] };
+type AgentEndEvent = { messages: TurnMessage[]; willContinue?: boolean; awaitingAsyncWork?: boolean };
 
 // A tool call is allowed unless a hook denies it.
-export type ToolCallDecision = { action: 'deny'; reason: string };
+type ToolCallDecision = { action: 'deny'; reason: string };
 // A user input is passed to the agent unless a hook handles it.
-export type InputDecision = { action: 'handled' };
+type InputDecision = { action: 'handled' };
 
 type Result<T> = T | void | Promise<T | void>;
 type Hook<Event, Out = void> = (event: Event, ctx: HookContext) => Result<Out>;
@@ -109,7 +109,7 @@ export interface HookEvents {
 }
 export type HookEvent = keyof HookEvents;
 
-export type Command = { description: string; handler(args: string, ctx: HookContext): Promise<void> | void };
+type Command = { description: string; handler(args: string, ctx: HookContext): Promise<void> | void };
 
 // Where the core installs itself. Hooks of one event run in the order they were installed.
 export interface Host {

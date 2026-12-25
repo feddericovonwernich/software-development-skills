@@ -15,6 +15,24 @@ class ProgressTest(ModelTest):
         for disposition in ('PARTIAL', 'IMPEDIMENT', 'NO_PROGRESS'):
             self.assertEqual(model.status_of(disposition), 'BLOCKED')
 
+    def test_a_submission_asks_for_one_disposition(self):
+        impediment = dict(category='environment', operation='Run', observation='Refused', impact='No check', resolution='Grant it')
+        for fields, asked in (({'status': 'COMPLETE'}, ('COMPLETE', None)), ({'status': 'BLOCKED'}, ('NO_PROGRESS', None)),
+                              ({'status': 'BLOCKED', 'impediment': {**impediment, 'impact': ' No check\n'}}, ('IMPEDIMENT', impediment)),
+                              ({'status': 'BLOCKED', 'disposition': 'PARTIAL', 'handoff': {}}, ('PARTIAL', None))):
+            with self.subTest(fields=fields):
+                self.assertEqual(model.disposition_of(fields), asked)
+        for fields, code, message in (
+                ({'status': 'BLOCKED', 'disposition': 'STALLED'}, 'invalid_outcome', 'conflict'),
+                ({'status': 'COMPLETE', 'disposition': 'PARTIAL'}, 'invalid_outcome', 'conflict'),
+                ({'status': 'COMPLETE', 'handoff': {}}, 'invalid_outcome', 'only valid for PARTIAL'),
+                ({'status': 'BLOCKED', 'disposition': 'PARTIAL', 'impediment': impediment}, 'invalid_impediment', 'with the IMPEDIMENT'),
+                *(({'status': 'BLOCKED', 'impediment': invalid}, 'invalid_impediment', 'Supply a valid category') for invalid in (
+                    'Refused', {**impediment, 'owner': 'me'}, {**impediment, 'impact': 1}, {**impediment, 'impact': ' '},
+                    {**impediment, 'category': 'other'}))):
+            with self.subTest(fields=fields), self.refused(code, message):
+                model.disposition_of(fields)
+
     def test_only_writers_track_progress(self):
         self.assertTrue(model.tracks_progress('author'))
         self.assertTrue(model.tracks_progress('verifier'))

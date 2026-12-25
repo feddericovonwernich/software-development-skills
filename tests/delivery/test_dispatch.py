@@ -53,6 +53,9 @@ class FactoryDispatchTest(HandoffFixture):
         original.write_text('Changed requirement')
         self.factory(*args, status=1, violation='digest_mismatch')
         original.write_bytes(content)
+        alias = body.with_suffix('.link')
+        alias.symlink_to(body)
+        self.factory(*args[:-1], alias, status=1, violation='unsafe_path')
         dispatch = self.factory(*args)
         original.write_text('Changed again')
         self.factory('dispatch', 'reserve', dispatch['dispatch'], '--digest', dispatch['sha256'],
@@ -66,6 +69,10 @@ class FactoryDispatchTest(HandoffFixture):
         create = ('round', 'create', self.record, 'architecture')
         producer = self.factory(*create, '1', '--decision', 'Design AC1', '--inputs', draft)
         path = Path(producer['round'])
+        raw = path.read_bytes()
+        path.write_text('---\n' + yaml.safe_dump(dict(metadata(path), manifest=str(draft), prerequisites={})) + '---\n')
+        self.factory('handoff', 'validate', path, 'design', '1', status=1, violation='invalid_manifest')
+        path.write_bytes(raw)
         self.factory('binding', 'inspect', self.record, path.with_name('binding.json'), '--expected', producer['binding'])
         originals = [self.publish(path, role, evidence) for role in ('author', 'fixer')]
         inputs = self.design_inputs(path, evidence)
@@ -122,6 +129,8 @@ class FactoryDispatchTest(HandoffFixture):
         violation, = json.loads(result.stdout)['violations']
         self.assertEqual((result.returncode, violation['code']), (1, 'review_held'))
         self.assertIn('Missing or changed review access manifest', violation['message'])
+        packet.unlink()
+        self.factory('dispatch', 'inspect', prepared['dispatch'], status=1, violation='invalid_manifest')
         self.assertFalse(Path(prepared['dispatch'] + '.launch.json').exists())
 
     def test_producer_outcome_cannot_double_as_fresh_evidence(self):
@@ -163,6 +172,16 @@ class FactoryDispatchTest(HandoffFixture):
                                 '--body', body)
         dispatch = prepared['dispatch']
         settle = ('dispatch', 'settle', dispatch, '--authorized', '--never-launched', '--reason', 'Withdrawn')
+        self.factory('dispatch', 'reserve', dispatch, '--digest', '0' * 64, status=1, violation='dispatch_digest')
+        body.write_text(' \n')
+        self.factory('artifact', 'verdict', dispatch, '--verdict', 'BLOCKED', '--body', body,
+                     status=1, violation='invalid_verdict')
+        settlement = Path(dispatch + '.settled.md')
+        settlement.symlink_to(self.root / 'missing')
+        reconcile = ('assignment', 'reconcile', self.round)
+        self.factory(*reconcile, status=1, violation='launch_invalid')
+        self.factory('dispatch', 'inspect', dispatch, status=1, violation='dispatch_held')
+        settlement.unlink()
         raw = self.round.read_bytes()
         fields = yaml.safe_load(raw.decode().split('---\n', 2)[1])
         for state in ('unknown', 'submitted'):
@@ -171,10 +190,20 @@ class FactoryDispatchTest(HandoffFixture):
             self.factory(*settle, status=1)
         self.round.write_bytes(raw)
         outcome = Path(prepared['outcome'])
+        outcome.mkdir()
+        self.factory(*settle[:4], '--reason', 'Unsafe outcome', status=1, violation='launch_conflict')
+        outcome.rmdir()
         outcome.write_text('Unclaimed original')
         self.factory(*settle, status=1)
         outcome.unlink()
         self.factory(*settle)
+        outcome.mkdir()
+        self.factory(*reconcile, status=1, violation='launch_conflict')
+        outcome.rmdir()
+        original = Path(dispatch).read_bytes()
+        Path(dispatch).write_bytes(original + b'changed')
+        self.factory(*reconcile, status=1, violation='dispatch_digest')
+        Path(dispatch).write_bytes(original)
         self.factory('dispatch', 'inspect', dispatch, status=1)
         self.factory('dispatch', 'reserve', dispatch, '--digest', prepared['sha256'], status=1)
         self.assertFalse(Path(dispatch + '.launch.json').exists())
@@ -194,11 +223,26 @@ class FactoryDispatchTest(HandoffFixture):
         self.factory('artifact', 'verdict', dispatch, '--verdict', 'BLOCKED', '--body', body,
                      status=1, violation='invalid_dispatch')
         self.assertFalse(Path(prepared['outcome']).exists())
+        unlinked = self.root / 'round.md'
+        unlinked.write_bytes(self.round.read_bytes())
+        result = self.factory('assignment', 'reconcile', unlinked, status=1, violation='round_not_linked')
+        self.assertEqual(result['assignments'], [])
         copy = self.root / 'dispatch.md'
         copy.write_bytes(dispatch.read_bytes())
         self.factory('dispatch', 'inspect', copy, status=1)
 
         registered = self.round.read_bytes()
+        fields = yaml.safe_load(registered.decode().split('---\n', 2)[1])
+        item = fields['assignments'][0]
+        item['outcome_sha256'] = 'bad'
+        self.round.write_text('---\n' + yaml.safe_dump(fields) + '---\n')
+        self.factory('run', 'resume-check', self.record, status=1, violation='invalid_round')
+        del item['outcome_sha256']
+        item['dispatch'] = str(copy)
+        self.round.write_text('---\n' + yaml.safe_dump(fields) + '---\n')
+        self.factory('dispatch', 'prepare', self.round, 'author', '--assignment', 'new', '--attempt', '2',
+                     '--body', body, status=1, violation='invalid_round')
+        self.factory('dispatch', 'inspect', dispatch, status=1, violation='invalid_assignment')
         self.round.write_bytes(unassigned)
         self.factory('dispatch', 'inspect', dispatch, status=1)
         self.round.write_bytes(registered)

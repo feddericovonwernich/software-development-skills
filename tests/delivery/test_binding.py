@@ -1,10 +1,15 @@
 import hashlib
 import json
+import sys
 import unittest
 
 from support import factory_process
 from support import rounds as rounds_support
 from support.cli import FACTORY
+from support.ticket import refuses
+
+sys.path.insert(0, str(FACTORY.parent))
+from factorylib.cli.binding import checkout_entry
 
 
 class FactoryBindingTest(unittest.TestCase):
@@ -49,9 +54,10 @@ class FactoryBindingTest(unittest.TestCase):
         self.inputs['requirements'].reverse()
         self.manifest.write_text(json.dumps(self.inputs))
         self.assertNotEqual(self.inspect()['data']['binding'], digest)
-        self.inspect('--expected', digest, status=1)
+        mismatch = self.inspect('--expected', digest, status=1)
+        self.assertEqual(mismatch['violations'][0]['code'], 'binding_mismatch')
 
-    def test_binding_includes_optional_source_revision(self):
+    def test_binding_includes_optional_source_revision_and_slice_order(self):
         self.inputs['revision'] = 'a' * 40
         self.manifest.write_text(json.dumps(self.inputs))
         first_report = self.inspect()['data']
@@ -63,6 +69,12 @@ class FactoryBindingTest(unittest.TestCase):
         second = self.inspect()['data']['binding']
 
         self.assertNotEqual(first, second)
+        self.inputs['slices'] = ['slice-01', 'slice-02']
+        self.manifest.write_text(json.dumps(self.inputs))
+        staged = self.inspect()['data']['binding']
+        self.inputs['slices'].reverse()
+        self.manifest.write_text(json.dumps(self.inputs))
+        self.assertNotEqual(self.inspect()['data']['binding'], staged)
 
     def test_changed_requirements_report_affected_rounds_without_rewriting(self):
         digest = self.inspect()['data']['binding']
@@ -81,24 +93,31 @@ class FactoryBindingTest(unittest.TestCase):
         details = json.dumps(report)
         self.assertIn(requirement['path'], details)
         self.assertIn(hashlib.sha256(original.read_bytes()).hexdigest(), details)
-        for path in rounds:
-            self.assertIn(str(path.relative_to(self.delivery)), details)
+        self.assertEqual([(row['round'], row['previous_binding'], row['status']) for row in report['data']['round_changes']],
+                         [(str(path.relative_to(self.delivery)), digest, 'changed') for path in rounds])
+        wrong = rounds[0].with_name('copy.md')
+        wrong.write_bytes(rounds[0].read_bytes())
+        foreign = self.delivery / 'other' / 'round.md'
+        foreign.parent.mkdir()
+        foreign.write_text(rounds[0].read_text().replace('DEM-T-001', 'DEM-T-002'))
+        invalid = self.inspect('--round', wrong, '--round', foreign, status=1)['data']['round_changes']
+        self.assertEqual(invalid, [dict(round=str(path), status='invalid', changed=None, affected_review_refs=[])
+                                   for path in (wrong, foreign)])
         self.assertEqual([path.read_bytes() for path in files], before)
         requirement['sha256'] = hashlib.sha256(original.read_bytes()).hexdigest()
         self.manifest.write_text(json.dumps(self.inputs))
         self.assertNotEqual(self.inspect()['data']['binding'], digest)
         self.inspect('--expected', digest, status=1)
 
-    def test_missing_evidence_is_not_replaced_by_recorded_digest(self):
-        path = self.inputs['evidence'][0]['path']
-        (self.delivery / path).unlink()
-        self.assertIn(path, json.dumps(self.inspect(status=1)))
-
-    def test_matching_bytes_cannot_escape_delivery(self):
+    def test_missing_or_redirected_evidence_is_not_replaced_by_recorded_digest(self):
         external = self.root / 'proof'
         entry = self.inputs['evidence'][0]
+        (self.delivery / entry['path']).unlink()
+        self.assertIn(entry['path'], json.dumps(self.inspect(status=1)))
         link = self.round.parent / 'evidence/link'
         link.symlink_to(external)
+        refuses(self, 'invalid_snapshot', checkout_entry, self.root, self.delivery.relative_to(self.root))
+        refuses(self, 'invalid_snapshot', checkout_entry, self.root, link.relative_to(self.root))
         for path in (str(external), '../../../proof', str(link.relative_to(self.delivery))):
             with self.subTest(path=path):
                 entry['path'] = path
@@ -107,9 +126,14 @@ class FactoryBindingTest(unittest.TestCase):
 
     def test_invalid_manifest_fails_closed(self):
         for raw in ('{', '[]', json.dumps({'artifact': self.inputs['artifact']}),
+                    json.dumps({**self.inputs, 'artifact': self.inputs['artifact'] * 2}),
                     json.dumps({**self.inputs, 'requirements': 'ac1'}),
                     json.dumps({**self.inputs, 'evidence': [{'path': self.inputs['evidence'][0]['path']}]}),
                     json.dumps({**self.inputs, 'revision': 'A' * 40})):
             with self.subTest(raw=raw):
                 self.manifest.write_text(raw)
-                self.inspect(status=1)
+                report = self.inspect(status=1)
+                self.assertIsNone(report['data']['binding'])
+                for violation in report['violations']:
+                    self.assertTrue(violation['message'])
+                    self.assertEqual(violation['code'], 'invalid_revision' if '"revision"' in raw else 'invalid_manifest')

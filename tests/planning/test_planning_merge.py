@@ -72,7 +72,11 @@ class PlanningMergeTest(GitHubFixture, PermissionsFixture):
         counted = before.replace('  T: 1', '  T: 3')
         self.assertNotEqual(counted, before)
         self.commit(f'{VAULT}/project.md', counted)
+        self.assertIn('no_pull_request', self.held())
         self.propose()
+        self.set_github(method='unsupported')
+        self.merge(status=1, violation='invalid_github_response')
+        self.set_github(method='SQUASH')
         self.assertEqual((self.held(), self.merge('--check')['answer']), ([], 'allowed'))
         self.assertEqual(self.merge()['state'], 'merged')
         self.assertEqual(self.remote('show', f'main:{VAULT}/tickets/DEM-T-002-more.md'), DRAFT.strip())
@@ -144,6 +148,8 @@ class PlanningMergeTest(GitHubFixture, PermissionsFixture):
         self.assertEqual(self.merge('--check')['answer'], 'ask')
         self.merge(status=1, violation='permission_required')
         self.assertEqual(self.gh_calls('PUT'), [])
+        (self.hub / 'gh').write_text('#!/bin/sh\necho "not JSON"\n')
+        self.merge('--check', status=1, violation='invalid_github_response')
 
     def test_what_stays_the_owners(self):
         self.granted()
@@ -172,6 +178,7 @@ class PlanningMergeTest(GitHubFixture, PermissionsFixture):
                 (f'{VAULT}/intakes/DEM-R-002-more.md', intake.replace('entity: request-intake', 'entity: [request-intake'), None),
                 (f'{VAULT}/tickets/DEM-R-003-more.md', intake.replace('DEM-R-001', 'DEM-R-003'), None),
                 ('obsidian-vault/docs/demo/DEM-R-003-more.md', intake.replace('DEM-R-001', 'DEM-R-003'), ['intake_unconfirmed']),
+                (f'{VAULT}/tickets/draft.md', '---\nstatus: Draft\n---\nNo identifier yet.\n', ['invalid_note']),
                 (f'{VAULT}/tickets/DEM-T-001-copy.md', TICKET, ['ambiguous_id']),
                 (f'{VAULT}/tickets/DEM-T-002-more.md', ready.replace('User Story:', 'Story:'), ['invalid_ticket']),
                 (f'{VAULT}/tickets/DEM-T-002-more.md', '---\nstatus: [\n---\n', None),
@@ -212,7 +219,7 @@ class PlanningMergeTest(GitHubFixture, PermissionsFixture):
         self.git('add', link)
         held('docs_invalid')
 
-    def test_a_commit_that_was_undone_still_enters_the_history(self):
+    def test_an_undone_commit_counts_until_merged_into_the_actual_base(self):
         self.granted()
         self.commit('src/app.py', 'x = 1\n')
         self.git('rm', '-q', 'src/app.py')
@@ -220,12 +227,6 @@ class PlanningMergeTest(GitHubFixture, PermissionsFixture):
         self.propose()
         self.assertEqual(self.held(), ['owner_content'])
 
-    def test_a_merge_into_another_branch_does_not_excuse_its_commits(self):
-        self.granted()
-        self.commit('src/app.py', 'x = 1\n')
-        self.git('rm', '-q', 'src/app.py')
-        self.git('commit', '-qm', 'Undo')
-        self.propose()
         carried = [self.head(), self.git('rev-parse', 'HEAD~1').stdout.decode().strip()]
         state = self.github()
         state['pulls'].append(dict(number=len(state['pulls']) + 1, state='closed', branch='planning', base='staging', base_sha='0' * 40,

@@ -1,4 +1,5 @@
 """Exercise the installed CLI against structured runtime observations, not a terminal."""
+import json
 import os
 from pathlib import Path
 from unittest.mock import patch
@@ -61,10 +62,25 @@ class RuntimeTest(StructuredHerdr, HandoffFixture):
             return dict(row, agent_session=dict(row['agent_session'], kind='path', value=str(file)))
         self.observe(at(self.worker, path))
         path.write_text('{"type":"session","id":"different"}\n')
+        self.factory(*args[:-1], path.name, status=1, violation='runtime_identity')
+        binding = json.loads(self.host.read_bytes())
+        for change in (dict(path=str(path)), dict(workspace='w2'), dict(dispatch_sha256='0' * 64),
+                       dict(claim_sha256='0' * 64), dict(path='relative'), dict(id=''), dict(harness='unknown')):
+            with self.subTest(change=change):
+                self.host.write_text(json.dumps({**binding, **change}))
+                row, = self.factory('continuity', 'delivery', self.record)['workers']
+                self.assertEqual((row['state'], row['publication']), ('unknown', 'invalid'))
+                self.assertNotIn('wake', row)
+        self.host.write_text(json.dumps(binding))
+        os.link(self.host, self.root / 'second-host')
+        row, = self.factory('continuity', 'delivery', self.record)['workers']
+        self.assertEqual(row['publication'], 'invalid')
         self.assertEqual(self.factory(*args)['status'], 'unknown')
         path.write_text('{"type":"session","id":"worker-session"}\n')
         self.assertEqual(self.factory(*args)['status'], 'done')
         other.write_bytes(path.read_bytes())
+        self.observe(at(self.moved, other))
+        self.assertEqual(self.factory(*args)['status'], 'unknown')
         self.observe(at(self.worker, path), at(self.moved, other))
         self.assertEqual(self.factory(*args)['status'], 'unknown')
 
@@ -83,10 +99,13 @@ class RuntimeTest(StructuredHerdr, HandoffFixture):
     def test_vf064(self):
         row = self.inspect()
         self.assertEqual((row['state'], row['publication']), ('missing', 'missing'))
-        info = dict(pane_id='w1:p2', shell_pid=22, foreground_process_group_id=22, foreground_processes=[dict(pid=22)])
+        info = dict(pane_id='w1:p2', shell_pid=1, foreground_process_group_id=1, foreground_processes=[dict(pid=1)])
         pane = dict(pane_id='w1:p2', workspace_id='w1', process_info=info)
         self.observe(self.coordinator, extra_panes=[pane])
         self.assertEqual(self.factory('runtime', 'locate', 'w1:p2', '--id', 'worker-session')['status'], 'missing')
+        for extra in (dict(agent='omp'), dict(agent_session=self.worker['agent_session'])):
+            self.observe(self.coordinator, extra_panes=[dict(pane, **extra)])
+            self.assertEqual(self.factory('runtime', 'locate', 'w1:p2', '--id', 'worker-session')['status'], 'unknown')
         info['foreground_processes'].append(dict(pid=23))
         self.observe(self.coordinator, extra_panes=[pane])
         self.assertEqual(self.factory('runtime', 'locate', 'w1:p2', '--id', 'worker-session')['status'], 'unknown')
@@ -97,6 +116,11 @@ class RuntimeTest(StructuredHerdr, HandoffFixture):
         with patch.dict(os.environ, HERDR_ENV='0'):
             self.assertEqual(self.inspect(self.worker)['state'], 'unknown')
         self.assertEqual(self.inspect(dict(self.worker, agent_status='indeterminate'))['state'], 'unknown')
+        for panes in ({}, [self.worker, self.worker], [dict(self.worker, workspace_id='w2')]):
+            self.snapshot.write_text(json.dumps(dict(panes=panes, agents=[self.worker])))
+            data = self.factory('runtime', 'locate', 'w1:p2', '--id', 'worker-session')
+            self.assertEqual(data['status'], 'unknown')
+            self.assertIsNone(data['agent'])
 
     def test_vf066(self):
         active = self.inspect(dict(self.moved, agent_status='working'))
@@ -123,6 +147,12 @@ class RuntimeTest(StructuredHerdr, HandoffFixture):
         self.assertFalse(Path(self.dispatch + '.settled.md').exists())
 
     def test_vf080(self):
+        for command in ('seat', 'lane'):
+            self.factory('runtime', command, 'not-a-component', status=1, violation='runtime_identity')
+        seat = self.factory('runtime', 'seat', 'worker', '--gate', 'architecture', '--review-mode', 'fresh')
+        self.assertEqual(seat['seat'], 'architectureReviewerB')
+        lane = self.factory('runtime', 'lane', 'worker', '--gate', 'architecture', '--review-mode', 'fresh')
+        self.assertIn(lane['model'], self.factory('runtime', 'models')[lane['harness']])
         row = self.inspect(self.worker)
         moved = self.inspect(self.moved)
         native = self.factory('runtime', 'locate', 'w1:p2', '--id', 'worker-session')

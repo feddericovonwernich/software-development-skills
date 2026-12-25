@@ -61,10 +61,7 @@ def require_workspace_slug(workspace_slug):
 
 def strictly_inside(path, root):
     """Whether path lies strictly below root."""
-    try:
-        return path.is_relative_to(root) and path != root
-    except AttributeError:
-        return path != root and root in path.parents
+    return path != root and path.is_relative_to(root)
 
 
 def new_project(name, key, types):

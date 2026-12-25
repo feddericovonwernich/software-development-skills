@@ -84,6 +84,7 @@ test('fresh review settles once at terminal agent end without losing trace paren
   expect(worker?.attributes['software_factory.ticket.id']).toBe('PAY-1');
   expect(worker?.attributes['software_factory.assignment_id']).toBe('code-2-review-b');
   expect(worker?.attributes['software_factory.review_mode']).toBe('fresh');
+  expect(worker?.attributes['software_factory.preceding_assignment_id']).toBeUndefined();
   expect(spans.find(span => span.name === 'factory.context_policy')?.attributes['software_factory.audit_coverage']).toBe('partial');
   const accesses = spans.filter(span => span.name === 'factory.context_access');
   expect(accesses.map(span => [span.attributes['software_factory.policy_decision'], span.attributes['software_factory.result']]))

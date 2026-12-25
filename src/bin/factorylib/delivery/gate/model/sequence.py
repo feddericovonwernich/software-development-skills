@@ -3,7 +3,7 @@ import re
 
 from ....core import Failure
 from .preflight import (
-    proof_findings, raise_first, renewal_findings, renewal_raises, slice_green_findings,
+    raise_first, renewal_findings, renewal_raises, slice_green_findings,
     staged_test_findings,
 )
 from .rounds import accepted_inputs
@@ -53,11 +53,6 @@ def active_route(brief, latest):
             (active['mode'] != 'full' or active['checklist'])):
         _fail('Recorded route omits an opened requirement')
     return active
-
-
-def check_proof(inputs, baseline, staged=False, outputs=None):
-    """Refuse a reviewed decision without successful setup and bound observations, or with an invalid baseline."""
-    raise_first(proof_findings(inputs, baseline, staged, outputs))
 
 
 def renewed(old, replacement, event, checks=()):

@@ -46,8 +46,8 @@ class RetainedFixture(ObjectiveFixture):
         f.review('tests', 'slice-01', inputs=red)
         green = f.bind('slice-01-green', self.retained, f'{self.retained} setup and behavior passed\n')
         green[0]['baseline_revision'] = f.base
-        self.slice_01 = f.review('code', 'slice-01', inputs=green, revision=self.retained,
-                                 prerequisite='implement-slice-01')
+        f.review('code', 'slice-01', inputs=green, revision=self.retained,
+                 prerequisite='implement-slice-01')
         self.slice_01_writer = metadata(f.originals['code', 'slice-01'][-1])['writer']
         self.tests = self.approve_tests()
         f.round = Path(self.call('round', 'create', f.record, 'code', '1', '--scope', 'slice-02',

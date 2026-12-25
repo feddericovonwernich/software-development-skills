@@ -215,7 +215,7 @@ class FactoryLifecycleTest(unittest.TestCase):
         self.assertEqual([run[run.index(option) + 1] for option in ('--runtime', '--tmpfs', '--memory', '--cpus', '--pids-limit')],
                          ['sysbox-runc', '/run', '8g', '4', '16384'])
 
-    def test_the_volume_gets_the_factorys_id_before_its_first_start_from_a_container_without_a_network(self):
+    def test_networkless_volume_setup_and_first_start_share_the_factory_id_and_never_inherit_proxies(self):
         self.sandbox('create', 'one')
         prepare, start = [call for call in self.docker()['calls'] if call[0] == 'run']
         given = [[part for part in call if part.startswith('FACTORY_ID=')] for call in (prepare, start)]
@@ -227,9 +227,7 @@ class FactoryLifecycleTest(unittest.TestCase):
         self.assertEqual([(path.name, path.read_text(), path.stat().st_mode & 0o777) for path in volume.iterdir()],
                          [('factory-id', 'id\n', 0o444)])
 
-    def test_no_container_gets_the_proxies_of_the_hosts_docker(self):
-        self.sandbox('create', 'one')
-        for call in (call for call in self.docker()['calls'] if call[0] == 'run'):
+        for call in (prepare, start):
             for name in ('HTTP_PROXY', 'https_proxy', 'ALL_PROXY', 'no_proxy'):
                 self.assertIn(f'{name}=', call)
 

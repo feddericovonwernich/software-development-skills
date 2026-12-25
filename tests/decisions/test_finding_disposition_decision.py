@@ -3,7 +3,8 @@
 In the incident a rejection was disputed, the coordinators read a fixer's budget
 as a block on review, `block-ticket` refused without naming the legal step, and
 nothing bounded asking again. Every surface now asks one owner (ADR-017):
-GateRound's rejection_route, from the verdict's one recorded disposition.
+GateRound's rejection_route, from the verdict's one recorded disposition
+(delivery/test_gate_dispositions.py pins the route of each).
 
 VF-116 feeds one history to `objective inspect`, `continuity delivery`,
 `dispatch prepare` and `reserve`, `review resolve` and `block-ticket`: an
@@ -14,15 +15,10 @@ actor and whether the ticket may be blocked.
 import json
 import os
 from pathlib import Path
-import sys
 from unittest.mock import patch
 
-from support.cli import FACTORY
 from support.handoff import metadata
 from support.review import ReviewFixture
-
-sys.path.insert(0, str(FACTORY.parent))
-from factorylib.delivery.gate import corrections, rejection_route
 
 
 class FindingDispositionDecisionTest(ReviewFixture):
@@ -48,7 +44,8 @@ class FindingDispositionDecisionTest(ReviewFixture):
         self.predecessor(live=True, journal=True)
         # Untriaged: the coordinator records a disposition; the ticket is not blocked for it.
         untriaged = self.surfaces()
-        self.assertEqual((untriaged['next']['action'], untriaged['next']['canBlock']), ('triage', False))
+        self.assertEqual((untriaged['rejected'], untriaged['next']['action'], untriaged['next']['canBlock']),
+                         (['contextual-a'], 'triage', False))
         self.block('--decision', 'Owner decides', status=1, violation='review_recovery')
         self.factory('review', 'dispose', self.review, '--assignment', 'review-first', '--attempt', '1',
                      '--disposition', 'disputed_scope', '--reason', 'Integration belongs to a later gate',
@@ -86,19 +83,3 @@ class FindingDispositionDecisionTest(ReviewFixture):
         self.assertEqual((stop['next']['action'], stop['next']['canBlock']), ('hold', True))
         self._transition('Blocked')
         self.block()
-
-    def test_the_route_says_whether_the_rejection_is_disputed(self):
-        facts = dict(record='r', round='round', number=3, binding='b', roles=['fresh-b'], attempts={'fresh-b': 2},
-                     disputes=0, live=None, question=None)
-        for disposition, action, disputed in (
-                (None, 'triage', False), ('disputed_timing', 'rereview', True), ('disputed_scope', 'rereview', True),
-                ('artifact_defect', 'correct', False), ('incomplete_binding', 'rebind', False),
-                ('missing_publication', 'reconcile', False), ('external_hold', 'ask', False)):
-            route = rejection_route(disposition, facts)
-            asked = corrections(route, [dict(sha256='v', verdict='REQUEST_CHANGES', disposition=disposition)])
-            self.assertEqual((route['action'], route['disputed'], bool(asked)),
-                             (action, disputed, disposition in (None, 'artifact_defect')))
-        self.assertEqual(rejection_route('external_hold', dict(facts, question={'path': 'q'}))['action'], 'hold')
-        for disposition in (None, 'disputed_timing'):
-            self.assertEqual(rejection_route(disposition, dict(facts, disputes=1))['action'], 'adjudicate')
-        self.assertEqual(rejection_route('artifact_defect', dict(facts, disputes=1))['action'], 'correct')

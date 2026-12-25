@@ -169,10 +169,20 @@ def strict(rule_id, source):
     return check
 
 
-def unranked_packages(context):
-    """A factorylib module in a package the domain model does not place."""
+def domain_packages(context):
+    """Every module has a ranked package; its facade exports each binding once."""
     lib = context.factorylib
     for path, tree in context.factory_sources():
+        if path.name == '__init__.py':
+            seen = set()
+            for node in tree.body:
+                if not isinstance(node, ast.ImportFrom):
+                    continue
+                for alias in node.names:
+                    binding = node.level, node.module, alias.name, alias.asname or alias.name
+                    if binding in seen:
+                        yield path, alias.lineno, f'remove the duplicate re-export of {binding[-1]}'
+                    seen.add(binding)
         name = package(lib, path)
         if name in RANKS or name == KERNEL:
             continue
@@ -227,8 +237,8 @@ RULES = (
          strict('records-through-repositories', record_reads)),
     Rule('thin-native-clients', 'code', 'CLI spawns outside the client module and workflow vocabulary in native code',
          strict('thin-native-clients', native_policy)),
-    Rule('domain-packages', 'code', 'factorylib modules in a package the domain model does not place',
-         unranked_packages),
+    Rule('domain-packages', 'code', 'unranked factorylib packages or duplicate package re-exports',
+         domain_packages),
     Rule('pure-models', 'code', 'I/O, records, adapters or commands in an aggregate model',
          impure_models),
 )

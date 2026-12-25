@@ -26,16 +26,10 @@ def decision_adr(path):
     return path
 
 
-def _open_entry(decisions, number):
-    found = next((entry for entry in in_force(decisions) if entry['number'] == number), None)
-    if found is None:
-        raise Failure('invalid_decision', f'No decision {number} is in force')
-    return found
-
-
 def withdrawn(decisions, number, reason, author, rounds):
     """The decisions with one of them dropped; its entry stays."""
-    _open_entry(decisions, number)
+    if not any(entry['number'] == number for entry in in_force(decisions)):
+        raise Failure('invalid_decision', f'No decision {number} is in force')
     ending = dict(reason=_text(reason, 'Say why the decision no longer applies'), author=author, after_rounds=rounds)
     return [dict(entry, withdrawn=ending) if entry['number'] == number else entry for entry in decisions]
 

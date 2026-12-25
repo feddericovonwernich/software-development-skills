@@ -22,6 +22,13 @@ def entry(item, paths=(), effects=(), unknown_path=False, unknown_effects=False)
 
 
 class OwnershipTest(unittest.TestCase):
+    def test_owner_must_belong_to_the_run_and_carry_only_owner_fields(self):
+        owner = {'run': 'r', 'factory_run': '/f', 'pane': 'p', 'session_id': 's'}
+        schedule.require_owner_shape(owner, 'r', '/f')
+        for bad in (None, dict(owner, run='x'), dict(owner, factory_run='/g'), dict(owner, extra=1)):
+            with self.assertRaises(Failure):
+                schedule.require_owner_shape(bad, 'r', '/f')
+
     def test_only_the_factory_coordinator_may_own_the_schedule(self):
         schedule.require_coordinator('factory_orchestrator', None, None)
         for args in (('ticket_orchestrator', None, None), ('factory_orchestrator', 'w', None),
@@ -46,8 +53,9 @@ class OwnershipTest(unittest.TestCase):
             self.assertEqual((caught.exception.code, str(caught.exception)), ('schedule_identity', message))
 
         process = dict(pid=1, start='2', scope='here')
-        self.assertEqual(schedule.owner_record('r', 'w1:p1', '/f', dict(protocol, SOFTWARE_FACTORY_OWNER_SESSION_ID='s'), None,
-                                               process=process), dict(base, session_id='s', process=process))
+        for name, key in (('SOFTWARE_FACTORY_OWNER_SESSION_ID', 'session_id'), ('SOFTWARE_FACTORY_OWNER_SESSION', 'session')):
+            self.assertEqual(schedule.owner_record('r', 'w1:p1', '/f', {**protocol, name: '/s'}, lambda value: value,
+                                                   process=process), {**base, key: '/s', 'process': process})
         self.assertEqual(schedule.owner_record('r', 'w1:p1', '/f', {}, None, process=process), base)
 
     def test_a_session_adopts_only_its_own_lock_whatever_pane_and_process_it_records(self):
@@ -76,8 +84,10 @@ class OwnershipTest(unittest.TestCase):
         process = dict(pid=7, start='2', scope='here')
         pinned = dict(run='r', pane='w1:p1', factory_run='/f', session_id='old', process=process)
         fresh = dict(pinned, session_id='new', pane='w1:p2')
-        for instance in ('gone', 'different_boot'):
-            schedule.require_ended_owner(pinned, fresh, instance, lambda: ('missing', 'w1:p1'))
+        reopened = dict(pinned, process=dict(process, pid=8))
+        for owner in (fresh, dict(fresh, pane='w1:p1'), reopened):
+            for instance in ('gone', 'different_boot'):
+                schedule.require_ended_owner(pinned, owner, instance, lambda: ('missing', 'w1:p1'))
 
         def refused(message, pinned=pinned, owner=fresh, instance='gone', status='missing'):
             with self.assertRaises(Failure) as caught:
@@ -87,6 +97,7 @@ class OwnershipTest(unittest.TestCase):
         without = lambda owner, key: {k: v for k, v in owner.items() if k != key}
         refused('names no session', pinned=without(pinned, 'session_id'))
         refused('this session records no process', owner=without(fresh, 'process'))
+        refused('this session records no process', owner=without(fresh, 'session_id'))
         refused('it records no process', pinned=without(pinned, 'process'), instance=None)
         refused('process 7 is still running', instance='live')
         refused('cannot be observed from here', instance='unknown')
@@ -117,7 +128,7 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual((caught.exception.code, str(caught.exception)), (code, message))
 
     def test_header(self):
-        self.assertEqual(schedule.manifest_header(dict(limit=2, tickets=[], holds=[])), (2, [], []))
+        self.assertEqual(schedule.manifest_header(dict(limit=1, tickets=[], holds=[])), (1, [], []))
         for data in ([], dict(limit=0, tickets=[], holds=[]), dict(limit=True, tickets=[], holds=[]),
                      dict(limit=1, tickets={}, holds=[]), dict(limit=1, tickets=[])):
             self.assertFails('invalid_manifest', 'Manifest requires a positive limit, tickets and holds',
@@ -136,6 +147,7 @@ class ManifestTest(unittest.TestCase):
         self.assertIsNone(schedule.ticket_project({}, 'T-1', None))
         self.assertEqual(schedule.ticket_project({'project': 'p'}, 'T-1', None), 'p')
         self.assertEqual(schedule.ticket_project({}, 'T-1', ('T-1', 'q')), 'q')
+        self.assertEqual(schedule.ticket_project({'project': 'q'}, 'T-1', ('T-1', 'q')), 'q')
         self.assertEqual(schedule.ticket_project({'project': 'p'}, 'T-2', ('T-1', 'q')), 'p')
         self.assertFails('invalid_manifest', 'Scheduling project differs from the selected ticket',
                          schedule.ticket_project, {'project': 'p'}, 'T-1', ('T-1', 'q'))
@@ -155,15 +167,16 @@ class ManifestTest(unittest.TestCase):
                          schedule.merge_planning, {'status': 'Done'}, facts)
 
     def test_ticket_fields(self):
-        schedule.require_ticket_fields(ticket('T-1', dependencies=[{'id': 'T-0', 'verified': True}]), 'T-1')
-        for item in (ticket('T-1', status=' '), ticket('T-1', queue=1), ticket('T-1', active=None),
+        schedule.require_ticket_fields(ticket('T-1', queue='PI', dependencies=[{'id': 'T-0', 'verified': True}]), 'T-1')
+        for item in (ticket('T-1', status=' '), ticket('T-1', status=None), ticket('T-1', queue=1), ticket('T-1', active=None),
                      ticket('T-1', writes=None)):
             self.assertFails('invalid_manifest', 'Incomplete ticket: T-1', schedule.require_ticket_fields, item, 'T-1')
         missing_queue = ticket('T-1')
         del missing_queue['queue']
         self.assertFails('invalid_manifest', 'Incomplete ticket: T-1', schedule.require_ticket_fields, missing_queue, 'T-1')
-        self.assertFails('invalid_manifest', 'Invalid dependency: T-1', schedule.require_ticket_fields,
-                         ticket('T-1', dependencies=[{'id': 'T-0'}]), 'T-1')
+        for dependency in ({'id': 'T-0'}, 'T-0'):
+            self.assertFails('invalid_manifest', 'Invalid dependency: T-1', schedule.require_ticket_fields,
+                             ticket('T-1', dependencies=[dependency]), 'T-1')
         for deps in ([{'id': 'T-1', 'verified': True}], [{'id': 'T-0', 'verified': True}, {'id': 'T-0', 'verified': False}]):
             self.assertFails('invalid_manifest', 'Duplicate or self dependency: T-1', schedule.require_ticket_fields,
                              ticket('T-1', dependencies=deps), 'T-1')
@@ -177,6 +190,7 @@ class ManifestTest(unittest.TestCase):
             self.assertEqual(schedule.effect_scope(['mail', value]), ({'mail'}, True))
         self.assertEqual(schedule.held_effects('a1', ['mail']), ('a1', {'mail'}, False))
         self.assertEqual(schedule.held_effects('a1', []), ('a1', set(), True))
+        self.assertEqual(schedule.held_effects('a1', ['mail', '*']), ('a1', {'mail'}, True))
 
     def test_holds(self):
         attempts = set()
@@ -190,7 +204,7 @@ class ManifestTest(unittest.TestCase):
 
     def test_effective_limit_only_lowers(self):
         self.assertEqual(schedule.effective_limit(3, None), 3)
-        self.assertEqual(schedule.effective_limit(3, 2), 2)
+        self.assertEqual(schedule.effective_limit(3, 1), 1)
         self.assertEqual(schedule.effective_limit(3, 5), 3)
         self.assertFails('invalid_limit', 'Concurrency limit must be positive', schedule.effective_limit, 3, 0)
 
@@ -202,10 +216,13 @@ class EligibilityTest(unittest.TestCase):
         schedule.require_resumable(opened, '/r', 'T-1', ['T-1'], {}, item)
         for args in (({'planning_root': '/o'}, '/r', 'T-1', ['T-1'], {}, item), (opened, '/r', 'T-1', [], {}, item),
                      (opened, '/r', 'T-1', ['T-1'], {'T-1': {}}, item), (opened, '/r', 'T-1', ['T-1'], {}, None),
-                     (opened, '/r', 'T-1', ['T-1'], {}, ticket('T-1', status='Done'))):
+                     (opened, '/r', 'T-1', ['T-1'], {}, ticket('T-1', status='Done')),
+                     (opened, '/r', 'T-1', ['T-1'], {}, ticket('T-1', status='In Progress'))):
             with self.assertRaises(Failure) as caught:
                 schedule.require_resumable(*args)
             self.assertEqual(caught.exception.code, 'invalid_resume')
+            # Only a ticket left In Progress has a blocked handoff to reconcile first.
+            self.assertEqual('reconcile-blocked' in str(caught.exception), bool(args[-1]) and args[-1]['status'] == 'In Progress')
         schedule.require_resume_binding({'attempt': 2, 'sha256': 'd'}, '2', 'd')
         for attempt, digest in (('3', 'd'), ('2', 'e')):
             with self.assertRaises(Failure) as caught:
@@ -217,8 +234,10 @@ class EligibilityTest(unittest.TestCase):
         self.assertEqual(schedule.conflict(a, entry(ticket('B'), ['/repo/src/x'], ['mail', 'deploy'])),
                          ['overlapping write paths', 'overlapping effects: mail'])
         self.assertEqual(schedule.conflict(a, entry(ticket('B'), ['/repo/docs'], ['deploy'])), [])
-        self.assertEqual(schedule.conflict(a, entry(ticket('B'), unknown_path=True, unknown_effects=True)),
-                         ['unknown write scope', 'unknown effect scope'])
+        self.assertEqual(schedule.conflict(a, entry(ticket('B'), ['/repo/src'])), ['overlapping write paths'])
+        unknown = entry(ticket('B'), unknown_path=True, unknown_effects=True)
+        for pair in ((a, unknown), (unknown, a)):
+            self.assertEqual(schedule.conflict(*pair), ['unknown write scope', 'unknown effect scope'])
 
     def test_eligibility(self):
         tickets = [
@@ -249,6 +268,22 @@ class EligibilityTest(unittest.TestCase):
         self.assertEqual((eligible, held), ([], {'G': ['ticket is not Ready']}))
         self.assertEqual(schedule.eligibility(1, [entry(ticket('G'))], [], {}, {})[2], ['G'])
 
+    def test_a_ticket_waits_for_its_dependencies_and_for_every_unknown_scope(self):
+        waits = ['dependency not complete or still active: D']
+        for name, others, holds, reasons in (
+                ('a dependency done', [entry(ticket('D', status='Done'))], [], None),
+                ('a dependency outside the manifest', [], [], None),
+                ('a dependency not done', [entry(ticket('D'))], [], waits),
+                ('a dependency done but still active', [entry(ticket('D', status='Done', active=True))], [], waits),
+                ('a hold of unknown effects', [], [('h1', set(), True)], ['unresolved external effect hold: h1']),
+                ('a hold of other effects', [], [('h1', {'mail'}, False)], None)):
+            with self.subTest(name):
+                dependent = entry(ticket('G', dependencies=[{'id': 'D', 'verified': True}]), ['/repo/g'])
+                held = schedule.eligibility(3, [dependent, *others], holds, {}, {})[3]
+                self.assertEqual(held.get('G'), reasons)
+        self.assertEqual(schedule.eligibility(1, [entry(ticket('G'), unknown_path=True)], [], {}, {})[3],
+                         {'G': ['unknown write scope']})
+
     def test_selection_violations(self):
         conflicts = [{'tickets': ['A', 'B'], 'reasons': ['overlapping write paths']}]
         violations = schedule.selection_violations(['A', 'A', 'B', 'C'], 2, ['A', 'B'], {'C': ['no available slots']}, conflicts)
@@ -260,16 +295,9 @@ class EligibilityTest(unittest.TestCase):
         ])
         self.assertEqual(schedule.selection_violations(['Z'], 1, [], {}, [])[0]['message'], 'Z: ticket is not in the manifest')
         self.assertEqual(schedule.selection_violations(['A'], 1, ['A'], {}, conflicts), [])
+        self.assertEqual([v['code'] for v in schedule.selection_violations(['B', 'A'], 2, ['A', 'B'], {}, conflicts)],
+                         ['ticket_conflict'])
 
 
 if __name__ == '__main__':
     unittest.main()
-
-
-class OwnerShapeTest(unittest.TestCase):
-    def test_owner_must_belong_to_the_run_and_carry_only_owner_fields(self):
-        owner = {'run': 'r', 'factory_run': '/f', 'pane': 'p', 'session_id': 's'}
-        schedule.require_owner_shape(owner, 'r', '/f')
-        for bad in (None, dict(owner, run='x'), dict(owner, factory_run='/g'), dict(owner, extra=1)):
-            with self.assertRaises(Failure):
-                schedule.require_owner_shape(bad, 'r', '/f')

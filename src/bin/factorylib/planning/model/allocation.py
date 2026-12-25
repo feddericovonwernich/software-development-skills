@@ -179,7 +179,7 @@ def allocate_number(kind, code, metadata, found):
             metadata['nextTicketNumbers'] = {typ: high(typ) + 1 for typ in types}
             shared = False
         if shared:
-            number = max(metadata['nextTicketNumber'], max((n for (t, n) in found if t != 'R' or 'R' in types), default=0) + 1)
+            number = max(metadata['nextTicketNumber'], max((n for _, n in found), default=0) + 1)
         else:
             number = max(metadata['nextTicketNumbers'][code], high(code) + 1)
     return number, metadata, shared

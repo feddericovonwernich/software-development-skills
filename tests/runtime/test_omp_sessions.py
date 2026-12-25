@@ -36,11 +36,13 @@ class OmpSessionTest(unittest.TestCase):
     def test_legacy_reference_reads_as_omp(self):
         row = dict(agent='omp', agent_session=dict(source='herdr:omp', agent='omp', kind='path', value=str(self.path)))
         self.assertEqual(runtime.reference(row), runtime.Reference('omp', 'path', str(self.path)))
+        self.assertIs(runtime.shell_only('w1:p1', row), False)
         self.assertEqual(runtime.harness({'id': 'owner'}), 'omp')
         self.assertEqual(runtime.harness(None), 'omp')
         self.assertIsNone(runtime.harness({'id': 'owner', 'harness': 'other'}))
         self.assertIsNone(runtime.reference(dict(agent_session=dict(row['agent_session'], agent='claude'))))
         self.assertEqual(runtime.transcript_harness(self.path), 'omp')
+        self.assertIsNone(runtime.reference(dict(row, agent_session=dict(row['agent_session'], source='unverified'))))
 
     def test_header_after_title(self):
         self.assertEqual(runtime.session_header(self.path), dict(type='session', id='owner', cwd=str(self.dir)))
@@ -50,6 +52,11 @@ class OmpSessionTest(unittest.TestCase):
         self.assertFalse(runtime.session_matches(ref, {'id': 'owner'}, cwd=self.dir.parent))
         self.assertFalse(runtime.session_matches(ref, {'id': 'owner', 'harness': 'claude'}))
         self.assertTrue(runtime.session_matches(runtime.Reference('omp', 'id', 'owner'), {'path': str(self.path)}))
+        alias = self.dir / 'linked.jsonl'
+        alias.symlink_to(self.path)
+        self.assertFalse(runtime.session_matches(ref._replace(value=str(alias)), {'id': 'owner'}))
+        self.path.write_text('not JSON\n')
+        self.assertIs(runtime.session_matches(ref, {'id': 'owner'}), False)
 
     def test_owner_approval(self):
         approval = self.approval(omp_chat('approve'), omp_ask(FORM), omp_answer(FIELD, LABEL))
@@ -61,6 +68,8 @@ class OmpSessionTest(unittest.TestCase):
         refuses(self, 'approval_required', self.approval, omp_ask(FORM + ' '), omp_answer(FIELD, LABEL))
         refuses(self, 'reset_held', self.approval, omp_ask(FORM), omp_answer(FIELD, LABEL), omp_answer(FIELD, LABEL))
         unconfirmed = omp_answer(FIELD, LABEL)
+        unconfirmed['message']['content'][0]['type'] = 'thinking'
+        refuses(self, 'reset_denied', self.approval, omp_ask(FORM), unconfirmed)
         unconfirmed['message']['content'] = [dict(type='text', text='User answers: {"other": "approve"}')]
         refuses(self, 'reset_denied', self.approval, omp_ask(FORM), unconfirmed)
         errored = omp_answer(FIELD, LABEL)

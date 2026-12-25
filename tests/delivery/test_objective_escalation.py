@@ -46,23 +46,22 @@ class ObjectiveEscalationTest(ObjectiveFixture):
         self.assertEqual(self.submit('complete', '--evidence', self.log), 'COMPLETE')
         self.assertEqual(self.inspect()['actions'], ['review'])
 
-    def test_completion_without_implementation_never_advances(self):
+    def test_logs_without_implementation_stall_until_a_different_strategy(self):
         self.prepare(1, '--write-scope', 'counts.py')
         self.reject_completion()
+        self.record(1, 'resolved', violation='objective_pending')
         self.assertEqual(self.no_progress(), 'NO_PROGRESS')
         state = self.inspect()
         self.assertFalse(state['canBlock'])
         self.assertNotIn('review', state['actions'])
-        evidence = metadata(self.original)['evidence'][0]
-        inputs = self.f.design_inputs(self.f.round, evidence)
+        inputs = self.f.design_inputs(self.f.round, metadata(self.original)['evidence'][0])
         self.f.bound_review('final', 'ticket', 2, 'light', inputs, [], violation='unaccepted_handoff')
+        self.record(1, 'stalled')
 
-    def test_two_stalls_require_a_different_strategy(self):
-        for number in (1, 2):
-            self.prepare(number)
-            self.record(number, 'resolved', violation='objective_pending')
-            self.assertEqual(self.no_progress(), 'NO_PROGRESS')
-            self.record(number, 'stalled')
+        self.prepare(2)
+        self.record(2, 'resolved', violation='objective_pending')
+        self.assertEqual(self.no_progress(), 'NO_PROGRESS')
+        self.record(2, 'stalled')
         self.prepare(3, violation='retry_halted')
         self.record(3, 'strategy', '--reason', 'Different actor', violation='strategy_fields_required')
         self.call(*self.f.block, status=1, violation='recovery_required')
@@ -70,7 +69,7 @@ class ObjectiveEscalationTest(ObjectiveFixture):
         self.prepare(3, '--write-scope', 'counts.py')
         self.assertEqual(self.inspect()['actions'], ['reconcile'])
 
-    def test_unauthorized_operation_stops_without_redispatch(self):
+    def test_missing_authority_stops_until_the_owner_decides(self):
         self.prepare(1)
         self.assertEqual(self.stop('authorization', 'No permission for export', 'Owner must approve export'), 'IMPEDIMENT')
         state = self.inspect()
@@ -78,66 +77,63 @@ class ObjectiveEscalationTest(ObjectiveFixture):
         self.assertEqual(state['actions'], ['ask'])
         self.prepare(2, violation='recovery_required')
         self.call(*self.f.block, status=1, violation='decision_required')
-        decision = 'Will the owner authorize the export?'
-        self.transition('Blocked')
-        self.call(*self.f.block, '--decision', decision)
-        self.assertEqual(metadata(self.outcome)['decision'], decision)
-        self.assertEqual(metadata(self.report)['decision'], decision)
 
-    def test_resolved_authority_cannot_be_reused_to_block(self):
-        self.prepare(1)
-        self.stop('authorization', 'Export permission absent', 'Ask owner')
+        # Resolved, the same authority is no reason to block again.
         self.record(1, 'resolved', '--reason', 'Owner approved the local export', '--expected', 'Local export passes')
         state = self.inspect()
         self.assertFalse(state['canBlock'])
         self.assertEqual(state['actions'], ['continue'])
         self.call(*self.f.block, '--decision', 'Approve export?', status=1, violation='recovery_required')
         self.prepare(2)
+        self.stop('authorization', 'No permission for the remote export', 'Owner must approve export')
+        decision = 'Will the owner authorize the export?'
+        self.transition('Blocked')
+        self.call(*self.f.block, '--decision', decision)
+        self.assertEqual(metadata(self.outcome)['decision'], decision)
+        self.assertEqual(metadata(self.report)['decision'], decision)
 
     def test_last_strategy_repair_allows_only_exhaustion_escalation(self):
-        self.exhaust(authority=True)
+        self.strategy()
+        self.stop('authorization', 'Export permission absent', 'Ask owner')
+        self.record(4, 'resolved', '--actual-model', UPGRADE, '--reason', 'Owner approved export',
+                    '--expected', 'Local export passes')
+        self.prepare(5, violation='objective_held')
         self.assertEqual(self.inspect()['actions'], ['exhausted'])
         self.transition('Blocked')
         self.call(*self.f.block, '--decision', 'Permit an alternative strategy after the exhausted attempts?')
 
-    def test_exhaustion_requires_concrete_history_and_owner_decision(self):
-        self.exhaust()
-        state = self.inspect()
-        self.assertEqual(state['actions'], ['exhausted'])
-        self.assertEqual(state['retry']['totalStalls'], 4)
-        self.assertEqual(len({a['outcome_sha256'] for a in state['attempts']}), 4)
-        self.call(*self.f.block, status=1, violation='decision_required')
-        self.transition('Blocked')
-        self.call(*self.f.block, '--decision', 'Approve an alternative implementation boundary?')
-        self.assertEqual(metadata(self.outcome)['status'], 'BLOCKED')
-
-    def test_strategy_completion_advances(self):
-        self.strategy('--steps', self.plan())
-        first = self.storage()
-        self.advance(5, 'integrate')
-        self.integrate()
-        inputs = self.f.design_inputs(self.f.round, metadata(self.original)['evidence'][0])
-        self.f.bound_review('final', 'ticket', 2, 'light', inputs, [first, self.original])
-
-    def test_rejected_integration_reopens_bounded_repair_after_exhaustion(self):
+    def restarted_dependency(self):
+        """An integration that found the dependency wrong: storage reopened and repaired, then integrated on fresh proof."""
         self.strategy('--steps', self.plan())
         first = self.storage()
         self.advance(5, 'integrate')
         cli = self.f.root / 'cli.py'
-        cli.write_text('from counts import count\nprint(count([]))\n')
-        self.log.write_text('CLI entrypoint added; storage must handle iterators')
-        self.partial()
-        self.settled(5)
+        cli.write_text('from counts import count\nprint(count(iter([])))\n')
+        failure = subprocess.run([sys.executable, '-B', cli], capture_output=True)
+        self.assertIn(b'TypeError', failure.stderr)
+        self.log.write_bytes(failure.stderr)
+        self.assertEqual(self.partial(), 'PARTIAL')
+        stale = metadata(self.original)['evidence'][0]
+        self.assertIn('repair', self.settled(5)['actions'])
+        self.prepare(6, '--restart-step', 'storage', violation='invalid_steps')
         self.advance(6, 'storage', '--restart-step', 'storage', role='fixer')
         self.product.write_text('def count(runs): return len(list(runs))\n')
-        self.log.write_text('Iterator support checked')
-        self.submit('complete', '--evidence', self.log)
+        self.log.write_bytes(subprocess.check_output(
+            [sys.executable, '-B', '-c', 'from counts import count; print(count(iter([1])))'], cwd=self.f.root))
+        self.assertEqual(self.log.read_bytes(), b'1\n')
+        self.assertEqual(self.submit('complete', '--evidence', self.log), 'COMPLETE')
         repair = self.original
-        self.settled(6)
+        self.assertEqual(self.settled(6)['nextStep']['id'], 'integrate')
         self.advance(7, 'integrate', role='fixer')
         self.integrate(recheck=True)
-        inputs = self.f.design_inputs(self.f.round, metadata(self.original)['evidence'][0])
-        originals = [first, repair, self.original]
+        self.assertEqual(metadata(self.original)['progress']['changed_paths'], {})
+        inputs, originals = self.f.design_inputs(self.f.round, stale), [first, repair, self.original]
+        self.f.bound_review('final', 'ticket', 2, 'light', inputs, originals, violation='integration_required')
+        inputs['evidence'] = metadata(self.original)['evidence']
+        return inputs, originals
+
+    def test_restarted_dependency_needs_fresh_proof_and_a_rejection_reopens_bounded_repair(self):
+        inputs, originals = self.restarted_dependency()
         review = self.f.bound_review('final', 'ticket', 2, 'light', inputs, originals)
         self.assertEqual(self.inspect()['actions'], ['review'])
         rejection = self.f.publish(review, 'independent', inputs['evidence'][0], verdict='REQUEST_CHANGES')
@@ -151,7 +147,7 @@ class ObjectiveEscalationTest(ObjectiveFixture):
         self.advance(8, 'storage', '--restart-step', 'storage', role='fixer')
         self.product.write_text('def count(runs): return sum(1 for _ in runs)\n')
         self.log.write_bytes(subprocess.check_output(
-            [sys.executable, '-B', '-c', 'from counts import count; print(count(iter([1])))'], cwd=self.f.root))
+            [sys.executable, '-B', '-c', 'from counts import count; print(count(iter([1, 2])))'], cwd=self.f.root))
         self.assertEqual(self.submit('complete', '--evidence', self.log), 'COMPLETE')
         self.settled(8)
         originals.append(self.original)
@@ -168,17 +164,3 @@ class ObjectiveEscalationTest(ObjectiveFixture):
         self.assertEqual(decision['actions'], ['repair'])
         self.assertEqual(decision['rejected_by'], digest(rejection))
         self.assertEqual(decision['restartSteps'], ['storage', 'integrate'])
-
-    def test_later_stall_after_success_exhausts(self):
-        self.strategy('--steps', self.plan())
-        self.storage()
-        from factorylib.delivery.ticket import exhaustion_demonstrated as _demonstrated
-        state = self.inspect()
-        unbound = [r for r in state['retry']['records']
-                   if not (r['assignment'] == 'counts-4' and r['disposition'] == 'prepared')]
-        self.assertFalse(_demonstrated(unbound, state['attempts']))
-        self.advance(5, 'integrate')
-        self.assertEqual(self.no_progress(), 'NO_PROGRESS')
-        self.record(5, 'stalled', '--actual-model', UPGRADE)
-        self.assertEqual(self.inspect()['retry']['totalStalls'], 4)
-        self.escalation(6)

@@ -14,12 +14,8 @@ from ._ticket_inspection import inspect_ticket
 
 def owner_record(opened, attempt, after_reports, *, historical=False):
     """Bind the assignment only after checking the actual delivery checkout."""
-    if not opened['factory_run']:
-        raise Failure('dispatch_identity', 'A factory locator is required for ownership transfer')
     ticket = inspect_ticket(SimpleNamespace(root=Path(opened['planning_root']), worktree=opened['worktree'],
                                           attempt=attempt, **{k: opened[k] for k in ('factory_run', 'run', 'ticket')}))
-    if ticket['record'] != opened['record']:
-        raise Failure('dispatch_identity', 'Assignment does not own this delivery locator')
     if not historical:
         from .journal import _check_launch
         _check_launch(ticket)

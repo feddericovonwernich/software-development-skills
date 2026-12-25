@@ -150,7 +150,7 @@ def _credit_check(dispatch, progress, receipt):
     return decision['proof']
 
 
-def _verification(dispatch, requirement, disposition, impediment, progress, evidence, receipt):
+def _verification(dispatch, disposition, impediment, progress, evidence, receipt):
     """What a retained verification publishes (ADR-022): COMPLETE on a passing observed run of the unchanged
     candidate, NO_PROGRESS citing the failed run, or a substantiated impediment. PARTIAL never applies."""
     if disposition == 'PARTIAL':
@@ -200,8 +200,7 @@ def _checkpoint(dispatch, requirement, fields, disposition, impediment, progress
             if not any(pair['before'] != pair['after'] and pair['after'] not in excluded.get(name, ())
                        for name, pair in progress['fingerprints'].items()):
                 _continue('Make a substantive scoped product change, not a cosmetic edit or reversion.')
-    observed = partial_needs_check(dispatch) if disposition == 'PARTIAL' else requirement['proof'] == 'observed_check'
-    if advance and observed:
+    if advance and requirement['proof'] == 'observed_check':
         executed = _credit_check(dispatch, progress, receipt)
     else:
         executed = proof(advance)
@@ -226,7 +225,7 @@ def progress_decision(dispatch, fields, requested, progress, evidence, refs, pro
     if disposition == 'COMPLETE' and progress['outside_scope']:
         raise Failure('outside_scope', 'Completion cannot include changes outside the assigned write scope')
     if requirement['kind'] == 'verify':
-        return _verification(dispatch, requirement, disposition, impediment, progress, evidence, receipt)
+        return _verification(dispatch, disposition, impediment, progress, evidence, receipt)
     if dispatch.get('persistence'):
         return _checkpoint(dispatch, requirement, fields, disposition, impediment, progress, evidence, proof, receipt)
 

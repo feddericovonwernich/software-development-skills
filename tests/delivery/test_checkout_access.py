@@ -97,6 +97,10 @@ class CheckoutAccessTest(CheckoutAccessFixture):
             # An earlier release's preparation replays under the names it recorded, never new ones (ADR-044).
             dispatch = Path(prepared['dispatch'])
             saved, mode = dispatch.read_bytes(), dispatch.stat().st_mode
+            claim = Path(str(dispatch) + '.launch.json')
+            claim.write_text('{}')
+            self.cli(*args, status=1, violation='launch_conflict')
+            claim.unlink()
             dispatch.chmod(0o600)
             dispatch.write_bytes(saved.replace(f"orchestrator: {prepared['orchestrator']}\n".encode(), b'orchestrator: original\n')
                                  .replace(f"assignment: {prepared['assignment']}\n".encode(), b'assignment: original-01\n'))
@@ -116,6 +120,14 @@ class CheckoutAccessTest(CheckoutAccessFixture):
             self.cli('schedule', 'release')
             self.cli(*inspect, '--launch', status=1, violation='schedule_owner')
             self.assertEqual(self.cli(*inspect), prepared)
+            dispatch.chmod(0o600)
+            dispatch.write_bytes(saved.replace(b'---\n', b'---\nanswer_binding: {}\n', 1))
+            self.cli(*inspect, status=1, violation='dispatch_identity')
+            dispatch.write_bytes(saved.replace(f'repository: {self.planning}\n'.encode(), b'repository: null\n'))
+            self.cli(*inspect, status=1, violation='dispatch_identity')
+            dispatch.write_bytes(saved)
+            dispatch.rename(dispatch.with_suffix('.saved'))
+            self.cli(*inspect, status=1, violation='dispatch_missing')
         self.assertEqual(prepared['planning_root'], str(self.planning))
         self.assertEqual(prepared['outcome'], str(self.factory.parent / 'DEM-T-001/outcome-01.md'))
         self.root = self.base / 'unrelated'

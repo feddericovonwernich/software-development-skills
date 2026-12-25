@@ -166,7 +166,7 @@ class LoginsTest(unittest.TestCase):
         cli.write_text(f"#!/bin/sh\necho '{json.dumps(dict(ok=bool(names), data=dict(omp=names) if names else {}))}'\n")
         cli.chmod(0o755)
 
-    def test_each_factory_has_a_client_of_its_own_and_the_host_keeps_only_its_digest(self):
+    def test_each_factory_has_its_own_client_and_loopback_forward_and_the_host_keeps_only_the_digest(self):
         for name in ('one', 'two'):
             self.assertIn(', '.join(SHIPPED), self.sandbox('login', name, 'omp'))
         digests = {ONE: self.token('one'), TWO: self.token('two')}
@@ -178,9 +178,7 @@ class LoginsTest(unittest.TestCase):
         self.assertEqual(self.home('one', '.omp/agent/models.yml').stat().st_mode & 0o777, 0o600)
         self.assertEqual((self.root / 'state/software-factory/sandbox-clients.json').stat().st_mode & 0o777, 0o600)
 
-    def test_the_gateway_listens_only_on_this_machine_and_each_factory_reaches_it_by_its_own_forward(self):
-        for name in ('one', 'two', 'one'):
-            self.sandbox('login', name, 'omp')
+        self.sandbox('login', 'one', 'omp')
         units = json.loads((self.root / 'units.json').read_text())
         self.assertEqual(sorted(units), [f'software-factory-{name}.service' for name in ('broker', 'forward-one', 'forward-two', 'gateway')])
         for name in ('broker', 'gateway'):
@@ -204,16 +202,14 @@ class LoginsTest(unittest.TestCase):
         self.assertEqual(self.clients(), {ONE: (hashlib.sha256(self.token('one').encode()).hexdigest(), SHIPPED[:1])})
         self.assertEqual(len(self.host('sandbox-clients.json')), 1)
 
-    def test_a_login_that_would_open_no_model_changes_nothing(self):
+    def test_no_served_model_preserves_the_login_but_one_remaining_model_rotates_the_client(self):
         self.sandbox('login', 'one', 'omp')
         before = self.token('one'), self.host('sandbox-clients.json')
         self.state(served=[])
         self.sandbox('login', 'one', 'omp', fails=f'does not offer {", ".join(SHIPPED)}')
         self.assertEqual((self.token('one'), self.host('sandbox-clients.json')), before)
 
-    def test_a_model_that_is_gone_does_not_keep_a_client_that_may_have_leaked(self):
-        self.sandbox('login', 'one', 'omp')
-        old = self.token('one')
+        old = before[0]
         self.state(served=SHIPPED[:1])
         self.assertIn(f'does not offer {SHIPPED[1]}', self.sandbox('login', 'one', 'omp'))
         self.assertEqual(self.clients(), {ONE: (hashlib.sha256(self.token('one').encode()).hexdigest(), SHIPPED)})

@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -33,6 +34,9 @@ class CoordinatorJournalTest(JournalFixture):
         self.cli(*self.init, status=1, violation='journal_conflict')
         self.assertEqual(self.factory.read_bytes(), original)
         self.assertTrue(original.endswith(narrative.encode()))
+        alias = '1' * 32
+        (self.root / layout.RUNS / alias).symlink_to(self.factory.parents[1])
+        self.cli('journal', 'resumable', alias, status=1, violation='invalid_layout')
 
     def test_init_ignores_what_the_scheduling_lock_keeps_beside_it(self):
         self.factory.unlink()
@@ -90,6 +94,12 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             self.cli('run', 'init', layout.RUN, self.ticket, '--factory-run', self.factory, '--owner', 'original',
                      status=1, violation='journal_conflict')
         self.assertFalse(Path(prepared['record']).exists())
+        saved = self.prepared.read_bytes()
+        skipped = json.loads(saved)
+        skipped['data']['attempt'] = 3
+        self.prepared.write_text(json.dumps(skipped))
+        self.cli(*self.pin, status=1, violation='journal_conflict')
+        self.prepared.write_bytes(saved)
         claim = Path(str(dispatch) + '.launch.json')
         claim.write_text('{}')
         self.cli(*self.pin, status=1, violation='launch_conflict')
@@ -114,3 +124,12 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
     def test_inspect_accept_reconcile_and_replace(self):
         self.replace_blocked(preflight=False)
+        # Replay the pin before the replacement launches, with a changed accepted brief.
+        first, second = metadata(self.factory)['attempts']
+        Path(second['dispatch'] + '.launch.json').unlink()
+        brief = Path(first['handoff']['ticket_run'])
+        fields = metadata(brief)
+        fields['ownership'].pop()
+        body = brief.read_text().split('---\n', 2)[2]
+        brief.write_text('---\n' + json.dumps(fields) + '\n---\n' + body + '\nChanged after acceptance\n')
+        self.cli(*self.pin, status=1, violation='journal_conflict')

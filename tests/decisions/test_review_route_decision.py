@@ -9,14 +9,9 @@ with its cause, required action and settlement eligibility (ADR-019).
 """
 import json
 from pathlib import Path
-import sys
 
-from support.cli import FACTORY
 from support.handoff import metadata
 from support.review import ReviewFixture, agent
-
-sys.path.insert(0, str(FACTORY.parent))
-from factorylib.delivery.gate import contextual_recommendation as _contextual_recommendation
 
 
 class ReviewRouteDecisionTest(ReviewFixture):
@@ -86,16 +81,6 @@ class ReviewRouteDecisionTest(ReviewFixture):
         self.assertEqual(answers, [False, None, None])
         self.current = self.prepare(2)
         self.assertEqual(self.current['writer'], 'dem-t-001-arch-a-2')
-
-    def test_a_live_original_reviewer_reassesses_in_the_next_round(self):
-        route = dict(action='continue', writer='original', round='later', reason='Verified the settled contextual session',
-                     predecessor='context', previous_round=3, previous_assignment='review-first', used_writers=['context'])
-        same = _contextual_recommendation('round-03', dict(round=3, binding='b' * 64), dict(attempt=1), route)
-        self.assertEqual((same['action'], same['nextRound'], same['binding'], same['writer'], same['excludeAssignments'],
-                          same['seats'], same['canBlock']),
-                         ('open_round', 4, 'b' * 64, 'context', ['review-first'], ['contextual-a', 'fresh-b'], False))
-        later = _contextual_recommendation('round-04', dict(round=4, binding='b' * 64), None, route)
-        self.assertEqual((later['action'], later['writer'], later['attempt']), ('prepare', 'context', 1))
 
     def test_objective_prepare_and_resolver_agree_on_a_live_original(self):
         """#63 item 3: a same-round attempt for a healthy A is refused, and the next round continues it."""

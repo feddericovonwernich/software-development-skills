@@ -102,7 +102,7 @@ class LedgerReplayTest(unittest.TestCase):
         self.assertEqual(events(self.run)[-1]['revision'], self.revision)
         self.assertFalse(any(self.checkout.iterdir()), 'acceptance must not write to the delivery checkout')
 
-    def test_portability_requires_the_supplied_database_and_its_original_ids(self):
+    def test_import_requires_the_supplied_database_original_ids_and_atomic_rollback(self):
         self.installed()
         self.files[ledger.SCRIPT] = CANDIDATE.replace(
             'with sqlite3.connect(args[1]) as db:', """Path('last-db').write_text(args[1])
@@ -124,8 +124,6 @@ class LedgerReplayTest(unittest.TestCase):
         self.assertTrue(self.cases(result)['portable-durable-balances']['passed'])
         self.assertFalse(self.cases(result)['portable-reimport-baseline']['passed'])
 
-    def test_rejects_a_product_that_commits_a_prefix_of_a_failed_import(self):
-        self.installed()
         self.files[ledger.SCRIPT] = CANDIDATE.replace('added += 1', 'db.commit()\n                        added += 1')
         result = self.accept()
         rows = self.cases(result)

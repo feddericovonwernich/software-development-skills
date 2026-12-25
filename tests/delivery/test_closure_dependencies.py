@@ -10,7 +10,7 @@ from support.handoff import digest, metadata
 
 
 class ClosureDependencyTest(ClosureFixture):
-    def test_dependency_retry_holds_creation_and_launch_but_not_unrelated_work(self):
+    def test_a_prepared_review_waits_for_its_dependencies_and_a_test_correction(self):
         architecture = self.review('architecture')
         tests = self.review('tests', prerequisite='test-matrix')
         code = self.review('code', approve=False, prerequisite='implement')
@@ -44,24 +44,21 @@ class ClosureDependencyTest(ClosureFixture):
         self.gate(code)
         self.check('full', [architecture, tests, code])
 
-    def test_code_review_launch_waits_for_test_correction(self):
-        self.review('architecture')
-        self.review('tests')
-        code = self.review('code', approve=False)
-        prepare = ('dispatch', 'prepare', code['path'], 'fresh-b', '--assignment', 'review', '--attempt', '1', '--body', self.root / 'body.md')
-        pending = self.factory(*prepare)
+        # Prepared, then the approved tests are corrected: its review never launches.
+        pending = self.factory('dispatch', 'prepare', current, 'fresh-b', '--assignment', 'review-2',
+                               '--attempt', '2', '--body', self.root / 'body.md')
         self.factory('dispatch', 'inspect', pending['dispatch'])
         self.factory('run', 'route', self.record, '--mode', 'full', '--test-correction', '--reason', 'Bad assertion')
         self.factory('dispatch', 'reserve', pending['dispatch'], '--digest', pending['sha256'],
                      status=1, violation='invalid_gate')
         self.assertFalse(Path(pending['dispatch'] + '.launch.json').exists())
-        self.bound_review('code', 'ticket', 5, 'full', self.final[0], self.originals['code', 'ticket'],
+        self.bound_review('code', 'ticket', 6, 'full', self.final[0], self.originals['code', 'ticket'],
                           violation='invalid_gate')
         self.review('tests', number=3, role='fixer', inputs=self.corrected('matrix'))
         self.factory('dispatch', 'inspect', pending['dispatch'], status=1, violation='invalid_gate')
         self.factory('dispatch', 'settle', pending['dispatch'], '--authorized', '--never-launched', '--reason', 'Stale')
         self.rerun('after-correction')
-        fresh = self.review('code', number=3, approve=False)
+        fresh = self.review('code', number=4, approve=False)
         self.approve_round(fresh['path'], self.final[1], reserve=True)
         self.gate(fresh)
 

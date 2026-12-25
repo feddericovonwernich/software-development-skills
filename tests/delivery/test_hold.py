@@ -115,5 +115,12 @@ class FactoryHoldTest(unittest.TestCase):
         self.factory('hold', 'record', copy, 'replay-1', '--effect', 'ledger', status=1)
         self.factory('hold', 'record', self.record, '../escape', '--effect', 'ledger', status=1)
         self.assertEqual(self.holds(), [])
+        ledger = self.delivery / 'holds'
+        ledger.symlink_to(self.root)
+        self.factory('hold', 'inspect', self.record, status=1, violation='unsafe_path')
+        ledger.unlink()
+        ledger.mkdir()
+        (ledger / 'event-000002.md').touch()
+        self.factory('hold', 'inspect', self.record, status=1, violation='hold_invalid')
         (self.root / '.gitignore').unlink()
         self.factory('hold', 'record', self.record, 'replay-1', '--effect', 'ledger', status=1)

@@ -151,15 +151,13 @@ class InstallAssetTest(InstallFixture):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(local.read_text(), 'user data\n')
 
-    def test_reinstall_existing_factory_is_safe_noop(self):
+    def test_reinstall_preserves_both_the_original_and_a_modified_managed_vault(self):
         self.install()
         before = self.files()
         result = self.command(self.installer, 'install', self.target)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.files(), before)
 
-    def test_reinstall_preserves_modified_managed_vault(self):
-        self.install()
         existing = self.target / POLICY
         existing.write_text('edited project policy\n')
         result = self.command(self.installer, 'install', self.target)

@@ -21,7 +21,7 @@ class PathTest(unittest.TestCase):
     def test_ancestor_and_gate_folder(self):
         self.assertEqual(gate.gate_folder(link('tests')), 'tests')
         self.assertEqual(gate.ancestor_name('/run/tests/slice-01/round-1/round.md', 3), 'tests')
-        self.assertEqual(gate.ancestor_name('round.md', 2), '')
+        self.assertEqual(gate.ancestor_name('round-1/round.md', 2), '')
 
 
 if __name__ == '__main__':

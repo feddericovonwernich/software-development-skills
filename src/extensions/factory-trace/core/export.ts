@@ -39,7 +39,7 @@ const attributes = (fields: Record<string, AttributeValue | undefined>) =>
 const nanos = ([seconds, fraction]: HrTime) => String(BigInt(seconds) * 1_000_000_000n + BigInt(fraction));
 
 // One OTLP/HTTP JSON request body (opentelemetry-proto, trace/v1) for finished spans.
-export function otlpBody(spans: ReadableSpan[], resource: Record<string, string>) {
+function otlpBody(spans: ReadableSpan[], resource: Record<string, string>) {
   const scopes = new Map<string, ReadableSpan[]>();
   for (const span of spans) {
     const key = JSON.stringify([span.instrumentationScope.name, span.instrumentationScope.version ?? '']);

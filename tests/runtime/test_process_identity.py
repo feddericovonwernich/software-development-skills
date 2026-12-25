@@ -1,6 +1,7 @@
 """Whether a recorded process may still run, across boots, PID namespaces and starts of a factory's container (ADR-042)."""
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -39,9 +40,36 @@ class ProcessIdentityTest(unittest.TestCase):
         boot, namespace = changes.get('boot', boot), changes.get('namespace', namespace)
         return dict(instance, scope='/'.join((boot, namespace, *container)))
 
+    def test_bound_command_kills_stragglers_and_reaps_a_timed_out_runner(self):
+        output = self.identity.with_name('output')
+        with patch.object(subprocess, 'Popen') as start, patch.object(os, 'killpg') as kill:
+            runner = start.return_value
+            runner.wait.return_value = 0
+            self.assertEqual(runtime.run_bound(['check'], output.parent, 5, output)['exit_code'], 0)
+            kill.assert_called_with(runner.pid, signal.SIGKILL)
+            self.assertEqual(runner.wait.call_count, 1)
+            kill.reset_mock()
+            runner.wait.side_effect = [subprocess.TimeoutExpired('check', 5), -signal.SIGKILL]
+            result = runtime.run_bound(['check'], output.parent, 5, output)
+            self.assertEqual(result, dict(exit_code=None, timed_out=True, error='timeout'))
+            kill.assert_called_with(runner.pid, signal.SIGKILL)
+            runner.wait.assert_called_with()
+            runner.wait.side_effect = [KeyboardInterrupt(), -signal.SIGKILL]
+            kill.reset_mock()
+            with self.assertRaises(KeyboardInterrupt):
+                runtime.run_bound(['check'], output.parent, 5, output)
+            kill.assert_called_with(runner.pid, signal.SIGKILL)
+            runner.wait.assert_called_with()
+            start.side_effect = OSError('launch denied')
+            self.assertEqual(runtime.run_bound(['check'], output.parent, 5, output)['error'], 'not_started')
+            self.assertIn('launch denied', output.read_text())
+
     def test_a_scope_names_the_container_only_inside_one(self):
         self.assertEqual(len(self.record()['scope'].split('/')), 2)
         self.assertTrue(self.record(A, FIRST)['scope'].endswith(f'/{A}/{FIRST}'))
+        self.identity.write_bytes(b'\xff')
+        with self.assertRaisesRegex(Failure, 'Unreadable container identity'):
+            runtime.instance(os.getpid())
 
     def test_the_first_difference_decides(self):
         nested = dict(namespace='pid:[1]')
@@ -86,8 +114,12 @@ class ProcessIdentityTest(unittest.TestCase):
                 runtime.process(instance)
         self.here(A, FIRST)
         scope = instance['scope']
+        with patch.object(_herdr, '_ticks', return_value='?'):
+            self.assertEqual(runtime.process(instance), 'unknown')
+        self.assertEqual(runtime.process(dict(instance, pid=2**31 - 1)), 'gone')
         for bad in (None, [], dict(instance, scope=scope.rsplit('/', 1)[0]), dict(instance, scope=f'{scope}/{SECOND}'),
-                    dict(instance, scope=None), dict(instance, start=1), dict(instance, pid='1'), dict(instance, pid=True)):
+                    dict(instance, scope=None), dict(instance, start=1), dict(instance, start='x'),
+                    dict(instance, pid='1'), dict(instance, pid=True), dict(instance, pid=0), dict(instance, pid=2**31)):
             with self.subTest(bad=bad), self.assertRaises(Failure):
                 runtime.process(bad)
 

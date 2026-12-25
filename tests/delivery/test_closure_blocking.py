@@ -11,6 +11,11 @@ from support.cli import FACTORY
 from support.closure import ClosureFixture
 from support.handoff import digest, metadata
 
+sys.path.insert(0, str(FACTORY.parent))
+from factorylib._layout import layout
+from factorylib.cli import _candidate
+from factorylib.core import Failure
+
 
 class ClosureBlockTest(ClosureFixture):
     @process_policy.real_processes('crash-injection')
@@ -208,6 +213,10 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
     def test_separate_planning_done_after_block_rejection_snapshot_and_checkpoint(self):
         _, ticket, original, blocked, outcome, assignment, transition = self.blocked_factory()
+        opened = layout('open', self.record)
+        with self.assertRaises(Failure) as missing:
+            _candidate.candidate(opened)
+        self.assertEqual(missing.exception.code, 'candidate_unknown')
         transition('Blocked')
         self.factory(*self.block)
         self.reports = 1
@@ -274,6 +283,9 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.check('light', [final], publish=False)
         transition('Done')
         self.assertEqual(metadata(ticket)['status'], 'Done')
+        reviewed = _candidate.candidate(opened)
+        self.assertEqual(reviewed['commit'], self.base)
+        self.assertEqual(reviewed['overlay'], {'summary': ('100644', digest(self.root / 'summary')), 'removed': None})
         self.assertEqual(blocked.read_bytes(), retained)
         self.assertEqual(metadata(self.delivery / 'final-verification-report-02.md')['writer'], 'replacement')
         replacement.write_text(replacement.read_text() + 'Changed instructions\n')

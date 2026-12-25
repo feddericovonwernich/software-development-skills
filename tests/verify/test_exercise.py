@@ -26,8 +26,16 @@ class ExerciseTest(ExerciseFixture):
         self.assertEqual([row['kind'] for row in ex.events(self.run) if row['kind'].startswith('install')],
                          ['install_intent'])
 
-    def test_install_resume_accept_and_cleanup(self):
+    def test_resume_requires_the_installed_build_and_manifest_before_acceptance(self):
         installed = self.command('install')
+        for path, command, refusal in ((self.project / '.software-factory/bin/factory', 'resume', 'changed installed build'),
+                                       (self.run / 'manifest.json', 'inspect', 'manifest')):
+            with self.subTest(command=command):
+                original = path.read_bytes()
+                path.write_text('{}' if command == 'inspect' else 'changed')
+                with self.assertRaisesRegex(ValueError, refusal):
+                    self.command(command)
+                path.write_bytes(original)
         self.assertEqual(self.command('resume')['worktrees'], [str(self.project)])
         self.assertEqual(ex.build(self.project), installed['build'])
         with self.assertRaisesRegex(ValueError, 'already attempted'):
@@ -190,15 +198,6 @@ for line in sys.stdin:
         self.command('cleanup')
         self.assertFalse(self.project.exists())
         self.assertTrue((self.run / report['path']).is_file())
-
-    def test_reject_changed_build_and_manifest(self):
-        self.command('install')
-        (self.project / '.software-factory/bin/factory').write_text('changed')
-        with self.assertRaisesRegex(ValueError, 'changed installed build'):
-            self.command('resume')
-        (self.run / 'manifest.json').write_text('{}')
-        with self.assertRaisesRegex(ValueError, 'manifest'):
-            self.command('inspect')
 
     def test_uncertain_launch_or_send_cannot_be_repeated(self):
         self.command('install')

@@ -87,7 +87,7 @@ class SettlementTest(_Route):
     """VF-113: only a provably never-submitted dispatch settles; one reservation wins; late publication re-routes."""
 
     @process_policy.real_processes('concurrency')
-    def test_unlaunched_is_eligible_and_a_claim_is_not(self):
+    def test_vf097_unlaunched_is_eligible_and_a_claim_only_one_reservation_wins_is_not(self):
         self.predecessor(live=True)
         following = self.next_round()
         # A's runtime is ambiguous (two panes claim its session): the dispatch keeps A's name and the resolver holds it.
@@ -107,6 +107,9 @@ class SettlementTest(_Route):
             runs = list(pool.map(lambda _: factory_process.run(command, cwd=self.root, capture_output=True, text=True,
                                                                timeout=30), range(2)))
         self.assertEqual(sorted(run.returncode for run in runs), [0, 1], [run.stdout for run in runs])
+        winner, = (json.loads(run.stdout)['data'] for run in runs if run.returncode == 0)
+        reserved = self.factory('execution', 'inspect', self.current['dispatch'])
+        self.assertEqual((reserved['execution_id'], reserved['state']), (winner['execution_id'], 'reserved'))
         # A claim is ambiguous: the writer may have received it, so it is never eligible to settle as never launched.
         claimed = self.resolve('hold')
         self.assertEqual((claimed['settlement']['eligible'], claimed['settlement']['observed']['claim']), (False, True))
@@ -123,9 +126,16 @@ class SettlementTest(_Route):
         self.prepare(self.review, 'retry-first', 2, status=1, violation='review_held')
         self.factory('execution', 'retire', dispatch, '--execution-id', self.launch['execution_id'], '--generation', '1',
                      '--authorized', '--writer-inactive', '--reason', 'Verified stopped without verdict')
-        self.factory('dispatch', 'settle', dispatch, '--authorized', '--writer-inactive', '--reason', 'No publication')
+        retirement = self.factory('dispatch', 'settle', dispatch, '--authorized', '--writer-inactive',
+                                  '--reason', 'No publication')
         self.current = self.prepare(self.review, 'retry-first', 2)
+        self.observe(self.producer, dict(self.reviewer, agent_status='working'))
+        self.resolve('wait')
+        self.observe(self.producer, self.reviewer)
         before = self.resolve('replace')
+        self.assertEqual((before['restart_reason'], before['retirement_digest']),
+                         ('retired', digest(Path(retirement['settlement']))))
+        self.assertFalse({'settlement_digest', 'preceding_verdict_digest'} & set(before))
         # A's last turn is recorded late: the route changes and the earlier token no longer reserves.
         receipt = dict(json.loads(self.host.read_bytes()), assignment=json.loads(self.start.read_bytes()),
                        turn='interrupted', hostDigest=digest(self.host))
@@ -133,5 +143,8 @@ class SettlementTest(_Route):
         self.reserve(before, status=1)
         after = self.resolve('replace')
         self.assertNotEqual(after['token'], before['token'])
+        self.assertEqual(after['settlement_digest'], digest(self.settled))
+        self.assertNotIn('preceding_verdict_digest', after)
         self.reserve(after)
         self.reserve(after, status=1)
+        self.assertFalse(Path(self.launch['verdict']).exists())

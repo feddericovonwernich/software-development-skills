@@ -7,9 +7,11 @@ from support.cli import FACTORY
 from support.handoff import digest, metadata
 from support.proof import CORRECTED, ProofFixture
 from support.retry import STRATEGY, UPGRADE
+from support.ticket import refuses
 
 sys.path.insert(0, str(FACTORY.parent))
 from factorylib.cli import _rework
+from factorylib.cli._final_commit import approved_state, committed
 from factorylib.delivery.ticket import UNKNOWN
 
 OWNED = CORRECTED + '# owned cleanup\n'
@@ -63,17 +65,7 @@ class AcceptedProofTest(ProofFixture):
         self.publish(path, 'fresh-b', evidence, attempt=self.number)
         self.assertEqual((self.pending(), self.answers()), ([], (['review'], False, False)))
 
-    def test_a_stall_after_the_success_goes_to_the_owner(self):
-        self.halted_then_proved()
-        self.decide()
-        self.write_tests(3, OWNED)
-        self.work('proof', 5, stalled=True)
-        self.record_retry(5, 'stalled', '--actual-model', UPGRADE)
-        found = self.objective()
-        self.assertEqual((found['actions'], found['canBlock'], found['resetAction']), (['exhausted'], True, 'request_reset'))
-        self.prepare('proof', 6, violation='retry_halted')
-
-    def test_unchanged_tests_admit_nothing(self):
+    def test_neither_unchanged_tests_nor_a_dispute_admit_work(self):
         self.halted_then_proved()
         self.decide()
         path = self.next_round()
@@ -87,17 +79,17 @@ class AcceptedProofTest(ProofFixture):
         self.prepare('proof', 5, violation='retry_halted')
         self.work('tests', 5, tests=CORRECTED)
         self.prepare('proof', 5, violation='retry_halted')
-
-    def test_a_dispute_asks_for_no_work(self):
-        self.halted_then_proved()
-        self.dispose(self.decide(), 'disputed_scope')
-        self.write_tests(3, OWNED)
+        # A disputed rejection asks for no work, even once the tests changed.
+        self.dispose(self.decide(proof=self.proved), 'disputed_scope')
+        self.write_tests(6, OWNED)
         self.prepare('proof', 5, violation='retry_halted')
 
     def test_a_preparation_lapses_when_the_correction_is_taken_back(self):
         self.halted_then_proved()
         self.dispose(self.decide(), 'artifact_defect')
-        self.write_tests(3, OWNED)
+        # The correction counts as the writer hands it in, among its evidence.
+        self.work('tests', 3, tests=OWNED, handed_in=['test_counts.py'])
+        self.assertEqual(self.answers(), (['repair'], False, True))
         path = self.next_round()
         ledger = path.read_bytes()
         _, prepared = self.prepare('proof', 5, path=path)
@@ -126,46 +118,46 @@ class AcceptedProofTest(ProofFixture):
         self.work('tests', 1, handed_in=['test_counts.py'])
         self.decide()
         self.assertEqual(self.answers(), (['repair'], False, True))
+        # A decision that left the route is not worked on, and its objective holds nothing.
+        brief = self.delivery / 'ticket-run.md'
+        routed = brief.read_bytes()
+        self.factory('run', 'route', self.record, '--mode', 'full', '--staged', '--reason', 'Two boundaries')
+        self.assertEqual(self.answers(), (['review'], False, False))
+        brief.write_bytes(routed)
         self.work('proof', 4, tests=OWNED)
         self.record_retry(4, 'resolved')
         self.assertEqual(self.answers(), (['review'], False, False))
 
-    def test_a_patch_ties_an_added_test_file_to_the_correction(self):
-        self.halted_then_proved()
-        self.decide(patch=['test_counts.py'])
-        path, prepared = self.prepare('tests', 3)
-        self.finish(path, prepared, 'tests-3', 3,
-                    handed_in=[self.patch('test_counts.py', 'notes.md', files={'notes.md': 'Counting runs\n'})])
-        self.assertIn('notes.md', metadata(Path(prepared['outcome']))['progress']['changed_paths'])
-        self.prepare('proof', 5, violation='retry_halted')
-        # The writer hands in the file it added, and the patch of all its tests.
-        path, prepared = self.prepare('tests', 4)
-        both = ('test_counts.py', 'test_more.py')
-        self.finish(path, prepared, 'tests-4', 4, handed_in=[self.patch(*both, files={'test_more.py': OWNED})])
-        self.assertEqual(self.answers(), (['repair'], False, True))
-        # The gate reads that patch as changed tests too: the proof it had no longer serves.
-        self.decide(patch=both, proof=self.proved, violation='invalid_gate')
-        self.work('proof', 5)
-
-    def test_a_correction_handed_in_as_evidence_counts(self):
-        self.halted_then_proved()
-        self.decide()
-        self.work('tests', 3, tests=OWNED, handed_in=['test_counts.py'])
-        self.assertEqual(self.answers(), (['repair'], False, True))
-        # A decision that left the route is not worked on, and its objective holds nothing.
-        self.factory('run', 'route', self.record, '--mode', 'full', '--staged', '--reason', 'Two boundaries')
-        self.assertEqual(self.answers(), (['review'], False, False))
-
-    def test_the_reviewed_patch_applied_again_is_no_correction(self):
-        """The checkout changed, and the tests the review bound did not: the gate would take the same proof for them."""
+    def test_a_patch_ties_an_added_test_file_to_the_correction_and_a_later_stall_goes_to_the_owner(self):
         self.halted_then_proved()
         self.write_tests(3, OWNED)
         self.decide(patch=['test_counts.py'])
+        # The reviewed patch applied again changes the checkout, and not the tests that the review bound: the gate
+        # would take the same proof for them. Taking the change back corrects them, until it returns.
         self.tests.unlink()
         self.work('tests', 4, tests=OWNED)
         self.prepare('proof', 5, violation='retry_halted')
         self.work('tests', 5, tests=CORRECTED)
         self.assertEqual(self.answers(), (['repair'], False, True))
+        self.work('tests', 6, tests=OWNED)
+        path, prepared = self.prepare('tests', 7)
+        self.finish(path, prepared, 'tests-7', 7,
+                    handed_in=[self.patch('test_counts.py', 'notes.md', files={'notes.md': 'Counting runs\n'})])
+        self.assertIn('notes.md', metadata(Path(prepared['outcome']))['progress']['changed_paths'])
+        self.prepare('proof', 5, violation='retry_halted')
+        # The writer hands in the file it added, and the patch of all its tests.
+        path, prepared = self.prepare('tests', 8)
+        both = ('test_counts.py', 'test_more.py')
+        self.finish(path, prepared, 'tests-8', 8, handed_in=[self.patch(*both, files={'test_more.py': OWNED})])
+        self.assertEqual(self.answers(), (['repair'], False, True))
+        # The gate reads that patch as changed tests too: the proof it had no longer serves.
+        self.decide(patch=both, proof=self.proved, violation='invalid_gate')
+        # A stall after the success spends the one dispatch it admitted: the owner decides what follows.
+        self.work('proof', 5, stalled=True)
+        self.record_retry(5, 'stalled', '--actual-model', UPGRADE)
+        found = self.objective()
+        self.assertEqual((found['actions'], found['canBlock'], found['resetAction']), (['exhausted'], True, 'request_reset'))
+        self.prepare('proof', 6, violation='retry_halted')
 
     def test_a_reviewed_patch_is_read_on_the_revision_its_tests_start_from(self):
         def commit(text, message):
@@ -175,7 +167,12 @@ class AcceptedProofTest(ProofFixture):
             return self.git('rev-parse', 'HEAD')
 
         cases = ''.join(f'def test_{n}(): assert count([1] * {n}) == {n}\n' for n in range(12))
+        (self.root / 'fixtures').mkdir()
+        (self.root / 'fixtures/examples').write_text('[]')
+        self.git('add', 'fixtures/examples')
         base = commit(cases, 'Old tests')
+        refuses(self, 'invalid_closure', committed, self.root, base, 'fixtures')
+        refuses(self, 'invalid_closure', committed, self.root / 'vanished', base, 'test_año.py')
         later = commit(cases.replace('test_0()', 'test_zero()'), 'Another name, far from the change')
         # The reviewed patch renames the file and corrects its last case; it applies to both commits.
         self.git('checkout', '-q', base)
@@ -186,6 +183,10 @@ class AcceptedProofTest(ProofFixture):
         self.assertIn('rename from "test_a\\303\\261o.py"', patch.read_text())
         expected = digest(self.root / 'test_new.py')
         item = dict(path='rename.diff', sha256=digest(patch))
+        inputs = dict(artifact=[item], technical_artifact=item['path'], revision=base)
+        refuses(self, 'invalid_closure', approved_state, self.root, self.delivery, dict(inputs, revision=self.base))
+        approved = approved_state(self.root, self.delivery, inputs)
+        self.assertEqual(approved, {'test_año.py': None, 'test_new.py': ('100644', expected)})
 
         def read(gate, scope, **inputs):
             return _rework._paths(self.root, self.delivery, item, inputs, {}, (gate, scope))

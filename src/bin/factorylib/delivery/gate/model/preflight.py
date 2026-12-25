@@ -18,7 +18,6 @@ from ...assignment import NOT_OUTPUT, execution_output
 from .bindings import technical_digest
 from .rounds import renewal_boundary
 
-REMEDIES = ('rebind', 'new_proof', 'fix', 'order')
 # The proof rule round create stamps on a review round: its proof must cite execution output (ADR-025).
 PROOF_RULE = 2
 

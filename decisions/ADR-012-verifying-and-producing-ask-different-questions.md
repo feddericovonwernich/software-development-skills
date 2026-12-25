@@ -46,6 +46,6 @@ Keep both answers, each named after its question in `delivery/gate/model.py`:
 
 ## Consequences
 
-- Positive: `tests/decisions/test_gate_sequence_decision.py` answers one ledger both ways. It is unsettled for verifying. It does not hold an unrelated lane. It holds a dependent lane, and the lane of the unknown retry itself.
+- Positive: `tests/delivery/test_gate_sequence.py` answers one ledger both ways. It is unsettled for verifying. It does not hold an unrelated lane. It holds a dependent lane, and the lane of the unknown retry itself.
 - Positive: `review resolve` and `objective inspect` return the same first-route fields. The review fixture asserts them on a real resolve.
 - Negative: a `start` decision from `review resolve` now carries two more fields, so its `token` (a digest of the decision) differs from the one the previous release computed. A token taken from `review resolve` before an upgrade and presented to `dispatch reserve` after it is refused; resolving again gives the current one. Stored launch claims keep their tokens: those are read back, not recomputed.

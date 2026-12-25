@@ -18,7 +18,7 @@ const ask = (input: Input) => {
 };
 
 // Each Claude Code built-in a lane may use: its core name and its input.
-export const builtins: Record<string, [string, (input: Input) => Input]> = {
+const builtins: Record<string, [string, (input: Input) => Input]> = {
   Read: ['read', renamed('file_path')],
   Write: ['write', renamed('file_path')],
   Edit: ['edit', renamed('file_path')],

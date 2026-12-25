@@ -46,13 +46,6 @@ class RetainedSubmissionTest(RetainedFixture):
     EXPECTED = dict(passed=True, disposition='COMPLETE', changed={}, receipt=True, actions=['review'], stalls=0,
                     verify=True)
 
-    def test_vf124_cli(self):
-        self.verify()
-        self.reserve()
-        run = self.run_check()
-        self.complete()
-        self.assertEqual(self.decision(run), self.EXPECTED)
-
     @process_policy.real_processes('equivalence')
     def test_vf124_native_tools(self):
         self.verify()
@@ -68,34 +61,8 @@ class RetainedSubmissionTest(RetainedFixture):
         self.assertEqual(native['submitted']['sha256'], digest(self.original))
         self.assertEqual(self.decision(native['run']), self.EXPECTED)
 
-    def test_vf124_a_duplicate_is_accepted_once(self):
-        self.verify()
-        self.reserve()
-        self.run_check()
-        first = self.call('assignment', 'complete', self.dispatch, '--body', self.body, '--evidence', self.log)
-        inode = self.original.stat().st_ino
-        again = self.call('assignment', 'complete', self.dispatch, '--body', self.body, '--evidence', self.log)
-        self.assertEqual((again['sha256'], self.original.stat().st_ino), (first['sha256'], inode))
-        accepted = self.accept()
-        self.assertEqual(self.accept(), accepted)  # Accepting it again changes nothing.
-        self.assertEqual([a['disposition'] for a in self.objective()['attempts']], ['COMPLETE'])
-
     @process_policy.real_processes('concurrency')
-    def test_vf124_concurrent_checks_take_distinct_sequences(self):
-        self.verify()
-        self.reserve()
-        argv = [sys.executable, '-B', cli.FACTORY, '--root', self.f.root, 'assignment', 'run-check', self.dispatch]
-        runs = [subprocess.Popen(argv, cwd=self.f.root, stdout=subprocess.PIPE, text=True) for _ in range(2)]
-        reports = [json.loads(run.communicate(timeout=120)[0]) for run in runs]
-        self.assertTrue(all(report['ok'] for report in reports), reports)
-        self.assertEqual(sorted(report['data']['sequence'] for report in reports), [1, 2])
-        # The runs shared one report path, so neither need be proof; publication cites only the latest run.
-        latest = self.run_check()
-        self.assertEqual((latest['sequence'], latest['passed']), (3, True))
-        self.assertEqual(self.complete()['progress']['check_receipt']['path'], latest['receipt'])
-
-    @process_policy.real_processes('concurrency')
-    def test_vf124_a_run_keeps_its_report_while_another_waits(self):
+    def test_vf124_a_run_keeps_its_report_while_another_waits_and_the_latest_is_cited(self):
         # The first run holds its report; the second starts meanwhile. Sharing the report path, the second
         # must wait for the first to finish rather than remove the report it has not yet retained.
         self.verify(mode='hold')
@@ -116,12 +83,15 @@ class RetainedSubmissionTest(RetainedFixture):
         self.assertEqual([run['sequence'] for run in runs], [1, 2])
         self.assertNotEqual(runs[0]['receipt'], runs[1]['receipt'])
         self.assertEqual([run['summary'] and run['summary']['tests'] for run in runs], [2, 2])
+        latest = self.run_check()
+        self.assertEqual((latest['sequence'], latest['passed']), (3, True))
+        self.assertEqual(self.complete()['progress']['check_receipt']['path'], latest['receipt'])
 
     @process_policy.real_processes('crash-injection')
-    def test_vf124_an_interrupted_submission_resumes_to_one_original(self):
+    def test_vf124_an_interrupted_submission_resumes_to_one_original_accepted_once(self):
         self.verify()
         self.reserve()
-        self.run_check()
+        run = self.run_check()
         self.log.write_text('Observed by the factory.\n')
         submit = ('assignment', 'complete', self.dispatch, '--body', self.body, '--evidence', self.log)
         proc = subprocess.run([sys.executable, '-B', '-c', INTERRUPT, cli.FACTORY, '--root', self.f.root, *submit],
@@ -140,5 +110,15 @@ class RetainedSubmissionTest(RetainedFixture):
         resumed = self.call(*submit)
         self.assertEqual(resumed['sha256'], digest(self.original))
         self.assertEqual(json.loads(receipt.read_bytes())['outcome_sha256'], digest(self.original))
-        self.accept()
+        inode = self.original.stat().st_ino
+        self.assertEqual(self.call(*submit)['sha256'], resumed['sha256'])
+        self.assertEqual(self.original.stat().st_ino, inode)
+        self.call('hold', 'record', self.f.record, 'replay-1', '--effect', 'summary')
+        self.accept(violation='dispatch_stale')
+        proof = self.f.retain('observed.log', 'Target confirmed replay')
+        self.call('hold', 'resolve', self.f.record, 'replay-1', '--authorized', '--evidence', proof['path'],
+                  '--sha256', proof['sha256'])
+        accepted = self.accept()
+        self.assertEqual(self.accept(), accepted)  # Accepting it again changes nothing.
         self.assertEqual([a['disposition'] for a in self.objective()['attempts']], ['COMPLETE'])
+        self.assertEqual(self.decision(run), self.EXPECTED)

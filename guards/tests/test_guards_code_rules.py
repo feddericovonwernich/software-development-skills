@@ -441,6 +441,12 @@ class BoundaryRulesTest(unittest.TestCase):
         cli.write_text(cli.read_text() + '\nfrom ..delivery.retry.model import ledger\nfrom ..delivery.retry.model import budget\n')
         self.assertEqual(len(self.crossings('aggregate-privacy')), 2)  # the model package is internal too
 
+    def test_package_exports_each_binding_once(self):
+        facade = self.lib / 'delivery/retry/__init__.py'
+        facade.write_text('from .model import budget, MODEL_ID\nfrom .model import budget as attempt_budget, MODEL_ID\n')
+        self.assertEqual(self.crossings('domain-packages'),
+                         [('src/bin/factorylib/delivery/retry/__init__.py', 'remove the duplicate re-export of MODEL_ID')])
+
     def test_domain_packages(self):
         self.assertEqual(self.crossings('domain-packages'), [])
         (self.lib / 'review').mkdir()

@@ -35,10 +35,17 @@ class ContinuityTest(ModelTest):
             self.unpublished(accepted=True, partial=None)
         with self.refused('continuity_original', 'No matching launch claim'):
             self.unpublished(claimed=False)
+        with self.refused('continuity_original', 'No matching launch claim'):
+            self.unpublished(claimed=False, launch='not_started', partial=True)
         self.assertEqual(self.unpublished(claimed=False, launch='not_started', runtime='unclaimed'),
                          ('unclaimed', 'missing', None))
-        self.assertEqual(self.unpublished(runtime='missing', session={'id': 's'}),
-                         ('missing', 'missing', 'reconcile_absence'))
+        absent = dict(runtime='missing', session={'id': 's'}, premature=lambda: False)
+        for changed, publication, action in (({}, 'missing', 'reconcile_absence'),
+                                             ({'partial': True}, 'partial', 'reconcile_publication'),
+                                             ({'execution': 'reserved'}, 'missing', 'reconcile_publication'),
+                                             ({'session': None}, 'missing', 'reconcile_publication')):
+            with self.subTest(changed=changed):
+                self.assertEqual(self.unpublished(**{**absent, **changed}), ('missing', publication, action))
         self.assertEqual(self.unpublished(premature=lambda: True), ('interrupted', 'missing', 'reconcile_retirement'))
         self.assertEqual(self.unpublished(premature=lambda: False, continued=lambda: True),
                          ('interrupted', 'missing', 'reconcile_continuation'))
@@ -77,7 +84,7 @@ class ContinuityTest(ModelTest):
         worker = dict(state='interrupted', publication='missing', action='reconcile_publication')
         delivery = dict(state='attention', violations=[{'code': 'outcome_missing'}])
         model.require_interrupted(delivery, worker)
-        for changed, held in (({'state': 'idle'}, {}), ({}, {'publication': 'partial'}),
+        for changed, held in (({'state': 'idle'}, {}), ({}, {'publication': 'partial'}), ({}, {'state': 'working'}),
                               ({'violations': []}, {}), ({}, {'action': 'reconcile_absence'})):
             with self.subTest(changed=changed, held=held), self.refused('continuity_held'):
                 model.require_interrupted({**delivery, **changed}, {**worker, **held})
@@ -107,18 +114,29 @@ class ContinuityTest(ModelTest):
         closed, active = model.continuation_peers(worker, [worker, accepted, dict(peer, state='settled')], rows,
                                                   'fresh-b', True)
         self.assertIsNone(active)
+        closed, active = model.continuation_peers(worker, [worker, dict(peer, execution_state='released')], rows,
+                                                  'fresh-b', True)
+        self.assertIsNone(active)
         with self.refused('continuity_held', 'unresolved work'):
             model.continuation_peers(worker, [worker, peer], rows, 'author', False)
-        with self.refused('continuity_held', 'unresolved work'):
-            model.continuation_peers(worker, [worker, dict(peer, pane='w1:p1')], rows, 'fresh-b', True)
-        with self.refused('continuity_held', 'contextual review'):
-            model.continuation_peers(worker, [worker, dict(peer, execution_state='reserved', runtime='working')], rows,
-                                     'fresh-b', True)
-        live = dict(accepted, runtime='working', instance='live', pane='w1:p2', session={'id': 's'})
-        working = dict(peer, runtime='working', session={'id': 's'})
-        idle = dict(accepted, runtime='idle')
-        self.assertEqual(list(model.unattributed([live, idle], working, {'/c'})), [idle])
-        self.assertEqual(list(model.unattributed([live], working, set())), [live])
+        for changed, role in (({'pane': 'w1:p1'}, 'contextual-a'), ({'publication': 'partial'}, 'contextual-a'),
+                              ({'state': 'missing'}, 'contextual-a'), ({}, 'author'), ({}, 'fresh-b')):
+            with self.subTest(changed=changed, role=role), self.refused('continuity_held', 'unresolved work'):
+                model.continuation_peers(worker, [worker, {**peer, **changed}],
+                                         [rows[0], dict(dispatch='/b', role=role)], 'fresh-b', True)
+        for peers in ([dict(peer, execution_state='reserved', runtime='working')], [peer, dict(peer)]):
+            with self.subTest(peers=peers), self.refused('continuity_held', 'contextual review'):
+                model.continuation_peers(worker, [worker, *peers], rows, 'fresh-b', True)
+
+    def test_a_retained_sessions_activity_belongs_to_its_successor(self):
+        live = dict(dispatch='/c', publication='accepted', runtime='working', instance='live', pane='w1:p2',
+                    session={'id': 's'})
+        working = dict(runtime='working', pane='w1:p2', session={'id': 's'})
+        self.assertEqual(list(model.unattributed([live], working, {'/c'})), [])
+        for changed in ({'dispatch': '/z'}, {'publication': 'retired'}, {'runtime': 'idle'}, {'instance': 'ended'},
+                        {'pane': 'w1:p3'}, {'session': {'id': 't'}}):
+            with self.subTest(changed=changed):
+                self.assertEqual(list(model.unattributed([{**live, **changed}], working, {'/c'})), [{**live, **changed}])
         self.assertEqual(model.unattributed([live], dict(working, runtime='idle'), {'/c'}), [live])
 
 

@@ -164,9 +164,29 @@ class BlockedReleaseTest(unittest.TestCase):
         self.assertEqual(refusal['code'], 'execution_stale')
         self.assertIn('ticket reconcile-blocked', refusal['message'])
         self.transition('Blocked', env=self.actor, status=1, violation='execution_stale')
+        with patch.object(f, 'root', f.worktree):
+            f.cli('assignment', 'submit-ticket', self.record, '--body', f.body, status=1, violation='execution_stale')
         self.f.cli(*self.repair, status=1, violation='execution_held')  # Accept the handoff first.
+        with patch.object(f, 'root', f.worktree):
+            pending = f.cli('execution', 'reconcile', self.record)
+        self.assertEqual(pending['action'], 'hold')
+        history = ('archive', 'inspect', RUN)
+        before = f.cli(*history)
         f.save(f.inspection, *f.inspect)
+        self.assertEqual(f.cli(*history), before)
         f.cli(*f.accept)
+        release = Path(self.claim['dispatch'] + '.execution.released.json')
+        original = release.read_bytes()
+        release.unlink()
+        f.cli(*self.repair, status=1, violation='launch_claim_unknown')
+        closed = Path(self.claim['dispatch'] + '.execution.closed.json')
+        commitment = closed.read_bytes()
+        closed.unlink()
+        refused, = self.report(*self.repair)['violations']
+        self.assertEqual(refused['code'], 'execution_held')
+        self.assertIn(self.claim['dispatch'], refused['message'])
+        closed.write_bytes(commitment)
+        release.write_bytes(original)
         self.reconciled = f.root / 'reconciled.json'
         f.save(self.reconciled, *f.reconcile)
         with patch.dict(os.environ, self.actor):  # Never the released owner, even from the planning checkout.
@@ -180,26 +200,26 @@ class BlockedReleaseTest(unittest.TestCase):
 
     def test_a_handoff_blocked_before_production_keeps_its_ready_ticket(self):
         f = self.launch()
+        # ADR-039: the handoff binds the Ready bytes as they are, patch text included, so resuming reads them as
+        # recorded; the replacement owner fixes the note before it may block or finish.
+        self.note.write_bytes(self.note.read_bytes() + b'+- Pasted from a diff\n+\n')
         ready = self.note.read_bytes()
+        copy = f.worktree / '.sdlc/orchestrations' / RUN / f'preflight-ticket-{digest(self.note)}.md'
+        copy.mkdir()
+        self.owner(*self.block, status=1, violation='original_mismatch')
+        self.assertFalse(Path(self.pin['outcome']).exists())
+        copy.rmdir()
+        copy.write_bytes(ready + b'\n')
+        self.owner(*self.block, status=1, violation='original_mismatch')
+        self.assertEqual(copy.read_bytes(), ready + b'\n')
+        copy.write_bytes(ready)
         handoff = self.owner(*self.block)
         self.assertEqual(metadata(Path(handoff['report']))['preflight_ticket_sha256'], digest(self.note))
-        copy = Path(handoff['report']).parent / f'preflight-ticket-{digest(self.note)}.md'
         self.assertEqual(copy.read_bytes(), ready)  # Retained before the report binds it.
         self.transition('In Progress', '--preflight', env=self.actor, status=1, violation='blocked_status')
         self.release_and_accept()
         f.cli(*self.repair, status=1, violation='invalid_resume')
         self.assertEqual(self.note.read_bytes(), ready)
-        self.resume('Ready')
-
-    def test_patch_text_in_the_ready_ticket_does_not_strand_its_handoff(self):
-        # ADR-039: the handoff binds the Ready bytes as they are, so resuming reads them as recorded; the
-        # replacement owner fixes the note before it may block or finish.
-        f = self.launch()
-        self.note.write_bytes(self.note.read_bytes() + b'+- Pasted from a diff\n+\n')
-        ready = self.note.read_bytes()
-        handoff = self.owner(*self.block)
-        self.assertEqual(metadata(Path(handoff['report']))['preflight_ticket_sha256'], digest(self.note))
-        self.release_and_accept()
         prepared = self.resume('Ready')
         self.assertEqual(self.note.read_bytes(), ready)
         with patch.object(f, 'root', f.worktree):
@@ -219,12 +239,28 @@ class BlockedReleaseTest(unittest.TestCase):
     @process_policy.real_processes('crash-injection')
     def test_an_interrupted_preflight_handoff_keeps_its_ready_ticket(self):
         f = self.launch()
-        ready = self.note.read_bytes()
-        outcome = Path(self.pin['outcome'])
-        result = subprocess.run([sys.executable, '-c', INTERRUPT, cli.FACTORY, '--root', f.worktree, *self.block],
-                                text=True, capture_output=True, timeout=30, env={**os.environ, **self.actor})
-        self.assertIn('outcome publication interrupted', result.stdout, result.stderr)
-        self.assertFalse(outcome.exists())
+        ready, outcome = self.note.read_bytes(), Path(self.pin['outcome'])
+        brief = f.worktree / '.sdlc/orchestrations' / RUN / 'ticket-run.md'
+        linked = brief.read_bytes()
+
+        def interrupted(script, message):
+            result = subprocess.run([sys.executable, '-c', script, cli.FACTORY, '--root', f.worktree, *self.block],
+                                    text=True, capture_output=True, timeout=30, env={**os.environ, **self.actor})
+            self.assertIn(message, result.stdout, result.stderr)
+            self.assertFalse(outcome.exists())
+        interrupted(UNLINKED, 'report link interrupted')
+        self.assertEqual(brief.read_bytes(), linked)
+        self.assertTrue(list(brief.parent.glob('final-verification-report*.md')))
+        # Nothing is linked yet, but the published revision already pairs with the Ready ticket, and its recovery
+        # asks the same pairing a linked one does.
+        self.transition('In Progress', '--preflight', env=self.actor, status=1, violation='invalid_report')
+        self.note.write_bytes(ready + b'\nUncommitted edit\n')
+        self.owner(*self.block, status=1, violation='blocked_status')
+        copy, = brief.parent.glob('preflight-ticket-*.md')
+        self.assertEqual(copy.name, f'preflight-ticket-{digest_bytes(ready)}.md')
+        self.note.write_bytes(copy.read_bytes())
+        interrupted(INTERRUPT, 'outcome publication interrupted')
+        self.assertNotEqual(brief.read_bytes(), linked)
         # The linked report binds the Ready ticket, so its still-active owner may not start the ticket now.
         self.transition('In Progress', '--preflight', env=self.actor, status=1, violation='blocked_status')
         # A status an earlier build let it change refuses the replay until the ticket is restored from the
@@ -232,29 +268,6 @@ class BlockedReleaseTest(unittest.TestCase):
         self.note.write_bytes(ready.replace(b'status: Ready', b'status: In Progress') + b'\nUncommitted edit\n')
         self.owner(*self.block, status=1, violation='blocked_status')
         self.assertFalse(outcome.exists())
-        self.note.write_bytes((f.worktree / '.sdlc/orchestrations' / RUN / f'preflight-ticket-{digest_bytes(ready)}.md').read_bytes())
-        handoff = self.owner(*self.block)
-        self.assertEqual(metadata(Path(handoff['report']))['preflight_ticket_sha256'], digest(self.note))
-        self.release_and_accept()
-        self.resume('Ready')
-
-    @process_policy.real_processes('crash-injection')
-    def test_a_report_published_but_not_linked_holds_the_ticket(self):
-        f = self.launch()
-        brief = f.worktree / '.sdlc/orchestrations' / RUN / 'ticket-run.md'
-        linked = brief.read_bytes()
-        result = subprocess.run([sys.executable, '-c', UNLINKED, cli.FACTORY, '--root', f.worktree, *self.block],
-                                text=True, capture_output=True, timeout=30, env={**os.environ, **self.actor})
-        self.assertIn('report link interrupted', result.stdout, result.stderr)
-        self.assertEqual(brief.read_bytes(), linked)
-        self.assertTrue(list(brief.parent.glob('final-verification-report*.md')))
-        # Nothing is linked yet, but the published revision already pairs with the Ready ticket, and its recovery
-        # asks the same pairing a linked one does.
-        self.transition('In Progress', '--preflight', env=self.actor, status=1, violation='invalid_report')
-        ready = self.note.read_bytes()
-        self.note.write_bytes(ready + b'\nUncommitted edit\n')
-        self.owner(*self.block, status=1, violation='blocked_status')
-        copy, = brief.parent.glob('preflight-ticket-*.md')
         self.note.write_bytes(copy.read_bytes())
         handoff = self.owner(*self.block)
         self.assertEqual(metadata(Path(handoff['report']))['preflight_ticket_sha256'], digest(self.note))

@@ -8,8 +8,8 @@ import { block, denyTool, message, type Output } from './output';
 import { toolCall, toolResult } from './tools';
 import { branch } from './transcript';
 
-export type HookInput = Record<string, any>;
-export type LaneOptions = {
+type HookInput = Record<string, any>;
+type LaneOptions = {
   // The lane's MCP server name, as its MCP configuration registers it.
   server: string;
   // Where the lane's session receipt is written at each session start.

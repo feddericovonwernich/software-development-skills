@@ -18,7 +18,10 @@ class ContinuityTest(unittest.TestCase):
         state = model.delivery_state
         self.assertEqual(state([1], set(), 'idle', [], SETTLED), 'blocked')
         self.assertEqual(state([], {'effect_unknown'}, 'idle', [], SETTLED), 'blocked')
+        self.assertEqual(state([], set(), 'blocked', [dict(state='working')], SETTLED), 'blocked')
+        self.assertEqual(state([], set(), 'idle', [dict(state='blocked')], SETTLED), 'blocked')
         self.assertEqual(state([], {'other'}, 'idle', [], SETTLED), 'unknown')
+        self.assertEqual(state([], set(), 'idle', [dict(state='unknown', action='a')], SETTLED), 'unknown')
         self.assertEqual(state([], {'outcome_missing'}, 'idle', [dict(state='x', action='a')], SETTLED), 'attention')
         self.assertEqual(state([], set(), 'idle', [dict(state='working')], SETTLED), 'waiting')
         self.assertEqual(state([], set(), 'working', [], SETTLED), 'working')
@@ -26,7 +29,8 @@ class ContinuityTest(unittest.TestCase):
         self.assertEqual(state([], set(), 'missing', [], SETTLED), 'missing')
         self.assertTrue(model.offers_wakes('attention', 'idle', [dict(state='settled')], SETTLED))
         self.assertFalse(model.offers_wakes('attention', 'idle', [dict(state='missing')], SETTLED))
-        self.assertFalse(model.offers_wakes('attention', 'working', [], SETTLED))
+        for shown, coordinator in (('attention', 'working'), ('idle', 'idle')):
+            self.assertFalse(model.offers_wakes(shown, coordinator, [], SETTLED))
 
     def test_ticket_state(self):
         self.assertEqual(model.ticket_handoff_state(dict(outcome_sha256='o'), 'COMPLETE'), ('done', None))

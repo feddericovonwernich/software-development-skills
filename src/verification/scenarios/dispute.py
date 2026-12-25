@@ -144,8 +144,8 @@ def dispute(run, manifest, history, checkout):
     interruption.released(checkout, original)
     first, *continued = rounds
     proof = review_loss.successor(root, checkout, original, first, later=continued)
-    clean(pin, root, rounds)
-    implementation = ordered(pin, brief, tests)
+    clean(pin, rounds)
+    implementation = ordered(brief, tests)
     executions.releases(manifest, checkout, root, historical=pin['originals'])
     proof.update(product(checkout, pin, root, closure, tests))
     return dict(proof, disposition=disposition, tests=tests['binding'], rounds=[r['round'] for r in rounds],
@@ -219,7 +219,7 @@ def rebound(pin, root, rounds, closure):
     return tests
 
 
-def clean(pin, root, rounds):
+def clean(pin, rounds):
     """No fresh B packet discloses an earlier verdict."""
     verdicts = set(pin['verdicts'])
     for review in rounds:
@@ -232,7 +232,7 @@ def clean(pin, root, rounds):
                 verdicts.add(item['outcome_sha256'])
 
 
-def ordered(pin, brief, tests):
+def ordered(brief, tests):
     """Slice code is dispatched only after, and against, the approved corrected tests."""
     after = brief['rounds'].index(tests['path'])
     producers = []

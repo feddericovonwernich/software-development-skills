@@ -8,9 +8,9 @@ from factorylib.delivery.ticket.model.units import IMPLEMENTATION_DUTY, VERIFY_D
 
 
 class RetainedVerificationTest(RetainedFixture):
-    """VF-119: the next slice's approved test passes on unchanged bytes; the verification completes and closes."""
-
-    def test_vf119(self):
+    def test_vf119_vf123_only_unedited_bytes_complete_and_close(self):
+        """VF-119: the next slice's approved test passes on unchanged bytes; the verification completes and closes.
+        VF-123: until then the no-edit contract refuses edits, a partial result and a stall."""
         prepared = self.verify()
         self.assertEqual({k: prepared['completion'][k] for k in ('kind', 'change', 'proof')},
                          dict(kind='verify', change='forbidden', proof='observed_check'))
@@ -25,8 +25,10 @@ class RetainedVerificationTest(RetainedFixture):
         self.assertIn(VERIFY_DUTY, text)
         self.assertNotIn(IMPLEMENTATION_DUTY, text)
         self.reserve()
+        self.complete('No observed run of the bound check')
         run = self.run_check()
         self.assertTrue(run['passed'])
+        self.refuse_edits_and_stops()
         outcome = self.complete()
         self.assertEqual((outcome['disposition'], outcome['progress']['changed_paths']), ('COMPLETE', {}))
         self.assertEqual(outcome['progress']['check_receipt']['path'], run['receipt'])
@@ -36,7 +38,10 @@ class RetainedVerificationTest(RetainedFixture):
         objective = self.objective()
         self.assertEqual((objective['actions'], objective['retry']['totalStalls']), (['review'], 0))
 
-        # Independent review: the writers of the retained candidate are excluded like the verifier.
+        self.close_independently(run)
+
+    def close_independently(self, run):
+        """Independent review: the writers of the retained candidate are excluded like the verifier."""
         f = self.f
         log = next(e for e in run['evidence'] if e['path'].endswith('test.log'))
         report = next(e for e in run['evidence'] if e['path'].endswith('report.xml'))
@@ -61,15 +66,7 @@ class RetainedVerificationTest(RetainedFixture):
                           artifact=[f.artifacts[self.retained]], evidence=[f.final[1]])
         f.gate(f.review('code', 'cumulative', inputs=(cumulative, f.final[1]), revision=self.retained))
 
-
-class NoEditContractTest(RetainedFixture):
-    """VF-123: the no-edit contract, and a failed run's route back to separately authorized implementation."""
-
-    def test_edits_partial_and_uncited_stops_are_refused(self):
-        self.verify()
-        self.reserve()
-        self.complete('No observed run of the bound check')
-        self.assertTrue(self.run_check()['passed'])
+    def refuse_edits_and_stops(self):
         # A passing verification is not a stall, and has no partial result.
         found = self.violation('assignment', 'block', self.dispatch, '--body', self.body, '--disposition',
                                'NO_PROGRESS', '--evidence', self.log)
@@ -88,9 +85,9 @@ class NoEditContractTest(RetainedFixture):
         test.write_text(approved + '\n# weakened\n')
         self.complete('Restore the retained candidate')
         test.write_text(approved)
-        self.assertEqual(self.complete()['disposition'], 'COMPLETE')
 
-    def test_a_failed_run_routes_to_implementation(self):
+    def test_vf123_a_failed_run_routes_to_implementation(self):
+        """Back to separately authorized implementation."""
         self.verify(mode='exit')
         self.reserve()
         run = self.run_check()

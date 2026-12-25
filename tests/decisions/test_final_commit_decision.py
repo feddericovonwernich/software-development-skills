@@ -40,8 +40,7 @@ class FinalCommitDecisionTest(unittest.TestCase):
     def test_the_reviewed_revision_or_a_test_checkpoint_over_it(self):
         self.assertEqual(decide(), {'checkpoint': True})
         self.assertEqual(decide(head=GREEN, changed={}), {'checkpoint': False})
-
-    def test_each_fact_refuses_alone(self):
+        # Each fact refuses alone.
         self.refused('does not match review and checkout HEAD', revision=GREEN)
         self.refused('uncommitted changes', clean=False)
         self.refused('neither the reviewed revision', descends=False)

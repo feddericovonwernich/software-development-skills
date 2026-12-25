@@ -320,13 +320,11 @@ class BrokenControlTest(RetainedVerifierTest):
             artifact=[dict(path=artifact, sha256=hashlib.sha256(text.encode()).hexdigest())]))
         self.closure['revision'] = 'f' * 64  # A snapshot closure names its snapshot, not a commit.
 
-    def test_a_snapshot_closure_accepts_its_checkpoint_commit(self):
-        self.snapshot(RETAINED)
-        self.assertEqual(self.verify()['revision'], self.head)
-
-    def test_a_snapshot_checkpoint_must_match_the_approved_snapshot(self):
+    def test_a_snapshot_closure_accepts_only_a_checkpoint_matching_the_approved_snapshot(self):
         self.snapshot(BROKEN)
         self.violates('differs from approved snapshot: counts.py')
+        self.snapshot(RETAINED)
+        self.assertEqual(self.verify()['revision'], self.head)
 
     def test_the_control_needs_refusal_and_implementation(self):
         self.boundary = dict(baseline='existing')

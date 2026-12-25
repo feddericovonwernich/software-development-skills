@@ -197,9 +197,10 @@ class ClosureCorrections(ClosureReviews):
         self.check(mode, [*rounds, final], revision=final['revision'], checks=checks, status=1)
         self.done(ticket, 1)
         checks.append(dict(name='replay', status='passed', revision=final['revision'], evidence=replay['path']))
-        for name, observation in [('setup', bad), ('behavior', copied), ('replay', bad), ('replay', copied),
-                                  ('replay', historical), ('replay', check_only), ('replay', verified),
-                                  ('replay', recaptured)]:
+        stale_checks = [('setup', bad), ('behavior', copied), ('replay', historical), ('replay', verified)]
+        if mode == 'light':  # One rule reads every observation; the full route repeats one of each source.
+            stale_checks += [('replay', bad), ('replay', copied), ('replay', check_only), ('replay', recaptured)]
+        for name, observation in stale_checks:
             self.check(mode, [*rounds, final], revision=final['revision'], status=1,
                        checks=[{**c, 'evidence': observation['path']} if c['name'] == name else c for c in checks])
             self.done(ticket, 1)

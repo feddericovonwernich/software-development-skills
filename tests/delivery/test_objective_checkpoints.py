@@ -9,6 +9,8 @@ from support.handoff import digest, metadata
 from support.objective import ObjectiveFixture
 from support.retry import UPGRADE
 
+from factorylib.delivery.ticket import exhaustion_demonstrated
+
 
 class ObjectiveCheckpointTest(ObjectiveFixture):
     def test_dependency_repair_resumes_on_original_pin(self):
@@ -164,32 +166,7 @@ class ObjectiveCheckpointTest(ObjectiveFixture):
         self.verify_count('count(iter([])), count(iter([1, 2]))', '0 2', 'display')
         self.assertEqual(self.settled(11)['actions'], ['review'])
 
-    def test_dependency_repair_rechecks_children(self):
-        self.prepare(1, '--steps', self.plan())
-        self.product.write_text('def count(runs): return len(runs)\n')
-        self.verify_count('count([])', '0')
-        self.prepare(2, '--milestones', self.milestones('cli.py'))
-        cli = self.f.root / 'cli.py'
-        cli.write_text('from counts import count\nif __name__ == "__main__": print(count([]))\n')
-        self.verify_count('count([])', '0', 'cli')
-        self.prepare(3, '--restart-step', 'storage', role='fixer')
-        self.product.write_text('def count(runs): return sum(1 for _ in runs)\n')
-        repair = self.verify_count('count(iter([1]))', '1')
-        state = self.inspect()
-        self.assertEqual(state['nextMilestone']['id'], 'empty')
-        self.prepare(4)
-        self.assertEqual(metadata(Path(self.dispatch))['recheck']['after'], digest(repair))
-        self.log.write_text('cli: count([]) -> 0\n')
-        self.reject_completion()
-        rechecked = self.verify_count('count(iter([]))', '0', 'cli')
-        self.assertFalse(metadata(rechecked)['progress']['changed_paths'])
-        state = self.inspect()
-        self.assertEqual(state['nextMilestone']['id'], 'many')
-        self.assertEqual(state['verifiedMilestones'], 1)
-        self.prepare(5)
-        self.assertNotIn('recheck', metadata(Path(self.dispatch)))
-
-    def test_restarted_dependency_requires_each_child_without_rewriting_unchanged_siblings(self):
+    def test_a_restarted_dependency_rechecks_each_verified_child(self):
         plan = self.plan()
         steps = json.loads(plan.read_text())
         steps[-1]['writes'].append('display.py')
@@ -206,30 +183,45 @@ class ObjectiveCheckpointTest(ObjectiveFixture):
         cli = self.f.root / 'cli.py'
         cli.write_text('from counts import count\nif __name__ == "__main__": print(count([]))\n')
         self.verify_count('count([])', '0', 'cli')
-        self.prepare(3)
+
+        # The storage repaired while the second child is still pending: only the first is rechecked.
+        self.prepare(3, '--restart-step', 'storage', role='fixer')
+        self.product.write_text('def count(runs): return sum(1 for _ in runs)\n')
+        repair = self.verify_count('count(iter([1]))', '1')
+        self.assertEqual(self.inspect()['nextMilestone']['id'], 'empty')
+        self.prepare(4)
+        self.assertEqual(metadata(Path(self.dispatch))['recheck']['after'], digest(repair))
+        self.log.write_text('cli: count([]) -> 0\n')
+        self.reject_completion()
+        rechecked = self.verify_count('count(iter([]))', '0', 'cli')
+        self.assertFalse(metadata(rechecked)['progress']['changed_paths'])
+        state = self.inspect()
+        self.assertEqual((state['nextMilestone']['id'], state['verifiedMilestones']), ('many', 1))
+        self.prepare(5)
+        self.assertNotIn('recheck', metadata(Path(self.dispatch)))
         (self.f.root / 'display.py').write_text('from cli import count\n')
         self.verify_count('count([1, 2])', '2', 'display')
         old_log = self.log.read_bytes()
-        self.prepare(4)
+        self.prepare(6)
         self.verify_count('count([]), count([1, 2])', '0 2', 'display')
 
-        self.prepare(5, '--restart-step', 'storage', role='fixer')
-        self.product.write_text('def count(runs): return sum(1 for _ in runs)\n')
-        repair = self.verify_count('count(iter([1]))', '1')
-        self.prepare(6, '--restart-step', 'integrate', role='fixer', violation='invalid_steps')
-        self.prepare(6, role='fixer')
+        # Repaired again after the whole step: each child in order, without rewriting an unchanged sibling.
+        self.prepare(7, '--restart-step', 'storage', role='fixer')
+        self.product.write_text('def count(runs): return len(list(runs))\n')
+        repair = self.verify_count('count(iter([1, 2, 3]))', '3')
+        self.prepare(8, '--restart-step', 'integrate', role='fixer', violation='invalid_steps')
+        self.prepare(8, role='fixer')
         self.assertEqual(metadata(Path(self.dispatch))['milestone'], units[0])
         cli.write_text('from counts import count\nif __name__ == "__main__": print(count(iter([])))\n')
-        self.verify_count('count(iter([]))', '0', 'cli')
-        self.prepare(7, role='fixer')
+        self.verify_count('count(iter([])), count(iter([1]))', '0 1', 'cli')
+        self.prepare(9, role='fixer')
         dispatch = metadata(Path(self.dispatch))
-        self.assertEqual(dispatch['milestone'], units[1])
-        self.assertEqual(dispatch['recheck']['after'], digest(repair))
+        self.assertEqual((dispatch['milestone'], dispatch['recheck']['after']), (units[1], digest(repair)))
         self.log.write_bytes(old_log)
         self.reject_completion()
         second = self.verify_count('count(iter([1, 2]))', '2', 'display')
         self.assertEqual(metadata(second)['progress']['changed_paths'], {})
-        self.prepare(8, role='fixer')
+        self.prepare(10, role='fixer')
         self.assertEqual(metadata(Path(self.dispatch))['recheck']['after'], digest(second))
         self.verify_count('count(iter([])), count(iter([1, 2]))', '0 2', 'display')
         self.assertEqual(self.inspect()['actions'], ['review'])
@@ -275,7 +267,7 @@ class ObjectiveCheckpointTest(ObjectiveFixture):
         inputs['evidence'] = [execution]
         self.f.bound_review('final', 'ticket', 2, 'light', inputs, originals)
 
-    def test_decomposition_cannot_bypass_exhaustion(self):
+    def test_decomposition_cannot_bypass_exhaustion_only_the_owner_decides(self):
         plan = self.milestones()
         self.strategy('--steps', self.plan(), '--milestones', plan)
         self.assertEqual(self.no_progress(), 'NO_PROGRESS')
@@ -283,48 +275,19 @@ class ObjectiveCheckpointTest(ObjectiveFixture):
         self.prepare(5, '--milestones', plan, role='fixer', violation='objective_held')
         self.prepare(5, '--milestones', plan, prerequisite='replacement', violation='objective_changed')
         state = self.inspect()
-        self.assertEqual(state['actions'], ['exhausted'])
         self.assertEqual(state['resetAction'], 'request_reset')
         self.assertTrue(state['resetAvailable'])
         self.assertFalse(state['canDecompose'])
         self.assertEqual(state['nextMilestone']['id'], 'empty')
         self.assertEqual(state['retry']['totalStalls'], 4)
+        self.assertEqual(len({a['outcome_sha256'] for a in state['attempts']}), 4)
         renewed = self.reset_projection()
         self.assertIn('continue', renewed['actions'])
         self.assertFalse(renewed['canDecompose'])
         self.assertEqual(renewed['nextMilestone'], state['nextMilestone'])
+        self.escalation(5)
 
-    def test_dependency_restart_requires_fresh_proof(self):
-        self.strategy('--steps', self.plan())
-        first = self.storage()
-        self.advance(5, 'integrate')
-        cli = self.f.root / 'cli.py'
-        cli.write_text('from counts import count\nprint(count(iter([])))\n')
-        failure = subprocess.run([sys.executable, '-B', cli], capture_output=True)
-        self.assertIn(b'TypeError', failure.stderr)
-        self.log.write_bytes(failure.stderr)
-        self.assertEqual(self.partial(), 'PARTIAL')
-        stale = metadata(self.original)['evidence'][0]
-        self.assertIn('repair', self.settled(5)['actions'])
-        self.prepare(6, '--restart-step', 'storage', violation='invalid_steps')
-        self.advance(6, 'storage', '--restart-step', 'storage', role='fixer')
-        self.product.write_text('def count(runs): return sum(1 for _ in runs)\n')
-        self.log.write_bytes(subprocess.check_output(
-            [sys.executable, '-B', '-c', 'from counts import count; print(count(iter([1])))'], cwd=self.f.root))
-        self.assertEqual(self.log.read_bytes(), b'1\n')
-        self.assertEqual(self.submit('complete', '--evidence', self.log), 'COMPLETE')
-        repair = self.original
-        self.assertEqual(self.settled(6)['nextStep']['id'], 'integrate')
-        self.advance(7, 'integrate', role='fixer')
-        self.integrate(recheck=True)
-        self.assertEqual(metadata(self.original)['progress']['changed_paths'], {})
-        inputs = self.f.design_inputs(self.f.round, stale)
-        originals = [first, repair, self.original]
-        self.f.bound_review('final', 'ticket', 2, 'light', inputs, originals, violation='integration_required')
-        inputs['evidence'] = metadata(self.original)['evidence']
-        self.f.bound_review('final', 'ticket', 2, 'light', inputs, originals)
-
-    def test_recovery_invariants(self):
+    def test_recovery_invariants_and_a_later_stall_exhausts(self):
         self.partial_storage()
         self.assertEqual(self.inspect()['actions'], ['settle'])
         self.prepare(5, violation='recovery_required')
@@ -345,6 +308,12 @@ class ObjectiveCheckpointTest(ObjectiveFixture):
         self.assertEqual(self.no_progress(), 'NO_PROGRESS')
         self.record(6, 'resolved', '--actual-model', UPGRADE, violation='recovery_required')
         self.record(6, 'stalled', '--actual-model', UPGRADE)
+        state = self.inspect()
+        records = state['retry']['records']
+        self.assertEqual(state['retry']['totalStalls'], 4)
+        self.assertTrue(exhaustion_demonstrated(records, state['attempts']))
+        self.assertFalse(exhaustion_demonstrated(
+            [r for r in records if (r['assignment'], r['disposition']) != ('counts-4', 'prepared')], state['attempts']))
         self.escalation(7)
 
     def test_checkpoint_requires_distinct_integrated_verification(self):

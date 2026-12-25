@@ -260,17 +260,26 @@ class LauncherTest(unittest.TestCase):
                 self.assertEqual(done.stderr, 'software-factory-claude: telemetry configuration unavailable or invalid\n')
                 self.assertEqual(done.stdout, '')
 
-    def test_architecture_reviewer_a_starts_on_its_own_seat(self):
+    def test_architecture_reviewer_a_uses_its_own_seat_and_only_fresh_reviewers_get_restricted_tools(self):
         argv, env = self.claude(f'--session-id={SESSION}', SOFTWARE_FACTORY_COMPONENT='worker',
                                 SOFTWARE_FACTORY_GATE='architecture', SOFTWARE_FACTORY_REVIEW_MODE='contextual',
                                 SOFTWARE_FACTORY_DISPATCH='/run/dispatch.md')
         self.assertEqual(argv[:2], ['--model', 'claude-opus-5-5'])
         self.assertEqual(env['SOFTWARE_FACTORY_STARTUP_MODEL'], 'anthropic/claude-opus-5-5')
+        self.assertNotIn('--tools=Read,TodoWrite', argv)
         # The architect itself runs on the architecture seat, which this map puts on OMP.
         done = self.launch('software-factory-claude', SOFTWARE_FACTORY_COMPONENT='worker',
                            SOFTWARE_FACTORY_GATE='architecture')
         self.assertNotEqual(done.returncode, 0)
         self.assertIn('architecture runs on omp in bin/factory-models.json, not on claude', done.stderr)
+
+        argv, _ = self.claude(f'--session-id={SESSION}', SOFTWARE_FACTORY_COMPONENT='worker', SOFTWARE_FACTORY_GATE='code',
+                              SOFTWARE_FACTORY_REVIEW_MODE='fresh', SOFTWARE_FACTORY_DISPATCH='/run/dispatch.md')
+        self.assertIn('--tools=Read,TodoWrite', argv)
+        self.assertIn('--allowedTools=Read,TodoWrite,mcp__factory', argv)
+        self.assertFalse([arg for arg in argv if 'disallowed' in arg.lower()])
+        self.assertEqual(self.files(argv)[1]['args'][-4:], [
+            '--wake', 'pane', '--tools', 'factory_assignment_context,factory_review_source,factory_submit_verdict'])
 
     def test_a_ticket_orchestrator_and_a_writer_keep_the_session_the_spawn_tool_named(self):
         for component, gate, model in (('ticket_orchestrator', '', 'claude-sonnet-5-5'), ('worker', 'code', 'claude-haiku-5-5')):
@@ -285,19 +294,6 @@ class LauncherTest(unittest.TestCase):
                 self.assertIn('--tools=Read,Write,Edit,MultiEdit,NotebookEdit,Bash,Glob,Grep,AskUserQuestion,TodoWrite,Agent,'
                               'Task,WebSearch,WebFetch,Skill', argv)
                 self.assertEqual(self.files(argv)[1]['args'][-2:], ['--wake', 'pane'])
-
-    def test_a_fresh_reviewer_gets_read_todo_and_only_its_three_factory_tools(self):
-        argv, _ = self.claude(f'--session-id={SESSION}', SOFTWARE_FACTORY_COMPONENT='worker', SOFTWARE_FACTORY_GATE='code',
-                              SOFTWARE_FACTORY_REVIEW_MODE='fresh', SOFTWARE_FACTORY_DISPATCH='/run/dispatch.md')
-        self.assertIn('--tools=Read,TodoWrite', argv)
-        self.assertIn('--allowedTools=Read,TodoWrite,mcp__factory', argv)
-        self.assertFalse([arg for arg in argv if 'disallowed' in arg.lower()])
-        self.assertEqual(self.files(argv)[1]['args'][-4:], [
-            '--wake', 'pane', '--tools', 'factory_assignment_context,factory_review_source,factory_submit_verdict'])
-        # A contextual reviewer is not restricted (this map puts architecture Reviewer A on Claude Code).
-        argv, _ = self.claude(f'--session-id={SESSION}', SOFTWARE_FACTORY_COMPONENT='worker', SOFTWARE_FACTORY_GATE='architecture',
-                              SOFTWARE_FACTORY_REVIEW_MODE='contextual', SOFTWARE_FACTORY_DISPATCH='/run/dispatch.md')
-        self.assertNotIn('--tools=Read,TodoWrite', argv)
 
     def test_resume_names_the_recorded_session_and_passes_every_option_again(self):
         fresh, _ = self.claude(f'--session-id={SESSION}', SOFTWARE_FACTORY_COMPONENT='ticket_orchestrator')

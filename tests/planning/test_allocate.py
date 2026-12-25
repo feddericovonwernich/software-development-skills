@@ -46,7 +46,7 @@ class FactoryAllocationTest(unittest.TestCase):
         return metadata
 
     def snapshot(self):
-        return {p: p.read_bytes() for p in self.folder.rglob('*.md')}
+        return {p: p.read_bytes() if p.is_file() else None for p in self.folder.rglob('*.md')}
 
     def create(self, code, name='show-results', *extra, flags=None, reject=False):
         args = ['intake'] if code is None else ['ticket']
@@ -64,7 +64,7 @@ class FactoryAllocationTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertTrue(report['violations'])
             self.assertEqual(self.snapshot(), before)
-            return
+            return report['violations'][0]['code']
         self.assertEqual(result.returncode, 0, result.stderr)
         data = report['data']
         self.assertTrue((self.root / data['path']).is_file(), data)
@@ -78,6 +78,12 @@ class FactoryAllocationTest(unittest.TestCase):
                           ('--authority', self.root)):
                 with self.subTest(code=code, flags=flags):
                     self.create(code, flags=flags, reject=True)
+        for name in ('TICKETS', 'REQUIREMENTS'):
+            policy = self.folder.parent / f'{name}-CONSTITUTION.md'
+            original = policy.read_bytes()
+            policy.write_text('Legacy numbering only')
+            self.assertEqual(self.create('T', reject=True), 'allocation_failed')
+            policy.write_bytes(original)
 
     def test_drafts_use_their_own_templates_and_sequences(self):
         evidence = {
@@ -159,7 +165,9 @@ class FactoryAllocationTest(unittest.TestCase):
             'name: Demo', 'name: "Demo"  # keep\nlocal: [one, two]')
         raw = original.replace('\n', '\r\n').encode()
         self.note.write_bytes(raw)
+        self.note.chmod(0o640)
         self.create('T')
+        self.assertEqual(self.note.stat().st_mode & 0o777, 0o640)
         self.assertEqual(self.note.read_bytes(), raw.replace(b'T: 1  #', b'T: 2  #'))
 
     @process_policy.real_processes('concurrency')
@@ -201,6 +209,10 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
     def test_stale_counters_do_not_overwrite_published_notes_or_reuse_gaps(self):
         original = self.note.read_bytes()
+        occupied = self.folder / 'tickets/DEM-T-001-show-results.md'
+        occupied.mkdir(parents=True)
+        self.assertEqual(self.create('T', reject=True), 'allocation_failed')
+        occupied.rmdir()
         self.create('T')
         self.create(None)
         self.note.write_bytes(original)
@@ -217,6 +229,13 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.assertEqual(self.create(None)['id'], 'DEM-R-016')
 
     def test_duplicate_issued_ids_block_publication(self):
+        path = self.folder / 'unreadable.md'
+        path.symlink_to(self.note)
+        self.assertEqual(self.create('T', reject=True), 'allocation_failed')
+        path.unlink()
+        path.write_bytes(b'\xff')
+        self.assertEqual(self.create(None, reject=True), 'allocation_failed')
+        path.rename(path.with_suffix('.bin'))  # Non-note attachments do not enter the inventory.
         for code in ('T', None):
             with self.subTest(code=code):
                 path = self.root / self.create(code)['path']
@@ -297,7 +316,12 @@ Confirmation Evidence:
 - Confirming phrase/event: "Yes, keep this scope."
 '''
         path.write_text(original)
-        data = self.create(None, 'prior-request', '--existing', path)
+        outside = self.root / 'outside.md'
+        outside.write_text(original)
+        for bad in (outside, self.folder / '..' / self.folder.name / path.name):
+            self.assertEqual(self.create(None, 'prior-request', '--existing', bad, reject=True), 'allocation_failed')
+            self.assertEqual(outside.read_text(), original)
+        data = self.create(None, 'prior-request', '--existing', path.relative_to(self.root))
         self.assertEqual(data['id'], 'DEM-R-001')
         self.assertEqual(self.root / data['path'], path)
         self.assertEqual(path.read_text(), original.replace('Unallocated', 'DEM-R-001'))

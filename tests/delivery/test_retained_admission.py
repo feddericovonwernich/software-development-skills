@@ -18,7 +18,20 @@ class SubstituteTest(RetainedFixture):
         self.reserve()
         return prepared
 
-    def test_vf120_ordinary_work_cannot_substitute(self):
+    def refused(self, code, *options, round_file=None, role='author', prerequisite='implement-slice-02'):
+        found = self.violation('dispatch', 'prepare', round_file or self.f.round, role, '--prerequisite', prerequisite,
+                               '--assignment', 'verify-x', '--attempt', '9', '--body', self.body, '--verify-retained', *options)
+        self.assertEqual(found['code'], code, found)
+
+    def test_vf120_only_an_admitted_bound_verification_completes_without_a_change(self):
+        # Only a code producer with a bound check, no writes and no steps of its own is admitted.
+        for role, *options in (('author', '--write-scope', 'counts.py'), ('author', '--steps', self.plan()),
+                               ('fixer', '--restart-step', 'storage'), ('verifier',)):
+            with self.subTest(options=options, role=role):
+                self.refused('invalid_verification', '--check', self.check(), *options, role=role)
+        self.refused('invalid_verification')
+        self.assertFalse(metadata(self.f.round)['assignments'])
+
         # A vague no-edit instruction on an ordinary author: still implementation, whatever the prose says.
         self.body.write_text('The retained code already handles this. Verify it; do not edit anything.\n')
         prepared = self.ordinary()
@@ -40,72 +53,31 @@ class SubstituteTest(RetainedFixture):
         self.assertEqual(outcome['progress']['check_receipt']['path'], run['receipt'])
         self.assertEqual(sorted(outcome['progress']['changed_paths']), ['counts.py'])
 
-    def test_vf120_only_a_bound_code_producer_verifies(self):
-        refused = [
-            (('--write-scope', 'counts.py'), 'author', self.f.round),
-            (('--steps', self.plan()), 'author', self.f.round),
-            (('--restart-step', 'storage'), 'fixer', self.f.round),
-            ((), 'verifier', self.f.round),
-        ]
-        for options, role, round_file in refused:
-            with self.subTest(options=options, role=role):
-                found = self.violation('dispatch', 'prepare', round_file, role, '--prerequisite', 'implement-slice-02',
-                                       '--assignment', 'verify-x', '--attempt', '9', '--body', self.body, '--verify-retained', '--check', self.check(), *options)
-                self.assertIn(found['code'], ('invalid_verification', 'invalid_round'), found)
-        found = self.violation('dispatch', 'prepare', self.f.round, 'author', '--prerequisite', 'implement-slice-02',
-                               '--assignment', 'verify-x', '--attempt', '9', '--body', self.body, '--verify-retained')
-        self.assertEqual(found['code'], 'invalid_verification')
-        self.assertFalse(metadata(self.f.round)['assignments'])
-
 
 class AdmissionTest(RetainedFixture):
     """VF-121: missing, stale or contradicted sources and drift are refused at prepare, launch, proof and acceptance."""
 
-    def test_missing_source_and_wrong_scope(self):
-        first = Path(self.call('round', 'create', self.f.record, 'code', '5', '--scope', 'slice-01',
-                               '--decision', 'Verify slice 01', '--binding', 'a' * 64)['round'])
-        found = self.violation('dispatch', 'prepare', first, 'author', '--prerequisite', 'implement-slice-01',
-                               '--assignment', 'verify-1', '--attempt', '1', '--body', self.body, '--verify-retained', '--check', self.check())
-        self.assertEqual(found['code'], 'no_retained_candidate')
+    def refused_launch(self, field, expected):
+        found = self.violation('dispatch', 'reserve', self.dispatch, '--digest', self.prepared['sha256'])
+        self.assertEqual(found[field], expected, found)
+        self.assertFalse(Path(self.dispatch + '.launch.json').exists())
+        return found
 
-    def test_drift_before_preparation(self):
-        counts = self.f.root / 'counts.py'
+    def test_the_source_is_checked_at_preparation_launch_and_acceptance(self):
+        counts, helper = self.f.root / 'counts.py', self.f.root / 'helper.py'
         original = counts.read_text()
-        for change in (lambda: counts.write_text(original + '# local edit\n'),
-                       lambda: (self.f.root / 'helper.py').write_text('X = 1\n')):
-            change()
-            self.assertEqual(self.verify(violation='candidate_drift')['code'], 'candidate_drift')
+        for path, text in ((counts, original + '# local edit\n'), (helper, 'X = 1\n')):
+            with self.subTest(drift=path.name):
+                path.write_text(text)
+                self.verify(violation='candidate_drift')
             counts.write_text(original)
-            (self.f.root / 'helper.py').unlink(missing_ok=True)
+            helper.unlink(missing_ok=True)
         self.verify()
-
-    def test_drift_between_preparation_launch_and_proof(self):
-        self.verify()
-        helper = self.f.root / 'helper.py'
         helper.write_text('X = 1\n')  # Untracked drift after preparation.
-        found = self.violation('dispatch', 'reserve', self.dispatch, '--digest', self.prepared['sha256'])
-        self.assertEqual((found['code'], found['cause']), ('dispatch_stale', 'candidate_drift'))
-        self.assertFalse(Path(self.dispatch + '.launch.json').exists())
+        self.assertEqual(self.refused_launch('cause', 'candidate_drift')['code'], 'dispatch_stale')
         helper.unlink()
-        self.reserve()
-        self.assertTrue(self.run_check()['passed'])
-        counts = self.f.root / 'counts.py'
-        original = counts.read_text()
-        counts.write_text(original + '# drift after the run\n')
-        self.complete('Restore the retained candidate')
-        counts.write_text(original)
-        self.assertEqual(self.complete()['disposition'], 'COMPLETE')
 
-    def test_stale_approvals_refuse_the_launch(self):
-        self.verify()
-        self.approve_tests(number=3)  # The tests decision was approved again after preparation.
-        found = self.violation('dispatch', 'reserve', self.dispatch, '--digest', self.prepared['sha256'])
-        # The test approval is checked before the verification is asked again; either way nothing launches.
-        self.assertEqual(found['message'], 'Open a production round after its approved tests')
-        self.assertFalse(Path(self.dispatch + '.launch.json').exists())
-
-    def test_acceptance_needs_a_reserved_verification(self):
-        self.verify()
+        # Completed without the reservation that binds it: never accepted.
         self.assertTrue(self.run_check()['passed'])
         self.complete()
         found = self.violation('handoff', 'accept', self.f.round, self.assignment, self.number, '--writer',
@@ -113,13 +85,28 @@ class AdmissionTest(RetainedFixture):
         self.assertEqual((found['code'], found['cause']), ('dispatch_stale', 'reservation_required'))
         self.assertNotIn('outcome_sha256', metadata(self.f.round)['assignments'][0])
 
+        self.approve_tests(number=3)  # The tests decision was approved again after preparation.
+        # The test approval is checked before the verification is asked again; either way nothing launches.
+        self.refused_launch('message', 'Open a production round after its approved tests')
+
+        first = Path(self.call('round', 'create', self.f.record, 'code', '5', '--scope', 'slice-01',
+                               '--decision', 'Verify slice 01', '--binding', 'a' * 64)['round'])
+        found = self.violation('dispatch', 'prepare', first, 'author', '--prerequisite', 'implement-slice-01',
+                               '--assignment', 'verify-1', '--attempt', '1', '--body', self.body, '--verify-retained', '--check', self.check())
+        self.assertEqual(found['code'], 'no_retained_candidate')
+
     # A current rejection of the scope blocks verification unless its disposition disputes it (ADR-017).
 
     def rejected(self):
         self.verify()
         self.reserve()
         run = self.run_check()
-        self.complete()
+        counts = self.f.root / 'counts.py'
+        original = counts.read_text()
+        counts.write_text(original + '# drift after the run\n')
+        self.complete('Restore the retained candidate')
+        counts.write_text(original)
+        self.assertEqual(self.complete()['disposition'], 'COMPLETE')
         self.accept()
         self.call('retry', 'record', self.f.record, 'implement-slice-02', '--assignment', 'verify-1', '--attempt', '1',
                   '--disposition', 'resolved')
@@ -141,17 +128,15 @@ class AdmissionTest(RetainedFixture):
                               self.body, '--verify-retained', '--check', self.check())
 
     def dispose(self, disposition):
-        self.call('review', 'dispose', self.review, '--assignment', 'contextual-a-1', '--attempt', '1',
-                  '--disposition', disposition, '--reason', f'Recorded as {disposition}')
+        return self.call('review', 'dispose', self.review, '--assignment', 'contextual-a-1', '--attempt', '1',
+                         '--disposition', disposition, '--reason', f'Recorded as {disposition}')
 
-    def test_untriaged_and_defect_rejections_block(self):
+    def test_a_rejection_blocks_until_its_disposition_disputes_it(self):
         self.rejected()
         self.assertEqual(self.again()['code'], 'change_requested')
-        self.dispose('artifact_defect')
+        defect = self.dispose('artifact_defect')
         self.assertEqual(self.again()['code'], 'change_requested')
-
-    def test_a_disputed_rejection_does_not_block(self):
-        self.rejected()
+        Path(defect['path']).unlink()  # A recorded disposition stands: dispute the same rejection as if undecided.
         self.dispose('disputed_scope')
         prepared = self.call('dispatch', 'prepare', self.f.round, 'author', '--prerequisite', 'implement-slice-02',
                              '--assignment', 'verify-2', '--attempt', '2', '--body',

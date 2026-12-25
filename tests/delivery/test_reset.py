@@ -14,8 +14,14 @@ from support.retry import STRATEGY, UPGRADE, UPGRADE_REASON, upgrade_reason
 
 
 class ResetTest(ResetFixture):
-    def test_unauthorized(self):
-        self.request()
+    def test_only_the_owners_approval_of_the_exact_decision_opens_a_full_round(self):
+        state = self.objective()
+        self.assertEqual(state['resetAction'], 'request_reset')
+        self.assertTrue(state['canBlock'])
+        self.assertIn(self.request(), self.form)
+        self.assertIn('Start retry round 2?', self.form)
+        self.assertIn('Stream integer counts', self.form)
+        self.assertIn('value="deny" checked', self.form)
         with patch.dict(os.environ, SOFTWARE_FACTORY_COMPONENT='worker'):
             self.cli(*self.apply, status=1, violation='schedule_identity')
         self.answer(form=self.form.replace('Keep blocked', 'Approve'))
@@ -28,7 +34,6 @@ class ResetTest(ResetFixture):
         self.cli(*self.apply, status=1, violation='reset_held')
         self.assertTrue(self.objective()['retry']['exhausted'])
 
-    def test_full_round(self):
         self.request()
         self.answer()
         self.cli(*self.apply)
@@ -48,19 +53,11 @@ class ResetTest(ResetFixture):
         self.assertTrue(self.objective()['resetAvailable'])
         self.assertEqual(self.objective()['retry']['totalStalls'], 8)
 
-    def test_stale_and_duplicate(self):
-        self.request()
-        self.answer()
-        (self.worktree / 'changed.py').write_text('value = 42')
-        self.cli(*self.apply, status=1, violation='reset_stale')
-        self.request()
-        self.cli(*self.apply, status=1, violation='approval_required')
-        self.answer()
-        result = self.cli(*self.apply)
-        self.assertEqual(result['sequence'], self.cli(*self.apply)['sequence'])
-        self.assertEqual(self.objective()['retry']['round'], 2)
-
-    def test_holds(self):
+    def test_activity_effects_and_drift_refuse_an_approved_reset_which_then_applies_once(self):
+        ticket = self.root / 'obsidian-vault/tickets-system/demo/tickets/DEM-T-001-run-summary.md'
+        saved = ticket.rename(self.base / 'original.md')
+        self.cli(*self.request_args, status=1, violation='reset_held')
+        saved.rename(ticket)
         self.request()
         self.answer()
         worker = agent('w2:p2', 'worker-1', 'writer-1', 'done', self.worktree)
@@ -80,6 +77,17 @@ class ResetTest(ResetFixture):
                       '--evidence', evidence['path'], '--sha256', evidence['sha256'])
         self.cli(*self.apply, status=1, violation='reset_stale')
         self.assertEqual(self.objective()['retry']['round'], 1)
+
+        self.request()
+        self.answer()
+        (self.worktree / 'changed.py').write_text('value = 42')
+        self.cli(*self.apply, status=1, violation='reset_stale')
+        self.request()
+        self.cli(*self.apply, status=1, violation='approval_required')
+        self.answer()
+        result = self.cli(*self.apply)
+        self.assertEqual(result['sequence'], self.cli(*self.apply)['sequence'])
+        self.assertEqual(self.objective()['retry']['round'], 2)
 
     @process_policy.real_processes('crash-injection')
     def test_interrupted(self):
@@ -131,16 +139,6 @@ runpy.run_path(sys.argv[0], run_name='__main__')'''
         self.assertEqual(resumed['retainedModel'], UPGRADE)
         self.assertFalse(resumed['exhausted'])
         self.cli(*self.request_args, status=1, violation='reset_held')
-
-    def test_decision(self):
-        state = self.objective()
-        self.assertEqual(state['resetAction'], 'request_reset')
-        self.assertTrue(state['canBlock'])
-        self.assertIn(self.request(), self.form)
-        self.assertIn('Start retry round 2?', self.form)
-        self.assertIn('Stream integer counts', self.form)
-        self.assertIn('value="deny" checked', self.form)
-        self.assertTrue(self.objective()['retry']['exhausted'])
 
 
 class ArchitectResetTest(ResetFixture):

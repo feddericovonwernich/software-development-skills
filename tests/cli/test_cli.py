@@ -51,14 +51,17 @@ class FactoryCliTest(unittest.TestCase):
             self.assertTrue(violation['code'].strip())
         return report
 
-    def test_missing_slug_is_usage_error(self):
+    def test_missing_slug_and_unknown_project_are_distinct(self):
         self.inspect(status=2)
-
-    def test_missing_project(self):
         self.inspect('demo', status=1)
+        folder = project(self.root)
+        (folder / 'project.md').unlink()
+        self.assertEqual(self.inspect('demo', status=1)['violations'][0]['code'], 'project_not_found')
 
     def test_rejects_traversal_even_to_existing_project(self):
         folder = project(self.root)
+        (folder.parent / 'alias').symlink_to(folder)
+        self.assertEqual(self.inspect('alias', status=1)['violations'][0]['code'], 'unsafe_path')
         for slug in ('../tickets-system/demo', str(folder)):
             with self.subTest(slug=slug):
                 self.inspect(slug, status=1)
@@ -91,6 +94,8 @@ class FactoryCliTest(unittest.TestCase):
 
     def test_invalid_frontmatter(self):
         note = project(self.root) / 'project.md'
+        note.write_text('---\n- demo\n---\n')
+        self.assertEqual(self.inspect('demo', status=1)['violations'][0]['code'], 'invalid_frontmatter')
         for old, new in (
             ('name: Demo', 'name: [Demo'),
             ('name: Demo', 'name: Demo\ndate: 2024-99-99'),
@@ -191,7 +196,16 @@ class FactoryStartupTest(unittest.TestCase):
 
     def test_each_command_parses_as_in_the_full_cli(self):
         cli = load_cli()
-        full = describe(cli.build_parser())
+        parser = cli.build_parser()
+        full = describe(parser)
+        for command in ('execution', 'retry', 'project', 'recovery', 'assignment run-check',
+                        'assignment reconcile-ticket factory.md run DEM-T-001 --attempt 1',
+                        'review inactivity-request delivery.json', 'retry reset-form --request key',
+                        'ticket create demo title --authority owner --compatible',
+                        'ticket transition demo DEM-T-001 --to Done', 'upgrade resume dispatch.md'):
+            with self.subTest(missing=command), self.assertRaises(cli.Failure) as caught:
+                parser.parse_args(command.split())
+            self.assertEqual(caught.exception.code, 'usage')
         for name in cli.COMMANDS:
             with self.subTest(command=name):
                 narrow = describe(cli.build_parser(name))
@@ -202,6 +216,7 @@ class FactoryStartupTest(unittest.TestCase):
         cli = load_cli()
         for argv, expected in ((['ticket', 'validate'], 'ticket'), (['--root', '/x', 'git', 'inspect'], 'git'),
                                (['--root=/x', 'run'], 'run'), (['--root', 'ticket', 'git'], 'git'),
+                               (['recovery', 'status', 'DEM-T-001'], 'recovery'),
                                ([], None), (['-h'], None), (['--', 'git'], None), (['nope'], None),
                                (['--root'], None), (['--verbose', 'git'], None)):
             with self.subTest(argv=argv):

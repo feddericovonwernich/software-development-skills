@@ -35,7 +35,8 @@ class Gateway(BaseHTTPRequestHandler):
         known = self.headers['Authorization'] == 'Bearer the-client' and self.path == '/v1/models'
         self.send_response(self.server.status if known else 401)
         self.end_headers()
-        self.wfile.write(json.dumps(dict(data=[dict(id=model) for model in self.server.models])).encode())
+        self.wfile.write(json.dumps(dict(data=[dict(id=model) for model in self.server.models])
+                                    if self.server.models is not None else {}).encode())
 
     def log_message(self, *_):
         pass
@@ -82,14 +83,17 @@ class LoginsTest(unittest.TestCase):
             commands.logins(Namespace(root=ROOT))
         self.assertNotIn('sk-ant', str(refusal.exception))
 
-    def test_a_factory_with_both_logins_starts(self):
-        self.assertEqual(commands.logins(Namespace(root=ROOT)), dict(models=MODELS, warnings=[]))
-
     def test_each_refusal_names_what_the_host_has_to_do(self):
         self.gateway.models = MODELS['omp'][:1]
         self.refused('does not let this factory use openai-codex/b.*factory-sandbox models')
         self.gateway.models = []
         self.refused('omp auth-broker login openai-codex')
+        self.gateway.models = None
+        self.refused('does not answer.*factory-sandbox start')
+        self.gateway.models = []
+        for status in (401, 403):
+            self.gateway.status = status
+            self.refused('does not know this factory.*factory-sandbox login')
         self.gateway.status = 502
         self.refused('does not answer.*factory-sandbox start')
         self.client('another')
@@ -103,7 +107,8 @@ class LoginsTest(unittest.TestCase):
         self.named.return_value = {'omp': ['local/a', 'openai-codex/a']}
         self.refused('Change local/a in bin/factory-models.json')
 
-    def test_a_claude_token_that_is_missing_or_refused_stops_the_start(self):
+    def test_claude_distinguishes_missing_or_refused_tokens_from_warnings_and_a_clean_start(self):
+        self.assertEqual(commands.logins(Namespace(root=ROOT)), dict(models=MODELS, warnings=[]))
         for text, mode in REFUSED_TOKENS:
             with self.subTest(text=text, mode=mode):
                 self.token().unlink()
@@ -115,7 +120,6 @@ class LoginsTest(unittest.TestCase):
         self.answers(is_error=True, api_error_status=401, result='bad')
         self.refused('refuses the token.*factory-sandbox login')
 
-    def test_other_trouble_and_an_old_token_only_warn(self):
         self.answers(is_error=True, api_error_status=429, result='limit reached')
         self.token(days=340)
         limit, old = commands.logins(Namespace(root=ROOT))['warnings']

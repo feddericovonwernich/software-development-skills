@@ -75,23 +75,20 @@ class ClaudeTokenTest(unittest.TestCase):
         os.close(owner)
         return shown.decode(), child.returncode
 
-    def test_the_owner_sees_the_address_and_never_the_token_or_the_code(self):
+    def test_an_isolated_login_shows_the_address_but_not_the_token_or_code_and_leaves_nothing(self):
         shown, status = self.obtain(b'the-code')
         self.assertEqual((status, (self.root / 'token').read_text()), (0, TOKEN))
         self.assertIn('https://claude.example/oauth/authorize?code=true&state=' + 's' * 300, shown.replace('\r\n', ''))
         for secret in ('sk-ant', TOKEN[-20:], 'the-code'):
             self.assertFalse(secret in shown)
-
-    def test_a_key_pressed_by_mistake_does_not_damage_the_token(self):
-        self.obtain(b'b')  # A letter of it.
-        self.assertEqual((self.root / 'token').read_text(), TOKEN)
-
-    def test_the_hosts_own_login_is_not_used_and_nothing_stays(self):
-        self.obtain(b'the-code')
         self.assertEqual((self.root / 'seen').read_text(), "(['setup-token'], ['CLAUDE_CONFIG_DIR'])")
         folder = Path((self.root / 'folder').read_text())
         self.assertNotEqual(folder, Path('/the/owners'))
         self.assertFalse(folder.exists())
+
+    def test_a_key_pressed_by_mistake_does_not_damage_the_token(self):
+        self.obtain(b'b')  # A letter of it.
+        self.assertEqual((self.root / 'token').read_text(), TOKEN)
 
     def test_a_refusal_shows_what_claude_code_said_without_anything_long(self):
         shown, status = self.obtain(b'another')

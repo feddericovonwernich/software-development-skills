@@ -35,6 +35,7 @@ class PatchTextTest(unittest.TestCase):
         problem = planning.patch_text('+- one\n+\n+- two\n+- three\n+- four\n')
         self.assertIn("'+- one'; '+- two'; '+- three'; ...", problem)
         self.assertNotIn('four', problem)
+        self.assertNotIn('...', planning.patch_text('+- one\n+- two\n+- three\n'))
         problem = planning.patch_text('+ First\n+\n+\n+\n+ Last\n\n## Notes\n+- Blocker: Missing baseline\n')
         self.assertIn("('+- Blocker: Missing baseline'; '+'; '+'; ...)", problem)
         self.assertIn('quote a diff indented', problem)
