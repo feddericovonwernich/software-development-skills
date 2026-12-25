@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 from factorylib._layout import layout
-from factorylib.cli import _checked, objective
+from factorylib.cli import _checked, _review_status, _rework, objective
 from factorylib.core import Failure
 from factorylib.delivery.ticket import read_brief
 from support.checked import FIXER_CHECK, CheckedFixture, item, ref
@@ -172,7 +172,16 @@ class DriftedRoundTest(CheckedOrder):
         """The next round needed a fixer bound to the ruling, and no dispatch bound one: the ticket was stranded."""
         path = self.round_of_tests()
         self.answered(path, item('T2', 'GAP'), item('T3', 'BLOCK'))
+        lost = self.prepare_lane(path, 'checker')
         self.drift()
+        self.stalled(lost)
+        # The settled attempt is the latest, and has no ruling: the accepted one still authorizes the correction.
+        opened = layout('open', str(self.record))
+        brief, producer = read_brief(Path(opened['ticket_run']))[0], self.producers['tests', 'ticket'][-1]
+        ruling = next(row for row in metadata(path)['assignments'] if row['role'] == 'checker')
+        self.assertEqual(_review_status.requested_changes(opened, brief, _rework._rounds(opened, brief, 'tests', 'ticket'), digest(producer))[1],
+                         [ruling['outcome_sha256']])
+        self.call('objective', 'inspect', self.record)
         self.assertIn('let a fixer check the work against them, resolve T3, T2 of its ruling,', self.next()['reason'])
         inputs, self.evidence = self.version_of('second')
         producing = self.producing('tests')

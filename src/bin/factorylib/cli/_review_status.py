@@ -228,7 +228,7 @@ def requested_changes(opened, brief, rounds, outcome):
     asked = any(to_resolve(answer))
     if asked or (route or {}).get('ruled'):
         # The ruling alone authorizes a correction, once: at the limit or while a question waits, nothing does.
-        return inputs, [latest_seats(fields['assignments'])[CHECKER]['outcome_sha256']] if asked else []
+        return inputs, [answer['ruling']] if asked else []
     rejected = [item for item in seats.values() if item['state'] == 'accepted'
                 and item['verdict'] in rejecting(is_checked(fields))]
     return inputs, corrections(route, [
