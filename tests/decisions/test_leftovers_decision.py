@@ -108,7 +108,7 @@ class LeftoversDecisionTest(Refusing):
         return '\n'.join(leftover_text(entry(**fields), 'DEM-1', {}, [source], ['/srv/w'], '/srv/me'))
 
     def test_no_field_names_a_machine_or_its_network(self):
-        for private in ('/home/jo/notes/a.txt', '/Users/jo/a.txt', '~/a.txt', '~jo/a.txt', '/tmp/run-1/a.txt', '/var/folders/x/a.txt',
+        for private in ('/home/jo/notes/a.txt', '/Users/jo/a.txt', '~/a.txt', '~jo/a.txt', '/tmp/run-1/a.txt', '/mnt/c/Users/jo/a.txt', '/var/folders/x/a.txt',
                         '/root/a.txt', 'file:///home/jo/a.txt', r'C:\Users\jo\a.txt', '/srv/me/other/a.txt', 'http://localhost:3000/trace',
                         'https://langfuse:3000/trace', 'http://10.0.0.7/x', 'http://192.168.1.4:8080', 'https://git.corp.internal/x',
                         'http://[::1]:3000/x', 'http://user@172.16.0.2/x', '127.0.0.1:3000/trace', 'localhost:3000'):
@@ -118,7 +118,7 @@ class LeftoversDecisionTest(Refusing):
                     self.assertNotIn(gone, body)
                 self.assertIn(' here', body)
         for public in ('src/home/a.py:3', 'https://example.com/home/jo/x', 'https://docs.example.com:8443/a', '1.2.3', './tmp/a',
-                       'localhost', 'GET /users/1'):
+                       'localhost', 'GET /users/1', 'about ~5/10'):
             with self.subTest(public=public):
                 self.assertIn(public, self.written(f'see {public} here'))
         self.assertIn('see src/a.py here', self.written('see /srv/w/src/a.py here'))

@@ -24,8 +24,8 @@ _END = r'[^\s`"\'()<>\[\],;]*'
 # What means nothing to a reader of the issue, and may say something private: the run's own files, any user's home and
 # temporary folders, and services of this machine or its network.
 _RUN = re.compile(r'[^\s`"\'(<]*\.sdlc/[^\s`"\')>:]*')
-_MACHINE = re.compile(r'(?<![\w.~-])(?:/(?:home|Users|root|tmp|var/tmp|var/folders|private/tmp|private/var|run/user|dev/shm)/'
-                      r'|(?<!/)~[\w-]*/|[A-Za-z]:[\\/]+Users[\\/]+)' + _END)
+_MACHINE = re.compile(r'(?<![\w.~-])(?:/(?:home|var/home|Users|mnt/[a-z]/Users|root|tmp|var/tmp|var/folders|private/tmp|private/var|run/user|dev/shm)/'
+                      r'|(?<!/)~(?:[A-Za-z_][\w-]*)?/|[A-Za-z]:[\\/]+Users[\\/]+)' + _END)
 _URL = re.compile(r'\b([a-z][a-z0-9+.-]*)://(?:[^\s/@]*@)?(\[[0-9a-f:.]+\]|[^\s/:?#`"\'()<>\[\],;]*)' + _END, re.I)
 _ADDRESS = re.compile(r'(?<![\w./-])(localhost(?=[:/])|\d{1,3}(?:\.\d{1,3}){3})(?![\w-]|\.\d)(?::\d+)?(?:/' + _END + ')?', re.I)
 _PRIVATE_NAMES = ('localhost', 'local', 'internal', 'intranet', 'lan', 'home', 'corp', 'private', 'home.arpa')

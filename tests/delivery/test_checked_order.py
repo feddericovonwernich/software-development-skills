@@ -45,6 +45,7 @@ class CheckedOrderTest(CheckedFixture):
         path.write_text(f'---\n{json.dumps(fields)}\n---\n')
         newer = self.open_review('tests', self.last_inputs)  # As a build without this rule left it.
         path.write_text(registered)
+        self.call('dispatch', 'reserve', checker['dispatch'], '--digest', checker['sha256'], status=1, violation='dispatch_stale')
         self.rule(path, [item('T1', 'GAP', ref(a))], prepared=checker, accept=False)
         self.call('handoff', 'read', path, checker['assignment'], '1')
         self.accepted(checker, status=1, violation='dispatch_stale')
