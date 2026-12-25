@@ -9,8 +9,8 @@ from ..core import Failure
 from ..delivery.assignment import CHECKER, LAST_LOOK, REVIEW_SEATS, read_dispatch, require_latest_round, require_on_route
 from ..delivery.gate import (
     REVIEWERS, answer_reason, asked, carried_gaps, check_correction_role, check_gaps_answered, check_ruling_finished,
-    check_within_limit, checked_decision, fixer_gaps, gaps_that_hold, is_checked, latest_seats, owed, pins_ruling, round_answer,
-    standing, technical_digest, unpinned_limit,
+    check_within_limit, checked_decision, fixer_gaps, gaps_that_hold, is_checked, latest_seats, owed, pins_ruling, reasons_that_count,
+    round_answer, standing, technical_digest, unpinned_limit,
 )
 from ..planning import DELEGATE_LIMITS, personal, within
 
@@ -160,18 +160,15 @@ def state(opened, brief, fields, link):
 
 
 def reasons_text(outcomes, items):
-    """The reasons that accepted fixer outcomes gave for the gaps they left as they were, for those who judge them. The last
-    reason for a gap counts."""
-    titles = {item['id']: item['title'] for item in items}
-    last = {identity: outcome for outcome in outcomes for identity in outcome['gap_reasons']}
-    parts = []
+    """The reasons of accepted fixer outcomes that count for the gaps they left as they were, for those who judge them, or ''."""
+    titles, counting, parts = {item['id']: item['title'] for item in items}, reasons_that_count(outcomes), []
     for outcome in outcomes:
         rows = [f'## {identity} {titles[identity]}\n\n{reason}' for identity, reason in outcome['gap_reasons'].items()
-                if last[identity] is outcome]
+                if counting.get(identity) is outcome]
         if rows:
             parts.append(f"The fixer {outcome['assignment']} gave these reasons (outcome `{outcome['sha256']}`). "
                          'A reason is a claim: check it against the files.\n\n' + '\n\n'.join(rows))
-    return '# Why gaps were left as they are\n\n' + '\n\n'.join(parts) + '\n'
+    return '# Why gaps were left as they are\n\n' + '\n\n'.join(parts) + '\n' if parts else ''
 
 
 def answers_title(given):
@@ -250,7 +247,7 @@ def _gap_outcomes(opened, brief, decision, ruling):
             bound = read_dispatch(Path(item['dispatch']))[0].get('ruling')
             outcome = _validate(link, item['assignment'], item['attempt'])[0]
             if bound and bound['sha256'] == ruling and outcome['status'] == 'COMPLETE':
-                found.append(dict(gap_reasons=outcome.get('gap_reasons', {}), assignment=item['assignment'],
+                found.append(dict(gaps=bound['gaps'], gap_reasons=outcome.get('gap_reasons', {}), assignment=item['assignment'],
                                   sha256=item['outcome_sha256']))
     return found
 
@@ -396,8 +393,8 @@ def producer_inputs(opened, brief, fields, metadata):
                  'review will check it. A gap you leave as it is needs its reason: pass it with your submission as gap_reasons, '
                  f"by id ({', '.join(gaps)}). The next ruling judges the reason.")
         if claim and claim['answered']:
-            text += (' An earlier fixer answered this ruling already: keep the tests that cover these gaps, and give a reason only '
-                     'for one that you leave open.')
+            text += (' An earlier fixer answered this ruling already: keep the tests that cover these gaps, and give a reason for '
+                     'each one that you leave open. A reason given before no longer counts for a gap in this list.')
     if metadata['role'] == 'fixer' and fields['scope'] != 'plan':
         from ._lane_inputs import shipped_text
         text += f"\n\n{shipped_text('fixer-check')}"

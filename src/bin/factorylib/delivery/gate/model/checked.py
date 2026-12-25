@@ -418,11 +418,23 @@ def owed(history, gate, scope, on_route, answers=()):
                 findings=findings, items=items, carried=carried)
 
 
+def reasons_that_count(outcomes):
+    """The outcome whose reason counts for each gap: {id: outcome}. A reason counts until a later accepted fixer was handed that
+    same gap again. outcomes: accepted fixer outcomes bound to one ruling, in order: [{gaps, gap_reasons}], gaps being the ids
+    that the fixer's dispatch handed out."""
+    found = {}
+    for outcome in outcomes:
+        found = {identity: given for identity, given in found.items() if identity not in outcome['gaps']}
+        found.update(dict.fromkeys(outcome['gap_reasons'], outcome))
+    return found
+
+
 def fixer_gaps(before, outcomes):
     """What the next review round waits for, and a fixer is offered (asked), or None (B3, P2): the gaps that held the last ruled
-    round. row: that round; gaps: their ids; answered: whether a fixer's outcome was accepted; open: those without a reason yet.
+    round. row: that round; gaps: their ids; answered: whether a fixer's outcome was accepted; open: those without a reason that
+    counts (reasons_that_count).
 
-    before: standing() of the decision. outcomes: the accepted fixer outcomes bound to that ruling, in order: [{gap_reasons}].
+    before: standing() of the decision. outcomes: the accepted fixer outcomes bound to that ruling, in order.
     """
     row = before['batch']
     if row is None:
@@ -430,7 +442,7 @@ def fixer_gaps(before, outcomes):
     _, gaps = blocking(row['gate'], row['scope'], row['rulings'][-1]['items'], before['holds'])
     if not gaps:
         return None
-    given = {identity for outcome in outcomes for identity in outcome['gap_reasons']}
+    given = reasons_that_count(outcomes)
     return dict(row=row, gaps=gaps, answered=bool(outcomes), open=[identity for identity in gaps if identity not in given])
 
 

@@ -64,8 +64,13 @@ class History:
         return round_answer(row, earlier, SEATS, self.answers)
 
     def claim(self, *outcomes, renewed=False):
-        """What the next review round waits for, after accepted fixer outcomes with these reasons."""
-        return fixer_gaps(self.before(renewed=renewed), [dict(gap_reasons=reasons) for reasons in outcomes])
+        """What the next review round waits for, after accepted fixer outcomes: each its reasons, for the gaps that were still
+        open, or (the gaps it was handed, its reasons)."""
+        before, given = self.before(renewed=renewed), []
+        for outcome in outcomes:
+            gaps, reasons = outcome if isinstance(outcome, tuple) else (fixer_gaps(before, given)['open'], outcome)
+            given.append(dict(gaps=gaps, gap_reasons=reasons))
+        return fixer_gaps(before, given)
 
     def before(self, gate='tests', scope='slice-01', renewed=False):
         return standing([row for row in self.rows if (row['gate'], row['scope']) == (gate, scope)], renewed, self.answers)
@@ -305,6 +310,23 @@ class CheckedRoundDecisionTest(unittest.TestCase):
                         self.assertEqual((blocks, gaps), ([], [name for name in ('T1-1', 'T1-2') if name not in given]))
                         # An author cannot answer, so it is refused only until a fixer did.
                         self.assertEqual(bool(asked(found, claim, 'author')[2]), not outcomes)
+
+    def test_a_reason_counts_until_a_later_fixer_is_handed_that_gap_again(self):
+        """Two fixers that each explained another gap let the unchanged tests through, although neither answered for both."""
+        self.history.round()
+        self.history.rule(item('T1-1', 'GAP'), item('T1-2', 'GAP'))
+        both, first, second = ['T1-1', 'T1-2'], {'T1-1': 'r'}, {'T1-2': 'r'}
+        for outcomes, still_open in ((((both, first), (both, second)), ['T1-1']), (((both, first), (both, {})), both),
+                                     (((both, first), (['T1-2'], second)), []), (((both, first), (['T1-2'], {})), ['T1-2']),
+                                     (((both, first), (both, second), (['T1-1'], first)), [])):
+            with self.subTest(outcomes=outcomes):
+                claim = self.history.claim(*outcomes)
+                self.assertEqual(claim['open'], still_open)
+                check_gaps_answered(claim, True)
+                if still_open:
+                    self.assertRaises(Failure, check_gaps_answered, claim, False)
+                else:
+                    check_gaps_answered(claim, False)
 
     def test_a_renewal_ends_what_the_gaps_of_the_earlier_rule_ask_for(self):
         """A build before this one opened the next round without an answer, and nothing else could follow that one."""

@@ -185,10 +185,8 @@ def _keep(root, target, name, text, purpose):
 
 def _reasons(root, target, state):
     """The fixers' reasons for the gaps they left, as a source of a lane that judges them, or nothing."""
-    if not any(outcome['gap_reasons'] for outcome in state['reasons']):
-        return []
-    text = _checked.reasons_text(state['reasons'], state['answered']['rulings'][-1]['items'])
-    return [_keep(root, target, GAP_REASONS, text, 'Why the fixer left gaps as they are')]
+    text = state['reasons'] and _checked.reasons_text(state['reasons'], state['answered']['rulings'][-1]['items'])
+    return [_keep(root, target, GAP_REASONS, text, 'Why the fixer left gaps as they are')] if text else []
 
 
 def _original(root, path, digest, purpose):

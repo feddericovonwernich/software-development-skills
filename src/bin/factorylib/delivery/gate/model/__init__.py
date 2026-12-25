@@ -63,8 +63,8 @@ from .dispositions import (
 from .checked import (
     ANSWERS, ANY_GAP, NO_GAP, RISKY_GAPS, RULING_RULE, answer_reason, asked, blocking, carried_gaps, check_answer,
     check_correction_role, check_gaps_answered, check_ruling_finished, check_within_limit, checked_decision,
-    fixer_gaps, gaps_that_hold, is_checked, open_items, owed, pins_ruling, round_answer, ruling_route, standing,
-    to_resolve, unpinned_limit, unruled_findings,
+    fixer_gaps, gaps_that_hold, is_checked, open_items, owed, pins_ruling, reasons_that_count, round_answer,
+    ruling_route, standing, to_resolve, unpinned_limit, unruled_findings,
 )
 from .answers import (
     ANSWER_FIELD, APPROVE_ANSWER, check_answer_fresh, check_answer_request, check_decided_answer, check_owner_answer,
